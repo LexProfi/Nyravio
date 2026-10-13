@@ -1,50 +1,61 @@
 # Nyravio
 
-**An open AI workspace, built for clarity and control.**
+**An open-source AI workspace. Your models. Your infrastructure.**
 
-Nyravio is an open-source, self-hostable workspace for working with language models, tools, conversations, and knowledge. It brings everyday AI workflows together without tying the experience to a single model provider or retrieval backend.
+Nyravio is a self-hostable workspace for working with AI models, conversations, knowledge, and tools. It is designed to bring everyday AI workflows into one coherent environment—without making a single model provider or retrieval system the center of the product.
 
-Built by **EvaCortex Lab**.
+Developed by **EvaCortex Lab**.
 
-## One workspace. Different models. Your infrastructure.
+## Why Nyravio
 
-Nyravio is designed around a small set of principles:
+A useful AI workspace should do more than relay messages to a model. It should help people organize work, manage context, use information responsibly, and connect the services they choose—while remaining understandable to the people who operate it.
 
-- **Provider freedom.** Work across hosted and local models through clear, replaceable integrations.
-- **A coherent workspace.** Conversations, projects, instructions, context, and personal memory belong together.
-- **Useful knowledge.** Connect documents and retrieval systems, with clear source attribution and access controls.
-- **Tools with boundaries.** Use external services and MCP tools with explicit permissions and observable execution.
-- **Responsive by design.** Stream text and structured results without making the interface heavy.
-- **Self-hosting first.** Keep deployment and infrastructure choices in the operator's hands.
-- **Extensible foundations.** Integrations should be replaceable, not hardwired into the product.
+Nyravio is guided by five principles:
 
-## Product scope
+- **Freedom of choice.** Connect hosted or local models and replace integrations as needs change.
+- **One coherent workspace.** Bring conversations, projects, instructions, memory, and artifacts together.
+- **Knowledge with provenance.** Use documents and retrieval with source attribution and access-aware boundaries.
+- **Tools with control.** Integrate external tools and MCP servers with explicit permissions and visible execution.
+- **Self-hosting without lock-in.** Keep deployment, configuration, and data under the operator's control.
 
-The specification covers a multi-provider chat interface, project workspaces, contextual memory, document retrieval, tool integrations, administrative controls, streaming responses, and optional voice and execution services. Multi-user deployments and an embedded single-user experience are part of the architecture plan.
+## What Nyravio is designed to support
 
-**Development status:** Nyravio is in specification-led development. The items above describe intended product scope, not a claim that every feature is already implemented. Installation instructions and a feature-status matrix will accompany the first reproducible public build.
+| Area | Planned capabilities |
+| --- | --- |
+| **Models & conversations** | Multi-provider chat, model switching, conversation management, and streaming responses. |
+| **Projects & context** | Project-scoped workspaces, configurable instructions, context assembly, and personal memory controls. |
+| **Knowledge & retrieval** | Document collections, hybrid retrieval, citations, and configurable access policies. |
+| **Tools & agents** | MCP-compatible integrations, controlled tool execution, and agent workflows with human oversight. |
+| **Artifacts** | Dedicated views for generated code, documents, diagrams, and other structured outputs. |
+| **Administration** | Identity, permissions, provider configuration, usage visibility, and multi-user operation. |
+| **Optional services** | Voice, image generation, web search, and isolated code execution through replaceable service integrations. |
 
-## Open core, open choice
+These are **design targets**, not a statement that all features are currently available. Implemented functionality will be documented as development progresses.
 
-Nyravio's core is intended to remain useful without proprietary integrations. Standard LLM and retrieval providers are first-class options.
+## Built around clear boundaries
 
-EvaCortex Lab also develops specialized systems for retrieval, semantic representation, and reasoning: [SenseMesh](https://evacortex.ai/sensemesh), EchoThesis, and ResonanceDB. Where supported, these systems connect through optional service adapters. They are **not required** to use Nyravio and are governed by their own licenses.
+Nyravio is intended to remain useful with standard model providers and open retrieval options. External capabilities connect through explicit interfaces rather than being embedded as inseparable parts of the workspace.
 
-## Engineering direction
+The architecture is being developed around a Java/Spring Boot backend and a TypeScript/Svelte frontend, with attention to tenant isolation, structured streaming, responsive rendering, and testable service boundaries. Architectural choices will be validated against implementation and operational evidence.
 
-- Backend: Java, Spring Boot, PostgreSQL, typed APIs, explicit tenant boundaries.
-- Frontend: TypeScript, Svelte, a compact design system, and incremental rendering.
-- Verification: unit, integration, end-to-end, security, and measured performance tests.
-- Releases: versioned and reproducible, with published changes and migration instructions.
+Specialized third-party and commercial services may be supported through optional adapters. Their availability and licensing remain independent of Nyravio.
 
-Architectural choices remain subject to implementation and benchmark evidence.
+## Project status
 
-## Contribute
+**Early development — specification-led implementation.**
 
-Contributions, bug reports, documentation improvements, and integration proposals are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and contribution terms, [SECURITY.md](SECURITY.md) for responsible disclosure, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the system boundaries.
+Nyravio is not yet presented as a production-ready release. Installation instructions, supported deployment modes, and a verified feature matrix will be published when the first reproducible build is available.
+
+Until then, the repository is primarily a place to follow implementation, review the public code, and participate in its development.
+
+## Contributing
+
+Bug reports, improvements, documentation, and integration proposals are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a contribution. Security issues should be reported according to [SECURITY.md](SECURITY.md).
 
 ## License
 
-Nyravio's public repository is prepared for **Apache License 2.0**, subject to final intellectual-property review before the first public release. See [LICENSE](LICENSE), [NOTICE](NOTICE), and [TRADEMARKS.md](TRADEMARKS.md). Optional proprietary services and their code are **not** included in this license.
+Nyravio is licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for applicable attribution and [TRADEMARKS.md](TRADEMARKS.md) for brand usage. Third-party components retain their respective licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) where applicable.
 
-**Nyravio** is an independent product developed by **EvaCortex Lab**.
+---
+
+**Nyravio** · Developed by **[EvaCortex Lab](https://evacortex.ai)**
