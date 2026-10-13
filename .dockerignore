@@ -1,0 +1,16 @@
+.git
+.internal
+.private
+private_ops
+nyravio-ops
+.env
+.env.*
+*.pem
+*.key
+*.p12
+.release-work
+release-output
+.artifacts
+
+# Confidential specifications
+spec

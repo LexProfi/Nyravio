@@ -1,0 +1,57 @@
+# Local agent and maintainer operating state (never publish)
+.internal/
+.private/
+private_ops/
+nyravio-ops/
+.claude/settings.local.json
+*.local.md
+*.runlog
+
+# Secrets, configuration overrides and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+credentials.json
+secrets.yaml
+
+# Java / Gradle / IDE
+.gradle/
+**/build/
+.idea/
+*.iml
+
+# Frontend
+node_modules/
+.svelte-kit/
+.vercel/
+coverage/
+dist/
+
+# Diagnostics and ephemeral artifacts
+*.log
+*.pid
+*.tmp
+.DS_Store
+playwright-report/
+test-results/
+*.hprof
+
+# Private operations within the working tree; never commit or package
+/.internal/
+/nyravio-ops/
+/private_ops/
+
+# generated verification and artifact staging (not public source)
+/.release-work/
+/release-output/
+/.artifacts/
+
+# Private proprietary behavior specifications (never publish)
+/spec/
+
+# Claude Code local configuration
+CLAUDE.md

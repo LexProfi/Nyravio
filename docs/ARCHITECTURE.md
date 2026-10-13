@@ -1,0 +1,28 @@
+# Architecture
+
+Nyravio separates the user-facing workspace from provider-specific model, retrieval, and tool integrations.
+
+## Boundaries
+
+- **Frontend:** presentation, input, streaming display, accessibility; never holds privileged provider credentials or tenant-wide secrets.
+- **Application backend:** identity, authorization, tenant context, conversation state, context assembly, streaming protocol, audit events, quotas and provider dispatch.
+- **Provider adapters:** normalized model requests, streaming events, timeouts, retry eligibility, and usage reconciliation.
+- **Knowledge adapters:** access-controlled corpus ingestion and retrieval; open integrations must work independently of optional proprietary services.
+- **Tool gateway:** per-user and per-tenant policy enforcement, approval, rate limits, audit, and sandboxing of untrusted operations.
+- **Optional services:** additional retrieval, wave representations, code execution, extraction, voice, and image generation; failure or absence is observable and cannot corrupt core state.
+
+## Cross-cutting invariants
+
+- Tenant identity comes from trusted authenticated context, never a client-controlled tenant header alone.
+- Authorization is enforced at every data boundary and asynchronous continuation.
+- Unknown or untrusted outbound URLs are validated against an SSRF policy.
+- Model-generated HTML, citations, tool outputs, markdown links, and file references are treated as untrusted.
+- A stream may terminate because of client disconnect, tool cancellation, provider failure, quota, or normal completion. Each path has defined cleanup and accounting behavior.
+- Provider reasoning metadata is displayed only to the extent an API actually exposes it; never manufacture or expose hidden chain-of-thought.
+- Privileged features fail closed. Disabled optional capabilities are invisible or clearly unavailable, not silently represented as completed actions.
+
+## Pending empirical decisions
+
+An embedded relational database, PostgreSQL engine compatibility, exact SSE/reactivity boundaries, network backpressure behavior, dynamic tenant database lifecycle, and all default performance budgets require proof-of-concept testing before becoming hard architectural invariants.
+
+The private ignored `spec/` directory contains maintainer-only behavior contracts. It must never be copied, quoted, or published with source or release artifacts.
