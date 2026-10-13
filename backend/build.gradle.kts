@@ -37,7 +37,6 @@ dependencies {
 
 tasks.withType<Test> {
     useJUnitPlatform()
-    jvmArgs("--enable-preview")
 }
 
 tasks.withType<JavaCompile> {

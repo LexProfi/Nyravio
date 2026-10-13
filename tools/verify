@@ -11,16 +11,10 @@ skip()    { printf '  \033[33mSKIP\033[0m  %s\n' "$1"; }
 
 # --- Repository safety ---
 section "Repository safety"
-if python3 "$ROOT/.internal/tools/check_repository.py" 2>/dev/null; then
-  pass "No private paths tracked or staged"
+if [ -z "$(git -C "$ROOT" ls-files .internal spec CLAUDE.md 2>/dev/null)" ]; then
+  pass "No private paths tracked"
 else
-  fail "Private paths detected in tracked/staged files"
-fi
-
-if [ -z "$(git -C "$ROOT" ls-files .internal spec 2>/dev/null)" ]; then
-  pass "git ls-files .internal spec is empty"
-else
-  fail "Private directories have tracked files"
+  fail "Private paths detected in tracked files"
 fi
 
 # --- Backend ---

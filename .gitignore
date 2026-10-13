@@ -53,5 +53,5 @@ test-results/
 # Private proprietary behavior specifications (never publish)
 /spec/
 
-# Claude Code local configuration
-CLAUDE.md
+# Private root maintainer instructions
+/CLAUDE.md

@@ -71,10 +71,9 @@ jobs:
 
       - name: Check for private paths
         run: |
-          python3 .internal/tools/check_repository.py 2>/dev/null || true
-          tracked=$(git ls-files .internal spec)
+          tracked=$(git ls-files .internal spec CLAUDE.md)
           if [ -n "$tracked" ]; then
-            echo "FAIL: Private directories have tracked files:"
+            echo "FAIL: Private paths have tracked files:"
             echo "$tracked"
             exit 1
           fi

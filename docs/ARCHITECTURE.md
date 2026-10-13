@@ -9,7 +9,7 @@ Nyravio separates the user-facing workspace from provider-specific model, retrie
 - **Provider adapters:** normalized model requests, streaming events, timeouts, retry eligibility, and usage reconciliation.
 - **Knowledge adapters:** access-controlled corpus ingestion and retrieval; open integrations must work independently of optional proprietary services.
 - **Tool gateway:** per-user and per-tenant policy enforcement, approval, rate limits, audit, and sandboxing of untrusted operations.
-- **Optional services:** additional retrieval, wave representations, code execution, extraction, voice, and image generation; failure or absence is observable and cannot corrupt core state.
+- **Optional services:** additional retrieval, audio processing, code execution, extraction, voice, and image generation; failure or absence is observable and cannot corrupt core state.
 
 ## Cross-cutting invariants
 
@@ -24,5 +24,3 @@ Nyravio separates the user-facing workspace from provider-specific model, retrie
 ## Pending empirical decisions
 
 An embedded relational database, PostgreSQL engine compatibility, exact SSE/reactivity boundaries, network backpressure behavior, dynamic tenant database lifecycle, and all default performance budgets require proof-of-concept testing before becoming hard architectural invariants.
-
-The private ignored `spec/` directory contains maintainer-only behavior contracts. It must never be copied, quoted, or published with source or release artifacts.
