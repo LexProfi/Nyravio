@@ -6,14 +6,14 @@ package ai.evacortex.nyravio.secret;
 
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import org.springframework.stereotype.Component;
 
 /**
  * Resolves secrets from local files.
  * Reference format: {@code file:/absolute/path/to/secret}
- * Only absolute paths are accepted. One level of symlink is followed.
+ * Only absolute paths are accepted. Symlinks are resolved to the real target.
  */
 @Component
 public class FileSecretResolver implements SecretResolver {
@@ -34,19 +34,15 @@ public class FileSecretResolver implements SecretResolver {
             throw new SecretResolutionException("file: path must be absolute: " + payload);
         }
 
-        // Follow one symlink level, then verify the target is a regular file
         Path resolved;
         try {
-            resolved = Files.exists(path, LinkOption.NOFOLLOW_LINKS) && Files.isSymbolicLink(path)
-                    ? Files.readSymbolicLink(path)
-                    : path;
+            resolved = path.toRealPath();
+        } catch (NoSuchFileException e) {
+            throw new SecretResolutionException("file: not found: " + payload);
         } catch (IOException e) {
-            throw new SecretResolutionException("file: unable to resolve symlink: " + payload, e);
+            throw new SecretResolutionException("file: unable to resolve path: " + payload, e);
         }
 
-        if (!Files.exists(resolved)) {
-            throw new SecretResolutionException("file: not found: " + payload);
-        }
         if (!Files.isRegularFile(resolved)) {
             throw new SecretResolutionException("file: not a regular file: " + payload);
         }

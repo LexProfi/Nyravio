@@ -10,6 +10,4 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface TenantRepository extends JpaRepository<Tenant, String> {
 
     Optional<Tenant> findByIdAndStatus(String id, TenantStatus status);
-
-    long countByStatusNot(TenantStatus status);
 }

@@ -7,6 +7,7 @@ package ai.evacortex.nyravio.error;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -14,15 +15,20 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.BindException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
  * Centralized exception handler producing the canonical {@link ErrorResponse} shape.
  * Security-sensitive details are never exposed: all authentication failures produce
- * a byte-identical message, and 500 errors use a generic message.
+ * a byte-identical message, 500 errors use a generic message, and rejected values
+ * for sensitive fields are redacted.
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -32,12 +38,19 @@ public class GlobalExceptionHandler {
     private static final String AUTH_FAILED = "Authentication failed";
     private static final String ACCESS_DENIED = "You do not have permission to access this resource";
     private static final String INTERNAL_ERROR = "An unexpected error occurred";
+    private static final String REDACTED = "***";
+
+    private static final Set<String> SENSITIVE_FIELDS = Set.of(
+            "password", "secret", "token", "credential", "apikey",
+            "api_key", "apiKey", "accessToken", "refreshToken");
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ErrorResponse> handleValidation(MethodArgumentNotValidException ex,
                                                           HttpServletRequest request) {
         List<ErrorResponse.FieldError> fieldErrors = ex.getBindingResult().getFieldErrors().stream()
-                .map(fe -> new ErrorResponse.FieldError(fe.getField(), fe.getRejectedValue(), fe.getDefaultMessage()))
+                .map(fe -> new ErrorResponse.FieldError(
+                        fe.getField(), redactIfSensitive(fe.getField(), fe.getRejectedValue()),
+                        fe.getDefaultMessage()))
                 .toList();
         return respond(HttpStatus.BAD_REQUEST, "Validation failed", request, fieldErrors, null);
     }
@@ -45,7 +58,9 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BindException.class)
     public ResponseEntity<ErrorResponse> handleBind(BindException ex, HttpServletRequest request) {
         List<ErrorResponse.FieldError> fieldErrors = ex.getFieldErrors().stream()
-                .map(fe -> new ErrorResponse.FieldError(fe.getField(), fe.getRejectedValue(), fe.getDefaultMessage()))
+                .map(fe -> new ErrorResponse.FieldError(
+                        fe.getField(), redactIfSensitive(fe.getField(), fe.getRejectedValue()),
+                        fe.getDefaultMessage()))
                 .toList();
         return respond(HttpStatus.BAD_REQUEST, "Validation failed", request, fieldErrors, null);
     }
@@ -80,6 +95,31 @@ public class GlobalExceptionHandler {
         return respond(HttpStatus.NOT_FOUND, "Resource not found", request, null, null);
     }
 
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ErrorResponse> handleMethodNotAllowed(HttpRequestMethodNotSupportedException ex,
+                                                                HttpServletRequest request) {
+        return respond(HttpStatus.METHOD_NOT_ALLOWED, ex.getMessage(), request, null, null);
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ErrorResponse> handleMediaTypeNotSupported(HttpMediaTypeNotSupportedException ex,
+                                                                     HttpServletRequest request) {
+        return respond(HttpStatus.UNSUPPORTED_MEDIA_TYPE, ex.getMessage(), request, null, null);
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ErrorResponse> handleMissingParam(MissingServletRequestParameterException ex,
+                                                            HttpServletRequest request) {
+        return respond(HttpStatus.BAD_REQUEST, ex.getMessage(), request, null, null);
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ErrorResponse> handleTypeMismatch(MethodArgumentTypeMismatchException ex,
+                                                            HttpServletRequest request) {
+        String message = "Invalid value for parameter: " + ex.getName();
+        return respond(HttpStatus.BAD_REQUEST, message, request, null, null);
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleUnexpected(Exception ex,
                                                           HttpServletRequest request) {
@@ -103,5 +143,18 @@ public class GlobalExceptionHandler {
                 fieldErrors,
                 retryAfter);
         return ResponseEntity.status(status).body(body);
+    }
+
+    private static Object redactIfSensitive(String fieldName, Object value) {
+        if (value == null) {
+            return null;
+        }
+        String lower = fieldName.toLowerCase();
+        for (String sensitive : SENSITIVE_FIELDS) {
+            if (lower.contains(sensitive.toLowerCase())) {
+                return REDACTED;
+            }
+        }
+        return value;
     }
 }

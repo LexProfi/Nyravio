@@ -26,7 +26,7 @@ public class PlainSecretResolver implements SecretResolver {
     @Override
     public String resolve(String payload) {
         log.warn("Resolving secret using plain: scheme — this is insecure and should not be used in production");
-        if (payload == null || payload.isEmpty()) {
+        if (payload == null || payload.isBlank()) {
             throw new SecretResolutionException("plain: value is empty");
         }
         return payload;

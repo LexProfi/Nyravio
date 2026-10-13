@@ -10,6 +10,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -17,8 +18,9 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * Assigns a correlation ID to every inbound request. If the client sends
- * an X-Correlation-Id header, it is reused; otherwise a new UUID is generated.
- * The ID is stored as a request attribute and echoed in the response header.
+ * a valid X-Correlation-Id header, it is reused; otherwise a new UUID is
+ * generated. Client-supplied values are validated against a safe pattern
+ * to prevent log injection and header pollution.
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
@@ -27,12 +29,15 @@ public class CorrelationFilter extends OncePerRequestFilter {
     public static final String HEADER = "X-Correlation-Id";
     public static final String ATTRIBUTE = "correlationId";
 
+    /** Alphanumerics, hyphens, dots, underscores — up to 128 characters. */
+    private static final Pattern SAFE = Pattern.compile("^[\\w.\\-]{1,128}$");
+
     @Override
     protected void doFilterInternal(HttpServletRequest request,
                                     HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {
         String correlationId = request.getHeader(HEADER);
-        if (correlationId == null || correlationId.isBlank()) {
+        if (correlationId == null || !SAFE.matcher(correlationId).matches()) {
             correlationId = UUID.randomUUID().toString();
         }
         request.setAttribute(ATTRIBUTE, correlationId);

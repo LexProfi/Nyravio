@@ -4,21 +4,29 @@
  */
 package ai.evacortex.nyravio.tenant;
 
+import ai.evacortex.nyravio.error.CorrelationFilter;
+import ai.evacortex.nyravio.error.ErrorResponse;
 import ai.evacortex.nyravio.error.TenantResolutionException;
+import tools.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.time.Instant;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * Sets the ambient {@link TenantContext} for every request.
  * In single-tenant mode the configured default tenant is used unconditionally.
- * In multi-tenant mode the tenant is resolved from the request header.
- * Context is always cleared in the finally block.
+ * In multi-tenant mode the tenant is resolved from the X-Tenant-Id header.
+ * Context is always cleared in the finally block. Tenant resolution errors
+ * are handled within the filter to produce a canonical error response, since
+ * {@code @RestControllerAdvice} does not intercept filter-level exceptions.
  */
 @Component
 @Order(10)
@@ -26,10 +34,13 @@ public class TenantFilter extends OncePerRequestFilter {
 
     private final TenantProperties properties;
     private final TenantRepository tenantRepository;
+    private final ObjectMapper objectMapper;
 
-    public TenantFilter(TenantProperties properties, TenantRepository tenantRepository) {
+    public TenantFilter(TenantProperties properties, TenantRepository tenantRepository,
+                        ObjectMapper objectMapper) {
         this.properties = properties;
         this.tenantRepository = tenantRepository;
+        this.objectMapper = objectMapper;
     }
 
     @Override
@@ -46,6 +57,8 @@ public class TenantFilter extends OncePerRequestFilter {
             String tenantId = resolveTenant(request);
             TenantContext.set(tenantId);
             chain.doFilter(request, response);
+        } catch (TenantResolutionException ex) {
+            writeErrorResponse(request, response, ex);
         } finally {
             TenantContext.clear();
         }
@@ -55,7 +68,6 @@ public class TenantFilter extends OncePerRequestFilter {
         if (properties.singleTenant()) {
             return properties.defaultId();
         }
-        // Multi-tenant: resolve from header (full implementation in future iteration)
         String header = request.getHeader("X-Tenant-Id");
         if (header == null || header.isBlank()) {
             throw new TenantResolutionException("Missing X-Tenant-Id header");
@@ -63,5 +75,18 @@ public class TenantFilter extends OncePerRequestFilter {
         tenantRepository.findByIdAndStatus(header, TenantStatus.ACTIVE)
                 .orElseThrow(() -> new TenantResolutionException("Tenant not found or not active: " + header));
         return header;
+    }
+
+    private void writeErrorResponse(HttpServletRequest request, HttpServletResponse response,
+                                    TenantResolutionException ex) throws IOException {
+        HttpStatus status = ex.httpStatus();
+        String correlationId = (String) request.getAttribute(CorrelationFilter.ATTRIBUTE);
+        ErrorResponse body = new ErrorResponse(
+                Instant.now(), status.value(), status.getReasonPhrase(),
+                ex.getMessage(), request.getRequestURI(), correlationId, null, null);
+
+        response.setStatus(status.value());
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.getWriter().write(objectMapper.writeValueAsString(body));
     }
 }
