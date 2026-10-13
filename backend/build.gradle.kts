@@ -1,3 +1,7 @@
+/*
+ * Copyright 2026 Aleksandr Listopad
+ * SPDX-License-Identifier: Apache-2.0
+ */
 plugins {
     java
     id("org.springframework.boot") version "4.1.1"

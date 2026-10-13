@@ -1,3 +1,6 @@
+-- Copyright 2026 Aleksandr Listopad
+-- SPDX-License-Identifier: Apache-2.0
+
 -- Nyravio baseline schema
 -- This migration establishes the foundational tables for single-tenant mode.
 
