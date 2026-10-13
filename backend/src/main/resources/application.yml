@@ -23,3 +23,10 @@ management:
   endpoint:
     health:
       show-details: when-authorized
+
+nyravio:
+  tenant:
+    single-tenant: true
+    default-id: default
+  secret:
+    plain-allowed: false

@@ -17,6 +17,10 @@ spring:
     console:
       enabled: true
 
+nyravio:
+  secret:
+    plain-allowed: true
+
 logging:
   level:
     ai.evacortex.nyravio: DEBUG

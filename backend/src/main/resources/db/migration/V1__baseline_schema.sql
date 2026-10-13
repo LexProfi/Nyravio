@@ -5,10 +5,10 @@
 -- This migration establishes the foundational tables for single-tenant mode.
 
 CREATE TABLE IF NOT EXISTS admin_settings (
-    key       VARCHAR(255) NOT NULL PRIMARY KEY,
-    value     TEXT,
-    updated_by VARCHAR(255),
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    "key"       VARCHAR(255) NOT NULL PRIMARY KEY,
+    "value"     TEXT,
+    updated_by  VARCHAR(255),
+    updated_at  TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS users (

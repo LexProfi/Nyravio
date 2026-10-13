@@ -1,6 +1,6 @@
 spring:
   datasource:
-    url: jdbc:h2:mem:nyravio-test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
+    url: jdbc:h2:mem:nyravio-test;DB_CLOSE_DELAY=-1;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
     driver-class-name: org.h2.Driver
     username: sa
     password:
@@ -10,6 +10,13 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+
+nyravio:
+  tenant:
+    single-tenant: true
+    default-id: test-tenant
+  secret:
+    plain-allowed: true
 
 logging:
   level:
