@@ -1,0 +1,136 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.admin;
+
+import ai.evacortex.nyravio.tenant.TenantContext;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+/**
+ * Tenant-scoped administrative configuration with deep-merge write semantics.
+ *
+ * <p>Values are stored as JSON text. Writes recursively merge the incoming
+ * document on top of the existing one — fields not mentioned in the update
+ * are preserved. Arrays are replaced wholesale (they are atomic).
+ */
+@Service
+public class AdminConfigService {
+
+    private final AdminConfigRepository repository;
+    private final ObjectMapper objectMapper;
+
+    public AdminConfigService(AdminConfigRepository repository, ObjectMapper objectMapper) {
+        this.repository = repository;
+        this.objectMapper = objectMapper;
+    }
+
+    /**
+     * Returns the parsed JSON value for a config key in the current tenant,
+     * or empty if the key does not exist.
+     */
+    @Transactional(readOnly = true)
+    public Optional<JsonNode> read(String configKey) {
+        String tenantId = TenantContext.require();
+        return repository.findByTenantIdAndConfigKey(tenantId, configKey)
+                .map(entry -> parseJson(entry.getConfigValue()));
+    }
+
+    /**
+     * Returns all configuration entries for the current tenant.
+     */
+    @Transactional(readOnly = true)
+    public List<AdminConfigEntry> readAll() {
+        String tenantId = TenantContext.require();
+        return repository.findByTenantId(tenantId);
+    }
+
+    /**
+     * Deep-merges the incoming JSON value into the existing entry (or creates
+     * a new one). Fields present only in the existing value are preserved;
+     * nested objects are merged recursively; arrays are replaced wholesale.
+     */
+    @Transactional
+    public AdminConfigEntry write(String configKey, JsonNode incomingValue, String updatedBy) {
+        String tenantId = TenantContext.require();
+        AdminConfigEntry entry = repository.findByTenantIdAndConfigKey(tenantId, configKey)
+                .orElseGet(() -> new AdminConfigEntry(tenantId, configKey));
+
+        JsonNode existingValue = parseJson(entry.getConfigValue());
+        JsonNode merged = deepMerge(existingValue, incomingValue);
+
+        entry.setConfigValue(objectMapper.writeValueAsString(merged));
+        entry.setUpdatedBy(updatedBy);
+        entry.setUpdatedAt(Instant.now());
+        return repository.save(entry);
+    }
+
+    /**
+     * Deletes a config key for the current tenant.
+     */
+    @Transactional
+    public void delete(String configKey) {
+        String tenantId = TenantContext.require();
+        repository.deleteByTenantIdAndConfigKey(tenantId, configKey);
+    }
+
+    /**
+     * Recursively merges {@code incoming} on top of {@code existing}.
+     * <ul>
+     *   <li>Both objects: merge field-by-field recursively</li>
+     *   <li>Incoming present, existing absent: incoming wins</li>
+     *   <li>Both present but different node types: incoming wins</li>
+     *   <li>Arrays: incoming replaces existing wholesale</li>
+     * </ul>
+     */
+    JsonNode deepMerge(JsonNode existing, JsonNode incoming) {
+        if (existing == null || existing.isNull() || existing.isMissingNode()) {
+            return incoming;
+        }
+        if (incoming == null || incoming.isNull() || incoming.isMissingNode()) {
+            return existing;
+        }
+        if (!existing.isObject() || !incoming.isObject()) {
+            return incoming;
+        }
+
+        ObjectNode merged = (ObjectNode) existing.deepCopy();
+        for (Map.Entry<String, JsonNode> field : incoming.properties()) {
+            String fieldName = field.getKey();
+            JsonNode incomingChild = field.getValue();
+            JsonNode existingChild = merged.get(fieldName);
+
+            if (existingChild != null && existingChild.isObject() && incomingChild.isObject()) {
+                merged.set(fieldName, deepMerge(existingChild, incomingChild));
+            } else {
+                merged.set(fieldName, incomingChild.deepCopy());
+            }
+        }
+        return merged;
+    }
+
+    private JsonNode parseJson(String json) {
+        if (json == null || json.isBlank()) {
+            return objectMapper.createObjectNode();
+        }
+        return objectMapper.readTree(json);
+    }
+}
