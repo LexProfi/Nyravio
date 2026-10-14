@@ -30,14 +30,7 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-/**
- * Sets the ambient {@link TenantContext} for every request.
- * In single-tenant mode the configured default tenant is used unconditionally.
- * In multi-tenant mode the tenant is resolved from the X-Tenant-Id header.
- * Context is always cleared in the finally block. Tenant resolution errors
- * are handled within the filter to produce a canonical error response, since
- * {@code @RestControllerAdvice} does not intercept filter-level exceptions.
- */
+/** Resolves and sets the ambient {@link TenantContext} for every request. */
 @Component
 @Order(10)
 public class TenantFilter extends OncePerRequestFilter {
@@ -55,8 +48,12 @@ public class TenantFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        String path = request.getRequestURI();
-        return path.startsWith("/actuator/") || path.equals("/favicon.ico");
+        String path = request.getServletPath();
+        return path.startsWith("/actuator/")
+                || path.equals("/favicon.ico")
+                || path.equals("/api/auth/login")
+                || path.equals("/api/auth/refresh")
+                || path.equals("/api/setup");
     }
 
     @Override
@@ -64,8 +61,10 @@ public class TenantFilter extends OncePerRequestFilter {
                                     HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {
         try {
-            String tenantId = resolveTenant(request);
-            TenantContext.set(tenantId);
+            if (TenantContext.get() == null) {
+                String tenantId = resolveTenant(request);
+                TenantContext.set(tenantId);
+            }
             chain.doFilter(request, response);
         } catch (TenantResolutionException ex) {
             writeErrorResponse(request, response, ex);
@@ -82,8 +81,11 @@ public class TenantFilter extends OncePerRequestFilter {
         if (header == null || header.isBlank()) {
             throw new TenantResolutionException("Missing X-Tenant-Id header");
         }
+        if (!TenantProperties.TENANT_ID_PATTERN.matcher(header).matches()) {
+            throw new TenantResolutionException("Invalid X-Tenant-Id format");
+        }
         tenantRepository.findByIdAndStatus(header, TenantStatus.ACTIVE)
-                .orElseThrow(() -> new TenantResolutionException("Tenant not found or not active: " + header));
+                .orElseThrow(() -> new TenantResolutionException("Tenant not found or not active"));
         return header;
     }
 

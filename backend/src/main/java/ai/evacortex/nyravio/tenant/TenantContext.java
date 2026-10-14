@@ -14,11 +14,6 @@
  */
 package ai.evacortex.nyravio.tenant;
 
-/**
- * Request-scoped ambient tenant context backed by a ThreadLocal.
- * Set once per request by the tenant filter; cleared unconditionally
- * in all exit paths (success, exception, disconnect).
- */
 public final class TenantContext {
 
     private static final ThreadLocal<String> CURRENT = new ThreadLocal<>();

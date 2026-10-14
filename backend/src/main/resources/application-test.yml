@@ -16,6 +16,11 @@ nyravio:
     default-id: test-tenant
   secret:
     plain-allowed: true
+  identity:
+    signing-secret: plain:nyravio-test-signing-secret-at-least-32-bytes-long
+    access-token-seconds: 300
+    refresh-token-seconds: 3600
+    bcrypt-strength: 4
 
 logging:
   level:

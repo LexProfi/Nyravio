@@ -31,3 +31,8 @@ nyravio:
     default-id: default
   secret:
     plain-allowed: false
+  identity:
+    signing-secret: env:NYRAVIO_SIGNING_SECRET
+    access-token-seconds: 900
+    refresh-token-seconds: 604800
+    bcrypt-strength: 12

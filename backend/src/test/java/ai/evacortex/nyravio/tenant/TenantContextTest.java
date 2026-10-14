@@ -17,9 +17,15 @@ package ai.evacortex.nyravio.tenant;
 import static org.assertj.core.api.Assertions.*;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class TenantContextTest {
+
+    @BeforeEach
+    void setUp() {
+        TenantContext.clear();
+    }
 
     @AfterEach
     void cleanup() {

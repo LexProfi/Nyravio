@@ -14,12 +14,16 @@
  */
 package ai.evacortex.nyravio.tenant;
 
+import java.util.regex.Pattern;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties(prefix = "nyravio.tenant")
 public record TenantProperties(
         boolean singleTenant,
         String defaultId) {
+
+    public static final Pattern TENANT_ID_PATTERN =
+            Pattern.compile("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$");
 
     public TenantProperties {
         if (defaultId == null || defaultId.isBlank()) {

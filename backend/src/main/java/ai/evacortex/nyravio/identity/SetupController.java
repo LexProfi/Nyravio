@@ -1,0 +1,74 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.identity;
+
+import ai.evacortex.nyravio.tenant.TenantProperties;
+import jakarta.validation.Valid;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/** First-user setup endpoint. Returns 409 once the first user exists. */
+@RestController
+@RequestMapping("/api/setup")
+public class SetupController {
+
+    private static final Logger log = LoggerFactory.getLogger(SetupController.class);
+
+    private final UserRepository userRepository;
+    private final PasswordService passwordService;
+    private final TokenService tokenService;
+    private final TenantProperties tenantProperties;
+
+    public SetupController(UserRepository userRepository, PasswordService passwordService,
+                           TokenService tokenService, TenantProperties tenantProperties) {
+        this.userRepository = userRepository;
+        this.passwordService = passwordService;
+        this.tokenService = tokenService;
+        this.tenantProperties = tenantProperties;
+    }
+
+    @PostMapping
+    @Transactional(isolation = Isolation.SERIALIZABLE)
+    public ResponseEntity<LoginResponse> setup(@Valid @RequestBody SetupRequest request) {
+        String tenantId = tenantProperties.defaultId();
+
+        if (userRepository.existsByTenantId(tenantId)) {
+            log.warn("Setup rejected: users already exist for tenant {}", tenantId);
+            return ResponseEntity.status(HttpStatus.CONFLICT).build();
+        }
+
+        String normalizedEmail = request.email().toLowerCase(java.util.Locale.ROOT);
+        String passwordHash = passwordService.hash(request.password());
+        User user = new User(tenantId, normalizedEmail, request.displayName().strip(),
+                passwordHash, Role.SYSTEM_ADMIN);
+        userRepository.save(user);
+
+        TokenPair tokens = tokenService.issueTokens(user.getId(), tenantId, user.getRole());
+        LoginResponse response = new LoginResponse(
+                tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
+                user.getId(), user.getDisplayName(), user.getRole().name());
+
+        log.info("First user created via setup (userId={}, tenant={})", user.getId(), tenantId);
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+}
