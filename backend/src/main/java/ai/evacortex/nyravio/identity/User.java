@@ -28,7 +28,6 @@ import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
 
-/** Tenant-scoped user entity. */
 @Entity
 @Table(name = "users", uniqueConstraints = {
         @UniqueConstraint(name = "uq_users_tenant_email", columnNames = {"tenant_id", "email"})
@@ -82,6 +81,10 @@ public class User {
     @Column(name = "lockout_level", nullable = false)
     private int lockoutLevel = 0;
 
+    @JsonIgnore
+    @Column(name = "api_key_expires_at")
+    private Instant apiKeyExpiresAt;
+
     @Column(name = "last_active")
     private Instant lastActive;
 
@@ -126,6 +129,9 @@ public class User {
     public String getApiKeyHash() { return apiKeyHash; }
     public void setApiKeyHash(String apiKeyHash) { this.apiKeyHash = apiKeyHash; }
 
+    public Instant getApiKeyExpiresAt() { return apiKeyExpiresAt; }
+    public void setApiKeyExpiresAt(Instant apiKeyExpiresAt) { this.apiKeyExpiresAt = apiKeyExpiresAt; }
+
     public String getTotpSecret() { return totpSecret; }
     public void setTotpSecret(String totpSecret) { this.totpSecret = totpSecret; }
 
@@ -141,7 +147,6 @@ public class User {
     public int getLockoutLevel() { return lockoutLevel; }
     public void setLockoutLevel(int lockoutLevel) { this.lockoutLevel = lockoutLevel; }
 
-    /** Returns {@code true} if this account is currently locked at the given instant. */
     public boolean isLockedAt(Instant now) {
         return lockedUntil != null && now.isBefore(lockedUntil);
     }

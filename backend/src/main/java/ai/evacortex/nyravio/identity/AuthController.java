@@ -49,6 +49,9 @@ public class AuthController {
     private final TokenRevocationRepository revocationRepository;
     private final AccountLockoutService lockoutService;
     private final MfaService mfaService;
+    private final SessionService sessionService;
+    private final TrustedDeviceService trustedDeviceService;
+    private final MfaPolicyService mfaPolicyService;
     private final AuditService auditService;
     private final TenantProperties tenantProperties;
     private final TenantRepository tenantRepository;
@@ -57,14 +60,19 @@ public class AuthController {
     public AuthController(UserRepository userRepository, PasswordService passwordService,
                           TokenService tokenService, TokenRevocationRepository revocationRepository,
                           AccountLockoutService lockoutService, MfaService mfaService,
-                          AuditService auditService, TenantProperties tenantProperties,
-                          TenantRepository tenantRepository, IdentityProperties identityProperties) {
+                          SessionService sessionService, TrustedDeviceService trustedDeviceService,
+                          MfaPolicyService mfaPolicyService, AuditService auditService,
+                          TenantProperties tenantProperties, TenantRepository tenantRepository,
+                          IdentityProperties identityProperties) {
         this.userRepository = userRepository;
         this.passwordService = passwordService;
         this.tokenService = tokenService;
         this.revocationRepository = revocationRepository;
         this.lockoutService = lockoutService;
         this.mfaService = mfaService;
+        this.sessionService = sessionService;
+        this.trustedDeviceService = trustedDeviceService;
+        this.mfaPolicyService = mfaPolicyService;
         this.auditService = auditService;
         this.tenantProperties = tenantProperties;
         this.tenantRepository = tenantRepository;
@@ -127,14 +135,26 @@ public class AuthController {
         userRepository.save(user);
 
         if (user.isMfaEnabled()) {
-            String pendingToken = tokenService.issuePendingMfaToken(
-                    user.getId(), tenantId, user.getRole());
-            log.info("MFA challenge issued (userId={}, tenant={})", user.getId(), tenantId);
-            return ResponseEntity.ok(new MfaChallengeResponse(
-                    true, pendingToken, identityProperties.pendingMfaTokenSeconds()));
+            String trustedToken = httpRequest.getHeader("X-Trusted-Device-Token");
+            if (trustedToken != null && !trustedToken.isBlank()
+                    && trustedDeviceService.verifyTrustedDevice(trustedToken, user.getId())) {
+                log.info("MFA bypassed via trusted device (userId={}, tenant={})", user.getId(), tenantId);
+            } else {
+                String pendingToken = tokenService.issuePendingMfaToken(
+                        user.getId(), tenantId, user.getRole());
+                log.info("MFA challenge issued (userId={}, tenant={})", user.getId(), tenantId);
+                return ResponseEntity.ok(new MfaChallengeResponse(
+                        true, pendingToken, identityProperties.pendingMfaTokenSeconds()));
+            }
+        } else if (mfaPolicyService.isMfaRequired(tenantId)) {
+            throw new MfaEnrollmentRequiredException();
         }
 
         TokenPair tokens = tokenService.issueTokens(user.getId(), tenantId, user.getRole());
+        Instant sessionExpiry = Instant.now().plusSeconds(identityProperties.refreshTokenSeconds());
+        sessionService.createSession(user.getId(), tenantId, tokens.refreshJti(), tokens.accessJti(),
+                httpRequest.getHeader("User-Agent"), sourceAddress, sessionExpiry);
+
         LoginResponse response = new LoginResponse(
                 tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
                 user.getId(), user.getDisplayName(), user.getRole().name());
@@ -204,9 +224,26 @@ public class AuthController {
         userRepository.save(user);
 
         TokenPair tokens = tokenService.issueTokens(user.getId(), claims.tenantId(), user.getRole());
+        Instant sessionExpiry = Instant.now().plusSeconds(identityProperties.refreshTokenSeconds());
+        String userAgent = httpRequest.getHeader("User-Agent");
+        sessionService.createSession(user.getId(), claims.tenantId(), tokens.refreshJti(), tokens.accessJti(),
+                userAgent, sourceAddress, sessionExpiry);
+
+        String trustedDeviceToken = null;
+        if (request.shouldTrustDevice()) {
+            trustedDeviceToken = trustedDeviceService.createTrustedDevice(
+                    user.getId(), claims.tenantId(), null, userAgent, sourceAddress);
+            auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.DEVICE_TRUSTED,
+                            AuditResourceType.USER)
+                    .actorId(user.getId())
+                    .resourceId(user.getId())
+                    .sourceAddress(sourceAddress)
+                    .build());
+        }
+
         LoginResponse response = new LoginResponse(
                 tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
-                user.getId(), user.getDisplayName(), user.getRole().name());
+                user.getId(), user.getDisplayName(), user.getRole().name(), trustedDeviceToken);
 
         auditService.record(AuditEntry.builder(claims.tenantId(),
                         isRecovery ? AuditAction.RECOVERY_CODE_USED : AuditAction.MFA_VERIFY_SUCCESS,
@@ -256,6 +293,8 @@ public class AuthController {
                 claims.jti(), user.getId(), user.getTenantId(), claims.expiresAt()));
 
         TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(), user.getRole());
+        sessionService.updateSessionTokens(claims.jti(), tokens.refreshJti(), tokens.accessJti());
+
         LoginResponse response = new LoginResponse(
                 tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
                 user.getId(), user.getDisplayName(), user.getRole().name());

@@ -16,7 +16,6 @@ package ai.evacortex.nyravio.identity;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
-/** Identity and access configuration. */
 @ConfigurationProperties(prefix = "nyravio.identity")
 public record IdentityProperties(
         String signingSecret,
@@ -26,7 +25,11 @@ public record IdentityProperties(
         int lockoutThreshold,
         long initialLockoutMinutes,
         long maxLockoutMinutes,
-        long pendingMfaTokenSeconds
+        long pendingMfaTokenSeconds,
+        int trustedDeviceTtlDays,
+        int passwordHistorySize,
+        int passwordResetRateLimitPerHour,
+        int maxSessionsPerUser
 ) {
     public IdentityProperties {
         if (accessTokenSeconds <= 0) accessTokenSeconds = 900;
@@ -40,5 +43,8 @@ public record IdentityProperties(
         if (initialLockoutMinutes <= 0) initialLockoutMinutes = 15;
         if (maxLockoutMinutes <= 0) maxLockoutMinutes = 60;
         if (pendingMfaTokenSeconds <= 0) pendingMfaTokenSeconds = 300;
+        if (trustedDeviceTtlDays <= 0) trustedDeviceTtlDays = 30;
+        if (passwordHistorySize <= 0) passwordHistorySize = 5;
+        if (passwordResetRateLimitPerHour <= 0) passwordResetRateLimitPerHour = 3;
     }
 }

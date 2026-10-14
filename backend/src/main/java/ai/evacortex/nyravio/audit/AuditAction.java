@@ -14,10 +14,6 @@
  */
 package ai.evacortex.nyravio.audit;
 
-/**
- * Symbolic action verbs for audit log entries. The set grows slowly
- * as new consequential operations are added to the platform.
- */
 public enum AuditAction {
     CREATED,
     UPDATED,
@@ -41,5 +37,13 @@ public enum AuditAction {
     MFA_VERIFY_SUCCESS,
     MFA_VERIFY_FAILED,
     RECOVERY_CODE_USED,
-    RECOVERY_CODES_REGENERATED
+    RECOVERY_CODES_REGENERATED,
+    DEVICE_TRUSTED,
+    DEVICE_REVOKED,
+    PASSWORD_RESET_REQUESTED,
+    PASSWORD_RESET_CONFIRMED,
+    SESSION_REVOKED,
+    API_KEY_GENERATED,
+    API_KEY_REVOKED,
+    REAUTH_FAILED
 }

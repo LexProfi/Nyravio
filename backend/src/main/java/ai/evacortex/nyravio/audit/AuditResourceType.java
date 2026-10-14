@@ -14,10 +14,6 @@
  */
 package ai.evacortex.nyravio.audit;
 
-/**
- * Resource types that audit log entries can reference.
- * Each type pairs with a subset of {@link AuditAction} values.
- */
 public enum AuditResourceType {
     USER,
     MODEL,
@@ -34,5 +30,6 @@ public enum AuditResourceType {
     TENANT,
     CREDENTIAL,
     WEBHOOK,
-    GROUP
+    GROUP,
+    SESSION
 }

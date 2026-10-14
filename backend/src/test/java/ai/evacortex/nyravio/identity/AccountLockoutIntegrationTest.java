@@ -80,7 +80,6 @@ class AccountLockoutIntegrationTest {
                     .andExpect(status().isUnauthorized());
         }
 
-        // 6th attempt with correct password should still fail (locked)
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -96,7 +95,6 @@ class AccountLockoutIntegrationTest {
 
     @Test
     void lockedAccountReturnsSameErrorAsWrongPassword() throws Exception {
-        // Wrong password response
         MvcResult wrongPwResult = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -105,14 +103,12 @@ class AccountLockoutIntegrationTest {
                 .andExpect(status().isUnauthorized())
                 .andReturn();
 
-        // Lock the account
         User user = userRepository.findByTenantIdAndEmail("test-tenant", "lockout@example.com")
                 .orElseThrow();
         user.setLockedUntil(Instant.now().plusSeconds(900));
         user.setLockoutLevel(1);
         userRepository.save(user);
 
-        // Locked account response
         MvcResult lockedResult = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -121,7 +117,6 @@ class AccountLockoutIntegrationTest {
                 .andExpect(status().isUnauthorized())
                 .andReturn();
 
-        // Responses must be identical (no info leak)
         assertThat(wrongPwResult.getResponse().getStatus())
                 .isEqualTo(lockedResult.getResponse().getStatus());
         assertThat(wrongPwResult.getResponse().getContentAsString())
@@ -130,7 +125,6 @@ class AccountLockoutIntegrationTest {
 
     @Test
     void successfulLoginResetsCounterAndEscalation() throws Exception {
-        // Fail 3 times
         for (int i = 0; i < 3; i++) {
             mockMvc.perform(post("/api/auth/login")
                             .contentType(MediaType.APPLICATION_JSON)
@@ -140,7 +134,6 @@ class AccountLockoutIntegrationTest {
                     .andExpect(status().isUnauthorized());
         }
 
-        // Successful login
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -157,7 +150,6 @@ class AccountLockoutIntegrationTest {
 
     @Test
     void adminUnlockResetsLockout() throws Exception {
-        // Lock the account
         User user = userRepository.findByTenantIdAndEmail("test-tenant", "lockout@example.com")
                 .orElseThrow();
         user.setFailedLoginAttempts(0);
@@ -165,7 +157,6 @@ class AccountLockoutIntegrationTest {
         user.setLockoutLevel(2);
         userRepository.save(user);
 
-        // Get admin token
         MvcResult adminLogin = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -177,7 +168,6 @@ class AccountLockoutIntegrationTest {
         JsonNode adminBody = objectMapper.readTree(adminLogin.getResponse().getContentAsString());
         String adminToken = adminBody.get("accessToken").stringValue();
 
-        // Admin unlock
         mockMvc.perform(post("/api/admin/users/" + user.getId() + "/unlock")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
                 .andExpect(status().isNoContent());
@@ -187,7 +177,6 @@ class AccountLockoutIntegrationTest {
         assertThat(updated.getLockedUntil()).isNull();
         assertThat(updated.getLockoutLevel()).isZero();
 
-        // User can now log in
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -202,7 +191,6 @@ class AccountLockoutIntegrationTest {
                 passwordService.hash("regularPass123"), Role.USER);
         userRepository.save(regularUser);
 
-        // Get regular user token
         MvcResult login = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""

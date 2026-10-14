@@ -21,11 +21,6 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-/**
- * Periodically purges expired token revocation entries per spec §3.9.
- * Entries whose {@code expiresAt} has passed are no longer needed because
- * the token would be rejected on expiration grounds anyway.
- */
 @Component
 public class TokenRevocationCleanupScheduler {
 

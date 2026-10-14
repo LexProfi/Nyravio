@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test;
 class AccountLockoutServiceTest {
 
     private final AccountLockoutService service = new AccountLockoutService(
-            new IdentityProperties(null, 0, 0, 4, 5, 15, 60, 0));
+            new IdentityProperties(null, 0, 0, 4, 5, 15, 60, 0, 0, 0, 0, 0));
 
     private User createUser() {
         return new User("test-tenant", "test@example.com", "Test", "hash", Role.USER);
@@ -63,7 +63,6 @@ class AccountLockoutServiceTest {
         for (int i = 0; i < 4; i++) {
             assertThat(service.recordFailedAttempt(user)).isFalse();
         }
-        // 5th attempt triggers lockout
         boolean locked = service.recordFailedAttempt(user);
         assertThat(locked).isTrue();
         assertThat(user.getLockedUntil()).isNotNull();
@@ -76,14 +75,12 @@ class AccountLockoutServiceTest {
     void lockoutEscalatesDuration() {
         User user = createUser();
 
-        // First lockout — 15 minutes
         for (int i = 0; i < 5; i++) service.recordFailedAttempt(user);
         Instant firstLockout = user.getLockedUntil();
         assertThat(firstLockout).isBetween(
                 Instant.now().plus(14, ChronoUnit.MINUTES),
                 Instant.now().plus(16, ChronoUnit.MINUTES));
 
-        // Simulate lockout expiry, then second lockout — 30 minutes
         user.setLockedUntil(Instant.now().minus(1, ChronoUnit.SECONDS));
         for (int i = 0; i < 5; i++) service.recordFailedAttempt(user);
         Instant secondLockout = user.getLockedUntil();
@@ -91,7 +88,6 @@ class AccountLockoutServiceTest {
                 Instant.now().plus(29, ChronoUnit.MINUTES),
                 Instant.now().plus(31, ChronoUnit.MINUTES));
 
-        // Third lockout — 60 minutes (max)
         user.setLockedUntil(Instant.now().minus(1, ChronoUnit.SECONDS));
         for (int i = 0; i < 5; i++) service.recordFailedAttempt(user);
         Instant thirdLockout = user.getLockedUntil();
@@ -103,11 +99,10 @@ class AccountLockoutServiceTest {
     @Test
     void lockoutCapsAtMaxDuration() {
         User user = createUser();
-        user.setLockoutLevel(10); // well past max
+        user.setLockoutLevel(10);
 
         for (int i = 0; i < 5; i++) service.recordFailedAttempt(user);
         Instant lockedUntil = user.getLockedUntil();
-        // Should still be capped at 60 minutes
         assertThat(lockedUntil).isBetween(
                 Instant.now().plus(59, ChronoUnit.MINUTES),
                 Instant.now().plus(61, ChronoUnit.MINUTES));

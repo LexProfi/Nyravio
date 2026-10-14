@@ -62,16 +62,12 @@ class TokenRevocationCacheServiceTest {
 
     @Test
     void refreshesAfterInvalidation() {
-        // Initially not revoked
         assertThat(cacheService.isRevoked("new-jti")).isFalse();
 
-        // Add revocation entry
         revocationRepository.save(new TokenRevocation(
                 "new-jti", "user1", "test-tenant",
                 Instant.now().plusSeconds(3600)));
 
-        // Still cached as not-revoked (within TTL)
-        // After invalidation, should see the new entry
         cacheService.invalidate();
         assertThat(cacheService.isRevoked("new-jti")).isTrue();
     }

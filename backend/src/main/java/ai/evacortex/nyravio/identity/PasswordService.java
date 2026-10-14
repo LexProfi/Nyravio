@@ -24,10 +24,6 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 
-/**
- * BCrypt password hashing, verification and policy enforcement.
- * Note: BCrypt truncates input at 72 bytes.
- */
 @Service
 public class PasswordService {
 
@@ -44,7 +40,6 @@ public class PasswordService {
         this.dummyHash = encoder.encode("dummy-password-for-timing-safety");
     }
 
-    /** @throws PasswordPolicyException if the password violates the policy */
     public String hash(String rawPassword) {
         validatePolicy(rawPassword);
         return encoder.encode(rawPassword);
@@ -54,7 +49,6 @@ public class PasswordService {
         return encoder.matches(rawPassword, storedHash);
     }
 
-    /** Constant-time comparison against a dummy hash to prevent timing-based user enumeration. */
     public void verifyDummy(String rawPassword) {
         encoder.matches(rawPassword, dummyHash);
     }

@@ -40,3 +40,7 @@ nyravio:
     initial-lockout-minutes: 15
     max-lockout-minutes: 60
     pending-mfa-token-seconds: 300
+    trusted-device-ttl-days: 30
+    password-history-size: 5
+    password-reset-rate-limit-per-hour: 3
+    max-sessions-per-user: -1

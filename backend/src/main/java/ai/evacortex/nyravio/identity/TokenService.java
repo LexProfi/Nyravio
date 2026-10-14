@@ -36,7 +36,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
-/** HMAC-signed JWT issuance and validation. Fails fast if the signing secret is missing or too short. */
 @Service
 public class TokenService {
 
@@ -94,7 +93,7 @@ public class TokenService {
         String refreshToken = buildToken(userId, tenantId, role, TokenType.REFRESH,
                 refreshJti, now, Duration.ofSeconds(properties.refreshTokenSeconds()));
 
-        return new TokenPair(accessToken, refreshToken, properties.accessTokenSeconds());
+        return new TokenPair(accessToken, refreshToken, properties.accessTokenSeconds(), accessJti, refreshJti);
     }
 
     public String issuePendingMfaToken(String userId, String tenantId, Role role) {
@@ -104,7 +103,6 @@ public class TokenService {
                 jti, now, Duration.ofSeconds(properties.pendingMfaTokenSeconds()));
     }
 
-    /** Returns parsed claims, or {@code null} if the token is invalid, expired, or tampered. */
     public TokenClaims validate(String token) {
         if (token == null || token.isEmpty()) {
             return null;

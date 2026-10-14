@@ -14,6 +14,8 @@
  */
 package ai.evacortex.nyravio.config;
 
+import ai.evacortex.nyravio.identity.ApiKeyAuthenticationFilter;
+import ai.evacortex.nyravio.identity.ApiKeyService;
 import ai.evacortex.nyravio.identity.JwtAuthenticationFilter;
 import ai.evacortex.nyravio.identity.TokenRevocationCacheService;
 import ai.evacortex.nyravio.identity.TokenService;
@@ -36,11 +38,14 @@ public class SecurityConfig {
 
     private final TokenService tokenService;
     private final TokenRevocationCacheService revocationCache;
+    private final ApiKeyService apiKeyService;
 
     public SecurityConfig(TokenService tokenService,
-                          TokenRevocationCacheService revocationCache) {
+                          TokenRevocationCacheService revocationCache,
+                          ApiKeyService apiKeyService) {
         this.tokenService = tokenService;
         this.revocationCache = revocationCache;
+        this.apiKeyService = apiKeyService;
     }
 
     @Bean
@@ -53,13 +58,17 @@ public class SecurityConfig {
                                 response.sendError(HttpServletResponse.SC_UNAUTHORIZED)))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/mfa/verify").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/password-reset/request", "/api/auth/password-reset/confirm").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/setup").permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                         .requestMatchers(HttpMethod.GET, "/favicon.ico").permitAll()
                         .anyRequest().authenticated())
                 .addFilterBefore(
                         new JwtAuthenticationFilter(tokenService, revocationCache),
-                        UsernamePasswordAuthenticationFilter.class);
+                        UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(
+                        new ApiKeyAuthenticationFilter(apiKeyService),
+                        JwtAuthenticationFilter.class);
         return http.build();
     }
 }

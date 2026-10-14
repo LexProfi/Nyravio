@@ -14,4 +14,5 @@
  */
 package ai.evacortex.nyravio.identity;
 
-public record TokenPair(String accessToken, String refreshToken, long expiresIn) {}
+public record TokenPair(String accessToken, String refreshToken, long expiresIn,
+                        String accessJti, String refreshJti) {}

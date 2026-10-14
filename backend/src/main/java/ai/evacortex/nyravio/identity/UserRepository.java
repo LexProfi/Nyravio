@@ -21,6 +21,8 @@ public interface UserRepository extends JpaRepository<User, String> {
 
     Optional<User> findByTenantIdAndEmail(String tenantId, String email);
 
+    Optional<User> findByApiKeyHash(String apiKeyHash);
+
     boolean existsByTenantId(String tenantId);
 
     long countByTenantId(String tenantId);

@@ -19,5 +19,10 @@ import jakarta.validation.constraints.NotBlank;
 public record MfaLoginRequest(
         @NotBlank String mfaPendingToken,
         String totpCode,
-        String recoveryCode
-) {}
+        String recoveryCode,
+        Boolean trustDevice
+) {
+    public boolean shouldTrustDevice() {
+        return Boolean.TRUE.equals(trustDevice);
+    }
+}

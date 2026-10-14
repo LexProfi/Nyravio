@@ -20,7 +20,6 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
 
-/** Revoked token record. Entries are purged after the token's expiration. */
 @Entity
 @Table(name = "token_revocations")
 public class TokenRevocation {

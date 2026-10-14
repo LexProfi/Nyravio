@@ -18,11 +18,6 @@ import java.time.Duration;
 import java.time.Instant;
 import org.springframework.stereotype.Service;
 
-/**
- * Account lockout logic per spec §3.22: escalating lockout after repeated
- * failed login attempts. Mutates the {@link User} entity in place — the
- * caller is responsible for persisting changes within a transaction.
- */
 @Service
 public class AccountLockoutService {
 
@@ -36,17 +31,10 @@ public class AccountLockoutService {
         this.maxMinutes = properties.maxLockoutMinutes();
     }
 
-    /** Returns {@code true} if the account is currently locked. */
     public boolean isLocked(User user) {
         return user.isLockedAt(Instant.now());
     }
 
-    /**
-     * Records a failed login attempt. If the threshold is reached, locks the
-     * account with an escalating duration and resets the attempt counter.
-     *
-     * @return {@code true} if this attempt triggered a new lockout
-     */
     public boolean recordFailedAttempt(User user) {
         int attempts = user.getFailedLoginAttempts() + 1;
         user.setFailedLoginAttempts(attempts);
@@ -61,12 +49,10 @@ public class AccountLockoutService {
         return false;
     }
 
-    /** Clears all lockout state after a successful login. */
     public void resetOnSuccess(User user) {
         clearLockoutState(user);
     }
 
-    /** Clears all lockout state via administrative action. */
     public void adminUnlock(User user) {
         clearLockoutState(user);
     }
@@ -83,7 +69,6 @@ public class AccountLockoutService {
     }
 
     private long computeLockoutMinutes(int level) {
-        // Escalate by doubling from initialMinutes, capped at maxMinutes
         long minutes = initialMinutes * (1L << Math.min(level, 30));
         return Math.min(minutes, maxMinutes);
     }

@@ -17,5 +17,6 @@ package ai.evacortex.nyravio.identity;
 public enum TokenType {
     ACCESS,
     REFRESH,
-    PENDING_MFA
+    PENDING_MFA,
+    API_KEY
 }

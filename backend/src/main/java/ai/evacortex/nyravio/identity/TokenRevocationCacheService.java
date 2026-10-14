@@ -21,11 +21,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
-/**
- * In-memory cache of revoked token JTIs with a ~30-second TTL.
- * Provides fast revocation checks on the hot authentication path
- * per spec §3.9 without hitting the database on every request.
- */
 @Service
 public class TokenRevocationCacheService {
 
@@ -41,7 +36,6 @@ public class TokenRevocationCacheService {
         this.repository = repository;
     }
 
-    /** Returns {@code true} if the given JTI is on the revocation list. */
     public boolean isRevoked(String jti) {
         refreshIfStale();
         return cachedJtis.contains(jti);
@@ -63,7 +57,6 @@ public class TokenRevocationCacheService {
         }
     }
 
-    // visible for testing
     void invalidate() {
         lastRefresh = Instant.EPOCH;
     }

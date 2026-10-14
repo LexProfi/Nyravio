@@ -28,7 +28,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Administrative user management endpoints. */
 @RestController
 @RequestMapping("/api/admin/users")
 public class UserAdminController {
@@ -59,7 +58,6 @@ public class UserAdminController {
 
         User user = userOpt.get();
 
-        // Cross-tenant isolation: return 404 to avoid revealing existence
         if (!user.getTenantId().equals(adminTenantId)) {
             return ResponseEntity.notFound().build();
         }

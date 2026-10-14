@@ -65,7 +65,6 @@ class RefreshTokenRotationTest {
 
     @Test
     void refreshRevokesOldRefreshToken() throws Exception {
-        // Login to get initial tokens
         MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -77,7 +76,6 @@ class RefreshTokenRotationTest {
         JsonNode loginBody = objectMapper.readTree(loginResult.getResponse().getContentAsString());
         String originalRefreshToken = loginBody.get("refreshToken").stringValue();
 
-        // Refresh — this should revoke the old refresh token
         MvcResult refreshResult = mockMvc.perform(post("/api/auth/refresh")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"refreshToken\":\"" + originalRefreshToken + "\"}"))
@@ -90,7 +88,6 @@ class RefreshTokenRotationTest {
         String newRefreshToken = refreshBody.get("refreshToken").stringValue();
         assertThat(newRefreshToken).isNotEqualTo(originalRefreshToken);
 
-        // Attempt to reuse the original refresh token — should be rejected
         mockMvc.perform(post("/api/auth/refresh")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"refreshToken\":\"" + originalRefreshToken + "\"}"))
@@ -120,7 +117,6 @@ class RefreshTokenRotationTest {
                 .andExpect(jsonPath("$.role").value("USER"))
                 .andReturn();
 
-        // Verify the new refresh token works for another refresh
         JsonNode refreshBody = objectMapper.readTree(refreshResult.getResponse().getContentAsString());
         String newRefreshToken = refreshBody.get("refreshToken").stringValue();
 

@@ -104,10 +104,8 @@ class LogoutIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isNoContent());
 
-        // Invalidate cache so the revocation is visible
         revocationCache.invalidate();
 
-        // Token should now be rejected
         mockMvc.perform(get("/api/some-protected-resource")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isUnauthorized());

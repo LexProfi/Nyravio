@@ -14,11 +14,20 @@
  */
 package ai.evacortex.nyravio.identity;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public record LoginResponse(
         String accessToken,
         String refreshToken,
         long expiresIn,
         String userId,
         String displayName,
-        String role
-) {}
+        String role,
+        String trustedDeviceToken
+) {
+    public LoginResponse(String accessToken, String refreshToken, long expiresIn,
+                         String userId, String displayName, String role) {
+        this(accessToken, refreshToken, expiresIn, userId, displayName, role, null);
+    }
+}
