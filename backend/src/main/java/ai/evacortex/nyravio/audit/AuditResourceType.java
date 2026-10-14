@@ -32,5 +32,6 @@ public enum AuditResourceType {
     WEBHOOK,
     GROUP,
     SESSION,
-    FEDERATION_PROVIDER
+    FEDERATION_PROVIDER,
+    PERMISSION
 }
