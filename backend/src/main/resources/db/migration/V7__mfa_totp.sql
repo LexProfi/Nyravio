@@ -1,4 +1,3 @@
--- MFA/TOTP support (spec §3.20)
 ALTER TABLE users ADD COLUMN totp_secret VARCHAR(255);
 ALTER TABLE users ADD COLUMN mfa_enabled BOOLEAN NOT NULL DEFAULT FALSE;
 

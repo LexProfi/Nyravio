@@ -31,10 +31,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/**
- * MFA enrollment and recovery code management endpoints.
- * All endpoints require an authenticated session (ACCESS token).
- */
 @RestController
 @RequestMapping("/api/mfa")
 public class MfaController {
@@ -52,7 +48,6 @@ public class MfaController {
         this.auditService = auditService;
     }
 
-    /** Starts MFA enrollment: generates TOTP secret and returns it with a QR code URI. */
     @PostMapping("/enroll")
     @Transactional
     public ResponseEntity<MfaEnrollResponse> enroll(HttpServletRequest request) {
@@ -75,7 +70,6 @@ public class MfaController {
         return ResponseEntity.ok(response);
     }
 
-    /** Confirms enrollment by verifying the first TOTP code. Returns recovery codes on success. */
     @PostMapping("/enroll/verify")
     @Transactional
     public ResponseEntity<MfaRecoveryCodesResponse> verifyEnrollment(
@@ -106,7 +100,6 @@ public class MfaController {
         return ResponseEntity.ok(new MfaRecoveryCodesResponse(codes));
     }
 
-    /** Regenerates recovery codes, invalidating all previous ones. */
     @PostMapping("/recovery-codes/regenerate")
     @Transactional
     public ResponseEntity<MfaRecoveryCodesResponse> regenerateRecoveryCodes(HttpServletRequest request) {

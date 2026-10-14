@@ -25,6 +25,7 @@ import ai.evacortex.nyravio.tenant.TenantStatus;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.time.Instant;
+import java.util.Locale;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -36,18 +37,11 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/**
- * Authentication endpoints: login, token refresh, logout, and MFA verification.
- * All authentication failures produce a generic 401 to prevent information leakage.
- */
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
 
     private static final Logger log = LoggerFactory.getLogger(AuthController.class);
-    @SuppressWarnings("rawtypes")
-    private static final ResponseEntity UNAUTHORIZED =
-            ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
 
     private final UserRepository userRepository;
     private final PasswordService passwordService;
@@ -79,14 +73,13 @@ public class AuthController {
 
     @PostMapping("/login")
     @Transactional
-    @SuppressWarnings("unchecked")
     public ResponseEntity<?> login(
             @Valid @RequestBody LoginRequest request,
             @RequestHeader(value = "X-Tenant-Id", required = false) String tenantHeader,
             HttpServletRequest httpRequest) {
 
         String tenantId = resolveTenant(tenantHeader);
-        String normalizedEmail = request.email().toLowerCase(java.util.Locale.ROOT);
+        String normalizedEmail = request.email().toLowerCase(Locale.ROOT);
         String sourceAddress = httpRequest.getRemoteAddr();
 
         var userOpt = userRepository.findByTenantIdAndEmail(tenantId, normalizedEmail);
@@ -94,24 +87,23 @@ public class AuthController {
             passwordService.verifyDummy(request.password());
             log.debug("Login failed: user not found (tenant={})", tenantId);
             auditLoginFailed(tenantId, null, sourceAddress, "user_not_found");
-            return UNAUTHORIZED;
+            return unauthorized();
         }
 
         User user = userOpt.get();
 
-        // Account lockout check — still verify password for timing safety
         if (lockoutService.isLocked(user)) {
             passwordService.verify(request.password(), user.getPasswordHash());
             log.debug("Login failed: account locked (userId={})", user.getId());
             auditLoginFailed(tenantId, user.getId(), sourceAddress, "account_locked");
-            return UNAUTHORIZED;
+            return unauthorized();
         }
 
         if (!user.isEnabled()) {
             passwordService.verify(request.password(), user.getPasswordHash());
             log.debug("Login failed: account disabled (userId={})", user.getId());
             auditLoginFailed(tenantId, user.getId(), sourceAddress, "account_disabled");
-            return UNAUTHORIZED;
+            return unauthorized();
         }
 
         if (!passwordService.verify(request.password(), user.getPasswordHash())) {
@@ -127,15 +119,13 @@ public class AuthController {
                         .sourceAddress(sourceAddress)
                         .build());
             }
-            return UNAUTHORIZED;
+            return unauthorized();
         }
 
-        // Password verified — reset lockout
         lockoutService.resetOnSuccess(user);
         user.setLastActive(Instant.now());
         userRepository.save(user);
 
-        // If MFA is enabled, issue a short-lived pending token instead of full access
         if (user.isMfaEnabled()) {
             String pendingToken = tokenService.issuePendingMfaToken(
                     user.getId(), tenantId, user.getRole());
@@ -144,7 +134,6 @@ public class AuthController {
                     true, pendingToken, identityProperties.pendingMfaTokenSeconds()));
         }
 
-        // No MFA — issue full tokens
         TokenPair tokens = tokenService.issueTokens(user.getId(), tenantId, user.getRole());
         LoginResponse response = new LoginResponse(
                 tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
@@ -160,10 +149,8 @@ public class AuthController {
         return ResponseEntity.ok(response);
     }
 
-    /** Second step of MFA login: validates TOTP code or recovery code against a PENDING_MFA token. */
     @PostMapping("/mfa/verify")
     @Transactional
-    @SuppressWarnings("unchecked")
     public ResponseEntity<?> verifyMfa(
             @Valid @RequestBody MfaLoginRequest request,
             HttpServletRequest httpRequest) {
@@ -172,12 +159,12 @@ public class AuthController {
 
         TokenClaims claims = tokenService.validate(request.mfaPendingToken());
         if (claims == null || claims.tokenType() != TokenType.PENDING_MFA) {
-            return UNAUTHORIZED;
+            return unauthorized();
         }
 
         var userOpt = userRepository.findById(claims.subject());
         if (userOpt.isEmpty() || !userOpt.get().isEnabled() || !userOpt.get().isMfaEnabled()) {
-            return UNAUTHORIZED;
+            return unauthorized();
         }
 
         User user = userOpt.get();
@@ -209,10 +196,9 @@ public class AuthController {
                         .build());
             }
             log.debug("MFA verification failed (userId={})", user.getId());
-            return UNAUTHORIZED;
+            return unauthorized();
         }
 
-        // MFA verified — reset lockout and issue full tokens
         lockoutService.resetOnSuccess(user);
         user.setLastActive(Instant.now());
         userRepository.save(user);
@@ -245,17 +231,17 @@ public class AuthController {
     public ResponseEntity<LoginResponse> refresh(@Valid @RequestBody RefreshRequest request) {
         TokenClaims claims = tokenService.validate(request.refreshToken());
         if (claims == null || claims.tokenType() != TokenType.REFRESH) {
-            return UNAUTHORIZED;
+            return unauthorized();
         }
 
         if (revocationRepository.existsByJti(claims.jti())) {
             log.debug("Refresh rejected: token revoked (jti={})", claims.jti());
-            return UNAUTHORIZED;
+            return unauthorized();
         }
 
         var userOpt = userRepository.findById(claims.subject());
         if (userOpt.isEmpty() || !userOpt.get().isEnabled()) {
-            return UNAUTHORIZED;
+            return unauthorized();
         }
 
         User user = userOpt.get();
@@ -263,10 +249,9 @@ public class AuthController {
         if (!claims.tenantId().equals(user.getTenantId())) {
             log.debug("Refresh rejected: tenant mismatch (token={}, user={})",
                     claims.tenantId(), user.getTenantId());
-            return UNAUTHORIZED;
+            return unauthorized();
         }
 
-        // Revoke the old refresh token (rotation per spec §3.7/§3.9)
         revocationRepository.save(new TokenRevocation(
                 claims.jti(), user.getId(), user.getTenantId(), claims.expiresAt()));
 
@@ -298,6 +283,10 @@ public class AuthController {
 
         log.info("Logout (userId={}, tenant={})", claims.subject(), claims.tenantId());
         return ResponseEntity.noContent().build();
+    }
+
+    private static <T> ResponseEntity<T> unauthorized() {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
     }
 
     private void auditLoginFailed(String tenantId, String userId, String sourceAddress, String reason) {

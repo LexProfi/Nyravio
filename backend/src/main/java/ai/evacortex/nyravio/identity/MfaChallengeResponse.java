@@ -14,5 +14,4 @@
  */
 package ai.evacortex.nyravio.identity;
 
-/** Response returned when login succeeds but MFA verification is required. */
 public record MfaChallengeResponse(boolean mfaRequired, String mfaPendingToken, long pendingTokenExpiresIn) {}

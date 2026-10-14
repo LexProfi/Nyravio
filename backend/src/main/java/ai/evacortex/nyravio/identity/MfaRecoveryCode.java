@@ -21,7 +21,6 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
 
-/** Single-use MFA recovery code. Stored as a SHA-256 hash for security. */
 @Entity
 @Table(name = "mfa_recovery_codes")
 public class MfaRecoveryCode {

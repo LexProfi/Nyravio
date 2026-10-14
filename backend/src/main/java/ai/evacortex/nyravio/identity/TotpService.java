@@ -25,16 +25,13 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Locale;
 import javax.crypto.Cipher;
 import javax.crypto.Mac;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.stereotype.Service;
 
-/**
- * TOTP (RFC 6238) generation and validation using HMAC-SHA1.
- * Also handles AES-GCM encryption of TOTP secrets at rest.
- */
 @Service
 public class TotpService {
 
@@ -42,12 +39,12 @@ public class TotpService {
     private static final int TIME_STEP_SECONDS = 30;
     private static final int CODE_DIGITS = 6;
     private static final int TOLERANCE_STEPS = 1;
+    private static final int CODE_MODULUS = 1_000_000;
     private static final String HMAC_ALGORITHM = "HmacSHA1";
     private static final String AES_ALGORITHM = "AES/GCM/NoPadding";
     private static final int GCM_IV_BYTES = 12;
     private static final int GCM_TAG_BITS = 128;
     private static final String ISSUER = "Nyravio";
-
     private static final char[] BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".toCharArray();
 
     private final SecureRandom secureRandom = new SecureRandom();
@@ -63,8 +60,7 @@ public class TotpService {
 
     @PostConstruct
     void init() {
-        String secretRef = properties.signingSecret();
-        String resolved = secretService.resolve(secretRef);
+        String resolved = secretService.resolve(properties.signingSecret());
         byte[] secretBytes = resolved.getBytes(StandardCharsets.UTF_8);
         try {
             MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
@@ -78,14 +74,12 @@ public class TotpService {
         }
     }
 
-    /** Generates a new random TOTP shared secret (20 bytes, Base32-encoded). */
     public String generateSecret() {
         byte[] secret = new byte[SECRET_BYTES];
         secureRandom.nextBytes(secret);
         return base32Encode(secret);
     }
 
-    /** Builds an otpauth:// URI for QR code generation. */
     public String generateOtpAuthUri(String base32Secret, String accountName) {
         return "otpauth://totp/" + ISSUER + ":" + urlEncode(accountName)
                 + "?secret=" + base32Secret
@@ -95,7 +89,6 @@ public class TotpService {
                 + "&period=" + TIME_STEP_SECONDS;
     }
 
-    /** Verifies a TOTP code against a Base32-encoded secret, with ±1 step tolerance. */
     public boolean verifyCode(String base32Secret, String code) {
         if (code == null || code.length() != CODE_DIGITS) {
             return false;
@@ -110,15 +103,13 @@ public class TotpService {
         long currentStep = Instant.now().getEpochSecond() / TIME_STEP_SECONDS;
 
         for (int i = -TOLERANCE_STEPS; i <= TOLERANCE_STEPS; i++) {
-            int expected = generateCode(secret, currentStep + i);
-            if (expected == codeInt) {
+            if (generateCode(secret, currentStep + i) == codeInt) {
                 return true;
             }
         }
         return false;
     }
 
-    /** Encrypts a Base32 TOTP secret for database storage using AES-GCM. */
     public String encrypt(String base32Secret) {
         try {
             byte[] iv = new byte[GCM_IV_BYTES];
@@ -140,7 +131,6 @@ public class TotpService {
         }
     }
 
-    /** Decrypts an AES-GCM-encrypted TOTP secret from database storage. */
     public String decrypt(String encryptedBase64) {
         try {
             byte[] data = Base64.getDecoder().decode(encryptedBase64);
@@ -172,9 +162,7 @@ public class TotpService {
                     | ((hash[offset + 2] & 0xFF) << 8)
                     | (hash[offset + 3] & 0xFF);
 
-            int mod = 1;
-            for (int i = 0; i < CODE_DIGITS; i++) mod *= 10;
-            return binary % mod;
+            return binary % CODE_MODULUS;
         } catch (NoSuchAlgorithmException | InvalidKeyException e) {
             throw new IllegalStateException("HMAC-SHA1 computation failed", e);
         }
@@ -199,7 +187,7 @@ public class TotpService {
     }
 
     static byte[] base32Decode(String encoded) {
-        String upper = encoded.toUpperCase().replaceAll("[^A-Z2-7]", "");
+        String upper = encoded.toUpperCase(Locale.ROOT).replaceAll("[^A-Z2-7]", "");
         int byteCount = upper.length() * 5 / 8;
         byte[] result = new byte[byteCount];
         int buffer = 0;

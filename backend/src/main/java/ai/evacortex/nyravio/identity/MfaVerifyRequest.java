@@ -17,5 +17,4 @@ package ai.evacortex.nyravio.identity;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
-/** Request body for TOTP code verification (enrollment confirmation and login MFA step). */
 public record MfaVerifyRequest(@NotBlank @Size(min = 6, max = 6) String totpCode) {}

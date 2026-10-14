@@ -16,5 +16,4 @@ package ai.evacortex.nyravio.identity;
 
 import java.util.List;
 
-/** Response containing plaintext recovery codes — shown once to the user. */
 public record MfaRecoveryCodesResponse(List<String> recoveryCodes) {}

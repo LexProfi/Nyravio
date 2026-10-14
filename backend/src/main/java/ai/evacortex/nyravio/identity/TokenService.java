@@ -97,7 +97,6 @@ public class TokenService {
         return new TokenPair(accessToken, refreshToken, properties.accessTokenSeconds());
     }
 
-    /** Issues a short-lived PENDING_MFA token after successful password verification. */
     public String issuePendingMfaToken(String userId, String tenantId, Role role) {
         Instant now = Instant.now();
         String jti = UUID.randomUUID().toString();

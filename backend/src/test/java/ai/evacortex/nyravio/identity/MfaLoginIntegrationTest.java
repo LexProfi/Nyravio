@@ -59,7 +59,6 @@ class MfaLoginIntegrationTest {
                 .apply(springSecurity())
                 .build();
 
-        // Create user with MFA enabled
         mfaUser = new User("test-tenant", "mfalogin@example.com", "MFA Login",
                 passwordService.hash("password123A"), Role.USER);
         userRepository.save(mfaUser);
@@ -72,7 +71,6 @@ class MfaLoginIntegrationTest {
 
         recoveryCodes = mfaService.regenerateRecoveryCodes(mfaUser);
 
-        // Also create a user without MFA for comparison
         User noMfaUser = new User("test-tenant", "nomfa@example.com", "No MFA",
                 passwordService.hash("password123A"), Role.USER);
         userRepository.save(noMfaUser);
@@ -98,7 +96,6 @@ class MfaLoginIntegrationTest {
                 .andExpect(jsonPath("$.pendingTokenExpiresIn").isNumber())
                 .andReturn();
 
-        // Should NOT contain access/refresh tokens
         JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
         assertThat(body.has("accessToken")).isFalse();
         assertThat(body.has("refreshToken")).isFalse();
@@ -118,7 +115,6 @@ class MfaLoginIntegrationTest {
 
     @Test
     void mfaVerifyWithValidTotpReturnsFullTokens() throws Exception {
-        // Step 1: Login to get pending token
         MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -129,8 +125,6 @@ class MfaLoginIntegrationTest {
 
         JsonNode loginBody = objectMapper.readTree(loginResult.getResponse().getContentAsString());
         String pendingToken = loginBody.get("mfaPendingToken").stringValue();
-
-        // Step 2: Verify with valid TOTP
         String validCode = generateTotpCode(base32Secret);
 
         mockMvc.perform(post("/api/auth/mfa/verify")
@@ -177,7 +171,6 @@ class MfaLoginIntegrationTest {
         JsonNode loginBody = objectMapper.readTree(loginResult.getResponse().getContentAsString());
         String pendingToken = loginBody.get("mfaPendingToken").stringValue();
 
-        // Use first recovery code
         String code = recoveryCodes.getFirst();
 
         mockMvc.perform(post("/api/auth/mfa/verify")
@@ -192,7 +185,6 @@ class MfaLoginIntegrationTest {
     void recoveryCodeCanOnlyBeUsedOnce() throws Exception {
         String code = recoveryCodes.getFirst();
 
-        // First use: login + verify with recovery code
         MvcResult login1 = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -210,7 +202,6 @@ class MfaLoginIntegrationTest {
                                 + "\",\"recoveryCode\":\"" + code + "\"}"))
                 .andExpect(status().isOk());
 
-        // Second use with same code: should fail
         MvcResult login2 = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -239,7 +230,6 @@ class MfaLoginIntegrationTest {
 
     @Test
     void mfaVerifyWithAccessTokenRejectsWrongTokenType() throws Exception {
-        // Login as non-MFA user to get a real ACCESS token
         MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -251,7 +241,6 @@ class MfaLoginIntegrationTest {
         JsonNode loginBody = objectMapper.readTree(loginResult.getResponse().getContentAsString());
         String accessToken = loginBody.get("accessToken").stringValue();
 
-        // Try to use ACCESS token as PENDING_MFA — should be rejected
         mockMvc.perform(post("/api/auth/mfa/verify")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"mfaPendingToken\":\"" + accessToken
@@ -261,7 +250,6 @@ class MfaLoginIntegrationTest {
 
     @Test
     void pendingMfaTokenCannotBeUsedAsAccessToken() throws Exception {
-        // Login MFA user to get pending token
         MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -273,7 +261,6 @@ class MfaLoginIntegrationTest {
         JsonNode loginBody = objectMapper.readTree(loginResult.getResponse().getContentAsString());
         String pendingToken = loginBody.get("mfaPendingToken").stringValue();
 
-        // Try to use pending token to access authenticated endpoint
         mockMvc.perform(post("/api/mfa/enroll")
                         .header("Authorization", "Bearer " + pendingToken))
                 .andExpect(status().isUnauthorized());
@@ -281,7 +268,6 @@ class MfaLoginIntegrationTest {
 
     @Test
     void failedMfaAttemptsIncrementLockoutCounter() throws Exception {
-        // Login to get pending token
         MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -293,7 +279,6 @@ class MfaLoginIntegrationTest {
         JsonNode loginBody = objectMapper.readTree(loginResult.getResponse().getContentAsString());
         String pendingToken = loginBody.get("mfaPendingToken").stringValue();
 
-        // Fail MFA verification
         mockMvc.perform(post("/api/auth/mfa/verify")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"mfaPendingToken\":\"" + pendingToken

@@ -16,7 +16,6 @@ package ai.evacortex.nyravio.identity;
 
 import jakarta.validation.constraints.NotBlank;
 
-/** Request body for the second step of MFA login (TOTP or recovery code). */
 public record MfaLoginRequest(
         @NotBlank String mfaPendingToken,
         String totpCode,

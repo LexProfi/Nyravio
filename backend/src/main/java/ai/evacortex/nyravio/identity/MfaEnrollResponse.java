@@ -14,5 +14,4 @@
  */
 package ai.evacortex.nyravio.identity;
 
-/** Response returned when starting MFA enrollment. */
 public record MfaEnrollResponse(String secret, String otpAuthUri) {}

@@ -21,17 +21,15 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import org.springframework.stereotype.Service;
 
-/**
- * MFA enrollment and recovery code management.
- * TOTP secret encryption/decryption delegated to {@link TotpService}.
- */
 @Service
 public class MfaService {
 
     private static final int RECOVERY_CODE_COUNT = 8;
     private static final int RECOVERY_CODE_LENGTH = 10;
+    private static final int RECOVERY_CODE_DISPLAY_SPLIT = 5;
     private static final String CODE_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789";
 
     private final TotpService totpService;
@@ -46,11 +44,6 @@ public class MfaService {
         this.recoveryCodeRepository = recoveryCodeRepository;
     }
 
-    /**
-     * Starts MFA enrollment: generates a TOTP secret and stores it encrypted
-     * on the user record (MFA not yet enabled). Returns the plaintext secret
-     * and otpauth URI for QR code display.
-     */
     public MfaEnrollResponse startEnrollment(User user) {
         if (user.isMfaEnabled()) {
             throw new IllegalStateException("MFA is already enabled for this user");
@@ -64,23 +57,17 @@ public class MfaService {
         return new MfaEnrollResponse(base32Secret, otpAuthUri);
     }
 
-    /**
-     * Confirms MFA enrollment by verifying the first TOTP code.
-     * On success, enables MFA and generates recovery codes.
-     *
-     * @return plaintext recovery codes (displayed once to the user)
-     */
     public List<String> confirmEnrollment(User user, String totpCode) {
         if (user.isMfaEnabled()) {
             throw new IllegalStateException("MFA is already enabled for this user");
         }
         if (user.getTotpSecret() == null) {
-            throw new IllegalStateException("MFA enrollment not started — call enroll first");
+            throw new IllegalStateException("MFA enrollment not started");
         }
 
         String base32Secret = totpService.decrypt(user.getTotpSecret());
         if (!totpService.verifyCode(base32Secret, totpCode)) {
-            return null; // invalid code
+            return null;
         }
 
         user.setMfaEnabled(true);
@@ -89,7 +76,6 @@ public class MfaService {
         return generateRecoveryCodes(user.getId());
     }
 
-    /** Verifies a TOTP code for an MFA-enabled user. */
     public boolean verifyTotp(User user, String totpCode) {
         if (!user.isMfaEnabled() || user.getTotpSecret() == null) {
             return false;
@@ -98,13 +84,8 @@ public class MfaService {
         return totpService.verifyCode(base32Secret, totpCode);
     }
 
-    /**
-     * Verifies and consumes a single-use recovery code.
-     *
-     * @return true if a matching code was found and consumed
-     */
     public boolean verifyRecoveryCode(User user, String recoveryCode) {
-        String normalized = recoveryCode.replace("-", "").toLowerCase();
+        String normalized = recoveryCode.replace("-", "").toLowerCase(Locale.ROOT);
         String hash = sha256(normalized);
 
         List<MfaRecoveryCode> codes = recoveryCodeRepository.findAllByUserId(user.getId());
@@ -119,17 +100,10 @@ public class MfaService {
         return false;
     }
 
-    /**
-     * Regenerates all recovery codes for a user.
-     * Invalidates all previously issued codes.
-     *
-     * @return plaintext recovery codes (displayed once to the user)
-     */
     public List<String> regenerateRecoveryCodes(User user) {
         if (!user.isMfaEnabled()) {
             throw new IllegalStateException("MFA is not enabled for this user");
         }
-        recoveryCodeRepository.deleteAllByUserId(user.getId());
         return generateRecoveryCodes(user.getId());
     }
 
@@ -141,8 +115,8 @@ public class MfaService {
             String code = generateRandomCode();
             String hash = sha256(code);
             recoveryCodeRepository.save(new MfaRecoveryCode(userId, hash));
-            // Format as xxxxx-xxxxx for display
-            plaintextCodes.add(code.substring(0, 5) + "-" + code.substring(5));
+            plaintextCodes.add(code.substring(0, RECOVERY_CODE_DISPLAY_SPLIT)
+                    + "-" + code.substring(RECOVERY_CODE_DISPLAY_SPLIT));
         }
         return plaintextCodes;
     }

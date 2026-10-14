@@ -22,7 +22,7 @@ class TotpServiceTest {
 
     @Test
     void base32RoundTrip() {
-        byte[] original = {0x48, 0x65, 0x6C, 0x6C, 0x6F}; // "Hello"
+        byte[] original = {0x48, 0x65, 0x6C, 0x6C, 0x6F};
         String encoded = TotpService.base32Encode(original);
         byte[] decoded = TotpService.base32Decode(encoded);
         assertThat(decoded).isEqualTo(original);
@@ -30,8 +30,6 @@ class TotpServiceTest {
 
     @Test
     void base32EncodeKnownVector() {
-        // RFC 4648 test vector: "Hello" → "JBSWY3DP"
-        // Note: our encoder doesn't add padding
         byte[] input = "Hello".getBytes();
         String encoded = TotpService.base32Encode(input);
         assertThat(encoded).startsWith("JBSWY3DP");
@@ -39,7 +37,6 @@ class TotpServiceTest {
 
     @Test
     void base32DecodeStripsNonBase32Characters() {
-        // Dashes and spaces should be stripped
         byte[] decoded1 = TotpService.base32Decode("JBSWY3DP");
         byte[] decoded2 = TotpService.base32Decode("JBSW-Y3DP");
         assertThat(decoded1).isEqualTo(decoded2);
@@ -47,13 +44,11 @@ class TotpServiceTest {
 
     @Test
     void generateSecretProducesValidBase32() {
-        // Can't test TotpService directly (needs Spring context for @PostConstruct),
-        // but we can verify Base32 encode/decode consistency with known secret length
         byte[] secret = new byte[20];
         new java.security.SecureRandom().nextBytes(secret);
         String base32 = TotpService.base32Encode(secret);
 
-        assertThat(base32).hasSize(32); // 20 bytes → 32 Base32 chars
+        assertThat(base32).hasSize(32);
         assertThat(base32).matches("[A-Z2-7]+");
 
         byte[] decoded = TotpService.base32Decode(base32);
