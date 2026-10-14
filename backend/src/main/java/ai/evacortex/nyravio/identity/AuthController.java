@@ -37,7 +37,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Authentication endpoints: login, token refresh, and logout.
+ * Authentication endpoints: login, token refresh, logout, and MFA verification.
  * All authentication failures produce a generic 401 to prevent information leakage.
  */
 @RestController
@@ -45,7 +45,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private static final Logger log = LoggerFactory.getLogger(AuthController.class);
-    private static final ResponseEntity<LoginResponse> UNAUTHORIZED =
+    @SuppressWarnings("rawtypes")
+    private static final ResponseEntity UNAUTHORIZED =
             ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
 
     private final UserRepository userRepository;
@@ -53,27 +54,33 @@ public class AuthController {
     private final TokenService tokenService;
     private final TokenRevocationRepository revocationRepository;
     private final AccountLockoutService lockoutService;
+    private final MfaService mfaService;
     private final AuditService auditService;
     private final TenantProperties tenantProperties;
     private final TenantRepository tenantRepository;
+    private final IdentityProperties identityProperties;
 
     public AuthController(UserRepository userRepository, PasswordService passwordService,
                           TokenService tokenService, TokenRevocationRepository revocationRepository,
-                          AccountLockoutService lockoutService, AuditService auditService,
-                          TenantProperties tenantProperties, TenantRepository tenantRepository) {
+                          AccountLockoutService lockoutService, MfaService mfaService,
+                          AuditService auditService, TenantProperties tenantProperties,
+                          TenantRepository tenantRepository, IdentityProperties identityProperties) {
         this.userRepository = userRepository;
         this.passwordService = passwordService;
         this.tokenService = tokenService;
         this.revocationRepository = revocationRepository;
         this.lockoutService = lockoutService;
+        this.mfaService = mfaService;
         this.auditService = auditService;
         this.tenantProperties = tenantProperties;
         this.tenantRepository = tenantRepository;
+        this.identityProperties = identityProperties;
     }
 
     @PostMapping("/login")
     @Transactional
-    public ResponseEntity<LoginResponse> login(
+    @SuppressWarnings("unchecked")
+    public ResponseEntity<?> login(
             @Valid @RequestBody LoginRequest request,
             @RequestHeader(value = "X-Tenant-Id", required = false) String tenantHeader,
             HttpServletRequest httpRequest) {
@@ -123,11 +130,21 @@ public class AuthController {
             return UNAUTHORIZED;
         }
 
-        // Successful login — reset lockout and issue tokens
+        // Password verified — reset lockout
         lockoutService.resetOnSuccess(user);
         user.setLastActive(Instant.now());
         userRepository.save(user);
 
+        // If MFA is enabled, issue a short-lived pending token instead of full access
+        if (user.isMfaEnabled()) {
+            String pendingToken = tokenService.issuePendingMfaToken(
+                    user.getId(), tenantId, user.getRole());
+            log.info("MFA challenge issued (userId={}, tenant={})", user.getId(), tenantId);
+            return ResponseEntity.ok(new MfaChallengeResponse(
+                    true, pendingToken, identityProperties.pendingMfaTokenSeconds()));
+        }
+
+        // No MFA — issue full tokens
         TokenPair tokens = tokenService.issueTokens(user.getId(), tenantId, user.getRole());
         LoginResponse response = new LoginResponse(
                 tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
@@ -140,6 +157,86 @@ public class AuthController {
                 .build());
 
         log.info("Login successful (userId={}, tenant={})", user.getId(), tenantId);
+        return ResponseEntity.ok(response);
+    }
+
+    /** Second step of MFA login: validates TOTP code or recovery code against a PENDING_MFA token. */
+    @PostMapping("/mfa/verify")
+    @Transactional
+    @SuppressWarnings("unchecked")
+    public ResponseEntity<?> verifyMfa(
+            @Valid @RequestBody MfaLoginRequest request,
+            HttpServletRequest httpRequest) {
+
+        String sourceAddress = httpRequest.getRemoteAddr();
+
+        TokenClaims claims = tokenService.validate(request.mfaPendingToken());
+        if (claims == null || claims.tokenType() != TokenType.PENDING_MFA) {
+            return UNAUTHORIZED;
+        }
+
+        var userOpt = userRepository.findById(claims.subject());
+        if (userOpt.isEmpty() || !userOpt.get().isEnabled() || !userOpt.get().isMfaEnabled()) {
+            return UNAUTHORIZED;
+        }
+
+        User user = userOpt.get();
+        boolean verified = false;
+        boolean isRecovery = false;
+
+        if (request.totpCode() != null && !request.totpCode().isBlank()) {
+            verified = mfaService.verifyTotp(user, request.totpCode());
+        } else if (request.recoveryCode() != null && !request.recoveryCode().isBlank()) {
+            verified = mfaService.verifyRecoveryCode(user, request.recoveryCode());
+            isRecovery = true;
+        }
+
+        if (!verified) {
+            boolean locked = lockoutService.recordFailedAttempt(user);
+            userRepository.save(user);
+            auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.MFA_VERIFY_FAILED,
+                            AuditResourceType.USER)
+                    .actorId(user.getId())
+                    .resourceId(user.getId())
+                    .sourceAddress(sourceAddress)
+                    .build());
+            if (locked) {
+                auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.ACCOUNT_LOCKED,
+                                AuditResourceType.USER)
+                        .actorId(user.getId())
+                        .resourceId(user.getId())
+                        .sourceAddress(sourceAddress)
+                        .build());
+            }
+            log.debug("MFA verification failed (userId={})", user.getId());
+            return UNAUTHORIZED;
+        }
+
+        // MFA verified — reset lockout and issue full tokens
+        lockoutService.resetOnSuccess(user);
+        user.setLastActive(Instant.now());
+        userRepository.save(user);
+
+        TokenPair tokens = tokenService.issueTokens(user.getId(), claims.tenantId(), user.getRole());
+        LoginResponse response = new LoginResponse(
+                tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
+                user.getId(), user.getDisplayName(), user.getRole().name());
+
+        auditService.record(AuditEntry.builder(claims.tenantId(),
+                        isRecovery ? AuditAction.RECOVERY_CODE_USED : AuditAction.MFA_VERIFY_SUCCESS,
+                        AuditResourceType.USER)
+                .actorId(user.getId())
+                .resourceId(user.getId())
+                .sourceAddress(sourceAddress)
+                .build());
+        auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.LOGGED_IN,
+                        AuditResourceType.USER)
+                .actorId(user.getId())
+                .resourceId(user.getId())
+                .sourceAddress(sourceAddress)
+                .build());
+
+        log.info("MFA login successful (userId={}, recovery={})", user.getId(), isRecovery);
         return ResponseEntity.ok(response);
     }
 

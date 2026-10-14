@@ -39,3 +39,4 @@ nyravio:
     lockout-threshold: 5
     initial-lockout-minutes: 15
     max-lockout-minutes: 60
+    pending-mfa-token-seconds: 300

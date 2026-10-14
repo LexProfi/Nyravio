@@ -25,7 +25,8 @@ public record IdentityProperties(
         int bcryptStrength,
         int lockoutThreshold,
         long initialLockoutMinutes,
-        long maxLockoutMinutes
+        long maxLockoutMinutes,
+        long pendingMfaTokenSeconds
 ) {
     public IdentityProperties {
         if (accessTokenSeconds <= 0) accessTokenSeconds = 900;
@@ -38,5 +39,6 @@ public record IdentityProperties(
         if (lockoutThreshold <= 0) lockoutThreshold = 5;
         if (initialLockoutMinutes <= 0) initialLockoutMinutes = 15;
         if (maxLockoutMinutes <= 0) maxLockoutMinutes = 60;
+        if (pendingMfaTokenSeconds <= 0) pendingMfaTokenSeconds = 300;
     }
 }

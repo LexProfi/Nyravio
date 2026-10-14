@@ -97,6 +97,14 @@ public class TokenService {
         return new TokenPair(accessToken, refreshToken, properties.accessTokenSeconds());
     }
 
+    /** Issues a short-lived PENDING_MFA token after successful password verification. */
+    public String issuePendingMfaToken(String userId, String tenantId, Role role) {
+        Instant now = Instant.now();
+        String jti = UUID.randomUUID().toString();
+        return buildToken(userId, tenantId, role, TokenType.PENDING_MFA,
+                jti, now, Duration.ofSeconds(properties.pendingMfaTokenSeconds()));
+    }
+
     /** Returns parsed claims, or {@code null} if the token is invalid, expired, or tampered. */
     public TokenClaims validate(String token) {
         if (token == null || token.isEmpty()) {

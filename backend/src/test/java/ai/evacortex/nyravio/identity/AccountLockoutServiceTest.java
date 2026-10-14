@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test;
 class AccountLockoutServiceTest {
 
     private final AccountLockoutService service = new AccountLockoutService(
-            new IdentityProperties(null, 0, 0, 4, 5, 15, 60));
+            new IdentityProperties(null, 0, 0, 4, 5, 15, 60, 0));
 
     private User createUser() {
         return new User("test-tenant", "test@example.com", "Test", "hash", Role.USER);
