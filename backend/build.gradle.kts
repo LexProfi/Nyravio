@@ -29,6 +29,7 @@ java {
 
 repositories {
     mavenCentral()
+    maven { url = uri("https://build.shibboleth.net/maven/releases/") }
 }
 
 dependencies {
@@ -43,6 +44,7 @@ dependencies {
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
 
     implementation("com.nimbusds:nimbus-jose-jwt:10.3")
+    implementation("org.springframework.security:spring-security-saml2-service-provider")
 
     runtimeOnly("org.postgresql:postgresql")
     developmentOnly("com.h2database:h2")

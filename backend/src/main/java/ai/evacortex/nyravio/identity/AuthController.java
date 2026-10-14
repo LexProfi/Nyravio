@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.admin.AdminConfigRepository;
 import ai.evacortex.nyravio.error.TenantResolutionException;
 import ai.evacortex.nyravio.tenant.TenantProperties;
 import ai.evacortex.nyravio.tenant.TenantRepository;
@@ -26,6 +27,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.time.Instant;
 import java.util.Locale;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -56,6 +58,7 @@ public class AuthController {
     private final TenantProperties tenantProperties;
     private final TenantRepository tenantRepository;
     private final IdentityProperties identityProperties;
+    private final AdminConfigRepository adminConfigRepository;
 
     public AuthController(UserRepository userRepository, PasswordService passwordService,
                           TokenService tokenService, TokenRevocationRepository revocationRepository,
@@ -63,7 +66,8 @@ public class AuthController {
                           SessionService sessionService, TrustedDeviceService trustedDeviceService,
                           MfaPolicyService mfaPolicyService, AuditService auditService,
                           TenantProperties tenantProperties, TenantRepository tenantRepository,
-                          IdentityProperties identityProperties) {
+                          IdentityProperties identityProperties,
+                          AdminConfigRepository adminConfigRepository) {
         this.userRepository = userRepository;
         this.passwordService = passwordService;
         this.tokenService = tokenService;
@@ -77,7 +81,10 @@ public class AuthController {
         this.tenantProperties = tenantProperties;
         this.tenantRepository = tenantRepository;
         this.identityProperties = identityProperties;
+        this.adminConfigRepository = adminConfigRepository;
     }
+
+    private static final String SSO_ONLY_KEY = "identity.federation.sso-only";
 
     @PostMapping("/login")
     @Transactional
@@ -87,6 +94,13 @@ public class AuthController {
             HttpServletRequest httpRequest) {
 
         String tenantId = resolveTenant(tenantHeader);
+
+        if (isSsoOnly(tenantId)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("message", "Local login is disabled — use SSO to authenticate",
+                                 "ssoEndpoint", "/api/auth/sso/providers"));
+        }
+
         String normalizedEmail = request.email().toLowerCase(Locale.ROOT);
         String sourceAddress = httpRequest.getRemoteAddr();
 
@@ -334,6 +348,12 @@ public class AuthController {
                 .sourceAddress(sourceAddress)
                 .details("{\"reason\":\"" + reason + "\"}")
                 .build());
+    }
+
+    private boolean isSsoOnly(String tenantId) {
+        return adminConfigRepository.findByTenantIdAndConfigKey(tenantId, SSO_ONLY_KEY)
+                .map(entry -> "true".equalsIgnoreCase(entry.getConfigValue()))
+                .orElse(false);
     }
 
     private String resolveTenant(String tenantHeader) {

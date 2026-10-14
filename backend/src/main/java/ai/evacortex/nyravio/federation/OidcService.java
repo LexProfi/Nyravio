@@ -1,0 +1,283 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.federation;
+
+import ai.evacortex.nyravio.audit.AuditAction;
+import ai.evacortex.nyravio.audit.AuditEntry;
+import ai.evacortex.nyravio.audit.AuditResourceType;
+import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.identity.IdentityProperties;
+import ai.evacortex.nyravio.identity.LoginResponse;
+import ai.evacortex.nyravio.identity.SessionService;
+import ai.evacortex.nyravio.identity.TokenPair;
+import ai.evacortex.nyravio.identity.TokenService;
+import ai.evacortex.nyravio.identity.User;
+import ai.evacortex.nyravio.secret.SecretResolutionService;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
+import com.nimbusds.jose.proc.JWSKeySelector;
+import com.nimbusds.jose.proc.JWSVerificationKeySelector;
+import com.nimbusds.jose.proc.SecurityContext;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.proc.DefaultJWTClaimsVerifier;
+import com.nimbusds.jwt.proc.DefaultJWTProcessor;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
+import org.springframework.web.client.RestClient;
+
+@Service
+public class OidcService {
+
+    private static final Logger log = LoggerFactory.getLogger(OidcService.class);
+    private static final int CODE_VERIFIER_BYTES = 32;
+
+    private final FederationProviderRepository providerRepository;
+    private final SsoStateRepository stateRepository;
+    private final OidcMetadataCache metadataCache;
+    private final JitProvisioningService jitService;
+    private final TokenService tokenService;
+    private final SessionService sessionService;
+    private final AuditService auditService;
+    private final SecretResolutionService secretService;
+    private final FederationProperties federationProperties;
+    private final IdentityProperties identityProperties;
+    private final tools.jackson.databind.ObjectMapper objectMapper;
+    private final RestClient restClient;
+    private final SecureRandom secureRandom = new SecureRandom();
+
+    public OidcService(FederationProviderRepository providerRepository,
+                       SsoStateRepository stateRepository,
+                       OidcMetadataCache metadataCache,
+                       JitProvisioningService jitService,
+                       TokenService tokenService,
+                       SessionService sessionService,
+                       AuditService auditService,
+                       SecretResolutionService secretService,
+                       FederationProperties federationProperties,
+                       IdentityProperties identityProperties,
+                       tools.jackson.databind.ObjectMapper objectMapper) {
+        this.providerRepository = providerRepository;
+        this.stateRepository = stateRepository;
+        this.metadataCache = metadataCache;
+        this.jitService = jitService;
+        this.tokenService = tokenService;
+        this.sessionService = sessionService;
+        this.auditService = auditService;
+        this.secretService = secretService;
+        this.federationProperties = federationProperties;
+        this.identityProperties = identityProperties;
+        this.objectMapper = objectMapper;
+        this.restClient = RestClient.create();
+    }
+
+    @Transactional
+    public OidcAuthorizeResponse authorize(String providerId, String tenantId, String redirectUri) {
+        FederationProvider provider = providerRepository.findByIdAndTenantId(providerId, tenantId)
+                .filter(FederationProvider::isEnabled)
+                .filter(p -> p.getProtocol() == FederationProtocol.OIDC)
+                .orElseThrow(FederationProviderNotFoundException::new);
+
+        OidcMetadataCache.OidcDiscovery discovery = metadataCache.getDiscovery(provider.getIssuerUrl());
+
+        String codeVerifier = generateCodeVerifier();
+        String codeChallenge = generateCodeChallenge(codeVerifier);
+        String nonce = UUID.randomUUID().toString();
+
+        Instant expiresAt = Instant.now().plusSeconds(federationProperties.ssoStateTtlSeconds());
+        SsoState state = new SsoState(tenantId, providerId, FederationProtocol.OIDC,
+                codeVerifier, nonce, redirectUri, expiresAt);
+        stateRepository.save(state);
+
+        String scopes = provider.getScopes() != null ? provider.getScopes() : "openid email profile";
+
+        String authUrl = discovery.authorizationEndpoint()
+                + "?response_type=code"
+                + "&client_id=" + encode(provider.getClientId())
+                + "&redirect_uri=" + encode(redirectUri)
+                + "&scope=" + encode(scopes)
+                + "&state=" + encode(state.getId())
+                + "&nonce=" + encode(nonce)
+                + "&code_challenge=" + encode(codeChallenge)
+                + "&code_challenge_method=S256";
+
+        log.info("OIDC authorize URL generated (provider={}, tenant={})",
+                provider.getProviderName(), tenantId);
+        return new OidcAuthorizeResponse(authUrl, state.getId());
+    }
+
+    @Transactional
+    public LoginResponse callback(String code, String stateId, String sourceAddress) {
+        SsoState state = stateRepository.findById(stateId)
+                .orElseThrow(InvalidSsoStateException::new);
+
+        if (state.isExpired()) {
+            stateRepository.delete(state);
+            throw new InvalidSsoStateException();
+        }
+
+        FederationProvider provider = providerRepository
+                .findByIdAndTenantId(state.getProviderId(), state.getTenantId())
+                .filter(FederationProvider::isEnabled)
+                .orElseThrow(FederationProviderNotFoundException::new);
+
+        OidcMetadataCache.OidcDiscovery discovery = metadataCache.getDiscovery(provider.getIssuerUrl());
+        String clientSecret = secretService.resolve(provider.getClientSecretRef());
+
+        MultiValueMap<String, String> tokenParams = new LinkedMultiValueMap<>();
+        tokenParams.add("grant_type", "authorization_code");
+        tokenParams.add("code", code);
+        tokenParams.add("redirect_uri", state.getRedirectUri());
+        tokenParams.add("client_id", provider.getClientId());
+        tokenParams.add("client_secret", clientSecret);
+        tokenParams.add("code_verifier", state.getCodeVerifier());
+
+        String tokenResponse = restClient.post()
+                .uri(discovery.tokenEndpoint())
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .body(tokenParams)
+                .retrieve()
+                .body(String.class);
+
+        JWTClaimsSet claims = parseAndValidateIdToken(tokenResponse, provider, discovery, state.getNonce());
+        String email = extractClaim(claims, provider.getEmailAttribute());
+        String displayName = extractClaim(claims, provider.getDisplayNameAttribute());
+
+        if (email == null || email.isBlank()) {
+            throw new SsoAuthenticationException("Email claim missing from ID token");
+        }
+
+        User user = jitService.provisionOrMatch(email, displayName, state.getTenantId(), provider);
+        stateRepository.delete(state);
+
+        TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(), user.getRole());
+        Instant sessionExpiry = Instant.now().plusSeconds(identityProperties.refreshTokenSeconds());
+        sessionService.createSession(user.getId(), user.getTenantId(),
+                tokens.refreshJti(), tokens.accessJti(), null, sourceAddress, sessionExpiry);
+
+        String oidcSessionId = extractClaim(claims, "sid");
+        auditService.record(AuditEntry.builder(user.getTenantId(), AuditAction.SSO_LOGGED_IN,
+                        AuditResourceType.USER)
+                .actorId(user.getId())
+                .resourceId(user.getId())
+                .sourceAddress(sourceAddress)
+                .details("{\"provider\":\"" + escapeJson(provider.getProviderName())
+                        + "\",\"protocol\":\"OIDC\""
+                        + ",\"idpIdentifier\":\"" + escapeJson(provider.getIssuerUrl()) + "\""
+                        + (oidcSessionId != null ? ",\"sessionIndex\":\"" + escapeJson(oidcSessionId) + "\"" : "")
+                        + "}")
+                .build());
+
+        log.info("OIDC login successful (userId={}, provider={}, tenant={})",
+                user.getId(), provider.getProviderName(), user.getTenantId());
+
+        return new LoginResponse(tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
+                user.getId(), user.getDisplayName(), user.getRole().name());
+    }
+
+    private JWTClaimsSet parseAndValidateIdToken(String tokenResponse,
+                                                  FederationProvider provider,
+                                                  OidcMetadataCache.OidcDiscovery discovery,
+                                                  String expectedNonce) {
+        try {
+            var json = objectMapper.readTree(tokenResponse);
+            String idToken = json.path("id_token").asString();
+            if (idToken == null || idToken.isBlank()) {
+                throw new SsoAuthenticationException("No id_token in token response");
+            }
+
+            JWKSet jwkSet = metadataCache.getJwks(discovery.jwksUri());
+
+            DefaultJWTProcessor<SecurityContext> processor = new DefaultJWTProcessor<>();
+            JWSKeySelector<SecurityContext> keySelector = new JWSVerificationKeySelector<>(
+                    JWSAlgorithm.Family.RSA, new ImmutableJWKSet<>(jwkSet));
+            processor.setJWSKeySelector(keySelector);
+
+            Set<String> requiredClaims = new HashSet<>();
+            requiredClaims.add("sub");
+            requiredClaims.add("iss");
+            requiredClaims.add("aud");
+            requiredClaims.add("exp");
+            JWTClaimsSet exactMatch = new JWTClaimsSet.Builder()
+                    .issuer(discovery.issuer())
+                    .audience(provider.getClientId())
+                    .build();
+            processor.setJWTClaimsSetVerifier(new DefaultJWTClaimsVerifier<>(exactMatch, requiredClaims));
+
+            JWTClaimsSet claims = processor.process(idToken, null);
+
+            String tokenNonce = claims.getStringClaim("nonce");
+            if (expectedNonce != null && !expectedNonce.equals(tokenNonce)) {
+                throw new SsoAuthenticationException("ID token nonce mismatch");
+            }
+
+            return claims;
+        } catch (SsoAuthenticationException e) {
+            throw e;
+        } catch (Exception e) {
+            log.debug("OIDC ID token validation failed: {}", e.getMessage());
+            throw new SsoAuthenticationException("ID token validation failed");
+        }
+    }
+
+    private String extractClaim(JWTClaimsSet claims, String attribute) {
+        try {
+            Object value = claims.getClaim(attribute);
+            return value != null ? value.toString() : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String generateCodeVerifier() {
+        byte[] bytes = new byte[CODE_VERIFIER_BYTES];
+        secureRandom.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private String generateCodeChallenge(String codeVerifier) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(codeVerifier.getBytes(StandardCharsets.US_ASCII));
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(hash);
+        } catch (Exception e) {
+            throw new IllegalStateException("SHA-256 not available", e);
+        }
+    }
+
+    private static String encode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
+    }
+
+    private static String escapeJson(String value) {
+        if (value == null) return "";
+        return value.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
+    }
+}

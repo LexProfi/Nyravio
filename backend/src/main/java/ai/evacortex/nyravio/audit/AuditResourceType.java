@@ -31,5 +31,6 @@ public enum AuditResourceType {
     CREDENTIAL,
     WEBHOOK,
     GROUP,
-    SESSION
+    SESSION,
+    FEDERATION_PROVIDER
 }

@@ -34,12 +34,6 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
-/**
- * Centralized exception handler producing the canonical {@link ErrorResponse} shape.
- * Security-sensitive details are never exposed: all authentication failures produce
- * a byte-identical message, 500 errors use a generic message, and rejected values
- * for sensitive fields are redacted.
- */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
@@ -130,6 +124,12 @@ public class GlobalExceptionHandler {
         return respond(HttpStatus.BAD_REQUEST, message, request, null, null);
     }
 
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<ErrorResponse> handleIllegalArgument(IllegalArgumentException ex,
+                                                                HttpServletRequest request) {
+        return respond(HttpStatus.BAD_REQUEST, "Invalid request", request, null, null);
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleUnexpected(Exception ex,
                                                           HttpServletRequest request) {
@@ -159,9 +159,9 @@ public class GlobalExceptionHandler {
         if (value == null) {
             return null;
         }
-        String lower = fieldName.toLowerCase();
+        String lower = fieldName.toLowerCase(java.util.Locale.ROOT);
         for (String sensitive : SENSITIVE_FIELDS) {
-            if (lower.contains(sensitive.toLowerCase())) {
+            if (lower.contains(sensitive.toLowerCase(java.util.Locale.ROOT))) {
                 return REDACTED;
             }
         }
