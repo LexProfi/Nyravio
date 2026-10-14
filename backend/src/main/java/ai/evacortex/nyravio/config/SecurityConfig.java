@@ -15,12 +15,13 @@
 package ai.evacortex.nyravio.config;
 
 import ai.evacortex.nyravio.identity.JwtAuthenticationFilter;
-import ai.evacortex.nyravio.identity.TokenRevocationRepository;
+import ai.evacortex.nyravio.identity.TokenRevocationCacheService;
 import ai.evacortex.nyravio.identity.TokenService;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -30,15 +31,16 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 /** Stateless security configuration. CSRF disabled — stateless JWT auth, no cookies. */
 @Configuration
 @EnableWebSecurity
+@EnableMethodSecurity
 public class SecurityConfig {
 
     private final TokenService tokenService;
-    private final TokenRevocationRepository revocationRepository;
+    private final TokenRevocationCacheService revocationCache;
 
     public SecurityConfig(TokenService tokenService,
-                          TokenRevocationRepository revocationRepository) {
+                          TokenRevocationCacheService revocationCache) {
         this.tokenService = tokenService;
-        this.revocationRepository = revocationRepository;
+        this.revocationCache = revocationCache;
     }
 
     @Bean
@@ -56,7 +58,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/favicon.ico").permitAll()
                         .anyRequest().authenticated())
                 .addFilterBefore(
-                        new JwtAuthenticationFilter(tokenService, revocationRepository),
+                        new JwtAuthenticationFilter(tokenService, revocationCache),
                         UsernamePasswordAuthenticationFilter.class);
         return http.build();
     }

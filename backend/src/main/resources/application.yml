@@ -36,3 +36,6 @@ nyravio:
     access-token-seconds: 900
     refresh-token-seconds: 604800
     bcrypt-strength: 12
+    lockout-threshold: 5
+    initial-lockout-minutes: 15
+    max-lockout-minutes: 60

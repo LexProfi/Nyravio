@@ -135,7 +135,7 @@ public class TokenService {
 
             Role role = Role.valueOf(roleStr);
             TokenType tokenType = TokenType.valueOf(typeStr);
-            return new TokenClaims(subject, tenantId, role, tokenType, jti);
+            return new TokenClaims(subject, tenantId, role, tokenType, jti, expiration.toInstant());
         } catch (ParseException | IllegalArgumentException e) {
             log.debug("JWT parse/validation error: {}", e.getMessage());
             return null;

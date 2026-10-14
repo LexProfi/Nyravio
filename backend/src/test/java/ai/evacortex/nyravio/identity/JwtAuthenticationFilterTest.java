@@ -51,6 +51,9 @@ class JwtAuthenticationFilterTest {
     @Autowired
     private TokenRevocationRepository revocationRepository;
 
+    @Autowired
+    private TokenRevocationCacheService revocationCache;
+
     private MockMvc mockMvc;
 
     @BeforeEach
@@ -58,12 +61,14 @@ class JwtAuthenticationFilterTest {
         mockMvc = MockMvcBuilders.webAppContextSetup(context)
                 .apply(springSecurity())
                 .build();
+        revocationCache.invalidate();
     }
 
     @AfterEach
     void tearDown() {
         revocationRepository.deleteAll();
         userRepository.deleteAll();
+        revocationCache.invalidate();
     }
 
     @Test

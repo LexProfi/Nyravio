@@ -22,7 +22,10 @@ public record IdentityProperties(
         String signingSecret,
         long accessTokenSeconds,
         long refreshTokenSeconds,
-        int bcryptStrength
+        int bcryptStrength,
+        int lockoutThreshold,
+        long initialLockoutMinutes,
+        long maxLockoutMinutes
 ) {
     public IdentityProperties {
         if (accessTokenSeconds <= 0) accessTokenSeconds = 900;
@@ -32,5 +35,8 @@ public record IdentityProperties(
             throw new IllegalArgumentException(
                     "nyravio.identity.bcrypt-strength must be between 4 and 31 (got " + bcryptStrength + ")");
         }
+        if (lockoutThreshold <= 0) lockoutThreshold = 5;
+        if (initialLockoutMinutes <= 0) initialLockoutMinutes = 15;
+        if (maxLockoutMinutes <= 0) maxLockoutMinutes = 60;
     }
 }

@@ -63,6 +63,18 @@ public class User {
     @Column(name = "api_key_hash", length = 255)
     private String apiKeyHash;
 
+    @JsonIgnore
+    @Column(name = "failed_login_attempts", nullable = false)
+    private int failedLoginAttempts = 0;
+
+    @JsonIgnore
+    @Column(name = "locked_until")
+    private Instant lockedUntil;
+
+    @JsonIgnore
+    @Column(name = "lockout_level", nullable = false)
+    private int lockoutLevel = 0;
+
     @Column(name = "last_active")
     private Instant lastActive;
 
@@ -106,6 +118,20 @@ public class User {
 
     public String getApiKeyHash() { return apiKeyHash; }
     public void setApiKeyHash(String apiKeyHash) { this.apiKeyHash = apiKeyHash; }
+
+    public int getFailedLoginAttempts() { return failedLoginAttempts; }
+    public void setFailedLoginAttempts(int failedLoginAttempts) { this.failedLoginAttempts = failedLoginAttempts; }
+
+    public Instant getLockedUntil() { return lockedUntil; }
+    public void setLockedUntil(Instant lockedUntil) { this.lockedUntil = lockedUntil; }
+
+    public int getLockoutLevel() { return lockoutLevel; }
+    public void setLockoutLevel(int lockoutLevel) { this.lockoutLevel = lockoutLevel; }
+
+    /** Returns {@code true} if this account is currently locked at the given instant. */
+    public boolean isLockedAt(Instant now) {
+        return lockedUntil != null && now.isBefore(lockedUntil);
+    }
 
     public Instant getLastActive() { return lastActive; }
     public void setLastActive(Instant lastActive) { this.lastActive = lastActive; }

@@ -104,7 +104,7 @@ class TokenServiceTest {
 
     @Test
     void tokenServiceFailsWithoutSigningSecret() {
-        IdentityProperties badProps = new IdentityProperties(null, 300, 3600, 4);
+        IdentityProperties badProps = new IdentityProperties(null, 300, 3600, 4, 0, 0, 0);
         SecretResolutionService secretService = new SecretResolutionService(
                 List.of(), new ai.evacortex.nyravio.secret.SecretProperties(false));
         TokenService badService = new TokenService(badProps, secretService);

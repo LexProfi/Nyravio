@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.identity;
 
 import java.time.Instant;
+import java.util.Set;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -23,6 +24,9 @@ import org.springframework.transaction.annotation.Transactional;
 public interface TokenRevocationRepository extends JpaRepository<TokenRevocation, String> {
 
     boolean existsByJti(String jti);
+
+    @Query("SELECT t.jti FROM TokenRevocation t")
+    Set<String> findAllJtis();
 
     @Modifying
     @Transactional

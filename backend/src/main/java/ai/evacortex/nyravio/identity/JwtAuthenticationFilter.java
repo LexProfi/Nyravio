@@ -39,12 +39,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private static final String BEARER_PREFIX = "Bearer ";
 
     private final TokenService tokenService;
-    private final TokenRevocationRepository revocationRepository;
+    private final TokenRevocationCacheService revocationCache;
 
     public JwtAuthenticationFilter(TokenService tokenService,
-                                   TokenRevocationRepository revocationRepository) {
+                                   TokenRevocationCacheService revocationCache) {
         this.tokenService = tokenService;
-        this.revocationRepository = revocationRepository;
+        this.revocationCache = revocationCache;
     }
 
     @Override
@@ -60,7 +60,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 String token = header.substring(BEARER_PREFIX.length());
                 TokenClaims claims = tokenService.validate(token);
                 if (claims != null && claims.tokenType() == TokenType.ACCESS) {
-                    if (revocationRepository.existsByJti(claims.jti())) {
+                    if (revocationCache.isRevoked(claims.jti())) {
                         log.debug("Token rejected: revoked (jti={})", claims.jti());
                     } else {
                         var authorities = List.of(new SimpleGrantedAuthority("ROLE_" + claims.role().name()));

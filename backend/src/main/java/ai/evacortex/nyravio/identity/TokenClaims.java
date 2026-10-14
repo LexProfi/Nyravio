@@ -14,4 +14,7 @@
  */
 package ai.evacortex.nyravio.identity;
 
-public record TokenClaims(String subject, String tenantId, Role role, TokenType tokenType, String jti) {}
+import java.time.Instant;
+
+public record TokenClaims(String subject, String tenantId, Role role, TokenType tokenType, String jti,
+                          Instant expiresAt) {}
