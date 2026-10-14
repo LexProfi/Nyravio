@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import ai.evacortex.nyravio.error.ConflictException;
+import ai.evacortex.nyravio.error.EntityNotFoundException;
 import ai.evacortex.nyravio.identity.PasswordService;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.User;
@@ -156,7 +157,7 @@ class GroupServiceTest {
     @Test
     void updateGroupName() {
         Group created = groupService.createGroup(TENANT, "Original", "Desc", adminUser.getId());
-        Group updated = groupService.updateGroup(created.getId(), TENANT, "Renamed", null, adminUser.getId());
+        Group updated = groupService.updateGroup(created.getId(), TENANT, "Renamed", "Desc", adminUser.getId());
 
         assertThat(updated.getName()).isEqualTo("Renamed");
         assertThat(updated.getDescription()).isEqualTo("Desc");
@@ -165,7 +166,7 @@ class GroupServiceTest {
     @Test
     void updateGroupDescription() {
         Group created = groupService.createGroup(TENANT, "Static", "Old", adminUser.getId());
-        Group updated = groupService.updateGroup(created.getId(), TENANT, null, "New", adminUser.getId());
+        Group updated = groupService.updateGroup(created.getId(), TENANT, "Static", "New", adminUser.getId());
 
         assertThat(updated.getName()).isEqualTo("Static");
         assertThat(updated.getDescription()).isEqualTo("New");
@@ -235,7 +236,7 @@ class GroupServiceTest {
 
         assertThatThrownBy(() ->
                 groupService.addMember(group.getId(), TENANT, "nonexistent", adminUser.getId()))
-                .isInstanceOf(GroupNotFoundException.class);
+                .isInstanceOf(EntityNotFoundException.class);
     }
 
     @Test
@@ -255,7 +256,7 @@ class GroupServiceTest {
 
         assertThatThrownBy(() ->
                 groupService.removeMember(group.getId(), TENANT, regularUser.getId(), adminUser.getId()))
-                .isInstanceOf(GroupNotFoundException.class);
+                .isInstanceOf(EntityNotFoundException.class);
     }
 
     @Test

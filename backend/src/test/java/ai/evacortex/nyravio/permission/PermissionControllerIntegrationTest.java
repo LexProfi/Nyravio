@@ -236,6 +236,19 @@ class PermissionControllerIntegrationTest {
                 .andExpect(jsonPath("$.granteeId").value(groupId));
     }
 
+    @Test
+    void groupDenyRejectedAsBadRequest() throws Exception {
+        String groupId = createGroup(adminToken, "DenyGroup");
+
+        mockMvc.perform(post("/api/permissions/grants")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"granteeType\":\"GROUP\",\"granteeId\":\""
+                                + groupId
+                                + "\",\"permission\":\"WRITE_MODELS\",\"grantType\":\"DENY\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
     private String loginAndGetAccessToken(String email) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -243,7 +256,7 @@ class PermissionControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn();
         JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
-        return body.get("accessToken").asString();
+        return body.get("accessToken").stringValue();
     }
 
     private String createGrant(String token, String granteeType, String granteeId,
@@ -258,7 +271,7 @@ class PermissionControllerIntegrationTest {
                 .andExpect(status().isCreated())
                 .andReturn();
         JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
-        return body.get("id").asString();
+        return body.get("id").stringValue();
     }
 
     private String createGroup(String token, String name) throws Exception {
@@ -269,6 +282,6 @@ class PermissionControllerIntegrationTest {
                 .andExpect(status().isCreated())
                 .andReturn();
         JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
-        return body.get("id").asString();
+        return body.get("id").stringValue();
     }
 }

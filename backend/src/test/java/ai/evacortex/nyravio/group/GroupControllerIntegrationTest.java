@@ -273,7 +273,7 @@ class GroupControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn();
         JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
-        return body.get("accessToken").asString();
+        return body.get("accessToken").stringValue();
     }
 
     private String createGroup(String token, String name) throws Exception {
@@ -284,7 +284,7 @@ class GroupControllerIntegrationTest {
                 .andExpect(status().isCreated())
                 .andReturn();
         JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
-        return body.get("id").asString();
+        return body.get("id").stringValue();
     }
 
     private void addMember(String token, String groupId, String userId) throws Exception {

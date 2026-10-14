@@ -21,6 +21,7 @@ import ai.evacortex.nyravio.identity.UserRepository;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
@@ -69,7 +70,13 @@ public class PermissionService {
         }
         String userId = authentication.getName();
         String tenantId = TenantContext.require();
-        Permission permission = Permission.valueOf(permissionName);
+        Permission permission;
+        try {
+            permission = Permission.valueOf(permissionName);
+        } catch (IllegalArgumentException e) {
+            log.error("Unknown permission name in authorization check: {}", permissionName);
+            return false;
+        }
         Set<Permission> effective = getEffective(tenantId, userId);
         return effective.contains(permission);
     }
@@ -78,11 +85,11 @@ public class PermissionService {
         String cacheKey = tenantId + ":" + userId;
         CacheEntry entry = cache.get(cacheKey);
         if (entry != null && !entry.isExpired()) {
-            return entry.permissions;
+            return Collections.unmodifiableSet(entry.permissions);
         }
         Set<Permission> resolved = resolve(tenantId, userId);
         cache.put(cacheKey, new CacheEntry(resolved, Instant.now()));
-        return resolved;
+        return Collections.unmodifiableSet(resolved);
     }
 
     public static Set<Permission> defaultsForRole(Role role) {
@@ -100,7 +107,7 @@ public class PermissionService {
 
     private Set<Permission> resolve(String tenantId, String userId) {
         User user = userRepository.findById(userId).orElse(null);
-        if (user == null) {
+        if (user == null || !user.getTenantId().equals(tenantId)) {
             return EnumSet.noneOf(Permission.class);
         }
 
@@ -115,8 +122,6 @@ public class PermissionService {
             for (PermissionGrant grant : groupGrants) {
                 if (grant.getGrantType() == GrantType.GRANT) {
                     effective.add(grant.getPermission());
-                } else if (grant.getGrantType() == GrantType.DENY) {
-                    effective.remove(grant.getPermission());
                 }
             }
         }

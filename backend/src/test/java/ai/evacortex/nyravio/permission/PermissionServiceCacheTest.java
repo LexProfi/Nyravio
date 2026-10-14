@@ -122,8 +122,7 @@ class PermissionServiceCacheTest {
         assertThat(tenant1).contains(Permission.READ_MODELS, Permission.MANAGE_INTEGRATIONS);
 
         Set<Permission> otherTenant = permissionService.getEffective("other-tenant", testUser.getId());
-        assertThat(otherTenant).containsExactly(Permission.READ_MODELS);
-        assertThat(otherTenant).doesNotContain(Permission.MANAGE_INTEGRATIONS);
+        assertThat(otherTenant).isEmpty();
     }
 
     @Test

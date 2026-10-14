@@ -183,6 +183,23 @@ class PermissionEnforcementIntegrationTest {
     }
 
     @Test
+    void adminRoleCannotGrantPermissions() throws Exception {
+        User adminRoleUser = new User("test-tenant", "roleadmin@example.com", "RoleAdmin",
+                passwordService.hash("password123A"), Role.ADMIN);
+        userRepository.save(adminRoleUser);
+        String adminRoleToken = loginAndGetAccessToken("roleadmin@example.com");
+        permissionService.invalidateAll();
+
+        mockMvc.perform(post("/api/permissions/grants")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminRoleToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"granteeType\":\"USER\",\"granteeId\":\""
+                                + regularUser.getId()
+                                + "\",\"permission\":\"WRITE_MODELS\",\"grantType\":\"GRANT\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void unauthenticatedRequestsAreRejected() throws Exception {
         mockMvc.perform(post("/api/groups")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -197,7 +214,7 @@ class PermissionEnforcementIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn();
         JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
-        return body.get("accessToken").asString();
+        return body.get("accessToken").stringValue();
     }
 
     private void grantPermissionViaAdmin(String granteeType, String granteeId,
@@ -220,7 +237,7 @@ class PermissionEnforcementIntegrationTest {
                 .andExpect(status().isCreated())
                 .andReturn();
         JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
-        return body.get("id").asString();
+        return body.get("id").stringValue();
     }
 
     private void addMemberViaAdmin(String groupId, String userId) throws Exception {

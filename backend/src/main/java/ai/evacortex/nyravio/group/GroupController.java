@@ -46,16 +46,21 @@ public class GroupController {
             @Valid @RequestBody CreateGroupRequest body,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         Group group = groupService.createGroup(
                 claims.tenantId(), body.name(), body.description(), claims.subject());
-        int memberCount = groupService.countMembers(group.getId());
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(GroupResponse.from(group, memberCount));
+                .body(GroupResponse.from(group, 0));
     }
 
     @GetMapping
     public ResponseEntity<List<GroupResponse>> list(HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         List<GroupResponse> responses = groupService.listGroups(claims.tenantId())
                 .stream()
                 .map(g -> GroupResponse.from(g, groupService.countMembers(g.getId())))
@@ -67,6 +72,9 @@ public class GroupController {
     public ResponseEntity<GroupResponse> get(
             @PathVariable String id, HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         Group group = groupService.getGroup(id, claims.tenantId());
         int memberCount = groupService.countMembers(group.getId());
         return ResponseEntity.ok(GroupResponse.from(group, memberCount));
@@ -79,6 +87,9 @@ public class GroupController {
             @Valid @RequestBody UpdateGroupRequest body,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         Group group = groupService.updateGroup(
                 id, claims.tenantId(), body.name(), body.description(), claims.subject());
         int memberCount = groupService.countMembers(group.getId());
@@ -90,6 +101,9 @@ public class GroupController {
     public ResponseEntity<Void> delete(
             @PathVariable String id, HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         groupService.deleteGroup(id, claims.tenantId(), claims.subject());
         return ResponseEntity.noContent().build();
     }
@@ -101,6 +115,9 @@ public class GroupController {
             @Valid @RequestBody AddMemberRequest body,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         GroupMember member = groupService.addMember(
                 id, claims.tenantId(), body.userId(), claims.subject());
         return ResponseEntity.status(HttpStatus.CREATED)
@@ -114,6 +131,9 @@ public class GroupController {
             @PathVariable String userId,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         groupService.removeMember(id, claims.tenantId(), userId, claims.subject());
         return ResponseEntity.noContent().build();
     }
@@ -122,6 +142,9 @@ public class GroupController {
     public ResponseEntity<List<GroupMemberResponse>> listMembers(
             @PathVariable String id, HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         List<GroupMemberResponse> responses = groupService
                 .listMembers(id, claims.tenantId())
                 .stream()

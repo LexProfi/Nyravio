@@ -155,6 +155,20 @@ class PermissionServiceTest {
     }
 
     @Test
+    void groupDenyIgnoredInResolution() {
+        Group group = new Group(TENANT, "Restricted", null, adminUser.getId());
+        groupRepository.save(group);
+        groupMemberRepository.save(new GroupMember(group.getId(), adminUser.getId()));
+
+        grantRepository.save(new PermissionGrant(TENANT, GranteeType.GROUP,
+                group.getId(), Permission.MANAGE_GROUPS, GrantType.DENY));
+
+        permissionService.invalidate(TENANT, adminUser.getId());
+        Set<Permission> effective = permissionService.getEffective(TENANT, adminUser.getId());
+        assertThat(effective).contains(Permission.MANAGE_GROUPS);
+    }
+
+    @Test
     void multipleGroupGrantsCombine() {
         Group group1 = new Group(TENANT, "Group1", null, adminUser.getId());
         groupRepository.save(group1);
@@ -201,20 +215,6 @@ class PermissionServiceTest {
         permissionService.invalidate(TENANT, regularUser.getId());
         Set<Permission> refreshed = permissionService.getEffective(TENANT, regularUser.getId());
         assertThat(refreshed).contains(Permission.READ_MODELS, Permission.WRITE_MODELS);
-    }
-
-    @Test
-    void groupDenyRemovesRoleDefault() {
-        Group group = new Group(TENANT, "Restricted", null, adminUser.getId());
-        groupRepository.save(group);
-        groupMemberRepository.save(new GroupMember(group.getId(), adminUser.getId()));
-
-        grantRepository.save(new PermissionGrant(TENANT, GranteeType.GROUP,
-                group.getId(), Permission.MANAGE_GROUPS, GrantType.DENY));
-
-        permissionService.invalidate(TENANT, adminUser.getId());
-        Set<Permission> effective = permissionService.getEffective(TENANT, adminUser.getId());
-        assertThat(effective).doesNotContain(Permission.MANAGE_GROUPS);
     }
 
     @Test

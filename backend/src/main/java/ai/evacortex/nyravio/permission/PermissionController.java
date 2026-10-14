@@ -49,6 +49,9 @@ public class PermissionController {
             @Valid @RequestBody PermissionGrantRequest body,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         PermissionGrant grant = adminService.grantPermission(
                 claims.tenantId(), body.granteeType(), body.granteeId(),
                 body.permission(), body.grantType(), claims.subject());
@@ -61,6 +64,9 @@ public class PermissionController {
     public ResponseEntity<Void> revoke(
             @PathVariable String id, HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         adminService.revokePermission(id, claims.tenantId(), claims.subject());
         return ResponseEntity.noContent().build();
     }
@@ -72,6 +78,9 @@ public class PermissionController {
             @RequestParam String granteeId,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         List<PermissionGrantResponse> responses = adminService
                 .listGrants(claims.tenantId(), granteeType, granteeId)
                 .stream()
@@ -83,6 +92,9 @@ public class PermissionController {
     @GetMapping("/effective/me")
     public ResponseEntity<EffectivePermissionsResponse> effectiveMe(HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         Set<Permission> effective = adminService.getEffective(
                 claims.tenantId(), claims.subject());
         List<Permission> sorted = new ArrayList<>(effective);
@@ -95,6 +107,9 @@ public class PermissionController {
     public ResponseEntity<EffectivePermissionsResponse> effective(
             @PathVariable String userId, HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         Set<Permission> effective = adminService.getEffective(claims.tenantId(), userId);
         List<Permission> sorted = new ArrayList<>(effective);
         Collections.sort(sorted);

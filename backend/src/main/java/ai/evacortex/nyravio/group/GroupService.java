@@ -19,14 +19,15 @@ import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.error.ConflictException;
+import ai.evacortex.nyravio.error.EntityNotFoundException;
 import ai.evacortex.nyravio.identity.UserRepository;
 import ai.evacortex.nyravio.permission.GranteeType;
 import ai.evacortex.nyravio.permission.PermissionAdminService;
 import ai.evacortex.nyravio.permission.PermissionService;
-import java.time.Instant;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -63,7 +64,12 @@ public class GroupService {
         }
 
         Group group = new Group(tenantId, name, description, creatorId);
-        Group saved = groupRepository.save(group);
+        Group saved;
+        try {
+            saved = groupRepository.save(group);
+        } catch (DataIntegrityViolationException e) {
+            throw new ConflictException("Group name already exists for this tenant");
+        }
 
         auditService.record(AuditEntry.builder(tenantId, AuditAction.CREATED,
                         AuditResourceType.GROUP)
@@ -91,19 +97,19 @@ public class GroupService {
         Group group = groupRepository.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(GroupNotFoundException::new);
 
-        if (name != null && !name.equals(group.getName())
+        if (!name.equals(group.getName())
                 && groupRepository.existsByTenantIdAndName(tenantId, name)) {
             throw new ConflictException("Group name already exists for this tenant");
         }
 
-        if (name != null) {
-            group.setName(name);
+        group.setName(name);
+        group.setDescription(description);
+        Group saved;
+        try {
+            saved = groupRepository.save(group);
+        } catch (DataIntegrityViolationException e) {
+            throw new ConflictException("Group name already exists for this tenant");
         }
-        if (description != null) {
-            group.setDescription(description);
-        }
-        group.setUpdatedAt(Instant.now());
-        Group saved = groupRepository.save(group);
 
         auditService.record(AuditEntry.builder(tenantId, AuditAction.UPDATED,
                         AuditResourceType.GROUP)
@@ -148,7 +154,7 @@ public class GroupService {
         if (!userRepository.findById(userId)
                 .filter(u -> u.getTenantId().equals(tenantId))
                 .isPresent()) {
-            throw new GroupNotFoundException();
+            throw new EntityNotFoundException("User", userId);
         }
 
         if (memberRepository.existsByGroupIdAndUserId(groupId, userId)) {
@@ -156,7 +162,12 @@ public class GroupService {
         }
 
         GroupMember member = new GroupMember(groupId, userId);
-        GroupMember saved = memberRepository.save(member);
+        GroupMember saved;
+        try {
+            saved = memberRepository.save(member);
+        } catch (DataIntegrityViolationException e) {
+            throw new ConflictException("User is already a member of this group");
+        }
         permissionService.invalidate(tenantId, userId);
 
         auditService.record(AuditEntry.builder(tenantId, AuditAction.ASSIGNED,
@@ -178,7 +189,7 @@ public class GroupService {
                 .orElseThrow(GroupNotFoundException::new);
 
         GroupMember member = memberRepository.findByGroupIdAndUserId(groupId, userId)
-                .orElseThrow(GroupNotFoundException::new);
+                .orElseThrow(() -> new EntityNotFoundException("Member", userId));
 
         memberRepository.delete(member);
         permissionService.invalidate(tenantId, userId);
@@ -201,7 +212,7 @@ public class GroupService {
     }
 
     public int countMembers(String groupId) {
-        return memberRepository.findAllByGroupId(groupId).size();
+        return (int) memberRepository.countByGroupId(groupId);
     }
 
     private static String escapeJson(String value) {

@@ -18,12 +18,16 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.error.EntityNotFoundException;
 import ai.evacortex.nyravio.group.GroupMemberRepository;
+import ai.evacortex.nyravio.group.GroupRepository;
+import ai.evacortex.nyravio.identity.UserRepository;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,15 +38,21 @@ public class PermissionAdminService {
 
     private final PermissionGrantRepository grantRepository;
     private final GroupMemberRepository groupMemberRepository;
+    private final UserRepository userRepository;
+    private final GroupRepository groupRepository;
     private final PermissionService permissionService;
     private final AuditService auditService;
 
     public PermissionAdminService(PermissionGrantRepository grantRepository,
                                   GroupMemberRepository groupMemberRepository,
+                                  UserRepository userRepository,
+                                  GroupRepository groupRepository,
                                   PermissionService permissionService,
                                   AuditService auditService) {
         this.grantRepository = grantRepository;
         this.groupMemberRepository = groupMemberRepository;
+        this.userRepository = userRepository;
+        this.groupRepository = groupRepository;
         this.permissionService = permissionService;
         this.auditService = auditService;
     }
@@ -51,6 +61,13 @@ public class PermissionAdminService {
     public PermissionGrant grantPermission(String tenantId, GranteeType granteeType,
                                             String granteeId, Permission permission,
                                             GrantType grantType, String actorId) {
+        if (granteeType == GranteeType.GROUP && grantType == GrantType.DENY) {
+            throw new IllegalArgumentException(
+                    "Group-level DENY is not permitted; group membership is additive only");
+        }
+
+        validateGranteeBelongsToTenant(tenantId, granteeType, granteeId);
+
         Optional<PermissionGrant> existing = grantRepository
                 .findByTenantIdAndGranteeTypeAndGranteeIdAndPermission(
                         tenantId, granteeType, granteeId, permission);
@@ -62,7 +79,16 @@ public class PermissionAdminService {
             grant = grantRepository.save(grant);
         } else {
             grant = new PermissionGrant(tenantId, granteeType, granteeId, permission, grantType);
-            grant = grantRepository.save(grant);
+            try {
+                grant = grantRepository.save(grant);
+            } catch (DataIntegrityViolationException e) {
+                grant = grantRepository
+                        .findByTenantIdAndGranteeTypeAndGranteeIdAndPermission(
+                                tenantId, granteeType, granteeId, permission)
+                        .orElseThrow(() -> e);
+                grant.setGrantType(grantType);
+                grant = grantRepository.save(grant);
+            }
         }
 
         invalidateCacheForGrantee(tenantId, granteeType, granteeId);
@@ -72,7 +98,7 @@ public class PermissionAdminService {
                 .actorId(actorId)
                 .resourceId(grant.getId())
                 .details("{\"granteeType\":\"" + granteeType
-                        + "\",\"granteeId\":\"" + granteeId
+                        + "\",\"granteeId\":\"" + escapeJson(granteeId)
                         + "\",\"permission\":\"" + permission
                         + "\",\"grantType\":\"" + grantType + "\"}")
                 .build());
@@ -96,7 +122,7 @@ public class PermissionAdminService {
                 .actorId(actorId)
                 .resourceId(id)
                 .details("{\"granteeType\":\"" + grant.getGranteeType()
-                        + "\",\"granteeId\":\"" + grant.getGranteeId()
+                        + "\",\"granteeId\":\"" + escapeJson(grant.getGranteeId())
                         + "\",\"permission\":\"" + grant.getPermission() + "\"}")
                 .build());
 
@@ -120,6 +146,24 @@ public class PermissionAdminService {
         grantRepository.deleteAllByTenantIdAndGranteeTypeAndGranteeId(
                 tenantId, granteeType, granteeId);
         invalidateCacheForGrantee(tenantId, granteeType, granteeId);
+    }
+
+    private static String escapeJson(String value) {
+        if (value == null) return "";
+        return value.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
+    }
+
+    private void validateGranteeBelongsToTenant(String tenantId, GranteeType granteeType,
+                                                String granteeId) {
+        if (granteeType == GranteeType.USER) {
+            userRepository.findById(granteeId)
+                    .filter(u -> u.getTenantId().equals(tenantId))
+                    .orElseThrow(() -> new EntityNotFoundException("User", granteeId));
+        } else if (granteeType == GranteeType.GROUP) {
+            groupRepository.findByIdAndTenantId(granteeId, tenantId)
+                    .orElseThrow(() -> new EntityNotFoundException("Group", granteeId));
+        }
     }
 
     private void invalidateCacheForGrantee(String tenantId, GranteeType granteeType,
