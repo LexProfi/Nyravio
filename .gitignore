@@ -45,6 +45,10 @@ test-results/
 /nyravio-ops/
 /private_ops/
 
+# Private verification tooling and build artifacts (not public source)
+/tools/
+/backend/tools/
+
 # generated verification and artifact staging (not public source)
 /.release-work/
 /release-output/

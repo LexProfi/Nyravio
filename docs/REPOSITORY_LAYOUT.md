@@ -1,6 +1,6 @@
 # Repository layout
 
-The published repository contains project source, tests, open licensing notices, user-facing documentation, and build/verification tooling needed to independently build and use public distributions.
+The published repository contains project source, tests, open licensing notices, user-facing documentation, and build configuration needed to independently build and use public distributions.
 
 ## Directory structure
 
@@ -22,8 +22,6 @@ nyravio/
 │   ├── eslint.config.js       # Linter configuration
 │   ├── src/                   # Application source
 │   └── e2e/                   # Playwright end-to-end tests
-├── tools/
-│   └── verify                 # Unified verification entry point
 ├── docs/                      # Public documentation
 ├── .github/                   # CI workflows and templates
 ├── LICENSE                    # Apache-2.0
@@ -38,4 +36,5 @@ nyravio/
 
 ## Verification
 
-Run `./tools/verify` from the repository root to execute all checks: backend compilation, backend tests, frontend type check, frontend lint, frontend unit tests, frontend build, and repository safety checks.
+- **Backend:** `cd backend && ./gradlew build`
+- **Frontend:** `cd frontend && npm ci && npm run check && npm run lint && npm run test:unit && npm run build`

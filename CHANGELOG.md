@@ -13,6 +13,5 @@ The format follows Keep a Changelog, and versions follow Semantic Versioning.
 - Frontend project: TypeScript, Svelte 5, SvelteKit, Tailwind CSS 4, Vite.
 - Backend test foundation: JUnit 5, Spring Boot test slices, context-loads test.
 - Frontend tooling: ESLint 9, Prettier, Vitest, Playwright, svelte-check.
-- Unified verification script (`tools/verify`).
 - GitHub Actions CI workflow for backend, frontend, and repository safety checks.
 - Baseline database migration (users, admin settings tables).
