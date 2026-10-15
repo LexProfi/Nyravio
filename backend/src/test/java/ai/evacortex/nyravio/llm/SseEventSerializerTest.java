@@ -85,7 +85,7 @@ class SseEventSerializerTest {
     @Test
     void serializesToolCallDelta() throws Exception {
         StreamEvent event = new StreamEvent.ToolCallDelta(
-                "call_abc", "get_weather", "{\"location\":");
+                0, "call_abc", "get_weather", "{\"location\":");
         String json = serializer.serialize(event, COMPLETION_ID, MODEL, CREATED_AT);
         JsonNode node = objectMapper.readTree(json);
 
@@ -101,7 +101,7 @@ class SseEventSerializerTest {
     @Test
     void serializesToolCallDeltaWithoutId() throws Exception {
         StreamEvent event = new StreamEvent.ToolCallDelta(
-                null, null, "\"New York\"}");
+                0, null, null, "\"New York\"}");
         String json = serializer.serialize(event, COMPLETION_ID, MODEL, CREATED_AT);
         JsonNode node = objectMapper.readTree(json);
 

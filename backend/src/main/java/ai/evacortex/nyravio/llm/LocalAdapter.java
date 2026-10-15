@@ -191,6 +191,8 @@ public class LocalAdapter implements LlmAdapter {
             return;
         }
         for (JsonNode tc : toolCalls) {
+            int index = tc.has("index")
+                    ? tc.get("index").asInt(0) : 0;
             String id = tc.has("id")
                     ? tc.get("id").asString() : null;
             JsonNode fn = tc.get("function");
@@ -203,7 +205,7 @@ public class LocalAdapter implements LlmAdapter {
                         ? fn.get("arguments").asString() : null;
             }
             sink.next(new StreamEvent.ToolCallDelta(
-                    id, name, args));
+                    index, id, name, args));
         }
     }
 

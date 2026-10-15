@@ -25,7 +25,7 @@ public sealed interface StreamEvent {
     record StatusEvent(String operationId, String label, String detail,
                        StatusPhase phase) implements StreamEvent {}
 
-    record ToolCallDelta(String toolCallId, String name,
+    record ToolCallDelta(int index, String toolCallId, String name,
                          String argumentFragment) implements StreamEvent {}
 
     record ToolResultEvent(String toolCallId, String content)

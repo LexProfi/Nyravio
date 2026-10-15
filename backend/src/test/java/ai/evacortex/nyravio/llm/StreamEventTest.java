@@ -65,7 +65,7 @@ class StreamEventTest {
                 new StreamEvent.ContentDelta("text"),
                 new StreamEvent.ThinkingDelta("think"),
                 new StreamEvent.StatusEvent("op1", "Searching", null, StatusPhase.STARTED),
-                new StreamEvent.ToolCallDelta("tc1", "search", "{\"q\":"),
+                new StreamEvent.ToolCallDelta(0, "tc1", "search", "{\"q\":"),
                 new StreamEvent.ToolResultEvent("tc1", "result"),
                 new StreamEvent.CitationEvent("url", "Source", "https://example.com", null),
                 new StreamEvent.ArtifactEvent("a1", "code", "Main.java", "java",
@@ -116,9 +116,9 @@ class StreamEventTest {
     @Test
     void toolCallDeltaAccumulatesFragments() {
         StreamEvent.ToolCallDelta nameChunk = new StreamEvent.ToolCallDelta(
-                "tc-1", "get_weather", null);
+                0, "tc-1", "get_weather", null);
         StreamEvent.ToolCallDelta argChunk = new StreamEvent.ToolCallDelta(
-                "tc-1", null, "{\"city\":\"NYC\"}");
+                0, "tc-1", null, "{\"city\":\"NYC\"}");
 
         assertThat(nameChunk.name()).isEqualTo("get_weather");
         assertThat(nameChunk.argumentFragment()).isNull();

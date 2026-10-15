@@ -171,8 +171,8 @@ class OpenAiAdapterTest {
                 "data: [DONE]");
 
         StepVerifier.create(adapter.translateStream(testRoute(), toStream(sseData)))
-                .expectNext(new StreamEvent.ToolCallDelta("call_1", "get_weather", ""))
-                .expectNext(new StreamEvent.ToolCallDelta(null, null, "{\"loc\""))
+                .expectNext(new StreamEvent.ToolCallDelta(0, "call_1", "get_weather", ""))
+                .expectNext(new StreamEvent.ToolCallDelta(0, null, null, "{\"loc\""))
                 .expectNext(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null))
                 .verifyComplete();
     }

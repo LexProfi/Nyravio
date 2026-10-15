@@ -47,6 +47,11 @@ nyravio:
     max-attempts: 2
     initial-backoff-millis: 500
     jitter-fraction: 0.25
+  tool-execution:
+    max-calls-per-response: 64
+    max-iterations: 10
+    per-call-timeout-seconds: 30
+    wall-clock-timeout-seconds: 120
   services:
     # retrieval-url:
     # encoder-url:

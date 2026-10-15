@@ -276,9 +276,9 @@ class AnthropicAdapterTest {
         StepVerifier.create(adapter.translateStream(
                         testRoute(), toStream(sseData)))
                 .expectNext(new StreamEvent.ToolCallDelta(
-                        "call_1", "get_weather", ""))
+                        0, "call_1", "get_weather", ""))
                 .expectNext(new StreamEvent.ToolCallDelta(
-                        null, null, "{\"loc\""))
+                        0, null, null, "{\"loc\""))
                 .expectNext(new StreamEvent.UsageReport(
                         0, 30, null, null, null))
                 .expectNext(new StreamEvent.FinishEvent(

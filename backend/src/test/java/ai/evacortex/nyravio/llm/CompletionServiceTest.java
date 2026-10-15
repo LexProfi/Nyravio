@@ -59,7 +59,8 @@ class CompletionServiceTest {
     void completeThrowsWhenNoCatalogueConfigured() {
         CompletionService service = new CompletionService(
                 catalogueService, router, List.of(), authenticator,
-                new PromptPipeline(List.of()));
+                new PromptPipeline(List.of()),
+                defaultOrchestrator());
 
         ChatCompletionRequest request = minimalRequest();
 
@@ -79,7 +80,8 @@ class CompletionServiceTest {
 
         CompletionService service = new CompletionService(
                 catalogueService, router, List.of(), authenticator,
-                new PromptPipeline(List.of()));
+                new PromptPipeline(List.of()),
+                defaultOrchestrator());
 
         assertThatThrownBy(() -> service.complete(minimalRequest()))
                 .isInstanceOf(NoAdapterConfiguredException.class)
@@ -98,7 +100,8 @@ class CompletionServiceTest {
         StubLlmAdapter stub = new StubLlmAdapter();
         CompletionService service = new CompletionService(
                 catalogueService, router, List.of(stub), authenticator,
-                new PromptPipeline(List.of()));
+                new PromptPipeline(List.of()),
+                defaultOrchestrator());
 
         StepVerifier.create(service.complete(minimalRequest()))
                 .expectNextMatches(event ->
@@ -113,7 +116,8 @@ class CompletionServiceTest {
 
         CompletionService service = new CompletionService(
                 catalogueService, router, List.of(), authenticator,
-                new PromptPipeline(List.of()));
+                new PromptPipeline(List.of()),
+                defaultOrchestrator());
 
         assertThatThrownBy(() -> service.complete(minimalRequest()))
                 .isInstanceOf(IllegalStateException.class);
@@ -123,7 +127,8 @@ class CompletionServiceTest {
     void completionServiceInitializesWithEmptyAdapterList() {
         CompletionService service = new CompletionService(
                 catalogueService, router, List.of(), authenticator,
-                new PromptPipeline(List.of()));
+                new PromptPipeline(List.of()),
+                defaultOrchestrator());
         assertThat(service).isNotNull();
     }
 
@@ -131,8 +136,15 @@ class CompletionServiceTest {
     void completionServiceInitializesWithNullAdapterList() {
         CompletionService service = new CompletionService(
                 catalogueService, router, null, authenticator,
-                new PromptPipeline(List.of()));
+                new PromptPipeline(List.of()),
+                defaultOrchestrator());
         assertThat(service).isNotNull();
+    }
+
+    private static ToolLoopOrchestrator defaultOrchestrator() {
+        return new ToolLoopOrchestrator(
+                new DefaultToolDispatcher(),
+                new ToolExecutionProperties(64, 10, 30, 120));
     }
 
     private static ChatCompletionRequest minimalRequest() {

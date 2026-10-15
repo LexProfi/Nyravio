@@ -127,21 +127,23 @@ public class GoogleAdapter implements LlmAdapter {
         }
         JsonNode candidate = candidates.get(0);
 
-        emitParts(candidate, sink);
-        emitFinishReason(candidate, sink);
+        boolean hasFunctionCall = emitParts(candidate, sink);
+        emitFinishReason(candidate, sink, hasFunctionCall);
     }
 
-    private void emitParts(
+    private boolean emitParts(
             JsonNode candidate,
             reactor.core.publisher.FluxSink<StreamEvent> sink) {
         JsonNode content = candidate.get("content");
         if (content == null) {
-            return;
+            return false;
         }
         JsonNode parts = content.get("parts");
         if (parts == null || !parts.isArray()) {
-            return;
+            return false;
         }
+        boolean hasFunctionCall = false;
+        int fcIndex = 0;
         for (JsonNode part : parts) {
             if (part.has("text")) {
                 sink.next(new StreamEvent.ContentDelta(
@@ -153,20 +155,27 @@ public class GoogleAdapter implements LlmAdapter {
                 String args = fc.has("args")
                         ? fc.get("args").toString() : null;
                 sink.next(new StreamEvent.ToolCallDelta(
-                        null, name, args));
+                        fcIndex, null, name, args));
+                fcIndex++;
+                hasFunctionCall = true;
             }
         }
+        return hasFunctionCall;
     }
 
     private void emitFinishReason(
             JsonNode candidate,
-            reactor.core.publisher.FluxSink<StreamEvent> sink) {
+            reactor.core.publisher.FluxSink<StreamEvent> sink,
+            boolean hasFunctionCall) {
         JsonNode finishReason = candidate.get("finishReason");
         if (finishReason == null || finishReason.isNull()) {
             return;
         }
-        sink.next(new StreamEvent.FinishEvent(
-                mapFinishReason(finishReason.asString()), null));
+        FinishReason mapped = mapFinishReason(finishReason.asString());
+        if (hasFunctionCall && mapped == FinishReason.STOP) {
+            mapped = FinishReason.TOOL_CALL;
+        }
+        sink.next(new StreamEvent.FinishEvent(mapped, null));
     }
 
     private void emitUsage(

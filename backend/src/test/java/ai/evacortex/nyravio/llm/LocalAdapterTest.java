@@ -189,9 +189,9 @@ class LocalAdapterTest {
         StepVerifier.create(adapter.translateStream(
                         testRoute(), toStream(sseData)))
                 .expectNext(new StreamEvent.ToolCallDelta(
-                        "call_1", "calc", ""))
+                        0, "call_1", "calc", ""))
                 .expectNext(new StreamEvent.ToolCallDelta(
-                        null, null, "{\"expr\""))
+                        0, null, null, "{\"expr\""))
                 .expectNext(new StreamEvent.FinishEvent(
                         FinishReason.TOOL_CALL, null))
                 .verifyComplete();

@@ -150,7 +150,8 @@ class CompletionControllerTest {
 
     private CompletionService stubService(Flux<StreamEvent> events) {
         return new CompletionService(null, null, null, null,
-                new PromptPipeline(List.of())) {
+                new PromptPipeline(List.of()),
+                defaultOrchestrator()) {
             @Override
             public Flux<StreamEvent> complete(ChatCompletionRequest request) {
                 return events;
@@ -160,12 +161,19 @@ class CompletionControllerTest {
 
     private CompletionService throwingService(NyravioException ex) {
         return new CompletionService(null, null, null, null,
-                new PromptPipeline(List.of())) {
+                new PromptPipeline(List.of()),
+                defaultOrchestrator()) {
             @Override
             public Flux<StreamEvent> complete(ChatCompletionRequest request) {
                 throw ex;
             }
         };
+    }
+
+    private static ToolLoopOrchestrator defaultOrchestrator() {
+        return new ToolLoopOrchestrator(
+                new DefaultToolDispatcher(),
+                new ToolExecutionProperties(64, 10, 30, 120));
     }
 
     private SseCompletionRequest minimalRequest() {

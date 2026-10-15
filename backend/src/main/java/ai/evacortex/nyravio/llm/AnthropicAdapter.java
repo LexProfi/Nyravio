@@ -176,11 +176,14 @@ public class AnthropicAdapter implements LlmAdapter {
         String blockType = block.has("type")
                 ? block.get("type").asString() : null;
         if ("tool_use".equals(blockType)) {
+            int index = chunk.has("index")
+                    ? chunk.get("index").asInt(0) : 0;
             String id = block.has("id")
                     ? block.get("id").asString() : null;
             String name = block.has("name")
                     ? block.get("name").asString() : null;
-            sink.next(new StreamEvent.ToolCallDelta(id, name, ""));
+            sink.next(new StreamEvent.ToolCallDelta(
+                    index, id, name, ""));
         }
     }
 
@@ -212,11 +215,13 @@ public class AnthropicAdapter implements LlmAdapter {
                 }
             }
             case "input_json_delta" -> {
+                int index = chunk.has("index")
+                        ? chunk.get("index").asInt(0) : 0;
                 String partial = delta.has("partial_json")
                         ? delta.get("partial_json").asString() : null;
                 if (partial != null) {
                     sink.next(new StreamEvent.ToolCallDelta(
-                            null, null, partial));
+                            index, null, null, partial));
                 }
             }
             default -> log.debug(

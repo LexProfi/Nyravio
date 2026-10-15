@@ -189,6 +189,7 @@ public class OpenAiAdapter implements LlmAdapter {
             return;
         }
         for (JsonNode tc : toolCalls) {
+            int index = tc.has("index") ? tc.get("index").asInt(0) : 0;
             String id = tc.has("id") ? tc.get("id").asString() : null;
             JsonNode fn = tc.get("function");
             String name = null;
@@ -197,7 +198,7 @@ public class OpenAiAdapter implements LlmAdapter {
                 name = fn.has("name") ? fn.get("name").asString() : null;
                 args = fn.has("arguments") ? fn.get("arguments").asString() : null;
             }
-            sink.next(new StreamEvent.ToolCallDelta(id, name, args));
+            sink.next(new StreamEvent.ToolCallDelta(index, id, name, args));
         }
     }
 

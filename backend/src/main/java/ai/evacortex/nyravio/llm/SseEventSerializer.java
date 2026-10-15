@@ -107,7 +107,7 @@ public class SseEventSerializer {
         ObjectNode deltaNode = objectMapper.createObjectNode();
         ArrayNode toolCalls = deltaNode.putArray("tool_calls");
         ObjectNode tc = toolCalls.addObject();
-        tc.put("index", 0);
+        tc.put("index", delta.index());
         if (delta.toolCallId() != null) {
             tc.put("id", delta.toolCallId());
             tc.put("type", "function");

@@ -243,10 +243,10 @@ class GoogleAdapterTest {
         StepVerifier.create(adapter.translateStream(
                         testRoute(), toStream(sseData)))
                 .expectNext(new StreamEvent.ToolCallDelta(
-                        null, "get_weather",
+                        0, null, "get_weather",
                         "{\"location\":\"SF\"}"))
                 .expectNext(new StreamEvent.FinishEvent(
-                        FinishReason.STOP, null))
+                        FinishReason.TOOL_CALL, null))
                 .verifyComplete();
     }
 

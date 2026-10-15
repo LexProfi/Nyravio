@@ -47,6 +47,7 @@ public class CompletionService {
     private final Map<ProviderType, LlmAdapter> adapters;
     private final ProviderAuthenticator authenticator;
     private final PromptPipeline pipeline;
+    private final ToolLoopOrchestrator orchestrator;
     private final HttpClient httpClient;
 
     @Autowired
@@ -54,7 +55,8 @@ public class CompletionService {
                              LlmRouter router,
                              List<LlmAdapter> adapterList,
                              ProviderAuthenticator authenticator,
-                             PromptPipeline pipeline) {
+                             PromptPipeline pipeline,
+                             ToolLoopOrchestrator orchestrator) {
         this.catalogueService = catalogueService;
         this.router = router;
         this.adapters = adapterList != null
@@ -63,6 +65,7 @@ public class CompletionService {
                 : Collections.emptyMap();
         this.authenticator = authenticator;
         this.pipeline = pipeline;
+        this.orchestrator = orchestrator;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
                 .build();
@@ -75,6 +78,7 @@ public class CompletionService {
                       List<LlmAdapter> adapterList,
                       ProviderAuthenticator authenticator,
                       PromptPipeline pipeline,
+                      ToolLoopOrchestrator orchestrator,
                       HttpClient httpClient) {
         this.catalogueService = catalogueService;
         this.router = router;
@@ -84,6 +88,7 @@ public class CompletionService {
                 : Collections.emptyMap();
         this.authenticator = authenticator;
         this.pipeline = pipeline;
+        this.orchestrator = orchestrator;
         this.httpClient = httpClient;
         log.info("CompletionService initialized with {} adapter(s): {}",
                 adapters.size(), adapters.keySet());
@@ -111,7 +116,13 @@ public class CompletionService {
                 route.connection().providerType(),
                 route.connection().connectionIndex());
 
-        return pipeline.wrapStream(dispatch(prepared, route, adapter));
+        ToolDispatchContext toolContext =
+                buildToolContext(route, prepared);
+        Flux<StreamEvent> raw = orchestrator.execute(
+                prepared, route, adapter, toolContext,
+                this::dispatch);
+
+        return pipeline.wrapStream(raw);
     }
 
     Flux<StreamEvent> dispatch(ChatCompletionRequest request,
@@ -171,6 +182,20 @@ public class CompletionService {
                         "Model provider is currently unavailable"));
             }
         }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private ToolDispatchContext buildToolContext(
+            ProviderRoute route,
+            ChatCompletionRequest request) {
+        RequestMetadata meta = request.metadata();
+        String chatId = request.auxiliaryFields() != null
+                ? request.auxiliaryFields().get("chat_id") : null;
+        return new ToolDispatchContext(
+                route.tenantId(),
+                meta != null ? meta.userId() : null,
+                meta != null ? meta.projectId() : null,
+                route.correlationId(),
+                chatId);
     }
 
     private void applyCustomHeaders(HttpRequest.Builder builder,
