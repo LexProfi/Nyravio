@@ -20,6 +20,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import ai.evacortex.nyravio.admin.AdminConfigEntry;
+import ai.evacortex.nyravio.admin.AdminConfigRepository;
+import java.time.Instant;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,6 +44,9 @@ class SetupControllerIntegrationTest {
     @Autowired
     private UserRepository userRepository;
 
+    @Autowired
+    private AdminConfigRepository adminConfigRepository;
+
     private MockMvc mockMvc;
 
     @BeforeEach
@@ -53,6 +59,8 @@ class SetupControllerIntegrationTest {
     @AfterEach
     void tearDown() {
         userRepository.deleteAll();
+        adminConfigRepository.findByTenantIdAndConfigKey("test-tenant", "setup.completed")
+                .ifPresent(adminConfigRepository::delete);
     }
 
     @Test
@@ -106,5 +114,73 @@ class SetupControllerIntegrationTest {
                                 {"email":"not-an-email","displayName":"Admin","password":"securePass123"}
                                 """))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void setupWritesCompletedFlag() throws Exception {
+        mockMvc.perform(post("/api/setup")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"admin@example.com","displayName":"Admin","password":"securePass123"}
+                                """))
+                .andExpect(status().isCreated());
+
+        var flag = adminConfigRepository.findByTenantIdAndConfigKey("test-tenant", "setup.completed");
+        assertThat(flag).isPresent();
+        assertThat(flag.get().getConfigValue()).contains("completedAt");
+        assertThat(flag.get().getUpdatedBy()).isEqualTo("setup-wizard");
+    }
+
+    @Test
+    void setupRejectsWhenFlagExists() throws Exception {
+        AdminConfigEntry flag = new AdminConfigEntry("test-tenant", "setup.completed");
+        flag.setConfigValue("{\"completedAt\":\"2026-01-01T00:00:00Z\"}");
+        flag.setUpdatedBy("setup-wizard");
+        flag.setUpdatedAt(Instant.now());
+        adminConfigRepository.save(flag);
+
+        mockMvc.perform(post("/api/setup")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"admin@example.com","displayName":"Admin","password":"securePass123"}
+                                """))
+                .andExpect(status().isConflict());
+
+        assertThat(userRepository.countByTenantId("test-tenant")).isZero();
+    }
+
+    @Test
+    void setupRejectsFromNonAllowedNetwork() throws Exception {
+        mockMvc.perform(post("/api/setup")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .with(request -> {
+                            request.setRemoteAddr("10.0.0.5");
+                            return request;
+                        })
+                        .content("""
+                                {"email":"admin@example.com","displayName":"Admin","password":"securePass123"}
+                                """))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value(
+                        "Setup wizard access is restricted to trusted network addresses. "
+                                + "Configure nyravio.setup.network-allowlist to add permitted addresses."));
+
+        assertThat(userRepository.countByTenantId("test-tenant")).isZero();
+    }
+
+    @Test
+    void setupAllowsFromLoopback() throws Exception {
+        mockMvc.perform(post("/api/setup")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .with(request -> {
+                            request.setRemoteAddr("127.0.0.1");
+                            return request;
+                        })
+                        .content("""
+                                {"email":"admin@example.com","displayName":"Admin","password":"securePass123"}
+                                """))
+                .andExpect(status().isCreated());
+
+        assertThat(userRepository.countByTenantId("test-tenant")).isEqualTo(1);
     }
 }

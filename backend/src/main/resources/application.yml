@@ -47,6 +47,16 @@ nyravio:
     max-attempts: 2
     initial-backoff-millis: 500
     jitter-fraction: 0.25
+  services:
+    # retrieval-url:
+    # encoder-url:
+    # extractor-url:
+    # default-provider-url:
+  setup:
+    network-allowlist:
+      - "127.0.0.1"
+      - "::1"
+      - "0:0:0:0:0:0:0:1"
   tenant:
     single-tenant: true
     default-id: default

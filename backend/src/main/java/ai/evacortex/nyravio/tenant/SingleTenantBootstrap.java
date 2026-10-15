@@ -18,6 +18,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 /**
@@ -38,6 +39,7 @@ public class SingleTenantBootstrap {
     }
 
     @EventListener(ApplicationReadyEvent.class)
+    @Order(1)
     public void bootstrap() {
         if (!properties.singleTenant()) {
             return;

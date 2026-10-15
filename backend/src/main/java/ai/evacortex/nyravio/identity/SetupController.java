@@ -14,8 +14,16 @@
  */
 package ai.evacortex.nyravio.identity;
 
+import ai.evacortex.nyravio.admin.AdminConfigEntry;
+import ai.evacortex.nyravio.admin.AdminConfigRepository;
+import ai.evacortex.nyravio.startup.NetworkAllowlistChecker;
+import ai.evacortex.nyravio.startup.SetupProperties;
 import ai.evacortex.nyravio.tenant.TenantProperties;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import java.time.Instant;
+import java.util.Locale;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -32,35 +40,69 @@ import org.springframework.web.bind.annotation.RestController;
 public class SetupController {
 
     private static final Logger log = LoggerFactory.getLogger(SetupController.class);
+    private static final String SETUP_COMPLETED_KEY = "setup.completed";
 
     private final UserRepository userRepository;
     private final PasswordService passwordService;
     private final TokenService tokenService;
     private final TenantProperties tenantProperties;
+    private final AdminConfigRepository adminConfigRepository;
+    private final NetworkAllowlistChecker networkAllowlistChecker;
 
     public SetupController(UserRepository userRepository, PasswordService passwordService,
-                           TokenService tokenService, TenantProperties tenantProperties) {
+                           TokenService tokenService, TenantProperties tenantProperties,
+                           AdminConfigRepository adminConfigRepository,
+                           SetupProperties setupProperties) {
         this.userRepository = userRepository;
         this.passwordService = passwordService;
         this.tokenService = tokenService;
         this.tenantProperties = tenantProperties;
+        this.adminConfigRepository = adminConfigRepository;
+        this.networkAllowlistChecker = new NetworkAllowlistChecker(setupProperties.networkAllowlist());
     }
 
     @PostMapping
     @Transactional(isolation = Isolation.SERIALIZABLE)
-    public ResponseEntity<LoginResponse> setup(@Valid @RequestBody SetupRequest request) {
+    public ResponseEntity<?> setup(@Valid @RequestBody SetupRequest request,
+                                   HttpServletRequest httpRequest) {
+        if (!tenantProperties.singleTenant()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+        }
+
+        if (!networkAllowlistChecker.isAllowed(httpRequest.getRemoteAddr())) {
+            log.warn("Setup rejected: remote address {} not in network allowlist",
+                    httpRequest.getRemoteAddr());
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                    "status", 403,
+                    "error", "Forbidden",
+                    "message", "Setup wizard access is restricted to trusted network addresses. "
+                            + "Configure nyravio.setup.network-allowlist to add permitted addresses."));
+        }
+
         String tenantId = tenantProperties.defaultId();
+
+        if (adminConfigRepository.findByTenantIdAndConfigKey(tenantId, SETUP_COMPLETED_KEY).isPresent()) {
+            log.warn("Setup rejected: setup already completed for tenant {}", tenantId);
+            return ResponseEntity.status(HttpStatus.CONFLICT).build();
+        }
 
         if (userRepository.existsByTenantId(tenantId)) {
             log.warn("Setup rejected: users already exist for tenant {}", tenantId);
             return ResponseEntity.status(HttpStatus.CONFLICT).build();
         }
 
-        String normalizedEmail = request.email().toLowerCase(java.util.Locale.ROOT);
+        String normalizedEmail = request.email().toLowerCase(Locale.ROOT);
         String passwordHash = passwordService.hash(request.password());
         User user = new User(tenantId, normalizedEmail, request.displayName().strip(),
                 passwordHash, Role.SYSTEM_ADMIN);
         userRepository.save(user);
+
+        Instant now = Instant.now();
+        AdminConfigEntry completedFlag = new AdminConfigEntry(tenantId, SETUP_COMPLETED_KEY);
+        completedFlag.setConfigValue("{\"completedAt\":\"" + now + "\"}");
+        completedFlag.setUpdatedBy("setup-wizard");
+        completedFlag.setUpdatedAt(now);
+        adminConfigRepository.save(completedFlag);
 
         TokenPair tokens = tokenService.issueTokens(user.getId(), tenantId, user.getRole());
         LoginResponse response = new LoginResponse(
