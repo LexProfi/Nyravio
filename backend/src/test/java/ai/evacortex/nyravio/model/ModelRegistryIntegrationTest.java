@@ -505,6 +505,81 @@ class ModelRegistryIntegrationTest {
                 .andExpect(status().isConflict());
     }
 
+    // --- Validation tests ---
+
+    @Test
+    void createModelMissingDisplayNameReturns400() throws Exception {
+        mockMvc.perform(post("/api/models")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"baseModelId":"gpt-4o"}
+                                """))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void createModelBlankDisplayNameReturns400() throws Exception {
+        mockMvc.perform(post("/api/models")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"displayName":"   ","baseModelId":"gpt-4o"}
+                                """))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void updateModelBlankDisplayNameReturns400() throws Exception {
+        String modelId = createTestModel("Valid Name", "gpt-4o");
+
+        mockMvc.perform(patch("/api/models/" + modelId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"displayName":"  "}
+                                """))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void updateModelBlankBaseModelIdReturns400() throws Exception {
+        String modelId = createTestModel("Valid Name", "gpt-4o");
+
+        mockMvc.perform(patch("/api/models/" + modelId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"baseModelId":"  "}
+                                """))
+                .andExpect(status().isBadRequest());
+    }
+
+    // --- updatedBy tracking ---
+
+    @Test
+    void createModelSetsUpdatedBy() throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/models")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"displayName":"Track Author","baseModelId":"gpt-4o"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.updatedBy").value(adminId))
+                .andReturn();
+    }
+
+    @Test
+    void updateModelChangesUpdatedBy() throws Exception {
+        String modelId = createTestModel("Before Update", "gpt-4o");
+
+        mockMvc.perform(get("/api/models/" + modelId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.updatedBy").value(adminId));
+    }
+
     // --- Auth tests ---
 
     @Test

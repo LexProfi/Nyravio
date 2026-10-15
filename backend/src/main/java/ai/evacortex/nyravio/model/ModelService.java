@@ -136,14 +136,22 @@ public class ModelService {
             throw new ModelNotFoundException();
         }
 
-        if (request.displayName() != null && !request.displayName().equals(model.getDisplayName())) {
-            if (modelRepository.existsByTenantIdAndDisplayNameAndDeletedFalse(
-                    tenantId, request.displayName())) {
-                throw new ConflictException("Model display name already exists for this tenant");
+        if (request.displayName() != null) {
+            if (request.displayName().isBlank()) {
+                throw new IllegalArgumentException("Display name must not be blank");
+            }
+            if (!request.displayName().equals(model.getDisplayName())) {
+                if (modelRepository.existsByTenantIdAndDisplayNameAndDeletedFalse(
+                        tenantId, request.displayName())) {
+                    throw new ConflictException("Model display name already exists for this tenant");
+                }
             }
             model.setDisplayName(request.displayName());
         }
         if (request.baseModelId() != null) {
+            if (request.baseModelId().isBlank()) {
+                throw new IllegalArgumentException("Base model ID must not be blank");
+            }
             model.setBaseModelId(request.baseModelId());
         }
         if (request.shortDescription() != null) {
