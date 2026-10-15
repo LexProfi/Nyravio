@@ -33,5 +33,7 @@ public enum AuditResourceType {
     GROUP,
     SESSION,
     FEDERATION_PROVIDER,
-    PERMISSION
+    PERMISSION,
+    THREAD,
+    MESSAGE
 }

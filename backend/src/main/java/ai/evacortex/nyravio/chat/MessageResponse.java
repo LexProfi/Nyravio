@@ -1,0 +1,50 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.chat;
+
+import java.time.Instant;
+
+public record MessageResponse(
+        String id,
+        String threadId,
+        MessageRole role,
+        String content,
+        String contentType,
+        String toolCalls,
+        String toolCallId,
+        String parentMessageId,
+        Integer tokenCount,
+        String modelId,
+        String finishReason,
+        String metadata,
+        Instant createdAt
+) {
+    public static MessageResponse from(ChatMessage message) {
+        return new MessageResponse(
+                message.getId(),
+                message.getThreadId(),
+                message.getRole(),
+                message.getContent(),
+                message.getContentType(),
+                message.getToolCalls(),
+                message.getToolCallId(),
+                message.getParentMessageId(),
+                message.getTokenCount(),
+                message.getModelId(),
+                message.getFinishReason(),
+                message.getMetadata(),
+                message.getCreatedAt());
+    }
+}
