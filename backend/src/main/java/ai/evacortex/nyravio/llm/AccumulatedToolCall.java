@@ -14,10 +14,6 @@
  */
 package ai.evacortex.nyravio.llm;
 
-/**
- * A fully accumulated tool call ready for dispatch.
- * Built from one or more {@link StreamEvent.ToolCallDelta} fragments.
- */
 public record AccumulatedToolCall(
         int index,
         String toolCallId,

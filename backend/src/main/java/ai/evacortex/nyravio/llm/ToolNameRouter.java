@@ -14,12 +14,6 @@
  */
 package ai.evacortex.nyravio.llm;
 
-/**
- * Parses qualified tool names into server prefix and local name.
- * Spec §3.6: split on the <b>last</b> occurrence of the separator
- * so that server identifiers containing the separator are handled
- * correctly.
- */
 public final class ToolNameRouter {
 
     public static final String SEPARATOR = "::";

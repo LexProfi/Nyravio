@@ -28,15 +28,6 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
-/**
- * Server-driven tool loop orchestrator. Accumulates tool call
- * fragments from the model's stream, dispatches them, and
- * re-invokes the model with tool results — repeating until the
- * model stops requesting tools or safety bounds are reached.
- *
- * <p>Spec reference: tool-execution.md §3.4–§3.11,
- * llm-provider-abstraction.md §3.13.
- */
 @Service
 public class ToolLoopOrchestrator {
 
@@ -58,11 +49,6 @@ public class ToolLoopOrchestrator {
                 properties.wallClockTimeoutSeconds());
     }
 
-    /**
-     * Executes a chat completion with server-driven tool loop
-     * support. If the model does not request tools, the stream
-     * passes through unchanged.
-     */
     public Flux<StreamEvent> execute(
             ChatCompletionRequest request,
             ProviderRoute route,
@@ -244,12 +230,10 @@ public class ToolLoopOrchestrator {
         List<MessageEntry> messages =
                 new ArrayList<>(original.messages());
 
-        // Assistant message with tool calls
         String toolCallsJson = serializeToolCallsForHistory(calls);
         messages.add(new MessageEntry(
                 LlmRole.ASSISTANT, null, null, toolCallsJson));
 
-        // Tool result messages
         for (ToolCallResult result : results) {
             String content = switch (result) {
                 case ToolCallResult.Success s -> s.content();

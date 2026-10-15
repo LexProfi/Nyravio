@@ -22,9 +22,11 @@ import org.junit.jupiter.api.Test;
 
 class ToolCallAccumulatorTest {
 
+    private static final int DEFAULT_MAX_CALLS = 64;
+
     @Test
     void singleToolCallAcrossMultipleDeltas() {
-        ToolCallAccumulator acc = new ToolCallAccumulator(64);
+        ToolCallAccumulator acc = new ToolCallAccumulator(DEFAULT_MAX_CALLS);
 
         acc.observe(new StreamEvent.ToolCallDelta(
                 0, "call_1", "get_weather", ""));
@@ -47,7 +49,7 @@ class ToolCallAccumulatorTest {
 
     @Test
     void parallelToolCallsAtDifferentIndices() {
-        ToolCallAccumulator acc = new ToolCallAccumulator(64);
+        ToolCallAccumulator acc = new ToolCallAccumulator(DEFAULT_MAX_CALLS);
 
         acc.observe(new StreamEvent.ToolCallDelta(
                 0, "call_1", "search", ""));
@@ -81,7 +83,6 @@ class ToolCallAccumulatorTest {
 
         List<AccumulatedToolCall> calls = acc.getAccumulatedCalls();
         assertThat(calls).hasSize(1);
-        // Clamped to maxCalls - 1 = 3
         assertThat(calls.get(0).index()).isEqualTo(3);
         assertThat(calls.get(0).name()).isEqualTo("big_index");
     }
@@ -102,7 +103,7 @@ class ToolCallAccumulatorTest {
 
     @Test
     void sparseIndicesHandledCorrectly() {
-        ToolCallAccumulator acc = new ToolCallAccumulator(64);
+        ToolCallAccumulator acc = new ToolCallAccumulator(DEFAULT_MAX_CALLS);
 
         acc.observe(new StreamEvent.ToolCallDelta(
                 0, "call_1", "fn_a", "{\"a\":1}"));
@@ -119,7 +120,7 @@ class ToolCallAccumulatorTest {
 
     @Test
     void finishReasonTracked() {
-        ToolCallAccumulator acc = new ToolCallAccumulator(64);
+        ToolCallAccumulator acc = new ToolCallAccumulator(DEFAULT_MAX_CALLS);
 
         assertThat(acc.finishReason()).isNull();
 
@@ -130,7 +131,7 @@ class ToolCallAccumulatorTest {
 
     @Test
     void finishReasonToolCall() {
-        ToolCallAccumulator acc = new ToolCallAccumulator(64);
+        ToolCallAccumulator acc = new ToolCallAccumulator(DEFAULT_MAX_CALLS);
         acc.observe(new StreamEvent.FinishEvent(
                 FinishReason.TOOL_CALL, null));
         assertThat(acc.finishReason())
@@ -139,7 +140,7 @@ class ToolCallAccumulatorTest {
 
     @Test
     void hasToolCallsFalseWithStopFinishReason() {
-        ToolCallAccumulator acc = new ToolCallAccumulator(64);
+        ToolCallAccumulator acc = new ToolCallAccumulator(DEFAULT_MAX_CALLS);
 
         acc.observe(new StreamEvent.ToolCallDelta(
                 0, "call_1", "fn", "{}"));
@@ -151,34 +152,31 @@ class ToolCallAccumulatorTest {
 
     @Test
     void hasToolCallsFalseWhenNoCalls() {
-        ToolCallAccumulator acc = new ToolCallAccumulator(64);
+        ToolCallAccumulator acc = new ToolCallAccumulator(DEFAULT_MAX_CALLS);
 
         acc.observe(new StreamEvent.ContentDelta("Hello"));
         acc.observe(new StreamEvent.FinishEvent(
                 FinishReason.TOOL_CALL, null));
 
-        // TOOL_CALL finish but no actual accumulated calls
         assertThat(acc.hasToolCalls()).isFalse();
     }
 
     @Test
     void incompleteCallFilteredOut() {
-        ToolCallAccumulator acc = new ToolCallAccumulator(64);
+        ToolCallAccumulator acc = new ToolCallAccumulator(DEFAULT_MAX_CALLS);
 
-        // Delta with id but no name
         acc.observe(new StreamEvent.ToolCallDelta(
                 0, "call_1", null, "{\"partial\":true}"));
         acc.observe(new StreamEvent.FinishEvent(
                 FinishReason.TOOL_CALL, null));
 
-        // Name is null → filtered out
         assertThat(acc.getAccumulatedCalls()).isEmpty();
         assertThat(acc.hasToolCalls()).isFalse();
     }
 
     @Test
     void nonToolCallEventsIgnored() {
-        ToolCallAccumulator acc = new ToolCallAccumulator(64);
+        ToolCallAccumulator acc = new ToolCallAccumulator(DEFAULT_MAX_CALLS);
 
         acc.observe(new StreamEvent.ContentDelta("Hello"));
         acc.observe(new StreamEvent.ThinkingDelta("thinking"));
@@ -193,7 +191,7 @@ class ToolCallAccumulatorTest {
 
     @Test
     void emptyAccumulator() {
-        ToolCallAccumulator acc = new ToolCallAccumulator(64);
+        ToolCallAccumulator acc = new ToolCallAccumulator(DEFAULT_MAX_CALLS);
 
         assertThat(acc.getAccumulatedCalls()).isEmpty();
         assertThat(acc.finishReason()).isNull();
@@ -202,7 +200,7 @@ class ToolCallAccumulatorTest {
 
     @Test
     void argumentsConcatenationPreservesOrder() {
-        ToolCallAccumulator acc = new ToolCallAccumulator(64);
+        ToolCallAccumulator acc = new ToolCallAccumulator(DEFAULT_MAX_CALLS);
 
         acc.observe(new StreamEvent.ToolCallDelta(
                 0, "c1", "fn", ""));
@@ -237,12 +235,10 @@ class ToolCallAccumulatorTest {
 
     @Test
     void toolCallIdUpdatedByLaterDelta() {
-        ToolCallAccumulator acc = new ToolCallAccumulator(64);
+        ToolCallAccumulator acc = new ToolCallAccumulator(DEFAULT_MAX_CALLS);
 
-        // First delta has no id (Google-style)
         acc.observe(new StreamEvent.ToolCallDelta(
                 0, null, "fn", "{\"a\":1}"));
-        // Later delta provides id
         acc.observe(new StreamEvent.ToolCallDelta(
                 0, "late_id", null, null));
         acc.observe(new StreamEvent.FinishEvent(
@@ -254,7 +250,7 @@ class ToolCallAccumulatorTest {
 
     @Test
     void emptyArgumentsResultsInEmptyString() {
-        ToolCallAccumulator acc = new ToolCallAccumulator(64);
+        ToolCallAccumulator acc = new ToolCallAccumulator(DEFAULT_MAX_CALLS);
 
         acc.observe(new StreamEvent.ToolCallDelta(
                 0, "c1", "fn", ""));
@@ -267,7 +263,7 @@ class ToolCallAccumulatorTest {
 
     @Test
     void nullArgumentFragmentNotAppended() {
-        ToolCallAccumulator acc = new ToolCallAccumulator(64);
+        ToolCallAccumulator acc = new ToolCallAccumulator(DEFAULT_MAX_CALLS);
 
         acc.observe(new StreamEvent.ToolCallDelta(
                 0, "c1", "fn", null));
@@ -284,7 +280,6 @@ class ToolCallAccumulatorTest {
 
         acc.observe(new StreamEvent.ToolCallDelta(
                 0, "c1", "fn1", "{}"));
-        // Index 1 clamped to 0
         acc.observe(new StreamEvent.ToolCallDelta(
                 1, "c2", "fn2", "{}"));
         acc.observe(new StreamEvent.FinishEvent(
@@ -292,7 +287,6 @@ class ToolCallAccumulatorTest {
 
         List<AccumulatedToolCall> calls = acc.getAccumulatedCalls();
         assertThat(calls).hasSize(1);
-        // Last write wins for id/name at clamped index
         assertThat(calls.get(0).toolCallId()).isEqualTo("c2");
         assertThat(calls.get(0).name()).isEqualTo("fn2");
     }

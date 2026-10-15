@@ -14,11 +14,6 @@
  */
 package ai.evacortex.nyravio.llm;
 
-/**
- * Identity context for tool dispatch. Carries all required identities
- * explicitly so that async dispatch never falls back to thread-local
- * defaults (spec §3.5: refuse if any required identity is missing).
- */
 public record ToolDispatchContext(
         String tenantId,
         String userId,

@@ -14,11 +14,6 @@
  */
 package ai.evacortex.nyravio.llm;
 
-/**
- * Typed result of a tool call dispatch. Every outcome is encoded
- * as a value — the framework never lets a tool's failure escape
- * as an exception across the dispatch boundary.
- */
 public sealed interface ToolCallResult {
 
     String toolCallId();

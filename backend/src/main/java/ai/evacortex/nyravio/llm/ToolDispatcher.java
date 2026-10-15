@@ -16,11 +16,6 @@ package ai.evacortex.nyravio.llm;
 
 import java.util.concurrent.CompletableFuture;
 
-/**
- * Dispatches a single accumulated tool call to the appropriate
- * handler. Returns a {@link CompletableFuture} to support parallel
- * dispatch of multiple tool calls within the same response.
- */
 public interface ToolDispatcher {
 
     CompletableFuture<ToolCallResult> dispatch(

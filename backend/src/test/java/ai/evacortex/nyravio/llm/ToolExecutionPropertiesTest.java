@@ -34,29 +34,39 @@ class ToolExecutionPropertiesTest {
     void zeroValuesGetDefaults() {
         var props = new ToolExecutionProperties(0, 0, 0, 0);
 
-        assertThat(props.maxCallsPerResponse()).isEqualTo(64);
-        assertThat(props.maxIterations()).isEqualTo(10);
-        assertThat(props.perCallTimeoutSeconds()).isEqualTo(30);
-        assertThat(props.wallClockTimeoutSeconds()).isEqualTo(120);
+        assertThat(props.maxCallsPerResponse())
+                .isEqualTo(ToolExecutionProperties.DEFAULT_MAX_CALLS);
+        assertThat(props.maxIterations())
+                .isEqualTo(ToolExecutionProperties.DEFAULT_MAX_ITERATIONS);
+        assertThat(props.perCallTimeoutSeconds())
+                .isEqualTo(ToolExecutionProperties.DEFAULT_PER_CALL_TIMEOUT);
+        assertThat(props.wallClockTimeoutSeconds())
+                .isEqualTo(ToolExecutionProperties.DEFAULT_WALL_CLOCK_TIMEOUT);
     }
 
     @Test
     void negativeValuesGetDefaults() {
         var props = new ToolExecutionProperties(-1, -1, -1, -1);
 
-        assertThat(props.maxCallsPerResponse()).isEqualTo(64);
-        assertThat(props.maxIterations()).isEqualTo(10);
-        assertThat(props.perCallTimeoutSeconds()).isEqualTo(30);
-        assertThat(props.wallClockTimeoutSeconds()).isEqualTo(120);
+        assertThat(props.maxCallsPerResponse())
+                .isEqualTo(ToolExecutionProperties.DEFAULT_MAX_CALLS);
+        assertThat(props.maxIterations())
+                .isEqualTo(ToolExecutionProperties.DEFAULT_MAX_ITERATIONS);
+        assertThat(props.perCallTimeoutSeconds())
+                .isEqualTo(ToolExecutionProperties.DEFAULT_PER_CALL_TIMEOUT);
+        assertThat(props.wallClockTimeoutSeconds())
+                .isEqualTo(ToolExecutionProperties.DEFAULT_WALL_CLOCK_TIMEOUT);
     }
 
     @Test
     void partialDefaults() {
         var props = new ToolExecutionProperties(0, 5, 0, 60);
 
-        assertThat(props.maxCallsPerResponse()).isEqualTo(64);
+        assertThat(props.maxCallsPerResponse())
+                .isEqualTo(ToolExecutionProperties.DEFAULT_MAX_CALLS);
         assertThat(props.maxIterations()).isEqualTo(5);
-        assertThat(props.perCallTimeoutSeconds()).isEqualTo(30);
+        assertThat(props.perCallTimeoutSeconds())
+                .isEqualTo(ToolExecutionProperties.DEFAULT_PER_CALL_TIMEOUT);
         assertThat(props.wallClockTimeoutSeconds()).isEqualTo(60);
     }
 

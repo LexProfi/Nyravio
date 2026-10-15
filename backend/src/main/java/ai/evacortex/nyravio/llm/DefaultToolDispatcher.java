@@ -19,13 +19,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
-/**
- * Foundation tool dispatcher. Routes tool calls by name prefix but
- * has no registered handlers — all calls return
- * {@link ToolCallResult.Failure}. Future iterations add built-in
- * handlers (memory, code, knowledge) and external tool server
- * clients.
- */
 @Service
 public class DefaultToolDispatcher implements ToolDispatcher {
 

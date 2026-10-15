@@ -27,7 +27,11 @@ import reactor.core.publisher.Flux;
 
 class ToolLoopOrchestratorTest {
 
-    // ── serializeToolCallsForHistory ────────────────────────────
+    private static final Duration BLOCK_TIMEOUT =
+            Duration.ofSeconds(5);
+
+    private static final Duration EXTENDED_BLOCK_TIMEOUT =
+            Duration.ofSeconds(10);
 
     @Test
     void serializeToolCallsForHistory_singleCall() {
@@ -107,8 +111,6 @@ class ToolLoopOrchestratorTest {
         assertThat(json).contains("\"id\":\"\"");
     }
 
-    // ── buildFollowUpRequest ───────────────────────────────────
-
     @Test
     void buildFollowUpRequest_preservesOriginalFields() {
         ChatCompletionRequest original = minimalRequest();
@@ -184,15 +186,12 @@ class ToolLoopOrchestratorTest {
         ChatCompletionRequest followUp = defaultOrchestrator()
                 .buildFollowUpRequest(original, calls, results);
 
-        // original(1) + assistant(1) + tool(2) = 4
         assertThat(followUp.messages()).hasSize(4);
         assertThat(followUp.messages().get(2).content())
                 .isEqualTo("res_a");
         assertThat(followUp.messages().get(3).content())
                 .isEqualTo("Error: err_b");
     }
-
-    // ── Reactive chain: pass-through ───────────────────────────
 
     @Test
     void noToolCalls_passesThrough() {
@@ -208,7 +207,7 @@ class ToolLoopOrchestratorTest {
                 minimalRequest(), null, null,
                 minimalContext(), dispatchFn)
                 .collectList()
-                .block(Duration.ofSeconds(5));
+                .block(BLOCK_TIMEOUT);
 
         assertThat(events).hasSize(2);
         assertThat(events.get(0)).isInstanceOf(
@@ -235,7 +234,7 @@ class ToolLoopOrchestratorTest {
                 minimalRequest(), null, null,
                 minimalContext(), dispatchFn)
                 .collectList()
-                .block(Duration.ofSeconds(5));
+                .block(BLOCK_TIMEOUT);
 
         assertThat(events).hasSize(4);
         assertThat(events.get(0))
@@ -245,8 +244,6 @@ class ToolLoopOrchestratorTest {
         assertThat(events.get(2))
                 .isEqualTo(new StreamEvent.ContentDelta("C"));
     }
-
-    // ── Reactive chain: single tool call iteration ─────────────
 
     @Test
     void singleToolCallIteration() {
@@ -281,7 +278,7 @@ class ToolLoopOrchestratorTest {
                 minimalRequest(), null, null,
                 minimalContext(), dispatchFn)
                 .collectList()
-                .block(Duration.ofSeconds(5));
+                .block(BLOCK_TIMEOUT);
 
         assertThat(turn.get()).isEqualTo(2);
 
@@ -308,8 +305,6 @@ class ToolLoopOrchestratorTest {
         assertThat(((StreamEvent.FinishEvent) last).reason())
                 .isEqualTo(FinishReason.STOP);
     }
-
-    // ── Reactive chain: parallel tool calls ────────────────────
 
     @Test
     void parallelToolCallsDispatched() {
@@ -347,7 +342,7 @@ class ToolLoopOrchestratorTest {
                 minimalRequest(), null, null,
                 minimalContext(), dispatchFn)
                 .collectList()
-                .block(Duration.ofSeconds(5));
+                .block(BLOCK_TIMEOUT);
 
         assertThat(dispatchCount.get()).isEqualTo(2);
 
@@ -356,8 +351,6 @@ class ToolLoopOrchestratorTest {
                 .count();
         assertThat(toolResults).isEqualTo(2);
     }
-
-    // ── Reactive chain: two-iteration loop ─────────────────────
 
     @Test
     void twoIterationToolLoop() {
@@ -391,7 +384,7 @@ class ToolLoopOrchestratorTest {
                 minimalRequest(), null, null,
                 minimalContext(), dispatchFn)
                 .collectList()
-                .block(Duration.ofSeconds(5));
+                .block(BLOCK_TIMEOUT);
 
         assertThat(turn.get()).isEqualTo(3);
 
@@ -401,8 +394,6 @@ class ToolLoopOrchestratorTest {
         assertThat(toolResults).isEqualTo(2);
     }
 
-    // ── Reactive chain: iteration limit ────────────────────────
-
     @Test
     void iterationLimitProducesErrorFinish() {
         ToolDispatcher dispatcher = (call, ctx) ->
@@ -411,7 +402,10 @@ class ToolLoopOrchestratorTest {
                                 call.toolCallId(), call.name(), "ok"));
 
         ToolExecutionProperties props =
-                new ToolExecutionProperties(64, 1, 30, 120);
+                new ToolExecutionProperties(
+                        ToolExecutionProperties.DEFAULT_MAX_CALLS, 1,
+                        ToolExecutionProperties.DEFAULT_PER_CALL_TIMEOUT,
+                        ToolExecutionProperties.DEFAULT_WALL_CLOCK_TIMEOUT);
         ToolLoopOrchestrator orchestrator =
                 new ToolLoopOrchestrator(dispatcher, props);
 
@@ -430,7 +424,7 @@ class ToolLoopOrchestratorTest {
                 minimalRequest(), null, null,
                 minimalContext(), dispatchFn)
                 .collectList()
-                .block(Duration.ofSeconds(5));
+                .block(BLOCK_TIMEOUT);
 
         assertThat(turn.get()).isEqualTo(1);
 
@@ -442,8 +436,6 @@ class ToolLoopOrchestratorTest {
         assertThat(finish.errorDetail())
                 .contains("iteration limit");
     }
-
-    // ── Reactive chain: wall-clock timeout ─────────────────────
 
     @Test
     void wallClockTimeoutProducesErrorFinish() {
@@ -459,7 +451,11 @@ class ToolLoopOrchestratorTest {
         };
 
         ToolExecutionProperties props =
-                new ToolExecutionProperties(64, 10, 30, 1);
+                new ToolExecutionProperties(
+                        ToolExecutionProperties.DEFAULT_MAX_CALLS,
+                        ToolExecutionProperties.DEFAULT_MAX_ITERATIONS,
+                        ToolExecutionProperties.DEFAULT_PER_CALL_TIMEOUT,
+                        1);
         ToolLoopOrchestrator orchestrator =
                 new ToolLoopOrchestrator(slowDispatcher, props);
 
@@ -478,7 +474,7 @@ class ToolLoopOrchestratorTest {
                 minimalRequest(), null, null,
                 minimalContext(), dispatchFn)
                 .collectList()
-                .block(Duration.ofSeconds(10));
+                .block(EXTENDED_BLOCK_TIMEOUT);
 
         assertThat(turn.get()).isEqualTo(1);
 
@@ -489,8 +485,6 @@ class ToolLoopOrchestratorTest {
         assertThat(((StreamEvent.FinishEvent) last).errorDetail())
                 .contains("timed out");
     }
-
-    // ── Reactive chain: dispatcher failure ─────────────────────
 
     @Test
     void dispatcherFailureIncludedInToolResults() {
@@ -524,14 +518,12 @@ class ToolLoopOrchestratorTest {
                 minimalRequest(), null, null,
                 minimalContext(), dispatchFn)
                 .collectList()
-                .block(Duration.ofSeconds(5));
+                .block(BLOCK_TIMEOUT);
 
         assertThat(events).anyMatch(e ->
                 e instanceof StreamEvent.ToolResultEvent tre
                 && tre.content().contains("Error: tool not found"));
     }
-
-    // ── Reactive chain: per-call timeout ───────────────────────
 
     @Test
     void perCallTimeoutProducesFailureResult() {
@@ -539,7 +531,11 @@ class ToolLoopOrchestratorTest {
                 new CompletableFuture<>();
 
         ToolExecutionProperties props =
-                new ToolExecutionProperties(64, 10, 1, 120);
+                new ToolExecutionProperties(
+                        ToolExecutionProperties.DEFAULT_MAX_CALLS,
+                        ToolExecutionProperties.DEFAULT_MAX_ITERATIONS,
+                        1,
+                        ToolExecutionProperties.DEFAULT_WALL_CLOCK_TIMEOUT);
         ToolLoopOrchestrator orchestrator =
                 new ToolLoopOrchestrator(neverCompletes, props);
 
@@ -562,15 +558,13 @@ class ToolLoopOrchestratorTest {
                 minimalRequest(), null, null,
                 minimalContext(), dispatchFn)
                 .collectList()
-                .block(Duration.ofSeconds(10));
+                .block(EXTENDED_BLOCK_TIMEOUT);
 
         assertThat(events).anyMatch(e ->
                 e instanceof StreamEvent.ToolResultEvent tre
                 && tre.content().contains(
                         "Tool execution failed"));
     }
-
-    // ── Reactive chain: async exception ────────────────────────
 
     @Test
     void dispatcherAsyncExceptionHandled() {
@@ -602,15 +596,13 @@ class ToolLoopOrchestratorTest {
                 minimalRequest(), null, null,
                 minimalContext(), dispatchFn)
                 .collectList()
-                .block(Duration.ofSeconds(5));
+                .block(BLOCK_TIMEOUT);
 
         assertThat(events).anyMatch(e ->
                 e instanceof StreamEvent.ToolResultEvent tre
                 && tre.content().contains(
                         "Tool execution failed"));
     }
-
-    // ── Reactive chain: synchronous exception ──────────────────
 
     @Test
     void dispatcherSynchronousExceptionHandled() {
@@ -642,15 +634,13 @@ class ToolLoopOrchestratorTest {
                 minimalRequest(), null, null,
                 minimalContext(), dispatchFn)
                 .collectList()
-                .block(Duration.ofSeconds(5));
+                .block(BLOCK_TIMEOUT);
 
         assertThat(events).anyMatch(e ->
                 e instanceof StreamEvent.ToolResultEvent tre
                 && tre.content().contains(
                         "Tool dispatch failed"));
     }
-
-    // ── Reactive chain: status events ──────────────────────────
 
     @Test
     void statusEventsEmittedForEachToolCall() {
@@ -685,7 +675,7 @@ class ToolLoopOrchestratorTest {
                 minimalRequest(), null, null,
                 minimalContext(), dispatchFn)
                 .collectList()
-                .block(Duration.ofSeconds(5));
+                .block(BLOCK_TIMEOUT);
 
         long started = events.stream()
                 .filter(e -> e instanceof StreamEvent.StatusEvent se
@@ -699,8 +689,6 @@ class ToolLoopOrchestratorTest {
                 .count();
         assertThat(completed).isEqualTo(1);
     }
-
-    // ── Reactive chain: empty tool calls ───────────────────────
 
     @Test
     void emptyCallsDespiteToolCallFinish_noRecursion() {
@@ -717,15 +705,13 @@ class ToolLoopOrchestratorTest {
                 minimalRequest(), null, null,
                 minimalContext(), dispatchFn)
                 .collectList()
-                .block(Duration.ofSeconds(5));
+                .block(BLOCK_TIMEOUT);
 
         assertThat(events).noneMatch(e ->
                 e instanceof StreamEvent.ToolResultEvent);
         assertThat(events).noneMatch(e ->
                 e instanceof StreamEvent.StatusEvent);
     }
-
-    // ── Reactive chain: follow-up request ──────────────────────
 
     @Test
     void dispatchFunctionReceivesFollowUpRequest() {
@@ -763,7 +749,7 @@ class ToolLoopOrchestratorTest {
                 minimalRequest(), null, null,
                 minimalContext(), dispatchFn)
                 .collectList()
-                .block(Duration.ofSeconds(5));
+                .block(BLOCK_TIMEOUT);
 
         ChatCompletionRequest followUp = captured.get();
         assertThat(followUp).isNotNull();
@@ -775,8 +761,6 @@ class ToolLoopOrchestratorTest {
         assertThat(followUp.messages().get(2).content())
                 .isEqualTo("data");
     }
-
-    // ── Reactive chain: mixed content + tool calls ─────────────
 
     @Test
     void contentAndToolCallsInSameStream() {
@@ -811,15 +795,13 @@ class ToolLoopOrchestratorTest {
                 minimalRequest(), null, null,
                 minimalContext(), dispatchFn)
                 .collectList()
-                .block(Duration.ofSeconds(5));
+                .block(BLOCK_TIMEOUT);
 
         assertThat(events.get(0))
                 .isInstanceOf(StreamEvent.ContentDelta.class);
         assertThat(events).anyMatch(e ->
                 e instanceof StreamEvent.ToolResultEvent);
     }
-
-    // ── Reactive chain: dispatcher context ─────────────────────
 
     @Test
     void toolDispatcherReceivesCorrectCallAndContext() {
@@ -862,7 +844,7 @@ class ToolLoopOrchestratorTest {
                 minimalRequest(), null, null,
                 context, dispatchFn)
                 .collectList()
-                .block(Duration.ofSeconds(5));
+                .block(BLOCK_TIMEOUT);
 
         assertThat(capturedCall.get().name())
                 .isEqualTo("get_weather");
@@ -873,15 +855,17 @@ class ToolLoopOrchestratorTest {
         assertThat(capturedCtx.get()).isSameAs(context);
     }
 
-    // ── helpers ────────────────────────────────────────────────
-
     private static ToolLoopOrchestrator defaultOrchestrator() {
         return new ToolLoopOrchestrator(
                 new DefaultToolDispatcher(), defaultProperties());
     }
 
     private static ToolExecutionProperties defaultProperties() {
-        return new ToolExecutionProperties(64, 10, 30, 120);
+        return new ToolExecutionProperties(
+                ToolExecutionProperties.DEFAULT_MAX_CALLS,
+                ToolExecutionProperties.DEFAULT_MAX_ITERATIONS,
+                ToolExecutionProperties.DEFAULT_PER_CALL_TIMEOUT,
+                ToolExecutionProperties.DEFAULT_WALL_CLOCK_TIMEOUT);
     }
 
     private static ChatCompletionRequest minimalRequest() {

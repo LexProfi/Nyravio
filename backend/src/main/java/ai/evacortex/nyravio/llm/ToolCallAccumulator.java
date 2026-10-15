@@ -17,18 +17,6 @@ package ai.evacortex.nyravio.llm;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Stateful per-stream accumulator that collects
- * {@link StreamEvent.ToolCallDelta} fragments into complete
- * {@link AccumulatedToolCall} entries.
- *
- * <p>Not thread-safe — designed for use as a {@code doOnNext}
- * side-effect within a single Flux subscription (Reactive Streams
- * serial guarantee).
- *
- * <p>Index capping (spec §3.4): indices above {@code maxCalls - 1}
- * are clamped to prevent memory exhaustion from malicious indices.
- */
 public final class ToolCallAccumulator {
 
     private final int maxCalls;
@@ -44,27 +32,16 @@ public final class ToolCallAccumulator {
         this.slots = new ArrayList<>();
     }
 
-    /**
-     * Observe a stream event. Called as a {@code doOnNext}
-     * side-effect. Only {@link StreamEvent.ToolCallDelta} and
-     * {@link StreamEvent.FinishEvent} are processed; all other
-     * event types are silently ignored.
-     */
     public void observe(StreamEvent event) {
         switch (event) {
             case StreamEvent.ToolCallDelta delta ->
                     accumulate(delta);
             case StreamEvent.FinishEvent finish ->
                     this.finishReason = finish.reason();
-            default -> { /* ignore */ }
+            default -> {}
         }
     }
 
-    /**
-     * Returns accumulated tool calls that have a non-null name
-     * (complete calls only). Incomplete calls (name still null
-     * after accumulation) are filtered out.
-     */
     public List<AccumulatedToolCall> getAccumulatedCalls() {
         return slots.stream()
                 .filter(s -> s != null && s.name != null)
@@ -78,11 +55,6 @@ public final class ToolCallAccumulator {
         return finishReason;
     }
 
-    /**
-     * Returns {@code true} if the stream finished with
-     * {@link FinishReason#TOOL_CALL} and at least one complete
-     * tool call was accumulated.
-     */
     public boolean hasToolCalls() {
         return finishReason == FinishReason.TOOL_CALL
                 && !getAccumulatedCalls().isEmpty();
