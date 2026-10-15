@@ -46,5 +46,7 @@ public enum AuditAction {
     API_KEY_GENERATED,
     API_KEY_REVOKED,
     REAUTH_FAILED,
-    SSO_LOGGED_IN
+    SSO_LOGGED_IN,
+    SOFT_DELETED,
+    RESTORED
 }

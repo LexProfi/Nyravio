@@ -1,0 +1,141 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.model;
+
+import ai.evacortex.nyravio.identity.TokenClaims;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/models")
+public class ModelController {
+
+    private final ModelService modelService;
+
+    public ModelController(ModelService modelService) {
+        this.modelService = modelService;
+    }
+
+    @PostMapping
+    @PreAuthorize("@perm.has(authentication, 'WRITE_MODELS')")
+    public ResponseEntity<ModelResponse> create(
+            @Valid @RequestBody CreateModelRequest body,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        RegisteredModel model = modelService.createModel(
+                claims.tenantId(), claims.subject(), body);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ModelResponse.from(model));
+    }
+
+    @GetMapping
+    @PreAuthorize("@perm.has(authentication, 'READ_MODELS')")
+    public ResponseEntity<List<ModelResponse>> list(HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        List<ModelResponse> responses = modelService
+                .listModels(claims.tenantId(), claims.subject(), claims.role())
+                .stream()
+                .map(ModelResponse::from)
+                .toList();
+        return ResponseEntity.ok(responses);
+    }
+
+    @GetMapping("/{id}")
+    @PreAuthorize("@perm.has(authentication, 'READ_MODELS')")
+    public ResponseEntity<ModelResponse> get(
+            @PathVariable String id, HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        RegisteredModel model = modelService.getModel(
+                id, claims.tenantId(), claims.subject(), claims.role());
+        return ResponseEntity.ok(ModelResponse.from(model));
+    }
+
+    @PatchMapping("/{id}")
+    @PreAuthorize("@perm.has(authentication, 'WRITE_MODELS')")
+    public ResponseEntity<ModelResponse> update(
+            @PathVariable String id,
+            @Valid @RequestBody UpdateModelRequest body,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        RegisteredModel model = modelService.updateModel(
+                id, claims.tenantId(), claims.subject(), body);
+        return ResponseEntity.ok(ModelResponse.from(model));
+    }
+
+    @PostMapping("/{id}/delete")
+    @PreAuthorize("@perm.has(authentication, 'WRITE_MODELS')")
+    public ResponseEntity<Void> softDelete(
+            @PathVariable String id, HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        modelService.softDeleteModel(id, claims.tenantId(), claims.subject());
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/{id}/restore")
+    @PreAuthorize("@perm.has(authentication, 'WRITE_MODELS')")
+    public ResponseEntity<ModelResponse> restore(
+            @PathVariable String id, HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        RegisteredModel model = modelService.restoreModel(
+                id, claims.tenantId(), claims.subject());
+        return ResponseEntity.ok(ModelResponse.from(model));
+    }
+
+    @PostMapping("/{id}/default")
+    @PreAuthorize("@perm.has(authentication, 'WRITE_MODELS')")
+    public ResponseEntity<ModelResponse> setDefault(
+            @PathVariable String id, HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        RegisteredModel model = modelService.setDefaultModel(
+                id, claims.tenantId(), claims.subject());
+        return ResponseEntity.ok(ModelResponse.from(model));
+    }
+
+    private TokenClaims requireClaims(HttpServletRequest request) {
+        return (TokenClaims) request.getAttribute("tokenClaims");
+    }
+}

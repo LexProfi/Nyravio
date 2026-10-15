@@ -1,0 +1,40 @@
+CREATE TABLE registered_models (
+    id                      VARCHAR(255) NOT NULL,
+    tenant_id               VARCHAR(128) NOT NULL,
+    owner_id                VARCHAR(255) NOT NULL,
+    display_name            VARCHAR(500) NOT NULL,
+    short_description       VARCHAR(1000),
+    long_description        TEXT,
+    base_model_id           VARCHAR(500) NOT NULL,
+    provider_connection_id  VARCHAR(255),
+    custom_system_prompt    TEXT,
+    parameter_overrides     TEXT,
+    capabilities            TEXT,
+    context_window          INTEGER,
+    max_output_tokens       INTEGER,
+    visibility              VARCHAR(32) NOT NULL DEFAULT 'OPERATOR_ONLY',
+    access_group_ids        TEXT,
+    default_model           BOOLEAN NOT NULL DEFAULT FALSE,
+    pinned                  BOOLEAN NOT NULL DEFAULT FALSE,
+    display_order           INTEGER NOT NULL DEFAULT 0,
+    tags                    TEXT,
+    pricing_input_per_m     NUMERIC(12, 4),
+    pricing_output_per_m    NUMERIC(12, 4),
+    cost_tier               VARCHAR(32),
+    icon_badge              VARCHAR(255),
+    locked                  BOOLEAN NOT NULL DEFAULT FALSE,
+    deleted                 BOOLEAN NOT NULL DEFAULT FALSE,
+    deleted_at              TIMESTAMP WITH TIME ZONE,
+    origin                  VARCHAR(32) NOT NULL DEFAULT 'MANUAL',
+    metadata                TEXT,
+    created_at              TIMESTAMP WITH TIME ZONE NOT NULL,
+    updated_at              TIMESTAMP WITH TIME ZONE NOT NULL,
+    updated_by              VARCHAR(255),
+    PRIMARY KEY (id),
+    FOREIGN KEY (tenant_id) REFERENCES tenants(id),
+    FOREIGN KEY (owner_id)  REFERENCES users(id)
+);
+
+CREATE INDEX idx_registered_models_tenant ON registered_models(tenant_id, deleted);
+CREATE INDEX idx_registered_models_owner ON registered_models(tenant_id, owner_id);
+CREATE INDEX idx_registered_models_default ON registered_models(tenant_id, default_model);

@@ -1,0 +1,343 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.model;
+
+import ai.evacortex.nyravio.audit.AuditAction;
+import ai.evacortex.nyravio.audit.AuditEntry;
+import ai.evacortex.nyravio.audit.AuditResourceType;
+import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.error.ConflictException;
+import ai.evacortex.nyravio.group.GroupMemberRepository;
+import ai.evacortex.nyravio.identity.Role;
+import java.time.Instant;
+import java.util.Collections;
+import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class ModelService {
+
+    private static final Logger log = LoggerFactory.getLogger(ModelService.class);
+
+    private final ModelRepository modelRepository;
+    private final GroupMemberRepository groupMemberRepository;
+    private final AuditService auditService;
+
+    public ModelService(ModelRepository modelRepository,
+                        GroupMemberRepository groupMemberRepository,
+                        AuditService auditService) {
+        this.modelRepository = modelRepository;
+        this.groupMemberRepository = groupMemberRepository;
+        this.auditService = auditService;
+    }
+
+    @Transactional
+    public RegisteredModel createModel(String tenantId, String ownerId,
+                                       CreateModelRequest request) {
+        if (modelRepository.existsByTenantIdAndDisplayNameAndDeletedFalse(
+                tenantId, request.displayName())) {
+            throw new ConflictException("Model display name already exists for this tenant");
+        }
+
+        RegisteredModel model = new RegisteredModel(tenantId, ownerId,
+                request.displayName(), request.baseModelId());
+        model.setShortDescription(request.shortDescription());
+        model.setLongDescription(request.longDescription());
+        model.setProviderConnectionId(request.providerConnectionId());
+        model.setCustomSystemPrompt(request.customSystemPrompt());
+        model.setParameterOverrides(request.parameterOverrides());
+        model.setCapabilities(request.capabilities());
+        model.setContextWindow(request.contextWindow());
+        model.setMaxOutputTokens(request.maxOutputTokens());
+        if (request.visibility() != null) {
+            model.setVisibility(request.visibility());
+        }
+        model.setAccessGroupIds(request.accessGroupIds());
+        model.setTags(request.tags());
+        model.setPricingInputPerM(request.pricingInputPerM());
+        model.setPricingOutputPerM(request.pricingOutputPerM());
+        model.setCostTier(request.costTier());
+        model.setIconBadge(request.iconBadge());
+        model.setMetadata(request.metadata());
+        model.setUpdatedBy(ownerId);
+
+        RegisteredModel saved = modelRepository.save(model);
+
+        auditService.record(AuditEntry.builder(tenantId, AuditAction.CREATED,
+                        AuditResourceType.MODEL)
+                .actorId(ownerId)
+                .resourceId(saved.getId())
+                .details("{\"displayName\":\"" + escapeJson(request.displayName()) + "\"}")
+                .build());
+
+        log.info("Model created (id={}, displayName={}, tenant={})",
+                saved.getId(), request.displayName(), tenantId);
+        return saved;
+    }
+
+    @Transactional(readOnly = true)
+    public List<RegisteredModel> listModels(String tenantId, String userId, Role role) {
+        List<RegisteredModel> all = modelRepository.findAllByTenantIdAndDeletedFalse(tenantId);
+
+        if (role == Role.ADMIN || role == Role.SYSTEM_ADMIN) {
+            return all;
+        }
+
+        List<String> userGroupIds = groupMemberRepository
+                .findGroupIdsByUserIdAndTenantId(userId, tenantId);
+
+        return all.stream()
+                .filter(m -> isVisible(m, userId, userGroupIds))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public RegisteredModel getModel(String id, String tenantId, String userId, Role role) {
+        RegisteredModel model = modelRepository.findByIdAndTenantId(id, tenantId)
+                .orElseThrow(ModelNotFoundException::new);
+
+        if (model.isDeleted()) {
+            throw new ModelNotFoundException();
+        }
+
+        if (role != Role.ADMIN && role != Role.SYSTEM_ADMIN) {
+            List<String> userGroupIds = groupMemberRepository
+                    .findGroupIdsByUserIdAndTenantId(userId, tenantId);
+            if (!isVisible(model, userId, userGroupIds)) {
+                throw new ModelNotFoundException();
+            }
+        }
+
+        return model;
+    }
+
+    @Transactional
+    public RegisteredModel updateModel(String id, String tenantId, String actorId,
+                                       UpdateModelRequest request) {
+        RegisteredModel model = modelRepository.findByIdAndTenantId(id, tenantId)
+                .orElseThrow(ModelNotFoundException::new);
+
+        if (model.isDeleted()) {
+            throw new ModelNotFoundException();
+        }
+
+        if (request.displayName() != null && !request.displayName().equals(model.getDisplayName())) {
+            if (modelRepository.existsByTenantIdAndDisplayNameAndDeletedFalse(
+                    tenantId, request.displayName())) {
+                throw new ConflictException("Model display name already exists for this tenant");
+            }
+            model.setDisplayName(request.displayName());
+        }
+        if (request.baseModelId() != null) {
+            model.setBaseModelId(request.baseModelId());
+        }
+        if (request.shortDescription() != null) {
+            model.setShortDescription(request.shortDescription());
+        }
+        if (request.longDescription() != null) {
+            model.setLongDescription(request.longDescription());
+        }
+        if (request.providerConnectionId() != null) {
+            model.setProviderConnectionId(request.providerConnectionId());
+        }
+        if (request.customSystemPrompt() != null) {
+            model.setCustomSystemPrompt(request.customSystemPrompt());
+        }
+        if (request.parameterOverrides() != null) {
+            model.setParameterOverrides(request.parameterOverrides());
+        }
+        if (request.capabilities() != null) {
+            model.setCapabilities(request.capabilities());
+        }
+        if (request.contextWindow() != null) {
+            model.setContextWindow(request.contextWindow());
+        }
+        if (request.maxOutputTokens() != null) {
+            model.setMaxOutputTokens(request.maxOutputTokens());
+        }
+        if (request.visibility() != null) {
+            model.setVisibility(request.visibility());
+        }
+        if (request.accessGroupIds() != null) {
+            model.setAccessGroupIds(request.accessGroupIds());
+        }
+        if (request.pinned() != null) {
+            model.setPinned(request.pinned());
+        }
+        if (request.displayOrder() != null) {
+            model.setDisplayOrder(request.displayOrder());
+        }
+        if (request.tags() != null) {
+            model.setTags(request.tags());
+        }
+        if (request.pricingInputPerM() != null) {
+            model.setPricingInputPerM(request.pricingInputPerM());
+        }
+        if (request.pricingOutputPerM() != null) {
+            model.setPricingOutputPerM(request.pricingOutputPerM());
+        }
+        if (request.costTier() != null) {
+            model.setCostTier(request.costTier());
+        }
+        if (request.iconBadge() != null) {
+            model.setIconBadge(request.iconBadge());
+        }
+        if (request.locked() != null) {
+            model.setLocked(request.locked());
+        }
+        if (request.metadata() != null) {
+            model.setMetadata(request.metadata());
+        }
+        model.setUpdatedBy(actorId);
+
+        RegisteredModel saved = modelRepository.save(model);
+
+        auditService.record(AuditEntry.builder(tenantId, AuditAction.UPDATED,
+                        AuditResourceType.MODEL)
+                .actorId(actorId)
+                .resourceId(id)
+                .build());
+
+        log.info("Model updated (id={}, tenant={})", id, tenantId);
+        return saved;
+    }
+
+    @Transactional
+    public void softDeleteModel(String id, String tenantId, String actorId) {
+        RegisteredModel model = modelRepository.findByIdAndTenantId(id, tenantId)
+                .orElseThrow(ModelNotFoundException::new);
+
+        if (model.isDeleted()) {
+            throw new ModelNotFoundException();
+        }
+
+        model.setDeleted(true);
+        model.setDeletedAt(Instant.now());
+        model.setUpdatedBy(actorId);
+        if (model.isDefaultModel()) {
+            model.setDefaultModel(false);
+        }
+        modelRepository.save(model);
+
+        auditService.record(AuditEntry.builder(tenantId, AuditAction.SOFT_DELETED,
+                        AuditResourceType.MODEL)
+                .actorId(actorId)
+                .resourceId(id)
+                .details("{\"displayName\":\"" + escapeJson(model.getDisplayName()) + "\"}")
+                .build());
+
+        log.info("Model soft-deleted (id={}, displayName={}, tenant={})",
+                id, model.getDisplayName(), tenantId);
+    }
+
+    @Transactional
+    public RegisteredModel restoreModel(String id, String tenantId, String actorId) {
+        RegisteredModel model = modelRepository.findByIdAndTenantId(id, tenantId)
+                .orElseThrow(ModelNotFoundException::new);
+
+        if (!model.isDeleted()) {
+            throw new ModelNotFoundException();
+        }
+
+        if (modelRepository.existsByTenantIdAndDisplayNameAndDeletedFalse(
+                tenantId, model.getDisplayName())) {
+            throw new ConflictException(
+                    "Cannot restore: a model with this display name already exists");
+        }
+
+        model.setDeleted(false);
+        model.setDeletedAt(null);
+        model.setUpdatedBy(actorId);
+        RegisteredModel saved = modelRepository.save(model);
+
+        auditService.record(AuditEntry.builder(tenantId, AuditAction.RESTORED,
+                        AuditResourceType.MODEL)
+                .actorId(actorId)
+                .resourceId(id)
+                .details("{\"displayName\":\"" + escapeJson(model.getDisplayName()) + "\"}")
+                .build());
+
+        log.info("Model restored (id={}, displayName={}, tenant={})",
+                id, model.getDisplayName(), tenantId);
+        return saved;
+    }
+
+    @Transactional
+    public RegisteredModel setDefaultModel(String id, String tenantId, String actorId) {
+        RegisteredModel model = modelRepository.findByIdAndTenantId(id, tenantId)
+                .orElseThrow(ModelNotFoundException::new);
+
+        if (model.isDeleted()) {
+            throw new ModelNotFoundException();
+        }
+
+        modelRepository.clearDefaultForTenant(tenantId);
+        model.setDefaultModel(true);
+        model.setUpdatedBy(actorId);
+        RegisteredModel saved = modelRepository.save(model);
+
+        auditService.record(AuditEntry.builder(tenantId, AuditAction.UPDATED,
+                        AuditResourceType.MODEL)
+                .actorId(actorId)
+                .resourceId(id)
+                .details("{\"action\":\"setDefault\",\"displayName\":\""
+                        + escapeJson(model.getDisplayName()) + "\"}")
+                .build());
+
+        log.info("Default model set (id={}, displayName={}, tenant={})",
+                id, model.getDisplayName(), tenantId);
+        return saved;
+    }
+
+    private boolean isVisible(RegisteredModel model, String userId,
+                              List<String> userGroupIds) {
+        return switch (model.getVisibility()) {
+            case TENANT_WIDE -> true;
+            case PRIVATE -> model.getOwnerId().equals(userId);
+            case GROUP_RESTRICTED -> {
+                List<String> accessGroups = parseJsonArray(model.getAccessGroupIds());
+                yield userGroupIds.stream().anyMatch(accessGroups::contains);
+            }
+            case OPERATOR_ONLY -> false;
+        };
+    }
+
+    private static List<String> parseJsonArray(String json) {
+        if (json == null || json.isBlank()) {
+            return Collections.emptyList();
+        }
+        String trimmed = json.strip();
+        if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) {
+            return Collections.emptyList();
+        }
+        trimmed = trimmed.substring(1, trimmed.length() - 1).strip();
+        if (trimmed.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return List.of(trimmed.split(",")).stream()
+                .map(s -> s.strip().replaceAll("^\"|\"$", ""))
+                .filter(s -> !s.isEmpty())
+                .toList();
+    }
+
+    private static String escapeJson(String value) {
+        if (value == null) return "";
+        return value.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
+    }
+}
