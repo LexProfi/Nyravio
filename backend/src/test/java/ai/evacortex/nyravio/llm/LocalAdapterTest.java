@@ -254,6 +254,45 @@ class LocalAdapterTest {
     }
 
     @Test
+    void translateStreamReasoningContentEmitsThinkingDelta() {
+        String sseData = sseLines(
+                chunk("{\"choices\":[{\"delta\":"
+                        + "{\"reasoning_content\":\"Let me think\"},"
+                        + "\"index\":0}]}"),
+                chunk("{\"choices\":[{\"delta\":"
+                        + "{\"content\":\"Answer\"},"
+                        + "\"index\":0}]}"),
+                chunk("{\"choices\":[{\"delta\":{},"
+                        + "\"finish_reason\":\"stop\","
+                        + "\"index\":0}]}"),
+                "data: [DONE]");
+
+        StepVerifier.create(adapter.translateStream(
+                        testRoute(), toStream(sseData)))
+                .expectNext(new StreamEvent.ThinkingDelta(
+                        "Let me think"))
+                .expectNext(new StreamEvent.ContentDelta("Answer"))
+                .expectNext(new StreamEvent.FinishEvent(
+                        FinishReason.STOP, null))
+                .verifyComplete();
+    }
+
+    @Test
+    void translateStreamFinishReasonContentFilter() {
+        String sseData = sseLines(
+                chunk("{\"choices\":[{\"delta\":{},"
+                        + "\"finish_reason\":\"content_filter\","
+                        + "\"index\":0}]}"),
+                "data: [DONE]");
+
+        StepVerifier.create(adapter.translateStream(
+                        testRoute(), toStream(sseData)))
+                .expectNext(new StreamEvent.FinishEvent(
+                        FinishReason.CONTENT_FILTER, null))
+                .verifyComplete();
+    }
+
+    @Test
     void translateStreamHandlesEmptyChoices() {
         String sseData = sseLines(
                 chunk("{\"choices\":[]}"),

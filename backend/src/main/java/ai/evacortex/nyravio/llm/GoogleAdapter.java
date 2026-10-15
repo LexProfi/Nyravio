@@ -340,8 +340,7 @@ public class GoogleAdapter implements LlmAdapter {
     private String mapRole(LlmRole role) {
         return switch (role) {
             case ASSISTANT -> "model";
-            case USER, TOOL -> "user";
-            case SYSTEM -> "user";
+            case USER, TOOL, SYSTEM -> "user";
         };
     }
 

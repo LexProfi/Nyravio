@@ -152,6 +152,7 @@ public class LocalAdapter implements LlmAdapter {
 
         if (delta != null) {
             emitContentDelta(delta, sink);
+            emitThinkingDelta(delta, sink);
             emitToolCallDeltas(delta, sink);
         }
 
@@ -169,6 +170,16 @@ public class LocalAdapter implements LlmAdapter {
         if (content != null && !content.isNull()) {
             sink.next(new StreamEvent.ContentDelta(
                     content.asString()));
+        }
+    }
+
+    private void emitThinkingDelta(
+            JsonNode delta,
+            reactor.core.publisher.FluxSink<StreamEvent> sink) {
+        JsonNode reasoning = delta.get("reasoning_content");
+        if (reasoning != null && !reasoning.isNull()) {
+            sink.next(new StreamEvent.ThinkingDelta(
+                    reasoning.asString()));
         }
     }
 
@@ -289,6 +300,7 @@ public class LocalAdapter implements LlmAdapter {
             case "stop" -> FinishReason.STOP;
             case "length" -> FinishReason.LENGTH;
             case "tool_calls" -> FinishReason.TOOL_CALL;
+            case "content_filter" -> FinishReason.CONTENT_FILTER;
             default -> FinishReason.STOP;
         };
     }
