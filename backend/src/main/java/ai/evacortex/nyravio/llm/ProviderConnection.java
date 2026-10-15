@@ -28,4 +28,16 @@ public record ProviderConnection(
         List<String> tags,
         Map<String, String> customHeaders,
         ConnectionTimeouts timeouts
-) {}
+) {
+
+    @Override
+    public String toString() {
+        return "ProviderConnection[providerType=" + providerType
+                + ", connectionIndex=" + connectionIndex
+                + ", baseUrl=" + baseUrl
+                + ", credential=***"
+                + ", authStrategy=" + authStrategy
+                + ", enabled=" + enabled
+                + "]";
+    }
+}

@@ -83,6 +83,7 @@ class ProviderCatalogueServiceTest {
         assertThat(openai.connectionIndex()).isEqualTo(0);
         assertThat(openai.baseUrl()).isEqualTo("https://api.openai.com");
         assertThat(openai.authStrategy()).isEqualTo(AuthStrategy.BEARER_TOKEN);
+        assertThat(openai.credential()).isEqualTo("sk-test-key");
         assertThat(openai.enabled()).isTrue();
         assertThat(openai.allowedModels()).containsExactly("gpt-4o", "gpt-4o-mini");
         assertThat(openai.tags()).containsExactly("primary");

@@ -40,8 +40,8 @@ public class CompletionService {
         this.catalogueService = catalogueService;
         this.router = router;
         this.adapters = adapterList != null
-                ? adapterList.stream().collect(Collectors.toMap(
-                        LlmAdapter::providerType, Function.identity()))
+                ? Collections.unmodifiableMap(adapterList.stream().collect(
+                        Collectors.toMap(LlmAdapter::providerType, Function.identity())))
                 : Collections.emptyMap();
         log.info("CompletionService initialized with {} adapter(s): {}",
                 adapters.size(), adapters.keySet());

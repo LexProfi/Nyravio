@@ -96,6 +96,22 @@ class DefaultLlmRouterTest {
     }
 
     @Test
+    void localFirstSkipsDisabledLocalAndFallsBack() {
+        List<ProviderConnection> catalogue = List.of(
+                connection(ProviderType.LOCAL, 0, false),
+                connection(ProviderType.OPENAI_COMPATIBLE, 1, true));
+
+        ChatCompletionRequest request = requestWithHints(
+                new RoutingHints(null, null, true, true));
+
+        Optional<ProviderRoute> route = router.resolve(request, catalogue, TENANT);
+
+        assertThat(route).isPresent();
+        assertThat(route.get().connection().providerType())
+                .isEqualTo(ProviderType.OPENAI_COMPATIBLE);
+    }
+
+    @Test
     void noHintsPicksFirstEnabledConnection() {
         List<ProviderConnection> catalogue = List.of(
                 connection(ProviderType.OPENAI_COMPATIBLE, 0, false),
@@ -143,6 +159,16 @@ class DefaultLlmRouterTest {
 
         assertThat(route).isPresent();
         assertThat(route.get().correlationId()).isEqualTo("corr-abc");
+    }
+
+    @Test
+    void providerConnectionToStringMasksCredential() {
+        ProviderConnection conn = connection(ProviderType.OPENAI_COMPATIBLE, 0, true);
+        String str = conn.toString();
+
+        assertThat(str).contains("OPENAI_COMPATIBLE");
+        assertThat(str).doesNotContain("sk-test");
+        assertThat(str).contains("***");
     }
 
     private static ProviderConnection connection(ProviderType type, int index,
