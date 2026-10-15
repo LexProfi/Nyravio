@@ -1,0 +1,50 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.llm;
+
+import java.util.List;
+
+public sealed interface StreamEvent {
+
+    record ContentDelta(String text) implements StreamEvent {}
+
+    record ThinkingDelta(String text) implements StreamEvent {}
+
+    record StatusEvent(String operationId, String label, String detail,
+                       StatusPhase phase) implements StreamEvent {}
+
+    record ToolCallDelta(String toolCallId, String name,
+                         String argumentFragment) implements StreamEvent {}
+
+    record ToolResultEvent(String toolCallId, String content)
+            implements StreamEvent {}
+
+    record CitationEvent(String sourceType, String label, String locator,
+                         String excerpt) implements StreamEvent {}
+
+    record ArtifactEvent(String artifactId, String type, String title,
+                         String language, String content,
+                         String versionId) implements StreamEvent {}
+
+    record CodeResultEvent(String stdout, String stderr, int exitStatus,
+                           List<String> outputFiles) implements StreamEvent {}
+
+    record UsageReport(int inputTokens, int outputTokens,
+                       Integer reasoningTokens, Integer cacheReadTokens,
+                       Integer cacheWriteTokens) implements StreamEvent {}
+
+    record FinishEvent(FinishReason reason, String errorDetail)
+            implements StreamEvent {}
+}
