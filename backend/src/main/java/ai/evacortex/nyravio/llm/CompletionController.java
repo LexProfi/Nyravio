@@ -1,0 +1,226 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.llm;
+
+import ai.evacortex.nyravio.error.CorrelationFilter;
+import ai.evacortex.nyravio.error.NyravioException;
+import ai.evacortex.nyravio.identity.TokenClaims;
+import jakarta.servlet.http.HttpServletRequest;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
+@RestController
+public class CompletionController {
+
+    private static final Logger log = LoggerFactory.getLogger(CompletionController.class);
+
+    private final CompletionService completionService;
+    private final SseEventSerializer serializer;
+    private final SseProperties sseProperties;
+
+    public CompletionController(CompletionService completionService,
+                                SseEventSerializer serializer,
+                                SseProperties sseProperties) {
+        this.completionService = completionService;
+        this.serializer = serializer;
+        this.sseProperties = sseProperties;
+    }
+
+    @PostMapping(
+            value = {
+                    "/api/v1/chat/completions",
+                    "/api/chat/completions",
+                    "/v1/chat/completions",
+                    "/chat/completions"
+            },
+            consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<ServerSentEvent<String>> complete(
+            @RequestBody SseCompletionRequest body,
+            HttpServletRequest request) {
+
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return errorStream("Unauthorized");
+        }
+
+        if (body.model() == null || body.model().isBlank()) {
+            return errorStream("Model identifier is required");
+        }
+
+        if (body.messages() == null || body.messages().isEmpty()) {
+            return errorStream("Messages list is required");
+        }
+
+        String correlationId = (String) request.getAttribute(
+                CorrelationFilter.ATTRIBUTE);
+        String completionId = UUID.randomUUID().toString();
+        long createdAt = Instant.now().getEpochSecond();
+
+        ChatCompletionRequest internalRequest = mapRequest(
+                body, claims, correlationId);
+
+        Flux<StreamEvent> events;
+        try {
+            events = completionService.complete(internalRequest);
+        } catch (NyravioException e) {
+            log.warn("Completion request failed: {}", e.getMessage());
+            return errorStream(e.getMessage());
+        }
+
+        Flux<ServerSentEvent<String>> dataEvents = events
+                .map(event -> sseData(serializer.serialize(
+                        event, completionId, body.model(), createdAt)))
+                .concatWith(Mono.just(sseData("[DONE]")))
+                .onErrorResume(e -> {
+                    log.warn("Stream error: {}", e.getMessage());
+                    return Flux.just(
+                            sseData(serializer.serializeError(
+                                    "Stream interrupted")),
+                            sseData("[DONE]"));
+                });
+
+        Flux<ServerSentEvent<String>> keepAlive = Flux.interval(
+                        Duration.ofSeconds(sseProperties.keepAliveIntervalSeconds()),
+                        Duration.ofSeconds(sseProperties.keepAliveIntervalSeconds()))
+                .map(i -> ServerSentEvent.<String>builder()
+                        .comment("ping").build());
+
+        return Flux.merge(dataEvents, keepAlive)
+                .takeUntil(sse -> "[DONE]".equals(sse.data()))
+                .timeout(Duration.ofMinutes(
+                        sseProperties.streamTimeoutMinutes()));
+    }
+
+    private Flux<ServerSentEvent<String>> errorStream(String message) {
+        return Flux.just(
+                sseData(serializer.serializeError(message)),
+                sseData("[DONE]"));
+    }
+
+    private ServerSentEvent<String> sseData(String data) {
+        return ServerSentEvent.<String>builder().data(data).build();
+    }
+
+    private ChatCompletionRequest mapRequest(SseCompletionRequest body,
+                                             TokenClaims claims,
+                                             String correlationId) {
+        List<MessageEntry> messages = body.messages().stream()
+                .map(this::mapMessage)
+                .toList();
+
+        SamplingParameters sampling = new SamplingParameters(
+                body.temperature(), body.topP(),
+                null, null, null, null);
+
+        List<ToolDefinition> tools = mapTools(body.tools());
+
+        RoutingHints hints = extractRoutingHints(body);
+
+        RequestMetadata metadata = new RequestMetadata(
+                claims.subject(),
+                body.folderId(),
+                correlationId);
+
+        Map<String, String> auxiliaryFields = null;
+        if (body.chatId() != null || body.sessionId() != null) {
+            auxiliaryFields = new HashMap<>();
+            if (body.chatId() != null) {
+                auxiliaryFields.put("chat_id", body.chatId());
+            }
+            if (body.sessionId() != null) {
+                auxiliaryFields.put("session_id", body.sessionId());
+            }
+        }
+
+        return new ChatCompletionRequest(
+                body.model(), messages, true, sampling,
+                body.maxTokens(), tools, null, null,
+                hints, metadata, auxiliaryFields);
+    }
+
+    private MessageEntry mapMessage(SseCompletionRequest.SseMessage msg) {
+        LlmRole role;
+        try {
+            role = LlmRole.valueOf(msg.role().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            role = LlmRole.USER;
+        }
+        return new MessageEntry(role, msg.content(),
+                msg.toolCallId(), msg.toolCalls());
+    }
+
+    private List<ToolDefinition> mapTools(
+            List<SseCompletionRequest.SseTool> tools) {
+        if (tools == null || tools.isEmpty()) {
+            return null;
+        }
+        return tools.stream()
+                .filter(t -> t.function() != null)
+                .map(t -> new ToolDefinition(
+                        t.function().name(),
+                        t.function().description(),
+                        t.function().parameters() != null
+                                ? t.function().parameters().toString()
+                                : null))
+                .toList();
+    }
+
+    private RoutingHints extractRoutingHints(SseCompletionRequest body) {
+        if (body.modelItem() == null) {
+            return null;
+        }
+        var mi = body.modelItem();
+        Integer connectionIndex = mi.has("connectionIndex")
+                ? mi.get("connectionIndex").asInt() : null;
+        ProviderType providerType = null;
+        if (mi.has("providerType")) {
+            try {
+                providerType = ProviderType.valueOf(
+                        mi.get("providerType").asString()
+                                .toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        boolean localFirst = mi.has("localFirst")
+                && mi.get("localFirst").asBoolean();
+        boolean supportsStreaming = !mi.has("supportsStreaming")
+                || mi.get("supportsStreaming").asBoolean();
+
+        if (connectionIndex == null && providerType == null && !localFirst) {
+            return null;
+        }
+        return new RoutingHints(connectionIndex, providerType,
+                localFirst, supportsStreaming);
+    }
+
+    private TokenClaims requireClaims(HttpServletRequest request) {
+        return (TokenClaims) request.getAttribute("tokenClaims");
+    }
+}

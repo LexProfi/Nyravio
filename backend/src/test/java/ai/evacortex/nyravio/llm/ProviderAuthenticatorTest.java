@@ -1,0 +1,122 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.llm;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.net.URI;
+import java.net.http.HttpRequest;
+import org.junit.jupiter.api.Test;
+
+class ProviderAuthenticatorTest {
+
+    private final ProviderAuthenticator authenticator = new ProviderAuthenticator();
+
+    @Test
+    void bearerTokenSetsAuthorizationHeader() {
+        HttpRequest.Builder builder = baseBuilder();
+        ProviderConnection connection = connection(
+                AuthStrategy.BEARER_TOKEN, "sk-test-key");
+
+        authenticator.apply(builder, connection, "tenant-1", "corr-123");
+
+        HttpRequest request = builder.build();
+        assertThat(request.headers().firstValue("Authorization"))
+                .hasValue("Bearer sk-test-key");
+    }
+
+    @Test
+    void customHeaderSetsXApiKeyHeader() {
+        HttpRequest.Builder builder = baseBuilder();
+        ProviderConnection connection = connection(
+                AuthStrategy.CUSTOM_HEADER, "sk-ant-key");
+
+        authenticator.apply(builder, connection, "tenant-1", "corr-123");
+
+        HttpRequest request = builder.build();
+        assertThat(request.headers().firstValue("X-Api-Key"))
+                .hasValue("sk-ant-key");
+        assertThat(request.headers().firstValue("Authorization")).isEmpty();
+    }
+
+    @Test
+    void cloudKeyVersionedSetsAuthorizationHeader() {
+        HttpRequest.Builder builder = baseBuilder();
+        ProviderConnection connection = connection(
+                AuthStrategy.CLOUD_KEY_VERSIONED, "key-123");
+
+        authenticator.apply(builder, connection, "tenant-1", null);
+
+        HttpRequest request = builder.build();
+        assertThat(request.headers().firstValue("Authorization"))
+                .hasValue("Bearer key-123");
+    }
+
+    @Test
+    void noneAuthSetsNoAuthHeader() {
+        HttpRequest.Builder builder = baseBuilder();
+        ProviderConnection connection = connection(
+                AuthStrategy.NONE, null);
+
+        authenticator.apply(builder, connection, "tenant-1", "corr-123");
+
+        HttpRequest request = builder.build();
+        assertThat(request.headers().firstValue("Authorization")).isEmpty();
+        assertThat(request.headers().firstValue("X-Api-Key")).isEmpty();
+    }
+
+    @Test
+    void tenantAndCorrelationHeadersInjected() {
+        HttpRequest.Builder builder = baseBuilder();
+        ProviderConnection connection = connection(
+                AuthStrategy.BEARER_TOKEN, "key");
+
+        authenticator.apply(builder, connection, "my-tenant", "corr-abc");
+
+        HttpRequest request = builder.build();
+        assertThat(request.headers().firstValue("X-Tenant-Id"))
+                .hasValue("my-tenant");
+        assertThat(request.headers().firstValue("X-Correlation-Id"))
+                .hasValue("corr-abc");
+    }
+
+    @Test
+    void nullTenantAndCorrelationNotSet() {
+        HttpRequest.Builder builder = baseBuilder();
+        ProviderConnection connection = connection(
+                AuthStrategy.NONE, null);
+
+        authenticator.apply(builder, connection, null, null);
+
+        HttpRequest request = builder.build();
+        assertThat(request.headers().firstValue("X-Tenant-Id")).isEmpty();
+        assertThat(request.headers().firstValue("X-Correlation-Id")).isEmpty();
+    }
+
+    private static HttpRequest.Builder baseBuilder() {
+        return HttpRequest.newBuilder()
+                .uri(URI.create("https://api.example.com/v1/chat/completions"))
+                .POST(HttpRequest.BodyPublishers.ofString("{}"));
+    }
+
+    private static ProviderConnection connection(AuthStrategy strategy,
+                                                  String credential) {
+        return new ProviderConnection(
+                ProviderType.OPENAI_COMPATIBLE, 0,
+                "https://api.example.com", credential,
+                strategy, true,
+                null, null, null, null);
+    }
+}

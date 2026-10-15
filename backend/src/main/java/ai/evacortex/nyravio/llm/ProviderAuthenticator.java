@@ -1,0 +1,54 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.llm;
+
+import java.net.http.HttpRequest;
+import org.springframework.stereotype.Service;
+
+@Service
+public class ProviderAuthenticator {
+
+    private static final String AUTHORIZATION = "Authorization";
+    private static final String BEARER_PREFIX = "Bearer ";
+    private static final String CUSTOM_API_KEY_HEADER = "X-Api-Key";
+    private static final String TENANT_HEADER = "X-Tenant-Id";
+    private static final String CORRELATION_HEADER = "X-Correlation-Id";
+
+    public void apply(HttpRequest.Builder builder,
+                      ProviderConnection connection,
+                      String tenantId,
+                      String correlationId) {
+        applyAuth(builder, connection);
+        if (tenantId != null) {
+            builder.header(TENANT_HEADER, tenantId);
+        }
+        if (correlationId != null) {
+            builder.header(CORRELATION_HEADER, correlationId);
+        }
+    }
+
+    private void applyAuth(HttpRequest.Builder builder,
+                           ProviderConnection connection) {
+        switch (connection.authStrategy()) {
+            case BEARER_TOKEN, CLOUD_KEY_VERSIONED ->
+                    builder.header(AUTHORIZATION,
+                            BEARER_PREFIX + connection.credential());
+            case CUSTOM_HEADER ->
+                    builder.header(CUSTOM_API_KEY_HEADER,
+                            connection.credential());
+            case NONE -> { }
+        }
+    }
+}

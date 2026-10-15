@@ -15,6 +15,14 @@
 package ai.evacortex.nyravio.llm;
 
 import ai.evacortex.nyravio.tenant.TenantContext;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -22,27 +30,56 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
+import reactor.core.scheduler.Schedulers;
 
 @Service
 public class CompletionService {
 
     private static final Logger log = LoggerFactory.getLogger(CompletionService.class);
+    private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    private static final int ERROR_BODY_LIMIT = 2048;
 
     private final ProviderCatalogueService catalogueService;
     private final LlmRouter router;
     private final Map<ProviderType, LlmAdapter> adapters;
+    private final ProviderAuthenticator authenticator;
+    private final HttpClient httpClient;
 
+    @Autowired
     public CompletionService(ProviderCatalogueService catalogueService,
                              LlmRouter router,
-                             List<LlmAdapter> adapterList) {
+                             List<LlmAdapter> adapterList,
+                             ProviderAuthenticator authenticator) {
         this.catalogueService = catalogueService;
         this.router = router;
         this.adapters = adapterList != null
                 ? Collections.unmodifiableMap(adapterList.stream().collect(
                         Collectors.toMap(LlmAdapter::providerType, Function.identity())))
                 : Collections.emptyMap();
+        this.authenticator = authenticator;
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
+                .build();
+        log.info("CompletionService initialized with {} adapter(s): {}",
+                adapters.size(), adapters.keySet());
+    }
+
+    CompletionService(ProviderCatalogueService catalogueService,
+                      LlmRouter router,
+                      List<LlmAdapter> adapterList,
+                      ProviderAuthenticator authenticator,
+                      HttpClient httpClient) {
+        this.catalogueService = catalogueService;
+        this.router = router;
+        this.adapters = adapterList != null
+                ? Collections.unmodifiableMap(adapterList.stream().collect(
+                        Collectors.toMap(LlmAdapter::providerType, Function.identity())))
+                : Collections.emptyMap();
+        this.authenticator = authenticator;
+        this.httpClient = httpClient;
         log.info("CompletionService initialized with {} adapter(s): {}",
                 adapters.size(), adapters.keySet());
     }
@@ -72,8 +109,74 @@ public class CompletionService {
     Flux<StreamEvent> dispatch(ChatCompletionRequest request,
                                ProviderRoute route,
                                LlmAdapter adapter) {
-        throw new ProviderUnavailableException(
-                "HTTP dispatch not yet implemented for provider: "
-                        + route.connection().providerType());
+        return Flux.<StreamEvent>defer(() -> {
+            try {
+                String body = adapter.translateRequest(request, route);
+                String endpoint = adapter.resolveEndpoint(route);
+                String url = route.connection().baseUrl() + endpoint;
+
+                HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
+                        .uri(URI.create(url))
+                        .POST(HttpRequest.BodyPublishers.ofString(body))
+                        .header("Content-Type", "application/json")
+                        .header("Accept", "text/event-stream");
+
+                authenticator.apply(requestBuilder, route.connection(),
+                        route.tenantId(), route.correlationId());
+
+                applyCustomHeaders(requestBuilder, route.connection());
+
+                HttpResponse<InputStream> response = httpClient.send(
+                        requestBuilder.build(),
+                        HttpResponse.BodyHandlers.ofInputStream());
+
+                if (response.statusCode() >= 400) {
+                    String errorBody = readErrorBody(response.body());
+                    log.warn("Provider HTTP {} for {} connection {}: {}",
+                            response.statusCode(),
+                            route.connection().providerType(),
+                            route.connection().connectionIndex(),
+                            errorBody);
+                    return Flux.just(new StreamEvent.FinishEvent(
+                            FinishReason.ERROR,
+                            "Model provider returned an error"));
+                }
+
+                return adapter.translateStream(route, response.body());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                log.warn("Provider dispatch interrupted for {} connection {}",
+                        route.connection().providerType(),
+                        route.connection().connectionIndex());
+                return Flux.just(new StreamEvent.FinishEvent(
+                        FinishReason.ERROR,
+                        "Model provider is currently unavailable"));
+            } catch (IOException e) {
+                log.warn("Provider dispatch failed for {} connection {}: {}",
+                        route.connection().providerType(),
+                        route.connection().connectionIndex(),
+                        e.getMessage());
+                return Flux.just(new StreamEvent.FinishEvent(
+                        FinishReason.ERROR,
+                        "Model provider is currently unavailable"));
+            }
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private void applyCustomHeaders(HttpRequest.Builder builder,
+                                    ProviderConnection connection) {
+        Map<String, String> customHeaders = connection.customHeaders();
+        if (customHeaders != null) {
+            customHeaders.forEach(builder::header);
+        }
+    }
+
+    private String readErrorBody(InputStream body) {
+        try (body) {
+            byte[] bytes = body.readNBytes(ERROR_BODY_LIMIT);
+            return new String(bytes, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            return "(could not read error body)";
+        }
     }
 }

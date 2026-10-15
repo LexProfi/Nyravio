@@ -20,13 +20,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
+import reactor.test.StepVerifier;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -40,6 +40,9 @@ class CompletionServiceTest {
 
     @Autowired
     private AdminConfigRepository adminConfigRepository;
+
+    @Autowired
+    private ProviderAuthenticator authenticator;
 
     @BeforeEach
     void setUp() {
@@ -55,7 +58,7 @@ class CompletionServiceTest {
     @Test
     void completeThrowsWhenNoCatalogueConfigured() {
         CompletionService service = new CompletionService(
-                catalogueService, router, List.of());
+                catalogueService, router, List.of(), authenticator);
 
         ChatCompletionRequest request = minimalRequest();
 
@@ -74,7 +77,7 @@ class CompletionServiceTest {
                         null, null, null, null)), "admin");
 
         CompletionService service = new CompletionService(
-                catalogueService, router, List.of());
+                catalogueService, router, List.of(), authenticator);
 
         assertThatThrownBy(() -> service.complete(minimalRequest()))
                 .isInstanceOf(NoAdapterConfiguredException.class)
@@ -82,7 +85,7 @@ class CompletionServiceTest {
     }
 
     @Test
-    void completeResolvesRouteAndFindsAdapter() {
+    void completeResolvesRouteAndReturnsFlux() {
         catalogueService.saveCatalogue(List.of(
                 new ProviderConnection(
                         ProviderType.LOCAL, 0,
@@ -92,11 +95,13 @@ class CompletionServiceTest {
 
         StubLlmAdapter stub = new StubLlmAdapter();
         CompletionService service = new CompletionService(
-                catalogueService, router, List.of(stub));
+                catalogueService, router, List.of(stub), authenticator);
 
-        assertThatThrownBy(() -> service.complete(minimalRequest()))
-                .isInstanceOf(ProviderUnavailableException.class)
-                .hasMessageContaining("dispatch not yet implemented");
+        StepVerifier.create(service.complete(minimalRequest()))
+                .expectNextMatches(event ->
+                        event instanceof StreamEvent.FinishEvent fe
+                                && fe.reason() == FinishReason.ERROR)
+                .verifyComplete();
     }
 
     @Test
@@ -104,7 +109,7 @@ class CompletionServiceTest {
         TenantContext.clear();
 
         CompletionService service = new CompletionService(
-                catalogueService, router, List.of());
+                catalogueService, router, List.of(), authenticator);
 
         assertThatThrownBy(() -> service.complete(minimalRequest()))
                 .isInstanceOf(IllegalStateException.class);
@@ -113,14 +118,14 @@ class CompletionServiceTest {
     @Test
     void completionServiceInitializesWithEmptyAdapterList() {
         CompletionService service = new CompletionService(
-                catalogueService, router, List.of());
+                catalogueService, router, List.of(), authenticator);
         assertThat(service).isNotNull();
     }
 
     @Test
     void completionServiceInitializesWithNullAdapterList() {
         CompletionService service = new CompletionService(
-                catalogueService, router, null);
+                catalogueService, router, null, authenticator);
         assertThat(service).isNotNull();
     }
 

@@ -1,0 +1,298 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.llm;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Locale;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import reactor.core.publisher.Flux;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
+
+@Service
+public class OpenAiAdapter implements LlmAdapter {
+
+    private static final Logger log = LoggerFactory.getLogger(OpenAiAdapter.class);
+    private static final String ENDPOINT = "/v1/chat/completions";
+    private static final String DATA_PREFIX = "data: ";
+    private static final String DONE_MARKER = "[DONE]";
+
+    private final ObjectMapper objectMapper;
+
+    public OpenAiAdapter(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+    }
+
+    @Override
+    public ProviderType providerType() {
+        return ProviderType.OPENAI_COMPATIBLE;
+    }
+
+    @Override
+    public String translateRequest(ChatCompletionRequest request,
+                                   ProviderRoute route) {
+        ObjectNode root = objectMapper.createObjectNode();
+        root.put("model", request.modelIdentifier());
+        root.put("stream", request.streaming());
+
+        ObjectNode streamOptions = root.putObject("stream_options");
+        streamOptions.put("include_usage", true);
+
+        buildMessages(root, request.messages());
+        applySamplingParameters(root, request);
+        applyTools(root, request.tools());
+
+        if (request.maxOutputTokens() != null) {
+            root.put("max_tokens", request.maxOutputTokens());
+        }
+
+        return root.toString();
+    }
+
+    @Override
+    public String resolveEndpoint(ProviderRoute route) {
+        return ENDPOINT;
+    }
+
+    @Override
+    public Flux<StreamEvent> translateStream(ProviderRoute route,
+                                             InputStream responseStream) {
+        return Flux.create(sink -> {
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(responseStream,
+                            StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (sink.isCancelled()) {
+                        break;
+                    }
+                    if (line.isEmpty()) {
+                        continue;
+                    }
+                    if (!line.startsWith(DATA_PREFIX)) {
+                        continue;
+                    }
+                    String payload = line.substring(DATA_PREFIX.length()).trim();
+                    if (payload.equals(DONE_MARKER)) {
+                        break;
+                    }
+                    parseAndEmit(payload, sink);
+                }
+            } catch (Exception e) {
+                if (!sink.isCancelled()) {
+                    log.warn("Stream read error from OPENAI_COMPATIBLE provider: {}",
+                            e.getMessage());
+                    sink.next(new StreamEvent.FinishEvent(
+                            FinishReason.ERROR,
+                            "Stream interrupted"));
+                }
+            }
+            sink.complete();
+        });
+    }
+
+    private void parseAndEmit(String json,
+                              reactor.core.publisher.FluxSink<StreamEvent> sink) {
+        try {
+            JsonNode chunk = objectMapper.readTree(json);
+            emitUsage(chunk, sink);
+            emitChoiceEvents(chunk, sink);
+        } catch (Exception e) {
+            log.warn("Malformed SSE chunk from OPENAI_COMPATIBLE provider, skipping: {}",
+                    e.getMessage());
+        }
+    }
+
+    private void emitUsage(JsonNode chunk,
+                           reactor.core.publisher.FluxSink<StreamEvent> sink) {
+        JsonNode usage = chunk.get("usage");
+        if (usage == null || usage.isNull()) {
+            return;
+        }
+        int inputTokens = usage.path("prompt_tokens").asInt(0);
+        int outputTokens = usage.path("completion_tokens").asInt(0);
+        Integer reasoningTokens = nullableInt(
+                usage.path("completion_tokens_details"), "reasoning_tokens");
+        if (reasoningTokens == null) {
+            reasoningTokens = nullableInt(usage, "reasoning_tokens");
+        }
+        Integer cacheReadTokens = nullableInt(usage, "cache_read_tokens");
+        Integer cacheWriteTokens = nullableInt(usage, "cache_write_tokens");
+        sink.next(new StreamEvent.UsageReport(
+                inputTokens, outputTokens, reasoningTokens,
+                cacheReadTokens, cacheWriteTokens));
+    }
+
+    private void emitChoiceEvents(JsonNode chunk,
+                                  reactor.core.publisher.FluxSink<StreamEvent> sink) {
+        JsonNode choices = chunk.get("choices");
+        if (choices == null || !choices.isArray() || choices.isEmpty()) {
+            return;
+        }
+        JsonNode choice = choices.get(0);
+        JsonNode delta = choice.get("delta");
+
+        if (delta != null) {
+            emitContentDelta(delta, sink);
+            emitThinkingDelta(delta, sink);
+            emitToolCallDeltas(delta, sink);
+        }
+
+        JsonNode finishReason = choice.get("finish_reason");
+        if (finishReason != null && !finishReason.isNull()) {
+            sink.next(new StreamEvent.FinishEvent(
+                    mapFinishReason(finishReason.asString()), null));
+        }
+    }
+
+    private void emitContentDelta(JsonNode delta,
+                                  reactor.core.publisher.FluxSink<StreamEvent> sink) {
+        JsonNode content = delta.get("content");
+        if (content != null && !content.isNull()) {
+            sink.next(new StreamEvent.ContentDelta(content.asString()));
+        }
+    }
+
+    private void emitThinkingDelta(JsonNode delta,
+                                   reactor.core.publisher.FluxSink<StreamEvent> sink) {
+        JsonNode reasoning = delta.get("reasoning_content");
+        if (reasoning != null && !reasoning.isNull()) {
+            sink.next(new StreamEvent.ThinkingDelta(reasoning.asString()));
+        }
+    }
+
+    private void emitToolCallDeltas(JsonNode delta,
+                                    reactor.core.publisher.FluxSink<StreamEvent> sink) {
+        JsonNode toolCalls = delta.get("tool_calls");
+        if (toolCalls == null || !toolCalls.isArray()) {
+            return;
+        }
+        for (JsonNode tc : toolCalls) {
+            String id = tc.has("id") ? tc.get("id").asString() : null;
+            JsonNode fn = tc.get("function");
+            String name = null;
+            String args = null;
+            if (fn != null) {
+                name = fn.has("name") ? fn.get("name").asString() : null;
+                args = fn.has("arguments") ? fn.get("arguments").asString() : null;
+            }
+            sink.next(new StreamEvent.ToolCallDelta(id, name, args));
+        }
+    }
+
+    private void buildMessages(ObjectNode root,
+                               List<MessageEntry> messages) {
+        ArrayNode messagesArray = root.putArray("messages");
+        if (messages == null) {
+            return;
+        }
+        for (MessageEntry entry : messages) {
+            ObjectNode msg = messagesArray.addObject();
+            msg.put("role", entry.role().name().toLowerCase(Locale.ROOT));
+            if (entry.content() != null) {
+                msg.put("content", entry.content());
+            }
+            if (entry.toolCallId() != null) {
+                msg.put("tool_call_id", entry.toolCallId());
+            }
+            if (entry.toolCalls() != null) {
+                try {
+                    msg.set("tool_calls",
+                            objectMapper.readTree(entry.toolCalls()));
+                } catch (Exception e) {
+                    log.warn("Failed to parse tool_calls JSON: {}",
+                            e.getMessage());
+                }
+            }
+        }
+    }
+
+    private void applySamplingParameters(ObjectNode root,
+                                         ChatCompletionRequest request) {
+        SamplingParameters params = request.samplingParameters();
+        if (params == null) {
+            return;
+        }
+        if (params.temperature() != null) {
+            root.put("temperature", params.temperature());
+        }
+        if (params.topP() != null) {
+            root.put("top_p", params.topP());
+        }
+        if (params.frequencyPenalty() != null) {
+            root.put("frequency_penalty", params.frequencyPenalty());
+        }
+        if (params.presencePenalty() != null) {
+            root.put("presence_penalty", params.presencePenalty());
+        }
+        if (params.seed() != null) {
+            root.put("seed", params.seed());
+        }
+    }
+
+    private void applyTools(ObjectNode root, List<ToolDefinition> tools) {
+        if (tools == null || tools.isEmpty()) {
+            return;
+        }
+        ArrayNode toolsArray = root.putArray("tools");
+        for (ToolDefinition tool : tools) {
+            ObjectNode toolNode = toolsArray.addObject();
+            toolNode.put("type", "function");
+            ObjectNode fn = toolNode.putObject("function");
+            fn.put("name", tool.name());
+            if (tool.description() != null) {
+                fn.put("description", tool.description());
+            }
+            if (tool.parametersSchema() != null) {
+                try {
+                    fn.set("parameters",
+                            objectMapper.readTree(tool.parametersSchema()));
+                } catch (Exception e) {
+                    log.warn("Failed to parse tool parameters schema: {}",
+                            e.getMessage());
+                }
+            }
+        }
+    }
+
+    private FinishReason mapFinishReason(String reason) {
+        if (reason == null) {
+            return FinishReason.STOP;
+        }
+        return switch (reason.toLowerCase(Locale.ROOT)) {
+            case "stop" -> FinishReason.STOP;
+            case "length" -> FinishReason.LENGTH;
+            case "tool_calls" -> FinishReason.TOOL_CALL;
+            case "content_filter" -> FinishReason.CONTENT_FILTER;
+            default -> FinishReason.STOP;
+        };
+    }
+
+    private Integer nullableInt(JsonNode node, String field) {
+        JsonNode value = node.get(field);
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        return value.asInt();
+    }
+}

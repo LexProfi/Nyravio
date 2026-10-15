@@ -1,0 +1,243 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.llm;
+
+import java.util.Locale;
+import org.springframework.stereotype.Service;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
+
+@Service
+public class SseEventSerializer {
+
+    private static final String OBJECT_TYPE = "chat.completion.chunk";
+
+    private final ObjectMapper objectMapper;
+
+    public SseEventSerializer(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+    }
+
+    public String serialize(StreamEvent event, String completionId,
+                            String model, long createdAt) {
+        return switch (event) {
+            case StreamEvent.ContentDelta delta ->
+                    serializeContentDelta(delta, completionId, model, createdAt);
+            case StreamEvent.ThinkingDelta delta ->
+                    serializeThinkingDelta(delta, completionId, model, createdAt);
+            case StreamEvent.StatusEvent status ->
+                    serializeStatusEvent(status);
+            case StreamEvent.ToolCallDelta delta ->
+                    serializeToolCallDelta(delta, completionId, model, createdAt);
+            case StreamEvent.ToolResultEvent result ->
+                    serializeToolResult(result);
+            case StreamEvent.CitationEvent citation ->
+                    serializeCitation(citation, completionId, model, createdAt);
+            case StreamEvent.ArtifactEvent artifact ->
+                    serializeArtifact(artifact);
+            case StreamEvent.CodeResultEvent codeResult ->
+                    serializeCodeResult(codeResult);
+            case StreamEvent.UsageReport usage ->
+                    serializeUsage(usage, completionId, model, createdAt);
+            case StreamEvent.FinishEvent finish ->
+                    serializeFinish(finish, completionId, model, createdAt);
+        };
+    }
+
+    public String serializeError(String message) {
+        ObjectNode root = objectMapper.createObjectNode();
+        ObjectNode error = root.putObject("error");
+        error.put("message", message != null ? message : "An unexpected error occurred");
+        error.put("type", "provider_error");
+        error.putNull("code");
+        return root.toString();
+    }
+
+    private String serializeContentDelta(StreamEvent.ContentDelta delta,
+                                         String completionId, String model,
+                                         long createdAt) {
+        ObjectNode root = chunkEnvelope(completionId, model, createdAt);
+        ObjectNode deltaNode = objectMapper.createObjectNode();
+        deltaNode.put("content", delta.text());
+        addChoice(root, deltaNode, null);
+        return root.toString();
+    }
+
+    private String serializeThinkingDelta(StreamEvent.ThinkingDelta delta,
+                                          String completionId, String model,
+                                          long createdAt) {
+        ObjectNode root = chunkEnvelope(completionId, model, createdAt);
+        ObjectNode deltaNode = objectMapper.createObjectNode();
+        deltaNode.put("reasoning_content", delta.text());
+        addChoice(root, deltaNode, null);
+        return root.toString();
+    }
+
+    private String serializeStatusEvent(StreamEvent.StatusEvent status) {
+        ObjectNode root = objectMapper.createObjectNode();
+        ObjectNode statusNode = root.putObject("status");
+        statusNode.put("id", status.operationId());
+        statusNode.put("label", status.label());
+        if (status.detail() != null) {
+            statusNode.put("detail", status.detail());
+        }
+        statusNode.put("phase",
+                status.phase().name().toLowerCase(Locale.ROOT));
+        root.putArray("choices");
+        return root.toString();
+    }
+
+    private String serializeToolCallDelta(StreamEvent.ToolCallDelta delta,
+                                          String completionId, String model,
+                                          long createdAt) {
+        ObjectNode root = chunkEnvelope(completionId, model, createdAt);
+        ObjectNode deltaNode = objectMapper.createObjectNode();
+        ArrayNode toolCalls = deltaNode.putArray("tool_calls");
+        ObjectNode tc = toolCalls.addObject();
+        tc.put("index", 0);
+        if (delta.toolCallId() != null) {
+            tc.put("id", delta.toolCallId());
+            tc.put("type", "function");
+        }
+        ObjectNode fn = tc.putObject("function");
+        if (delta.name() != null) {
+            fn.put("name", delta.name());
+        }
+        if (delta.argumentFragment() != null) {
+            fn.put("arguments", delta.argumentFragment());
+        }
+        addChoice(root, deltaNode, null);
+        return root.toString();
+    }
+
+    private String serializeToolResult(StreamEvent.ToolResultEvent result) {
+        ObjectNode root = objectMapper.createObjectNode();
+        ObjectNode toolResult = root.putObject("tool_result");
+        toolResult.put("tool_call_id", result.toolCallId());
+        toolResult.put("content", result.content());
+        return root.toString();
+    }
+
+    private String serializeCitation(StreamEvent.CitationEvent citation,
+                                     String completionId, String model,
+                                     long createdAt) {
+        ObjectNode root = chunkEnvelope(completionId, model, createdAt);
+        ObjectNode deltaNode = objectMapper.createObjectNode();
+        ArrayNode citations = deltaNode.putArray("citations");
+        ObjectNode cite = citations.addObject();
+        cite.put("source_type", citation.sourceType());
+        cite.put("label", citation.label());
+        cite.put("locator", citation.locator());
+        if (citation.excerpt() != null) {
+            cite.put("excerpt", citation.excerpt());
+        }
+        addChoice(root, deltaNode, null);
+        return root.toString();
+    }
+
+    private String serializeArtifact(StreamEvent.ArtifactEvent artifact) {
+        ObjectNode root = objectMapper.createObjectNode();
+        ObjectNode art = root.putObject("artifact");
+        art.put("id", artifact.artifactId());
+        art.put("type", artifact.type());
+        if (artifact.title() != null) {
+            art.put("title", artifact.title());
+        }
+        if (artifact.language() != null) {
+            art.put("language", artifact.language());
+        }
+        if (artifact.content() != null) {
+            art.put("content_delta", artifact.content());
+        }
+        if (artifact.versionId() != null) {
+            art.put("version", artifact.versionId());
+        }
+        return root.toString();
+    }
+
+    private String serializeCodeResult(StreamEvent.CodeResultEvent codeResult) {
+        ObjectNode root = objectMapper.createObjectNode();
+        ObjectNode cr = root.putObject("code_result");
+        cr.put("stdout", codeResult.stdout());
+        cr.put("stderr", codeResult.stderr());
+        cr.put("exit_code", codeResult.exitStatus());
+        ArrayNode files = cr.putArray("output_files");
+        if (codeResult.outputFiles() != null) {
+            codeResult.outputFiles().forEach(files::add);
+        }
+        return root.toString();
+    }
+
+    private String serializeUsage(StreamEvent.UsageReport usage,
+                                  String completionId, String model,
+                                  long createdAt) {
+        ObjectNode root = chunkEnvelope(completionId, model, createdAt);
+        root.putArray("choices");
+        ObjectNode usageNode = root.putObject("usage");
+        usageNode.put("prompt_tokens", usage.inputTokens());
+        usageNode.put("completion_tokens", usage.outputTokens());
+        if (usage.reasoningTokens() != null) {
+            usageNode.put("reasoning_tokens", usage.reasoningTokens());
+        }
+        if (usage.cacheReadTokens() != null) {
+            usageNode.put("cache_read_tokens", usage.cacheReadTokens());
+        }
+        if (usage.cacheWriteTokens() != null) {
+            usageNode.put("cache_write_tokens", usage.cacheWriteTokens());
+        }
+        return root.toString();
+    }
+
+    private String serializeFinish(StreamEvent.FinishEvent finish,
+                                   String completionId, String model,
+                                   long createdAt) {
+        if (finish.reason() == FinishReason.ERROR) {
+            return serializeError(finish.errorDetail());
+        }
+        ObjectNode root = chunkEnvelope(completionId, model, createdAt);
+        ObjectNode deltaNode = objectMapper.createObjectNode();
+        String reason = switch (finish.reason()) {
+            case STOP -> "stop";
+            case LENGTH -> "length";
+            case TOOL_CALL -> "tool_calls";
+            case CONTENT_FILTER -> "content_filter";
+            case ERROR -> "error";
+        };
+        addChoice(root, deltaNode, reason);
+        return root.toString();
+    }
+
+    private ObjectNode chunkEnvelope(String completionId, String model,
+                                     long createdAt) {
+        ObjectNode root = objectMapper.createObjectNode();
+        root.put("id", "chatcmpl-" + completionId);
+        root.put("object", OBJECT_TYPE);
+        root.put("created", createdAt);
+        root.put("model", model);
+        return root;
+    }
+
+    private void addChoice(ObjectNode root, ObjectNode deltaNode,
+                           String finishReason) {
+        ArrayNode choices = root.putArray("choices");
+        ObjectNode choice = choices.addObject();
+        choice.set("delta", deltaNode);
+        choice.put("index", 0);
+        if (finishReason != null) {
+            choice.put("finish_reason", finishReason);
+        }
+    }
+}
