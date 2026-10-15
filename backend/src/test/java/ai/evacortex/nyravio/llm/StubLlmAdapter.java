@@ -31,7 +31,8 @@ public class StubLlmAdapter implements LlmAdapter {
     }
 
     @Override
-    public String resolveEndpoint(ProviderRoute route) {
+    public String resolveEndpoint(ProviderRoute route,
+                                  ChatCompletionRequest request) {
         return "/v1/chat/completions";
     }
 

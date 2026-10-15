@@ -38,7 +38,7 @@ class OpenAiAdapterTest {
     @Test
     void resolveEndpointReturnsCorrectPath() {
         ProviderRoute route = testRoute();
-        assertThat(adapter.resolveEndpoint(route))
+        assertThat(adapter.resolveEndpoint(route, null))
                 .isEqualTo("/v1/chat/completions");
     }
 

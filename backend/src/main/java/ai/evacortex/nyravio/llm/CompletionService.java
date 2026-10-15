@@ -112,7 +112,7 @@ public class CompletionService {
         return Flux.<StreamEvent>defer(() -> {
             try {
                 String body = adapter.translateRequest(request, route);
-                String endpoint = adapter.resolveEndpoint(route);
+                String endpoint = adapter.resolveEndpoint(route, request);
                 String url = route.connection().baseUrl() + endpoint;
 
                 HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
@@ -120,6 +120,8 @@ public class CompletionService {
                         .POST(HttpRequest.BodyPublishers.ofString(body))
                         .header("Content-Type", "application/json")
                         .header("Accept", "text/event-stream");
+
+                adapter.defaultHeaders().forEach(requestBuilder::header);
 
                 authenticator.apply(requestBuilder, route.connection(),
                         route.tenantId(), route.correlationId());

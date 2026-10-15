@@ -70,7 +70,8 @@ public class OpenAiAdapter implements LlmAdapter {
     }
 
     @Override
-    public String resolveEndpoint(ProviderRoute route) {
+    public String resolveEndpoint(ProviderRoute route,
+                                  ChatCompletionRequest request) {
         return ENDPOINT;
     }
 

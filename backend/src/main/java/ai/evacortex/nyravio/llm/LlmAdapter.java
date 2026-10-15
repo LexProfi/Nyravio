@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.llm;
 
 import java.io.InputStream;
+import java.util.Map;
 import reactor.core.publisher.Flux;
 
 public interface LlmAdapter {
@@ -23,8 +24,12 @@ public interface LlmAdapter {
 
     String translateRequest(ChatCompletionRequest request, ProviderRoute route);
 
-    String resolveEndpoint(ProviderRoute route);
+    String resolveEndpoint(ProviderRoute route, ChatCompletionRequest request);
 
     Flux<StreamEvent> translateStream(ProviderRoute route,
                                       InputStream responseStream);
+
+    default Map<String, String> defaultHeaders() {
+        return Map.of();
+    }
 }
