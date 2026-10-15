@@ -26,6 +26,27 @@ management:
       show-details: when-authorized
 
 nyravio:
+  observability:
+    metric-prefix: nyravio
+    trace-sample-rate: 0.1
+    tenant-metric-cardinality-threshold: 100
+    environment: production
+  alerting:
+    cooldown-seconds: 300
+    timeout-seconds: 5
+  circuit-breaker:
+    failure-threshold: 5
+    window-seconds: 60
+    cooldown-seconds: 30
+    half-open-probe-interval-seconds: 10
+  timeouts:
+    interactive-seconds: 10
+    background-seconds: 60
+    streaming-seconds: 120
+  retry:
+    max-attempts: 2
+    initial-backoff-millis: 500
+    jitter-fraction: 0.25
   tenant:
     single-tenant: true
     default-id: default

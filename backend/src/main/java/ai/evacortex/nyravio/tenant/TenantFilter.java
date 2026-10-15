@@ -24,6 +24,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.time.Instant;
+import org.slf4j.MDC;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -50,6 +51,7 @@ public class TenantFilter extends OncePerRequestFilter {
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getServletPath();
         return path.startsWith("/actuator/")
+                || path.startsWith("/health/")
                 || path.equals("/favicon.ico")
                 || path.equals("/api/auth/login")
                 || path.equals("/api/auth/refresh")
@@ -64,11 +66,13 @@ public class TenantFilter extends OncePerRequestFilter {
             if (TenantContext.get() == null) {
                 String tenantId = resolveTenant(request);
                 TenantContext.set(tenantId);
+                MDC.put("tenantId", tenantId);
             }
             chain.doFilter(request, response);
         } catch (TenantResolutionException ex) {
             writeErrorResponse(request, response, ex);
         } finally {
+            MDC.remove("tenantId");
             TenantContext.clear();
         }
     }
