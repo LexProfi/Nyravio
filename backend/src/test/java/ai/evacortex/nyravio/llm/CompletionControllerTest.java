@@ -149,7 +149,8 @@ class CompletionControllerTest {
     }
 
     private CompletionService stubService(Flux<StreamEvent> events) {
-        return new CompletionService(null, null, null, null) {
+        return new CompletionService(null, null, null, null,
+                new PromptPipeline(List.of())) {
             @Override
             public Flux<StreamEvent> complete(ChatCompletionRequest request) {
                 return events;
@@ -158,7 +159,8 @@ class CompletionControllerTest {
     }
 
     private CompletionService throwingService(NyravioException ex) {
-        return new CompletionService(null, null, null, null) {
+        return new CompletionService(null, null, null, null,
+                new PromptPipeline(List.of())) {
             @Override
             public Flux<StreamEvent> complete(ChatCompletionRequest request) {
                 throw ex;

@@ -319,6 +319,54 @@ class GoogleAdapterTest {
                 .verifyComplete();
     }
 
+    @Test
+    void translateRequestDeveloperMessagesConcatenatedIntoSystemInstruction()
+            throws Exception {
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "gemini-1.5-pro",
+                List.of(
+                        new MessageEntry(LlmRole.SYSTEM,
+                                "System prompt", null, null),
+                        new MessageEntry(LlmRole.DEVELOPER,
+                                "Developer context", null, null),
+                        new MessageEntry(LlmRole.USER,
+                                "Hello", null, null)),
+                true, null, null, null, null, null,
+                null, null, null);
+
+        String json = adapter.translateRequest(request, testRoute());
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.get("systemInstruction")
+                .get("parts").get(0).get("text").asString())
+                .isEqualTo("System prompt\n\nDeveloper context");
+        assertThat(node.get("contents")).hasSize(1);
+        assertThat(node.get("contents").get(0)
+                .get("role").asString()).isEqualTo("user");
+    }
+
+    @Test
+    void translateRequestDeveloperOnlyMessagesInSystemInstruction()
+            throws Exception {
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "gemini-1.5-pro",
+                List.of(
+                        new MessageEntry(LlmRole.DEVELOPER,
+                                "Dev instruction", null, null),
+                        new MessageEntry(LlmRole.USER,
+                                "Hello", null, null)),
+                true, null, null, null, null, null,
+                null, null, null);
+
+        String json = adapter.translateRequest(request, testRoute());
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.get("systemInstruction")
+                .get("parts").get(0).get("text").asString())
+                .isEqualTo("Dev instruction");
+        assertThat(node.get("contents")).hasSize(1);
+    }
+
     private static ProviderRoute testRoute() {
         return new ProviderRoute(
                 new ProviderConnection(

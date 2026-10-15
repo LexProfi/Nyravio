@@ -1,0 +1,95 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.llm;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import reactor.core.publisher.Flux;
+
+@Service
+public class PromptPipeline {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(PromptPipeline.class);
+
+    private final List<PipelineStage> stages;
+
+    public PromptPipeline(List<PipelineStage> stages) {
+        if (stages == null || stages.isEmpty()) {
+            this.stages = List.of();
+        } else {
+            List<PipelineStage> sorted = new ArrayList<>(stages);
+            sorted.sort(Comparator.comparingInt(PipelineStage::priority));
+            this.stages = List.copyOf(sorted);
+        }
+        log.info("PromptPipeline initialized with {} stage(s)",
+                this.stages.size());
+    }
+
+    public ChatCompletionRequest applyPreDispatch(
+            ChatCompletionRequest request, ProviderRoute route) {
+        ChatCompletionRequest current = request;
+        for (PipelineStage stage : stages) {
+            try {
+                ChatCompletionRequest result =
+                        stage.preDispatch(current, route);
+                if (result == null) {
+                    log.warn("Pipeline stage {} (priority {}) returned "
+                                    + "null, skipping",
+                            stage.getClass().getSimpleName(),
+                            stage.priority());
+                    continue;
+                }
+                current = result;
+            } catch (Exception e) {
+                log.warn("Pipeline stage {} (priority {}) threw {}, "
+                                + "skipping",
+                        stage.getClass().getSimpleName(),
+                        stage.priority(), e.getMessage());
+            }
+        }
+        return current;
+    }
+
+    public Flux<StreamEvent> wrapStream(Flux<StreamEvent> stream) {
+        if (stages.isEmpty()) {
+            return stream;
+        }
+        return stream.mapNotNull(event -> {
+            StreamEvent current = event;
+            for (PipelineStage stage : stages) {
+                try {
+                    Optional<StreamEvent> result =
+                            stage.perChunk(current);
+                    if (result.isEmpty()) {
+                        return null;
+                    }
+                    current = result.get();
+                } catch (Exception e) {
+                    log.warn("Pipeline stage {} perChunk threw {}, "
+                                    + "passing through",
+                            stage.getClass().getSimpleName(),
+                            e.getMessage());
+                }
+            }
+            return current;
+        });
+    }
+}

@@ -306,6 +306,29 @@ class LocalAdapterTest {
                 .verifyComplete();
     }
 
+    @Test
+    void translateRequestDeveloperRoleMappedToDeveloper() throws Exception {
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "llama3",
+                List.of(
+                        new MessageEntry(LlmRole.DEVELOPER,
+                                "Dev instruction", null, null),
+                        new MessageEntry(LlmRole.USER,
+                                "Hello", null, null)),
+                true, null, null, null, null, null,
+                null, null, null);
+
+        String json = adapter.translateRequest(request, testRoute());
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.get("messages")).hasSize(2);
+        assertThat(node.get("messages").get(0).get("role").asString())
+                .isEqualTo("developer");
+        assertThat(node.get("messages").get(0)
+                .get("content").asString())
+                .isEqualTo("Dev instruction");
+    }
+
     private static ProviderRoute testRoute() {
         return new ProviderRoute(
                 new ProviderConnection(

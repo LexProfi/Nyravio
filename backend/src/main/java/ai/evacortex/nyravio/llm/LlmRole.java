@@ -18,5 +18,6 @@ public enum LlmRole {
     USER,
     ASSISTANT,
     SYSTEM,
-    TOOL
+    TOOL,
+    DEVELOPER
 }

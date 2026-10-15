@@ -252,7 +252,8 @@ public class AnthropicAdapter implements LlmAdapter {
         }
         StringJoiner joiner = new StringJoiner("\n\n");
         for (MessageEntry entry : messages) {
-            if (entry.role() == LlmRole.SYSTEM
+            if ((entry.role() == LlmRole.SYSTEM
+                    || entry.role() == LlmRole.DEVELOPER)
                     && entry.content() != null) {
                 joiner.add(entry.content());
             }
@@ -270,7 +271,8 @@ public class AnthropicAdapter implements LlmAdapter {
             return;
         }
         for (MessageEntry entry : messages) {
-            if (entry.role() == LlmRole.SYSTEM) {
+            if (entry.role() == LlmRole.SYSTEM
+                    || entry.role() == LlmRole.DEVELOPER) {
                 continue;
             }
             if (entry.role() == LlmRole.TOOL) {

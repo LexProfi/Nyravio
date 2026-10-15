@@ -194,7 +194,8 @@ public class GoogleAdapter implements LlmAdapter {
         }
         StringJoiner joiner = new StringJoiner("\n\n");
         for (MessageEntry entry : messages) {
-            if (entry.role() == LlmRole.SYSTEM
+            if ((entry.role() == LlmRole.SYSTEM
+                    || entry.role() == LlmRole.DEVELOPER)
                     && entry.content() != null) {
                 joiner.add(entry.content());
             }
@@ -215,7 +216,8 @@ public class GoogleAdapter implements LlmAdapter {
             return;
         }
         for (MessageEntry entry : messages) {
-            if (entry.role() == LlmRole.SYSTEM) {
+            if (entry.role() == LlmRole.SYSTEM
+                    || entry.role() == LlmRole.DEVELOPER) {
                 continue;
             }
             if (entry.role() == LlmRole.TOOL) {
@@ -340,7 +342,7 @@ public class GoogleAdapter implements LlmAdapter {
     private String mapRole(LlmRole role) {
         return switch (role) {
             case ASSISTANT -> "model";
-            case USER, TOOL, SYSTEM -> "user";
+            case USER, TOOL, SYSTEM, DEVELOPER -> "user";
         };
     }
 

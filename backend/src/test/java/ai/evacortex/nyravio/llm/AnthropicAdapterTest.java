@@ -416,6 +416,52 @@ class AnthropicAdapterTest {
                 .verifyComplete();
     }
 
+    @Test
+    void translateRequestDeveloperMessagesConcatenatedIntoSystemField()
+            throws Exception {
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "claude-3-opus-20240229",
+                List.of(
+                        new MessageEntry(LlmRole.SYSTEM,
+                                "System prompt", null, null),
+                        new MessageEntry(LlmRole.DEVELOPER,
+                                "Developer context", null, null),
+                        new MessageEntry(LlmRole.USER,
+                                "Hello", null, null)),
+                true, null, null, null, null, null, null, null, null);
+
+        String json = adapter.translateRequest(request, testRoute());
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.get("system").asString())
+                .isEqualTo("System prompt\n\nDeveloper context");
+        assertThat(node.get("messages")).hasSize(1);
+        assertThat(node.get("messages").get(0).get("role").asString())
+                .isEqualTo("user");
+    }
+
+    @Test
+    void translateRequestDeveloperOnlyMessagesConcatenatedIntoSystemField()
+            throws Exception {
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "claude-3-opus-20240229",
+                List.of(
+                        new MessageEntry(LlmRole.DEVELOPER,
+                                "Dev instruction 1", null, null),
+                        new MessageEntry(LlmRole.DEVELOPER,
+                                "Dev instruction 2", null, null),
+                        new MessageEntry(LlmRole.USER,
+                                "Hello", null, null)),
+                true, null, null, null, null, null, null, null, null);
+
+        String json = adapter.translateRequest(request, testRoute());
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.get("system").asString())
+                .isEqualTo("Dev instruction 1\n\nDev instruction 2");
+        assertThat(node.get("messages")).hasSize(1);
+    }
+
     private static ProviderRoute testRoute() {
         return new ProviderRoute(
                 new ProviderConnection(

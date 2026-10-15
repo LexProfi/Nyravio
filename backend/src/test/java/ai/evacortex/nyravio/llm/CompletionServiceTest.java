@@ -58,7 +58,8 @@ class CompletionServiceTest {
     @Test
     void completeThrowsWhenNoCatalogueConfigured() {
         CompletionService service = new CompletionService(
-                catalogueService, router, List.of(), authenticator);
+                catalogueService, router, List.of(), authenticator,
+                new PromptPipeline(List.of()));
 
         ChatCompletionRequest request = minimalRequest();
 
@@ -77,7 +78,8 @@ class CompletionServiceTest {
                         null, null, null, null)), "admin");
 
         CompletionService service = new CompletionService(
-                catalogueService, router, List.of(), authenticator);
+                catalogueService, router, List.of(), authenticator,
+                new PromptPipeline(List.of()));
 
         assertThatThrownBy(() -> service.complete(minimalRequest()))
                 .isInstanceOf(NoAdapterConfiguredException.class)
@@ -95,7 +97,8 @@ class CompletionServiceTest {
 
         StubLlmAdapter stub = new StubLlmAdapter();
         CompletionService service = new CompletionService(
-                catalogueService, router, List.of(stub), authenticator);
+                catalogueService, router, List.of(stub), authenticator,
+                new PromptPipeline(List.of()));
 
         StepVerifier.create(service.complete(minimalRequest()))
                 .expectNextMatches(event ->
@@ -109,7 +112,8 @@ class CompletionServiceTest {
         TenantContext.clear();
 
         CompletionService service = new CompletionService(
-                catalogueService, router, List.of(), authenticator);
+                catalogueService, router, List.of(), authenticator,
+                new PromptPipeline(List.of()));
 
         assertThatThrownBy(() -> service.complete(minimalRequest()))
                 .isInstanceOf(IllegalStateException.class);
@@ -118,14 +122,16 @@ class CompletionServiceTest {
     @Test
     void completionServiceInitializesWithEmptyAdapterList() {
         CompletionService service = new CompletionService(
-                catalogueService, router, List.of(), authenticator);
+                catalogueService, router, List.of(), authenticator,
+                new PromptPipeline(List.of()));
         assertThat(service).isNotNull();
     }
 
     @Test
     void completionServiceInitializesWithNullAdapterList() {
         CompletionService service = new CompletionService(
-                catalogueService, router, null, authenticator);
+                catalogueService, router, null, authenticator,
+                new PromptPipeline(List.of()));
         assertThat(service).isNotNull();
     }
 

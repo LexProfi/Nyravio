@@ -46,13 +46,15 @@ public class CompletionService {
     private final LlmRouter router;
     private final Map<ProviderType, LlmAdapter> adapters;
     private final ProviderAuthenticator authenticator;
+    private final PromptPipeline pipeline;
     private final HttpClient httpClient;
 
     @Autowired
     public CompletionService(ProviderCatalogueService catalogueService,
                              LlmRouter router,
                              List<LlmAdapter> adapterList,
-                             ProviderAuthenticator authenticator) {
+                             ProviderAuthenticator authenticator,
+                             PromptPipeline pipeline) {
         this.catalogueService = catalogueService;
         this.router = router;
         this.adapters = adapterList != null
@@ -60,6 +62,7 @@ public class CompletionService {
                         Collectors.toMap(LlmAdapter::providerType, Function.identity())))
                 : Collections.emptyMap();
         this.authenticator = authenticator;
+        this.pipeline = pipeline;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
                 .build();
@@ -71,6 +74,7 @@ public class CompletionService {
                       LlmRouter router,
                       List<LlmAdapter> adapterList,
                       ProviderAuthenticator authenticator,
+                      PromptPipeline pipeline,
                       HttpClient httpClient) {
         this.catalogueService = catalogueService;
         this.router = router;
@@ -79,6 +83,7 @@ public class CompletionService {
                         Collectors.toMap(LlmAdapter::providerType, Function.identity())))
                 : Collections.emptyMap();
         this.authenticator = authenticator;
+        this.pipeline = pipeline;
         this.httpClient = httpClient;
         log.info("CompletionService initialized with {} adapter(s): {}",
                 adapters.size(), adapters.keySet());
@@ -98,12 +103,15 @@ public class CompletionService {
                     route.connection().providerType());
         }
 
+        ChatCompletionRequest prepared =
+                pipeline.applyPreDispatch(request, route);
+
         log.info("Dispatching completion (model={}, provider={}, connection={})",
-                request.modelIdentifier(),
+                prepared.modelIdentifier(),
                 route.connection().providerType(),
                 route.connection().connectionIndex());
 
-        return dispatch(request, route, adapter);
+        return pipeline.wrapStream(dispatch(prepared, route, adapter));
     }
 
     Flux<StreamEvent> dispatch(ChatCompletionRequest request,

@@ -1,0 +1,436 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.llm;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Flux;
+import reactor.test.StepVerifier;
+
+class PromptPipelineTest {
+
+    @Test
+    void emptyStagesReturnsRequestUnchanged() {
+        PromptPipeline pipeline = new PromptPipeline(List.of());
+        ChatCompletionRequest request = minimalRequest("gpt-4o");
+
+        ChatCompletionRequest result =
+                pipeline.applyPreDispatch(request, testRoute());
+
+        assertThat(result).isSameAs(request);
+    }
+
+    @Test
+    void nullStagesReturnsRequestUnchanged() {
+        PromptPipeline pipeline = new PromptPipeline(null);
+        ChatCompletionRequest request = minimalRequest("gpt-4o");
+
+        ChatCompletionRequest result =
+                pipeline.applyPreDispatch(request, testRoute());
+
+        assertThat(result).isSameAs(request);
+    }
+
+    @Test
+    void stagesRunInPriorityOrder() {
+        List<String> executionOrder = new ArrayList<>();
+
+        PipelineStage stageB = new PipelineStage() {
+            @Override
+            public int priority() { return 20; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                executionOrder.add("B");
+                return request;
+            }
+        };
+
+        PipelineStage stageA = new PipelineStage() {
+            @Override
+            public int priority() { return 5; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                executionOrder.add("A");
+                return request;
+            }
+        };
+
+        PipelineStage stageC = new PipelineStage() {
+            @Override
+            public int priority() { return 50; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                executionOrder.add("C");
+                return request;
+            }
+        };
+
+        PromptPipeline pipeline =
+                new PromptPipeline(List.of(stageC, stageA, stageB));
+        pipeline.applyPreDispatch(minimalRequest("gpt-4o"), testRoute());
+
+        assertThat(executionOrder).containsExactly("A", "B", "C");
+    }
+
+    @Test
+    void stageTransformsRequest() {
+        PipelineStage stage = new PipelineStage() {
+            @Override
+            public int priority() { return 10; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return new ChatCompletionRequest(
+                        "transformed-model",
+                        request.messages(),
+                        request.streaming(),
+                        request.samplingParameters(),
+                        request.maxOutputTokens(),
+                        request.tools(),
+                        request.responseFormat(),
+                        request.thinkingBudget(),
+                        request.routingHints(),
+                        request.metadata(),
+                        request.auxiliaryFields());
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(List.of(stage));
+        ChatCompletionRequest result =
+                pipeline.applyPreDispatch(
+                        minimalRequest("gpt-4o"), testRoute());
+
+        assertThat(result.modelIdentifier())
+                .isEqualTo("transformed-model");
+    }
+
+    @Test
+    void stageExceptionSkipsStagePreservesRequest() {
+        PipelineStage throwingStage = new PipelineStage() {
+            @Override
+            public int priority() { return 5; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                throw new RuntimeException("Stage failed");
+            }
+        };
+
+        PipelineStage normalStage = new PipelineStage() {
+            @Override
+            public int priority() { return 10; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return new ChatCompletionRequest(
+                        "after-throw",
+                        request.messages(),
+                        request.streaming(),
+                        request.samplingParameters(),
+                        request.maxOutputTokens(),
+                        request.tools(),
+                        request.responseFormat(),
+                        request.thinkingBudget(),
+                        request.routingHints(),
+                        request.metadata(),
+                        request.auxiliaryFields());
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(
+                List.of(throwingStage, normalStage));
+        ChatCompletionRequest result =
+                pipeline.applyPreDispatch(
+                        minimalRequest("gpt-4o"), testRoute());
+
+        assertThat(result.modelIdentifier()).isEqualTo("after-throw");
+    }
+
+    @Test
+    void stageReturningNullIsSkipped() {
+        PipelineStage nullStage = new PipelineStage() {
+            @Override
+            public int priority() { return 5; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return null;
+            }
+        };
+
+        PipelineStage normalStage = new PipelineStage() {
+            @Override
+            public int priority() { return 10; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return new ChatCompletionRequest(
+                        "after-null",
+                        request.messages(),
+                        request.streaming(),
+                        request.samplingParameters(),
+                        request.maxOutputTokens(),
+                        request.tools(),
+                        request.responseFormat(),
+                        request.thinkingBudget(),
+                        request.routingHints(),
+                        request.metadata(),
+                        request.auxiliaryFields());
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(
+                List.of(nullStage, normalStage));
+        ChatCompletionRequest result =
+                pipeline.applyPreDispatch(
+                        minimalRequest("gpt-4o"), testRoute());
+
+        assertThat(result.modelIdentifier()).isEqualTo("after-null");
+    }
+
+    @Test
+    void wrapStreamReturnsUnchangedForEmptyStages() {
+        PromptPipeline pipeline = new PromptPipeline(List.of());
+        Flux<StreamEvent> stream = Flux.just(
+                new StreamEvent.ContentDelta("Hello"));
+
+        StepVerifier.create(pipeline.wrapStream(stream))
+                .expectNext(new StreamEvent.ContentDelta("Hello"))
+                .verifyComplete();
+    }
+
+    @Test
+    void wrapStreamPerChunkTransforms() {
+        PipelineStage stage = new PipelineStage() {
+            @Override
+            public int priority() { return 10; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+
+            @Override
+            public Optional<StreamEvent> perChunk(StreamEvent event) {
+                if (event instanceof StreamEvent.ContentDelta cd) {
+                    return Optional.of(
+                            new StreamEvent.ContentDelta(
+                                    cd.text().toUpperCase(
+                                            Locale.ROOT)));
+                }
+                return Optional.of(event);
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(List.of(stage));
+        Flux<StreamEvent> stream = Flux.just(
+                new StreamEvent.ContentDelta("hello"),
+                new StreamEvent.FinishEvent(
+                        FinishReason.STOP, null));
+
+        StepVerifier.create(pipeline.wrapStream(stream))
+                .expectNext(new StreamEvent.ContentDelta("HELLO"))
+                .expectNext(new StreamEvent.FinishEvent(
+                        FinishReason.STOP, null))
+                .verifyComplete();
+    }
+
+    @Test
+    void wrapStreamPerChunkFiltersOutEvents() {
+        PipelineStage stage = new PipelineStage() {
+            @Override
+            public int priority() { return 10; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+
+            @Override
+            public Optional<StreamEvent> perChunk(StreamEvent event) {
+                if (event instanceof StreamEvent.ThinkingDelta) {
+                    return Optional.empty();
+                }
+                return Optional.of(event);
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(List.of(stage));
+        Flux<StreamEvent> stream = Flux.just(
+                new StreamEvent.ThinkingDelta("thinking..."),
+                new StreamEvent.ContentDelta("answer"),
+                new StreamEvent.FinishEvent(
+                        FinishReason.STOP, null));
+
+        StepVerifier.create(pipeline.wrapStream(stream))
+                .expectNext(new StreamEvent.ContentDelta("answer"))
+                .expectNext(new StreamEvent.FinishEvent(
+                        FinishReason.STOP, null))
+                .verifyComplete();
+    }
+
+    @Test
+    void wrapStreamPerChunkExceptionPassesThrough() {
+        PipelineStage throwingStage = new PipelineStage() {
+            @Override
+            public int priority() { return 5; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+
+            @Override
+            public Optional<StreamEvent> perChunk(StreamEvent event) {
+                throw new RuntimeException("perChunk failed");
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(
+                List.of(throwingStage));
+        Flux<StreamEvent> stream = Flux.just(
+                new StreamEvent.ContentDelta("Hello"),
+                new StreamEvent.FinishEvent(
+                        FinishReason.STOP, null));
+
+        StepVerifier.create(pipeline.wrapStream(stream))
+                .expectNext(new StreamEvent.ContentDelta("Hello"))
+                .expectNext(new StreamEvent.FinishEvent(
+                        FinishReason.STOP, null))
+                .verifyComplete();
+    }
+
+    @Test
+    void wrapStreamFilteredEventNotSeenByLaterStages() {
+        List<String> stagesSeen = new ArrayList<>();
+
+        PipelineStage filterStage = new PipelineStage() {
+            @Override
+            public int priority() { return 5; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+
+            @Override
+            public Optional<StreamEvent> perChunk(StreamEvent event) {
+                if (event instanceof StreamEvent.ThinkingDelta) {
+                    return Optional.empty();
+                }
+                return Optional.of(event);
+            }
+        };
+
+        PipelineStage observerStage = new PipelineStage() {
+            @Override
+            public int priority() { return 10; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+
+            @Override
+            public Optional<StreamEvent> perChunk(StreamEvent event) {
+                stagesSeen.add(event.getClass().getSimpleName());
+                return Optional.of(event);
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(
+                List.of(filterStage, observerStage));
+        Flux<StreamEvent> stream = Flux.just(
+                new StreamEvent.ThinkingDelta("think"),
+                new StreamEvent.ContentDelta("answer"),
+                new StreamEvent.FinishEvent(
+                        FinishReason.STOP, null));
+
+        StepVerifier.create(pipeline.wrapStream(stream))
+                .expectNext(new StreamEvent.ContentDelta("answer"))
+                .expectNext(new StreamEvent.FinishEvent(
+                        FinishReason.STOP, null))
+                .verifyComplete();
+
+        assertThat(stagesSeen).containsExactly(
+                "ContentDelta", "FinishEvent");
+    }
+
+    @Test
+    void defaultPerChunkPassesThrough() {
+        PipelineStage stage = new PipelineStage() {
+            @Override
+            public int priority() { return 10; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(List.of(stage));
+        Flux<StreamEvent> stream = Flux.just(
+                new StreamEvent.ContentDelta("Hello"),
+                new StreamEvent.FinishEvent(
+                        FinishReason.STOP, null));
+
+        StepVerifier.create(pipeline.wrapStream(stream))
+                .expectNext(new StreamEvent.ContentDelta("Hello"))
+                .expectNext(new StreamEvent.FinishEvent(
+                        FinishReason.STOP, null))
+                .verifyComplete();
+    }
+
+    private static ChatCompletionRequest minimalRequest(String model) {
+        return new ChatCompletionRequest(
+                model,
+                List.of(new MessageEntry(
+                        LlmRole.USER, "Hello", null, null)),
+                true, null, null, null, null, null,
+                null, null, null);
+    }
+
+    private static ProviderRoute testRoute() {
+        return new ProviderRoute(
+                new ProviderConnection(
+                        ProviderType.OPENAI_COMPATIBLE, 0,
+                        "https://api.openai.com", "sk-test",
+                        AuthStrategy.BEARER_TOKEN, true,
+                        null, null, null, null),
+                "test-tenant", "corr-123");
+    }
+}
