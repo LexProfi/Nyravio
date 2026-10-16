@@ -121,6 +121,8 @@ public class ContextAssembler {
         String userId = metadata != null ? metadata.userId() : null;
         String projectId = metadata != null
                 ? metadata.projectId() : null;
+        String chatId = request.auxiliaryFields() != null
+                ? request.auxiliaryFields().get("chat_id") : null;
 
         return new AssemblyContext(
                 route.tenantId(),
@@ -129,7 +131,8 @@ public class ContextAssembler {
                 route.correlationId(),
                 normalizeModelId(request.modelIdentifier()),
                 properties.totalContextBudget(),
-                properties.reservedOutputBudget());
+                properties.reservedOutputBudget(),
+                chatId);
     }
 
     Map<ContentClass, List<MessageEntry>> classifyMessages(

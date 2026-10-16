@@ -29,6 +29,9 @@ public interface ModelRepository extends JpaRepository<RegisteredModel, String> 
 
     boolean existsByTenantIdAndDisplayNameAndDeletedFalse(String tenantId, String displayName);
 
+    Optional<RegisteredModel> findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
+            String tenantId, String baseModelId);
+
     @Modifying(clearAutomatically = true)
     @Query("UPDATE RegisteredModel m SET m.defaultModel = false "
             + "WHERE m.tenantId = :tenantId AND m.defaultModel = true")

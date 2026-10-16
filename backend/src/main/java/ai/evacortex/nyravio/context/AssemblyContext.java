@@ -21,5 +21,6 @@ public record AssemblyContext(
         String correlationId,
         String modelIdentifier,
         int contextWindow,
-        int reservedOutputTokens
+        int reservedOutputTokens,
+        String chatId
 ) {}
