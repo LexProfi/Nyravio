@@ -180,14 +180,14 @@ public class ProjectService {
                              String actorId, String targetUserId) {
         Project project = requireProject(projectId, tenantId);
 
-        if (project.getOwnerId().equals(targetUserId)) {
-            throw new IllegalArgumentException("Cannot remove the project owner");
-        }
-
         boolean isOwner = project.getOwnerId().equals(actorId);
         boolean isSelfRemove = actorId.equals(targetUserId);
         if (!isOwner && !isSelfRemove) {
             throw new ProjectNotFoundException();
+        }
+
+        if (project.getOwnerId().equals(targetUserId)) {
+            throw new IllegalArgumentException("Cannot remove the project owner");
         }
 
         ProjectMember member = memberRepository.findByProjectIdAndUserId(projectId, targetUserId)
@@ -246,10 +246,12 @@ public class ProjectService {
 
     private static Pageable capPageSize(Pageable pageable) {
         int size = pageable.getPageSize();
-        if (size > MAX_PAGE_SIZE || size <= 0) {
+        if (size <= 0) {
             size = DEFAULT_PAGE_SIZE;
+        } else if (size > MAX_PAGE_SIZE) {
+            size = MAX_PAGE_SIZE;
         }
-        return PageRequest.of(pageable.getPageNumber(), size);
+        return PageRequest.of(pageable.getPageNumber(), size, pageable.getSort());
     }
 
     private static String escapeJson(String value) {
@@ -260,12 +262,14 @@ public class ProjectService {
             switch (c) {
                 case '"' -> sb.append("\\\"");
                 case '\\' -> sb.append("\\\\");
+                case '\b' -> sb.append("\\b");
+                case '\f' -> sb.append("\\f");
                 case '\n' -> sb.append("\\n");
                 case '\r' -> sb.append("\\r");
                 case '\t' -> sb.append("\\t");
                 default -> {
                     if (c < 0x20) {
-                        sb.append(String.format("\\u%04x", (int) c));
+                        sb.append(String.format(java.util.Locale.ROOT, "\\u%04x", (int) c));
                     } else {
                         sb.append(c);
                     }

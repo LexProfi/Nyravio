@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.project;
 import ai.evacortex.nyravio.identity.TokenClaims;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import java.util.List;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -143,7 +144,8 @@ public class ProjectController {
     }
 
     @GetMapping("/{id}/members")
-    public ResponseEntity<?> listMembers(@PathVariable String id, HttpServletRequest request) {
+    public ResponseEntity<List<ProjectMemberResponse>> listMembers(
+            @PathVariable String id, HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();

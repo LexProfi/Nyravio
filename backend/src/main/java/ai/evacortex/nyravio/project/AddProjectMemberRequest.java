@@ -15,5 +15,6 @@
 package ai.evacortex.nyravio.project;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
-public record AddProjectMemberRequest(@NotBlank String userId) {}
+public record AddProjectMemberRequest(@NotBlank @Size(max = 255) String userId) {}

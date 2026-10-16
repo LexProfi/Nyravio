@@ -33,6 +33,10 @@ import ai.evacortex.nyravio.identity.UserRepository;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -111,6 +115,7 @@ class ProjectServiceTest {
             assertThat(entry.getResourceId()).isEqualTo(created.getId());
             assertThat(entry.getAction()).isEqualTo(AuditAction.CREATED);
             assertThat(entry.getResourceType()).isEqualTo(AuditResourceType.PROJECT);
+            assertThat(entry.getDetails()).contains("Audit");
         }
     }
 
@@ -226,6 +231,17 @@ class ProjectServiceTest {
         }
 
         @Test
+        void adminCannotUpdate() {
+            Project project = makeProject("P1");
+            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+                    .thenReturn(Optional.of(project));
+
+            assertThatThrownBy(() ->
+                    service.updateProject(project.getId(), TENANT, "admin-1", "Hack", null, null))
+                    .isInstanceOf(ProjectNotFoundException.class);
+        }
+
+        @Test
         void nullFieldsPreserveExisting() {
             Project project = makeProject("Keep");
             project.setDescription("Original");
@@ -267,6 +283,7 @@ class ProjectServiceTest {
             AuditEntry entry = captor.getValue();
             assertThat(entry.getAction()).isEqualTo(AuditAction.UPDATED);
             assertThat(entry.getResourceType()).isEqualTo(AuditResourceType.PROJECT);
+            assertThat(entry.getActorId()).isEqualTo(OWNER);
             assertThat(entry.getResourceId()).isEqualTo(project.getId());
         }
 
@@ -324,7 +341,11 @@ class ProjectServiceTest {
 
             ArgumentCaptor<AuditEntry> captor = ArgumentCaptor.forClass(AuditEntry.class);
             verify(auditService).record(captor.capture());
-            assertThat(captor.getValue().getAction()).isEqualTo(AuditAction.ARCHIVED);
+            AuditEntry entry = captor.getValue();
+            assertThat(entry.getAction()).isEqualTo(AuditAction.ARCHIVED);
+            assertThat(entry.getResourceType()).isEqualTo(AuditResourceType.PROJECT);
+            assertThat(entry.getActorId()).isEqualTo(OWNER);
+            assertThat(entry.getResourceId()).isEqualTo(project.getId());
         }
 
         @Test
@@ -335,6 +356,17 @@ class ProjectServiceTest {
 
             assertThatThrownBy(() ->
                     service.archiveProject(project.getId(), TENANT, MEMBER))
+                    .isInstanceOf(ProjectNotFoundException.class);
+        }
+
+        @Test
+        void adminCannotArchive() {
+            Project project = makeProject("P1");
+            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+                    .thenReturn(Optional.of(project));
+
+            assertThatThrownBy(() ->
+                    service.archiveProject(project.getId(), TENANT, "admin-1"))
                     .isInstanceOf(ProjectNotFoundException.class);
         }
     }
@@ -368,6 +400,8 @@ class ProjectServiceTest {
             AuditEntry entry = captor.getValue();
             assertThat(entry.getAction()).isEqualTo(AuditAction.DELETED);
             assertThat(entry.getResourceType()).isEqualTo(AuditResourceType.PROJECT);
+            assertThat(entry.getActorId()).isEqualTo("admin-1");
+            assertThat(entry.getResourceId()).isEqualTo(project.getId());
             assertThat(entry.getDetails()).contains(project.getName());
         }
 
@@ -453,6 +487,30 @@ class ProjectServiceTest {
         }
 
         @Test
+        void recordsAuditEvent() {
+            Project project = makeProject("P1");
+            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+                    .thenReturn(Optional.of(project));
+            when(userRepository.findById(MEMBER))
+                    .thenReturn(Optional.of(makeUser(MEMBER, TENANT)));
+            when(memberRepository.existsByProjectIdAndUserId(project.getId(), MEMBER))
+                    .thenReturn(false);
+            when(memberRepository.save(any(ProjectMember.class)))
+                    .thenAnswer(inv -> inv.getArgument(0));
+
+            service.addMember(project.getId(), TENANT, OWNER, MEMBER);
+
+            ArgumentCaptor<AuditEntry> captor = ArgumentCaptor.forClass(AuditEntry.class);
+            verify(auditService).record(captor.capture());
+            AuditEntry entry = captor.getValue();
+            assertThat(entry.getAction()).isEqualTo(AuditAction.ASSIGNED);
+            assertThat(entry.getResourceType()).isEqualTo(AuditResourceType.PROJECT);
+            assertThat(entry.getActorId()).isEqualTo(OWNER);
+            assertThat(entry.getResourceId()).isEqualTo(project.getId());
+            assertThat(entry.getDetails()).contains(MEMBER);
+        }
+
+        @Test
         void duplicateMemberIsIdempotent() {
             Project project = makeProject("P1");
             when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
@@ -469,6 +527,24 @@ class ProjectServiceTest {
 
             assertThat(result).isSameAs(existing);
             verify(memberRepository, never()).save(any());
+        }
+
+        @Test
+        void duplicateMemberDoesNotRecordAudit() {
+            Project project = makeProject("P1");
+            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+                    .thenReturn(Optional.of(project));
+            when(userRepository.findById(MEMBER))
+                    .thenReturn(Optional.of(makeUser(MEMBER, TENANT)));
+            when(memberRepository.existsByProjectIdAndUserId(project.getId(), MEMBER))
+                    .thenReturn(true);
+            var existing = new ProjectMember(project.getId(), MEMBER);
+            when(memberRepository.findByProjectIdAndUserId(project.getId(), MEMBER))
+                    .thenReturn(Optional.of(existing));
+
+            service.addMember(project.getId(), TENANT, OWNER, MEMBER);
+
+            verify(auditService, never()).record(any());
         }
     }
 
@@ -541,7 +617,25 @@ class ProjectServiceTest {
 
             ArgumentCaptor<AuditEntry> captor = ArgumentCaptor.forClass(AuditEntry.class);
             verify(auditService).record(captor.capture());
-            assertThat(captor.getValue().getAction()).isEqualTo(AuditAction.REVOKED);
+            AuditEntry entry = captor.getValue();
+            assertThat(entry.getAction()).isEqualTo(AuditAction.REVOKED);
+            assertThat(entry.getResourceType()).isEqualTo(AuditResourceType.PROJECT);
+            assertThat(entry.getActorId()).isEqualTo(OWNER);
+            assertThat(entry.getResourceId()).isEqualTo(project.getId());
+            assertThat(entry.getDetails()).contains(MEMBER);
+        }
+
+        @Test
+        void ownerRemovingNonExistentMemberThrows404() {
+            Project project = makeProject("P1");
+            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+                    .thenReturn(Optional.of(project));
+            when(memberRepository.findByProjectIdAndUserId(project.getId(), OUTSIDER))
+                    .thenReturn(Optional.empty());
+
+            assertThatThrownBy(() ->
+                    service.removeMember(project.getId(), TENANT, OWNER, OUTSIDER))
+                    .isInstanceOf(ProjectNotFoundException.class);
         }
 
         @Test
@@ -615,6 +709,65 @@ class ProjectServiceTest {
                     project.getId(), TENANT, OUTSIDER, Role.ADMIN);
 
             assertThat(result).isEmpty();
+        }
+    }
+
+    @Nested
+    class ListProjects {
+
+        @Test
+        void delegatesToRepository() {
+            var project = makeProject("P1");
+            Page<Project> page = new PageImpl<>(List.of(project));
+            when(projectRepository.findAccessibleProjects(
+                    eq(TENANT), eq(OWNER), any(Pageable.class)))
+                    .thenReturn(page);
+
+            Page<Project> result = service.listProjects(
+                    TENANT, OWNER, PageRequest.of(0, 20));
+
+            assertThat(result.getContent()).containsExactly(project);
+        }
+
+        @Test
+        void capsOversizedPageToMax() {
+            Page<Project> page = new PageImpl<>(List.of());
+            ArgumentCaptor<Pageable> captor = ArgumentCaptor.forClass(Pageable.class);
+            when(projectRepository.findAccessibleProjects(
+                    eq(TENANT), eq(OWNER), captor.capture()))
+                    .thenReturn(page);
+
+            service.listProjects(TENANT, OWNER, PageRequest.of(0, 500));
+
+            assertThat(captor.getValue().getPageSize()).isEqualTo(100);
+        }
+
+        @Test
+        void preservesSortFromPageable() {
+            Page<Project> page = new PageImpl<>(List.of());
+            ArgumentCaptor<Pageable> captor = ArgumentCaptor.forClass(Pageable.class);
+            when(projectRepository.findAccessibleProjects(
+                    eq(TENANT), eq(OWNER), captor.capture()))
+                    .thenReturn(page);
+
+            var sorted = PageRequest.of(0, 20,
+                    org.springframework.data.domain.Sort.by("name"));
+            service.listProjects(TENANT, OWNER, sorted);
+
+            assertThat(captor.getValue().getSort().getOrderFor("name")).isNotNull();
+        }
+    }
+
+    @Nested
+    class CountMembers {
+
+        @Test
+        void delegatesToRepository() {
+            when(memberRepository.countByProjectId("proj-1")).thenReturn(3L);
+
+            long count = service.countMembers("proj-1");
+
+            assertThat(count).isEqualTo(3);
         }
     }
 }

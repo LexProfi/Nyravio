@@ -66,7 +66,6 @@ class ProjectIntegrationTest {
     private String ownerId;
     private String memberId;
     private String outsiderId;
-    private String adminId;
 
     private static final String TENANT = "test-tenant";
     private static final String PASSWORD = "password123A";
@@ -95,7 +94,6 @@ class ProjectIntegrationTest {
         User admin = new User(TENANT, "admin@example.com", "Admin",
                 passwordService.hash(PASSWORD), Role.SYSTEM_ADMIN);
         userRepository.save(admin);
-        adminId = admin.getId();
 
         ownerToken = loginAndGetAccessToken("owner@example.com");
         memberToken = loginAndGetAccessToken("member@example.com");
@@ -200,9 +198,9 @@ class ProjectIntegrationTest {
 
     @Test
     void listProjectsReturnsOwnedAndMemberProjects() throws Exception {
-        String p1 = createProject(ownerToken, "Owned");
-        String p2 = createProject(ownerToken, "Shared");
-        addMember(ownerToken, p2, memberId);
+        createProject(ownerToken, "Owned");
+        String shared = createProject(ownerToken, "Shared");
+        addMember(ownerToken, shared, memberId);
         createProject(ownerToken, "NotForMember");
 
         MvcResult result = mockMvc.perform(get("/api/projects")
@@ -219,9 +217,9 @@ class ProjectIntegrationTest {
 
     @Test
     void listProjectsExcludesArchivedProjects() throws Exception {
-        String p1 = createProject(ownerToken, "Active");
-        String p2 = createProject(ownerToken, "Archived");
-        archiveProject(ownerToken, p2);
+        createProject(ownerToken, "Active");
+        String archived = createProject(ownerToken, "Archived");
+        archiveProject(ownerToken, archived);
 
         MvcResult result = mockMvc.perform(get("/api/projects")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
@@ -278,6 +276,19 @@ class ProjectIntegrationTest {
     }
 
     @Test
+    void updateProjectAsAdminReturns404() throws Exception {
+        String projectId = createProject(ownerToken, "AdminCantEdit");
+
+        mockMvc.perform(patch("/api/projects/" + projectId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Hacked"}
+                                """))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void archiveProjectAsOwnerReturns200() throws Exception {
         String projectId = createProject(ownerToken, "ToArchive");
 
@@ -285,6 +296,15 @@ class ProjectIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.archived").value(true));
+    }
+
+    @Test
+    void archiveProjectAsAdminReturns404() throws Exception {
+        String projectId = createProject(ownerToken, "AdminCantArchive");
+
+        mockMvc.perform(post("/api/projects/" + projectId + "/archive")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isNotFound());
     }
 
     @Test
