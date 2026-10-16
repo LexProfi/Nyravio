@@ -37,6 +37,7 @@ public class ContextAssembler {
             "IMPORTANT: Extreme context pressure."
                     + " Answer in 1-3 sentences only.";
     static final String UNKNOWN_MODEL = "unknown";
+    static final int MIN_COMPRESSOR_RECENT_TURNS = 2;
 
     private static final long NANOS_PER_MILLI = 1_000_000L;
 
@@ -193,7 +194,7 @@ public class ContextAssembler {
             int baseEnd, int currentStart,
             Map<ContentClass, List<MessageEntry>> result) {
 
-        List<MessageEntry> recentHistory = new ArrayList<>();
+        List<MessageEntry> nonTool = new ArrayList<>();
         List<MessageEntry> referencedTurns = new ArrayList<>();
 
         for (int i = baseEnd; i < currentStart; i++) {
@@ -201,18 +202,41 @@ public class ContextAssembler {
             if (isToolRelated(msg)) {
                 referencedTurns.add(msg);
             } else {
-                recentHistory.add(msg);
+                nonTool.add(msg);
             }
         }
 
-        if (!recentHistory.isEmpty()) {
-            result.put(ContentClass.RECENT_RAW_HISTORY,
-                    List.copyOf(recentHistory));
+        if (!nonTool.isEmpty()) {
+            splitNonToolHistory(nonTool, result);
         }
         if (!referencedTurns.isEmpty()) {
             result.put(ContentClass.REFERENCED_TURNS,
                     List.copyOf(referencedTurns));
         }
+    }
+
+    private void splitNonToolHistory(
+            List<MessageEntry> nonTool,
+            Map<ContentClass, List<MessageEntry>> result) {
+
+        List<List<MessageEntry>> turnGroups = groupIntoTurns(nonTool);
+        int limit = properties.recentHistoryTurnLimit();
+
+        if (turnGroups.size() <= limit) {
+            result.put(ContentClass.RECENT_RAW_HISTORY,
+                    List.copyOf(nonTool));
+            return;
+        }
+
+        int splitIndex = turnGroups.size() - limit;
+
+        List<MessageEntry> older = turnGroups.subList(0, splitIndex)
+                .stream().flatMap(List::stream).toList();
+        List<MessageEntry> recent = turnGroups.subList(splitIndex, turnGroups.size())
+                .stream().flatMap(List::stream).toList();
+
+        result.put(ContentClass.CONDENSED_HISTORY, List.copyOf(older));
+        result.put(ContentClass.RECENT_RAW_HISTORY, List.copyOf(recent));
     }
 
     private boolean isToolRelated(MessageEntry msg) {
@@ -389,6 +413,10 @@ public class ContextAssembler {
             ContentClass cc, List<MessageEntry> messages,
             int budget) {
 
+        if (cc == ContentClass.CONDENSED_HISTORY) {
+            return ConversationHistoryCompressor.select(
+                    messages, budget, MIN_COMPRESSOR_RECENT_TURNS);
+        }
         if (cc == ContentClass.RECENT_RAW_HISTORY) {
             return trimRecentHistory(messages, budget);
         }

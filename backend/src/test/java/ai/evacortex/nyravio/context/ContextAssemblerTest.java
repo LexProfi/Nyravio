@@ -382,14 +382,11 @@ class ContextAssemblerTest {
 
         assertThat(result.messages())
                 .extracting(MessageEntry::content)
-                .doesNotContain("T1", "A1");
-        assertThat(result.messages())
-                .extracting(MessageEntry::content)
-                .contains("T2", "A2", "T3", "A3");
+                .contains("T1", "A1", "T2", "A2", "T3", "A3");
     }
 
     @Test
-    void recentHistoryDropsOldestTurnsFirst() {
+    void olderTurnsMovedToCondensedHistory() {
         var p = props(128_000, 1, 5);
         var asm = assembler(p);
         var msgs = List.of(
@@ -403,10 +400,8 @@ class ContextAssemblerTest {
 
         assertThat(result.messages())
                 .extracting(MessageEntry::content)
-                .doesNotContain("Old", "OldReply");
-        assertThat(result.messages())
-                .extracting(MessageEntry::content)
-                .contains("Recent", "RecentReply");
+                .contains("Old", "OldReply",
+                        "Recent", "RecentReply");
     }
 
     @Test
@@ -671,7 +666,7 @@ class ContextAssemblerTest {
     }
 
     @Test
-    void longConversationTrimmedUnderBudget() {
+    void longConversationPreservesOlderViaCondensedHistory() {
         var p = props(128_000, 3, 5);
         var asm = assembler(p);
 
@@ -688,13 +683,7 @@ class ContextAssemblerTest {
 
         assertThat(result.messages())
                 .extracting(MessageEntry::content)
-                .contains("System", "Current")
-                .doesNotContain("Q0", "A0", "Q1", "A1");
-        long historyTurns = result.messages().stream()
-                .filter(m -> m.role() == LlmRole.USER
-                        && !"Current".equals(m.content()))
-                .count();
-        assertThat(historyTurns).isLessThanOrEqualTo(3);
+                .contains("System", "Current", "Q7", "A7", "Q8", "A8", "Q9", "A9");
     }
 
     @Test
@@ -989,5 +978,154 @@ class ContextAssemblerTest {
         assertThat(captured[0]).isNotNull();
         assertThat(captured[0].tenantId())
                 .isEqualTo("test-tenant");
+    }
+
+    // ── Condensed history tests ───────────────────────
+
+    @Test
+    void classifiesOlderTurnsAsCondensedHistory() {
+        var asm = assembler(props(128_000, 2, 5));
+        List<MessageEntry> msgs = new ArrayList<>();
+        msgs.add(system("Sys"));
+        for (int i = 0; i < 5; i++) {
+            msgs.add(user("Q" + i));
+            msgs.add(assistant("A" + i));
+        }
+        msgs.add(user("Current"));
+
+        Map<ContentClass, List<MessageEntry>> classified =
+                asm.classifyMessages(msgs);
+
+        assertThat(classified).containsKey(ContentClass.CONDENSED_HISTORY);
+        assertThat(classified.get(ContentClass.CONDENSED_HISTORY))
+                .extracting(MessageEntry::content)
+                .contains("Q0", "A0", "Q1", "A1", "Q2", "A2");
+        assertThat(classified.get(ContentClass.RECENT_RAW_HISTORY))
+                .extracting(MessageEntry::content)
+                .contains("Q3", "A3", "Q4", "A4");
+    }
+
+    @Test
+    void shortConversationNoCondensedHistory() {
+        var asm = assembler(props(128_000, 20, 5));
+        var msgs = List.of(
+                system("Sys"),
+                user("Q1"), assistant("A1"),
+                user("Q2"), assistant("A2"),
+                user("Current"));
+
+        Map<ContentClass, List<MessageEntry>> classified =
+                asm.classifyMessages(msgs);
+
+        assertThat(classified)
+                .doesNotContainKey(ContentClass.CONDENSED_HISTORY);
+        assertThat(classified)
+                .containsKey(ContentClass.RECENT_RAW_HISTORY);
+    }
+
+    @Test
+    void condensedHistoryRenderedBeforeRecentHistory() {
+        var p = props(128_000, 1, 5);
+        var asm = assembler(p);
+        var msgs = List.of(
+                system("Sys"),
+                user("Older"), assistant("OlderReply"),
+                user("Recent"), assistant("RecentReply"),
+                user("Current"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        List<String> contents = result.messages().stream()
+                .map(MessageEntry::content).toList();
+        int olderIdx = contents.indexOf("Older");
+        int recentIdx = contents.indexOf("Recent");
+        assertThat(olderIdx)
+                .as("condensed history before recent history")
+                .isLessThan(recentIdx);
+    }
+
+    @Test
+    void condensedHistoryDroppedUnderEmergency() {
+        var p = new ContextEngineProperties(
+                true, 20_200, 4096, 2, 5,
+                0.70, 0.85, 0.95,
+                0.3, 0.3, 0.2, 2000, true,
+                200, 3600);
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = assembler(p, buffer);
+        var msgs = List.of(
+                system("Sys"),
+                user("Old1"), assistant("OldA1"),
+                user("Old2"), assistant("OldA2"),
+                user("Old3"), assistant("OldA3"),
+                user("R1"), assistant("RA1"),
+                user("R2"), assistant("RA2"),
+                user("Current"));
+
+        asm.assemble(request(msgs), route());
+
+        AssemblyTelemetryRecord record = buffer.recent(1).getFirst();
+        ClassDecision condensedDecision =
+                record.classDecisions().stream()
+                        .filter(d -> d.contentClass()
+                                == ContentClass.CONDENSED_HISTORY)
+                        .findFirst().orElseThrow();
+        assertThat(condensedDecision.included()).isFalse();
+    }
+
+    @Test
+    void condensedHistorySurplusRedistributedToRecentHistory() {
+        var p = props(128_000, 2, 5);
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = assembler(p, buffer);
+
+        List<MessageEntry> msgs = new ArrayList<>();
+        msgs.add(system("Sys"));
+        String longMsg = "x".repeat(3000);
+        for (int i = 0; i < 5; i++) {
+            msgs.add(user(longMsg));
+            msgs.add(assistant(longMsg));
+        }
+        msgs.add(user("Current"));
+
+        asm.assemble(request(msgs), route());
+
+        AssemblyTelemetryRecord record = buffer.recent(1).getFirst();
+        ClassDecision condensed = record.classDecisions().stream()
+                .filter(d -> d.contentClass()
+                        == ContentClass.CONDENSED_HISTORY)
+                .findFirst().orElseThrow();
+        assertThat(condensed.allocatedTokens())
+                .isGreaterThan(0);
+        ClassDecision recentHistory = record.classDecisions().stream()
+                .filter(d -> d.contentClass()
+                        == ContentClass.RECENT_RAW_HISTORY)
+                .findFirst().orElseThrow();
+        assertThat(recentHistory.actualTokens())
+                .as("recent history uses tokens after redistribution")
+                .isGreaterThan(0);
+    }
+
+    @Test
+    void condensedHistoryCompressorSelectsHighScoring() {
+        var p = props(128_000, 1, 5);
+        var asm = assembler(p);
+
+        String substantive = "x".repeat(300);
+        var msgs = List.of(
+                system("Sys"),
+                user("short"),
+                assistant(substantive),
+                user("another short"),
+                user("Recent"), assistant("RecentReply"),
+                user("Current"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .contains(substantive);
     }
 }
