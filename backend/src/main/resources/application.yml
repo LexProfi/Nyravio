@@ -52,6 +52,22 @@ nyravio:
     max-iterations: 10
     per-call-timeout-seconds: 30
     wall-clock-timeout-seconds: 120
+  context-engine:
+    enabled: false
+    total-context-budget: 128000
+    reserved-output-budget: 4096
+    recent-history-turn-limit: 20
+    referenced-turns-limit: 5
+    soft-compression-threshold: 0.70
+    hard-compression-threshold: 0.85
+    emergency-threshold: 0.95
+    minimum-chat-snippet-score: 0.3
+    minimum-knowledge-score: 0.3
+    minimum-durable-memory-score: 0.2
+    default-image-token-estimate: 2000
+    cache-aware-ordering-enabled: true
+    telemetry-max-records: 200
+    telemetry-max-age-seconds: 3600
   services:
     # retrieval-url:
     # encoder-url:

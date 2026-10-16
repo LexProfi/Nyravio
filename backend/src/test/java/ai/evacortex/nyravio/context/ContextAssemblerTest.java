@@ -1,0 +1,865 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.context;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import ai.evacortex.nyravio.llm.ChatCompletionRequest;
+import ai.evacortex.nyravio.llm.LlmRole;
+import ai.evacortex.nyravio.llm.MessageEntry;
+import ai.evacortex.nyravio.llm.ProviderRoute;
+import ai.evacortex.nyravio.llm.RequestMetadata;
+import ai.evacortex.nyravio.llm.ToolDefinition;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+class ContextAssemblerTest {
+
+    // ── Helpers ──────────────────────────────────────
+
+    private static MessageEntry system(String content) {
+        return new MessageEntry(LlmRole.SYSTEM, content, null, null);
+    }
+
+    private static MessageEntry developer(String content) {
+        return new MessageEntry(
+                LlmRole.DEVELOPER, content, null, null);
+    }
+
+    private static MessageEntry user(String content) {
+        return new MessageEntry(LlmRole.USER, content, null, null);
+    }
+
+    private static MessageEntry assistant(String content) {
+        return new MessageEntry(
+                LlmRole.ASSISTANT, content, null, null);
+    }
+
+    private static MessageEntry assistantWithTools(String toolCalls) {
+        return new MessageEntry(
+                LlmRole.ASSISTANT, null, null, toolCalls);
+    }
+
+    private static MessageEntry tool(String content, String callId) {
+        return new MessageEntry(
+                LlmRole.TOOL, content, callId, null);
+    }
+
+    private static ContextEngineProperties props(int totalBudget) {
+        return new ContextEngineProperties(
+                true, totalBudget, 4096, 20, 5,
+                0.70, 0.85, 0.95,
+                0.3, 0.3, 0.2, 2000, true,
+                200, 3600);
+    }
+
+    private static ContextEngineProperties props(
+            int totalBudget, int turnLimit, int chainLimit) {
+        return new ContextEngineProperties(
+                true, totalBudget, 4096, turnLimit, chainLimit,
+                0.70, 0.85, 0.95,
+                0.3, 0.3, 0.2, 2000, true,
+                200, 3600);
+    }
+
+    private static ContextAssembler assembler(
+            ContextEngineProperties p) {
+        return new ContextAssembler(
+                p,
+                new BudgetPlanner(p),
+                new TelemetryRingBuffer(200, 3_600_000L),
+                List.of());
+    }
+
+    private static ContextAssembler assembler(
+            ContextEngineProperties p,
+            TelemetryRingBuffer buffer) {
+        return new ContextAssembler(
+                p,
+                new BudgetPlanner(p),
+                buffer,
+                List.of());
+    }
+
+    private static ProviderRoute route() {
+        return new ProviderRoute(
+                null, "test-tenant", "test-correlation");
+    }
+
+    private static ChatCompletionRequest request(
+            List<MessageEntry> messages) {
+        return new ChatCompletionRequest(
+                "test-model", messages, false, null, null,
+                List.of(), null, null, null,
+                new RequestMetadata("user-1", "proj-1", "corr-1"),
+                Map.of());
+    }
+
+    private static ChatCompletionRequest requestWithTools(
+            List<MessageEntry> messages,
+            List<ToolDefinition> tools) {
+        return new ChatCompletionRequest(
+                "test-model", messages, false, null, null,
+                tools, null, null, null,
+                new RequestMetadata("user-1", "proj-1", "corr-1"),
+                Map.of());
+    }
+
+    // ── Classification tests ────────────────────────
+
+    @Test
+    void classifiesSystemMessagesAsBaseInstructions() {
+        var asm = assembler(props(128_000));
+        var msgs = List.of(
+                system("You are helpful."),
+                user("Hello"));
+
+        Map<ContentClass, List<MessageEntry>> classified =
+                asm.classifyMessages(msgs);
+
+        assertThat(classified.get(ContentClass.BASE_INSTRUCTIONS))
+                .containsExactly(system("You are helpful."));
+        assertThat(classified.get(ContentClass.CURRENT_INTERACTION))
+                .containsExactly(user("Hello"));
+    }
+
+    @Test
+    void classifiesMixedSystemDeveloperAsBaseInstructions() {
+        var asm = assembler(props(128_000));
+        var msgs = List.of(
+                system("System prompt"),
+                developer("Dev instructions"),
+                user("Question"));
+
+        Map<ContentClass, List<MessageEntry>> classified =
+                asm.classifyMessages(msgs);
+
+        assertThat(classified.get(ContentClass.BASE_INSTRUCTIONS))
+                .hasSize(2)
+                .extracting(MessageEntry::role)
+                .containsExactly(LlmRole.SYSTEM, LlmRole.DEVELOPER);
+    }
+
+    @Test
+    void classifiesLastUserMessageAsCurrentInteraction() {
+        var asm = assembler(props(128_000));
+        var msgs = List.of(
+                system("Sys"),
+                user("First"), assistant("Reply"),
+                user("Current"));
+
+        Map<ContentClass, List<MessageEntry>> classified =
+                asm.classifyMessages(msgs);
+
+        assertThat(classified.get(ContentClass.CURRENT_INTERACTION))
+                .containsExactly(user("Current"));
+    }
+
+    @Test
+    void classifiesLastUserAndFollowingAsCurrentInteraction() {
+        var asm = assembler(props(128_000));
+        var msgs = List.of(
+                system("Sys"),
+                user("First"), assistant("Reply"),
+                user("Current"), assistant("Partial"));
+
+        Map<ContentClass, List<MessageEntry>> classified =
+                asm.classifyMessages(msgs);
+
+        assertThat(classified.get(ContentClass.CURRENT_INTERACTION))
+                .hasSize(2)
+                .extracting(MessageEntry::content)
+                .containsExactly("Current", "Partial");
+    }
+
+    @Test
+    void classifiesMiddleMessagesAsRecentHistory() {
+        var asm = assembler(props(128_000));
+        var msgs = List.of(
+                system("Sys"),
+                user("Q1"), assistant("A1"),
+                user("Q2"), assistant("A2"),
+                user("Current"));
+
+        Map<ContentClass, List<MessageEntry>> classified =
+                asm.classifyMessages(msgs);
+
+        assertThat(classified.get(ContentClass.RECENT_RAW_HISTORY))
+                .hasSize(4)
+                .extracting(MessageEntry::content)
+                .containsExactly("Q1", "A1", "Q2", "A2");
+    }
+
+    @Test
+    void classifiesToolCallChainsAsReferencedTurns() {
+        var asm = assembler(props(128_000));
+        var msgs = List.of(
+                system("Sys"),
+                user("Search X"),
+                assistantWithTools("[{\"name\":\"search\"}]"),
+                tool("Result X", "call-1"),
+                assistant("Found it"),
+                user("Current"));
+
+        Map<ContentClass, List<MessageEntry>> classified =
+                asm.classifyMessages(msgs);
+
+        assertThat(classified.get(ContentClass.REFERENCED_TURNS))
+                .hasSize(2);
+        assertThat(classified.get(ContentClass.RECENT_RAW_HISTORY))
+                .extracting(MessageEntry::content)
+                .containsExactly("Search X", "Found it");
+    }
+
+    @Test
+    void classifiesEmptyMessagesReturnsEmptyMap() {
+        var asm = assembler(props(128_000));
+
+        assertThat(asm.classifyMessages(List.of())).isEmpty();
+        assertThat(asm.classifyMessages(null)).isEmpty();
+    }
+
+    @Test
+    void classifiesOnlySystemAndUserNoMiddle() {
+        var asm = assembler(props(128_000));
+        var msgs = List.of(system("Sys"), user("Hello"));
+
+        Map<ContentClass, List<MessageEntry>> classified =
+                asm.classifyMessages(msgs);
+
+        assertThat(classified).containsOnlyKeys(
+                ContentClass.BASE_INSTRUCTIONS,
+                ContentClass.CURRENT_INTERACTION);
+        assertThat(classified)
+                .doesNotContainKey(ContentClass.RECENT_RAW_HISTORY);
+    }
+
+    // ── Budget integration tests ────────────────────
+
+    @Test
+    void normalModePreservesAllMessages() {
+        var asm = assembler(props(128_000));
+        var msgs = List.of(
+                system("System"),
+                user("Q1"), assistant("A1"),
+                user("Current"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .containsExactly("System", "Q1", "A1", "Current");
+    }
+
+    @Test
+    void softCompressionInjectsNote() {
+        var p = new ContextEngineProperties(
+                true, 25_000, 4096, 20, 5,
+                0.70, 0.85, 0.95,
+                0.3, 0.3, 0.2, 2000, true,
+                200, 3600);
+        var asm = assembler(p);
+        var msgs = List.of(system("Sys"), user("Q"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .contains(ContextAssembler.SOFT_COMPRESSION_NOTE);
+    }
+
+    @Test
+    void hardCompressionInjectsNote() {
+        var p = new ContextEngineProperties(
+                true, 22_000, 4096, 20, 5,
+                0.70, 0.85, 0.95,
+                0.3, 0.3, 0.2, 2000, true,
+                200, 3600);
+        var asm = assembler(p);
+        var msgs = List.of(system("Sys"), user("Q"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .contains(ContextAssembler.HARD_COMPRESSION_NOTE);
+    }
+
+    @Test
+    void emergencyDropsDroppableContent() {
+        var p = new ContextEngineProperties(
+                true, 20_200, 4096, 20, 5,
+                0.70, 0.85, 0.95,
+                0.3, 0.3, 0.2, 2000, true,
+                200, 3600);
+        var asm = assembler(p);
+        var msgs = List.of(
+                system("Sys"),
+                user("Q1"), assistant("A1"),
+                user("Q2"), assistant("A2"),
+                user("Current"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .contains("Sys", "Current");
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .contains(ContextAssembler.EMERGENCY_NOTE);
+    }
+
+    @Test
+    void nonDroppableAlwaysIncluded() {
+        var p = new ContextEngineProperties(
+                true, 20_200, 4096, 20, 5,
+                0.70, 0.85, 0.95,
+                0.3, 0.3, 0.2, 2000, true,
+                200, 3600);
+        var asm = assembler(p);
+        var msgs = List.of(
+                system("Critical system prompt"),
+                user("Important question"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .contains("Critical system prompt",
+                        "Important question");
+    }
+
+    @Test
+    void toolDescriptionTokensAccountedInBudget() {
+        var tools = List.of(
+                new ToolDefinition("search",
+                        "Search the web for information",
+                        "{\"type\":\"object\"}"));
+        var asm = assembler(props(128_000));
+        var msgs = List.of(system("Sys"), user("Q"));
+
+        ChatCompletionRequest result =
+                asm.assemble(requestWithTools(msgs, tools), route());
+
+        assertThat(result.messages()).isNotEmpty();
+        assertThat(result.tools()).isEqualTo(tools);
+    }
+
+    // ── Trimming tests ──────────────────────────────
+
+    @Test
+    void recentHistoryRespectsTurnLimit() {
+        var p = props(128_000, 2, 5);
+        var asm = assembler(p);
+        var msgs = List.of(
+                system("Sys"),
+                user("T1"), assistant("A1"),
+                user("T2"), assistant("A2"),
+                user("T3"), assistant("A3"),
+                user("Current"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .doesNotContain("T1", "A1");
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .contains("T2", "A2", "T3", "A3");
+    }
+
+    @Test
+    void recentHistoryDropsOldestTurnsFirst() {
+        var p = props(128_000, 1, 5);
+        var asm = assembler(p);
+        var msgs = List.of(
+                system("Sys"),
+                user("Old"), assistant("OldReply"),
+                user("Recent"), assistant("RecentReply"),
+                user("Current"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .doesNotContain("Old", "OldReply");
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .contains("Recent", "RecentReply");
+    }
+
+    @Test
+    void recentHistoryTrimsToFitBudget() {
+        String longContent = "x".repeat(12000);
+        var p = props(128_000, 20, 5);
+        var asm = assembler(p);
+        var msgs = List.of(
+                system("Sys"),
+                user(longContent), assistant(longContent),
+                user("Short"), assistant("Short"),
+                user("Current"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .contains("Current", "Sys");
+    }
+
+    @Test
+    void referencedTurnsRespectsChainLimit() {
+        var p = props(128_000, 20, 1);
+        var asm = assembler(p);
+        var msgs = List.of(
+                system("Sys"),
+                user("Q1"),
+                assistantWithTools("[{\"name\":\"tool_a\"}]"),
+                tool("Result A", "call-1"),
+                user("Q2"),
+                assistantWithTools("[{\"name\":\"tool_b\"}]"),
+                tool("Result B", "call-2"),
+                user("Current"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .doesNotContain("Result A");
+        assertThat(result.messages())
+                .filteredOn(m -> m.role() == LlmRole.TOOL)
+                .extracting(MessageEntry::content)
+                .containsExactly("Result B");
+    }
+
+    @Test
+    void referencedTurnsDropsOldestChainsFirst() {
+        var p = props(128_000, 20, 2);
+        var asm = assembler(p);
+        var msgs = List.of(
+                system("Sys"),
+                assistantWithTools("[{\"name\":\"oldest\"}]"),
+                tool("Oldest result", "c1"),
+                assistantWithTools("[{\"name\":\"middle\"}]"),
+                tool("Middle result", "c2"),
+                assistantWithTools("[{\"name\":\"newest\"}]"),
+                tool("Newest result", "c3"),
+                user("Current"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        assertThat(result.messages())
+                .filteredOn(m -> m.role() == LlmRole.TOOL)
+                .extracting(MessageEntry::content)
+                .containsExactly("Middle result", "Newest result");
+    }
+
+    @Test
+    void emergencyDropsAllDroppable() {
+        var p = new ContextEngineProperties(
+                true, 20_200, 4096, 20, 5,
+                0.70, 0.85, 0.95,
+                0.3, 0.3, 0.2, 2000, true,
+                200, 3600);
+        var asm = assembler(p);
+        var msgs = List.of(
+                system("Sys"),
+                assistantWithTools("[{\"name\":\"tool\"}]"),
+                tool("Tool result", "c1"),
+                user("Q1"), assistant("A1"),
+                user("Current"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        assertThat(result.messages())
+                .filteredOn(m -> m.role() == LlmRole.TOOL)
+                .isEmpty();
+    }
+
+    // ── Render order tests ──────────────────────────
+
+    @Test
+    void baseInstructionsFirstInOutput() {
+        var asm = assembler(props(128_000));
+        var msgs = List.of(
+                system("System first"),
+                user("Q1"), assistant("A1"),
+                user("Current"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        assertThat(result.messages().getFirst().content())
+                .isEqualTo("System first");
+    }
+
+    @Test
+    void runtimeNoteAfterBaseInstructions() {
+        var p = new ContextEngineProperties(
+                true, 25_000, 4096, 20, 5,
+                0.70, 0.85, 0.95,
+                0.3, 0.3, 0.2, 2000, true,
+                200, 3600);
+        var asm = assembler(p);
+        var msgs = List.of(system("Sys"), user("Q"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        List<MessageEntry> assembled = result.messages();
+        assertThat(assembled.get(0).content()).isEqualTo("Sys");
+        assertThat(assembled.get(1).role())
+                .isEqualTo(LlmRole.DEVELOPER);
+    }
+
+    @Test
+    void referencedTurnsBeforeRecentHistory() {
+        var asm = assembler(props(128_000));
+        var msgs = List.of(
+                system("Sys"),
+                user("Q1"), assistant("A1"),
+                assistantWithTools("[{\"name\":\"tool\"}]"),
+                tool("Result", "c1"),
+                user("Q2"), assistant("A2"),
+                user("Current"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        List<String> contents = result.messages().stream()
+                .map(MessageEntry::content).toList();
+
+        int toolResultIdx = contents.indexOf("Result");
+        int q1Idx = contents.indexOf("Q1");
+        assertThat(toolResultIdx).isLessThan(q1Idx);
+    }
+
+    @Test
+    void currentInteractionLastInOutput() {
+        var asm = assembler(props(128_000));
+        var msgs = List.of(
+                system("Sys"),
+                user("Q1"), assistant("A1"),
+                user("Current"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        assertThat(result.messages().getLast().content())
+                .isEqualTo("Current");
+    }
+
+    @Test
+    void emptyClassesProduceNoMessages() {
+        var asm = assembler(props(128_000));
+        var msgs = List.of(system("Sys"), user("Q"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        assertThat(result.messages()).hasSize(2);
+        assertThat(result.messages())
+                .extracting(MessageEntry::role)
+                .containsExactly(LlmRole.SYSTEM, LlmRole.USER);
+    }
+
+    // ── Telemetry tests ─────────────────────────────
+
+    @Test
+    void telemetryRecordEmittedAfterAssembly() {
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = assembler(props(128_000), buffer);
+        var msgs = List.of(system("Sys"), user("Q"));
+
+        asm.assemble(request(msgs), route());
+
+        assertThat(buffer.recent(10)).hasSize(1);
+    }
+
+    @Test
+    void telemetryContainsCorrectPressureMode() {
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = assembler(props(128_000), buffer);
+        var msgs = List.of(system("Sys"), user("Q"));
+
+        asm.assemble(request(msgs), route());
+
+        AssemblyTelemetryRecord record = buffer.recent(1).getFirst();
+        assertThat(record.pressureMode())
+                .isEqualTo(PressureMode.NORMAL);
+    }
+
+    @Test
+    void telemetryContainsClassDecisionsForAllClasses() {
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = assembler(props(128_000), buffer);
+        var msgs = List.of(system("Sys"), user("Q"));
+
+        asm.assemble(request(msgs), route());
+
+        AssemblyTelemetryRecord record = buffer.recent(1).getFirst();
+        assertThat(record.classDecisions())
+                .hasSize(ContentClass.values().length);
+    }
+
+    @Test
+    void telemetryNormalizesModelId() {
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = assembler(props(128_000), buffer);
+        var msgs = List.of(system("Sys"), user("Q"));
+
+        var req = new ChatCompletionRequest(
+                "  GPT-4-Turbo  ", msgs, false, null, null,
+                List.of(), null, null, null,
+                new RequestMetadata("u", "p", "c"),
+                Map.of());
+
+        asm.assemble(req, route());
+
+        AssemblyTelemetryRecord record = buffer.recent(1).getFirst();
+        assertThat(record.normalizedModelId())
+                .isEqualTo("gpt-4-turbo");
+    }
+
+    // ── End-to-end tests ────────────────────────────
+
+    @Test
+    void completeNormalConversationAssembled() {
+        var asm = assembler(props(128_000));
+        var msgs = List.of(
+                system("You are a helpful assistant"),
+                developer("Use tools wisely"),
+                user("What is 2+2?"), assistant("4"),
+                user("What is 3+3?"), assistant("6"),
+                user("Final question"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .containsExactly(
+                        "You are a helpful assistant",
+                        "Use tools wisely",
+                        "What is 2+2?", "4",
+                        "What is 3+3?", "6",
+                        "Final question");
+    }
+
+    @Test
+    void longConversationTrimmedUnderBudget() {
+        var p = props(128_000, 3, 5);
+        var asm = assembler(p);
+
+        List<MessageEntry> msgs = new ArrayList<>();
+        msgs.add(system("System"));
+        for (int i = 0; i < 10; i++) {
+            msgs.add(user("Q" + i));
+            msgs.add(assistant("A" + i));
+        }
+        msgs.add(user("Current"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .contains("System", "Current")
+                .doesNotContain("Q0", "A0", "Q1", "A1");
+        long historyTurns = result.messages().stream()
+                .filter(m -> m.role() == LlmRole.USER
+                        && !"Current".equals(m.content()))
+                .count();
+        assertThat(historyTurns).isLessThanOrEqualTo(3);
+    }
+
+    @Test
+    void compressionNoteInjectedUnderPressure() {
+        var p = new ContextEngineProperties(
+                true, 25_000, 4096, 20, 5,
+                0.70, 0.85, 0.95,
+                0.3, 0.3, 0.2, 2000, true,
+                200, 3600);
+        var asm = assembler(p);
+        var msgs = List.of(system("Sys"), user("Q"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        boolean hasNote = result.messages().stream()
+                .anyMatch(m -> m.role() == LlmRole.DEVELOPER
+                        && m.content() != null
+                        && m.content().contains("condensed"));
+        assertThat(hasNote).isTrue();
+    }
+
+    @Test
+    void requestFieldsPreserved() {
+        var tools = List.of(new ToolDefinition(
+                "calc", "Calculator", "{\"type\":\"object\"}"));
+        var asm = assembler(props(128_000));
+        var msgs = List.of(system("Sys"), user("Q"));
+
+        var original = new ChatCompletionRequest(
+                "gpt-4", msgs, true, null, 1024,
+                tools, null, null, null,
+                new RequestMetadata("u", "p", "c"),
+                Map.of("key", "value"));
+
+        ChatCompletionRequest result =
+                asm.assemble(original, route());
+
+        assertThat(result.modelIdentifier()).isEqualTo("gpt-4");
+        assertThat(result.streaming()).isTrue();
+        assertThat(result.maxOutputTokens()).isEqualTo(1024);
+        assertThat(result.tools()).isEqualTo(tools);
+        assertThat(result.metadata()).isEqualTo(original.metadata());
+        assertThat(result.auxiliaryFields())
+                .containsEntry("key", "value");
+    }
+
+    @Test
+    void nullMessagesHandledGracefully() {
+        var asm = assembler(props(128_000));
+        var req = new ChatCompletionRequest(
+                "model", null, false, null, null,
+                null, null, null, null, null, Map.of());
+
+        ChatCompletionRequest result = asm.assemble(req, route());
+
+        assertThat(result.messages()).isEmpty();
+    }
+
+    @Test
+    void multipleToolChainsTrimmedToLimit() {
+        var p = props(128_000, 20, 2);
+        var asm = assembler(p);
+        var msgs = List.of(
+                system("Sys"),
+                assistantWithTools("[{\"name\":\"t1\"}]"),
+                tool("R1", "c1"),
+                assistantWithTools("[{\"name\":\"t2\"}]"),
+                tool("R2", "c2"),
+                assistantWithTools("[{\"name\":\"t3\"}]"),
+                tool("R3", "c3"),
+                assistantWithTools("[{\"name\":\"t4\"}]"),
+                tool("R4", "c4"),
+                user("Current"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        long toolMsgCount = result.messages().stream()
+                .filter(m -> m.role() == LlmRole.TOOL).count();
+        assertThat(toolMsgCount).isLessThanOrEqualTo(2);
+        assertThat(result.messages())
+                .filteredOn(m -> m.role() == LlmRole.TOOL)
+                .extracting(MessageEntry::content)
+                .contains("R4");
+    }
+
+    // ── Utility method tests ────────────────────────
+
+    @Test
+    void normalizeModelIdLowerCasesAndStrips() {
+        var asm = assembler(props(128_000));
+        assertThat(asm.normalizeModelId("  GPT-4  "))
+                .isEqualTo("gpt-4");
+        assertThat(asm.normalizeModelId("Claude-3.5-Sonnet"))
+                .isEqualTo("claude-3.5-sonnet");
+    }
+
+    @Test
+    void normalizeModelIdNullReturnsUnknown() {
+        var asm = assembler(props(128_000));
+        assertThat(asm.normalizeModelId(null))
+                .isEqualTo(ContextAssembler.UNKNOWN_MODEL);
+        assertThat(asm.normalizeModelId(""))
+                .isEqualTo(ContextAssembler.UNKNOWN_MODEL);
+        assertThat(asm.normalizeModelId("   "))
+                .isEqualTo(ContextAssembler.UNKNOWN_MODEL);
+    }
+
+    @Test
+    void compressionNoteMapping() {
+        var asm = assembler(props(128_000));
+        assertThat(asm.compressionNote(PressureMode.NORMAL))
+                .isNull();
+        assertThat(asm.compressionNote(PressureMode.SOFT_COMPRESSION))
+                .isEqualTo(ContextAssembler.SOFT_COMPRESSION_NOTE);
+        assertThat(asm.compressionNote(
+                PressureMode.HARD_COMPRESSION))
+                .isEqualTo(ContextAssembler.HARD_COMPRESSION_NOTE);
+        assertThat(asm.compressionNote(PressureMode.EMERGENCY))
+                .isEqualTo(ContextAssembler.EMERGENCY_NOTE);
+    }
+
+    @Test
+    void groupIntoTurnsGroupsByUserStart() {
+        var asm = assembler(props(128_000));
+        var msgs = List.of(
+                user("Q1"), assistant("A1"),
+                user("Q2"), assistant("A2"));
+
+        List<List<MessageEntry>> turns = asm.groupIntoTurns(msgs);
+
+        assertThat(turns).hasSize(2);
+        assertThat(turns.get(0)).hasSize(2);
+        assertThat(turns.get(1)).hasSize(2);
+    }
+
+    @Test
+    void groupIntoTurnsHandlesLeadingAssistant() {
+        var asm = assembler(props(128_000));
+        var msgs = List.of(
+                assistant("Orphan"),
+                user("Q1"), assistant("A1"));
+
+        List<List<MessageEntry>> turns = asm.groupIntoTurns(msgs);
+
+        assertThat(turns).hasSize(2);
+        assertThat(turns.get(0)).hasSize(1);
+        assertThat(turns.get(0).getFirst().content())
+                .isEqualTo("Orphan");
+    }
+
+    @Test
+    void groupIntoToolChainsGroupsByAssistantStart() {
+        var asm = assembler(props(128_000));
+        var msgs = List.of(
+                assistantWithTools("[t1]"), tool("R1", "c1"),
+                assistantWithTools("[t2]"),
+                tool("R2a", "c2"), tool("R2b", "c3"));
+
+        List<List<MessageEntry>> chains =
+                asm.groupIntoToolChains(msgs);
+
+        assertThat(chains).hasSize(2);
+        assertThat(chains.get(0)).hasSize(2);
+        assertThat(chains.get(1)).hasSize(3);
+    }
+}

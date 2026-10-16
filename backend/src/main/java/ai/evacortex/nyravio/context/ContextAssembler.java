@@ -1,0 +1,496 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.context;
+
+import ai.evacortex.nyravio.llm.ChatCompletionRequest;
+import ai.evacortex.nyravio.llm.LlmRole;
+import ai.evacortex.nyravio.llm.MessageEntry;
+import ai.evacortex.nyravio.llm.ProviderRoute;
+import ai.evacortex.nyravio.llm.RequestMetadata;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import org.springframework.stereotype.Service;
+
+@Service
+public class ContextAssembler {
+
+    static final String SOFT_COMPRESSION_NOTE =
+            "Note: conversation context has been condensed."
+                    + " Be concise in your response.";
+    static final String HARD_COMPRESSION_NOTE =
+            "Note: significant context reduction applied."
+                    + " Be very concise and focused.";
+    static final String EMERGENCY_NOTE =
+            "IMPORTANT: Extreme context pressure."
+                    + " Answer in 1-3 sentences only.";
+    static final String UNKNOWN_MODEL = "unknown";
+
+    private static final long NANOS_PER_MILLI = 1_000_000L;
+
+    private final ContextEngineProperties properties;
+    private final BudgetPlanner planner;
+    private final TelemetryRingBuffer telemetryBuffer;
+    private final List<ContentProvider> providers;
+
+    public ContextAssembler(
+            ContextEngineProperties properties,
+            BudgetPlanner planner,
+            TelemetryRingBuffer telemetryBuffer,
+            List<ContentProvider> providers) {
+        this.properties = properties;
+        this.planner = planner;
+        this.telemetryBuffer = telemetryBuffer;
+        this.providers = providers != null
+                ? List.copyOf(providers) : List.of();
+    }
+
+    public ChatCompletionRequest assemble(
+            ChatCompletionRequest request, ProviderRoute route) {
+
+        long startNanos = System.nanoTime();
+
+        AssemblyContext context = buildContext(request, route);
+
+        Map<ContentClass, List<MessageEntry>> classified =
+                classifyMessages(request.messages());
+
+        int baseTokens = TokenEstimator.estimate(
+                classified.getOrDefault(
+                        ContentClass.BASE_INSTRUCTIONS, List.of()));
+        int currentTokens = TokenEstimator.estimate(
+                classified.getOrDefault(
+                        ContentClass.CURRENT_INTERACTION, List.of()));
+        int nonDroppableCost = baseTokens + currentTokens;
+
+        int toolDescriptionTokens =
+                TokenEstimator.estimateToolDefinitions(request.tools());
+
+        BudgetPlan plan =
+                planner.plan(nonDroppableCost, toolDescriptionTokens);
+
+        List<ContentBlock> blocks = buildBlocks(classified, plan);
+
+        List<MessageEntry> assembled = renderWindow(blocks);
+
+        int totalPromptTokens =
+                TokenEstimator.estimate(assembled) + toolDescriptionTokens;
+        long durationMillis =
+                (System.nanoTime() - startNanos) / NANOS_PER_MILLI;
+
+        emitTelemetry(context, plan, blocks,
+                totalPromptTokens, durationMillis);
+
+        return new ChatCompletionRequest(
+                request.modelIdentifier(),
+                List.copyOf(assembled),
+                request.streaming(),
+                request.samplingParameters(),
+                request.maxOutputTokens(),
+                request.tools(),
+                request.responseFormat(),
+                request.thinkingBudget(),
+                request.routingHints(),
+                request.metadata(),
+                request.auxiliaryFields());
+    }
+
+    AssemblyContext buildContext(
+            ChatCompletionRequest request, ProviderRoute route) {
+
+        RequestMetadata metadata = request.metadata();
+        String userId = metadata != null ? metadata.userId() : null;
+        String projectId = metadata != null
+                ? metadata.projectId() : null;
+
+        return new AssemblyContext(
+                route.tenantId(),
+                userId,
+                projectId,
+                route.correlationId(),
+                normalizeModelId(request.modelIdentifier()),
+                properties.totalContextBudget(),
+                properties.reservedOutputBudget());
+    }
+
+    Map<ContentClass, List<MessageEntry>> classifyMessages(
+            List<MessageEntry> messages) {
+
+        if (messages == null || messages.isEmpty()) {
+            return Map.of();
+        }
+
+        var result = new EnumMap<ContentClass, List<MessageEntry>>(
+                ContentClass.class);
+
+        int baseEnd = scanBaseInstructions(messages);
+        if (baseEnd > 0) {
+            result.put(ContentClass.BASE_INSTRUCTIONS,
+                    List.copyOf(messages.subList(0, baseEnd)));
+        }
+
+        int currentStart = scanCurrentInteraction(messages, baseEnd);
+        if (currentStart < messages.size()) {
+            result.put(ContentClass.CURRENT_INTERACTION,
+                    List.copyOf(messages.subList(
+                            currentStart, messages.size())));
+        }
+
+        classifyMiddleSection(messages, baseEnd, currentStart, result);
+
+        return Collections.unmodifiableMap(result);
+    }
+
+    private int scanBaseInstructions(List<MessageEntry> messages) {
+        int baseEnd = 0;
+        for (int i = 0; i < messages.size(); i++) {
+            LlmRole role = messages.get(i).role();
+            if (role == LlmRole.SYSTEM
+                    || role == LlmRole.DEVELOPER) {
+                baseEnd = i + 1;
+            } else {
+                break;
+            }
+        }
+        return baseEnd;
+    }
+
+    private int scanCurrentInteraction(
+            List<MessageEntry> messages, int fromIndex) {
+
+        for (int i = messages.size() - 1; i >= fromIndex; i--) {
+            if (messages.get(i).role() == LlmRole.USER) {
+                return i;
+            }
+        }
+        return messages.size();
+    }
+
+    private void classifyMiddleSection(
+            List<MessageEntry> messages,
+            int baseEnd, int currentStart,
+            Map<ContentClass, List<MessageEntry>> result) {
+
+        List<MessageEntry> recentHistory = new ArrayList<>();
+        List<MessageEntry> referencedTurns = new ArrayList<>();
+
+        for (int i = baseEnd; i < currentStart; i++) {
+            MessageEntry msg = messages.get(i);
+            if (isToolRelated(msg)) {
+                referencedTurns.add(msg);
+            } else {
+                recentHistory.add(msg);
+            }
+        }
+
+        if (!recentHistory.isEmpty()) {
+            result.put(ContentClass.RECENT_RAW_HISTORY,
+                    List.copyOf(recentHistory));
+        }
+        if (!referencedTurns.isEmpty()) {
+            result.put(ContentClass.REFERENCED_TURNS,
+                    List.copyOf(referencedTurns));
+        }
+    }
+
+    private boolean isToolRelated(MessageEntry msg) {
+        if (msg.role() == LlmRole.TOOL) {
+            return true;
+        }
+        return msg.role() == LlmRole.ASSISTANT
+                && msg.toolCalls() != null
+                && !msg.toolCalls().isBlank();
+    }
+
+    private List<ContentBlock> buildBlocks(
+            Map<ContentClass, List<MessageEntry>> classified,
+            BudgetPlan plan) {
+
+        List<ContentBlock> blocks = new ArrayList<>();
+
+        for (ContentClass cc : ContentClass.sortedByRenderOrder()) {
+            ContentProvider provider = findProvider(cc);
+            if (provider != null) {
+                int budget = plan.allocationFor(cc);
+                blocks.add(provider.provide(null, budget));
+                continue;
+            }
+
+            if (cc == ContentClass.RUNTIME_NOTES) {
+                blocks.add(buildRuntimeNotesBlock(
+                        plan.pressureMode()));
+                continue;
+            }
+
+            if (cc == ContentClass.TOOL_DESCRIPTIONS) {
+                int tokens = plan.allocationFor(cc);
+                blocks.add(new ContentBlock(cc, List.of(), tokens,
+                        0, 1.0, null, tokens > 0));
+                continue;
+            }
+
+            List<MessageEntry> messages =
+                    classified.getOrDefault(cc, List.of());
+
+            if (messages.isEmpty()) {
+                blocks.add(new ContentBlock(cc, List.of(), 0,
+                        0, 0.0, null, false));
+                continue;
+            }
+
+            if (!cc.droppable()) {
+                int tokens = TokenEstimator.estimate(messages);
+                blocks.add(new ContentBlock(cc, messages, tokens,
+                        messages.size(), 1.0, null, true));
+                continue;
+            }
+
+            blocks.add(buildDroppableBlock(cc, messages, plan));
+        }
+
+        return List.copyOf(blocks);
+    }
+
+    private ContentBlock buildDroppableBlock(
+            ContentClass cc, List<MessageEntry> messages,
+            BudgetPlan plan) {
+
+        int budget = plan.allocationFor(cc);
+        if (budget <= 0) {
+            String reason =
+                    plan.pressureMode() == PressureMode.EMERGENCY
+                            ? "dropped: emergency pressure"
+                            : "dropped: zero budget";
+            return new ContentBlock(cc, List.of(), 0,
+                    0, 0.0, reason, false);
+        }
+
+        List<MessageEntry> trimmed =
+                trimToBudget(cc, messages, budget);
+        int tokens = TokenEstimator.estimate(trimmed);
+        boolean degraded = trimmed.size() < messages.size();
+        String reason = degraded
+                ? "trimmed: " + trimmed.size()
+                        + "/" + messages.size() + " items"
+                : null;
+        return new ContentBlock(cc, trimmed, tokens,
+                trimmed.size(), 1.0, reason, !trimmed.isEmpty());
+    }
+
+    private ContentBlock buildRuntimeNotesBlock(PressureMode mode) {
+        String note = compressionNote(mode);
+        if (note != null) {
+            MessageEntry noteMessage = new MessageEntry(
+                    LlmRole.DEVELOPER, note, null, null);
+            List<MessageEntry> messages = List.of(noteMessage);
+            int tokens = TokenEstimator.estimate(messages);
+            return new ContentBlock(ContentClass.RUNTIME_NOTES,
+                    messages, tokens, 1, 1.0, null, true);
+        }
+        return new ContentBlock(ContentClass.RUNTIME_NOTES,
+                List.of(), 0, 0, 0.0, null, false);
+    }
+
+    private List<MessageEntry> trimToBudget(
+            ContentClass cc, List<MessageEntry> messages,
+            int budget) {
+
+        if (cc == ContentClass.RECENT_RAW_HISTORY) {
+            return trimRecentHistory(messages, budget);
+        }
+        if (cc == ContentClass.REFERENCED_TURNS) {
+            return trimReferencedTurns(messages, budget);
+        }
+        return trimOldestFirst(messages, budget);
+    }
+
+    private List<MessageEntry> trimRecentHistory(
+            List<MessageEntry> messages, int budget) {
+
+        List<List<MessageEntry>> turns = groupIntoTurns(messages);
+        int limit = properties.recentHistoryTurnLimit();
+        if (turns.size() > limit) {
+            turns = new ArrayList<>(
+                    turns.subList(turns.size() - limit, turns.size()));
+        } else {
+            turns = new ArrayList<>(turns);
+        }
+
+        while (!turns.isEmpty()) {
+            List<MessageEntry> flat = turns.stream()
+                    .flatMap(List::stream).toList();
+            if (TokenEstimator.estimate(flat) <= budget) {
+                return flat;
+            }
+            turns.removeFirst();
+        }
+        return List.of();
+    }
+
+    private List<MessageEntry> trimReferencedTurns(
+            List<MessageEntry> messages, int budget) {
+
+        List<List<MessageEntry>> chains =
+                groupIntoToolChains(messages);
+        int limit = properties.referencedTurnsLimit();
+        if (chains.size() > limit) {
+            chains = new ArrayList<>(
+                    chains.subList(
+                            chains.size() - limit, chains.size()));
+        } else {
+            chains = new ArrayList<>(chains);
+        }
+
+        while (!chains.isEmpty()) {
+            List<MessageEntry> flat = chains.stream()
+                    .flatMap(List::stream).toList();
+            if (TokenEstimator.estimate(flat) <= budget) {
+                return flat;
+            }
+            chains.removeFirst();
+        }
+        return List.of();
+    }
+
+    private List<MessageEntry> trimOldestFirst(
+            List<MessageEntry> messages, int budget) {
+
+        for (int start = 0; start < messages.size(); start++) {
+            List<MessageEntry> sub =
+                    messages.subList(start, messages.size());
+            if (TokenEstimator.estimate(sub) <= budget) {
+                return List.copyOf(sub);
+            }
+        }
+        return List.of();
+    }
+
+    List<List<MessageEntry>> groupIntoTurns(
+            List<MessageEntry> messages) {
+
+        List<List<MessageEntry>> turns = new ArrayList<>();
+        List<MessageEntry> current = new ArrayList<>();
+
+        for (MessageEntry msg : messages) {
+            if (msg.role() == LlmRole.USER && !current.isEmpty()) {
+                turns.add(List.copyOf(current));
+                current = new ArrayList<>();
+            }
+            current.add(msg);
+        }
+        if (!current.isEmpty()) {
+            turns.add(List.copyOf(current));
+        }
+        return turns;
+    }
+
+    List<List<MessageEntry>> groupIntoToolChains(
+            List<MessageEntry> messages) {
+
+        List<List<MessageEntry>> chains = new ArrayList<>();
+        List<MessageEntry> current = new ArrayList<>();
+
+        for (MessageEntry msg : messages) {
+            if (msg.role() == LlmRole.ASSISTANT
+                    && !current.isEmpty()) {
+                chains.add(List.copyOf(current));
+                current = new ArrayList<>();
+            }
+            current.add(msg);
+        }
+        if (!current.isEmpty()) {
+            chains.add(List.copyOf(current));
+        }
+        return chains;
+    }
+
+    private List<MessageEntry> renderWindow(
+            List<ContentBlock> blocks) {
+
+        List<MessageEntry> window = new ArrayList<>();
+        for (ContentBlock block : blocks) {
+            if (block.included() && !block.messages().isEmpty()) {
+                window.addAll(block.messages());
+            }
+        }
+        return window;
+    }
+
+    String compressionNote(PressureMode mode) {
+        return switch (mode) {
+            case SOFT_COMPRESSION -> SOFT_COMPRESSION_NOTE;
+            case HARD_COMPRESSION -> HARD_COMPRESSION_NOTE;
+            case EMERGENCY -> EMERGENCY_NOTE;
+            case NORMAL -> null;
+        };
+    }
+
+    private ContentProvider findProvider(ContentClass cc) {
+        for (ContentProvider provider : providers) {
+            if (provider.targetClass() == cc) {
+                return provider;
+            }
+        }
+        return null;
+    }
+
+    String normalizeModelId(String modelIdentifier) {
+        if (modelIdentifier == null || modelIdentifier.isBlank()) {
+            return UNKNOWN_MODEL;
+        }
+        return modelIdentifier.strip().toLowerCase(Locale.ROOT);
+    }
+
+    private void emitTelemetry(
+            AssemblyContext context, BudgetPlan plan,
+            List<ContentBlock> blocks, int totalPromptTokens,
+            long durationMillis) {
+
+        int effectiveBudget = plan.totalAvailableTokens();
+        double utilization = effectiveBudget > 0
+                ? (double) totalPromptTokens / effectiveBudget
+                : 0.0;
+
+        List<ClassDecision> decisions = blocks.stream()
+                .map(block -> new ClassDecision(
+                        block.contentClass(),
+                        plan.allocationFor(block.contentClass()),
+                        block.tokenCount(),
+                        block.itemCount(),
+                        block.included(),
+                        block.degradationReason() != null,
+                        block.degradationReason(),
+                        block.confidence()))
+                .toList();
+
+        var record = new AssemblyTelemetryRecord(
+                context.correlationId(),
+                null,
+                context.modelIdentifier(),
+                totalPromptTokens,
+                context.reservedOutputTokens(),
+                effectiveBudget,
+                utilization,
+                plan.pressureMode(),
+                durationMillis,
+                System.currentTimeMillis(),
+                decisions);
+
+        telemetryBuffer.add(record);
+    }
+}

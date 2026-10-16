@@ -1,0 +1,198 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.context;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import ai.evacortex.nyravio.llm.ChatCompletionRequest;
+import ai.evacortex.nyravio.llm.LlmRole;
+import ai.evacortex.nyravio.llm.MessageEntry;
+import ai.evacortex.nyravio.llm.ProviderRoute;
+import ai.evacortex.nyravio.llm.RequestMetadata;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+class ContextEnginePipelineStageTest {
+
+    private static final ProviderRoute ROUTE =
+            new ProviderRoute(null, "test-tenant", "test-corr");
+
+    private static ContextEngineProperties disabledProps() {
+        return new ContextEngineProperties(
+                false, 128_000, 4096, 20, 5,
+                0.70, 0.85, 0.95,
+                0.3, 0.3, 0.2, 2000, true,
+                200, 3600);
+    }
+
+    private static ContextEngineProperties enabledProps() {
+        return new ContextEngineProperties(
+                true, 128_000, 4096, 20, 5,
+                0.70, 0.85, 0.95,
+                0.3, 0.3, 0.2, 2000, true,
+                200, 3600);
+    }
+
+    private static ContextEngineProperties enabledProps(
+            int totalBudget) {
+        return new ContextEngineProperties(
+                true, totalBudget, 4096, 20, 5,
+                0.70, 0.85, 0.95,
+                0.3, 0.3, 0.2, 2000, true,
+                200, 3600);
+    }
+
+    private static ContextEnginePipelineStage stage(
+            ContextEngineProperties props) {
+        var planner = new BudgetPlanner(props);
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var assembler = new ContextAssembler(
+                props, planner, buffer, List.of());
+        return new ContextEnginePipelineStage(props, assembler);
+    }
+
+    private static ChatCompletionRequest simpleRequest() {
+        return new ChatCompletionRequest(
+                "test-model",
+                List.of(
+                        new MessageEntry(LlmRole.SYSTEM,
+                                "System", null, null),
+                        new MessageEntry(LlmRole.USER,
+                                "Hello", null, null)),
+                false, null, null,
+                List.of(), null, null, null,
+                new RequestMetadata("u", "p", "c"),
+                Map.of());
+    }
+
+    @Test
+    void priorityIsFive() {
+        var stg = stage(disabledProps());
+        assertThat(stg.priority())
+                .isEqualTo(ContextEnginePipelineStage.PRIORITY);
+        assertThat(stg.priority()).isEqualTo(5);
+    }
+
+    @Test
+    void disabledReturnsRequestUnchanged() {
+        var stg = stage(disabledProps());
+        ChatCompletionRequest request = simpleRequest();
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result).isSameAs(request);
+    }
+
+    @Test
+    void enabledTransformsRequest() {
+        var stg = stage(enabledProps());
+        ChatCompletionRequest request = simpleRequest();
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result).isNotSameAs(request);
+        assertThat(result.messages()).isNotEmpty();
+    }
+
+    @Test
+    void enabledPreservesMessageContent() {
+        var stg = stage(enabledProps());
+        ChatCompletionRequest request = simpleRequest();
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .contains("System", "Hello");
+    }
+
+    @Test
+    void enabledPreservesNonMessageFields() {
+        var stg = stage(enabledProps());
+        ChatCompletionRequest request = simpleRequest();
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.modelIdentifier())
+                .isEqualTo("test-model");
+        assertThat(result.streaming()).isFalse();
+        assertThat(result.tools()).isEmpty();
+    }
+
+    @Test
+    void disabledDoesNotEmitTelemetry() {
+        var props = disabledProps();
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var assembler = new ContextAssembler(
+                props, new BudgetPlanner(props), buffer, List.of());
+        var stg = new ContextEnginePipelineStage(props, assembler);
+
+        stg.preDispatch(simpleRequest(), ROUTE);
+
+        assertThat(buffer.recent(10)).isEmpty();
+    }
+
+    @Test
+    void enabledEmitsTelemetry() {
+        var props = enabledProps();
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var assembler = new ContextAssembler(
+                props, new BudgetPlanner(props), buffer, List.of());
+        var stg = new ContextEnginePipelineStage(props, assembler);
+
+        stg.preDispatch(simpleRequest(), ROUTE);
+
+        assertThat(buffer.recent(10)).hasSize(1);
+    }
+
+    @Test
+    void priorityIsLessThanReasoningStage() {
+        var stg = stage(disabledProps());
+        assertThat(stg.priority()).isLessThan(15);
+    }
+
+    @Test
+    void enabledHandlesEmptyMessages() {
+        var stg = stage(enabledProps());
+        var request = new ChatCompletionRequest(
+                "model", List.of(), false, null, null,
+                List.of(), null, null, null, null, Map.of());
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.messages()).isEmpty();
+    }
+
+    @Test
+    void enabledWithPressureInjectsNote() {
+        var stg = stage(enabledProps(25_000));
+        ChatCompletionRequest request = simpleRequest();
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        boolean hasNote = result.messages().stream()
+                .anyMatch(m -> m.role() == LlmRole.DEVELOPER
+                        && m.content() != null
+                        && m.content().contains("condensed"));
+        assertThat(hasNote).isTrue();
+    }
+}
