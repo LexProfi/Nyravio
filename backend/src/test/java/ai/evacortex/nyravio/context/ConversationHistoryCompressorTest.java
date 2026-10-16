@@ -141,6 +141,7 @@ class ConversationHistoryCompressorTest {
                     turns, recentCost, 2);
 
             assertThat(result).contains(recent1, recent2);
+            assertThat(result).doesNotContain(old1, old2);
         }
 
         @Test
@@ -155,7 +156,7 @@ class ConversationHistoryCompressorTest {
                     turns, budgetForTwo, 3);
 
             assertThat(result).doesNotContain(r1);
-            assertThat(result).contains(r3);
+            assertThat(result).contains(r2, r3);
         }
 
         @Test
@@ -178,6 +179,22 @@ class ConversationHistoryCompressorTest {
             var result = ConversationHistoryCompressor.select(turns, budget, 0);
 
             assertThat(result).containsExactlyElementsOf(turns);
+        }
+
+        @Test
+        void finalTurnAlwaysPresentWhenBudgetAllows() {
+            var t1 = user("first");
+            var t2 = assistant("second");
+            var t3 = user("third");
+            var t4 = assistant("fourth");
+            var last = user("the final question");
+            var turns = List.of(t1, t2, t3, t4, last);
+
+            int tightBudget = cost(last) + cost(t4);
+            var result = ConversationHistoryCompressor.select(turns, tightBudget, 1);
+
+            assertThat(result).isNotEmpty();
+            assertThat(result.getLast()).isEqualTo(last);
         }
 
         @Test
@@ -215,61 +232,75 @@ class ConversationHistoryCompressorTest {
 
         @Test
         void toolTurnsPrioritized() {
-            var plainUser = user("plain question");
+            // 3-element older block: boosted turn at idx 1 (recency 0.5)
+            // must beat plain2 at idx 2 (recency 1.0) via TOOL_BOOST
+            var plain1 = user("plain question 1");
             var toolTurn = tool("tool result data", "call-1");
+            var plain2 = user("plain question 2");
             var recent = user("current");
-            var turns = List.of(plainUser, toolTurn, recent);
+            var turns = List.of(plain1, toolTurn, plain2, recent);
 
             int budgetForRecentPlusOne = cost(recent) + cost(toolTurn);
             var result = ConversationHistoryCompressor.select(
                     turns, budgetForRecentPlusOne, 1);
 
             assertThat(result).contains(toolTurn);
+            assertThat(result).doesNotContain(plain2);
         }
 
         @Test
         void assistantWithToolCallsBoosted() {
-            var plain = user("plain message");
+            // 3-element older block: assistant+toolCalls at idx 1 (recency 0.5)
+            // must beat plain2 at idx 2 (recency 1.0) via TOOL_BOOST
+            var plain1 = user("plain message 1");
             var withTools = assistantWithToolCalls("[{\"name\":\"search\"}]");
+            var plain2 = user("plain message 2");
             var recent = user("current");
-            var turns = List.of(plain, withTools, recent);
+            var turns = List.of(plain1, withTools, plain2, recent);
 
-            int budgetForRecentPlusOne = cost(recent) + cost(withTools);
+            int budgetForRecentPlusOne = cost(recent) + Math.max(cost(withTools), cost(plain2));
             var result = ConversationHistoryCompressor.select(
                     turns, budgetForRecentPlusOne, 1);
 
             assertThat(result).contains(withTools);
+            assertThat(result).doesNotContain(plain2);
         }
 
         @Test
         void toolCallIdMessageBoosted() {
-            var plain = user("plain message");
+            // 3-element older block: TOOL role at idx 1 (recency 0.5)
+            // must beat plain2 at idx 2 (recency 1.0) via TOOL_BOOST
+            var plain1 = user("plain message 1");
             var withCallId = new MessageEntry(
                     LlmRole.TOOL, "result", "call-99", null);
+            var plain2 = user("plain message 2");
             var recent = user("current");
-            var turns = List.of(plain, withCallId, recent);
+            var turns = List.of(plain1, withCallId, plain2, recent);
 
-            int budgetForRecentPlusOne = cost(recent) + cost(withCallId);
+            int budgetForRecentPlusOne = cost(recent) + Math.max(cost(withCallId), cost(plain2));
             var result = ConversationHistoryCompressor.select(
                     turns, budgetForRecentPlusOne, 1);
 
             assertThat(result).contains(withCallId);
+            assertThat(result).doesNotContain(plain2);
         }
 
         @Test
         void substantiveAssistantBoosted() {
-            String shortContent = "ok";
-            String longContent = "x".repeat(300);
-            var shortAssistant = assistant(shortContent);
-            var longAssistant = assistant(longContent);
+            // 3-element older block: long assistant at idx 1 (recency 0.5 + length 0.38 + subst 0.3 = 1.18)
+            // must beat plain("q") at idx 2 (recency 1.0 + length 0.046 = 1.046)
+            var shortAssistant = assistant("ok");
+            var longAssistant = assistant("x".repeat(300));
+            var plainUser = user("q");
             var recent = user("current");
-            var turns = List.of(shortAssistant, longAssistant, recent);
+            var turns = List.of(shortAssistant, longAssistant, plainUser, recent);
 
             int budgetForRecentPlusOne = cost(recent) + cost(longAssistant);
             var result = ConversationHistoryCompressor.select(
                     turns, budgetForRecentPlusOne, 1);
 
             assertThat(result).contains(longAssistant);
+            assertThat(result).doesNotContain(plainUser);
         }
 
         @Test
@@ -293,6 +324,7 @@ class ConversationHistoryCompressorTest {
             int halfBudget = totalAll / 2;
             var result = ConversationHistoryCompressor.select(turns, halfBudget, 1);
 
+            assertThat(result).isNotEmpty();
             assertThat(totalCost(result)).isLessThanOrEqualTo(halfBudget);
         }
 
@@ -375,6 +407,7 @@ class ConversationHistoryCompressorTest {
                     turns, budgetForTwo, 1);
 
             assertThat(result).contains(t3, t4, recent);
+            assertThat(result).doesNotContain(t1, t2);
             int t3Idx = result.indexOf(t3);
             int t4Idx = result.indexOf(t4);
             int recentIdx = result.indexOf(recent);
