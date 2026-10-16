@@ -30,6 +30,7 @@ import ai.evacortex.nyravio.audit.AuditService;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -37,6 +38,8 @@ class PersonalMemoryServiceTest {
 
     private static final String TENANT = "t1";
     private static final String USER = "u1";
+    private static final String PROJECT_A = "proj-a";
+    private static final String PROJECT_B = "proj-b";
 
     private UserFactRepository repository;
     private AuditService auditService;
@@ -65,7 +68,22 @@ class PersonalMemoryServiceTest {
         assertThat(result.getCategory()).isEqualTo("preference");
         assertThat(result.getTenantId()).isEqualTo(TENANT);
         assertThat(result.getUserId()).isEqualTo(USER);
+        assertThat(result.getProjectId()).isEqualTo("proj1");
         verify(repository).save(result);
+    }
+
+    @Test
+    void storeFactWithNullProjectIdPersistsNull() {
+        when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                .thenReturn(0L);
+        when(repository.save(any(UserFact.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        UserFact result = service.storeFact(
+                TENANT, USER, "global fact", "general", null, null, null);
+
+        assertThat(result).isNotNull();
+        assertThat(result.getProjectId()).isNull();
     }
 
     @Test
@@ -171,11 +189,11 @@ class PersonalMemoryServiceTest {
                 TENANT, USER, "Lives in Berlin", "location",
                 null, null, null);
 
-        when(repository.findAllByTenantIdAndUserIdAndForgottenFalseOrderByCreatedAtDesc(
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
                 TENANT, USER))
                 .thenReturn(List.of(match, noMatch));
 
-        int count = service.forgetByDescription(TENANT, USER, "Python");
+        int count = service.forgetByDescription(TENANT, USER, null, "Python");
 
         assertThat(count).isEqualTo(1);
         assertThat(match.isForgotten()).isTrue();
@@ -189,11 +207,11 @@ class PersonalMemoryServiceTest {
         UserFact a = new UserFact(TENANT, USER, "Java dev", "profession", null, null, null);
         UserFact b = new UserFact(TENANT, USER, "Java lover", "preference", null, null, null);
 
-        when(repository.findAllByTenantIdAndUserIdAndForgottenFalseOrderByCreatedAtDesc(
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
                 TENANT, USER))
                 .thenReturn(List.of(a, b));
 
-        service.forgetByDescription(TENANT, USER, "Java");
+        service.forgetByDescription(TENANT, USER, null, "Java");
 
         verify(auditService, times(2)).record(
                 argThat(entry -> entry.getAction() == AuditAction.FACT_FORGOTTEN));
@@ -204,11 +222,11 @@ class PersonalMemoryServiceTest {
         UserFact fact = new UserFact(
                 TENANT, USER, "Likes Rust", "preference", null, null, null);
 
-        when(repository.findAllByTenantIdAndUserIdAndForgottenFalseOrderByCreatedAtDesc(
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
                 TENANT, USER))
                 .thenReturn(List.of(fact));
 
-        int count = service.forgetByDescription(TENANT, USER, "Python");
+        int count = service.forgetByDescription(TENANT, USER, null, "Python");
 
         assertThat(count).isZero();
         assertThat(fact.isForgotten()).isFalse();
@@ -216,8 +234,8 @@ class PersonalMemoryServiceTest {
 
     @Test
     void forgetByDescriptionReturnsZeroOnBlankDescription() {
-        assertThat(service.forgetByDescription(TENANT, USER, "")).isZero();
-        assertThat(service.forgetByDescription(TENANT, USER, null)).isZero();
+        assertThat(service.forgetByDescription(TENANT, USER, null, "")).isZero();
+        assertThat(service.forgetByDescription(TENANT, USER, null, null)).isZero();
     }
 
     @Test
@@ -225,11 +243,11 @@ class PersonalMemoryServiceTest {
         UserFact fact = new UserFact(
                 TENANT, USER, "Likes PYTHON", "preference", null, null, null);
 
-        when(repository.findAllByTenantIdAndUserIdAndForgottenFalseOrderByCreatedAtDesc(
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
                 TENANT, USER))
                 .thenReturn(List.of(fact));
 
-        int count = service.forgetByDescription(TENANT, USER, "python");
+        int count = service.forgetByDescription(TENANT, USER, null, "python");
 
         assertThat(count).isEqualTo(1);
         assertThat(fact.isForgotten()).isTrue();
@@ -280,11 +298,11 @@ class PersonalMemoryServiceTest {
         UserFact a = new UserFact(TENANT, USER, "fact a", "general", null, null, null);
         UserFact b = new UserFact(TENANT, USER, "fact b", "general", null, null, null);
 
-        when(repository.findAllByTenantIdAndUserIdAndForgottenFalseOrderByCreatedAtDesc(
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
                 TENANT, USER))
                 .thenReturn(List.of(b, a));
 
-        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, 10);
+        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, null, 10);
 
         assertThat(result).containsExactly(b, a);
     }
@@ -295,11 +313,11 @@ class PersonalMemoryServiceTest {
         UserFact b = new UserFact(TENANT, USER, "fact b", "general", null, null, null);
         UserFact c = new UserFact(TENANT, USER, "fact c", "general", null, null, null);
 
-        when(repository.findAllByTenantIdAndUserIdAndForgottenFalseOrderByCreatedAtDesc(
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
                 TENANT, USER))
                 .thenReturn(List.of(c, b, a));
 
-        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, 2);
+        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, null, 2);
 
         assertThat(result).hasSize(2);
         assertThat(result).containsExactly(c, b);
@@ -311,23 +329,23 @@ class PersonalMemoryServiceTest {
         UserFact high = new UserFact(
                 TENANT, USER, "Java and Python developer", "profession", null, null, null);
 
-        when(repository.findAllByTenantIdAndUserIdAndForgottenFalseOrderByCreatedAtDesc(
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
                 TENANT, USER))
                 .thenReturn(List.of(low, high));
 
         List<UserFact> result = service.retrieveForContext(
-                TENANT, USER, "Java Python", 10);
+                TENANT, USER, null, "Java Python", 10);
 
         assertThat(result.get(0)).isSameAs(high);
     }
 
     @Test
     void retrieveForContextReturnsEmptyForNoFacts() {
-        when(repository.findAllByTenantIdAndUserIdAndForgottenFalseOrderByCreatedAtDesc(
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
                 TENANT, USER))
                 .thenReturn(List.of());
 
-        List<UserFact> result = service.retrieveForContext(TENANT, USER, "query", 10);
+        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, "query", 10);
 
         assertThat(result).isEmpty();
     }
@@ -336,11 +354,11 @@ class PersonalMemoryServiceTest {
     void retrieveForContextWithBlankQueryUsesRecency() {
         UserFact a = new UserFact(TENANT, USER, "fact a", "general", null, null, null);
 
-        when(repository.findAllByTenantIdAndUserIdAndForgottenFalseOrderByCreatedAtDesc(
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
                 TENANT, USER))
                 .thenReturn(List.of(a));
 
-        List<UserFact> result = service.retrieveForContext(TENANT, USER, "  ", 10);
+        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, "  ", 10);
 
         assertThat(result).containsExactly(a);
     }
@@ -409,11 +427,11 @@ class PersonalMemoryServiceTest {
                 TENANT, USER, "Likes Python programming language", "preference",
                 null, null, null);
 
-        when(repository.findAllByTenantIdAndUserIdAndForgottenFalseOrderByCreatedAtDesc(
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
                 TENANT, USER))
                 .thenReturn(List.of(partial, full));
 
-        int count = service.forgetByDescription(TENANT, USER, "Python programming");
+        int count = service.forgetByDescription(TENANT, USER, null, "Python programming");
 
         assertThat(count).isEqualTo(1);
         assertThat(partial.isForgotten()).isFalse();
@@ -427,12 +445,12 @@ class PersonalMemoryServiceTest {
         UserFact relevant = new UserFact(
                 TENANT, USER, "Likes Java", "preference", null, null, null);
 
-        when(repository.findAllByTenantIdAndUserIdAndForgottenFalseOrderByCreatedAtDesc(
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
                 TENANT, USER))
                 .thenReturn(List.of(irrelevant, relevant));
 
         List<UserFact> result = service.retrieveForContext(
-                TENANT, USER, "Java", 10);
+                TENANT, USER, null, "Java", 10);
 
         assertThat(result).containsExactly(relevant);
         assertThat(result).doesNotContain(irrelevant);
@@ -443,13 +461,247 @@ class PersonalMemoryServiceTest {
         UserFact fact = new UserFact(
                 TENANT, USER, "Lives in Berlin", "location", null, null, null);
 
-        when(repository.findAllByTenantIdAndUserIdAndForgottenFalseOrderByCreatedAtDesc(
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
                 TENANT, USER))
                 .thenReturn(List.of(fact));
 
         List<UserFact> result = service.retrieveForContext(
-                TENANT, USER, "unrelated query", 10);
+                TENANT, USER, null, "unrelated query", 10);
 
         assertThat(result).isEmpty();
+    }
+
+    @Nested
+    class ProjectScopedRetrieval {
+
+        @Test
+        void globalContextExcludesProjectFacts() {
+            UserFact globalFact = new UserFact(TENANT, USER, "global fact", "general", null, null, null);
+
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER))
+                    .thenReturn(List.of(globalFact));
+
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, null, null, 10);
+
+            assertThat(result).containsExactly(globalFact);
+            verify(repository, never())
+                    .findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
+                            any(), any(), any());
+        }
+
+        @Test
+        void projectContextIncludesGlobalAndProjectFacts() {
+            UserFact globalFact = new UserFact(TENANT, USER, "global fact", "general", null, null, null);
+            UserFact projectFact = new UserFact(TENANT, USER, "project fact", "general", null, PROJECT_A, null);
+
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER))
+                    .thenReturn(List.of(globalFact));
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER, PROJECT_A))
+                    .thenReturn(List.of(projectFact));
+
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
+
+            assertThat(result).hasSize(2);
+            assertThat(result).containsExactlyInAnyOrder(globalFact, projectFact);
+        }
+
+        @Test
+        void projectContextExcludesOtherProjectFacts() {
+            UserFact globalFact = new UserFact(TENANT, USER, "global fact", "general", null, null, null);
+
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER))
+                    .thenReturn(List.of(globalFact));
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER, PROJECT_A))
+                    .thenReturn(List.of());
+
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
+
+            assertThat(result).containsExactly(globalFact);
+            verify(repository, never())
+                    .findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
+                            TENANT, USER, PROJECT_B);
+        }
+
+        @Test
+        void projectContextScoringAcrossScopes() {
+            UserFact globalLow = new UserFact(TENANT, USER, "Likes cats", "preference", null, null, null);
+            UserFact projectHigh = new UserFact(
+                    TENANT, USER, "Java and Python developer", "profession", null, PROJECT_A, null);
+
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER))
+                    .thenReturn(List.of(globalLow));
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER, PROJECT_A))
+                    .thenReturn(List.of(projectHigh));
+
+            List<UserFact> result = service.retrieveForContext(
+                    TENANT, USER, PROJECT_A, "Java Python", 10);
+
+            assertThat(result.get(0)).isSameAs(projectHigh);
+        }
+
+        @Test
+        void projectContextRecencyFallbackMergesBothScopes() {
+            UserFact globalFact = new UserFact(TENANT, USER, "global recent", "general", null, null, null);
+            UserFact projectFact = new UserFact(TENANT, USER, "project recent", "general", null, PROJECT_A, null);
+
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER))
+                    .thenReturn(List.of(globalFact));
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER, PROJECT_A))
+                    .thenReturn(List.of(projectFact));
+
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
+
+            assertThat(result).hasSize(2);
+            assertThat(result).containsExactlyInAnyOrder(globalFact, projectFact);
+        }
+
+        @Test
+        void projectContextWithNoProjectFactsReturnsOnlyGlobal() {
+            UserFact globalFact = new UserFact(TENANT, USER, "global fact", "general", null, null, null);
+
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER))
+                    .thenReturn(List.of(globalFact));
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER, PROJECT_A))
+                    .thenReturn(List.of());
+
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
+
+            assertThat(result).containsExactly(globalFact);
+        }
+
+        @Test
+        void projectContextEmptyGlobalReturnsOnlyProjectFacts() {
+            UserFact projectFact = new UserFact(TENANT, USER, "project only", "general", null, PROJECT_A, null);
+
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER))
+                    .thenReturn(List.of());
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER, PROJECT_A))
+                    .thenReturn(List.of(projectFact));
+
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
+
+            assertThat(result).containsExactly(projectFact);
+        }
+
+        @Test
+        void projectContextBothEmptyReturnsEmpty() {
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER))
+                    .thenReturn(List.of());
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER, PROJECT_A))
+                    .thenReturn(List.of());
+
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
+
+            assertThat(result).isEmpty();
+        }
+
+        @Test
+        void projectContextTopKLimitsMergedList() {
+            UserFact g1 = new UserFact(TENANT, USER, "global 1", "general", null, null, null);
+            UserFact g2 = new UserFact(TENANT, USER, "global 2", "general", null, null, null);
+            UserFact g3 = new UserFact(TENANT, USER, "global 3", "general", null, null, null);
+            UserFact p1 = new UserFact(TENANT, USER, "project 1", "general", null, PROJECT_A, null);
+            UserFact p2 = new UserFact(TENANT, USER, "project 2", "general", null, PROJECT_A, null);
+
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER))
+                    .thenReturn(List.of(g1, g2, g3));
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER, PROJECT_A))
+                    .thenReturn(List.of(p1, p2));
+
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 3);
+
+            assertThat(result).hasSize(3);
+        }
+    }
+
+    @Nested
+    class ProjectScopedForget {
+
+        @Test
+        void globalContextOnlyForgetsGlobalFacts() {
+            UserFact globalFact = new UserFact(TENANT, USER, "Likes Python", "preference", null, null, null);
+
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER))
+                    .thenReturn(List.of(globalFact));
+
+            int count = service.forgetByDescription(TENANT, USER, null, "Python");
+
+            assertThat(count).isEqualTo(1);
+            assertThat(globalFact.isForgotten()).isTrue();
+            verify(repository, never())
+                    .findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
+                            any(), any(), any());
+        }
+
+        @Test
+        void globalContextDoesNotTouchProjectFacts() {
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER))
+                    .thenReturn(List.of());
+
+            int count = service.forgetByDescription(TENANT, USER, null, "Python");
+
+            assertThat(count).isZero();
+            verify(repository, never())
+                    .findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
+                            any(), any(), any());
+        }
+
+        @Test
+        void projectContextForgetsFromBothScopes() {
+            UserFact globalFact = new UserFact(TENANT, USER, "Likes Python globally", "preference", null, null, null);
+            UserFact projectFact = new UserFact(TENANT, USER, "Python in project", "preference", null, PROJECT_A, null);
+
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER))
+                    .thenReturn(List.of(globalFact));
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER, PROJECT_A))
+                    .thenReturn(List.of(projectFact));
+
+            int count = service.forgetByDescription(TENANT, USER, PROJECT_A, "Python");
+
+            assertThat(count).isEqualTo(2);
+            assertThat(globalFact.isForgotten()).isTrue();
+            assertThat(projectFact.isForgotten()).isTrue();
+            verify(repository).saveAll(argThat((List<UserFact> list) ->
+                    list.size() == 2 && list.contains(globalFact) && list.contains(projectFact)));
+        }
+
+        @Test
+        void projectContextDoesNotForgetOtherProjectFacts() {
+            UserFact globalFact = new UserFact(TENANT, USER, "Likes Python", "preference", null, null, null);
+
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER))
+                    .thenReturn(List.of(globalFact));
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
+                    TENANT, USER, PROJECT_A))
+                    .thenReturn(List.of());
+
+            service.forgetByDescription(TENANT, USER, PROJECT_A, "Python");
+
+            verify(repository, never())
+                    .findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
+                            TENANT, USER, PROJECT_B);
+        }
     }
 }

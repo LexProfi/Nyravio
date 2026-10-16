@@ -88,13 +88,13 @@ public class PersonalMemoryService {
     }
 
     @Transactional
-    public int forgetByDescription(String tenantId, String userId, String description) {
+    public int forgetByDescription(String tenantId, String userId,
+                                   String projectId, String description) {
         if (description == null || description.isBlank()) {
             return 0;
         }
 
-        List<UserFact> activeFacts = repository
-                .findAllByTenantIdAndUserIdAndForgottenFalseOrderByCreatedAtDesc(tenantId, userId);
+        List<UserFact> activeFacts = loadVisibleFacts(tenantId, userId, projectId);
 
         String[] rawKeywords = description.toLowerCase(Locale.ROOT).split("\\s+");
         List<String> keywords = new ArrayList<>();
@@ -167,9 +167,8 @@ public class PersonalMemoryService {
 
     @Transactional(readOnly = true)
     public List<UserFact> retrieveForContext(String tenantId, String userId,
-                                             String query, int topK) {
-        List<UserFact> activeFacts = repository
-                .findAllByTenantIdAndUserIdAndForgottenFalseOrderByCreatedAtDesc(tenantId, userId);
+                                             String projectId, String query, int topK) {
+        List<UserFact> activeFacts = loadVisibleFacts(tenantId, userId, projectId);
 
         if (activeFacts.isEmpty()) {
             return List.of();
@@ -219,6 +218,42 @@ public class PersonalMemoryService {
     @Transactional(readOnly = true)
     public long countActiveFacts(String tenantId, String userId) {
         return repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
+    }
+
+    private List<UserFact> loadVisibleFacts(String tenantId, String userId, String projectId) {
+        List<UserFact> globalFacts = repository
+                .findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                        tenantId, userId);
+        if (projectId == null) {
+            return globalFacts;
+        }
+        List<UserFact> projectFacts = repository
+                .findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
+                        tenantId, userId, projectId);
+        if (projectFacts.isEmpty()) {
+            return globalFacts;
+        }
+        if (globalFacts.isEmpty()) {
+            return projectFacts;
+        }
+        List<UserFact> merged = new ArrayList<>(globalFacts.size() + projectFacts.size());
+        int gi = 0;
+        int pi = 0;
+        while (gi < globalFacts.size() && pi < projectFacts.size()) {
+            if (globalFacts.get(gi).getCreatedAt()
+                    .compareTo(projectFacts.get(pi).getCreatedAt()) >= 0) {
+                merged.add(globalFacts.get(gi++));
+            } else {
+                merged.add(projectFacts.get(pi++));
+            }
+        }
+        while (gi < globalFacts.size()) {
+            merged.add(globalFacts.get(gi++));
+        }
+        while (pi < projectFacts.size()) {
+            merged.add(projectFacts.get(pi++));
+        }
+        return merged;
     }
 
     String normalizeCategory(String category) {

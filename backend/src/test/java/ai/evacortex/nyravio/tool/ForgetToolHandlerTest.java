@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.tool;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -32,12 +33,18 @@ import tools.jackson.databind.ObjectMapper;
 
 class ForgetToolHandlerTest {
 
+    private static final String PROJECT = "proj-1";
+
     private PersonalMemoryService memoryService;
     private ForgetToolHandler handler;
 
-    private final ToolDispatchContext context =
+    private final ToolDispatchContext globalContext =
             new ToolDispatchContext(
                     "tenant", "user", null, "corr", "conv");
+
+    private final ToolDispatchContext projectContext =
+            new ToolDispatchContext(
+                    "tenant", "user", PROJECT, "corr", "conv");
 
     @BeforeEach
     void setUp() {
@@ -73,14 +80,14 @@ class ForgetToolHandlerTest {
     @Test
     void executeForgetsSuccessfully() {
         when(memoryService.forgetByDescription(
-                eq("tenant"), eq("user"), eq("my email")))
+                eq("tenant"), eq("user"), isNull(), eq("my email")))
                 .thenReturn(1);
 
         var call = new AccumulatedToolCall(
                 0, "c1", "forget",
                 "{\"description\":\"my email\"}");
 
-        ToolCallResult result = handler.execute(call, context).join();
+        ToolCallResult result = handler.execute(call, globalContext).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
         assertThat(((ToolCallResult.Success) result).content()).isEqualTo("ok");
@@ -89,14 +96,14 @@ class ForgetToolHandlerTest {
     @Test
     void executeReturnsSuccessEvenOnZeroMatches() {
         when(memoryService.forgetByDescription(
-                eq("tenant"), eq("user"), eq("nonexistent")))
+                eq("tenant"), eq("user"), isNull(), eq("nonexistent")))
                 .thenReturn(0);
 
         var call = new AccumulatedToolCall(
                 0, "c2", "forget",
                 "{\"description\":\"nonexistent\"}");
 
-        ToolCallResult result = handler.execute(call, context).join();
+        ToolCallResult result = handler.execute(call, globalContext).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
     }
@@ -106,12 +113,12 @@ class ForgetToolHandlerTest {
         var call = new AccumulatedToolCall(
                 0, "c3", "forget", "{}");
 
-        ToolCallResult result = handler.execute(call, context).join();
+        ToolCallResult result = handler.execute(call, globalContext).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("description");
-        verify(memoryService, never()).forgetByDescription(any(), any(), any());
+        verify(memoryService, never()).forgetByDescription(any(), any(), any(), any());
     }
 
     @Test
@@ -120,7 +127,7 @@ class ForgetToolHandlerTest {
                 0, "c4", "forget",
                 "{\"description\":\"  \"}");
 
-        ToolCallResult result = handler.execute(call, context).join();
+        ToolCallResult result = handler.execute(call, globalContext).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
     }
@@ -131,12 +138,12 @@ class ForgetToolHandlerTest {
                 0, "c6", "forget",
                 "{\"description\":null}");
 
-        ToolCallResult result = handler.execute(call, context).join();
+        ToolCallResult result = handler.execute(call, globalContext).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("description");
-        verify(memoryService, never()).forgetByDescription(any(), any(), any());
+        verify(memoryService, never()).forgetByDescription(any(), any(), any(), any());
     }
 
     @Test
@@ -144,22 +151,53 @@ class ForgetToolHandlerTest {
         var call = new AccumulatedToolCall(
                 0, "c5", "forget", "not-json");
 
-        ToolCallResult result = handler.execute(call, context).join();
+        ToolCallResult result = handler.execute(call, globalContext).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
     }
 
     @Test
     void executePreservesCallId() {
-        when(memoryService.forgetByDescription(any(), any(), any()))
+        when(memoryService.forgetByDescription(any(), any(), any(), any()))
                 .thenReturn(0);
 
         var call = new AccumulatedToolCall(
                 0, "call_99", "forget",
                 "{\"description\":\"test\"}");
 
-        ToolCallResult result = handler.execute(call, context).join();
+        ToolCallResult result = handler.execute(call, globalContext).join();
 
         assertThat(result.toolCallId()).isEqualTo("call_99");
+    }
+
+    @Test
+    void executePassesProjectIdFromContext() {
+        when(memoryService.forgetByDescription(
+                eq("tenant"), eq("user"), eq(PROJECT), eq("my email")))
+                .thenReturn(1);
+
+        var call = new AccumulatedToolCall(
+                0, "c7", "forget",
+                "{\"description\":\"my email\"}");
+
+        ToolCallResult result = handler.execute(call, projectContext).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        verify(memoryService).forgetByDescription("tenant", "user", PROJECT, "my email");
+    }
+
+    @Test
+    void executeWithGlobalContextPassesNullProjectId() {
+        when(memoryService.forgetByDescription(
+                eq("tenant"), eq("user"), isNull(), eq("test")))
+                .thenReturn(0);
+
+        var call = new AccumulatedToolCall(
+                0, "c8", "forget",
+                "{\"description\":\"test\"}");
+
+        handler.execute(call, globalContext).join();
+
+        verify(memoryService).forgetByDescription("tenant", "user", null, "test");
     }
 }

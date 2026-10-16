@@ -22,8 +22,11 @@ public interface UserFactRepository extends JpaRepository<UserFact, String> {
 
     long countByTenantIdAndUserIdAndForgottenFalse(String tenantId, String userId);
 
-    List<UserFact> findAllByTenantIdAndUserIdAndForgottenFalseOrderByCreatedAtDesc(
+    List<UserFact> findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
             String tenantId, String userId);
+
+    List<UserFact> findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
+            String tenantId, String userId, String projectId);
 
     Optional<UserFact> findByIdAndTenantIdAndUserId(String id, String tenantId, String userId);
 }

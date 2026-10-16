@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.llm.LlmRole;
@@ -31,6 +32,7 @@ class DurableUserFactsProviderTest {
 
     private static final String TENANT = "t1";
     private static final String USER = "u1";
+    private static final String PROJECT = "proj-1";
 
     private PersonalMemoryService memoryService;
     private DurableUserFactsProvider provider;
@@ -62,11 +64,11 @@ class DurableUserFactsProviderTest {
     @Test
     void provideReturnsEmptyWhenNoFactsStored() {
         when(memoryService.retrieveForContext(
-                eq(TENANT), eq(USER), isNull(),
+                eq(TENANT), eq(USER), isNull(), isNull(),
                 eq(PersonalMemoryService.DEFAULT_TOP_K)))
                 .thenReturn(List.of());
 
-        AssemblyContext ctx = context();
+        AssemblyContext ctx = globalContext();
         ContentBlock block = provider.provide(ctx, 500);
 
         assertThat(block.included()).isFalse();
@@ -80,11 +82,11 @@ class DurableUserFactsProviderTest {
         UserFact b = new UserFact(TENANT, USER, "Lives in Berlin", "location", null, null, null);
 
         when(memoryService.retrieveForContext(
-                eq(TENANT), eq(USER), isNull(),
+                eq(TENANT), eq(USER), isNull(), isNull(),
                 eq(PersonalMemoryService.DEFAULT_TOP_K)))
                 .thenReturn(List.of(a, b));
 
-        ContentBlock block = provider.provide(context(), 500);
+        ContentBlock block = provider.provide(globalContext(), 500);
 
         assertThat(block.included()).isTrue();
         assertThat(block.messages()).hasSize(1);
@@ -102,11 +104,11 @@ class DurableUserFactsProviderTest {
         UserFact b = new UserFact(TENANT, USER, "fact b", "general", null, null, null);
 
         when(memoryService.retrieveForContext(
-                eq(TENANT), eq(USER), isNull(),
+                eq(TENANT), eq(USER), isNull(), isNull(),
                 eq(PersonalMemoryService.DEFAULT_TOP_K)))
                 .thenReturn(List.of(a, b));
 
-        ContentBlock block = provider.provide(context(), 500);
+        ContentBlock block = provider.provide(globalContext(), 500);
 
         assertThat(block.itemCount()).isEqualTo(2);
         assertThat(block.confidence()).isEqualTo(1.0);
@@ -118,11 +120,11 @@ class DurableUserFactsProviderTest {
                 TENANT, USER, "fact", "general", null, null, null);
 
         when(memoryService.retrieveForContext(
-                eq(TENANT), eq(USER), isNull(),
+                eq(TENANT), eq(USER), isNull(), isNull(),
                 eq(PersonalMemoryService.DEFAULT_TOP_K)))
                 .thenReturn(List.of(fact));
 
-        ContentBlock block = provider.provide(context(), 500);
+        ContentBlock block = provider.provide(globalContext(), 500);
 
         assertThat(block.tokenCount()).isGreaterThan(0);
     }
@@ -135,11 +137,11 @@ class DurableUserFactsProviderTest {
         UserFact c = new UserFact(TENANT, USER, longContent, "general", null, null, null);
 
         when(memoryService.retrieveForContext(
-                eq(TENANT), eq(USER), isNull(),
+                eq(TENANT), eq(USER), isNull(), isNull(),
                 eq(PersonalMemoryService.DEFAULT_TOP_K)))
                 .thenReturn(List.of(a, b, c));
 
-        ContentBlock block = provider.provide(context(), 50);
+        ContentBlock block = provider.provide(globalContext(), 50);
 
         assertThat(block.included()).isTrue();
         assertThat(block.itemCount()).isLessThan(3);
@@ -152,11 +154,11 @@ class DurableUserFactsProviderTest {
                 TENANT, USER, longContent, "general", null, null, null);
 
         when(memoryService.retrieveForContext(
-                eq(TENANT), eq(USER), isNull(),
+                eq(TENANT), eq(USER), isNull(), isNull(),
                 eq(PersonalMemoryService.DEFAULT_TOP_K)))
                 .thenReturn(List.of(fact));
 
-        ContentBlock block = provider.provide(context(), 1);
+        ContentBlock block = provider.provide(globalContext(), 1);
 
         assertThat(block.included()).isTrue();
         assertThat(block.itemCount()).isEqualTo(1);
@@ -165,13 +167,15 @@ class DurableUserFactsProviderTest {
     @Test
     void provideUsesNullQueryForRecencyRetrieval() {
         when(memoryService.retrieveForContext(
-                eq(TENANT), eq(USER), isNull(),
+                eq(TENANT), eq(USER), isNull(), isNull(),
                 eq(PersonalMemoryService.DEFAULT_TOP_K)))
                 .thenReturn(List.of());
 
-        provider.provide(context(), 500);
+        provider.provide(globalContext(), 500);
 
-        // query argument is null — verified by the isNull() matcher above
+        verify(memoryService).retrieveForContext(
+                eq(TENANT), eq(USER), isNull(), isNull(),
+                eq(PersonalMemoryService.DEFAULT_TOP_K));
     }
 
     @Test
@@ -181,8 +185,60 @@ class DurableUserFactsProviderTest {
         assertThat(cls.defaultBudgetTokens()).isEqualTo(500);
     }
 
-    private AssemblyContext context() {
+    @Test
+    void providePassesProjectIdFromContext() {
+        when(memoryService.retrieveForContext(
+                eq(TENANT), eq(USER), eq(PROJECT), isNull(),
+                eq(PersonalMemoryService.DEFAULT_TOP_K)))
+                .thenReturn(List.of());
+
+        provider.provide(projectContext(), 500);
+
+        verify(memoryService).retrieveForContext(
+                eq(TENANT), eq(USER), eq(PROJECT), isNull(),
+                eq(PersonalMemoryService.DEFAULT_TOP_K));
+    }
+
+    @Test
+    void provideWithProjectContextForwardsProjectId() {
+        UserFact globalFact = new UserFact(TENANT, USER, "global", "general", null, null, null);
+        UserFact projectFact = new UserFact(TENANT, USER, "project", "general", null, PROJECT, null);
+
+        when(memoryService.retrieveForContext(
+                eq(TENANT), eq(USER), eq(PROJECT), isNull(),
+                eq(PersonalMemoryService.DEFAULT_TOP_K)))
+                .thenReturn(List.of(globalFact, projectFact));
+
+        ContentBlock block = provider.provide(projectContext(), 500);
+
+        assertThat(block.included()).isTrue();
+        assertThat(block.itemCount()).isEqualTo(2);
+        String content = block.messages().getFirst().content();
+        assertThat(content).contains("- global");
+        assertThat(content).contains("- project");
+    }
+
+    @Test
+    void provideWithGlobalContextPassesNullProjectId() {
+        when(memoryService.retrieveForContext(
+                eq(TENANT), eq(USER), isNull(), isNull(),
+                eq(PersonalMemoryService.DEFAULT_TOP_K)))
+                .thenReturn(List.of());
+
+        provider.provide(globalContext(), 500);
+
+        verify(memoryService).retrieveForContext(
+                eq(TENANT), eq(USER), isNull(), isNull(),
+                eq(PersonalMemoryService.DEFAULT_TOP_K));
+    }
+
+    private AssemblyContext globalContext() {
         return new AssemblyContext(
                 TENANT, USER, null, "corr", "model", 8192, 1024, "chat");
+    }
+
+    private AssemblyContext projectContext() {
+        return new AssemblyContext(
+                TENANT, USER, PROJECT, "corr", "model", 8192, 1024, "chat");
     }
 }
