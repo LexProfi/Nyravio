@@ -129,7 +129,7 @@ public class ContextAssembler {
                 userId,
                 projectId,
                 route.correlationId(),
-                normalizeModelId(request.modelIdentifier()),
+                request.modelIdentifier(),
                 properties.totalContextBudget(),
                 properties.reservedOutputBudget(),
                 chatId);
@@ -573,7 +573,7 @@ public class ContextAssembler {
         var record = new AssemblyTelemetryRecord(
                 context.correlationId(),
                 null,
-                context.modelIdentifier(),
+                normalizeModelId(context.modelIdentifier()),
                 totalPromptTokens,
                 context.reservedOutputTokens(),
                 effectiveBudget,

@@ -83,12 +83,6 @@ public class SystemPromptProvider implements ContentProvider {
         String assembled = assemble(
                 tenantPrompt, modelPrompt, threadOverride, appendMode);
 
-        if (assembled.isEmpty()) {
-            return new ContentBlock(
-                    ContentClass.BASE_INSTRUCTIONS,
-                    List.of(), 0, 0, 1.0, null, false);
-        }
-
         MessageEntry message = new MessageEntry(
                 LlmRole.SYSTEM, assembled, null, null);
         List<MessageEntry> messages = List.of(message);
