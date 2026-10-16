@@ -126,6 +126,20 @@ class ForgetToolHandlerTest {
     }
 
     @Test
+    void executeReturnsFailureWhenDescriptionIsJsonNull() {
+        var call = new AccumulatedToolCall(
+                0, "c6", "forget",
+                "{\"description\":null}");
+
+        ToolCallResult result = handler.execute(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("description");
+        verify(memoryService, never()).forgetByDescription(any(), any(), any());
+    }
+
+    @Test
     void executeReturnsFailureOnMalformedJson() {
         var call = new AccumulatedToolCall(
                 0, "c5", "forget", "not-json");

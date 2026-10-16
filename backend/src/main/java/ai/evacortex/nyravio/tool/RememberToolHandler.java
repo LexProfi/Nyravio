@@ -80,7 +80,7 @@ public class RememberToolHandler implements BuiltInToolHandler {
             JsonNode args = objectMapper.readTree(call.arguments());
 
             JsonNode factNode = args.get("fact");
-            if (factNode == null || factNode.asString().isBlank()) {
+            if (factNode == null || factNode.isNull() || factNode.asString().isBlank()) {
                 return CompletableFuture.completedFuture(
                         new ToolCallResult.Failure(
                                 call.toolCallId(), call.name(),

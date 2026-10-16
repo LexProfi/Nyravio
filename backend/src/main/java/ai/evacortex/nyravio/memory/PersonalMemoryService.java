@@ -122,6 +122,10 @@ public class PersonalMemoryService {
             }
         }
 
+        if (matches.isEmpty()) {
+            return 0;
+        }
+
         Instant now = Instant.now();
         for (UserFact fact : matches) {
             fact.setForgotten(true);

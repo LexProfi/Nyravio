@@ -155,6 +155,21 @@ class RememberToolHandlerTest {
     }
 
     @Test
+    void executeReturnsFailureWhenFactIsJsonNull() {
+        var call = new AccumulatedToolCall(
+                0, "c7", "remember",
+                "{\"fact\":null}");
+
+        ToolCallResult result = handler.execute(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("fact");
+        verify(memoryService, never()).storeFact(
+                any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
     void executeReturnsFailureOnMalformedJson() {
         var call = new AccumulatedToolCall(
                 0, "c6", "remember", "not-json");

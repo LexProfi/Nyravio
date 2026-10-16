@@ -76,7 +76,7 @@ public class ForgetToolHandler implements BuiltInToolHandler {
             JsonNode args = objectMapper.readTree(call.arguments());
 
             JsonNode descNode = args.get("description");
-            if (descNode == null || descNode.asString().isBlank()) {
+            if (descNode == null || descNode.isNull() || descNode.asString().isBlank()) {
                 return CompletableFuture.completedFuture(
                         new ToolCallResult.Failure(
                                 call.toolCallId(), call.name(),
