@@ -18,11 +18,19 @@ import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import ai.evacortex.nyravio.memory.PersonalMemoryService;
+import ai.evacortex.nyravio.memory.UserFact;
 import java.util.concurrent.CompletableFuture;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 @Service
 public class RememberToolHandler implements BuiltInToolHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(RememberToolHandler.class);
 
     static final String TOOL_NAME = "remember";
 
@@ -39,6 +47,15 @@ public class RememberToolHandler implements BuiltInToolHandler {
 
     private static final ToolDefinition DEFINITION =
             new ToolDefinition(TOOL_NAME, DESCRIPTION, PARAMETERS_SCHEMA);
+
+    private final PersonalMemoryService memoryService;
+    private final ObjectMapper objectMapper;
+
+    public RememberToolHandler(PersonalMemoryService memoryService,
+                               ObjectMapper objectMapper) {
+        this.memoryService = memoryService;
+        this.objectMapper = objectMapper;
+    }
 
     @Override
     public String toolName() {
@@ -59,9 +76,42 @@ public class RememberToolHandler implements BuiltInToolHandler {
     public CompletableFuture<ToolCallResult> execute(
             AccumulatedToolCall call,
             ToolDispatchContext context) {
-        return CompletableFuture.completedFuture(
-                new ToolCallResult.Failure(
-                        call.toolCallId(), call.name(),
-                        "Personal memory service is not configured"));
+        try {
+            JsonNode args = objectMapper.readTree(call.arguments());
+
+            JsonNode factNode = args.get("fact");
+            if (factNode == null || factNode.asString().isBlank()) {
+                return CompletableFuture.completedFuture(
+                        new ToolCallResult.Failure(
+                                call.toolCallId(), call.name(),
+                                "Missing required parameter: fact"));
+            }
+
+            String fact = factNode.asString();
+            JsonNode categoryNode = args.get("category");
+            String category = categoryNode != null && !categoryNode.isNull()
+                    ? categoryNode.asString() : null;
+
+            UserFact stored = memoryService.storeFact(
+                    context.tenantId(), context.userId(), fact, category,
+                    context.conversationId(), context.projectId(), null);
+
+            if (stored == null) {
+                return CompletableFuture.completedFuture(
+                        new ToolCallResult.Failure(
+                                call.toolCallId(), call.name(),
+                                "Memory storage limit reached or invalid content"));
+            }
+
+            return CompletableFuture.completedFuture(
+                    new ToolCallResult.Success(
+                            call.toolCallId(), call.name(), "ok"));
+        } catch (Exception ex) {
+            log.error("Failed to execute remember tool", ex);
+            return CompletableFuture.completedFuture(
+                    new ToolCallResult.Failure(
+                            call.toolCallId(), call.name(),
+                            "Internal error processing remember request"));
+        }
     }
 }

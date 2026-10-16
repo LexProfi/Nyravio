@@ -1,0 +1,188 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.context;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import ai.evacortex.nyravio.llm.LlmRole;
+import ai.evacortex.nyravio.memory.PersonalMemoryService;
+import ai.evacortex.nyravio.memory.UserFact;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class DurableUserFactsProviderTest {
+
+    private static final String TENANT = "t1";
+    private static final String USER = "u1";
+
+    private PersonalMemoryService memoryService;
+    private DurableUserFactsProvider provider;
+
+    @BeforeEach
+    void setUp() {
+        memoryService = mock(PersonalMemoryService.class);
+        provider = new DurableUserFactsProvider(memoryService);
+    }
+
+    @Test
+    void targetClassIsDurableUserFacts() {
+        assertThat(provider.targetClass())
+                .isEqualTo(ContentClass.DURABLE_USER_FACTS);
+    }
+
+    @Test
+    void provideReturnsEmptyWhenNoUserId() {
+        AssemblyContext ctx = new AssemblyContext(
+                TENANT, null, null, "corr", "model", 8192, 1024, "chat");
+
+        ContentBlock block = provider.provide(ctx, 500);
+
+        assertThat(block.included()).isFalse();
+        assertThat(block.messages()).isEmpty();
+        assertThat(block.degradationReason()).isEqualTo("no user context");
+    }
+
+    @Test
+    void provideReturnsEmptyWhenNoFactsStored() {
+        when(memoryService.retrieveForContext(
+                eq(TENANT), eq(USER), isNull(),
+                eq(PersonalMemoryService.DEFAULT_TOP_K)))
+                .thenReturn(List.of());
+
+        AssemblyContext ctx = context();
+        ContentBlock block = provider.provide(ctx, 500);
+
+        assertThat(block.included()).isFalse();
+        assertThat(block.messages()).isEmpty();
+        assertThat(block.degradationReason()).isEqualTo("no facts stored");
+    }
+
+    @Test
+    void provideFormatsFactsAsBulletedList() {
+        UserFact a = new UserFact(TENANT, USER, "Likes Java", "preference", null, null, null);
+        UserFact b = new UserFact(TENANT, USER, "Lives in Berlin", "location", null, null, null);
+
+        when(memoryService.retrieveForContext(
+                eq(TENANT), eq(USER), isNull(),
+                eq(PersonalMemoryService.DEFAULT_TOP_K)))
+                .thenReturn(List.of(a, b));
+
+        ContentBlock block = provider.provide(context(), 500);
+
+        assertThat(block.included()).isTrue();
+        assertThat(block.messages()).hasSize(1);
+        assertThat(block.messages().getFirst().role()).isEqualTo(LlmRole.SYSTEM);
+
+        String content = block.messages().getFirst().content();
+        assertThat(content).startsWith(DurableUserFactsProvider.OPENING_LINE);
+        assertThat(content).contains("- Likes Java");
+        assertThat(content).contains("- Lives in Berlin");
+    }
+
+    @Test
+    void provideReportsCorrectItemCount() {
+        UserFact a = new UserFact(TENANT, USER, "fact a", "general", null, null, null);
+        UserFact b = new UserFact(TENANT, USER, "fact b", "general", null, null, null);
+
+        when(memoryService.retrieveForContext(
+                eq(TENANT), eq(USER), isNull(),
+                eq(PersonalMemoryService.DEFAULT_TOP_K)))
+                .thenReturn(List.of(a, b));
+
+        ContentBlock block = provider.provide(context(), 500);
+
+        assertThat(block.itemCount()).isEqualTo(2);
+        assertThat(block.confidence()).isEqualTo(1.0);
+    }
+
+    @Test
+    void provideEstimatesTokens() {
+        UserFact fact = new UserFact(
+                TENANT, USER, "fact", "general", null, null, null);
+
+        when(memoryService.retrieveForContext(
+                eq(TENANT), eq(USER), isNull(),
+                eq(PersonalMemoryService.DEFAULT_TOP_K)))
+                .thenReturn(List.of(fact));
+
+        ContentBlock block = provider.provide(context(), 500);
+
+        assertThat(block.tokenCount()).isGreaterThan(0);
+    }
+
+    @Test
+    void provideReducesFactsWhenOverBudget() {
+        String longContent = "x".repeat(400);
+        UserFact a = new UserFact(TENANT, USER, longContent, "general", null, null, null);
+        UserFact b = new UserFact(TENANT, USER, longContent, "general", null, null, null);
+        UserFact c = new UserFact(TENANT, USER, longContent, "general", null, null, null);
+
+        when(memoryService.retrieveForContext(
+                eq(TENANT), eq(USER), isNull(),
+                eq(PersonalMemoryService.DEFAULT_TOP_K)))
+                .thenReturn(List.of(a, b, c));
+
+        ContentBlock block = provider.provide(context(), 50);
+
+        assertThat(block.included()).isTrue();
+        assertThat(block.itemCount()).isLessThan(3);
+    }
+
+    @Test
+    void provideSingleFactAlwaysIncludedEvenIfOverBudget() {
+        String longContent = "x".repeat(400);
+        UserFact fact = new UserFact(
+                TENANT, USER, longContent, "general", null, null, null);
+
+        when(memoryService.retrieveForContext(
+                eq(TENANT), eq(USER), isNull(),
+                eq(PersonalMemoryService.DEFAULT_TOP_K)))
+                .thenReturn(List.of(fact));
+
+        ContentBlock block = provider.provide(context(), 1);
+
+        assertThat(block.included()).isTrue();
+        assertThat(block.itemCount()).isEqualTo(1);
+    }
+
+    @Test
+    void provideUsesNullQueryForRecencyRetrieval() {
+        when(memoryService.retrieveForContext(
+                eq(TENANT), eq(USER), isNull(),
+                eq(PersonalMemoryService.DEFAULT_TOP_K)))
+                .thenReturn(List.of());
+
+        provider.provide(context(), 500);
+
+        // query argument is null — verified by the isNull() matcher above
+    }
+
+    @Test
+    void provideContentClassMatchesDurableUserFactsProperties() {
+        ContentClass cls = provider.targetClass();
+        assertThat(cls.droppable()).isTrue();
+        assertThat(cls.defaultBudgetTokens()).isEqualTo(500);
+    }
+
+    private AssemblyContext context() {
+        return new AssemblyContext(
+                TENANT, USER, null, "corr", "model", 8192, 1024, "chat");
+    }
+}

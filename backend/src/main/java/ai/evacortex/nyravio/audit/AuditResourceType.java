@@ -35,5 +35,6 @@ public enum AuditResourceType {
     FEDERATION_PROVIDER,
     PERMISSION,
     THREAD,
-    MESSAGE
+    MESSAGE,
+    USER_FACT
 }

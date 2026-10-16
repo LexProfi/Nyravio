@@ -15,19 +15,38 @@
 package ai.evacortex.nyravio.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import ai.evacortex.nyravio.memory.PersonalMemoryService;
+import ai.evacortex.nyravio.memory.UserFact;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.ObjectMapper;
 
 class RememberToolHandlerTest {
 
-    private final RememberToolHandler handler = new RememberToolHandler();
+    private PersonalMemoryService memoryService;
+    private RememberToolHandler handler;
 
     private final ToolDispatchContext context =
             new ToolDispatchContext(
-                    "tenant", "user", null, "corr", null);
+                    "tenant", "user", "proj", "corr", "conv");
+
+    @BeforeEach
+    void setUp() {
+        memoryService = mock(PersonalMemoryService.class);
+        handler = new RememberToolHandler(
+                memoryService, new ObjectMapper());
+    }
 
     @Test
     void toolName() {
@@ -55,28 +74,107 @@ class RememberToolHandlerTest {
     }
 
     @Test
-    void executeReturnsFailure() {
+    void executeStoresFactSuccessfully() {
+        UserFact stored = new UserFact(
+                "tenant", "user", "Prefers Rust", "preference",
+                "conv", "proj", null);
+        when(memoryService.storeFact(
+                eq("tenant"), eq("user"), eq("Prefers Rust"),
+                eq("preference"), eq("conv"), eq("proj"), isNull()))
+                .thenReturn(stored);
+
         var call = new AccumulatedToolCall(
                 0, "c1", "remember",
-                "{\"fact\":\"The user prefers Rust\"}");
+                "{\"fact\":\"Prefers Rust\",\"category\":\"preference\"}");
 
-        ToolCallResult result =
-                handler.execute(call, context).join();
+        ToolCallResult result = handler.execute(call, context).join();
 
-        assertThat(result)
-                .isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        assertThat(((ToolCallResult.Success) result).content()).isEqualTo("ok");
+    }
+
+    @Test
+    void executeWithoutCategoryPassesNull() {
+        UserFact stored = new UserFact(
+                "tenant", "user", "Likes dogs", "uncategorized",
+                "conv", "proj", null);
+        when(memoryService.storeFact(
+                eq("tenant"), eq("user"), eq("Likes dogs"),
+                isNull(), eq("conv"), eq("proj"), isNull()))
+                .thenReturn(stored);
+
+        var call = new AccumulatedToolCall(
+                0, "c2", "remember",
+                "{\"fact\":\"Likes dogs\"}");
+
+        ToolCallResult result = handler.execute(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+    }
+
+    @Test
+    void executeReturnsFailureWhenFactMissing() {
+        var call = new AccumulatedToolCall(
+                0, "c3", "remember", "{}");
+
+        ToolCallResult result = handler.execute(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
-                .contains("memory")
-                .contains("not configured");
+                .contains("fact");
+        verify(memoryService, never()).storeFact(
+                any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void executeReturnsFailureWhenFactBlank() {
+        var call = new AccumulatedToolCall(
+                0, "c4", "remember",
+                "{\"fact\":\"  \"}");
+
+        ToolCallResult result = handler.execute(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+    }
+
+    @Test
+    void executeReturnsFailureWhenAtCapacity() {
+        when(memoryService.storeFact(
+                any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(null);
+
+        var call = new AccumulatedToolCall(
+                0, "c5", "remember",
+                "{\"fact\":\"something\"}");
+
+        ToolCallResult result = handler.execute(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("limit");
+    }
+
+    @Test
+    void executeReturnsFailureOnMalformedJson() {
+        var call = new AccumulatedToolCall(
+                0, "c6", "remember", "not-json");
+
+        ToolCallResult result = handler.execute(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
     }
 
     @Test
     void executePreservesCallId() {
-        var call = new AccumulatedToolCall(
-                0, "call_42", "remember", "{}");
+        when(memoryService.storeFact(
+                any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(null);
 
-        ToolCallResult result =
-                handler.execute(call, context).join();
+        var call = new AccumulatedToolCall(
+                0, "call_42", "remember",
+                "{\"fact\":\"test\"}");
+
+        ToolCallResult result = handler.execute(call, context).join();
 
         assertThat(result.toolCallId()).isEqualTo("call_42");
     }

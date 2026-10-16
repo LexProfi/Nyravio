@@ -48,5 +48,7 @@ public enum AuditAction {
     REAUTH_FAILED,
     SSO_LOGGED_IN,
     SOFT_DELETED,
-    RESTORED
+    RESTORED,
+    FACT_STORED,
+    FACT_FORGOTTEN
 }

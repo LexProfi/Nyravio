@@ -1,0 +1,230 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.memory;
+
+import ai.evacortex.nyravio.audit.AuditAction;
+import ai.evacortex.nyravio.audit.AuditEntry;
+import ai.evacortex.nyravio.audit.AuditResourceType;
+import ai.evacortex.nyravio.audit.AuditService;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.Set;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class PersonalMemoryService {
+
+    static final int MAX_FACTS_PER_USER = 500;
+    static final int MAX_CONTENT_LENGTH = 2000;
+    public static final int DEFAULT_TOP_K = 10;
+
+    static final Set<String> KNOWN_CATEGORIES = Set.of(
+            "identity",
+            "profession",
+            "project",
+            "preference",
+            "relationship",
+            "location",
+            "technical_skill",
+            "communication_style",
+            "uncategorized",
+            "general"
+    );
+
+    private final UserFactRepository repository;
+    private final AuditService auditService;
+
+    public PersonalMemoryService(UserFactRepository repository, AuditService auditService) {
+        this.repository = repository;
+        this.auditService = auditService;
+    }
+
+    @Transactional
+    public UserFact storeFact(String tenantId, String userId, String content,
+                              String category, String conversationId,
+                              String projectId, Double confidence) {
+        if (content == null || content.isBlank()) {
+            return null;
+        }
+        if (content.length() > MAX_CONTENT_LENGTH) {
+            return null;
+        }
+
+        String normalizedCategory = normalizeCategory(category);
+
+        long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
+        if (activeCount >= MAX_FACTS_PER_USER) {
+            return null;
+        }
+
+        UserFact fact = new UserFact(
+                tenantId, userId, content, normalizedCategory,
+                conversationId, projectId, confidence);
+        repository.save(fact);
+
+        auditService.record(
+                AuditEntry.builder(tenantId, AuditAction.FACT_STORED, AuditResourceType.USER_FACT)
+                        .actorId(userId)
+                        .resourceId(fact.getId())
+                        .build());
+
+        return fact;
+    }
+
+    @Transactional
+    public int forgetByDescription(String tenantId, String userId, String description) {
+        if (description == null || description.isBlank()) {
+            return 0;
+        }
+
+        List<UserFact> activeFacts = repository
+                .findAllByTenantIdAndUserIdAndForgottenFalseOrderByCreatedAtDesc(tenantId, userId);
+
+        String[] rawKeywords = description.toLowerCase(Locale.ROOT).split("\\s+");
+        List<String> keywords = new ArrayList<>();
+        for (String kw : rawKeywords) {
+            if (!kw.isEmpty()) {
+                keywords.add(kw);
+            }
+        }
+        if (keywords.isEmpty()) {
+            return 0;
+        }
+
+        List<UserFact> matches = new ArrayList<>();
+        for (UserFact fact : activeFacts) {
+            String lower = fact.getContent().toLowerCase(Locale.ROOT);
+            boolean allMatch = true;
+            for (String keyword : keywords) {
+                if (!lower.contains(keyword)) {
+                    allMatch = false;
+                    break;
+                }
+            }
+            if (allMatch) {
+                matches.add(fact);
+            }
+        }
+
+        Instant now = Instant.now();
+        for (UserFact fact : matches) {
+            fact.setForgotten(true);
+            fact.setForgottenAt(now);
+        }
+        repository.saveAll(matches);
+
+        for (UserFact fact : matches) {
+            auditService.record(
+                    AuditEntry.builder(tenantId, AuditAction.FACT_FORGOTTEN, AuditResourceType.USER_FACT)
+                            .actorId(userId)
+                            .resourceId(fact.getId())
+                            .build());
+        }
+
+        return matches.size();
+    }
+
+    @Transactional
+    public boolean forgetById(String tenantId, String userId, String factId) {
+        Optional<UserFact> found = repository.findByIdAndTenantIdAndUserId(factId, tenantId, userId);
+        if (found.isEmpty() || found.get().isForgotten()) {
+            return false;
+        }
+
+        UserFact fact = found.get();
+        fact.setForgotten(true);
+        fact.setForgottenAt(Instant.now());
+        repository.save(fact);
+
+        auditService.record(
+                AuditEntry.builder(tenantId, AuditAction.FACT_FORGOTTEN, AuditResourceType.USER_FACT)
+                        .actorId(userId)
+                        .resourceId(fact.getId())
+                        .build());
+
+        return true;
+    }
+
+    @Transactional(readOnly = true)
+    public List<UserFact> retrieveForContext(String tenantId, String userId,
+                                             String query, int topK) {
+        List<UserFact> activeFacts = repository
+                .findAllByTenantIdAndUserIdAndForgottenFalseOrderByCreatedAtDesc(tenantId, userId);
+
+        if (activeFacts.isEmpty()) {
+            return List.of();
+        }
+
+        if (query == null || query.isBlank()) {
+            return activeFacts.subList(0, Math.min(topK, activeFacts.size()));
+        }
+
+        String[] keywords = query.toLowerCase(Locale.ROOT).split("\\s+");
+
+        record ScoredFact(UserFact fact, int score) {}
+        List<ScoredFact> scored = new ArrayList<>(activeFacts.size());
+
+        for (UserFact fact : activeFacts) {
+            String lower = fact.getContent().toLowerCase(Locale.ROOT);
+            int score = 0;
+            for (String keyword : keywords) {
+                if (!keyword.isEmpty() && lower.contains(keyword)) {
+                    score++;
+                }
+            }
+            scored.add(new ScoredFact(fact, score));
+        }
+
+        scored.removeIf(sf -> sf.score() == 0);
+
+        if (scored.isEmpty()) {
+            return List.of();
+        }
+
+        scored.sort((a, b) -> {
+            if (a.score() != b.score()) {
+                return Integer.compare(b.score(), a.score());
+            }
+            return b.fact().getCreatedAt().compareTo(a.fact().getCreatedAt());
+        });
+
+        int limit = Math.min(topK, scored.size());
+        List<UserFact> result = new ArrayList<>(limit);
+        for (int i = 0; i < limit; i++) {
+            result.add(scored.get(i).fact());
+        }
+        return result;
+    }
+
+    @Transactional(readOnly = true)
+    public long countActiveFacts(String tenantId, String userId) {
+        return repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
+    }
+
+    String normalizeCategory(String category) {
+        if (category == null || category.isBlank()) {
+            return "uncategorized";
+        }
+        String lower = category.toLowerCase(Locale.ROOT).strip();
+        if (KNOWN_CATEGORIES.contains(lower)) {
+            return lower;
+        }
+        return "general";
+    }
+}
