@@ -30,9 +30,6 @@ import org.springframework.stereotype.Service;
 @Service
 public class ContextAssembler {
 
-    static final String SOFT_COMPRESSION_NOTE =
-            "Note: conversation context has been condensed."
-                    + " Be concise in your response.";
     static final String HARD_COMPRESSION_NOTE =
             "Note: significant context reduction applied."
                     + " Be very concise and focused.";
@@ -63,6 +60,11 @@ public class ContextAssembler {
     public ChatCompletionRequest assemble(
             ChatCompletionRequest request, ProviderRoute route) {
 
+        if (request.messages() == null
+                || request.messages().isEmpty()) {
+            return request;
+        }
+
         long startNanos = System.nanoTime();
 
         AssemblyContext context = buildContext(request, route);
@@ -84,7 +86,9 @@ public class ContextAssembler {
         BudgetPlan plan =
                 planner.plan(nonDroppableCost, toolDescriptionTokens);
 
-        List<ContentBlock> blocks = buildBlocks(classified, plan);
+        List<ContentBlock> blocks =
+                buildBlocks(classified, plan, context);
+        blocks = redistributeSurplus(blocks, classified, plan);
 
         List<MessageEntry> assembled = renderWindow(blocks);
 
@@ -219,7 +223,8 @@ public class ContextAssembler {
 
     private List<ContentBlock> buildBlocks(
             Map<ContentClass, List<MessageEntry>> classified,
-            BudgetPlan plan) {
+            BudgetPlan plan,
+            AssemblyContext context) {
 
         List<ContentBlock> blocks = new ArrayList<>();
 
@@ -227,7 +232,13 @@ public class ContextAssembler {
             ContentProvider provider = findProvider(cc);
             if (provider != null) {
                 int budget = plan.allocationFor(cc);
-                blocks.add(provider.provide(null, budget));
+                try {
+                    blocks.add(provider.provide(context, budget));
+                } catch (Exception e) {
+                    blocks.add(new ContentBlock(cc, List.of(), 0,
+                            0, 0.0,
+                            "error: " + e.getMessage(), false));
+                }
                 continue;
             }
 
@@ -263,7 +274,72 @@ public class ContextAssembler {
             blocks.add(buildDroppableBlock(cc, messages, plan));
         }
 
-        return List.copyOf(blocks);
+        return blocks;
+    }
+
+    private List<ContentBlock> redistributeSurplus(
+            List<ContentBlock> blocks,
+            Map<ContentClass, List<MessageEntry>> classified,
+            BudgetPlan plan) {
+
+        int surplus = 0;
+        for (ContentBlock block : blocks) {
+            ContentClass cc = block.contentClass();
+            if (cc.droppable()
+                    && cc != ContentClass.RECENT_RAW_HISTORY) {
+                int allocated = plan.allocationFor(cc);
+                if (block.tokenCount() < allocated) {
+                    surplus += allocated - block.tokenCount();
+                }
+            }
+        }
+
+        if (surplus <= 0) {
+            return blocks;
+        }
+
+        int historyIndex = -1;
+        for (int i = 0; i < blocks.size(); i++) {
+            if (blocks.get(i).contentClass()
+                    == ContentClass.RECENT_RAW_HISTORY) {
+                historyIndex = i;
+                break;
+            }
+        }
+
+        if (historyIndex < 0) {
+            return blocks;
+        }
+
+        ContentBlock historyBlock = blocks.get(historyIndex);
+        List<MessageEntry> historyMessages =
+                classified.getOrDefault(
+                        ContentClass.RECENT_RAW_HISTORY, List.of());
+
+        if (historyMessages.isEmpty()
+                || historyBlock.degradationReason() == null) {
+            return blocks;
+        }
+
+        int expandedBudget = plan.allocationFor(
+                ContentClass.RECENT_RAW_HISTORY) + surplus;
+        List<MessageEntry> retrimmed = trimToBudget(
+                ContentClass.RECENT_RAW_HISTORY,
+                historyMessages, expandedBudget);
+        int tokens = TokenEstimator.estimate(retrimmed);
+        boolean degraded =
+                retrimmed.size() < historyMessages.size();
+        String reason = degraded
+                ? "trimmed: " + retrimmed.size() + "/"
+                        + historyMessages.size() + " items"
+                : null;
+
+        List<ContentBlock> result = new ArrayList<>(blocks);
+        result.set(historyIndex, new ContentBlock(
+                ContentClass.RECENT_RAW_HISTORY, retrimmed,
+                tokens, retrimmed.size(), 1.0, reason,
+                !retrimmed.isEmpty()));
+        return result;
     }
 
     private ContentBlock buildDroppableBlock(
@@ -331,15 +407,20 @@ public class ContextAssembler {
             turns = new ArrayList<>(turns);
         }
 
-        while (!turns.isEmpty()) {
-            List<MessageEntry> flat = turns.stream()
-                    .flatMap(List::stream).toList();
-            if (TokenEstimator.estimate(flat) <= budget) {
-                return flat;
-            }
-            turns.removeFirst();
+        int totalTokens = 0;
+        for (List<MessageEntry> turn : turns) {
+            totalTokens += TokenEstimator.estimate(turn);
         }
-        return List.of();
+
+        while (!turns.isEmpty() && totalTokens > budget) {
+            totalTokens -= TokenEstimator.estimate(
+                    turns.removeFirst());
+        }
+
+        if (turns.isEmpty()) {
+            return List.of();
+        }
+        return turns.stream().flatMap(List::stream).toList();
     }
 
     private List<MessageEntry> trimReferencedTurns(
@@ -356,28 +437,36 @@ public class ContextAssembler {
             chains = new ArrayList<>(chains);
         }
 
-        while (!chains.isEmpty()) {
-            List<MessageEntry> flat = chains.stream()
-                    .flatMap(List::stream).toList();
-            if (TokenEstimator.estimate(flat) <= budget) {
-                return flat;
-            }
-            chains.removeFirst();
+        int totalTokens = 0;
+        for (List<MessageEntry> chain : chains) {
+            totalTokens += TokenEstimator.estimate(chain);
         }
-        return List.of();
+
+        while (!chains.isEmpty() && totalTokens > budget) {
+            totalTokens -= TokenEstimator.estimate(
+                    chains.removeFirst());
+        }
+
+        if (chains.isEmpty()) {
+            return List.of();
+        }
+        return chains.stream().flatMap(List::stream).toList();
     }
 
     private List<MessageEntry> trimOldestFirst(
             List<MessageEntry> messages, int budget) {
 
-        for (int start = 0; start < messages.size(); start++) {
-            List<MessageEntry> sub =
-                    messages.subList(start, messages.size());
-            if (TokenEstimator.estimate(sub) <= budget) {
-                return List.copyOf(sub);
-            }
+        int totalTokens = TokenEstimator.estimate(messages);
+        int start = 0;
+        while (start < messages.size() && totalTokens > budget) {
+            totalTokens -= TokenEstimator.estimateMessage(
+                    messages.get(start));
+            start++;
         }
-        return List.of();
+        if (start >= messages.size()) {
+            return List.of();
+        }
+        return List.copyOf(messages.subList(start, messages.size()));
     }
 
     List<List<MessageEntry>> groupIntoTurns(
@@ -433,7 +522,7 @@ public class ContextAssembler {
 
     String compressionNote(PressureMode mode) {
         return switch (mode) {
-            case SOFT_COMPRESSION -> SOFT_COMPRESSION_NOTE;
+            case SOFT_COMPRESSION -> null;
             case HARD_COMPRESSION -> HARD_COMPRESSION_NOTE;
             case EMERGENCY -> EMERGENCY_NOTE;
             case NORMAL -> null;

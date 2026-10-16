@@ -74,6 +74,12 @@ public record ContextEngineProperties(
                 || emergencyThreshold >= 1.0) {
             emergencyThreshold = DEFAULT_EMERGENCY_THRESHOLD;
         }
+        if (softCompressionThreshold >= hardCompressionThreshold
+                || hardCompressionThreshold >= emergencyThreshold) {
+            softCompressionThreshold = DEFAULT_SOFT_THRESHOLD;
+            hardCompressionThreshold = DEFAULT_HARD_THRESHOLD;
+            emergencyThreshold = DEFAULT_EMERGENCY_THRESHOLD;
+        }
         if (minimumChatSnippetScore <= 0.0
                 || minimumChatSnippetScore > 1.0) {
             minimumChatSnippetScore = DEFAULT_MIN_CHAT_SNIPPET_SCORE;

@@ -62,17 +62,25 @@ public enum ContentClass {
         return droppable;
     }
 
+    private static final List<ContentClass> RENDER_ORDER =
+            Arrays.stream(values())
+                    .sorted(Comparator.comparingInt(
+                            ContentClass::renderRank))
+                    .toList();
+
+    private static final List<ContentClass> STABILITY_DESC =
+            Arrays.stream(values())
+                    .filter(cc -> cc.stabilityRank > 0)
+                    .sorted(Comparator.comparingInt(
+                            ContentClass::stabilityRank)
+                            .reversed())
+                    .toList();
+
     public static List<ContentClass> sortedByRenderOrder() {
-        return Arrays.stream(values())
-                .sorted(Comparator.comparingInt(ContentClass::renderRank))
-                .toList();
+        return RENDER_ORDER;
     }
 
     public static List<ContentClass> sortedByStabilityDesc() {
-        return Arrays.stream(values())
-                .filter(cc -> cc.stabilityRank > 0)
-                .sorted(Comparator.comparingInt(ContentClass::stabilityRank)
-                        .reversed())
-                .toList();
+        return STABILITY_DESC;
     }
 }

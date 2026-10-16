@@ -183,7 +183,7 @@ class ContextEnginePipelineStageTest {
 
     @Test
     void enabledWithPressureInjectsNote() {
-        var stg = stage(enabledProps(25_000));
+        var stg = stage(enabledProps(22_000));
         ChatCompletionRequest request = simpleRequest();
 
         ChatCompletionRequest result =
@@ -192,7 +192,7 @@ class ContextEnginePipelineStageTest {
         boolean hasNote = result.messages().stream()
                 .anyMatch(m -> m.role() == LlmRole.DEVELOPER
                         && m.content() != null
-                        && m.content().contains("condensed"));
+                        && m.content().contains("significant"));
         assertThat(hasNote).isTrue();
     }
 }

@@ -33,16 +33,24 @@ public final class TokenEstimator {
         return (text.length() + CHARS_PER_TOKEN - 1) / CHARS_PER_TOKEN;
     }
 
+    public static int estimateMessage(MessageEntry msg) {
+        if (msg == null) {
+            return MESSAGE_OVERHEAD;
+        }
+        int tokens = estimate(msg.content()) + MESSAGE_OVERHEAD;
+        if (msg.toolCalls() != null) {
+            tokens += estimate(msg.toolCalls());
+        }
+        return tokens;
+    }
+
     public static int estimate(List<MessageEntry> messages) {
         if (messages == null || messages.isEmpty()) {
             return 0;
         }
         int total = 0;
         for (MessageEntry msg : messages) {
-            total += estimate(msg.content()) + MESSAGE_OVERHEAD;
-            if (msg.toolCalls() != null) {
-                total += estimate(msg.toolCalls());
-            }
+            total += estimateMessage(msg);
         }
         return total;
     }

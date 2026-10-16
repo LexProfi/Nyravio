@@ -166,6 +166,38 @@ class ContextEnginePropertiesTest {
     }
 
     @Test
+    void invertedThresholdsGetDefaults() {
+        var props = new ContextEngineProperties(
+                true, 128000, 4096, 20, 5,
+                0.90, 0.70, 0.95,
+                0.3, 0.3, 0.2, 2000, true,
+                200, 3600);
+
+        assertThat(props.softCompressionThreshold())
+                .isEqualTo(ContextEngineProperties.DEFAULT_SOFT_THRESHOLD);
+        assertThat(props.hardCompressionThreshold())
+                .isEqualTo(ContextEngineProperties.DEFAULT_HARD_THRESHOLD);
+        assertThat(props.emergencyThreshold())
+                .isEqualTo(ContextEngineProperties.DEFAULT_EMERGENCY_THRESHOLD);
+    }
+
+    @Test
+    void equalThresholdsGetDefaults() {
+        var props = new ContextEngineProperties(
+                true, 128000, 4096, 20, 5,
+                0.80, 0.80, 0.95,
+                0.3, 0.3, 0.2, 2000, true,
+                200, 3600);
+
+        assertThat(props.softCompressionThreshold())
+                .isEqualTo(ContextEngineProperties.DEFAULT_SOFT_THRESHOLD);
+        assertThat(props.hardCompressionThreshold())
+                .isEqualTo(ContextEngineProperties.DEFAULT_HARD_THRESHOLD);
+        assertThat(props.emergencyThreshold())
+                .isEqualTo(ContextEngineProperties.DEFAULT_EMERGENCY_THRESHOLD);
+    }
+
+    @Test
     void zeroScoresGetDefaults() {
         var props = new ContextEngineProperties(
                 false, 128000, 4096, 20, 5,

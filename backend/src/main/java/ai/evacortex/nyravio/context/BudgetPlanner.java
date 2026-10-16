@@ -103,7 +103,7 @@ public class BudgetPlanner {
             case SOFT_COMPRESSION ->
                     allocateSoftCompression(alloc);
             case HARD_COMPRESSION ->
-                    allocateHardCompression(alloc, availableForClasses);
+                    allocateHardCompression(alloc);
             case EMERGENCY ->
                     allocateEmergency(alloc, availableForClasses);
         }
@@ -137,8 +137,7 @@ public class BudgetPlanner {
     }
 
     private void allocateHardCompression(
-            Map<ContentClass, Integer> alloc,
-            int availableForClasses) {
+            Map<ContentClass, Integer> alloc) {
         for (ContentClass cc : ContentClass.values()) {
             if (!cc.droppable()) {
                 continue;

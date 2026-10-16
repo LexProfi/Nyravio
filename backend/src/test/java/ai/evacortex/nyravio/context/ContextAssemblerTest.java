@@ -267,7 +267,7 @@ class ContextAssemblerTest {
     }
 
     @Test
-    void softCompressionInjectsNote() {
+    void softCompressionDoesNotInjectNote() {
         var p = new ContextEngineProperties(
                 true, 25_000, 4096, 20, 5,
                 0.70, 0.85, 0.95,
@@ -279,9 +279,9 @@ class ContextAssemblerTest {
         ChatCompletionRequest result =
                 asm.assemble(request(msgs), route());
 
-        assertThat(result.messages())
-                .extracting(MessageEntry::content)
-                .contains(ContextAssembler.SOFT_COMPRESSION_NOTE);
+        boolean hasNote = result.messages().stream()
+                .anyMatch(m -> m.role() == LlmRole.DEVELOPER);
+        assertThat(hasNote).isFalse();
     }
 
     @Test
@@ -520,7 +520,7 @@ class ContextAssemblerTest {
     @Test
     void runtimeNoteAfterBaseInstructions() {
         var p = new ContextEngineProperties(
-                true, 25_000, 4096, 20, 5,
+                true, 22_000, 4096, 20, 5,
                 0.70, 0.85, 0.95,
                 0.3, 0.3, 0.2, 2000, true,
                 200, 3600);
@@ -700,7 +700,7 @@ class ContextAssemblerTest {
     @Test
     void compressionNoteInjectedUnderPressure() {
         var p = new ContextEngineProperties(
-                true, 25_000, 4096, 20, 5,
+                true, 22_000, 4096, 20, 5,
                 0.70, 0.85, 0.95,
                 0.3, 0.3, 0.2, 2000, true,
                 200, 3600);
@@ -713,7 +713,7 @@ class ContextAssemblerTest {
         boolean hasNote = result.messages().stream()
                 .anyMatch(m -> m.role() == LlmRole.DEVELOPER
                         && m.content() != null
-                        && m.content().contains("condensed"));
+                        && m.content().contains("significant"));
         assertThat(hasNote).isTrue();
     }
 
@@ -743,7 +743,7 @@ class ContextAssemblerTest {
     }
 
     @Test
-    void nullMessagesHandledGracefully() {
+    void nullMessagesReturnsRequestUnchanged() {
         var asm = assembler(props(128_000));
         var req = new ChatCompletionRequest(
                 "model", null, false, null, null,
@@ -751,7 +751,21 @@ class ContextAssemblerTest {
 
         ChatCompletionRequest result = asm.assemble(req, route());
 
-        assertThat(result.messages()).isEmpty();
+        assertThat(result).isSameAs(req);
+    }
+
+    @Test
+    void emptyMessagesReturnsRequestUnchangedNoTelemetry() {
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = assembler(props(128_000), buffer);
+        var req = new ChatCompletionRequest(
+                "model", List.of(), false, null, null,
+                List.of(), null, null, null, null, Map.of());
+
+        ChatCompletionRequest result = asm.assemble(req, route());
+
+        assertThat(result).isSameAs(req);
+        assertThat(buffer.recent(10)).isEmpty();
     }
 
     @Test
@@ -810,7 +824,7 @@ class ContextAssemblerTest {
         assertThat(asm.compressionNote(PressureMode.NORMAL))
                 .isNull();
         assertThat(asm.compressionNote(PressureMode.SOFT_COMPRESSION))
-                .isEqualTo(ContextAssembler.SOFT_COMPRESSION_NOTE);
+                .isNull();
         assertThat(asm.compressionNote(
                 PressureMode.HARD_COMPRESSION))
                 .isEqualTo(ContextAssembler.HARD_COMPRESSION_NOTE);
@@ -861,5 +875,119 @@ class ContextAssemblerTest {
         assertThat(chains).hasSize(2);
         assertThat(chains.get(0)).hasSize(2);
         assertThat(chains.get(1)).hasSize(3);
+    }
+
+    // ── Redistribution tests ───────────────────────────
+
+    @Test
+    void surplusBudgetRedistributedToRecentHistory() {
+        var p = props(128_000, 20, 5);
+        var asm = assembler(p);
+        String longMsg = "x".repeat(5000);
+
+        var msgs = List.of(
+                system("Sys"),
+                user(longMsg), assistant(longMsg),
+                user(longMsg), assistant(longMsg),
+                user(longMsg), assistant(longMsg),
+                user("Current"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        long historyMsgCount = result.messages().stream()
+                .filter(m -> longMsg.equals(m.content()))
+                .count();
+        assertThat(historyMsgCount)
+                .as("redistribution should recover trimmed history")
+                .isEqualTo(6);
+    }
+
+    @Test
+    void noRedistributionWhenHistoryFitsOriginalBudget() {
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = assembler(props(128_000), buffer);
+        var msgs = List.of(
+                system("Sys"),
+                user("Q1"), assistant("A1"),
+                user("Current"));
+
+        asm.assemble(request(msgs), route());
+
+        AssemblyTelemetryRecord record = buffer.recent(1).getFirst();
+        ClassDecision historyDecision =
+                record.classDecisions().stream()
+                        .filter(d -> d.contentClass()
+                                == ContentClass.RECENT_RAW_HISTORY)
+                        .findFirst().orElseThrow();
+        assertThat(historyDecision.degraded()).isFalse();
+    }
+
+    // ── Provider error handling tests ──────────────────
+
+    @Test
+    void providerErrorRecordedAsEmptyBlock() {
+        var p = props(128_000);
+        ContentProvider failingProvider = new ContentProvider() {
+            @Override
+            public ContentClass targetClass() {
+                return ContentClass.DURABLE_USER_FACTS;
+            }
+            @Override
+            public ContentBlock provide(
+                    AssemblyContext context, int budgetTokens) {
+                throw new RuntimeException("test failure");
+            }
+        };
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = new ContextAssembler(
+                p, new BudgetPlanner(p), buffer,
+                List.of(failingProvider));
+        var msgs = List.of(system("Sys"), user("Q"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        assertThat(result.messages()).isNotEmpty();
+        AssemblyTelemetryRecord record = buffer.recent(1).getFirst();
+        ClassDecision factsDecision =
+                record.classDecisions().stream()
+                        .filter(d -> d.contentClass()
+                                == ContentClass.DURABLE_USER_FACTS)
+                        .findFirst().orElseThrow();
+        assertThat(factsDecision.included()).isFalse();
+        assertThat(factsDecision.degradationReason())
+                .contains("error");
+    }
+
+    @Test
+    void providerReceivesAssemblyContext() {
+        var p = props(128_000);
+        AssemblyContext[] captured = new AssemblyContext[1];
+        ContentProvider capturingProvider = new ContentProvider() {
+            @Override
+            public ContentClass targetClass() {
+                return ContentClass.DURABLE_USER_FACTS;
+            }
+            @Override
+            public ContentBlock provide(
+                    AssemblyContext context, int budgetTokens) {
+                captured[0] = context;
+                return new ContentBlock(
+                        ContentClass.DURABLE_USER_FACTS,
+                        List.of(), 0, 0, 0.0, null, false);
+            }
+        };
+        var asm = new ContextAssembler(
+                p, new BudgetPlanner(p),
+                new TelemetryRingBuffer(200, 3_600_000L),
+                List.of(capturingProvider));
+        var msgs = List.of(system("Sys"), user("Q"));
+
+        asm.assemble(request(msgs), route());
+
+        assertThat(captured[0]).isNotNull();
+        assertThat(captured[0].tenantId())
+                .isEqualTo("test-tenant");
     }
 }
