@@ -52,6 +52,8 @@ nyravio:
     max-iterations: 10
     per-call-timeout-seconds: 30
     wall-clock-timeout-seconds: 120
+  tool-injection:
+    enabled: true
   context-engine:
     enabled: false
     total-context-budget: 128000

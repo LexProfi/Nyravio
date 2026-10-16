@@ -14,6 +14,9 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.tool.BuiltInToolHandler;
+import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,6 +27,12 @@ public class DefaultToolDispatcher implements ToolDispatcher {
 
     private static final Logger log =
             LoggerFactory.getLogger(DefaultToolDispatcher.class);
+
+    private final BuiltInToolRegistry registry;
+
+    public DefaultToolDispatcher(BuiltInToolRegistry registry) {
+        this.registry = registry;
+    }
 
     @Override
     public CompletableFuture<ToolCallResult> dispatch(
@@ -43,6 +52,15 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                             call.toolCallId(), call.name(),
                             "Tool server '" + parsed.serverPrefix()
                                     + "' is not available"));
+        }
+
+        Optional<BuiltInToolHandler> handler =
+                registry.handler(call.name());
+        if (handler.isPresent()) {
+            log.debug("Dispatching built-in tool '{}' "
+                            + "(correlationId={})",
+                    call.name(), context.correlationId());
+            return handler.get().execute(call, context);
         }
 
         log.info("Built-in tool '{}' — no handler "

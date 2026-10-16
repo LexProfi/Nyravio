@@ -16,13 +16,20 @@ package ai.evacortex.nyravio.llm;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ai.evacortex.nyravio.tool.BuiltInToolHandler;
+import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
+import ai.evacortex.nyravio.tool.ToolExecutionType;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
 
 class DefaultToolDispatcherTest {
 
+    private static final BuiltInToolRegistry EMPTY_REGISTRY =
+            new BuiltInToolRegistry(List.of());
+
     private final DefaultToolDispatcher dispatcher =
-            new DefaultToolDispatcher();
+            new DefaultToolDispatcher(EMPTY_REGISTRY);
 
     private final ToolDispatchContext context =
             new ToolDispatchContext(
@@ -130,5 +137,133 @@ class DefaultToolDispatcherTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("org::server");
+    }
+
+    @Test
+    void registeredHandlerDelegates() {
+        BuiltInToolHandler handler = new BuiltInToolHandler() {
+            @Override
+            public String toolName() {
+                return "remember";
+            }
+
+            @Override
+            public ToolDefinition toolDefinition() {
+                return new ToolDefinition("remember", "desc", "{}");
+            }
+
+            @Override
+            public ToolExecutionType executionType() {
+                return ToolExecutionType.SIDE_EFFECT;
+            }
+
+            @Override
+            public CompletableFuture<ToolCallResult> execute(
+                    AccumulatedToolCall call,
+                    ToolDispatchContext ctx) {
+                return CompletableFuture.completedFuture(
+                        new ToolCallResult.Success(
+                                call.toolCallId(), call.name(),
+                                "handled"));
+            }
+        };
+
+        var registry = new BuiltInToolRegistry(List.of(handler));
+        var disp = new DefaultToolDispatcher(registry);
+
+        AccumulatedToolCall call = new AccumulatedToolCall(
+                0, "c1", "remember", "{\"fact\":\"test\"}");
+
+        ToolCallResult result =
+                disp.dispatch(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        assertThat(((ToolCallResult.Success) result).content())
+                .isEqualTo("handled");
+    }
+
+    @Test
+    void registeredHandlerReceivesCorrectContext() {
+        var capturedContext = new ToolDispatchContext[1];
+
+        BuiltInToolHandler handler = new BuiltInToolHandler() {
+            @Override
+            public String toolName() {
+                return "test_tool";
+            }
+
+            @Override
+            public ToolDefinition toolDefinition() {
+                return new ToolDefinition("test_tool", "d", "{}");
+            }
+
+            @Override
+            public ToolExecutionType executionType() {
+                return ToolExecutionType.RESULT_BACK;
+            }
+
+            @Override
+            public CompletableFuture<ToolCallResult> execute(
+                    AccumulatedToolCall call,
+                    ToolDispatchContext ctx) {
+                capturedContext[0] = ctx;
+                return CompletableFuture.completedFuture(
+                        new ToolCallResult.Success(
+                                call.toolCallId(), call.name(),
+                                "ok"));
+            }
+        };
+
+        var registry = new BuiltInToolRegistry(List.of(handler));
+        var disp = new DefaultToolDispatcher(registry);
+        var call = new AccumulatedToolCall(
+                0, "c1", "test_tool", "{}");
+
+        disp.dispatch(call, context).join();
+
+        assertThat(capturedContext[0]).isSameAs(context);
+    }
+
+    @Test
+    void unregisteredBuiltInStillFails() {
+        var handler = new BuiltInToolHandler() {
+            @Override
+            public String toolName() {
+                return "remember";
+            }
+
+            @Override
+            public ToolDefinition toolDefinition() {
+                return new ToolDefinition("remember", "d", "{}");
+            }
+
+            @Override
+            public ToolExecutionType executionType() {
+                return ToolExecutionType.SIDE_EFFECT;
+            }
+
+            @Override
+            public CompletableFuture<ToolCallResult> execute(
+                    AccumulatedToolCall call,
+                    ToolDispatchContext ctx) {
+                return CompletableFuture.completedFuture(
+                        new ToolCallResult.Success(
+                                call.toolCallId(), call.name(),
+                                "ok"));
+            }
+        };
+
+        var registry = new BuiltInToolRegistry(List.of(handler));
+        var disp = new DefaultToolDispatcher(registry);
+        var call = new AccumulatedToolCall(
+                0, "c1", "unknown_tool", "{}");
+
+        ToolCallResult result =
+                disp.dispatch(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("unknown_tool")
+                .contains("not available");
     }
 }

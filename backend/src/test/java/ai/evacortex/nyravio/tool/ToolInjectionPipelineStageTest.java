@@ -1,0 +1,281 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.tool;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import ai.evacortex.nyravio.llm.AccumulatedToolCall;
+import ai.evacortex.nyravio.llm.ChatCompletionRequest;
+import ai.evacortex.nyravio.llm.LlmRole;
+import ai.evacortex.nyravio.llm.MessageEntry;
+import ai.evacortex.nyravio.llm.ProviderRoute;
+import ai.evacortex.nyravio.llm.ToolCallResult;
+import ai.evacortex.nyravio.llm.ToolDefinition;
+import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import org.junit.jupiter.api.Test;
+
+class ToolInjectionPipelineStageTest {
+
+    private static final ProviderRoute ROUTE =
+            new ProviderRoute(null, "test-tenant", "corr-1");
+
+    private static BuiltInToolHandler stubHandler(String name) {
+        return new BuiltInToolHandler() {
+            @Override
+            public String toolName() {
+                return name;
+            }
+
+            @Override
+            public ToolDefinition toolDefinition() {
+                return new ToolDefinition(name,
+                        "Desc " + name,
+                        "{\"type\":\"object\"}");
+            }
+
+            @Override
+            public ToolExecutionType executionType() {
+                return ToolExecutionType.RESULT_BACK;
+            }
+
+            @Override
+            public CompletableFuture<ToolCallResult> execute(
+                    AccumulatedToolCall call,
+                    ToolDispatchContext context) {
+                return CompletableFuture.completedFuture(
+                        new ToolCallResult.Failure(
+                                call.toolCallId(), call.name(),
+                                "stub"));
+            }
+        };
+    }
+
+    private static ChatCompletionRequest requestWithTools(
+            List<ToolDefinition> tools) {
+        return new ChatCompletionRequest(
+                "test-model",
+                List.of(new MessageEntry(LlmRole.USER,
+                        "Hello", null, null)),
+                false, null, null,
+                tools, null, null, null, null, Map.of());
+    }
+
+    private static ToolInjectionPipelineStage stage(
+            boolean enabled,
+            List<BuiltInToolHandler> handlers) {
+        var props = new ToolInjectionProperties(enabled);
+        var registry = new BuiltInToolRegistry(handlers);
+        return new ToolInjectionPipelineStage(props, registry);
+    }
+
+    @Test
+    void priorityIsTen() {
+        var stg = stage(true, List.of());
+        assertThat(stg.priority())
+                .isEqualTo(ToolInjectionPipelineStage.PRIORITY);
+        assertThat(stg.priority()).isEqualTo(10);
+    }
+
+    @Test
+    void priorityBetweenContextEngineAndReasoning() {
+        var stg = stage(true, List.of());
+        assertThat(stg.priority()).isGreaterThan(5);
+        assertThat(stg.priority()).isLessThan(15);
+    }
+
+    @Test
+    void enabledWithNullToolsInjectsBuiltIn() {
+        var stg = stage(true, List.of(stubHandler("remember")));
+        var request = new ChatCompletionRequest(
+                "test-model",
+                List.of(new MessageEntry(LlmRole.USER,
+                        "Hello", null, null)),
+                false, null, null,
+                null, null, null, null, null, Map.of());
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.tools()).hasSize(1);
+        assertThat(result.tools().getFirst().name())
+                .isEqualTo("remember");
+    }
+
+    @Test
+    void disabledReturnsRequestUnchanged() {
+        var stg = stage(false, List.of(stubHandler("remember")));
+        var request = requestWithTools(List.of());
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result).isSameAs(request);
+    }
+
+    @Test
+    void enabledWithNoHandlersReturnsUnchanged() {
+        var stg = stage(true, List.of());
+        var request = requestWithTools(List.of());
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result).isSameAs(request);
+    }
+
+    @Test
+    void enabledInjectsBuiltInTools() {
+        var stg = stage(true, List.of(
+                stubHandler("remember"),
+                stubHandler("forget")));
+        var request = requestWithTools(List.of());
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result).isNotSameAs(request);
+        assertThat(result.tools()).hasSize(2);
+        assertThat(result.tools())
+                .extracting(ToolDefinition::name)
+                .containsExactly("remember", "forget");
+    }
+
+    @Test
+    void mergesWithCallerTools() {
+        var callerTool = new ToolDefinition(
+                "custom_tool", "Custom", "{}");
+        var stg = stage(true, List.of(stubHandler("remember")));
+        var request = requestWithTools(List.of(callerTool));
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.tools()).hasSize(2);
+        assertThat(result.tools())
+                .extracting(ToolDefinition::name)
+                .containsExactly("remember", "custom_tool");
+    }
+
+    @Test
+    void builtInTakesPrecedenceOverCaller() {
+        var callerRemember = new ToolDefinition(
+                "remember", "Caller version", "{}");
+        var stg = stage(true, List.of(stubHandler("remember")));
+        var request = requestWithTools(List.of(callerRemember));
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.tools()).hasSize(1);
+        assertThat(result.tools().getFirst().description())
+                .isEqualTo("Desc remember");
+    }
+
+    @Test
+    void preservesNonToolFields() {
+        var stg = stage(true, List.of(stubHandler("remember")));
+        var request = requestWithTools(List.of());
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.modelIdentifier())
+                .isEqualTo("test-model");
+        assertThat(result.messages()).hasSize(1);
+        assertThat(result.streaming()).isFalse();
+    }
+
+    @Test
+    void preservesMessageContent() {
+        var stg = stage(true, List.of(stubHandler("remember")));
+        var request = requestWithTools(List.of());
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.messages().getFirst().content())
+                .isEqualTo("Hello");
+    }
+
+    @Test
+    void multipleDuplicatesFiltered() {
+        var caller1 = new ToolDefinition(
+                "remember", "Caller A", "{}");
+        var caller2 = new ToolDefinition(
+                "forget", "Caller B", "{}");
+        var caller3 = new ToolDefinition(
+                "unique", "Caller C", "{}");
+        var stg = stage(true, List.of(
+                stubHandler("remember"),
+                stubHandler("forget")));
+        var request = requestWithTools(
+                List.of(caller1, caller2, caller3));
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.tools()).hasSize(3);
+        assertThat(result.tools())
+                .extracting(ToolDefinition::name)
+                .containsExactly("remember", "forget", "unique");
+        assertThat(result.tools().get(0).description())
+                .isEqualTo("Desc remember");
+        assertThat(result.tools().get(1).description())
+                .isEqualTo("Desc forget");
+    }
+
+    @Test
+    void resultToolsAreImmutable() {
+        var stg = stage(true, List.of(stubHandler("remember")));
+        var request = requestWithTools(List.of());
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.tools()).isUnmodifiable();
+    }
+
+    @Test
+    void mergedResultToolsAreImmutable() {
+        var callerTool = new ToolDefinition(
+                "custom_tool", "Custom", "{}");
+        var stg = stage(true, List.of(stubHandler("remember")));
+        var request = requestWithTools(List.of(callerTool));
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.tools()).isUnmodifiable();
+    }
+
+    @Test
+    void nullToolsResultIsImmutable() {
+        var stg = stage(true, List.of(stubHandler("remember")));
+        var request = new ChatCompletionRequest(
+                "test-model",
+                List.of(new MessageEntry(LlmRole.USER,
+                        "Hello", null, null)),
+                false, null, null,
+                null, null, null, null, null, Map.of());
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.tools()).isUnmodifiable();
+    }
+}

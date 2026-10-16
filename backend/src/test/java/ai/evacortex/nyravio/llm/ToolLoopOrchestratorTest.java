@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.llm;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -857,7 +858,9 @@ class ToolLoopOrchestratorTest {
 
     private static ToolLoopOrchestrator defaultOrchestrator() {
         return new ToolLoopOrchestrator(
-                new DefaultToolDispatcher(), defaultProperties());
+                new DefaultToolDispatcher(
+                        new BuiltInToolRegistry(List.of())),
+                defaultProperties());
     }
 
     private static ToolExecutionProperties defaultProperties() {

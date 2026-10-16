@@ -21,6 +21,8 @@ nyravio:
     access-token-seconds: 300
     refresh-token-seconds: 3600
     bcrypt-strength: 4
+  tool-injection:
+    enabled: false
   context-engine:
     enabled: false
 
