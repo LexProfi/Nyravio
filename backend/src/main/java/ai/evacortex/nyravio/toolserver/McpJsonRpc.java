@@ -25,34 +25,8 @@ public final class McpJsonRpc {
 
     private McpJsonRpc() {}
 
-    record Request(String jsonrpc, String method,
-                   JsonNode params, String id) {}
-
-    record Response(String jsonrpc, JsonNode result,
-                    Error error, String id) {}
-
-    record Error(int code, String message, JsonNode data) {}
-
-    record Notification(String jsonrpc, String method,
-                        JsonNode params) {}
-
-    record ClientInfo(String name, String version) {}
-
-    record InitializeParams(String protocolVersion,
-                            JsonNode capabilities,
-                            ClientInfo clientInfo) {}
-
-    record InitializeResult(String protocolVersion,
-                            JsonNode capabilities,
-                            JsonNode serverInfo) {}
-
     public record ToolInfo(String name, String description,
                            JsonNode inputSchema) {}
-
-    record ToolListResult(List<ToolInfo> tools,
-                          String nextCursor) {}
-
-    record ToolCallParams(String name, JsonNode arguments) {}
 
     public record ToolCallContent(String type, String text) {}
 

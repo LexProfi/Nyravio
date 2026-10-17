@@ -26,66 +26,6 @@ class McpJsonRpcTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Test
-    void requestHasCorrectFields() {
-        ObjectNode params = objectMapper.createObjectNode();
-        params.put("key", "value");
-
-        McpJsonRpc.Request request = new McpJsonRpc.Request(
-                "2.0", "tools/list", params, "req-1");
-
-        assertThat(request.jsonrpc()).isEqualTo("2.0");
-        assertThat(request.method()).isEqualTo("tools/list");
-        assertThat(request.params().get("key").asString())
-                .isEqualTo("value");
-        assertThat(request.id()).isEqualTo("req-1");
-    }
-
-    @Test
-    void responseWithResult() {
-        ObjectNode result = objectMapper.createObjectNode();
-        result.put("status", "ok");
-
-        McpJsonRpc.Response response = new McpJsonRpc.Response(
-                "2.0", result, null, "resp-1");
-
-        assertThat(response.jsonrpc()).isEqualTo("2.0");
-        assertThat(response.result().get("status").asString())
-                .isEqualTo("ok");
-        assertThat(response.error()).isNull();
-        assertThat(response.id()).isEqualTo("resp-1");
-    }
-
-    @Test
-    void responseWithError() {
-        McpJsonRpc.Error error = new McpJsonRpc.Error(
-                -32600, "Invalid Request", null);
-
-        McpJsonRpc.Response response = new McpJsonRpc.Response(
-                "2.0", null, error, "err-1");
-
-        assertThat(response.result()).isNull();
-        assertThat(response.error()).isNotNull();
-        assertThat(response.error().code()).isEqualTo(-32600);
-        assertThat(response.error().message())
-                .isEqualTo("Invalid Request");
-        assertThat(response.error().data()).isNull();
-    }
-
-    @Test
-    void notificationHasNoId() {
-        ObjectNode params = objectMapper.createObjectNode();
-
-        McpJsonRpc.Notification notification =
-                new McpJsonRpc.Notification(
-                        "2.0", "notifications/initialized", params);
-
-        assertThat(notification.jsonrpc()).isEqualTo("2.0");
-        assertThat(notification.method())
-                .isEqualTo("notifications/initialized");
-        assertThat(notification.params()).isNotNull();
-    }
-
-    @Test
     void toolInfoFields() {
         ObjectNode schema = objectMapper.createObjectNode();
         schema.put("type", "object");

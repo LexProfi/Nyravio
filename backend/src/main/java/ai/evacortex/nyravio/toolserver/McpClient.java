@@ -19,6 +19,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,6 +41,9 @@ public class McpClient {
     private static final String METHOD_TOOLS_LIST = "tools/list";
     private static final String METHOD_TOOLS_CALL = "tools/call";
     private static final int MAX_PAGINATION_PAGES = 100;
+
+    private static final ExecutorService VIRTUAL_EXECUTOR =
+            Executors.newVirtualThreadPerTaskExecutor();
 
     private final McpTransport transport;
     private final ObjectMapper objectMapper;
@@ -78,7 +83,7 @@ public class McpClient {
             } finally {
                 initLock.unlock();
             }
-        });
+        }, VIRTUAL_EXECUTOR);
     }
 
     public CompletableFuture<List<McpJsonRpc.ToolInfo>> listTools() {
@@ -105,9 +110,9 @@ public class McpClient {
     }
 
     public void close() {
-        initialized = false;
         toolsFetched = false;
         cachedTools = Collections.emptyList();
+        initialized = false;
         transport.close();
     }
 

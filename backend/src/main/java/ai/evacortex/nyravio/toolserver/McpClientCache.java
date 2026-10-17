@@ -60,13 +60,14 @@ public class McpClientCache {
         if (existing != null) {
             return existing;
         }
-        if (cache.size() >= MAX_TOTAL_CLIENTS) {
-            throw new IllegalStateException(
-                    "MCP client cache limit reached ("
-                            + MAX_TOTAL_CLIENTS + ")");
-        }
-        return cache.computeIfAbsent(key,
-                k -> createClient(connection));
+        return cache.computeIfAbsent(key, k -> {
+            if (cache.size() >= MAX_TOTAL_CLIENTS) {
+                throw new IllegalStateException(
+                        "MCP client cache limit reached ("
+                                + MAX_TOTAL_CLIENTS + ")");
+            }
+            return createClient(connection);
+        });
     }
 
     public void evict(String tenantId,

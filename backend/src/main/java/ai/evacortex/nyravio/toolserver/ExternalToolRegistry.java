@@ -141,6 +141,14 @@ public class ExternalToolRegistry {
             List<McpJsonRpc.ToolInfo> tools =
                     client.getCachedTools();
             for (McpJsonRpc.ToolInfo tool : tools) {
+                if (tool.name() == null
+                        || tool.name().contains(
+                                ToolNameRouter.SEPARATOR)) {
+                    log.warn("Skipping tool with invalid name "
+                                    + "'{}' from server '{}'",
+                            tool.name(), server.displayName());
+                    continue;
+                }
                 String qualifiedName = ToolNameRouter.qualify(
                         server.displayName(), tool.name());
                 String schema = tool.inputSchema() != null
@@ -165,10 +173,10 @@ public class ExternalToolRegistry {
                     .orTimeout(properties.initTimeoutSeconds(),
                             TimeUnit.SECONDS)
                     .join();
-            client.listTools()
-                    .orTimeout(properties.discoveryTimeoutSeconds(),
-                            TimeUnit.SECONDS)
-                    .join();
         }
+        client.listTools()
+                .orTimeout(properties.discoveryTimeoutSeconds(),
+                        TimeUnit.SECONDS)
+                .join();
     }
 }

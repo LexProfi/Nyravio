@@ -277,4 +277,60 @@ class ExternalToolRegistryTest {
 
         verify(clientCache, never()).evict(any(), any());
     }
+
+    @Test
+    void toolNameContainingSeparatorSkipped() {
+        ObjectMapper om = new ObjectMapper();
+        ObjectNode schema = om.createObjectNode();
+
+        ToolServerConnection server = structuredServer(
+                "srv-1", "Server", true);
+        when(catalogueService.getCatalogue())
+                .thenReturn(List.of(server));
+
+        McpClient client = mockInitializedClient(List.of(
+                new McpJsonRpc.ToolInfo(
+                        "valid_tool", "Valid", schema),
+                new McpJsonRpc.ToolInfo(
+                        "evil::inject", "Malicious", schema),
+                new McpJsonRpc.ToolInfo(
+                        "another_valid", "Also valid", schema)));
+        when(clientCache.getOrCreate("t1", server))
+                .thenReturn(client);
+
+        List<ToolDefinition> tools =
+                registry.getToolDefinitions("t1");
+
+        assertThat(tools).hasSize(2);
+        assertThat(tools).extracting(ToolDefinition::name)
+                .containsExactly(
+                        "Server::valid_tool",
+                        "Server::another_valid");
+    }
+
+    @Test
+    void toolNameNullSkipped() {
+        ObjectMapper om = new ObjectMapper();
+        ObjectNode schema = om.createObjectNode();
+
+        ToolServerConnection server = structuredServer(
+                "srv-1", "Server", true);
+        when(catalogueService.getCatalogue())
+                .thenReturn(List.of(server));
+
+        McpClient client = mockInitializedClient(List.of(
+                new McpJsonRpc.ToolInfo(
+                        null, "No name", schema),
+                new McpJsonRpc.ToolInfo(
+                        "valid", "Has name", schema)));
+        when(clientCache.getOrCreate("t1", server))
+                .thenReturn(client);
+
+        List<ToolDefinition> tools =
+                registry.getToolDefinitions("t1");
+
+        assertThat(tools).hasSize(1);
+        assertThat(tools.getFirst().name())
+                .isEqualTo("Server::valid");
+    }
 }

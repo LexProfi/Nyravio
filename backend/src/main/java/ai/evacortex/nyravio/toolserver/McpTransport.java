@@ -27,6 +27,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
@@ -47,6 +49,9 @@ class McpTransport {
     private static final String DATA_PREFIX = "data: ";
     private static final int HTTP_ERROR_THRESHOLD = 400;
     private static final int ERROR_BODY_MAX_BYTES = 2048;
+
+    private static final ExecutorService VIRTUAL_EXECUTOR =
+            Executors.newVirtualThreadPerTaskExecutor();
 
     private final HttpClient httpClient;
     private final String endpoint;
@@ -94,7 +99,7 @@ class McpTransport {
                         "Transport error for method '"
                                 + method + "': " + e.getMessage(), e);
             }
-        });
+        }, VIRTUAL_EXECUTOR);
     }
 
     void sendNotification(String method, JsonNode params) {

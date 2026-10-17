@@ -129,10 +129,6 @@ class McpTransportTest {
     private String extractRequestBody(HttpRequest req) {
         return req.bodyPublisher()
                 .map(pub -> {
-                    var subscriber =
-                            new java.util.concurrent.SubmissionPublisher
-                                    <java.nio.ByteBuffer>();
-                    var buf = new StringBuilder();
                     var cf = new java.util.concurrent.CompletableFuture
                             <String>();
                     pub.subscribe(new Flow.Subscriber<>() {
