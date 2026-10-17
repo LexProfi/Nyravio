@@ -104,6 +104,10 @@ nyravio:
     password-history-size: 5
     password-reset-rate-limit-per-hour: 3
     max-sessions-per-user: -1
+  folder:
+    max-depth: 5
+    max-folders-per-user: 200
+    max-items-per-folder: 500
   federation:
     sso-state-ttl-seconds: 600
     frontend-callback-url: /auth/sso/callback
