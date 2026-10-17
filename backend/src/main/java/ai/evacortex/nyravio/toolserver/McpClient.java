@@ -41,6 +41,25 @@ public class McpClient {
     private static final String METHOD_TOOLS_LIST = "tools/list";
     private static final String METHOD_TOOLS_CALL = "tools/call";
     private static final int MAX_PAGINATION_PAGES = 100;
+    private static final String UNKNOWN_VALUE = "unknown";
+    private static final String DEFAULT_CONTENT_TYPE = "text";
+    private static final String FIELD_PROTOCOL_VERSION =
+            "protocolVersion";
+    private static final String FIELD_CAPABILITIES = "capabilities";
+    private static final String FIELD_CLIENT_INFO = "clientInfo";
+    private static final String FIELD_SERVER_INFO = "serverInfo";
+    private static final String FIELD_NAME = "name";
+    private static final String FIELD_VERSION = "version";
+    private static final String FIELD_CURSOR = "cursor";
+    private static final String FIELD_NEXT_CURSOR = "nextCursor";
+    private static final String FIELD_TOOLS = "tools";
+    private static final String FIELD_DESCRIPTION = "description";
+    private static final String FIELD_INPUT_SCHEMA = "inputSchema";
+    private static final String FIELD_ARGUMENTS = "arguments";
+    private static final String FIELD_IS_ERROR = "isError";
+    private static final String FIELD_CONTENT = "content";
+    private static final String FIELD_TYPE = "type";
+    private static final String FIELD_TEXT = "text";
 
     private static final ExecutorService VIRTUAL_EXECUTOR =
             Executors.newVirtualThreadPerTaskExecutor();
@@ -130,24 +149,26 @@ public class McpClient {
 
     private void doInitialize() {
         ObjectNode params = objectMapper.createObjectNode();
-        params.put("protocolVersion",
+        params.put(FIELD_PROTOCOL_VERSION,
                 McpJsonRpc.MCP_PROTOCOL_VERSION);
-        params.set("capabilities",
+        params.set(FIELD_CAPABILITIES,
                 objectMapper.createObjectNode());
 
         ObjectNode clientInfo = objectMapper.createObjectNode();
-        clientInfo.put("name", CLIENT_NAME);
-        clientInfo.put("version", CLIENT_VERSION);
-        params.set("clientInfo", clientInfo);
+        clientInfo.put(FIELD_NAME, CLIENT_NAME);
+        clientInfo.put(FIELD_VERSION, CLIENT_VERSION);
+        params.set(FIELD_CLIENT_INFO, clientInfo);
 
         JsonNode result = transport.sendRequest(
                 METHOD_INITIALIZE, params, initTimeout).join();
 
-        JsonNode serverInfo = result.get("serverInfo");
+        JsonNode serverInfo = result.get(FIELD_SERVER_INFO);
         if (serverInfo != null) {
             log.info("MCP server initialized: {} v{}",
-                    serverInfo.path("name").asString("unknown"),
-                    serverInfo.path("version").asString("unknown"));
+                    serverInfo.path(FIELD_NAME)
+                            .asString(UNKNOWN_VALUE),
+                    serverInfo.path(FIELD_VERSION)
+                            .asString(UNKNOWN_VALUE));
         }
 
         transport.sendNotification(METHOD_INITIALIZED,
@@ -178,7 +199,7 @@ public class McpClient {
 
         ObjectNode params = objectMapper.createObjectNode();
         if (cursor != null) {
-            params.put("cursor", cursor);
+            params.put(FIELD_CURSOR, cursor);
         }
 
         return transport.sendRequest(
@@ -187,7 +208,7 @@ public class McpClient {
                     List<McpJsonRpc.ToolInfo> tools =
                             parseToolList(result);
                     JsonNode nextCursor =
-                            result.get("nextCursor");
+                            result.get(FIELD_NEXT_CURSOR);
                     if (nextCursor != null && !nextCursor.isNull()
                             && !nextCursor.asString("").isEmpty()) {
                         return fetchAllTools(
@@ -205,20 +226,20 @@ public class McpClient {
 
     private List<McpJsonRpc.ToolInfo> parseToolList(
             JsonNode result) {
-        JsonNode toolsNode = result.get("tools");
+        JsonNode toolsNode = result.get(FIELD_TOOLS);
         if (toolsNode == null || !toolsNode.isArray()) {
             return Collections.emptyList();
         }
 
         List<McpJsonRpc.ToolInfo> tools = new ArrayList<>();
         for (JsonNode toolNode : toolsNode) {
-            String name = toolNode.path("name").asString(null);
+            String name = toolNode.path(FIELD_NAME).asString(null);
             if (name == null || name.isEmpty()) {
                 continue;
             }
             String description =
-                    toolNode.path("description").asString("");
-            JsonNode inputSchema = toolNode.get("inputSchema");
+                    toolNode.path(FIELD_DESCRIPTION).asString("");
+            JsonNode inputSchema = toolNode.get(FIELD_INPUT_SCHEMA);
             tools.add(new McpJsonRpc.ToolInfo(
                     name, description, inputSchema));
         }
@@ -228,11 +249,11 @@ public class McpClient {
     private CompletableFuture<McpJsonRpc.ToolCallResult>
             doCallTool(String name, JsonNode arguments) {
         ObjectNode params = objectMapper.createObjectNode();
-        params.put("name", name);
+        params.put(FIELD_NAME, name);
         if (arguments != null && !arguments.isNull()) {
-            params.set("arguments", arguments);
+            params.set(FIELD_ARGUMENTS, arguments);
         } else {
-            params.set("arguments",
+            params.set(FIELD_ARGUMENTS,
                     objectMapper.createObjectNode());
         }
 
@@ -243,16 +264,17 @@ public class McpClient {
 
     private McpJsonRpc.ToolCallResult parseToolCallResult(
             JsonNode result) {
-        boolean isError = result.path("isError").asBoolean(false);
+        boolean isError = result.path(FIELD_IS_ERROR)
+                .asBoolean(false);
 
         List<McpJsonRpc.ToolCallContent> contentList =
                 new ArrayList<>();
-        JsonNode contentNode = result.get("content");
+        JsonNode contentNode = result.get(FIELD_CONTENT);
         if (contentNode != null && contentNode.isArray()) {
             for (JsonNode item : contentNode) {
-                String type =
-                        item.path("type").asString("text");
-                String text = item.path("text").asString("");
+                String type = item.path(FIELD_TYPE)
+                        .asString(DEFAULT_CONTENT_TYPE);
+                String text = item.path(FIELD_TEXT).asString("");
                 contentList.add(
                         new McpJsonRpc.ToolCallContent(type, text));
             }

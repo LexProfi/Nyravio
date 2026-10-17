@@ -49,6 +49,9 @@ class McpTransport {
     private static final String DATA_PREFIX = "data: ";
     private static final int HTTP_ERROR_THRESHOLD = 400;
     private static final int ERROR_BODY_MAX_BYTES = 2048;
+    private static final String DEFAULT_CUSTOM_HEADER = "X-Api-Key";
+    private static final int UNKNOWN_ERROR_CODE = -1;
+    private static final String UNKNOWN_ERROR_MESSAGE = "Unknown error";
 
     private static final ExecutorService VIRTUAL_EXECUTOR =
             Executors.newVirtualThreadPerTaskExecutor();
@@ -104,10 +107,10 @@ class McpTransport {
 
     void sendNotification(String method, JsonNode params) {
         ObjectNode body = objectMapper.createObjectNode();
-        body.put("jsonrpc", McpJsonRpc.VERSION);
-        body.put("method", method);
+        body.put(McpJsonRpc.FIELD_JSONRPC, McpJsonRpc.VERSION);
+        body.put(McpJsonRpc.FIELD_METHOD, method);
         if (params != null) {
-            body.set("params", params);
+            body.set(McpJsonRpc.FIELD_PARAMS, params);
         }
         try {
             HttpResponse<InputStream> response =
@@ -143,11 +146,11 @@ class McpTransport {
                                         JsonNode params,
                                         String requestId) {
         ObjectNode body = objectMapper.createObjectNode();
-        body.put("jsonrpc", McpJsonRpc.VERSION);
-        body.put("method", method);
-        body.put("id", requestId);
+        body.put(McpJsonRpc.FIELD_JSONRPC, McpJsonRpc.VERSION);
+        body.put(McpJsonRpc.FIELD_METHOD, method);
+        body.put(McpJsonRpc.FIELD_ID, requestId);
         if (params != null) {
-            body.set("params", params);
+            body.set(McpJsonRpc.FIELD_PARAMS, params);
         }
         return body;
     }
@@ -182,7 +185,8 @@ class McpTransport {
                             BEARER_PREFIX + auth.credential());
             case CUSTOM_HEADER -> {
                 String header = auth.headerName() != null
-                        ? auth.headerName() : "X-Api-Key";
+                        ? auth.headerName()
+                        : DEFAULT_CUSTOM_HEADER;
                 builder.header(header, auth.credential());
             }
             default -> { }
@@ -257,7 +261,7 @@ class McpTransport {
                     continue;
                 }
                 JsonNode event = objectMapper.readTree(payload);
-                JsonNode eventId = event.get("id");
+                JsonNode eventId = event.get(McpJsonRpc.FIELD_ID);
                 if (eventId != null
                         && requestId.equals(eventId.asString())) {
                     return extractResult(event);
@@ -276,15 +280,16 @@ class McpTransport {
     }
 
     private JsonNode extractResult(JsonNode rpcResponse) {
-        JsonNode error = rpcResponse.get("error");
+        JsonNode error = rpcResponse.get(McpJsonRpc.FIELD_ERROR);
         if (error != null && !error.isNull()) {
-            int code = error.path("code").asInt(-1);
-            String message = error.path("message")
-                    .asString("Unknown error");
+            int code = error.path(McpJsonRpc.FIELD_CODE)
+                    .asInt(UNKNOWN_ERROR_CODE);
+            String message = error.path(McpJsonRpc.FIELD_MESSAGE)
+                    .asString(UNKNOWN_ERROR_MESSAGE);
             throw new McpTransportException(
                     "JSON-RPC error " + code + ": " + message);
         }
-        JsonNode result = rpcResponse.get("result");
+        JsonNode result = rpcResponse.get(McpJsonRpc.FIELD_RESULT);
         if (result == null || result.isNull()) {
             return objectMapper.createObjectNode();
         }

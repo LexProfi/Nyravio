@@ -23,6 +23,15 @@ public final class McpJsonRpc {
     static final String MCP_PROTOCOL_VERSION = "2025-03-26";
     static final String HEADER_SESSION_ID = "Mcp-Session-Id";
 
+    static final String FIELD_JSONRPC = "jsonrpc";
+    static final String FIELD_METHOD = "method";
+    static final String FIELD_ID = "id";
+    static final String FIELD_PARAMS = "params";
+    static final String FIELD_RESULT = "result";
+    static final String FIELD_ERROR = "error";
+    static final String FIELD_CODE = "code";
+    static final String FIELD_MESSAGE = "message";
+
     private McpJsonRpc() {}
 
     public record ToolInfo(String name, String description,

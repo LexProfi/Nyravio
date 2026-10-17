@@ -197,12 +197,12 @@ class McpClientCacheTest {
     }
 
     @Test
-    void normalizeEndpointLowercases() {
+    void normalizeEndpointLowercasesSchemeAndHost() {
         String result = McpClientCache.normalizeEndpoint(
                 "HTTP://MyHost.COM/MCP");
 
         assertThat(result)
-                .isEqualTo("http://myhost.com/mcp");
+                .isEqualTo("http://myhost.com/MCP");
     }
 
     @Test

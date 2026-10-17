@@ -30,6 +30,7 @@ public class ExternalToolRegistry {
 
     private static final Logger log =
             LoggerFactory.getLogger(ExternalToolRegistry.class);
+    private static final String EMPTY_JSON_OBJECT = "{}";
 
     private final ToolServerCatalogueService catalogueService;
     private final McpClientCache clientCache;
@@ -152,7 +153,8 @@ public class ExternalToolRegistry {
                 String qualifiedName = ToolNameRouter.qualify(
                         server.displayName(), tool.name());
                 String schema = tool.inputSchema() != null
-                        ? tool.inputSchema().toString() : "{}";
+                        ? tool.inputSchema().toString()
+                        : EMPTY_JSON_OBJECT;
                 allTools.add(new ToolDefinition(
                         qualifiedName,
                         tool.description(),

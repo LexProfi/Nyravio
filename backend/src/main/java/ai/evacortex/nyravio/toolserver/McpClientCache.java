@@ -168,13 +168,23 @@ public class McpClientCache {
         if (endpoint == null) {
             return "";
         }
-        String normalized = endpoint.strip()
-                .toLowerCase(Locale.ROOT);
-        if (normalized.endsWith("/")) {
-            normalized = normalized.substring(
-                    0, normalized.length() - 1);
+        String stripped = endpoint.strip();
+        if (stripped.endsWith("/")) {
+            stripped = stripped.substring(
+                    0, stripped.length() - 1);
         }
-        return normalized;
+        URI uri = URI.create(stripped);
+        String scheme = uri.getScheme() != null
+                ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
+        String host = uri.getHost() != null
+                ? uri.getHost().toLowerCase(Locale.ROOT) : "";
+        int port = uri.getPort();
+        String path = uri.getRawPath() != null
+                ? uri.getRawPath() : "";
+        String query = uri.getRawQuery() != null
+                ? "?" + uri.getRawQuery() : "";
+        String portSuffix = port > 0 ? ":" + port : "";
+        return scheme + "://" + host + portSuffix + path + query;
     }
 
     static String hashCredential(ToolServerAuth auth) {
