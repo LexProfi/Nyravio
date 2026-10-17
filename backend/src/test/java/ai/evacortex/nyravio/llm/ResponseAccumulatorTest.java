@@ -1,0 +1,131 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.llm;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import org.junit.jupiter.api.Test;
+
+class ResponseAccumulatorTest {
+
+    @Test
+    void collectsSingleContentDelta() {
+        ResponseAccumulator acc = new ResponseAccumulator();
+        acc.observe(new StreamEvent.ContentDelta("Hello"));
+
+        assertThat(acc.getContent()).isEqualTo("Hello");
+        assertThat(acc.hasContent()).isTrue();
+    }
+
+    @Test
+    void collectsMultipleContentDeltas() {
+        ResponseAccumulator acc = new ResponseAccumulator();
+        acc.observe(new StreamEvent.ContentDelta("Hello"));
+        acc.observe(new StreamEvent.ContentDelta(" "));
+        acc.observe(new StreamEvent.ContentDelta("world"));
+
+        assertThat(acc.getContent()).isEqualTo("Hello world");
+    }
+
+    @Test
+    void capturesUsageReport() {
+        ResponseAccumulator acc = new ResponseAccumulator();
+        acc.observe(new StreamEvent.UsageReport(100, 50, null, null, null));
+
+        assertThat(acc.getUsageReport()).isNotNull();
+        assertThat(acc.getUsageReport().inputTokens()).isEqualTo(100);
+        assertThat(acc.getUsageReport().outputTokens()).isEqualTo(50);
+        assertThat(acc.getOutputTokens()).isEqualTo(50);
+    }
+
+    @Test
+    void capturesFinishEvent() {
+        ResponseAccumulator acc = new ResponseAccumulator();
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        assertThat(acc.getFinishReason()).isEqualTo(FinishReason.STOP);
+    }
+
+    @Test
+    void ignoresToolCallDeltas() {
+        ResponseAccumulator acc = new ResponseAccumulator();
+        acc.observe(new StreamEvent.ToolCallDelta(0, "call_1", "func", "{\"a\":1}"));
+        acc.observe(new StreamEvent.ContentDelta("response"));
+
+        assertThat(acc.getContent()).isEqualTo("response");
+    }
+
+    @Test
+    void ignoresThinkingDeltas() {
+        ResponseAccumulator acc = new ResponseAccumulator();
+        acc.observe(new StreamEvent.ThinkingDelta("let me think..."));
+        acc.observe(new StreamEvent.ContentDelta("answer"));
+
+        assertThat(acc.getContent()).isEqualTo("answer");
+    }
+
+    @Test
+    void emptyStreamReturnsNull() {
+        ResponseAccumulator acc = new ResponseAccumulator();
+
+        assertThat(acc.getContent()).isNull();
+        assertThat(acc.hasContent()).isFalse();
+        assertThat(acc.getFinishReason()).isNull();
+        assertThat(acc.getUsageReport()).isNull();
+        assertThat(acc.getOutputTokens()).isNull();
+    }
+
+    @Test
+    void nullContentDeltaTextIgnored() {
+        ResponseAccumulator acc = new ResponseAccumulator();
+        acc.observe(new StreamEvent.ContentDelta(null));
+        acc.observe(new StreamEvent.ContentDelta("text"));
+
+        assertThat(acc.getContent()).isEqualTo("text");
+    }
+
+    @Test
+    void lastUsageReportWins() {
+        ResponseAccumulator acc = new ResponseAccumulator();
+        acc.observe(new StreamEvent.UsageReport(10, 5, null, null, null));
+        acc.observe(new StreamEvent.UsageReport(200, 100, 50, null, null));
+
+        assertThat(acc.getUsageReport().inputTokens()).isEqualTo(200);
+        assertThat(acc.getUsageReport().outputTokens()).isEqualTo(100);
+        assertThat(acc.getOutputTokens()).isEqualTo(100);
+    }
+
+    @Test
+    void finishReasonExtractedFromEvent() {
+        ResponseAccumulator acc = new ResponseAccumulator();
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.LENGTH, "max tokens"));
+
+        assertThat(acc.getFinishReason()).isEqualTo(FinishReason.LENGTH);
+    }
+
+    @Test
+    void fullStreamSequence() {
+        ResponseAccumulator acc = new ResponseAccumulator();
+        acc.observe(new StreamEvent.ContentDelta("The answer"));
+        acc.observe(new StreamEvent.ContentDelta(" is 42."));
+        acc.observe(new StreamEvent.UsageReport(50, 10, null, null, null));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        assertThat(acc.getContent()).isEqualTo("The answer is 42.");
+        assertThat(acc.hasContent()).isTrue();
+        assertThat(acc.getOutputTokens()).isEqualTo(10);
+        assertThat(acc.getFinishReason()).isEqualTo(FinishReason.STOP);
+    }
+}

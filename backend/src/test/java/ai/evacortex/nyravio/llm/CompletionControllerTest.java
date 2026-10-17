@@ -146,7 +146,11 @@ class CompletionControllerTest {
     }
 
     private CompletionController controllerWith(CompletionService service) {
-        return new CompletionController(service, serializer, sseProperties);
+        ChatCompletionHandler handler = mock(ChatCompletionHandler.class);
+        when(handler.wrapWithPersistence(any(), any(), any(), any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+        return new CompletionController(service, serializer,
+                sseProperties, handler);
     }
 
     private CompletionService noopService() {

@@ -43,13 +43,16 @@ public class CompletionController {
     private final CompletionService completionService;
     private final SseEventSerializer serializer;
     private final SseProperties sseProperties;
+    private final ChatCompletionHandler chatCompletionHandler;
 
     public CompletionController(CompletionService completionService,
                                 SseEventSerializer serializer,
-                                SseProperties sseProperties) {
+                                SseProperties sseProperties,
+                                ChatCompletionHandler chatCompletionHandler) {
         this.completionService = completionService;
         this.serializer = serializer;
         this.sseProperties = sseProperties;
+        this.chatCompletionHandler = chatCompletionHandler;
     }
 
     @PostMapping(
@@ -93,6 +96,10 @@ public class CompletionController {
             log.warn("Completion request failed: {}", e.getMessage());
             return errorStream(e.getMessage());
         }
+
+        events = chatCompletionHandler.wrapWithPersistence(
+                events, internalRequest,
+                claims.tenantId(), claims.subject());
 
         Flux<ServerSentEvent<String>> dataEvents = events
                 .map(event -> sseData(serializer.serialize(

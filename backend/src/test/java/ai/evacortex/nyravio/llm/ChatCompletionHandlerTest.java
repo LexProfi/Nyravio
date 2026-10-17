@@ -1,0 +1,503 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.llm;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.after;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import ai.evacortex.nyravio.chat.ChatMessage;
+import ai.evacortex.nyravio.chat.ChatThread;
+import ai.evacortex.nyravio.chat.MessageRepository;
+import ai.evacortex.nyravio.chat.MessageRole;
+import ai.evacortex.nyravio.chat.MessageService;
+import ai.evacortex.nyravio.chat.ThreadService;
+import ai.evacortex.nyravio.task.BackgroundTaskService;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import reactor.core.publisher.Flux;
+import reactor.test.StepVerifier;
+
+@ExtendWith(MockitoExtension.class)
+class ChatCompletionHandlerTest {
+
+    private static final String CHAT_ID = "thread-abc";
+    private static final String TENANT_ID = "tenant-1";
+    private static final String OWNER_ID = "user-1";
+    private static final String MODEL_ID = "gpt-4o";
+
+    @Mock private MessageService messageService;
+    @Mock private MessageRepository messageRepository;
+    @Mock private BackgroundTaskService backgroundTaskService;
+    @Mock private ThreadService threadService;
+
+    private ChatCompletionHandler handler;
+
+    @BeforeEach
+    void setUp() {
+        handler = new ChatCompletionHandler(
+                messageService, messageRepository,
+                backgroundTaskService, threadService);
+    }
+
+    @Test
+    void noChatIdReturnsUnwrappedStream() {
+        ChatCompletionRequest request = requestWithoutChatId();
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.ContentDelta("hello"));
+
+        Flux<StreamEvent> result = handler.wrapWithPersistence(
+                source, request, TENANT_ID, OWNER_ID);
+
+        StepVerifier.create(result)
+                .expectNext(new StreamEvent.ContentDelta("hello"))
+                .verifyComplete();
+
+        verify(messageService, never()).createMessage(
+                any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void userMessagePersistedBeforeStream() {
+        ChatCompletionRequest request = requestWithChatId("Tell me about Java");
+        stubUserMessageCreation();
+
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.ContentDelta("Java is..."),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        Flux<StreamEvent> result = handler.wrapWithPersistence(
+                source, request, TENANT_ID, OWNER_ID);
+
+        StepVerifier.create(result)
+                .expectNextCount(2)
+                .verifyComplete();
+
+        ArgumentCaptor<MessageRole> roleCaptor =
+                ArgumentCaptor.forClass(MessageRole.class);
+        ArgumentCaptor<String> contentCaptor =
+                ArgumentCaptor.forClass(String.class);
+
+        verify(messageService, timeout(2000).atLeast(1)).createMessage(
+                eq(CHAT_ID), eq(TENANT_ID), eq(OWNER_ID),
+                roleCaptor.capture(), contentCaptor.capture(),
+                isNull(), isNull(), isNull(), isNull(),
+                any(), any(), any(), any());
+
+        assertThat(roleCaptor.getAllValues()).contains(MessageRole.USER);
+        List<String> contents = contentCaptor.getAllValues();
+        int userIdx = roleCaptor.getAllValues().indexOf(MessageRole.USER);
+        assertThat(contents.get(userIdx)).isEqualTo("Tell me about Java");
+    }
+
+    @Test
+    void assistantMessagePersistedOnComplete() {
+        ChatCompletionRequest request = requestWithChatId("Hello");
+        stubUserMessageCreation();
+        stubAssistantMessageCreation();
+
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.ContentDelta("Hi"),
+                new StreamEvent.ContentDelta(" there!"),
+                new StreamEvent.UsageReport(10, 5, null, null, null),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        Flux<StreamEvent> result = handler.wrapWithPersistence(
+                source, request, TENANT_ID, OWNER_ID);
+
+        StepVerifier.create(result)
+                .expectNextCount(4)
+                .verifyComplete();
+
+        ArgumentCaptor<MessageRole> roleCaptor =
+                ArgumentCaptor.forClass(MessageRole.class);
+        ArgumentCaptor<String> contentCaptor =
+                ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Integer> tokenCaptor =
+                ArgumentCaptor.forClass(Integer.class);
+        ArgumentCaptor<String> finishCaptor =
+                ArgumentCaptor.forClass(String.class);
+
+        verify(messageService, timeout(2000).atLeast(2)).createMessage(
+                eq(CHAT_ID), eq(TENANT_ID), eq(OWNER_ID),
+                roleCaptor.capture(), contentCaptor.capture(),
+                isNull(), isNull(), isNull(), isNull(),
+                tokenCaptor.capture(), any(), finishCaptor.capture(),
+                any());
+
+        int assistantIdx = roleCaptor.getAllValues()
+                .indexOf(MessageRole.ASSISTANT);
+        assertThat(assistantIdx).isGreaterThanOrEqualTo(0);
+        assertThat(contentCaptor.getAllValues().get(assistantIdx))
+                .isEqualTo("Hi there!");
+        assertThat(tokenCaptor.getAllValues().get(assistantIdx))
+                .isEqualTo(5);
+        assertThat(finishCaptor.getAllValues().get(assistantIdx))
+                .isEqualTo("stop");
+    }
+
+    @Test
+    void assistantMessageNotPersistedOnError() {
+        ChatCompletionRequest request = requestWithChatId("Hello");
+        stubUserMessageCreation();
+
+        Flux<StreamEvent> source = Flux.<StreamEvent>just(
+                new StreamEvent.ContentDelta("partial"))
+                .concatWith(Flux.error(new RuntimeException("stream error")));
+
+        Flux<StreamEvent> result = handler.wrapWithPersistence(
+                source, request, TENANT_ID, OWNER_ID);
+
+        StepVerifier.create(result)
+                .expectNext(new StreamEvent.ContentDelta("partial"))
+                .expectError(RuntimeException.class)
+                .verify();
+
+        verify(messageService, after(500).times(1)).createMessage(
+                any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any());
+
+        ArgumentCaptor<MessageRole> roleCaptor =
+                ArgumentCaptor.forClass(MessageRole.class);
+        verify(messageService).createMessage(
+                any(), any(), any(), roleCaptor.capture(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any());
+        assertThat(roleCaptor.getValue()).isEqualTo(MessageRole.USER);
+    }
+
+    @Test
+    void assistantMessageNotPersistedOnCancel() {
+        ChatCompletionRequest request = requestWithChatId("Hello");
+        stubUserMessageCreation();
+
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.ContentDelta("one"),
+                new StreamEvent.ContentDelta("two"),
+                new StreamEvent.ContentDelta("three"));
+
+        Flux<StreamEvent> result = handler.wrapWithPersistence(
+                source, request, TENANT_ID, OWNER_ID);
+
+        StepVerifier.create(result.take(1))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        verify(messageService, after(500).times(1)).createMessage(
+                any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void autoTitleTriggeredOnFirstExchange() {
+        ChatCompletionRequest request = requestWithChatId("Hello");
+        stubUserMessageCreation();
+        stubAssistantMessageCreation();
+        when(messageRepository.countByThreadIdAndTenantId(CHAT_ID, TENANT_ID)).thenReturn(2L);
+        ChatThread thread = threadWithTitle(null);
+        when(threadService.getThread(CHAT_ID, TENANT_ID, OWNER_ID))
+                .thenReturn(thread);
+
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.ContentDelta("Hi!"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        StepVerifier.create(handler.wrapWithPersistence(
+                        source, request, TENANT_ID, OWNER_ID))
+                .expectNextCount(2)
+                .verifyComplete();
+
+        verify(backgroundTaskService, timeout(2000))
+                .generateTitleSync(CHAT_ID, TENANT_ID, OWNER_ID, MODEL_ID);
+    }
+
+    @Test
+    void autoTitleNotTriggeredWhenTitleExists() {
+        ChatCompletionRequest request = requestWithChatId("Hello");
+        stubUserMessageCreation();
+        stubAssistantMessageCreation();
+        when(messageRepository.countByThreadIdAndTenantId(CHAT_ID, TENANT_ID)).thenReturn(2L);
+        ChatThread thread = threadWithTitle("Existing title");
+        when(threadService.getThread(CHAT_ID, TENANT_ID, OWNER_ID))
+                .thenReturn(thread);
+
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.ContentDelta("Hi!"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        StepVerifier.create(handler.wrapWithPersistence(
+                        source, request, TENANT_ID, OWNER_ID))
+                .expectNextCount(2)
+                .verifyComplete();
+
+        verify(backgroundTaskService, after(500).never())
+                .generateTitleSync(any(), any(), any(), any());
+    }
+
+    @Test
+    void autoTitleNotTriggeredWithSingleMessage() {
+        ChatCompletionRequest request = requestWithChatId("Hello");
+        stubUserMessageCreation();
+        stubAssistantMessageCreation();
+        when(messageRepository.countByThreadIdAndTenantId(CHAT_ID, TENANT_ID)).thenReturn(1L);
+
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.ContentDelta("Hi!"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        StepVerifier.create(handler.wrapWithPersistence(
+                        source, request, TENANT_ID, OWNER_ID))
+                .expectNextCount(2)
+                .verifyComplete();
+
+        verify(backgroundTaskService, after(500).never())
+                .generateTitleSync(any(), any(), any(), any());
+    }
+
+    @Test
+    void emptyContentNotPersistedForAssistant() {
+        ChatCompletionRequest request = requestWithChatId("Hello");
+        stubUserMessageCreation();
+
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        StepVerifier.create(handler.wrapWithPersistence(
+                        source, request, TENANT_ID, OWNER_ID))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        verify(messageService, after(500).times(1)).createMessage(
+                any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any());
+
+        ArgumentCaptor<MessageRole> roleCaptor =
+                ArgumentCaptor.forClass(MessageRole.class);
+        verify(messageService).createMessage(
+                any(), any(), any(), roleCaptor.capture(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any());
+        assertThat(roleCaptor.getValue()).isEqualTo(MessageRole.USER);
+    }
+
+    @Test
+    void modelIdPassedToAssistantMessage() {
+        ChatCompletionRequest request = requestWithChatId("Hi");
+        stubUserMessageCreation();
+        stubAssistantMessageCreation();
+
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.ContentDelta("Response"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        StepVerifier.create(handler.wrapWithPersistence(
+                        source, request, TENANT_ID, OWNER_ID))
+                .expectNextCount(2)
+                .verifyComplete();
+
+        ArgumentCaptor<MessageRole> roleCaptor =
+                ArgumentCaptor.forClass(MessageRole.class);
+        ArgumentCaptor<String> modelCaptor =
+                ArgumentCaptor.forClass(String.class);
+
+        verify(messageService, timeout(2000).atLeast(2)).createMessage(
+                any(), any(), any(), roleCaptor.capture(), any(),
+                any(), any(), any(), any(), any(),
+                modelCaptor.capture(), any(), any());
+
+        int assistantIdx = roleCaptor.getAllValues()
+                .indexOf(MessageRole.ASSISTANT);
+        assertThat(modelCaptor.getAllValues().get(assistantIdx))
+                .isEqualTo(MODEL_ID);
+    }
+
+    @Test
+    void extractLastUserContentFindsLastUser() {
+        List<MessageEntry> messages = List.of(
+                new MessageEntry(LlmRole.USER, "first", null, null),
+                new MessageEntry(LlmRole.ASSISTANT, "reply", null, null),
+                new MessageEntry(LlmRole.USER, "second", null, null));
+
+        assertThat(ChatCompletionHandler.extractLastUserContent(messages))
+                .isEqualTo("second");
+    }
+
+    @Test
+    void extractLastUserContentReturnsNullWhenNoUser() {
+        List<MessageEntry> messages = List.of(
+                new MessageEntry(LlmRole.SYSTEM, "system msg", null, null),
+                new MessageEntry(LlmRole.ASSISTANT, "reply", null, null));
+
+        assertThat(ChatCompletionHandler.extractLastUserContent(messages))
+                .isNull();
+    }
+
+    @Test
+    void extractLastUserContentSkipsBlankContent() {
+        List<MessageEntry> messages = List.of(
+                new MessageEntry(LlmRole.USER, "first", null, null),
+                new MessageEntry(LlmRole.USER, "  ", null, null));
+
+        assertThat(ChatCompletionHandler.extractLastUserContent(messages))
+                .isEqualTo("first");
+    }
+
+    @Test
+    void extractLastUserContentReturnsNullForNullList() {
+        assertThat(ChatCompletionHandler.extractLastUserContent(null))
+                .isNull();
+    }
+
+    @Test
+    void blankChatIdTreatedAsNoChatId() {
+        List<MessageEntry> messages = List.of(
+                new MessageEntry(LlmRole.USER, "hello", null, null));
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                MODEL_ID, messages, true, null, null,
+                null, null, null, null, null,
+                Map.of(ChatCompletionHandler.CHAT_ID_KEY, "  "));
+
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.ContentDelta("hi"));
+
+        Flux<StreamEvent> result = handler.wrapWithPersistence(
+                source, request, TENANT_ID, OWNER_ID);
+
+        StepVerifier.create(result)
+                .expectNext(new StreamEvent.ContentDelta("hi"))
+                .verifyComplete();
+
+        verify(messageService, never()).createMessage(
+                any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void userMessagePersistenceFailureDoesNotBlockStream() {
+        ChatCompletionRequest request = requestWithChatId("Hello");
+        when(messageService.createMessage(
+                eq(CHAT_ID), eq(TENANT_ID), eq(OWNER_ID),
+                eq(MessageRole.USER), any(), isNull(),
+                isNull(), isNull(), isNull(), isNull(),
+                isNull(), isNull(), isNull()))
+                .thenThrow(new RuntimeException("DB error"));
+
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.ContentDelta("reply"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        StepVerifier.create(handler.wrapWithPersistence(
+                        source, request, TENANT_ID, OWNER_ID))
+                .expectNextCount(2)
+                .verifyComplete();
+    }
+
+    @Test
+    void autoTitleExceptionIsCaughtAndLogged() {
+        ChatCompletionRequest request = requestWithChatId("Hello");
+        stubUserMessageCreation();
+        stubAssistantMessageCreation();
+        when(messageRepository.countByThreadIdAndTenantId(CHAT_ID, TENANT_ID))
+                .thenThrow(new RuntimeException("DB error"));
+
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.ContentDelta("Hi!"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        StepVerifier.create(handler.wrapWithPersistence(
+                        source, request, TENANT_ID, OWNER_ID))
+                .expectNextCount(2)
+                .verifyComplete();
+
+        verify(backgroundTaskService, after(500).never())
+                .generateTitleSync(any(), any(), any(), any());
+    }
+
+    @Test
+    void noUserContentSkipsUserMessagePersistence() {
+        List<MessageEntry> messages = List.of(
+                new MessageEntry(LlmRole.SYSTEM, "system prompt", null, null));
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                MODEL_ID, messages, true, null, null,
+                null, null, null, null, null,
+                Map.of(ChatCompletionHandler.CHAT_ID_KEY, CHAT_ID));
+
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.ContentDelta("response"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        StepVerifier.create(handler.wrapWithPersistence(
+                        source, request, TENANT_ID, OWNER_ID))
+                .expectNextCount(2)
+                .verifyComplete();
+
+        verify(messageService, after(500).never()).createMessage(
+                any(), any(), any(), eq(MessageRole.USER), any(),
+                any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    private ChatCompletionRequest requestWithChatId(String userContent) {
+        List<MessageEntry> messages = List.of(
+                new MessageEntry(LlmRole.USER, userContent, null, null));
+        return new ChatCompletionRequest(
+                MODEL_ID, messages, true, null, null,
+                null, null, null, null, null,
+                Map.of(ChatCompletionHandler.CHAT_ID_KEY, CHAT_ID));
+    }
+
+    private ChatCompletionRequest requestWithoutChatId() {
+        List<MessageEntry> messages = List.of(
+                new MessageEntry(LlmRole.USER, "hello", null, null));
+        return new ChatCompletionRequest(
+                MODEL_ID, messages, true, null, null,
+                null, null, null, null, null, null);
+    }
+
+    private void stubUserMessageCreation() {
+        when(messageService.createMessage(
+                eq(CHAT_ID), eq(TENANT_ID), eq(OWNER_ID),
+                eq(MessageRole.USER), any(), isNull(),
+                isNull(), isNull(), isNull(), isNull(),
+                isNull(), isNull(), isNull()))
+                .thenReturn(new ChatMessage(CHAT_ID, TENANT_ID,
+                        MessageRole.USER, "content", "text/plain"));
+    }
+
+    private void stubAssistantMessageCreation() {
+        when(messageService.createMessage(
+                eq(CHAT_ID), eq(TENANT_ID), eq(OWNER_ID),
+                eq(MessageRole.ASSISTANT), any(), isNull(),
+                isNull(), isNull(), isNull(), any(),
+                any(), any(), isNull()))
+                .thenReturn(new ChatMessage(CHAT_ID, TENANT_ID,
+                        MessageRole.ASSISTANT, "content", "text/plain"));
+    }
+
+    private ChatThread threadWithTitle(String title) {
+        return new ChatThread(TENANT_ID, OWNER_ID, title,
+                null, null, null);
+    }
+}
