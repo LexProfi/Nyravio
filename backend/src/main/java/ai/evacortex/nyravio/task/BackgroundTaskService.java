@@ -28,6 +28,7 @@ import ai.evacortex.nyravio.llm.StreamEvent;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
@@ -42,7 +43,8 @@ public class BackgroundTaskService {
 
     static final double DEFAULT_TEMPERATURE = 0.3;
     static final int FIRST_MESSAGES_PAGE_SIZE = 2;
-    static final int FALLBACK_TITLE_MAX_LENGTH = 100;
+    static final int FALLBACK_TITLE_MAX_LENGTH =
+            TitleOutputParser.TITLE_MAX_LENGTH;
 
     private static final Logger log =
             LoggerFactory.getLogger(BackgroundTaskService.class);
@@ -157,7 +159,7 @@ public class BackgroundTaskService {
             return completionService.complete(request)
                     .ofType(StreamEvent.ContentDelta.class)
                     .map(StreamEvent.ContentDelta::text)
-                    .filter(text -> text != null)
+                    .filter(Objects::nonNull)
                     .collect(Collectors.joining())
                     .block(Duration.ofSeconds(config.syncTimeoutSeconds()));
         } catch (Exception e) {

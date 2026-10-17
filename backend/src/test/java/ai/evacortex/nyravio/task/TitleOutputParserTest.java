@@ -45,7 +45,7 @@ class TitleOutputParserTest {
         String result = TitleOutputParser.parse(
                 "{invalid json}", objectMapper);
 
-        assertThat(result).isNotNull();
+        assertThat(result).isEqualTo("{invalid json}");
     }
 
     @Test
@@ -121,11 +121,11 @@ class TitleOutputParserTest {
     }
 
     @Test
-    void jsonWithoutTitleFieldFallsBack() {
+    void jsonWithoutTitleFieldFallsBackToRawText() {
         String result = TitleOutputParser.parse(
                 "{\"summary\": \"text\"}", objectMapper);
 
-        assertThat(result).isNotNull();
+        assertThat(result).isEqualTo("{\"summary\": \"text\"}");
     }
 
     @Test

@@ -273,6 +273,26 @@ class BackgroundTaskServiceTest {
     }
 
     @Test
+    void asyncHappyPathGeneratesTitle() {
+        ChatThread thread = new ChatThread(
+                TENANT_ID, OWNER_ID, null,
+                null, CHAT_MODEL_ID, null);
+        when(threadService.getThread(THREAD_ID, TENANT_ID, OWNER_ID))
+                .thenReturn(thread);
+        setupDefaultConfig();
+        setupMessages(userMessage("How does DNS work?"));
+        setupLlmResponse("{\"title\": \"DNS resolution explained\"}");
+
+        service.generateTitleAsync(
+                THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
+
+        verify(threadService, timeout(2000)).updateThread(
+                eq(THREAD_ID), eq(TENANT_ID), eq(OWNER_ID),
+                eq("DNS resolution explained"),
+                eq(null), eq(null), eq(null));
+    }
+
+    @Test
     void resolveModelLocalPreferred() {
         BackgroundTaskConfig config = new BackgroundTaskConfig(
                 true, "local-model", "external-model",
