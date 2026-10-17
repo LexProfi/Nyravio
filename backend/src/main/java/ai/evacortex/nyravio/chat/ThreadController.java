@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.chat;
 
 import ai.evacortex.nyravio.identity.TokenClaims;
+import ai.evacortex.nyravio.task.BackgroundTaskService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
@@ -34,9 +35,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class ThreadController {
 
     private final ThreadService threadService;
+    private final BackgroundTaskService backgroundTaskService;
 
-    public ThreadController(ThreadService threadService) {
+    public ThreadController(ThreadService threadService,
+                            BackgroundTaskService backgroundTaskService) {
         this.threadService = threadService;
+        this.backgroundTaskService = backgroundTaskService;
     }
 
     @PostMapping
@@ -106,6 +110,24 @@ public class ThreadController {
         ChatThread thread = threadService.archiveThread(
                 threadId, claims.tenantId(), claims.subject());
         return ResponseEntity.ok(ThreadResponse.from(thread));
+    }
+
+    @PostMapping("/{threadId}/generate-title")
+    public ResponseEntity<ThreadResponse> generateTitle(
+            @PathVariable String threadId,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        ChatThread thread = threadService.getThread(
+                threadId, claims.tenantId(), claims.subject());
+        backgroundTaskService.generateTitleSync(
+                threadId, claims.tenantId(), claims.subject(),
+                thread.getModelId());
+        ChatThread updated = threadService.getThread(
+                threadId, claims.tenantId(), claims.subject());
+        return ResponseEntity.ok(ThreadResponse.from(updated));
     }
 
     private TokenClaims requireClaims(HttpServletRequest request) {

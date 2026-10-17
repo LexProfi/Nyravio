@@ -1,0 +1,191 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.task;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.when;
+
+import ai.evacortex.nyravio.admin.AdminConfigService;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+@ExtendWith(MockitoExtension.class)
+class BackgroundTaskConfigTest {
+
+    @Mock
+    private AdminConfigService adminConfigService;
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Test
+    void defaultsWhenNoAdminConfig() {
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.empty());
+
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        assertThat(config.autoTitlingEnabled())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_AUTO_TITLING_ENABLED);
+        assertThat(config.localTaskModel()).isNull();
+        assertThat(config.externalTaskModel()).isNull();
+        assertThat(config.titleGenerationPrompt())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_TITLE_PROMPT);
+        assertThat(config.syncTimeoutSeconds())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_SYNC_TIMEOUT_SECONDS);
+        assertThat(config.titleMaxOutputTokens())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_TITLE_MAX_TOKENS);
+    }
+
+    @Test
+    void partialOverrideMergesWithDefaults() {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put(BackgroundTaskConfig.FIELD_AUTO_TITLING_ENABLED, false);
+        node.put(BackgroundTaskConfig.FIELD_LOCAL_TASK_MODEL, "llama-3.2");
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(node));
+
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        assertThat(config.autoTitlingEnabled()).isFalse();
+        assertThat(config.localTaskModel()).isEqualTo("llama-3.2");
+        assertThat(config.externalTaskModel()).isNull();
+        assertThat(config.titleGenerationPrompt())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_TITLE_PROMPT);
+        assertThat(config.syncTimeoutSeconds())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_SYNC_TIMEOUT_SECONDS);
+        assertThat(config.titleMaxOutputTokens())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_TITLE_MAX_TOKENS);
+    }
+
+    @Test
+    void fullOverride() {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put(BackgroundTaskConfig.FIELD_AUTO_TITLING_ENABLED, false);
+        node.put(BackgroundTaskConfig.FIELD_LOCAL_TASK_MODEL, "llama-3.2");
+        node.put(BackgroundTaskConfig.FIELD_EXTERNAL_TASK_MODEL, "gpt-4o-mini");
+        node.put(BackgroundTaskConfig.FIELD_TITLE_GENERATION_PROMPT, "Custom prompt");
+        node.put(BackgroundTaskConfig.FIELD_SYNC_TIMEOUT_SECONDS, 10);
+        node.put(BackgroundTaskConfig.FIELD_TITLE_MAX_OUTPUT_TOKENS, 200);
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(node));
+
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        assertThat(config.autoTitlingEnabled()).isFalse();
+        assertThat(config.localTaskModel()).isEqualTo("llama-3.2");
+        assertThat(config.externalTaskModel()).isEqualTo("gpt-4o-mini");
+        assertThat(config.titleGenerationPrompt()).isEqualTo("Custom prompt");
+        assertThat(config.syncTimeoutSeconds()).isEqualTo(10);
+        assertThat(config.titleMaxOutputTokens()).isEqualTo(200);
+    }
+
+    @Test
+    void emptyConfigObjectReturnsDefaults() {
+        ObjectNode node = objectMapper.createObjectNode();
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(node));
+
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        assertThat(config).isEqualTo(BackgroundTaskConfig.defaults());
+    }
+
+    @Test
+    void nullJsonValuesKeepDefaults() {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.putNull(BackgroundTaskConfig.FIELD_LOCAL_TASK_MODEL);
+        node.putNull(BackgroundTaskConfig.FIELD_EXTERNAL_TASK_MODEL);
+        node.putNull(BackgroundTaskConfig.FIELD_TITLE_GENERATION_PROMPT);
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(node));
+
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        assertThat(config.localTaskModel()).isNull();
+        assertThat(config.externalTaskModel()).isNull();
+        assertThat(config.titleGenerationPrompt())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_TITLE_PROMPT);
+    }
+
+    @Test
+    void blankStringValuesReturnNull() {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put(BackgroundTaskConfig.FIELD_LOCAL_TASK_MODEL, "   ");
+        node.put(BackgroundTaskConfig.FIELD_EXTERNAL_TASK_MODEL, "");
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(node));
+
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        assertThat(config.localTaskModel()).isNull();
+        assertThat(config.externalTaskModel()).isNull();
+    }
+
+    @Test
+    void negativeIntegerValuesKeepDefaults() {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put(BackgroundTaskConfig.FIELD_SYNC_TIMEOUT_SECONDS, -1);
+        node.put(BackgroundTaskConfig.FIELD_TITLE_MAX_OUTPUT_TOKENS, 0);
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(node));
+
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        assertThat(config.syncTimeoutSeconds())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_SYNC_TIMEOUT_SECONDS);
+        assertThat(config.titleMaxOutputTokens())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_TITLE_MAX_TOKENS);
+    }
+
+    @Test
+    void readExceptionReturnsDefaults() {
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenThrow(new RuntimeException("DB unavailable"));
+
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        assertThat(config).isEqualTo(BackgroundTaskConfig.defaults());
+    }
+
+    @Test
+    void wrongTypedValuesKeepDefaults() {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put(BackgroundTaskConfig.FIELD_AUTO_TITLING_ENABLED, "not-a-boolean");
+        node.put(BackgroundTaskConfig.FIELD_SYNC_TIMEOUT_SECONDS, "not-a-number");
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(node));
+
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        assertThat(config.autoTitlingEnabled())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_AUTO_TITLING_ENABLED);
+        assertThat(config.syncTimeoutSeconds())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_SYNC_TIMEOUT_SECONDS);
+    }
+}
