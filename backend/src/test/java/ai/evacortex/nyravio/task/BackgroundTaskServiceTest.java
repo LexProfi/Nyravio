@@ -345,6 +345,65 @@ class BackgroundTaskServiceTest {
         assertThat(BackgroundTaskService.fallbackTitle(null)).isNull();
     }
 
+    @Test
+    void fallbackUsesFirstUserMessageNotConcatenatedContent() {
+        setupDefaultConfig();
+        setupMessages(
+                userMessage("How do I deploy?"),
+                assistantMessage("You need to configure the CI pipeline..."));
+        when(completionService.complete(any()))
+                .thenReturn(Flux.error(
+                        new RuntimeException("Provider unavailable")));
+
+        String title = service.generateTitleSync(
+                THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
+
+        assertThat(title).isEqualTo("How do I deploy");
+    }
+
+    @Test
+    void whitespaceOnlyLlmResponseFallsBack() {
+        setupDefaultConfig();
+        setupMessages(userMessage("Explain containers"));
+        setupLlmResponse("   ");
+
+        String title = service.generateTitleSync(
+                THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
+
+        assertThat(title).isEqualTo("Explain containers");
+    }
+
+    @Test
+    void buildContentSkipsNullAndBlankMessages() {
+        ChatMessage nullContent = new ChatMessage(
+                THREAD_ID, TENANT_ID,
+                MessageRole.USER, null, "text/plain");
+        ChatMessage blankContent = new ChatMessage(
+                THREAD_ID, TENANT_ID,
+                MessageRole.ASSISTANT, "   ", "text/plain");
+
+        String result = BackgroundTaskService
+                .buildContentForTitleGeneration(List.of(
+                        nullContent, blankContent));
+
+        assertThat(result).isNull();
+    }
+
+    @Test
+    void extractFirstUserContentSkipsNonUserRoles() {
+        ChatMessage systemMsg = new ChatMessage(
+                THREAD_ID, TENANT_ID,
+                MessageRole.SYSTEM, "You are helpful", "text/plain");
+        ChatMessage userMsg = new ChatMessage(
+                THREAD_ID, TENANT_ID,
+                MessageRole.USER, "My question", "text/plain");
+
+        String result = BackgroundTaskService
+                .extractFirstUserContent(List.of(systemMsg, userMsg));
+
+        assertThat(result).isEqualTo("My question");
+    }
+
     private void setupDefaultConfig() {
         when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
                 .thenReturn(Optional.empty());

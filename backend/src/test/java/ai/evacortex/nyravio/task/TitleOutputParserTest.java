@@ -160,4 +160,12 @@ class TitleOutputParserTest {
 
         assertThat(result).isEqualTo("Project discussion");
     }
+
+    @Test
+    void jsonWithNonStringTitleFallsBackToRawText() {
+        String result = TitleOutputParser.parse(
+                "{\"title\": 42}", objectMapper);
+
+        assertThat(result).isEqualTo("{\"title\": 42}");
+    }
 }

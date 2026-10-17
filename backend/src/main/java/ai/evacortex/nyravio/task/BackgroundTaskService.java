@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.admin.AdminConfigService;
 import ai.evacortex.nyravio.chat.ChatMessage;
 import ai.evacortex.nyravio.chat.ChatThread;
 import ai.evacortex.nyravio.chat.MessageRepository;
+import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.chat.ThreadService;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.CompletionService;
@@ -88,8 +89,8 @@ public class BackgroundTaskService {
             return null;
         }
 
-        String userContent = buildContentForTitleGeneration(messages);
-        if (userContent == null) {
+        String conversationContent = buildContentForTitleGeneration(messages);
+        if (conversationContent == null) {
             return null;
         }
 
@@ -98,9 +99,13 @@ public class BackgroundTaskService {
             return null;
         }
 
-        String rawTitle = callLlmForTitle(config, modelId, userContent);
+        String rawTitle = callLlmForTitle(config, modelId, conversationContent);
         if (rawTitle == null || rawTitle.isBlank()) {
-            rawTitle = fallbackTitle(userContent);
+            String firstUserContent =
+                    extractFirstUserContent(messages);
+            rawTitle = fallbackTitle(
+                    firstUserContent != null
+                            ? firstUserContent : conversationContent);
         }
 
         String title = TitleOutputParser.parse(rawTitle, objectMapper);
@@ -180,6 +185,17 @@ public class BackgroundTaskService {
             }
         }
         return sb.isEmpty() ? null : sb.toString();
+    }
+
+    static String extractFirstUserContent(List<ChatMessage> messages) {
+        for (ChatMessage msg : messages) {
+            if (msg.getRole() == MessageRole.USER
+                    && msg.getContent() != null
+                    && !msg.getContent().isBlank()) {
+                return msg.getContent();
+            }
+        }
+        return null;
     }
 
     static String resolveModel(BackgroundTaskConfig config,
