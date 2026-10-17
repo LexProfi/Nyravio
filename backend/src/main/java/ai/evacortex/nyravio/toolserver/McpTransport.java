@@ -1,0 +1,297 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.toolserver;
+
+import ai.evacortex.nyravio.llm.AuthStrategy;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+class McpTransport {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(McpTransport.class);
+
+    private static final String CONTENT_TYPE = "Content-Type";
+    private static final String ACCEPT = "Accept";
+    private static final String APPLICATION_JSON = "application/json";
+    private static final String TEXT_EVENT_STREAM = "text/event-stream";
+    private static final String AUTHORIZATION = "Authorization";
+    private static final String BEARER_PREFIX = "Bearer ";
+    private static final String DATA_PREFIX = "data: ";
+    private static final int HTTP_ERROR_THRESHOLD = 400;
+    private static final int ERROR_BODY_MAX_BYTES = 2048;
+
+    private final HttpClient httpClient;
+    private final String endpoint;
+    private final ToolServerAuth auth;
+    private final ObjectMapper objectMapper;
+    private final Duration callTimeout;
+
+    private volatile String sessionId;
+
+    McpTransport(HttpClient httpClient, String endpoint,
+                 ToolServerAuth auth, ObjectMapper objectMapper,
+                 Duration callTimeout) {
+        this.httpClient = httpClient;
+        this.endpoint = endpoint;
+        this.auth = auth;
+        this.objectMapper = objectMapper;
+        this.callTimeout = callTimeout;
+    }
+
+    CompletableFuture<JsonNode> sendRequest(String method,
+                                            JsonNode params) {
+        return sendRequest(method, params, callTimeout);
+    }
+
+    CompletableFuture<JsonNode> sendRequest(String method,
+                                            JsonNode params,
+                                            Duration timeout) {
+        return CompletableFuture.supplyAsync(() -> {
+            String requestId = UUID.randomUUID().toString();
+            ObjectNode body = buildRequestBody(
+                    method, params, requestId);
+            try {
+                HttpResponse<InputStream> response =
+                        executePost(body, timeout);
+                return handleResponse(response, requestId);
+            } catch (McpTransportException e) {
+                throw e;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new McpTransportException(
+                        "Transport interrupted for method '"
+                                + method + "'", e);
+            } catch (Exception e) {
+                throw new McpTransportException(
+                        "Transport error for method '"
+                                + method + "': " + e.getMessage(), e);
+            }
+        });
+    }
+
+    void sendNotification(String method, JsonNode params) {
+        ObjectNode body = objectMapper.createObjectNode();
+        body.put("jsonrpc", McpJsonRpc.VERSION);
+        body.put("method", method);
+        if (params != null) {
+            body.set("params", params);
+        }
+        try {
+            HttpResponse<InputStream> response =
+                    executePost(body, callTimeout);
+            response.body().close();
+        } catch (McpTransportException e) {
+            throw e;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new McpTransportException(
+                    "Notification interrupted '"
+                            + method + "'", e);
+        } catch (Exception e) {
+            throw new McpTransportException(
+                    "Failed to send MCP notification '"
+                            + method + "': " + e.getMessage(), e);
+        }
+    }
+
+    void close() {
+        httpClient.close();
+    }
+
+    void updateSessionId(String newSessionId) {
+        this.sessionId = newSessionId;
+    }
+
+    String getSessionId() {
+        return sessionId;
+    }
+
+    private ObjectNode buildRequestBody(String method,
+                                        JsonNode params,
+                                        String requestId) {
+        ObjectNode body = objectMapper.createObjectNode();
+        body.put("jsonrpc", McpJsonRpc.VERSION);
+        body.put("method", method);
+        body.put("id", requestId);
+        if (params != null) {
+            body.set("params", params);
+        }
+        return body;
+    }
+
+    private HttpResponse<InputStream> executePost(
+            JsonNode body,
+            Duration timeout) throws IOException, InterruptedException {
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
+                .uri(URI.create(endpoint))
+                .POST(HttpRequest.BodyPublishers.ofString(
+                        objectMapper.writeValueAsString(body)))
+                .header(CONTENT_TYPE, APPLICATION_JSON)
+                .header(ACCEPT, APPLICATION_JSON
+                        + ", " + TEXT_EVENT_STREAM)
+                .timeout(timeout);
+
+        applyAuth(builder);
+        applySessionId(builder);
+
+        return httpClient.send(builder.build(),
+                HttpResponse.BodyHandlers.ofInputStream());
+    }
+
+    private void applyAuth(HttpRequest.Builder builder) {
+        if (auth == null || auth.strategy() == null
+                || auth.strategy() == AuthStrategy.NONE) {
+            return;
+        }
+        switch (auth.strategy()) {
+            case BEARER_TOKEN, CLOUD_KEY_VERSIONED ->
+                    builder.header(AUTHORIZATION,
+                            BEARER_PREFIX + auth.credential());
+            case CUSTOM_HEADER -> {
+                String header = auth.headerName() != null
+                        ? auth.headerName() : "X-Api-Key";
+                builder.header(header, auth.credential());
+            }
+            default -> { }
+        }
+    }
+
+    private void applySessionId(HttpRequest.Builder builder) {
+        String sid = sessionId;
+        if (sid != null) {
+            builder.header(McpJsonRpc.HEADER_SESSION_ID, sid);
+        }
+    }
+
+    private JsonNode handleResponse(
+            HttpResponse<InputStream> response,
+            String requestId) {
+        int status = response.statusCode();
+        if (status >= HTTP_ERROR_THRESHOLD) {
+            String errorBody = readLimited(response.body());
+            throw new McpTransportException(
+                    "MCP server returned HTTP " + status
+                            + ": " + errorBody);
+        }
+
+        extractSessionId(response);
+
+        String contentType = response.headers()
+                .firstValue(CONTENT_TYPE).orElse("");
+
+        if (contentType.contains(TEXT_EVENT_STREAM)) {
+            return parseSseResponse(response.body(), requestId);
+        }
+        return parseJsonResponse(response.body());
+    }
+
+    private void extractSessionId(
+            HttpResponse<InputStream> response) {
+        response.headers()
+                .firstValue(McpJsonRpc.HEADER_SESSION_ID)
+                .ifPresent(sid -> sessionId = sid);
+    }
+
+    private JsonNode parseJsonResponse(InputStream body) {
+        try (body) {
+            JsonNode root = objectMapper.readTree(body);
+            return extractResult(root);
+        } catch (McpTransportException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new McpTransportException(
+                    "Failed to parse JSON response: "
+                            + e.getMessage(), e);
+        }
+    }
+
+    private JsonNode parseSseResponse(InputStream body,
+                                      String requestId) {
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(body,
+                        StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.isEmpty()) {
+                    continue;
+                }
+                if (!line.startsWith(DATA_PREFIX)) {
+                    continue;
+                }
+                String payload =
+                        line.substring(DATA_PREFIX.length()).trim();
+                if (payload.isEmpty()) {
+                    continue;
+                }
+                JsonNode event = objectMapper.readTree(payload);
+                JsonNode eventId = event.get("id");
+                if (eventId != null
+                        && requestId.equals(eventId.asString())) {
+                    return extractResult(event);
+                }
+            }
+            throw new McpTransportException(
+                    "No matching JSON-RPC response in SSE stream "
+                            + "for request " + requestId);
+        } catch (McpTransportException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new McpTransportException(
+                    "Failed to parse SSE response: "
+                            + e.getMessage(), e);
+        }
+    }
+
+    private JsonNode extractResult(JsonNode rpcResponse) {
+        JsonNode error = rpcResponse.get("error");
+        if (error != null && !error.isNull()) {
+            int code = error.path("code").asInt(-1);
+            String message = error.path("message")
+                    .asString("Unknown error");
+            throw new McpTransportException(
+                    "JSON-RPC error " + code + ": " + message);
+        }
+        JsonNode result = rpcResponse.get("result");
+        if (result == null || result.isNull()) {
+            return objectMapper.createObjectNode();
+        }
+        return result;
+    }
+
+    private String readLimited(InputStream body) {
+        try (body) {
+            byte[] bytes = body.readNBytes(ERROR_BODY_MAX_BYTES);
+            return new String(bytes, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            return "(could not read error body)";
+        }
+    }
+}

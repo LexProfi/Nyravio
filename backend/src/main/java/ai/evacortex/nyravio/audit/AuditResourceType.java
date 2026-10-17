@@ -36,5 +36,6 @@ public enum AuditResourceType {
     PERMISSION,
     THREAD,
     MESSAGE,
-    USER_FACT
+    USER_FACT,
+    TOOL_SERVER
 }

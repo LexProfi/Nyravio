@@ -16,7 +16,13 @@ package ai.evacortex.nyravio.llm;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
+import ai.evacortex.nyravio.toolserver.ExternalToolRegistry;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -857,9 +863,15 @@ class ToolLoopOrchestratorTest {
     }
 
     private static ToolLoopOrchestrator defaultOrchestrator() {
+        ExternalToolRegistry extReg = mock(ExternalToolRegistry.class);
+        when(extReg.resolveClient(any(), any()))
+                .thenReturn(java.util.Optional.empty());
         return new ToolLoopOrchestrator(
                 new DefaultToolDispatcher(
-                        new BuiltInToolRegistry(List.of())),
+                        new BuiltInToolRegistry(List.of()),
+                        extReg,
+                        mock(AuditService.class),
+                        new tools.jackson.databind.ObjectMapper()),
                 defaultProperties());
     }
 

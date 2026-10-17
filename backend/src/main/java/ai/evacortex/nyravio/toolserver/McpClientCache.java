@@ -1,0 +1,201 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.toolserver;
+
+import ai.evacortex.nyravio.llm.AuthStrategy;
+import jakarta.annotation.PreDestroy;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import tools.jackson.databind.ObjectMapper;
+
+@Service
+public class McpClientCache {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(McpClientCache.class);
+
+    private static final String SHA_256 = "SHA-256";
+    private static final String NO_CREDENTIAL_HASH = "none";
+    static final int MAX_TOTAL_CLIENTS = 1000;
+
+    private final ConcurrentHashMap<CacheKey, McpClient> cache =
+            new ConcurrentHashMap<>();
+    private final ToolServerProperties properties;
+    private final ObjectMapper objectMapper;
+
+    public McpClientCache(ToolServerProperties properties,
+                          ObjectMapper objectMapper) {
+        this.properties = properties;
+        this.objectMapper = objectMapper;
+    }
+
+    public McpClient getOrCreate(String tenantId,
+                                 ToolServerConnection connection) {
+        CacheKey key = buildKey(tenantId, connection);
+        McpClient existing = cache.get(key);
+        if (existing != null) {
+            return existing;
+        }
+        if (cache.size() >= MAX_TOTAL_CLIENTS) {
+            throw new IllegalStateException(
+                    "MCP client cache limit reached ("
+                            + MAX_TOTAL_CLIENTS + ")");
+        }
+        return cache.computeIfAbsent(key,
+                k -> createClient(connection));
+    }
+
+    public void evict(String tenantId,
+                      ToolServerConnection connection) {
+        CacheKey key = buildKey(tenantId, connection);
+        McpClient removed = cache.remove(key);
+        if (removed != null) {
+            removed.close();
+            log.info("Evicted MCP client for server '{}' "
+                            + "(tenant={})",
+                    connection.displayName(), tenantId);
+        }
+    }
+
+    public void evictAll(String tenantId) {
+        List<CacheKey> keysToRemove = new ArrayList<>();
+        cache.keySet().forEach(key -> {
+            if (key.tenantId().equals(tenantId)) {
+                keysToRemove.add(key);
+            }
+        });
+        for (CacheKey key : keysToRemove) {
+            McpClient removed = cache.remove(key);
+            if (removed != null) {
+                removed.close();
+            }
+        }
+        if (!keysToRemove.isEmpty()) {
+            log.info("Evicted {} MCP client(s) for tenant={}",
+                    keysToRemove.size(), tenantId);
+        }
+    }
+
+    @PreDestroy
+    void shutdown() {
+        int count = cache.size();
+        cache.values().forEach(McpClient::close);
+        cache.clear();
+        if (count > 0) {
+            log.info("Shutdown: closed {} MCP client(s)", count);
+        }
+    }
+
+    public int size() {
+        return cache.size();
+    }
+
+    private McpClient createClient(
+            ToolServerConnection connection) {
+        validateEndpoint(connection.endpoint());
+
+        HttpClient httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(
+                        properties.connectTimeoutSeconds()))
+                .build();
+
+        McpTransport transport = new McpTransport(
+                httpClient,
+                connection.endpoint(),
+                connection.auth(),
+                objectMapper,
+                Duration.ofSeconds(properties.callTimeoutSeconds()));
+
+        return new McpClient(transport, objectMapper,
+                Duration.ofSeconds(properties.initTimeoutSeconds()),
+                Duration.ofSeconds(
+                        properties.discoveryTimeoutSeconds()),
+                Duration.ofSeconds(
+                        properties.callTimeoutSeconds()));
+    }
+
+    private void validateEndpoint(String endpoint) {
+        if (endpoint == null || endpoint.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Tool server endpoint must not be empty");
+        }
+        URI uri = URI.create(endpoint.strip());
+        String scheme = uri.getScheme();
+        if (scheme == null
+                || (!"http".equalsIgnoreCase(scheme)
+                    && !"https".equalsIgnoreCase(scheme))) {
+            throw new IllegalArgumentException(
+                    "Tool server endpoint must use http or "
+                            + "https scheme: " + endpoint);
+        }
+    }
+
+    private CacheKey buildKey(String tenantId,
+                              ToolServerConnection connection) {
+        String normalizedEndpoint = normalizeEndpoint(
+                connection.endpoint());
+        String credentialHash = hashCredential(connection.auth());
+        return new CacheKey(tenantId, normalizedEndpoint,
+                credentialHash);
+    }
+
+    static String normalizeEndpoint(String endpoint) {
+        if (endpoint == null) {
+            return "";
+        }
+        String normalized = endpoint.strip()
+                .toLowerCase(Locale.ROOT);
+        if (normalized.endsWith("/")) {
+            normalized = normalized.substring(
+                    0, normalized.length() - 1);
+        }
+        return normalized;
+    }
+
+    static String hashCredential(ToolServerAuth auth) {
+        if (auth == null || auth.strategy() == null
+                || auth.strategy() == AuthStrategy.NONE
+                || auth.credential() == null
+                || auth.credential().isEmpty()) {
+            return NO_CREDENTIAL_HASH;
+        }
+        try {
+            MessageDigest digest =
+                    MessageDigest.getInstance(SHA_256);
+            byte[] hash = digest.digest(
+                    auth.credential()
+                            .getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(
+                    "SHA-256 not available", e);
+        }
+    }
+
+    record CacheKey(String tenantId, String normalizedEndpoint,
+                    String credentialHash) {}
+}

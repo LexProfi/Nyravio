@@ -1,0 +1,398 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.toolserver;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
+
+class McpClientTest {
+
+    private McpTransport transport;
+    private ObjectMapper objectMapper;
+    private McpClient client;
+
+    private static final Duration INIT_TIMEOUT =
+            Duration.ofSeconds(15);
+    private static final Duration DISCOVERY_TIMEOUT =
+            Duration.ofSeconds(10);
+    private static final Duration CALL_TIMEOUT =
+            Duration.ofSeconds(30);
+
+    @BeforeEach
+    void setUp() {
+        transport = mock(McpTransport.class);
+        objectMapper = new ObjectMapper();
+        client = new McpClient(transport, objectMapper,
+                INIT_TIMEOUT, DISCOVERY_TIMEOUT, CALL_TIMEOUT);
+    }
+
+    private ObjectNode buildInitializeResponse() {
+        ObjectNode result = objectMapper.createObjectNode();
+        result.put("protocolVersion", "2025-03-26");
+        result.set("capabilities", objectMapper.createObjectNode());
+        ObjectNode serverInfo = objectMapper.createObjectNode();
+        serverInfo.put("name", "test-server");
+        serverInfo.put("version", "1.0");
+        result.set("serverInfo", serverInfo);
+        return result;
+    }
+
+    private ObjectNode buildToolsListResponse(
+            String... toolNames) {
+        ObjectNode result = objectMapper.createObjectNode();
+        ArrayNode tools = result.putArray("tools");
+        for (String name : toolNames) {
+            ObjectNode tool = tools.addObject();
+            tool.put("name", name);
+            tool.put("description", "Description for " + name);
+            tool.set("inputSchema", objectMapper.createObjectNode());
+        }
+        return result;
+    }
+
+    private void stubInitialize() {
+        when(transport.sendRequest(
+                eq("initialize"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        buildInitializeResponse()));
+    }
+
+    @Test
+    void initializeCallsTransportWithCorrectMethod() {
+        stubInitialize();
+
+        client.initialize().join();
+
+        verify(transport).sendRequest(
+                eq("initialize"), any(), any());
+    }
+
+    @Test
+    void initializeOnlyOnce() {
+        stubInitialize();
+
+        client.initialize().join();
+        client.initialize().join();
+
+        verify(transport, times(1))
+                .sendRequest(
+                        eq("initialize"), any(), any());
+    }
+
+    @Test
+    void initializeSendsNotification() {
+        stubInitialize();
+
+        client.initialize().join();
+
+        verify(transport).sendNotification(
+                eq("notifications/initialized"), any());
+    }
+
+    @Test
+    void listToolsReturnsTools() {
+        stubInitialize();
+        when(transport.sendRequest(eq("tools/list"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        buildToolsListResponse(
+                                "get_weather", "search")));
+
+        List<McpJsonRpc.ToolInfo> tools =
+                client.listTools().join();
+
+        assertThat(tools).hasSize(2);
+        assertThat(tools.get(0).name()).isEqualTo("get_weather");
+        assertThat(tools.get(1).name()).isEqualTo("search");
+    }
+
+    @Test
+    void listToolsCachesPreviousResult() {
+        stubInitialize();
+        when(transport.sendRequest(eq("tools/list"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        buildToolsListResponse("tool_a")));
+
+        client.listTools().join();
+        client.listTools().join();
+
+        verify(transport, times(1))
+                .sendRequest(eq("tools/list"), any(), any());
+    }
+
+    @Test
+    void callToolSendsCorrectParams() {
+        stubInitialize();
+
+        ObjectNode callResult = objectMapper.createObjectNode();
+        ArrayNode content = callResult.putArray("content");
+        ObjectNode item = content.addObject();
+        item.put("type", "text");
+        item.put("text", "result");
+
+        when(transport.sendRequest(eq("tools/call"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        callResult));
+
+        ObjectNode args = objectMapper.createObjectNode();
+        args.put("city", "London");
+
+        client.callTool("get_weather", args).join();
+
+        ArgumentCaptor<JsonNode> captor =
+                ArgumentCaptor.forClass(JsonNode.class);
+        verify(transport).sendRequest(
+                eq("tools/call"), captor.capture(), any());
+
+        JsonNode params = captor.getValue();
+        assertThat(params.get("name").asString())
+                .isEqualTo("get_weather");
+        assertThat(params.get("arguments").get("city").asString())
+                .isEqualTo("London");
+    }
+
+    @Test
+    void callToolReturnsSuccess() {
+        stubInitialize();
+
+        ObjectNode callResult = objectMapper.createObjectNode();
+        callResult.put("isError", false);
+        ArrayNode content = callResult.putArray("content");
+        ObjectNode item = content.addObject();
+        item.put("type", "text");
+        item.put("text", "sunny, 22C");
+
+        when(transport.sendRequest(eq("tools/call"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        callResult));
+
+        McpJsonRpc.ToolCallResult result =
+                client.callTool("get_weather", null).join();
+
+        assertThat(result.isError()).isFalse();
+        assertThat(result.content()).hasSize(1);
+        assertThat(result.content().getFirst().text())
+                .isEqualTo("sunny, 22C");
+    }
+
+    @Test
+    void callToolReturnsErrorResult() {
+        stubInitialize();
+
+        ObjectNode callResult = objectMapper.createObjectNode();
+        callResult.put("isError", true);
+        ArrayNode content = callResult.putArray("content");
+        ObjectNode item = content.addObject();
+        item.put("type", "text");
+        item.put("text", "Tool execution failed");
+
+        when(transport.sendRequest(eq("tools/call"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        callResult));
+
+        McpJsonRpc.ToolCallResult result =
+                client.callTool("failing_tool", null).join();
+
+        assertThat(result.isError()).isTrue();
+        assertThat(result.content().getFirst().text())
+                .isEqualTo("Tool execution failed");
+    }
+
+    @Test
+    void callToolRequiresInitialization() {
+        stubInitialize();
+
+        ObjectNode callResult = objectMapper.createObjectNode();
+        callResult.putArray("content");
+
+        when(transport.sendRequest(eq("tools/call"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        callResult));
+
+        assertThat(client.isInitialized()).isFalse();
+
+        client.callTool("some_tool", null).join();
+
+        verify(transport).sendRequest(
+                eq("initialize"), any(), any());
+        assertThat(client.isInitialized()).isTrue();
+    }
+
+    @Test
+    void closeResetsStateAndClosesTransport() {
+        stubInitialize();
+
+        client.initialize().join();
+        assertThat(client.isInitialized()).isTrue();
+
+        client.close();
+
+        assertThat(client.isInitialized()).isFalse();
+        verify(transport).close();
+    }
+
+    @Test
+    void getCachedToolsEmptyByDefault() {
+        assertThat(client.getCachedTools()).isEmpty();
+    }
+
+    @Test
+    void refreshToolsClearCache() {
+        stubInitialize();
+
+        when(transport.sendRequest(eq("tools/list"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        buildToolsListResponse("tool_x")));
+
+        client.listTools().join();
+        assertThat(client.getCachedTools()).hasSize(1);
+
+        client.refreshTools();
+
+        when(transport.sendRequest(eq("tools/list"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        buildToolsListResponse(
+                                "tool_x", "tool_y")));
+
+        client.listTools().join();
+
+        verify(transport, times(2))
+                .sendRequest(eq("tools/list"), any(), any());
+        assertThat(client.getCachedTools()).hasSize(2);
+    }
+
+    @Test
+    void listToolsHandlesPagination() {
+        stubInitialize();
+
+        ObjectNode page1 = objectMapper.createObjectNode();
+        ArrayNode tools1 = page1.putArray("tools");
+        ObjectNode t1 = tools1.addObject();
+        t1.put("name", "tool_a");
+        t1.put("description", "A");
+        t1.set("inputSchema", objectMapper.createObjectNode());
+        page1.put("nextCursor", "cursor-2");
+
+        ObjectNode page2 = buildToolsListResponse("tool_b");
+
+        when(transport.sendRequest(eq("tools/list"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(page1))
+                .thenReturn(CompletableFuture.completedFuture(page2));
+
+        List<McpJsonRpc.ToolInfo> tools =
+                client.listTools().join();
+
+        assertThat(tools).hasSize(2);
+        assertThat(tools.get(0).name()).isEqualTo("tool_a");
+        assertThat(tools.get(1).name()).isEqualTo("tool_b");
+        verify(transport, times(2))
+                .sendRequest(eq("tools/list"), any(), any());
+    }
+
+    @Test
+    void callToolWithNullArguments() {
+        stubInitialize();
+
+        ObjectNode callResult = objectMapper.createObjectNode();
+        ArrayNode content = callResult.putArray("content");
+        ObjectNode item = content.addObject();
+        item.put("type", "text");
+        item.put("text", "ok");
+
+        when(transport.sendRequest(eq("tools/call"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        callResult));
+
+        McpJsonRpc.ToolCallResult result =
+                client.callTool("no_args_tool", null).join();
+
+        assertThat(result.isError()).isFalse();
+
+        ArgumentCaptor<JsonNode> captor =
+                ArgumentCaptor.forClass(JsonNode.class);
+        verify(transport).sendRequest(
+                eq("tools/call"), captor.capture(), any());
+        assertThat(captor.getValue().get("arguments").isObject())
+                .isTrue();
+    }
+
+    @Test
+    void initializeUsesInitTimeout() {
+        stubInitialize();
+
+        client.initialize().join();
+
+        ArgumentCaptor<Duration> timeoutCaptor =
+                ArgumentCaptor.forClass(Duration.class);
+        verify(transport).sendRequest(
+                eq("initialize"), any(), timeoutCaptor.capture());
+        assertThat(timeoutCaptor.getValue())
+                .isEqualTo(INIT_TIMEOUT);
+    }
+
+    @Test
+    void listToolsUsesDiscoveryTimeout() {
+        stubInitialize();
+        when(transport.sendRequest(
+                eq("tools/list"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        buildToolsListResponse("tool_a")));
+
+        client.listTools().join();
+
+        ArgumentCaptor<Duration> timeoutCaptor =
+                ArgumentCaptor.forClass(Duration.class);
+        verify(transport).sendRequest(
+                eq("tools/list"), any(), timeoutCaptor.capture());
+        assertThat(timeoutCaptor.getValue())
+                .isEqualTo(DISCOVERY_TIMEOUT);
+    }
+
+    @Test
+    void callToolUsesCallTimeout() {
+        stubInitialize();
+
+        ObjectNode callResult = objectMapper.createObjectNode();
+        callResult.putArray("content");
+        when(transport.sendRequest(
+                eq("tools/call"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        callResult));
+
+        client.callTool("some_tool", null).join();
+
+        ArgumentCaptor<Duration> timeoutCaptor =
+                ArgumentCaptor.forClass(Duration.class);
+        verify(transport).sendRequest(
+                eq("tools/call"), any(), timeoutCaptor.capture());
+        assertThat(timeoutCaptor.getValue())
+                .isEqualTo(CALL_TIMEOUT);
+    }
+}

@@ -54,6 +54,12 @@ nyravio:
     wall-clock-timeout-seconds: 120
   tool-injection:
     enabled: true
+  tool-server:
+    max-servers-per-tenant: 50
+    init-timeout-seconds: 15
+    call-timeout-seconds: 30
+    discovery-timeout-seconds: 10
+    connect-timeout-seconds: 5
   context-engine:
     enabled: false
     total-context-budget: 128000

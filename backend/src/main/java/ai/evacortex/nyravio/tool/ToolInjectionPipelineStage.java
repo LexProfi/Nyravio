@@ -18,25 +18,36 @@ import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.PipelineStage;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.ToolDefinition;
+import ai.evacortex.nyravio.toolserver.ExternalToolRegistry;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 @Service
 public class ToolInjectionPipelineStage implements PipelineStage {
 
+    private static final Logger log =
+            LoggerFactory.getLogger(
+                    ToolInjectionPipelineStage.class);
+
     static final int PRIORITY = 10;
 
     private final ToolInjectionProperties properties;
     private final BuiltInToolRegistry registry;
+    private final ExternalToolRegistry externalToolRegistry;
 
     public ToolInjectionPipelineStage(
             ToolInjectionProperties properties,
-            BuiltInToolRegistry registry) {
+            BuiltInToolRegistry registry,
+            ExternalToolRegistry externalToolRegistry) {
         this.properties = properties;
         this.registry = registry;
+        this.externalToolRegistry = externalToolRegistry;
     }
 
     @Override
@@ -53,35 +64,18 @@ public class ToolInjectionPipelineStage implements PipelineStage {
         }
 
         List<ToolDefinition> builtIn = registry.toolDefinitions();
-        if (builtIn.isEmpty()) {
+        List<ToolDefinition> external = loadExternalTools(route);
+        List<ToolDefinition> callerTools = request.tools();
+
+        if (builtIn.isEmpty() && external.isEmpty()) {
             return request;
         }
 
-        List<ToolDefinition> callerTools = request.tools();
-        if (callerTools == null || callerTools.isEmpty()) {
-            return new ChatCompletionRequest(
-                    request.modelIdentifier(),
-                    request.messages(),
-                    request.streaming(),
-                    request.samplingParameters(),
-                    request.maxOutputTokens(),
-                    List.copyOf(builtIn),
-                    request.responseFormat(),
-                    request.thinkingBudget(),
-                    request.routingHints(),
-                    request.metadata(),
-                    request.auxiliaryFields());
-        }
+        List<ToolDefinition> merged = mergeTools(
+                builtIn, external, callerTools);
 
-        Set<String> builtInNames = builtIn.stream()
-                .map(ToolDefinition::name)
-                .collect(Collectors.toSet());
-
-        List<ToolDefinition> merged = new ArrayList<>(builtIn);
-        for (ToolDefinition tool : callerTools) {
-            if (!builtInNames.contains(tool.name())) {
-                merged.add(tool);
-            }
+        if (merged.isEmpty()) {
+            return request;
         }
 
         return new ChatCompletionRequest(
@@ -96,5 +90,49 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                 request.routingHints(),
                 request.metadata(),
                 request.auxiliaryFields());
+    }
+
+    private List<ToolDefinition> loadExternalTools(
+            ProviderRoute route) {
+        try {
+            return externalToolRegistry.getToolDefinitions(
+                    route.tenantId());
+        } catch (Exception e) {
+            log.warn("Failed to load external tools "
+                    + "(tenant={}): {}",
+                    route.tenantId(), e.getMessage());
+            return Collections.emptyList();
+        }
+    }
+
+    private List<ToolDefinition> mergeTools(
+            List<ToolDefinition> builtIn,
+            List<ToolDefinition> external,
+            List<ToolDefinition> caller) {
+
+        Set<String> seenNames = new LinkedHashSet<>();
+        List<ToolDefinition> merged = new ArrayList<>();
+
+        for (ToolDefinition tool : builtIn) {
+            if (seenNames.add(tool.name())) {
+                merged.add(tool);
+            }
+        }
+
+        for (ToolDefinition tool : external) {
+            if (seenNames.add(tool.name())) {
+                merged.add(tool);
+            }
+        }
+
+        if (caller != null) {
+            for (ToolDefinition tool : caller) {
+                if (seenNames.add(tool.name())) {
+                    merged.add(tool);
+                }
+            }
+        }
+
+        return merged;
     }
 }

@@ -50,5 +50,6 @@ public enum AuditAction {
     SOFT_DELETED,
     RESTORED,
     FACT_STORED,
-    FACT_FORGOTTEN
+    FACT_FORGOTTEN,
+    EXTERNAL_TOOL_CALLED
 }

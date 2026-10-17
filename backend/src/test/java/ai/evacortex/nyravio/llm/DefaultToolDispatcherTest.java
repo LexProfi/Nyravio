@@ -15,25 +15,50 @@
 package ai.evacortex.nyravio.llm;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
+import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.tool.BuiltInToolHandler;
 import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
 import ai.evacortex.nyravio.tool.ToolExecutionType;
+import ai.evacortex.nyravio.toolserver.ExternalToolRegistry;
+import ai.evacortex.nyravio.toolserver.McpClient;
+import ai.evacortex.nyravio.toolserver.McpJsonRpc;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.ObjectMapper;
 
 class DefaultToolDispatcherTest {
 
     private static final BuiltInToolRegistry EMPTY_REGISTRY =
             new BuiltInToolRegistry(List.of());
 
+    private final ExternalToolRegistry externalToolRegistry =
+            mock(ExternalToolRegistry.class);
+    private final AuditService auditService =
+            mock(AuditService.class);
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
     private final DefaultToolDispatcher dispatcher =
-            new DefaultToolDispatcher(EMPTY_REGISTRY);
+            new DefaultToolDispatcher(
+                    EMPTY_REGISTRY, externalToolRegistry,
+                    auditService, objectMapper);
 
     private final ToolDispatchContext context =
             new ToolDispatchContext(
                     "test-tenant", "user-1", null, "corr-1", null);
+
+    DefaultToolDispatcherTest() {
+        when(externalToolRegistry.resolveClient(any(), any()))
+                .thenReturn(Optional.empty());
+    }
 
     @Test
     void builtInToolReturnsFailure() {
@@ -169,7 +194,9 @@ class DefaultToolDispatcherTest {
         };
 
         var registry = new BuiltInToolRegistry(List.of(handler));
-        var disp = new DefaultToolDispatcher(registry);
+        var disp = new DefaultToolDispatcher(
+                registry, externalToolRegistry,
+                auditService, objectMapper);
 
         AccumulatedToolCall call = new AccumulatedToolCall(
                 0, "c1", "remember", "{\"fact\":\"test\"}");
@@ -215,7 +242,9 @@ class DefaultToolDispatcherTest {
         };
 
         var registry = new BuiltInToolRegistry(List.of(handler));
-        var disp = new DefaultToolDispatcher(registry);
+        var disp = new DefaultToolDispatcher(
+                registry, externalToolRegistry,
+                auditService, objectMapper);
         var call = new AccumulatedToolCall(
                 0, "c1", "test_tool", "{}");
 
@@ -254,7 +283,9 @@ class DefaultToolDispatcherTest {
         };
 
         var registry = new BuiltInToolRegistry(List.of(handler));
-        var disp = new DefaultToolDispatcher(registry);
+        var disp = new DefaultToolDispatcher(
+                registry, externalToolRegistry,
+                auditService, objectMapper);
         var call = new AccumulatedToolCall(
                 0, "c1", "unknown_tool", "{}");
 
@@ -265,5 +296,275 @@ class DefaultToolDispatcherTest {
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("unknown_tool")
                 .contains("not available");
+    }
+
+    @Test
+    void externalToolDispatchedViaMcpSuccess() {
+        McpClient mcpClient = mock(McpClient.class);
+        when(externalToolRegistry.resolveClient(
+                eq("test-tenant"), eq("myserver")))
+                .thenReturn(Optional.of(mcpClient));
+
+        McpJsonRpc.ToolCallResult mcpResult =
+                new McpJsonRpc.ToolCallResult(
+                        List.of(new McpJsonRpc.ToolCallContent(
+                                "text", "search result")),
+                        false);
+        when(mcpClient.callTool(eq("search"), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        mcpResult));
+
+        AccumulatedToolCall call = new AccumulatedToolCall(
+                0, "c1", "myserver::search", "{}");
+
+        ToolCallResult result =
+                dispatcher.dispatch(call, context).join();
+
+        assertThat(result)
+                .isInstanceOf(ToolCallResult.Success.class);
+        assertThat(((ToolCallResult.Success) result).content())
+                .isEqualTo("search result");
+    }
+
+    @Test
+    void externalToolReturnsError() {
+        McpClient mcpClient = mock(McpClient.class);
+        when(externalToolRegistry.resolveClient(
+                eq("test-tenant"), eq("myserver")))
+                .thenReturn(Optional.of(mcpClient));
+
+        McpJsonRpc.ToolCallResult mcpResult =
+                new McpJsonRpc.ToolCallResult(
+                        List.of(new McpJsonRpc.ToolCallContent(
+                                "text", "something went wrong")),
+                        true);
+        when(mcpClient.callTool(eq("search"), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        mcpResult));
+
+        AccumulatedToolCall call = new AccumulatedToolCall(
+                0, "c1", "myserver::search", "{}");
+
+        ToolCallResult result =
+                dispatcher.dispatch(call, context).join();
+
+        assertThat(result)
+                .isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .isEqualTo("something went wrong");
+    }
+
+    @Test
+    void externalToolServerNotFoundReturnsFail() {
+        AccumulatedToolCall call = new AccumulatedToolCall(
+                0, "c1", "absent::query", "{}");
+
+        ToolCallResult result =
+                dispatcher.dispatch(call, context).join();
+
+        assertThat(result)
+                .isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("not available");
+    }
+
+    @Test
+    void externalToolConnectionFailureReturnsFail() {
+        McpClient mcpClient = mock(McpClient.class);
+        when(externalToolRegistry.resolveClient(
+                eq("test-tenant"), eq("myserver")))
+                .thenReturn(Optional.of(mcpClient));
+
+        when(mcpClient.callTool(eq("search"), any()))
+                .thenReturn(CompletableFuture.failedFuture(
+                        new RuntimeException("connection refused")));
+
+        AccumulatedToolCall call = new AccumulatedToolCall(
+                0, "c1", "myserver::search", "{}");
+
+        ToolCallResult result =
+                dispatcher.dispatch(call, context).join();
+
+        assertThat(result)
+                .isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("connection refused");
+    }
+
+    @Test
+    void externalToolConnectionFailureEvictsCache() {
+        McpClient mcpClient = mock(McpClient.class);
+        when(externalToolRegistry.resolveClient(
+                eq("test-tenant"), eq("myserver")))
+                .thenReturn(Optional.of(mcpClient));
+
+        when(mcpClient.callTool(eq("search"), any()))
+                .thenReturn(CompletableFuture.failedFuture(
+                        new RuntimeException("connection refused")));
+
+        AccumulatedToolCall call = new AccumulatedToolCall(
+                0, "c1", "myserver::search", "{}");
+
+        dispatcher.dispatch(call, context).join();
+
+        verify(externalToolRegistry).evict(
+                eq("test-tenant"), eq("myserver"));
+    }
+
+    @Test
+    void externalToolAuditLogged() {
+        McpClient mcpClient = mock(McpClient.class);
+        when(externalToolRegistry.resolveClient(
+                eq("test-tenant"), eq("myserver")))
+                .thenReturn(Optional.of(mcpClient));
+
+        McpJsonRpc.ToolCallResult mcpResult =
+                new McpJsonRpc.ToolCallResult(
+                        List.of(new McpJsonRpc.ToolCallContent(
+                                "text", "ok")),
+                        false);
+        when(mcpClient.callTool(eq("search"), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        mcpResult));
+
+        AccumulatedToolCall call = new AccumulatedToolCall(
+                0, "c1", "myserver::search", "{}");
+
+        dispatcher.dispatch(call, context).join();
+
+        verify(auditService).record(any());
+    }
+
+    @Test
+    void externalToolPreservesCallId() {
+        McpClient mcpClient = mock(McpClient.class);
+        when(externalToolRegistry.resolveClient(
+                eq("test-tenant"), eq("srv")))
+                .thenReturn(Optional.of(mcpClient));
+
+        McpJsonRpc.ToolCallResult mcpResult =
+                new McpJsonRpc.ToolCallResult(
+                        List.of(new McpJsonRpc.ToolCallContent(
+                                "text", "data")),
+                        false);
+        when(mcpClient.callTool(eq("fn"), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        mcpResult));
+
+        AccumulatedToolCall call = new AccumulatedToolCall(
+                0, "call_ext_99", "srv::fn", "{}");
+
+        ToolCallResult result =
+                dispatcher.dispatch(call, context).join();
+
+        assertThat(result.toolCallId()).isEqualTo("call_ext_99");
+    }
+
+    @Test
+    void externalToolMalformedArgumentsHandled() {
+        McpClient mcpClient = mock(McpClient.class);
+        when(externalToolRegistry.resolveClient(
+                eq("test-tenant"), eq("myserver")))
+                .thenReturn(Optional.of(mcpClient));
+
+        AccumulatedToolCall call = new AccumulatedToolCall(
+                0, "c1", "myserver::search", "not-json");
+
+        ToolCallResult result =
+                dispatcher.dispatch(call, context).join();
+
+        assertThat(result)
+                .isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("Invalid tool arguments");
+    }
+
+    @Test
+    void builtInStillWorksWithMcpDeps() {
+        BuiltInToolHandler handler = new BuiltInToolHandler() {
+            @Override
+            public String toolName() {
+                return "ping";
+            }
+
+            @Override
+            public ToolDefinition toolDefinition() {
+                return new ToolDefinition("ping", "desc", "{}");
+            }
+
+            @Override
+            public ToolExecutionType executionType() {
+                return ToolExecutionType.RESULT_BACK;
+            }
+
+            @Override
+            public CompletableFuture<ToolCallResult> execute(
+                    AccumulatedToolCall call,
+                    ToolDispatchContext ctx) {
+                return CompletableFuture.completedFuture(
+                        new ToolCallResult.Success(
+                                call.toolCallId(), call.name(),
+                                "pong"));
+            }
+        };
+
+        var registry = new BuiltInToolRegistry(List.of(handler));
+        var disp = new DefaultToolDispatcher(
+                registry, externalToolRegistry,
+                auditService, objectMapper);
+
+        AccumulatedToolCall call = new AccumulatedToolCall(
+                0, "c1", "ping", "{}");
+
+        ToolCallResult result =
+                disp.dispatch(call, context).join();
+
+        assertThat(result)
+                .isInstanceOf(ToolCallResult.Success.class);
+        assertThat(((ToolCallResult.Success) result).content())
+                .isEqualTo("pong");
+    }
+
+    @Test
+    void externalToolContentConcatenated() {
+        McpClient mcpClient = mock(McpClient.class);
+        when(externalToolRegistry.resolveClient(
+                eq("test-tenant"), eq("myserver")))
+                .thenReturn(Optional.of(mcpClient));
+
+        McpJsonRpc.ToolCallResult mcpResult =
+                new McpJsonRpc.ToolCallResult(
+                        List.of(
+                                new McpJsonRpc.ToolCallContent(
+                                        "text", "line one"),
+                                new McpJsonRpc.ToolCallContent(
+                                        "text", "line two"),
+                                new McpJsonRpc.ToolCallContent(
+                                        "text", "line three")),
+                        false);
+        when(mcpClient.callTool(eq("multi"), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        mcpResult));
+
+        AccumulatedToolCall call = new AccumulatedToolCall(
+                0, "c1", "myserver::multi", "{}");
+
+        ToolCallResult result =
+                dispatcher.dispatch(call, context).join();
+
+        assertThat(result)
+                .isInstanceOf(ToolCallResult.Success.class);
+        assertThat(((ToolCallResult.Success) result).content())
+                .isEqualTo("line one\nline two\nline three");
+    }
+
+    @Test
+    void externalToolNoAuditOnServerNotFound() {
+        AccumulatedToolCall call = new AccumulatedToolCall(
+                0, "c1", "missing::tool", "{}");
+
+        dispatcher.dispatch(call, context).join();
+
+        verify(auditService, never()).record(any());
     }
 }

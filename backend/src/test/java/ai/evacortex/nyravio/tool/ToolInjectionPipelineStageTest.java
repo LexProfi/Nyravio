@@ -15,6 +15,10 @@
 package ai.evacortex.nyravio.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
@@ -24,6 +28,8 @@ import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import ai.evacortex.nyravio.toolserver.ExternalToolRegistry;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -75,12 +81,27 @@ class ToolInjectionPipelineStageTest {
                 tools, null, null, null, null, Map.of());
     }
 
+    private static ExternalToolRegistry emptyExternalRegistry() {
+        ExternalToolRegistry reg = mock(ExternalToolRegistry.class);
+        when(reg.getToolDefinitions(any()))
+                .thenReturn(Collections.emptyList());
+        return reg;
+    }
+
     private static ToolInjectionPipelineStage stage(
             boolean enabled,
             List<BuiltInToolHandler> handlers) {
+        return stage(enabled, handlers, emptyExternalRegistry());
+    }
+
+    private static ToolInjectionPipelineStage stage(
+            boolean enabled,
+            List<BuiltInToolHandler> handlers,
+            ExternalToolRegistry externalToolRegistry) {
         var props = new ToolInjectionProperties(enabled);
         var registry = new BuiltInToolRegistry(handlers);
-        return new ToolInjectionPipelineStage(props, registry);
+        return new ToolInjectionPipelineStage(
+                props, registry, externalToolRegistry);
     }
 
     @Test
@@ -277,5 +298,151 @@ class ToolInjectionPipelineStageTest {
                 stg.preDispatch(request, ROUTE);
 
         assertThat(result.tools()).isUnmodifiable();
+    }
+
+    @Test
+    void externalToolsInjected() {
+        ExternalToolRegistry extReg = mock(ExternalToolRegistry.class);
+        when(extReg.getToolDefinitions("test-tenant"))
+                .thenReturn(List.of(
+                        new ToolDefinition(
+                                "srv::search", "Search", "{}"),
+                        new ToolDefinition(
+                                "srv::index", "Index", "{}")));
+        var stg = stage(true, List.of(), extReg);
+        var request = requestWithTools(List.of());
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.tools()).hasSize(2);
+        assertThat(result.tools())
+                .extracting(ToolDefinition::name)
+                .containsExactly("srv::search", "srv::index");
+    }
+
+    @Test
+    void builtInPrecedenceOverExternal() {
+        ExternalToolRegistry extReg = mock(ExternalToolRegistry.class);
+        when(extReg.getToolDefinitions("test-tenant"))
+                .thenReturn(List.of(
+                        new ToolDefinition(
+                                "remember", "External ver", "{}")));
+        var stg = stage(true,
+                List.of(stubHandler("remember")), extReg);
+        var request = requestWithTools(List.of());
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.tools()).hasSize(1);
+        assertThat(result.tools().getFirst().description())
+                .isEqualTo("Desc remember");
+    }
+
+    @Test
+    void externalPrecedenceOverCaller() {
+        ExternalToolRegistry extReg = mock(ExternalToolRegistry.class);
+        when(extReg.getToolDefinitions("test-tenant"))
+                .thenReturn(List.of(
+                        new ToolDefinition(
+                                "shared_tool", "External ver",
+                                "{}")));
+        var callerTool = new ToolDefinition(
+                "shared_tool", "Caller ver", "{}");
+        var stg = stage(true, List.of(), extReg);
+        var request = requestWithTools(List.of(callerTool));
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.tools()).hasSize(1);
+        assertThat(result.tools().getFirst().description())
+                .isEqualTo("External ver");
+    }
+
+    @Test
+    void noExternalToolsWhenRegistryEmpty() {
+        var stg = stage(true, List.of(stubHandler("remember")));
+        var request = requestWithTools(List.of());
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.tools()).hasSize(1);
+        assertThat(result.tools())
+                .extracting(ToolDefinition::name)
+                .containsExactly("remember");
+    }
+
+    @Test
+    void externalToolsDisabledWhenInjectionDisabled() {
+        ExternalToolRegistry extReg = mock(ExternalToolRegistry.class);
+        when(extReg.getToolDefinitions("test-tenant"))
+                .thenReturn(List.of(
+                        new ToolDefinition(
+                                "srv::search", "Search", "{}")));
+        var stg = stage(false, List.of(), extReg);
+        var request = requestWithTools(List.of());
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result).isSameAs(request);
+    }
+
+    @Test
+    void mixedBuiltInExternalCallerMerged() {
+        ExternalToolRegistry extReg = mock(ExternalToolRegistry.class);
+        when(extReg.getToolDefinitions("test-tenant"))
+                .thenReturn(List.of(
+                        new ToolDefinition(
+                                "srv::search", "Ext search",
+                                "{}")));
+        var callerTool = new ToolDefinition(
+                "custom_fn", "Caller fn", "{}");
+        var stg = stage(true,
+                List.of(stubHandler("remember")), extReg);
+        var request = requestWithTools(List.of(callerTool));
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.tools()).hasSize(3);
+        assertThat(result.tools())
+                .extracting(ToolDefinition::name)
+                .containsExactly(
+                        "remember", "srv::search", "custom_fn");
+    }
+
+    @Test
+    void externalToolRegistryFailureGraceful() {
+        ExternalToolRegistry extReg = mock(ExternalToolRegistry.class);
+        when(extReg.getToolDefinitions("test-tenant"))
+                .thenThrow(new RuntimeException("catalogue down"));
+        var stg = stage(true,
+                List.of(stubHandler("remember")), extReg);
+        var request = requestWithTools(List.of());
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.tools()).hasSize(1);
+        assertThat(result.tools().getFirst().name())
+                .isEqualTo("remember");
+    }
+
+    @Test
+    void tenantIdExtractedFromRoute() {
+        ExternalToolRegistry extReg = mock(ExternalToolRegistry.class);
+        when(extReg.getToolDefinitions("test-tenant"))
+                .thenReturn(Collections.emptyList());
+        var stg = stage(true,
+                List.of(stubHandler("remember")), extReg);
+        var request = requestWithTools(List.of());
+
+        stg.preDispatch(request, ROUTE);
+
+        verify(extReg).getToolDefinitions("test-tenant");
     }
 }

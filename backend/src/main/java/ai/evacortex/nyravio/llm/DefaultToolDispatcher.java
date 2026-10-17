@@ -14,13 +14,24 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.audit.AuditAction;
+import ai.evacortex.nyravio.audit.AuditEntry;
+import ai.evacortex.nyravio.audit.AuditResourceType;
+import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.tool.BuiltInToolHandler;
 import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
+import ai.evacortex.nyravio.toolserver.ExternalToolRegistry;
+import ai.evacortex.nyravio.toolserver.McpClient;
+import ai.evacortex.nyravio.toolserver.McpJsonRpc;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 @Service
 public class DefaultToolDispatcher implements ToolDispatcher {
@@ -29,9 +40,19 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             LoggerFactory.getLogger(DefaultToolDispatcher.class);
 
     private final BuiltInToolRegistry registry;
+    private final ExternalToolRegistry externalToolRegistry;
+    private final AuditService auditService;
+    private final ObjectMapper objectMapper;
 
-    public DefaultToolDispatcher(BuiltInToolRegistry registry) {
+    public DefaultToolDispatcher(
+            BuiltInToolRegistry registry,
+            ExternalToolRegistry externalToolRegistry,
+            AuditService auditService,
+            ObjectMapper objectMapper) {
         this.registry = registry;
+        this.externalToolRegistry = externalToolRegistry;
+        this.auditService = auditService;
+        this.objectMapper = objectMapper;
     }
 
     @Override
@@ -43,15 +64,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                 ToolNameRouter.parse(call.name());
 
         if (parsed.isExternal()) {
-            log.info("External tool '{}' on server '{}' "
-                            + "— no handler (correlationId={})",
-                    parsed.localName(), parsed.serverPrefix(),
-                    context.correlationId());
-            return CompletableFuture.completedFuture(
-                    new ToolCallResult.Failure(
-                            call.toolCallId(), call.name(),
-                            "Tool server '" + parsed.serverPrefix()
-                                    + "' is not available"));
+            return dispatchExternal(call, context, parsed);
         }
 
         Optional<BuiltInToolHandler> handler =
@@ -71,5 +84,131 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                         call.toolCallId(), call.name(),
                         "Tool '" + call.name()
                                 + "' is not available"));
+    }
+
+    private CompletableFuture<ToolCallResult> dispatchExternal(
+            AccumulatedToolCall call,
+            ToolDispatchContext context,
+            ToolNameRouter.ParsedName parsed) {
+
+        Optional<McpClient> clientOpt =
+                externalToolRegistry.resolveClient(
+                        context.tenantId(),
+                        parsed.serverPrefix());
+
+        if (clientOpt.isEmpty()) {
+            log.info("External tool '{}' on server '{}' "
+                            + "— server not available "
+                            + "(correlationId={})",
+                    parsed.localName(), parsed.serverPrefix(),
+                    context.correlationId());
+            return CompletableFuture.completedFuture(
+                    new ToolCallResult.Failure(
+                            call.toolCallId(), call.name(),
+                            "Tool server '" + parsed.serverPrefix()
+                                    + "' is not available"));
+        }
+
+        log.info("Dispatching external tool '{}' on server '{}' "
+                        + "(correlationId={})",
+                parsed.localName(), parsed.serverPrefix(),
+                context.correlationId());
+
+        JsonNode arguments;
+        try {
+            String args = call.arguments();
+            arguments = (args != null && !args.isBlank())
+                    ? objectMapper.readTree(args)
+                    : objectMapper.createObjectNode();
+        } catch (Exception e) {
+            return CompletableFuture.completedFuture(
+                    new ToolCallResult.Failure(
+                            call.toolCallId(), call.name(),
+                            "Invalid tool arguments: "
+                                    + e.getMessage()));
+        }
+
+        return clientOpt.get()
+                .callTool(parsed.localName(), arguments)
+                .<ToolCallResult>thenApply(mcpResult -> {
+                    auditExternalCall(context, call.name(),
+                            parsed.serverPrefix());
+
+                    String content = mcpResult.content().stream()
+                            .map(McpJsonRpc.ToolCallContent::text)
+                            .collect(Collectors.joining("\n"));
+
+                    if (mcpResult.isError()) {
+                        return new ToolCallResult.Failure(
+                                call.toolCallId(), call.name(),
+                                content);
+                    }
+                    return new ToolCallResult.Success(
+                            call.toolCallId(), call.name(),
+                            content);
+                })
+                .exceptionally(ex -> {
+                    log.warn("External tool '{}' failed "
+                                    + "(correlationId={}): {}",
+                            call.name(),
+                            context.correlationId(),
+                            ex.getMessage());
+                    externalToolRegistry.evict(
+                            context.tenantId(),
+                            parsed.serverPrefix());
+                    return new ToolCallResult.Failure(
+                            call.toolCallId(), call.name(),
+                            "External tool execution failed: "
+                                    + ex.getMessage());
+                });
+    }
+
+    private void auditExternalCall(ToolDispatchContext context,
+                                   String qualifiedToolName,
+                                   String serverPrefix) {
+        try {
+            auditService.record(
+                    AuditEntry.builder(
+                                    context.tenantId(),
+                                    AuditAction.EXTERNAL_TOOL_CALLED,
+                                    AuditResourceType.TOOL_SERVER)
+                            .actorId(context.userId())
+                            .resourceId(qualifiedToolName)
+                            .details("{\"server\":\""
+                                    + escapeJson(serverPrefix)
+                                    + "\"}")
+                            .build());
+        } catch (Exception e) {
+            log.warn("Failed to audit external tool call: {}",
+                    e.getMessage());
+        }
+    }
+
+    private static String escapeJson(String value) {
+        if (value == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            switch (c) {
+                case '"' -> sb.append("\\\"");
+                case '\\' -> sb.append("\\\\");
+                case '\b' -> sb.append("\\b");
+                case '\f' -> sb.append("\\f");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                default -> {
+                    if (c < 0x20) {
+                        sb.append(String.format(
+                                Locale.ROOT, "\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+                }
+            }
+        }
+        return sb.toString();
     }
 }
