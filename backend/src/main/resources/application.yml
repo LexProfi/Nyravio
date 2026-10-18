@@ -110,6 +110,10 @@ nyravio:
     max-items-per-folder: 500
   user-preferences:
     max-custom-instructions-length: 2000
+  storage:
+    base-directory: /app/data/uploads
+    max-file-size-bytes: 104857600
+    backend: local
   federation:
     sso-state-ttl-seconds: 600
     frontend-callback-url: /auth/sso/callback

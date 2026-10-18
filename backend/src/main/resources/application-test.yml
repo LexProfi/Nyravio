@@ -11,6 +11,8 @@ spring:
     enabled: true
 
 nyravio:
+  storage:
+    base-directory: ${java.io.tmpdir}
   tenant:
     single-tenant: true
     default-id: test-tenant
