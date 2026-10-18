@@ -1,0 +1,43 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.preferences;
+
+import java.time.Instant;
+
+public record UserPreferencesResponse(
+        String customInstructions,
+        String verbosity,
+        String formality,
+        String codeStyle,
+        String preferredResponseLanguage,
+        int maxCustomInstructionsLength,
+        Instant updatedAt
+) {
+
+    public static UserPreferencesResponse from(UserPreferences prefs, int maxLength) {
+        return new UserPreferencesResponse(
+                prefs.getCustomInstructions(),
+                prefs.getVerbosity() != null ? prefs.getVerbosity().name() : null,
+                prefs.getFormality() != null ? prefs.getFormality().name() : null,
+                prefs.getCodeStyle() != null ? prefs.getCodeStyle().name() : null,
+                prefs.getPreferredResponseLanguage(),
+                maxLength,
+                prefs.getUpdatedAt());
+    }
+
+    public static UserPreferencesResponse empty(int maxLength) {
+        return new UserPreferencesResponse(null, null, null, null, null, maxLength, null);
+    }
+}
