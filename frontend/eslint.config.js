@@ -23,7 +23,8 @@ export default ts.config(
 			}
 		},
 		rules: {
-			'no-useless-assignment': 'off'
+			'no-useless-assignment': 'off',
+			'svelte/no-navigation-without-resolve': ['error', { ignoreGoto: true }]
 		}
 	},
 	{

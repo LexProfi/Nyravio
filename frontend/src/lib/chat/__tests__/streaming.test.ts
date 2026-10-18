@@ -1,0 +1,327 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { parseSseLine, dispatchChunk, type StreamCallbacks } from '../streaming';
+import type { StreamChunk } from '../types';
+
+function makeCallbacks(): StreamCallbacks & {
+	contentParts: string[];
+	thinkingParts: string[];
+	finishReasons: string[];
+	errors: Error[];
+	usages: Array<{ promptTokens: number; completionTokens: number }>;
+	toolCalls: Array<{
+		index: number;
+		id: string | undefined;
+		name: string | undefined;
+		args: string | undefined;
+	}>;
+} {
+	const contentParts: string[] = [];
+	const thinkingParts: string[] = [];
+	const finishReasons: string[] = [];
+	const errors: Error[] = [];
+	const usages: Array<{ promptTokens: number; completionTokens: number }> = [];
+	const toolCalls: Array<{
+		index: number;
+		id: string | undefined;
+		name: string | undefined;
+		args: string | undefined;
+	}> = [];
+
+	return {
+		contentParts,
+		thinkingParts,
+		finishReasons,
+		errors,
+		usages,
+		toolCalls,
+		onContent(text: string) {
+			contentParts.push(text);
+		},
+		onThinking(text: string) {
+			thinkingParts.push(text);
+		},
+		onToolCall(
+			index: number,
+			id: string | undefined,
+			name: string | undefined,
+			args: string | undefined
+		) {
+			toolCalls.push({ index, id, name, args });
+		},
+		onUsage(usage: { promptTokens: number; completionTokens: number }) {
+			usages.push(usage);
+		},
+		onFinish(reason: string) {
+			finishReasons.push(reason);
+		},
+		onError(error: Error) {
+			errors.push(error);
+		}
+	};
+}
+
+describe('parseSseLine', () => {
+	it('parses a content delta line', () => {
+		const line =
+			'data: {"choices":[{"delta":{"content":"Hello"},"index":0}],"id":"chatcmpl-1","object":"chat.completion.chunk"}';
+		const chunk = parseSseLine(line);
+		expect(chunk).not.toBeNull();
+		expect(chunk!.choices![0].delta.content).toBe('Hello');
+	});
+
+	it('returns null for [DONE] sentinel', () => {
+		expect(parseSseLine('data: [DONE]')).toBeNull();
+	});
+
+	it('returns null for non-data lines', () => {
+		expect(parseSseLine(': keepalive')).toBeNull();
+		expect(parseSseLine('event: message')).toBeNull();
+		expect(parseSseLine('')).toBeNull();
+	});
+
+	it('returns null for empty data', () => {
+		expect(parseSseLine('data: ')).toBeNull();
+	});
+
+	it('parses thinking delta', () => {
+		const line = 'data: {"choices":[{"delta":{"reasoning_content":"Let me think"},"index":0}]}';
+		const chunk = parseSseLine(line);
+		expect(chunk!.choices![0].delta.reasoning_content).toBe('Let me think');
+	});
+
+	it('parses usage report', () => {
+		const line = 'data: {"usage":{"prompt_tokens":100,"completion_tokens":50},"choices":[]}';
+		const chunk = parseSseLine(line);
+		expect(chunk!.usage!.prompt_tokens).toBe(100);
+		expect(chunk!.usage!.completion_tokens).toBe(50);
+	});
+
+	it('parses finish reason', () => {
+		const line = 'data: {"choices":[{"delta":{},"index":0,"finish_reason":"stop"}]}';
+		const chunk = parseSseLine(line);
+		expect(chunk!.choices![0].finish_reason).toBe('stop');
+	});
+
+	it('parses error event', () => {
+		const line = 'data: {"error":{"message":"Rate limit exceeded","type":"rate_limit_error"}}';
+		const chunk = parseSseLine(line);
+		expect(chunk!.error!.message).toBe('Rate limit exceeded');
+	});
+});
+
+describe('dispatchChunk', () => {
+	it('dispatches content delta', () => {
+		const cb = makeCallbacks();
+		const chunk: StreamChunk = {
+			choices: [{ delta: { content: 'Hello' }, index: 0 }]
+		};
+		const result = dispatchChunk(chunk, cb);
+		expect(result).toBe(true);
+		expect(cb.contentParts).toEqual(['Hello']);
+	});
+
+	it('dispatches thinking delta', () => {
+		const cb = makeCallbacks();
+		const chunk: StreamChunk = {
+			choices: [{ delta: { reasoning_content: 'Hmm' }, index: 0 }]
+		};
+		dispatchChunk(chunk, cb);
+		expect(cb.thinkingParts).toEqual(['Hmm']);
+	});
+
+	it('dispatches tool call', () => {
+		const cb = makeCallbacks();
+		const chunk: StreamChunk = {
+			choices: [
+				{
+					delta: {
+						tool_calls: [{ index: 0, id: 'tc-1', type: 'function', function: { name: 'search' } }]
+					},
+					index: 0
+				}
+			]
+		};
+		dispatchChunk(chunk, cb);
+		expect(cb.toolCalls).toHaveLength(1);
+		expect(cb.toolCalls[0].name).toBe('search');
+	});
+
+	it('dispatches usage report', () => {
+		const cb = makeCallbacks();
+		const chunk: StreamChunk = {
+			usage: { prompt_tokens: 150, completion_tokens: 75 }
+		};
+		dispatchChunk(chunk, cb);
+		expect(cb.usages[0].promptTokens).toBe(150);
+		expect(cb.usages[0].completionTokens).toBe(75);
+	});
+
+	it('dispatches finish and returns false', () => {
+		const cb = makeCallbacks();
+		const chunk: StreamChunk = {
+			choices: [{ delta: {}, index: 0, finish_reason: 'stop' }]
+		};
+		const result = dispatchChunk(chunk, cb);
+		expect(result).toBe(false);
+		expect(cb.finishReasons).toEqual(['stop']);
+	});
+
+	it('dispatches error and returns false', () => {
+		const cb = makeCallbacks();
+		const chunk: StreamChunk = {
+			error: { message: 'Server error', type: 'server_error' }
+		};
+		const result = dispatchChunk(chunk, cb);
+		expect(result).toBe(false);
+		expect(cb.errors).toHaveLength(1);
+		expect(cb.errors[0].message).toBe('Server error');
+	});
+
+	it('returns true for empty choices', () => {
+		const cb = makeCallbacks();
+		const chunk: StreamChunk = { choices: [] };
+		expect(dispatchChunk(chunk, cb)).toBe(true);
+	});
+
+	it('handles usage with reasoning tokens', () => {
+		const cb = makeCallbacks();
+		const chunk: StreamChunk = {
+			usage: { prompt_tokens: 100, completion_tokens: 50, reasoning_tokens: 25 }
+		};
+		dispatchChunk(chunk, cb);
+		expect(cb.usages[0]).toEqual({
+			promptTokens: 100,
+			completionTokens: 50,
+			reasoningTokens: 25
+		});
+	});
+});
+
+describe('streamCompletion', () => {
+	let fetchMock: ReturnType<typeof vi.fn>;
+
+	beforeEach(() => {
+		fetchMock = vi.fn();
+		vi.stubGlobal('fetch', fetchMock);
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.resetModules();
+	});
+
+	function makeReadableStream(lines: string[]): ReadableStream<Uint8Array> {
+		const encoder = new TextEncoder();
+		const combined = lines.join('\n') + '\n';
+		return new ReadableStream({
+			start(controller) {
+				controller.enqueue(encoder.encode(combined));
+				controller.close();
+			}
+		});
+	}
+
+	it('streams content deltas to callback', async () => {
+		const { streamCompletion } = await import('../streaming');
+		const cb = makeCallbacks();
+		const sseData = [
+			'data: {"choices":[{"delta":{"content":"Hello "},"index":0}]}',
+			'data: {"choices":[{"delta":{"content":"world"},"index":0}]}',
+			'data: {"choices":[{"delta":{},"index":0,"finish_reason":"stop"}]}',
+			'data: [DONE]'
+		];
+
+		fetchMock.mockResolvedValue({
+			ok: true,
+			status: 200,
+			body: makeReadableStream(sseData)
+		});
+
+		const controller = new AbortController();
+		await streamCompletion(
+			{ messages: [{ role: 'user', content: 'Hi' }], stream: true },
+			cb,
+			controller.signal
+		);
+
+		expect(cb.contentParts).toEqual(['Hello ', 'world']);
+		expect(cb.finishReasons).toEqual(['stop']);
+	});
+
+	it('calls onError for non-ok response', async () => {
+		const { streamCompletion } = await import('../streaming');
+		const cb = makeCallbacks();
+
+		fetchMock.mockResolvedValue({
+			ok: false,
+			status: 429,
+			statusText: 'Too Many Requests',
+			json: () => Promise.resolve({ message: 'Rate limited' })
+		});
+
+		const controller = new AbortController();
+		await streamCompletion({ messages: [], stream: true }, cb, controller.signal);
+
+		expect(cb.errors).toHaveLength(1);
+		expect(cb.errors[0].message).toBe('Rate limited');
+	});
+
+	it('calls onError for network failure', async () => {
+		const { streamCompletion } = await import('../streaming');
+		const cb = makeCallbacks();
+
+		fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+
+		const controller = new AbortController();
+		await streamCompletion({ messages: [], stream: true }, cb, controller.signal);
+
+		expect(cb.errors).toHaveLength(1);
+	});
+
+	it('silently returns on abort', async () => {
+		const { streamCompletion } = await import('../streaming');
+		const cb = makeCallbacks();
+
+		const controller = new AbortController();
+		controller.abort();
+
+		fetchMock.mockRejectedValue(new DOMException('Aborted', 'AbortError'));
+
+		await streamCompletion({ messages: [], stream: true }, cb, controller.signal);
+
+		expect(cb.errors).toHaveLength(0);
+	});
+
+	it('handles error event in stream', async () => {
+		const { streamCompletion } = await import('../streaming');
+		const cb = makeCallbacks();
+		const sseData = ['data: {"error":{"message":"Provider error","type":"provider_error"}}'];
+
+		fetchMock.mockResolvedValue({
+			ok: true,
+			status: 200,
+			body: makeReadableStream(sseData)
+		});
+
+		const controller = new AbortController();
+		await streamCompletion({ messages: [], stream: true }, cb, controller.signal);
+
+		expect(cb.errors).toHaveLength(1);
+		expect(cb.errors[0].message).toBe('Provider error');
+	});
+});

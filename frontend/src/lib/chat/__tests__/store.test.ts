@@ -1,0 +1,223 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+let fetchMock: ReturnType<typeof vi.fn>;
+
+function mockPageResponse<T>(content: T[]) {
+	return {
+		content,
+		totalElements: content.length,
+		totalPages: 1,
+		number: 0,
+		size: 50
+	};
+}
+
+function mockFetchJson(data: unknown): Response {
+	return {
+		ok: true,
+		status: 200,
+		statusText: 'OK',
+		json: () => Promise.resolve(data),
+		headers: new Headers(),
+		redirected: false,
+		type: 'basic',
+		url: '',
+		body: null,
+		bodyUsed: false,
+		clone: vi.fn(),
+		arrayBuffer: vi.fn(),
+		blob: vi.fn(),
+		formData: vi.fn(),
+		text: vi.fn(),
+		bytes: vi.fn()
+	} as unknown as Response;
+}
+
+beforeEach(() => {
+	vi.resetModules();
+	fetchMock = vi.fn();
+	vi.stubGlobal('fetch', fetchMock);
+	vi.stubGlobal('localStorage', {
+		getItem: vi.fn(() => null),
+		setItem: vi.fn(),
+		removeItem: vi.fn()
+	});
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
+
+describe('chatStore.loadThreads', () => {
+	it('loads threads from API', async () => {
+		const threads = [
+			{
+				id: 't1',
+				title: 'First chat',
+				createdAt: '2026-01-01T00:00:00Z',
+				updatedAt: '2026-01-01T01:00:00Z',
+				archived: false
+			}
+		];
+
+		fetchMock.mockResolvedValue(mockFetchJson(mockPageResponse(threads)));
+
+		const { chatStore } = await import('../store.svelte');
+		await chatStore.loadThreads();
+
+		expect(chatStore.threads).toHaveLength(1);
+		expect(chatStore.threads[0].title).toBe('First chat');
+	});
+
+	it('handles load failure gracefully', async () => {
+		fetchMock.mockRejectedValue(new Error('Network error'));
+
+		const { chatStore } = await import('../store.svelte');
+		await chatStore.loadThreads();
+
+		expect(chatStore.threads).toHaveLength(0);
+	});
+
+	it('does not double-load while loading', async () => {
+		let resolveFirst: ((value: Response) => void) | undefined;
+		const firstPromise = new Promise<Response>((r) => {
+			resolveFirst = r;
+		});
+
+		fetchMock.mockReturnValueOnce(firstPromise);
+
+		const { chatStore } = await import('../store.svelte');
+		const load1 = chatStore.loadThreads();
+		const load2 = chatStore.loadThreads();
+
+		resolveFirst!(mockFetchJson(mockPageResponse([])));
+
+		await Promise.all([load1, load2]);
+		expect(fetchMock).toHaveBeenCalledOnce();
+	});
+});
+
+describe('chatStore.loadMessages', () => {
+	it('loads messages for a thread', async () => {
+		const messages = [
+			{
+				id: 'm1',
+				threadId: 't1',
+				role: 'user' as const,
+				content: 'Hello',
+				createdAt: '2026-01-01T00:00:00Z'
+			}
+		];
+
+		fetchMock.mockResolvedValue(mockFetchJson(mockPageResponse(messages)));
+
+		const { chatStore } = await import('../store.svelte');
+		await chatStore.setActiveThread('t1');
+
+		expect(chatStore.messages).toHaveLength(1);
+		expect(chatStore.messages[0].content).toBe('Hello');
+	});
+
+	it('uses cache on second load', async () => {
+		fetchMock.mockResolvedValue(mockFetchJson(mockPageResponse([])));
+
+		const { chatStore } = await import('../store.svelte');
+		await chatStore.setActiveThread('t1');
+		await chatStore.setActiveThread('t1');
+
+		expect(fetchMock).toHaveBeenCalledOnce();
+	});
+});
+
+describe('chatStore.createThread', () => {
+	it('creates thread and adds to list', async () => {
+		const newThread = {
+			id: 't-new',
+			title: null,
+			createdAt: '2026-01-01T00:00:00Z',
+			updatedAt: '2026-01-01T00:00:00Z',
+			archived: false
+		};
+
+		fetchMock.mockResolvedValue(mockFetchJson(newThread));
+
+		const { chatStore } = await import('../store.svelte');
+		const thread = await chatStore.createThread();
+
+		expect(thread.id).toBe('t-new');
+		expect(chatStore.threads).toHaveLength(1);
+		expect(chatStore.threads[0].id).toBe('t-new');
+	});
+});
+
+describe('chatStore.stopStreaming', () => {
+	it('is callable without error when not streaming', async () => {
+		const { chatStore } = await import('../store.svelte');
+		expect(() => chatStore.stopStreaming()).not.toThrow();
+	});
+});
+
+describe('chatStore.clearOnLogout', () => {
+	it('resets all state', async () => {
+		const threads = [
+			{
+				id: 't1',
+				title: 'Chat',
+				createdAt: '2026-01-01T00:00:00Z',
+				updatedAt: '2026-01-01T01:00:00Z',
+				archived: false
+			}
+		];
+		fetchMock.mockResolvedValue(mockFetchJson(mockPageResponse(threads)));
+
+		const { chatStore } = await import('../store.svelte');
+		await chatStore.loadThreads();
+		expect(chatStore.threads).toHaveLength(1);
+
+		chatStore.clearOnLogout();
+
+		expect(chatStore.threads).toHaveLength(0);
+		expect(chatStore.activeThreadId).toBeNull();
+		expect(chatStore.isStreaming).toBe(false);
+	});
+});
+
+describe('chatStore.archiveThread', () => {
+	it('removes thread from list', async () => {
+		const threads = [
+			{
+				id: 't1',
+				title: 'Chat',
+				createdAt: '2026-01-01T00:00:00Z',
+				updatedAt: '2026-01-01T01:00:00Z',
+				archived: false
+			}
+		];
+
+		fetchMock
+			.mockResolvedValueOnce(mockFetchJson(mockPageResponse(threads)))
+			.mockResolvedValueOnce(mockFetchJson(undefined));
+
+		const { chatStore } = await import('../store.svelte');
+		await chatStore.loadThreads();
+		expect(chatStore.threads).toHaveLength(1);
+
+		await chatStore.archiveThread('t1');
+		expect(chatStore.threads).toHaveLength(0);
+	});
+});

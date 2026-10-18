@@ -1,17 +1,33 @@
-<!-- Copyright 2026 Aleksandr Listopad -->
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!--
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ -->
 <script lang="ts">
 	import { fly, fade } from 'svelte/transition';
 	import { breakpointStore } from '../stores/breakpoint.svelte';
 	import { authService } from '../auth/service.svelte';
+	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import Button from '../components/Button.svelte';
+	import ConversationList from '../components/ConversationList.svelte';
 
 	interface Props {
 		open: boolean;
 		onclose: () => void;
+		onnewchat: () => void;
+		onthreadselect: (threadId: string) => void;
 	}
 
-	let { open, onclose }: Props = $props();
+	let { open, onclose, onnewchat, onthreadselect }: Props = $props();
 
 	const isPersistent = $derived(breakpointStore.hasPersistentSidebar);
 	const isVisible = $derived(isPersistent || open);
@@ -72,11 +88,17 @@
 		</div>
 
 		<div class="sidebar-actions">
-			<Button variant="primary" fullWidth size="md">New conversation</Button>
+			<Button variant="primary" fullWidth size="md" onclick={onnewchat}>New conversation</Button>
 		</div>
 
 		<div class="sidebar-content">
-			<p class="sidebar-empty">No conversations yet</p>
+			<ConversationList
+				activeThreadId={chatStore.activeThreadId}
+				onselect={(threadId) => {
+					onthreadselect(threadId);
+					if (isOverlay) onclose();
+				}}
+			/>
 		</div>
 
 		<div class="sidebar-footer">
@@ -194,14 +216,6 @@
 		flex: 1;
 		overflow-y: auto;
 		padding: 0 var(--space-3);
-	}
-
-	.sidebar-empty {
-		text-align: center;
-		color: var(--color-text-tertiary);
-		font-size: var(--font-size-sm);
-		padding: var(--space-8) var(--space-4);
-		margin: 0;
 	}
 
 	.sidebar-footer {

@@ -1,46 +1,96 @@
-<!-- Copyright 2026 Aleksandr Listopad -->
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!--
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ -->
 <script lang="ts">
-	import { authService } from '#lib/auth/service.svelte.ts';
+	import { goto } from '$app/navigation';
+	import { chatStore } from '#lib/chat/store.svelte.ts';
+	import ChatComposer from '#lib/components/ChatComposer.svelte';
+	import { toast } from 'svelte-sonner';
+
+	let sending = $state(false);
+
+	async function handleSend(content: string) {
+		if (sending) return;
+		sending = true;
+		try {
+			const threadId = await chatStore.sendMessage(content);
+			await goto(`/chat/${threadId}`);
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Failed to start conversation');
+		} finally {
+			sending = false;
+		}
+	}
 </script>
 
-<div class="landing">
-	<div class="landing-content">
-		<h1 class="landing-greeting">
-			{#if authService.user}
-				Welcome, {authService.user.displayName}
-			{:else}
-				Welcome to Nyravio
-			{/if}
-		</h1>
-		<p class="landing-hint">Start a new conversation to begin.</p>
+<div class="new-chat">
+	<div class="new-chat-hero">
+		<h1 class="new-chat-heading">How can I help you?</h1>
+		<p class="new-chat-hint">Start a conversation with Nyravio</p>
+	</div>
+	<div class="new-chat-composer">
+		<ChatComposer
+			onsend={handleSend}
+			isStreaming={chatStore.isStreaming}
+			disabled={sending}
+			placeholder="Ask anything..."
+		/>
 	</div>
 </div>
 
 <style>
-	.landing {
+	.new-chat {
 		display: flex;
+		flex-direction: column;
 		align-items: center;
 		justify-content: center;
 		height: 100%;
 		padding: var(--space-4);
+		gap: var(--space-8);
 	}
 
-	.landing-content {
+	.new-chat-hero {
 		text-align: center;
-		max-width: 400px;
+		max-width: 480px;
 	}
 
-	.landing-greeting {
-		font-size: var(--font-size-xl);
+	.new-chat-heading {
+		font-size: var(--font-size-2xl);
 		font-weight: var(--font-weight-semibold);
 		color: var(--color-text-primary);
 		margin: 0;
 	}
 
-	.landing-hint {
-		font-size: var(--font-size-sm);
+	.new-chat-hint {
+		font-size: var(--font-size-base);
 		color: var(--color-text-tertiary);
 		margin: var(--space-3) 0 0;
+	}
+
+	.new-chat-composer {
+		width: 100%;
+		max-width: 640px;
+	}
+
+	@media (max-width: 767px) {
+		.new-chat {
+			justify-content: flex-end;
+			padding-bottom: 0;
+		}
+
+		.new-chat-composer {
+			max-width: 100%;
+		}
 	}
 </style>

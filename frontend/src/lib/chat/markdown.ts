@@ -1,0 +1,220 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+const SAFE_URL_RE = /^(?:https?:\/\/|mailto:)/i;
+
+export function escapeHtml(text: string): string {
+	return text
+		.replace(/&/g, '&amp;')
+		.replace(/</g, '&lt;')
+		.replace(/>/g, '&gt;')
+		.replace(/"/g, '&quot;')
+		.replace(/'/g, '&#39;');
+}
+
+function renderInline(text: string): string {
+	let result = escapeHtml(text);
+
+	result = result.replace(/`([^`]+)`/g, '<code>$1</code>');
+
+	result = result.replace(
+		/\[([^\]]+)\]\(([^)]+)\)/g,
+		(_match: string, label: string, url: string) => {
+			const decoded = url.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+			if (!SAFE_URL_RE.test(decoded)) return `${label}`;
+			return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+		}
+	);
+
+	result = result.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
+	result = result.replace(/___(.+?)___/g, '<strong><em>$1</em></strong>');
+
+	result = result.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+	result = result.replace(/__(.+?)__/g, '<strong>$1</strong>');
+
+	result = result.replace(/\*(.+?)\*/g, '<em>$1</em>');
+	result = result.replace(/_(.+?)_/g, '<em>$1</em>');
+
+	return result;
+}
+
+interface CodeBlock {
+	language: string;
+	code: string;
+}
+
+interface ParseResult {
+	html: string;
+	codeBlocks: CodeBlock[];
+}
+
+export function renderMarkdown(source: string): ParseResult {
+	const lines = source.split('\n');
+	const htmlParts: string[] = [];
+	const codeBlocks: CodeBlock[] = [];
+	let i = 0;
+
+	while (i < lines.length) {
+		const line = lines[i];
+
+		if (line.startsWith('```')) {
+			const language = line.slice(3).trim();
+			const codeLines: string[] = [];
+			i++;
+			while (i < lines.length && !lines[i].startsWith('```')) {
+				codeLines.push(lines[i]);
+				i++;
+			}
+			if (i < lines.length) i++;
+			const code = codeLines.join('\n');
+			const blockIndex = codeBlocks.length;
+			codeBlocks.push({ language, code });
+			htmlParts.push(`<div data-code-block="${blockIndex}"></div>`);
+			continue;
+		}
+
+		if (line.startsWith('######')) {
+			htmlParts.push(`<h6>${renderInline(line.slice(7))}</h6>`);
+			i++;
+			continue;
+		}
+		if (line.startsWith('#####')) {
+			htmlParts.push(`<h5>${renderInline(line.slice(6))}</h5>`);
+			i++;
+			continue;
+		}
+		if (line.startsWith('####')) {
+			htmlParts.push(`<h4>${renderInline(line.slice(5))}</h4>`);
+			i++;
+			continue;
+		}
+		if (line.startsWith('###')) {
+			htmlParts.push(`<h3>${renderInline(line.slice(4))}</h3>`);
+			i++;
+			continue;
+		}
+		if (line.startsWith('##')) {
+			htmlParts.push(`<h2>${renderInline(line.slice(3))}</h2>`);
+			i++;
+			continue;
+		}
+		if (line.startsWith('#')) {
+			htmlParts.push(`<h1>${renderInline(line.slice(2))}</h1>`);
+			i++;
+			continue;
+		}
+
+		if (/^---$|^\*\*\*$|^___$/.test(line.trim())) {
+			htmlParts.push('<hr>');
+			i++;
+			continue;
+		}
+
+		if (line.startsWith('> ') || line === '>') {
+			const quoteLines: string[] = [];
+			while (i < lines.length && (lines[i].startsWith('> ') || lines[i] === '>')) {
+				quoteLines.push(lines[i].startsWith('> ') ? lines[i].slice(2) : '');
+				i++;
+			}
+			const inner = renderMarkdown(quoteLines.join('\n'));
+			codeBlocks.push(...inner.codeBlocks.map((b) => ({ ...b })));
+			htmlParts.push(`<blockquote>${inner.html}</blockquote>`);
+			continue;
+		}
+
+		const ulMatch = line.match(/^(\s*)[*-]\s+(.*)$/);
+		if (ulMatch) {
+			const listResult = parseList(lines, i, false);
+			htmlParts.push(listResult.html);
+			codeBlocks.push(...listResult.codeBlocks);
+			i = listResult.nextIndex;
+			continue;
+		}
+
+		const olMatch = line.match(/^(\s*)\d+\.\s+(.*)$/);
+		if (olMatch) {
+			const listResult = parseList(lines, i, true);
+			htmlParts.push(listResult.html);
+			codeBlocks.push(...listResult.codeBlocks);
+			i = listResult.nextIndex;
+			continue;
+		}
+
+		if (line.trim() === '') {
+			i++;
+			continue;
+		}
+
+		const paraLines: string[] = [];
+		while (
+			i < lines.length &&
+			lines[i].trim() !== '' &&
+			!lines[i].startsWith('#') &&
+			!lines[i].startsWith('```') &&
+			!lines[i].startsWith('> ') &&
+			!/^(\s*)[*-]\s+/.test(lines[i]) &&
+			!/^(\s*)\d+\.\s+/.test(lines[i]) &&
+			!/^---$|^\*\*\*$|^___$/.test(lines[i].trim())
+		) {
+			paraLines.push(lines[i]);
+			i++;
+		}
+		htmlParts.push(`<p>${renderInline(paraLines.join('\n'))}</p>`);
+	}
+
+	return { html: htmlParts.join('\n'), codeBlocks };
+}
+
+interface ListParseResult {
+	html: string;
+	codeBlocks: CodeBlock[];
+	nextIndex: number;
+}
+
+function parseList(lines: string[], startIndex: number, ordered: boolean): ListParseResult {
+	const tag = ordered ? 'ol' : 'ul';
+	const itemPattern = ordered ? /^(\s*)\d+\.\s+(.*)$/ : /^(\s*)[*-]\s+(.*)$/;
+	const items: string[] = [];
+	const codeBlocks: CodeBlock[] = [];
+	let i = startIndex;
+
+	const firstMatch = lines[i].match(itemPattern);
+	const baseIndent = firstMatch ? firstMatch[1].length : 0;
+
+	while (i < lines.length) {
+		const match = lines[i].match(itemPattern);
+		if (!match) break;
+
+		const indent = match[1].length;
+		if (indent < baseIndent) break;
+
+		if (indent > baseIndent) {
+			const nested = parseList(lines, i, /^\s*\d+\.\s+/.test(lines[i]));
+			const lastItem = items.length - 1;
+			if (lastItem >= 0) {
+				items[lastItem] += nested.html;
+			}
+			codeBlocks.push(...nested.codeBlocks);
+			i = nested.nextIndex;
+			continue;
+		}
+
+		items.push(renderInline(match[2]));
+		i++;
+	}
+
+	const html = `<${tag}>${items.map((item) => `<li>${item}</li>`).join('')}</${tag}>`;
+	return { html, codeBlocks, nextIndex: i };
+}

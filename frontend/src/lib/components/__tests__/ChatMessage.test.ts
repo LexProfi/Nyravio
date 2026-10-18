@@ -1,0 +1,98 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen } from '@testing-library/svelte';
+import ChatMessage from '../ChatMessage.svelte';
+import type { ChatMessage as ChatMessageType } from '#lib/chat/types.ts';
+
+beforeEach(() => {
+	Object.assign(navigator, {
+		clipboard: { writeText: vi.fn().mockResolvedValue(undefined) }
+	});
+});
+
+function makeMessage(overrides: Partial<ChatMessageType> = {}): ChatMessageType {
+	return {
+		id: 'msg-1',
+		threadId: 'thread-1',
+		role: 'assistant',
+		content: 'Hello, world!',
+		createdAt: new Date().toISOString(),
+		...overrides
+	};
+}
+
+describe('ChatMessage', () => {
+	it('renders user message with user class', () => {
+		const msg = makeMessage({ role: 'user', content: 'Hi there' });
+		const { container } = render(ChatMessage, { message: msg });
+		const el = container.querySelector('.chat-message');
+		expect(el?.classList.contains('user')).toBe(true);
+		expect(screen.getByText('Hi there')).toBeTruthy();
+	});
+
+	it('renders assistant message with assistant class', () => {
+		const msg = makeMessage({ role: 'assistant', content: 'I can help' });
+		const { container } = render(ChatMessage, { message: msg });
+		const el = container.querySelector('.chat-message');
+		expect(el?.classList.contains('assistant')).toBe(true);
+	});
+
+	it('renders markdown content', () => {
+		const msg = makeMessage({ content: '**bold text**' });
+		const { container } = render(ChatMessage, { message: msg });
+		const strong = container.querySelector('strong');
+		expect(strong?.textContent).toBe('bold text');
+	});
+
+	it('shows thinking block when thinkingContent is present', () => {
+		const msg = makeMessage({ thinkingContent: 'Let me think...' });
+		render(ChatMessage, { message: msg });
+		expect(screen.getByText('Thinking')).toBeTruthy();
+	});
+
+	it('does not show thinking block without thinking content', () => {
+		const msg = makeMessage({ content: 'just text' });
+		render(ChatMessage, { message: msg });
+		expect(screen.queryByText('Thinking')).toBeNull();
+	});
+
+	it('renders streaming content instead of message content', () => {
+		const msg = makeMessage({ content: 'old content' });
+		render(ChatMessage, {
+			message: msg,
+			isStreaming: true,
+			streamingContent: 'new streaming text'
+		});
+		expect(screen.getByText('new streaming text')).toBeTruthy();
+		expect(screen.queryByText('old content')).toBeNull();
+	});
+
+	it('shows streaming cursor during streaming', () => {
+		const { container } = render(ChatMessage, {
+			isStreaming: true,
+			streamingContent: 'typing...'
+		});
+		expect(container.querySelector('.streaming-cursor')).toBeTruthy();
+	});
+
+	it('does not show streaming cursor when not streaming', () => {
+		const msg = makeMessage({ content: 'done' });
+		const { container } = render(ChatMessage, { message: msg });
+		expect(container.querySelector('.streaming-cursor')).toBeNull();
+	});
+});

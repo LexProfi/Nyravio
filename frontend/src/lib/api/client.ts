@@ -1,5 +1,17 @@
-// Copyright 2026 Aleksandr Listopad
-// SPDX-License-Identifier: Apache-2.0
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
 
 import { HttpError, NetworkError, type ApiError } from './types';
 
@@ -108,6 +120,18 @@ function request<T>(method: string, path: string, body?: unknown, skipAuth = fal
 		options.body = JSON.stringify(body);
 	}
 	return executeRequest<T>(path, options, skipAuth);
+}
+
+export function getAuthHeaders(): Record<string, string> {
+	const headers: Record<string, string> = {
+		'Content-Type': 'application/json',
+		[CSRF_HEADER]: CSRF_VALUE
+	};
+	const token = getAccessToken();
+	if (token) {
+		headers['Authorization'] = `Bearer ${token}`;
+	}
+	return headers;
 }
 
 export const api = {

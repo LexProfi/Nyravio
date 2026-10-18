@@ -1,0 +1,190 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { getAuthHeaders } from '#lib/api/client.ts';
+import type { CompletionRequest, StreamChunk } from './types.ts';
+
+export interface StreamCallbacks {
+	onContent(text: string): void;
+	onThinking(text: string): void;
+	onToolCall(
+		index: number,
+		id: string | undefined,
+		name: string | undefined,
+		args: string | undefined
+	): void;
+	onUsage(usage: {
+		promptTokens: number;
+		completionTokens: number;
+		reasoningTokens?: number;
+	}): void;
+	onFinish(reason: string): void;
+	onError(error: Error): void;
+}
+
+const COMPLETION_ENDPOINT = '/api/v1/chat/completions';
+const DONE_SENTINEL = '[DONE]';
+const DATA_PREFIX = 'data: ';
+
+export function parseSseLine(line: string): StreamChunk | null {
+	if (!line.startsWith(DATA_PREFIX)) return null;
+
+	const data = line.slice(DATA_PREFIX.length).trim();
+	if (data === DONE_SENTINEL) return null;
+	if (data.length === 0) return null;
+
+	return JSON.parse(data) as StreamChunk;
+}
+
+export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): boolean {
+	if (chunk.error) {
+		callbacks.onError(new Error(chunk.error.message));
+		return false;
+	}
+
+	if (chunk.usage) {
+		callbacks.onUsage({
+			promptTokens: chunk.usage.prompt_tokens,
+			completionTokens: chunk.usage.completion_tokens,
+			reasoningTokens: chunk.usage.reasoning_tokens
+		});
+	}
+
+	if (!chunk.choices || chunk.choices.length === 0) return true;
+
+	const choice = chunk.choices[0];
+	const delta = choice.delta;
+
+	if (delta.content) {
+		callbacks.onContent(delta.content);
+	}
+
+	if (delta.reasoning_content) {
+		callbacks.onThinking(delta.reasoning_content);
+	}
+
+	if (delta.tool_calls) {
+		for (const tc of delta.tool_calls) {
+			callbacks.onToolCall(tc.index, tc.id, tc.function?.name, tc.function?.arguments);
+		}
+	}
+
+	if (choice.finish_reason) {
+		callbacks.onFinish(choice.finish_reason);
+		return false;
+	}
+
+	return true;
+}
+
+export async function streamCompletion(
+	request: CompletionRequest,
+	callbacks: StreamCallbacks,
+	signal: AbortSignal
+): Promise<void> {
+	const headers = getAuthHeaders();
+	headers['Accept'] = 'text/event-stream';
+
+	let response: Response;
+	try {
+		response = await fetch(COMPLETION_ENDPOINT, {
+			method: 'POST',
+			headers,
+			body: JSON.stringify(request),
+			signal
+		});
+	} catch (err) {
+		if (signal.aborted) return;
+		callbacks.onError(err instanceof Error ? err : new Error('Network request failed'));
+		return;
+	}
+
+	if (!response.ok) {
+		let message = response.statusText;
+		try {
+			const body = await response.json();
+			if (body.error?.message) message = body.error.message;
+			else if (body.message) message = body.message;
+		} catch {
+			// use statusText
+		}
+		callbacks.onError(new Error(message));
+		return;
+	}
+
+	if (!response.body) {
+		callbacks.onError(new Error('Response body is not readable'));
+		return;
+	}
+
+	const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+	let buffer = '';
+
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) break;
+
+			buffer += value;
+			const lines = buffer.split('\n');
+			buffer = lines.pop() ?? '';
+
+			for (const line of lines) {
+				const trimmed = line.trim();
+				if (trimmed.length === 0) continue;
+
+				if (trimmed.startsWith(DATA_PREFIX)) {
+					const data = trimmed.slice(DATA_PREFIX.length).trim();
+					if (data === DONE_SENTINEL) return;
+					if (data.length === 0) continue;
+
+					let chunk: StreamChunk;
+					try {
+						chunk = JSON.parse(data) as StreamChunk;
+					} catch {
+						continue;
+					}
+
+					const shouldContinue = dispatchChunk(chunk, callbacks);
+					if (!shouldContinue) return;
+				}
+			}
+		}
+
+		if (buffer.trim().length > 0) {
+			const trimmed = buffer.trim();
+			if (trimmed.startsWith(DATA_PREFIX)) {
+				const data = trimmed.slice(DATA_PREFIX.length).trim();
+				if (data !== DONE_SENTINEL && data.length > 0) {
+					try {
+						const chunk = JSON.parse(data) as StreamChunk;
+						dispatchChunk(chunk, callbacks);
+					} catch {
+						// ignore malformed trailing data
+					}
+				}
+			}
+		}
+	} catch (err) {
+		if (signal.aborted) return;
+		callbacks.onError(err instanceof Error ? err : new Error('Stream reading failed'));
+	} finally {
+		try {
+			reader.cancel();
+		} catch {
+			// already closed
+		}
+	}
+}

@@ -1,0 +1,237 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { describe, it, expect } from 'vitest';
+import { renderMarkdown, escapeHtml } from '../markdown';
+
+describe('escapeHtml', () => {
+	it('escapes angle brackets', () => {
+		expect(escapeHtml('<script>alert("xss")</script>')).toBe(
+			'&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;'
+		);
+	});
+
+	it('escapes ampersand', () => {
+		expect(escapeHtml('A & B')).toBe('A &amp; B');
+	});
+
+	it('escapes quotes', () => {
+		expect(escapeHtml('it\'s a "test"')).toBe('it&#39;s a &quot;test&quot;');
+	});
+});
+
+describe('paragraphs', () => {
+	it('wraps plain text in p tags', () => {
+		const { html } = renderMarkdown('Hello world');
+		expect(html).toBe('<p>Hello world</p>');
+	});
+
+	it('splits paragraphs on empty lines', () => {
+		const { html } = renderMarkdown('First\n\nSecond');
+		expect(html).toContain('<p>First</p>');
+		expect(html).toContain('<p>Second</p>');
+	});
+
+	it('joins consecutive lines in same paragraph', () => {
+		const { html } = renderMarkdown('Line one\nLine two');
+		expect(html).toBe('<p>Line one\nLine two</p>');
+	});
+});
+
+describe('headings', () => {
+	it('renders h1 through h6', () => {
+		const input = '# H1\n## H2\n### H3\n#### H4\n##### H5\n###### H6';
+		const { html } = renderMarkdown(input);
+		expect(html).toContain('<h1>H1</h1>');
+		expect(html).toContain('<h2>H2</h2>');
+		expect(html).toContain('<h3>H3</h3>');
+		expect(html).toContain('<h4>H4</h4>');
+		expect(html).toContain('<h5>H5</h5>');
+		expect(html).toContain('<h6>H6</h6>');
+	});
+
+	it('renders inline formatting in headings', () => {
+		const { html } = renderMarkdown('## **Bold** heading');
+		expect(html).toContain('<h2><strong>Bold</strong> heading</h2>');
+	});
+});
+
+describe('code blocks', () => {
+	it('extracts fenced code blocks', () => {
+		const input = '```javascript\nconst x = 1;\n```';
+		const { html, codeBlocks } = renderMarkdown(input);
+		expect(codeBlocks).toHaveLength(1);
+		expect(codeBlocks[0].language).toBe('javascript');
+		expect(codeBlocks[0].code).toBe('const x = 1;');
+		expect(html).toContain('data-code-block="0"');
+	});
+
+	it('handles code blocks without language', () => {
+		const input = '```\nplain code\n```';
+		const { codeBlocks } = renderMarkdown(input);
+		expect(codeBlocks[0].language).toBe('');
+		expect(codeBlocks[0].code).toBe('plain code');
+	});
+
+	it('handles multiple code blocks', () => {
+		const input = '```js\na\n```\nText\n```py\nb\n```';
+		const { codeBlocks } = renderMarkdown(input);
+		expect(codeBlocks).toHaveLength(2);
+		expect(codeBlocks[0].language).toBe('js');
+		expect(codeBlocks[1].language).toBe('py');
+	});
+
+	it('handles unclosed code blocks', () => {
+		const input = '```\ncode without close';
+		const { codeBlocks } = renderMarkdown(input);
+		expect(codeBlocks).toHaveLength(1);
+		expect(codeBlocks[0].code).toBe('code without close');
+	});
+});
+
+describe('inline formatting', () => {
+	it('renders bold', () => {
+		const { html } = renderMarkdown('This is **bold** text');
+		expect(html).toContain('<strong>bold</strong>');
+	});
+
+	it('renders italic', () => {
+		const { html } = renderMarkdown('This is *italic* text');
+		expect(html).toContain('<em>italic</em>');
+	});
+
+	it('renders bold-italic', () => {
+		const { html } = renderMarkdown('This is ***bold-italic*** text');
+		expect(html).toContain('<strong><em>bold-italic</em></strong>');
+	});
+
+	it('renders inline code', () => {
+		const { html } = renderMarkdown('Use `npm install` command');
+		expect(html).toContain('<code>npm install</code>');
+	});
+
+	it('renders links with safe URLs', () => {
+		const { html } = renderMarkdown('[Click here](https://example.com)');
+		expect(html).toContain(
+			'<a href="https://example.com" target="_blank" rel="noopener noreferrer">Click here</a>'
+		);
+	});
+
+	it('strips unsafe link URLs', () => {
+		const { html } = renderMarkdown('[Click](javascript:alert(1))');
+		expect(html).not.toContain('href');
+		expect(html).toContain('Click');
+	});
+
+	it('allows mailto links', () => {
+		const { html } = renderMarkdown('[Email](mailto:test@test.com)');
+		expect(html).toContain('href="mailto:test@test.com"');
+	});
+});
+
+describe('blockquotes', () => {
+	it('renders blockquote', () => {
+		const { html } = renderMarkdown('> This is quoted');
+		expect(html).toContain('<blockquote>');
+		expect(html).toContain('This is quoted');
+	});
+
+	it('renders multi-line blockquote', () => {
+		const { html } = renderMarkdown('> Line one\n> Line two');
+		expect(html).toContain('<blockquote>');
+	});
+});
+
+describe('lists', () => {
+	it('renders unordered list', () => {
+		const { html } = renderMarkdown('- Item one\n- Item two');
+		expect(html).toContain('<ul>');
+		expect(html).toContain('<li>Item one</li>');
+		expect(html).toContain('<li>Item two</li>');
+	});
+
+	it('renders ordered list', () => {
+		const { html } = renderMarkdown('1. First\n2. Second');
+		expect(html).toContain('<ol>');
+		expect(html).toContain('<li>First</li>');
+		expect(html).toContain('<li>Second</li>');
+	});
+
+	it('renders list with asterisks', () => {
+		const { html } = renderMarkdown('* Alpha\n* Beta');
+		expect(html).toContain('<ul>');
+		expect(html).toContain('<li>Alpha</li>');
+	});
+});
+
+describe('horizontal rules', () => {
+	it('renders hr from dashes', () => {
+		const { html } = renderMarkdown('---');
+		expect(html).toBe('<hr>');
+	});
+
+	it('renders hr from asterisks', () => {
+		const { html } = renderMarkdown('***');
+		expect(html).toBe('<hr>');
+	});
+});
+
+describe('XSS protection', () => {
+	it('escapes HTML in paragraphs', () => {
+		const { html } = renderMarkdown('<script>alert("xss")</script>');
+		expect(html).not.toContain('<script>');
+		expect(html).toContain('&lt;script&gt;');
+	});
+
+	it('escapes HTML in headings', () => {
+		const { html } = renderMarkdown('# <img src=x onerror=alert(1)>');
+		expect(html).not.toContain('<img');
+		expect(html).toContain('&lt;img');
+	});
+
+	it('escapes HTML in list items', () => {
+		const { html } = renderMarkdown('- <div onclick="steal()">click</div>');
+		expect(html).not.toContain('<div');
+		expect(html).toContain('&lt;div');
+	});
+
+	it('escapes HTML in inline code', () => {
+		const { html } = renderMarkdown('Use `<script>` tag');
+		expect(html).toContain('<code>&lt;script&gt;</code>');
+	});
+});
+
+describe('empty and edge cases', () => {
+	it('handles empty string', () => {
+		const { html, codeBlocks } = renderMarkdown('');
+		expect(html).toBe('');
+		expect(codeBlocks).toHaveLength(0);
+	});
+
+	it('handles only whitespace', () => {
+		const { html } = renderMarkdown('   ');
+		expect(html).toBe('');
+	});
+
+	it('handles mixed content', () => {
+		const input = '# Title\n\nSome **text** with `code`.\n\n```js\nlet x;\n```\n\n- Item';
+		const { html, codeBlocks } = renderMarkdown(input);
+		expect(html).toContain('<h1>Title</h1>');
+		expect(html).toContain('<strong>text</strong>');
+		expect(html).toContain('<code>code</code>');
+		expect(codeBlocks).toHaveLength(1);
+		expect(html).toContain('<li>Item</li>');
+	});
+});
