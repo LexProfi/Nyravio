@@ -1,0 +1,89 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.event;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.LinkedList;
+import java.util.List;
+import java.util.concurrent.locks.ReadWriteLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+
+public class TenantEventBuffer {
+
+    private final int maxCapacity;
+    private final Duration maxAge;
+    private final LinkedList<RealtimeEvent> buffer = new LinkedList<>();
+    private final ReadWriteLock lock = new ReentrantReadWriteLock();
+
+    public TenantEventBuffer(int maxCapacity, Duration maxAge) {
+        this.maxCapacity = maxCapacity;
+        this.maxAge = maxAge;
+    }
+
+    public void add(RealtimeEvent event) {
+        lock.writeLock().lock();
+        try {
+            buffer.addLast(event);
+            evict();
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+
+    public List<RealtimeEvent> replayAfter(long lastEventId) {
+        lock.readLock().lock();
+        try {
+            return buffer.stream()
+                    .filter(event -> event.id() > lastEventId)
+                    .toList();
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
+    public boolean contains(long eventId) {
+        lock.readLock().lock();
+        try {
+            if (buffer.isEmpty()) {
+                return false;
+            }
+            long firstId = buffer.getFirst().id();
+            long lastId = buffer.getLast().id();
+            return eventId >= firstId && eventId <= lastId;
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
+    public int size() {
+        lock.readLock().lock();
+        try {
+            return buffer.size();
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
+    private void evict() {
+        Instant cutoff = Instant.now().minus(maxAge);
+        while (!buffer.isEmpty() && buffer.getFirst().timestamp().isBefore(cutoff)) {
+            buffer.removeFirst();
+        }
+        while (buffer.size() > maxCapacity) {
+            buffer.removeFirst();
+        }
+    }
+}

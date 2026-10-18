@@ -27,6 +27,11 @@ nyravio:
     enabled: false
   context-engine:
     enabled: false
+  realtime:
+    heartbeat-interval-seconds: 5
+    event-buffer-capacity: 50
+    max-connections-per-user: 3
+    max-connections-per-tenant: 100
 
 logging:
   level:

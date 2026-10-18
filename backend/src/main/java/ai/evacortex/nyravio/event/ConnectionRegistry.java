@@ -1,0 +1,138 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.event;
+
+import jakarta.annotation.PreDestroy;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.stereotype.Service;
+import reactor.core.publisher.Sinks;
+
+@Service
+public class ConnectionRegistry {
+
+    private static final Logger log = LoggerFactory.getLogger(ConnectionRegistry.class);
+
+    private final RealtimeEventProperties properties;
+    private final ConcurrentHashMap<String, ConcurrentHashMap<String, ConnectionEntry>> tenants =
+            new ConcurrentHashMap<>();
+
+    public ConnectionRegistry(RealtimeEventProperties properties) {
+        this.properties = properties;
+    }
+
+    public ConnectionEntry register(String tenantId, String userId, String connectionId,
+                                    Sinks.Many<ServerSentEvent<String>> sink) {
+        ConcurrentHashMap<String, ConnectionEntry> connections =
+                tenants.computeIfAbsent(tenantId, k -> new ConcurrentHashMap<>());
+
+        if (connections.size() >= properties.maxConnectionsPerTenant()) {
+            throw new ConnectionLimitExceededException(
+                    "Tenant connection limit exceeded: " + properties.maxConnectionsPerTenant());
+        }
+
+        long userCount = connections.values().stream()
+                .filter(e -> e.userId().equals(userId))
+                .count();
+        if (userCount >= properties.maxConnectionsPerUser()) {
+            throw new ConnectionLimitExceededException(
+                    "Per-user connection limit exceeded: " + properties.maxConnectionsPerUser());
+        }
+
+        ConnectionEntry entry = new ConnectionEntry(connectionId, tenantId, userId, sink);
+        connections.put(connectionId, entry);
+
+        log.debug("Connection registered: tenant={}, user={}, id={}", tenantId, userId, connectionId);
+        return entry;
+    }
+
+    public void unregister(String tenantId, String connectionId) {
+        ConcurrentHashMap<String, ConnectionEntry> connections = tenants.get(tenantId);
+        if (connections == null) {
+            return;
+        }
+
+        ConnectionEntry removed = connections.remove(connectionId);
+        if (removed != null) {
+            removed.sink().tryEmitComplete();
+            log.debug("Connection unregistered: tenant={}, user={}, id={}",
+                    tenantId, removed.userId(), connectionId);
+        }
+
+        tenants.computeIfPresent(tenantId, (k, v) -> v.isEmpty() ? null : v);
+    }
+
+    public Collection<ConnectionEntry> getByTenant(String tenantId) {
+        ConcurrentHashMap<String, ConnectionEntry> connections = tenants.get(tenantId);
+        if (connections == null) {
+            return Collections.emptyList();
+        }
+        return Collections.unmodifiableCollection(connections.values());
+    }
+
+    public Collection<ConnectionEntry> getByUser(String tenantId, String userId) {
+        ConcurrentHashMap<String, ConnectionEntry> connections = tenants.get(tenantId);
+        if (connections == null) {
+            return Collections.emptyList();
+        }
+        return connections.values().stream()
+                .filter(e -> e.userId().equals(userId))
+                .toList();
+    }
+
+    public int countByUser(String tenantId, String userId) {
+        ConcurrentHashMap<String, ConnectionEntry> connections = tenants.get(tenantId);
+        if (connections == null) {
+            return 0;
+        }
+        return (int) connections.values().stream()
+                .filter(e -> e.userId().equals(userId))
+                .count();
+    }
+
+    public int countByTenant(String tenantId) {
+        ConcurrentHashMap<String, ConnectionEntry> connections = tenants.get(tenantId);
+        return connections == null ? 0 : connections.size();
+    }
+
+    public Set<String> activeTenants() {
+        return Collections.unmodifiableSet(tenants.keySet());
+    }
+
+    @PreDestroy
+    void shutdown() {
+        log.info("Shutting down realtime event connections");
+        ServerSentEvent<String> shutdownEvent = ServerSentEvent.<String>builder()
+                .event("system.shutting_down")
+                .data("{\"reason\":\"server_restart\"}")
+                .build();
+
+        tenants.values().forEach(connections ->
+                connections.values().forEach(entry -> {
+                    try {
+                        entry.sink().tryEmitNext(shutdownEvent);
+                        entry.sink().tryEmitComplete();
+                    } catch (Exception e) {
+                        log.debug("Error during shutdown event delivery: {}", e.getMessage());
+                    }
+                }));
+        tenants.clear();
+    }
+}
