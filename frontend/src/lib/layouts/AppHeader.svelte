@@ -19,6 +19,7 @@
 			stroke-width="2"
 			stroke-linecap="round"
 			stroke-linejoin="round"
+			aria-hidden="true"
 		>
 			<line x1="3" y1="12" x2="21" y2="12" />
 			<line x1="3" y1="6" x2="21" y2="6" />
@@ -47,18 +48,25 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: var(--space-10);
-		height: var(--space-10);
+		width: var(--space-11);
+		height: var(--space-11);
 		border-radius: var(--radius-md);
 		border: none;
 		background: none;
 		color: var(--color-text-secondary);
 		cursor: pointer;
 		flex-shrink: 0;
+		transition:
+			background-color var(--duration-fast) var(--ease-out),
+			color var(--duration-fast) var(--ease-out);
 	}
 	.header-toggle:hover {
 		background-color: var(--color-state-hover-bg);
 		color: var(--color-text-primary);
+	}
+	.header-toggle:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
 	}
 
 	.header-title {

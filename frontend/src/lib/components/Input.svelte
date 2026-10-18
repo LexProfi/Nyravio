@@ -39,6 +39,7 @@
 			type={inputType}
 			{disabled}
 			class="input-field"
+			bind:value
 			aria-invalid={!!error}
 			aria-describedby={error ? `${inputId}-error` : undefined}
 		/>
@@ -47,7 +48,6 @@
 			<button
 				type="button"
 				class="password-toggle"
-				tabindex={-1}
 				onclick={() => (showPassword = !showPassword)}
 				aria-label={showPassword ? 'Hide password' : 'Show password'}
 			>
@@ -61,6 +61,7 @@
 						stroke-width="2"
 						stroke-linecap="round"
 						stroke-linejoin="round"
+						aria-hidden="true"
 					>
 						<path
 							d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"
@@ -78,6 +79,7 @@
 						stroke-width="2"
 						stroke-linecap="round"
 						stroke-linejoin="round"
+						aria-hidden="true"
 					>
 						<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
 						<circle cx="12" cy="12" r="3" />
@@ -160,12 +162,18 @@
 		height: var(--space-10);
 		background: none;
 		border: none;
+		border-radius: var(--radius-sm);
 		color: var(--color-text-tertiary);
 		cursor: pointer;
 		flex-shrink: 0;
+		transition: color var(--duration-fast) var(--ease-out);
 	}
 	.password-toggle:hover {
 		color: var(--color-text-secondary);
+	}
+	.password-toggle:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
 	}
 
 	.input-error-text {

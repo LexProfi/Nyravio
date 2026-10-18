@@ -1,6 +1,7 @@
 <!-- Copyright 2026 Aleksandr Listopad -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script lang="ts">
+	import { fly, fade } from 'svelte/transition';
 	import { breakpointStore } from '../stores/breakpoint.svelte';
 	import { authService } from '../auth/service.svelte';
 	import Button from '../components/Button.svelte';
@@ -32,16 +33,21 @@
 <svelte:window onkeydown={handleKeydown} />
 
 {#if isOverlay}
-	<div class="sidebar-backdrop" onclick={onclose} role="presentation"></div>
+	<div
+		class="sidebar-backdrop"
+		onclick={onclose}
+		role="presentation"
+		transition:fade={{ duration: 150 }}
+	></div>
 {/if}
 
 {#if isVisible}
-	<aside
+	<nav
 		class="sidebar"
 		class:sidebar-overlay={isOverlay}
 		class:sidebar-compact={isCompact && isOverlay}
-		role="navigation"
 		aria-label="Main navigation"
+		transition:fly={{ x: -280, duration: 200 }}
 	>
 		<div class="sidebar-header">
 			<span class="sidebar-logo">Nyravio</span>
@@ -56,6 +62,7 @@
 						stroke-width="2"
 						stroke-linecap="round"
 						stroke-linejoin="round"
+						aria-hidden="true"
 					>
 						<line x1="18" y1="6" x2="6" y2="18" />
 						<line x1="6" y1="6" x2="18" y2="18" />
@@ -84,7 +91,7 @@
 					</div>
 				</div>
 			{/if}
-			<button class="sidebar-logout" onclick={handleLogout}>
+			<button class="sidebar-logout" onclick={handleLogout} aria-label="Sign out of Nyravio">
 				<svg
 					width="16"
 					height="16"
@@ -94,6 +101,7 @@
 					stroke-width="2"
 					stroke-linecap="round"
 					stroke-linejoin="round"
+					aria-hidden="true"
 				>
 					<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
 					<polyline points="16 17 21 12 16 7" />
@@ -103,7 +111,7 @@
 			</button>
 			<div class="sidebar-copyright">Nyravio &mdash; EvaCortex Lab</div>
 		</div>
-	</aside>
+	</nav>
 {/if}
 
 <style>
@@ -158,17 +166,24 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: var(--space-8);
-		height: var(--space-8);
+		width: var(--space-11);
+		height: var(--space-11);
 		border-radius: var(--radius-md);
 		border: none;
 		background: none;
 		color: var(--color-text-secondary);
 		cursor: pointer;
+		transition:
+			background-color var(--duration-fast) var(--ease-out),
+			color var(--duration-fast) var(--ease-out);
 	}
 	.sidebar-close:hover {
 		background-color: var(--color-state-hover-bg);
 		color: var(--color-text-primary);
+	}
+	.sidebar-close:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
 	}
 
 	.sidebar-actions {
@@ -243,7 +258,7 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
-		padding: var(--space-2) var(--space-3);
+		padding: var(--space-3) var(--space-3);
 		border-radius: var(--radius-md);
 		border: none;
 		background: none;
@@ -251,10 +266,18 @@
 		font-size: var(--font-size-sm);
 		cursor: pointer;
 		width: 100%;
+		min-height: var(--space-11);
+		transition:
+			background-color var(--duration-fast) var(--ease-out),
+			color var(--duration-fast) var(--ease-out);
 	}
 	.sidebar-logout:hover {
 		background-color: var(--color-state-hover-bg);
 		color: var(--color-text-primary);
+	}
+	.sidebar-logout:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
 	}
 
 	.sidebar-copyright {

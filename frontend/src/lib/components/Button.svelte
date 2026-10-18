@@ -61,6 +61,11 @@
 		user-select: none;
 	}
 
+	.btn:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 2px;
+	}
+
 	.btn:disabled {
 		cursor: not-allowed;
 		opacity: 0.5;
@@ -122,7 +127,10 @@
 		color: var(--color-accent-text);
 	}
 	.btn-destructive:hover:not(:disabled) {
-		opacity: 0.9;
+		background-color: var(--color-interactive-destructive-hover);
+	}
+	.btn-destructive:active:not(:disabled) {
+		background-color: var(--color-interactive-destructive-active);
 	}
 
 	.btn-full {

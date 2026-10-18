@@ -3,6 +3,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
+	import { onDestroy } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import Button from '#lib/components/Button.svelte';
 	import Input from '#lib/components/Input.svelte';
@@ -32,6 +33,8 @@
 		}
 	}
 
+	onDestroy(() => clearRateLimitTimer());
+
 	function startRateLimitCountdown(seconds: number) {
 		rateLimitSeconds = seconds;
 		clearRateLimitTimer();
@@ -53,6 +56,7 @@
 
 		try {
 			const result = await authService.login(email, password);
+			password = '';
 
 			if (isMfaChallenge(result)) {
 				toast.info('Multi-factor authentication is not yet supported in this version.');
@@ -101,13 +105,13 @@
 
 	<form onsubmit={handleSubmit} class="login-form" novalidate>
 		{#if error}
-			<div class="login-error" role="alert">
+			<div id="login-form-error" class="login-error" role="alert">
 				{error}
 			</div>
 		{/if}
 
 		{#if rateLimitSeconds > 0}
-			<div class="login-rate-limit" role="status">
+			<div class="login-rate-limit" aria-live="polite">
 				Try again in {rateLimitSeconds}s
 			</div>
 		{/if}
@@ -118,9 +122,11 @@
 			placeholder="you@example.com"
 			autocomplete="email"
 			required
+			autofocus
 			bind:value={email}
 			error={emailError}
 			disabled={loading}
+			aria-describedby={error ? 'login-form-error' : undefined}
 		/>
 
 		<Input
@@ -131,6 +137,7 @@
 			required
 			bind:value={password}
 			disabled={loading}
+			aria-describedby={error ? 'login-form-error' : undefined}
 		/>
 
 		<Button type="submit" variant="primary" fullWidth {loading} disabled={!canSubmit}>
@@ -150,6 +157,7 @@
 					stroke-width="2"
 					stroke-linecap="round"
 					stroke-linejoin="round"
+					aria-hidden="true"
 				>
 					<circle cx="12" cy="12" r="5" />
 					<line x1="12" y1="1" x2="12" y2="3" /><line x1="12" y1="21" x2="12" y2="23" />
@@ -177,6 +185,7 @@
 					stroke-width="2"
 					stroke-linecap="round"
 					stroke-linejoin="round"
+					aria-hidden="true"
 				>
 					<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
 				</svg>
@@ -225,6 +234,7 @@
 		border: 1px solid var(--color-border-subtle);
 		border-radius: var(--radius-lg);
 		padding: var(--space-6);
+		box-shadow: var(--shadow-md);
 	}
 
 	.login-error {
@@ -254,16 +264,24 @@
 		display: inline-flex;
 		align-items: center;
 		gap: var(--space-2);
-		padding: var(--space-1) var(--space-3);
+		padding: var(--space-2) var(--space-4);
 		border-radius: var(--radius-full);
 		border: 1px solid var(--color-border-subtle);
 		background: none;
 		color: var(--color-text-tertiary);
 		font-size: var(--font-size-xs);
 		cursor: pointer;
+		min-height: var(--space-10);
+		transition:
+			color var(--duration-fast) var(--ease-out),
+			border-color var(--duration-fast) var(--ease-out);
 	}
 	.theme-toggle:hover {
 		color: var(--color-text-secondary);
 		border-color: var(--color-border-default);
+	}
+	.theme-toggle:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 2px;
 	}
 </style>

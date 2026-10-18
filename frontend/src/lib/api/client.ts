@@ -4,6 +4,8 @@
 import { HttpError, NetworkError, type ApiError } from './types';
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';
+const CSRF_HEADER = 'X-Requested-With';
+const CSRF_VALUE = 'Nyravio';
 
 let getAccessToken: () => string | null = () => null;
 let onRefreshNeeded: () => Promise<boolean> = async () => false;
@@ -38,9 +40,15 @@ async function parseErrorBody(response: Response): Promise<ApiError> {
 	}
 }
 
-async function executeRequest<T>(path: string, options: RequestInit, skipAuth = false): Promise<T> {
+async function executeRequest<T>(
+	path: string,
+	options: RequestInit,
+	skipAuth = false,
+	isRetry = false
+): Promise<T> {
 	const url = `${BASE_URL}${path}`;
 	const headers: Record<string, string> = {
+		[CSRF_HEADER]: CSRF_VALUE,
 		...(options.headers as Record<string, string>)
 	};
 
@@ -58,10 +66,10 @@ async function executeRequest<T>(path: string, options: RequestInit, skipAuth = 
 		throw new NetworkError('Network request failed');
 	}
 
-	if (response.status === 401 && !skipAuth) {
+	if (response.status === 401 && !skipAuth && !isRetry) {
 		const refreshed = await attemptRefresh();
 		if (refreshed) {
-			return executeRequest<T>(path, options, false);
+			return executeRequest<T>(path, options, false, true);
 		}
 		onAuthFailure();
 		throw new HttpError(401, { status: 401, message: 'Session expired' });

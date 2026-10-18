@@ -8,6 +8,7 @@
 	--color-surface: var(--color-surface);
 	--color-surface-elevated: var(--color-surface-elevated);
 	--color-surface-sunken: var(--color-surface-sunken);
+	--color-overlay: var(--color-overlay);
 
 	--color-text-primary: var(--color-text-primary);
 	--color-text-secondary: var(--color-text-secondary);
@@ -27,12 +28,36 @@
 	--color-accent-subtle-bg: var(--color-accent-subtle-bg);
 	--color-accent-subtle-border: var(--color-accent-subtle-border);
 
+	--color-interactive-primary: var(--color-interactive-primary);
+	--color-interactive-secondary: var(--color-interactive-secondary);
+	--color-interactive-destructive: var(--color-interactive-destructive);
+	--color-interactive-destructive-hover: var(--color-interactive-destructive-hover);
+	--color-interactive-destructive-active: var(--color-interactive-destructive-active);
+
+	--color-feedback-success-fg: var(--color-feedback-success-fg);
+	--color-feedback-success-bg: var(--color-feedback-success-bg);
+	--color-feedback-success-border: var(--color-feedback-success-border);
+	--color-feedback-success-icon: var(--color-feedback-success-icon);
+
+	--color-feedback-warning-fg: var(--color-feedback-warning-fg);
+	--color-feedback-warning-bg: var(--color-feedback-warning-bg);
+	--color-feedback-warning-border: var(--color-feedback-warning-border);
+	--color-feedback-warning-icon: var(--color-feedback-warning-icon);
+
 	--color-feedback-error-fg: var(--color-feedback-error-fg);
 	--color-feedback-error-bg: var(--color-feedback-error-bg);
 	--color-feedback-error-border: var(--color-feedback-error-border);
+	--color-feedback-error-icon: var(--color-feedback-error-icon);
+
+	--color-feedback-info-fg: var(--color-feedback-info-fg);
+	--color-feedback-info-bg: var(--color-feedback-info-bg);
+	--color-feedback-info-border: var(--color-feedback-info-border);
+	--color-feedback-info-icon: var(--color-feedback-info-icon);
 
 	--color-state-hover-bg: var(--color-state-hover-bg);
 	--color-state-active-bg: var(--color-state-active-bg);
+	--color-state-selected-bg: var(--color-state-selected-bg);
+	--color-state-focus-bg: var(--color-state-focus-bg);
 	--color-state-disabled-bg: var(--color-state-disabled-bg);
 	--color-state-disabled-fg: var(--color-state-disabled-fg);
 
@@ -43,6 +68,11 @@
 	--radius-md: var(--radius-md);
 	--radius-lg: var(--radius-lg);
 	--radius-full: var(--radius-full);
+
+	--shadow-sm: var(--shadow-sm);
+	--shadow-md: var(--shadow-md);
+	--shadow-lg: var(--shadow-lg);
+	--shadow-xl: var(--shadow-xl);
 }
 
 html {

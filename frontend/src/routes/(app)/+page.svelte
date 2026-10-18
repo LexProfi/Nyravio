@@ -6,13 +6,13 @@
 
 <div class="landing">
 	<div class="landing-content">
-		<h2 class="landing-greeting">
+		<h1 class="landing-greeting">
 			{#if authService.user}
 				Welcome, {authService.user.displayName}
 			{:else}
 				Welcome to Nyravio
 			{/if}
-		</h2>
+		</h1>
 		<p class="landing-hint">Start a new conversation to begin.</p>
 	</div>
 </div>

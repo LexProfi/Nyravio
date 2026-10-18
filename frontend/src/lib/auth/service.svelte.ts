@@ -43,16 +43,6 @@ function clearRefreshToken(): void {
 	}
 }
 
-function decodeTokenExpiry(token: string): number {
-	try {
-		const payload = token.split('.')[1];
-		const decoded = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
-		return (decoded.exp ?? 0) * 1000;
-	} catch {
-		return 0;
-	}
-}
-
 function scheduleProactiveRefresh(): void {
 	if (refreshTimer) {
 		clearTimeout(refreshTimer);
@@ -73,7 +63,7 @@ function scheduleProactiveRefresh(): void {
 function setSession(response: LoginResponse): void {
 	accessToken = response.accessToken;
 	storeRefreshToken(response.refreshToken);
-	tokenExpiresAt = decodeTokenExpiry(response.accessToken);
+	tokenExpiresAt = Date.now() + response.expiresIn * 1000;
 	user = {
 		id: response.userId,
 		displayName: response.displayName,
@@ -118,12 +108,12 @@ async function silentRefresh(): Promise<boolean> {
 }
 
 async function logout(): Promise<void> {
+	clearSession();
 	try {
-		await api.post('/api/auth/logout', undefined, false);
+		await api.post('/api/auth/logout', undefined, true);
 	} catch {
 		// best-effort
 	}
-	clearSession();
 }
 
 async function initialize(): Promise<void> {
@@ -151,9 +141,6 @@ export const authService = {
 	},
 	get isInitialized() {
 		return initialized;
-	},
-	get accessToken() {
-		return accessToken;
 	},
 	login,
 	logout,

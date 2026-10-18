@@ -202,6 +202,36 @@ describe('authService', () => {
 		expect(authService.user).toBeNull();
 	});
 
+	it('logout clears session before API call', async () => {
+		const loginResp = mockLoginResponse();
+		let wasAuthenticatedDuringLogout: boolean | undefined;
+		vi.mocked(fetch)
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				json: () => Promise.resolve(loginResp)
+			} as Response)
+			.mockImplementationOnce(async () => {
+				const { authService: svc } = await import('../service.svelte');
+				wasAuthenticatedDuringLogout = svc.isAuthenticated;
+				return {
+					ok: true,
+					status: 204,
+					statusText: 'No Content',
+					json: () => Promise.resolve({})
+				} as Response;
+			});
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+		await authService.login('test@example.com', 'password123');
+		expect(authService.isAuthenticated).toBe(true);
+
+		await authService.logout();
+		expect(wasAuthenticatedDuringLogout).toBe(false);
+	});
+
 	it('initialize restores session from stored refresh token', async () => {
 		storage.set('nyravio_rt', 'stored-rt');
 		const loginResp = mockLoginResponse();
@@ -244,9 +274,8 @@ describe('authService', () => {
 	});
 
 	it('schedules proactive refresh after login', async () => {
-		const exp = Math.floor(Date.now() / 1000) + 1000;
 		const loginResp = mockLoginResponse({
-			accessToken: makeJwt({ exp, sub: 'user-1' })
+			expiresIn: 1000
 		});
 		vi.mocked(fetch).mockResolvedValueOnce({
 			ok: true,
@@ -276,11 +305,8 @@ describe('authService', () => {
 		expect(refreshCall).toBeDefined();
 	});
 
-	it('decodes JWT expiry correctly', async () => {
-		const exp = 1700000000;
-		const loginResp = mockLoginResponse({
-			accessToken: makeJwt({ exp, sub: 'user-1' })
-		});
+	it('uses expiresIn from response for session lifetime', async () => {
+		const loginResp = mockLoginResponse({ expiresIn: 600 });
 		vi.mocked(fetch).mockResolvedValueOnce({
 			ok: true,
 			status: 200,
@@ -293,5 +319,6 @@ describe('authService', () => {
 		await authService.login('test@example.com', 'password123');
 
 		expect(authService.isAuthenticated).toBe(true);
+		expect(authService.user?.id).toBe('user-1');
 	});
 });

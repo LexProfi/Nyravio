@@ -302,6 +302,47 @@ describe('concurrent 401 refresh deduplication', () => {
 	});
 });
 
+describe('CSRF header', () => {
+	it('includes X-Requested-With header on all requests', async () => {
+		vi.resetModules();
+		const { api } = await import('../client');
+
+		fetchMock.mockResolvedValue(mockResponse(200, { ok: true }));
+		await api.get('/test');
+
+		const [, options] = fetchMock.mock.calls[0];
+		expect(options.headers['X-Requested-With']).toBe('Nyravio');
+	});
+});
+
+describe('retry guard', () => {
+	it('does not retry more than once on repeated 401', async () => {
+		vi.resetModules();
+		const { api, configureAuth } = await import('../client');
+
+		configureAuth({
+			getAccessToken: () => 'expired',
+			onRefreshNeeded: async () => true,
+			onAuthFailure: () => {}
+		});
+
+		fetchMock
+			.mockResolvedValueOnce(mockResponse(401, {}, false))
+			.mockResolvedValueOnce(
+				mockResponse(401, { message: 'Still expired' }, false, 'Unauthorized')
+			);
+
+		try {
+			await api.get('/resource');
+			expect.unreachable('should have thrown');
+		} catch (err) {
+			expectHttpError(err, 401);
+		}
+
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+});
+
 describe('configureAuth', () => {
 	it('sets callbacks that are used by subsequent requests', async () => {
 		vi.resetModules();
