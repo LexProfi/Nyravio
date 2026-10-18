@@ -39,5 +39,8 @@
 	"imports": {
 		"#lib": "./src/lib/index.js",
 		"#lib/*": "./src/lib/*"
+	},
+	"dependencies": {
+		"svelte-sonner": "^1.2.1"
 	}
 }

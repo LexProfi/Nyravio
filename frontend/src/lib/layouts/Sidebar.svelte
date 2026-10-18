@@ -1,0 +1,266 @@
+<!-- Copyright 2026 Aleksandr Listopad -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<script lang="ts">
+	import { breakpointStore } from '../stores/breakpoint.svelte';
+	import { authService } from '../auth/service.svelte';
+	import Button from '../components/Button.svelte';
+
+	interface Props {
+		open: boolean;
+		onclose: () => void;
+	}
+
+	let { open, onclose }: Props = $props();
+
+	const isPersistent = $derived(breakpointStore.hasPersistentSidebar);
+	const isVisible = $derived(isPersistent || open);
+	const isOverlay = $derived(!isPersistent && open);
+	const isCompact = $derived(breakpointStore.isCompact);
+
+	async function handleLogout() {
+		await authService.logout();
+		window.location.href = '/login';
+	}
+
+	function handleKeydown(e: KeyboardEvent) {
+		if (e.key === 'Escape' && isOverlay) {
+			onclose();
+		}
+	}
+</script>
+
+<svelte:window onkeydown={handleKeydown} />
+
+{#if isOverlay}
+	<div class="sidebar-backdrop" onclick={onclose} role="presentation"></div>
+{/if}
+
+{#if isVisible}
+	<aside
+		class="sidebar"
+		class:sidebar-overlay={isOverlay}
+		class:sidebar-compact={isCompact && isOverlay}
+		role="navigation"
+		aria-label="Main navigation"
+	>
+		<div class="sidebar-header">
+			<span class="sidebar-logo">Nyravio</span>
+			{#if isOverlay}
+				<button class="sidebar-close" onclick={onclose} aria-label="Close navigation">
+					<svg
+						width="20"
+						height="20"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+					>
+						<line x1="18" y1="6" x2="6" y2="18" />
+						<line x1="6" y1="6" x2="18" y2="18" />
+					</svg>
+				</button>
+			{/if}
+		</div>
+
+		<div class="sidebar-actions">
+			<Button variant="primary" fullWidth size="md">New conversation</Button>
+		</div>
+
+		<div class="sidebar-content">
+			<p class="sidebar-empty">No conversations yet</p>
+		</div>
+
+		<div class="sidebar-footer">
+			{#if authService.user}
+				<div class="sidebar-user">
+					<div class="sidebar-user-avatar">
+						{authService.user.displayName.charAt(0).toUpperCase()}
+					</div>
+					<div class="sidebar-user-info">
+						<span class="sidebar-user-name">{authService.user.displayName}</span>
+						<span class="sidebar-user-role">{authService.user.role}</span>
+					</div>
+				</div>
+			{/if}
+			<button class="sidebar-logout" onclick={handleLogout}>
+				<svg
+					width="16"
+					height="16"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+				>
+					<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+					<polyline points="16 17 21 12 16 7" />
+					<line x1="21" y1="12" x2="9" y2="12" />
+				</svg>
+				Sign out
+			</button>
+			<div class="sidebar-copyright">Nyravio &mdash; EvaCortex Lab</div>
+		</div>
+	</aside>
+{/if}
+
+<style>
+	.sidebar-backdrop {
+		position: fixed;
+		inset: 0;
+		background-color: var(--color-overlay);
+		z-index: calc(var(--z-modal) - 1);
+		backdrop-filter: blur(var(--blur-sm));
+	}
+
+	.sidebar {
+		display: flex;
+		flex-direction: column;
+		width: 280px;
+		height: 100%;
+		background-color: var(--color-surface);
+		border-right: 1px solid var(--color-border-subtle);
+		flex-shrink: 0;
+	}
+
+	.sidebar-overlay {
+		position: fixed;
+		top: 0;
+		left: 0;
+		bottom: 0;
+		z-index: var(--z-modal);
+		box-shadow: var(--shadow-lg);
+	}
+
+	.sidebar-compact {
+		width: 100%;
+	}
+
+	.sidebar-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: var(--space-4);
+		height: var(--space-12);
+		flex-shrink: 0;
+	}
+
+	.sidebar-logo {
+		font-size: var(--font-size-lg);
+		font-weight: var(--font-weight-semibold);
+		color: var(--color-text-primary);
+		letter-spacing: -0.02em;
+	}
+
+	.sidebar-close {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: var(--space-8);
+		height: var(--space-8);
+		border-radius: var(--radius-md);
+		border: none;
+		background: none;
+		color: var(--color-text-secondary);
+		cursor: pointer;
+	}
+	.sidebar-close:hover {
+		background-color: var(--color-state-hover-bg);
+		color: var(--color-text-primary);
+	}
+
+	.sidebar-actions {
+		padding: 0 var(--space-3) var(--space-3);
+	}
+
+	.sidebar-content {
+		flex: 1;
+		overflow-y: auto;
+		padding: 0 var(--space-3);
+	}
+
+	.sidebar-empty {
+		text-align: center;
+		color: var(--color-text-tertiary);
+		font-size: var(--font-size-sm);
+		padding: var(--space-8) var(--space-4);
+		margin: 0;
+	}
+
+	.sidebar-footer {
+		border-top: 1px solid var(--color-border-subtle);
+		padding: var(--space-3);
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		flex-shrink: 0;
+	}
+
+	.sidebar-user {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		padding: var(--space-2);
+	}
+
+	.sidebar-user-avatar {
+		width: var(--space-8);
+		height: var(--space-8);
+		border-radius: var(--radius-full);
+		background-color: var(--color-accent-subtle-bg);
+		color: var(--color-accent);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		font-size: var(--font-size-sm);
+		font-weight: var(--font-weight-semibold);
+		flex-shrink: 0;
+	}
+
+	.sidebar-user-info {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+	}
+
+	.sidebar-user-name {
+		font-size: var(--font-size-sm);
+		font-weight: var(--font-weight-medium);
+		color: var(--color-text-primary);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.sidebar-user-role {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+	}
+
+	.sidebar-logout {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-2) var(--space-3);
+		border-radius: var(--radius-md);
+		border: none;
+		background: none;
+		color: var(--color-text-secondary);
+		font-size: var(--font-size-sm);
+		cursor: pointer;
+		width: 100%;
+	}
+	.sidebar-logout:hover {
+		background-color: var(--color-state-hover-bg);
+		color: var(--color-text-primary);
+	}
+
+	.sidebar-copyright {
+		text-align: center;
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+		padding-top: var(--space-2);
+	}
+</style>

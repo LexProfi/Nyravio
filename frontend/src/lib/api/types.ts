@@ -1,0 +1,50 @@
+// Copyright 2026 Aleksandr Listopad
+// SPDX-License-Identifier: Apache-2.0
+
+export interface ApiError {
+	status: number;
+	message: string;
+	correlationId?: string;
+	fieldErrors?: Record<string, string>;
+}
+
+export interface LoginResponse {
+	accessToken: string;
+	refreshToken: string;
+	expiresIn: number;
+	userId: string;
+	displayName: string;
+	role: string;
+	trustedDeviceToken?: string;
+}
+
+export interface MfaChallengeResponse {
+	mfaRequired: true;
+	mfaPendingToken: string;
+	pendingTokenExpiresIn: number;
+}
+
+export type LoginResult = LoginResponse | MfaChallengeResponse;
+
+export function isMfaChallenge(result: LoginResult): result is MfaChallengeResponse {
+	return 'mfaRequired' in result && result.mfaRequired === true;
+}
+
+export class NetworkError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = 'NetworkError';
+	}
+}
+
+export class HttpError extends Error {
+	readonly status: number;
+	readonly body: ApiError;
+
+	constructor(status: number, body: ApiError) {
+		super(body.message);
+		this.name = 'HttpError';
+		this.status = status;
+		this.body = body;
+	}
+}

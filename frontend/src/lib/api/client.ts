@@ -1,0 +1,121 @@
+// Copyright 2026 Aleksandr Listopad
+// SPDX-License-Identifier: Apache-2.0
+
+import { HttpError, NetworkError, type ApiError } from './types';
+
+const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';
+
+let getAccessToken: () => string | null = () => null;
+let onRefreshNeeded: () => Promise<boolean> = async () => false;
+let onAuthFailure: () => void = () => {};
+
+let refreshPromise: Promise<boolean> | null = null;
+
+export function configureAuth(config: {
+	getAccessToken: () => string | null;
+	onRefreshNeeded: () => Promise<boolean>;
+	onAuthFailure: () => void;
+}): void {
+	getAccessToken = config.getAccessToken;
+	onRefreshNeeded = config.onRefreshNeeded;
+	onAuthFailure = config.onAuthFailure;
+}
+
+async function parseErrorBody(response: Response): Promise<ApiError> {
+	try {
+		const body = await response.json();
+		return {
+			status: response.status,
+			message: body.message ?? response.statusText,
+			correlationId: body.correlationId,
+			fieldErrors: body.fieldErrors
+		};
+	} catch {
+		return {
+			status: response.status,
+			message: response.statusText
+		};
+	}
+}
+
+async function executeRequest<T>(path: string, options: RequestInit, skipAuth = false): Promise<T> {
+	const url = `${BASE_URL}${path}`;
+	const headers: Record<string, string> = {
+		...(options.headers as Record<string, string>)
+	};
+
+	if (!skipAuth) {
+		const token = getAccessToken();
+		if (token) {
+			headers['Authorization'] = `Bearer ${token}`;
+		}
+	}
+
+	let response: Response;
+	try {
+		response = await fetch(url, { ...options, headers });
+	} catch {
+		throw new NetworkError('Network request failed');
+	}
+
+	if (response.status === 401 && !skipAuth) {
+		const refreshed = await attemptRefresh();
+		if (refreshed) {
+			return executeRequest<T>(path, options, false);
+		}
+		onAuthFailure();
+		throw new HttpError(401, { status: 401, message: 'Session expired' });
+	}
+
+	if (!response.ok) {
+		const errorBody = await parseErrorBody(response);
+		throw new HttpError(response.status, errorBody);
+	}
+
+	if (response.status === 204) {
+		return undefined as T;
+	}
+
+	return response.json();
+}
+
+async function attemptRefresh(): Promise<boolean> {
+	if (refreshPromise) {
+		return refreshPromise;
+	}
+	refreshPromise = onRefreshNeeded();
+	try {
+		return await refreshPromise;
+	} finally {
+		refreshPromise = null;
+	}
+}
+
+function request<T>(method: string, path: string, body?: unknown, skipAuth = false): Promise<T> {
+	const options: RequestInit = {
+		method,
+		headers: { 'Content-Type': 'application/json' }
+	};
+	if (body !== undefined) {
+		options.body = JSON.stringify(body);
+	}
+	return executeRequest<T>(path, options, skipAuth);
+}
+
+export const api = {
+	get<T>(path: string): Promise<T> {
+		return executeRequest<T>(path, { method: 'GET' });
+	},
+	post<T>(path: string, body?: unknown, skipAuth = false): Promise<T> {
+		return request<T>('POST', path, body, skipAuth);
+	},
+	put<T>(path: string, body?: unknown): Promise<T> {
+		return request<T>('PUT', path, body);
+	},
+	patch<T>(path: string, body?: unknown): Promise<T> {
+		return request<T>('PATCH', path, body);
+	},
+	delete<T>(path: string): Promise<T> {
+		return executeRequest<T>(path, { method: 'DELETE' });
+	}
+};

@@ -1,0 +1,162 @@
+// Copyright 2026 Aleksandr Listopad
+// SPDX-License-Identifier: Apache-2.0
+
+import { api, configureAuth } from '../api/client';
+import { HttpError, type LoginResponse, type LoginResult, isMfaChallenge } from '../api/types';
+
+const REFRESH_TOKEN_KEY = 'nyravio_rt';
+const REFRESH_THRESHOLD = 0.8;
+
+export interface AuthUser {
+	id: string;
+	displayName: string;
+	role: string;
+}
+
+let accessToken: string | null = $state(null);
+let user: AuthUser | null = $state(null);
+let tokenExpiresAt: number = $state(0);
+let initialized: boolean = $state(false);
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+function getStoredRefreshToken(): string | null {
+	try {
+		return localStorage.getItem(REFRESH_TOKEN_KEY);
+	} catch {
+		return null;
+	}
+}
+
+function storeRefreshToken(token: string): void {
+	try {
+		localStorage.setItem(REFRESH_TOKEN_KEY, token);
+	} catch {
+		// localStorage unavailable
+	}
+}
+
+function clearRefreshToken(): void {
+	try {
+		localStorage.removeItem(REFRESH_TOKEN_KEY);
+	} catch {
+		// localStorage unavailable
+	}
+}
+
+function decodeTokenExpiry(token: string): number {
+	try {
+		const payload = token.split('.')[1];
+		const decoded = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
+		return (decoded.exp ?? 0) * 1000;
+	} catch {
+		return 0;
+	}
+}
+
+function scheduleProactiveRefresh(): void {
+	if (refreshTimer) {
+		clearTimeout(refreshTimer);
+		refreshTimer = null;
+	}
+	if (!tokenExpiresAt || !accessToken) return;
+
+	const now = Date.now();
+	const lifetime = tokenExpiresAt - now;
+	if (lifetime <= 0) return;
+
+	const refreshAt = lifetime * REFRESH_THRESHOLD;
+	refreshTimer = setTimeout(() => {
+		silentRefresh();
+	}, refreshAt);
+}
+
+function setSession(response: LoginResponse): void {
+	accessToken = response.accessToken;
+	storeRefreshToken(response.refreshToken);
+	tokenExpiresAt = decodeTokenExpiry(response.accessToken);
+	user = {
+		id: response.userId,
+		displayName: response.displayName,
+		role: response.role
+	};
+	scheduleProactiveRefresh();
+}
+
+function clearSession(): void {
+	accessToken = null;
+	user = null;
+	tokenExpiresAt = 0;
+	clearRefreshToken();
+	if (refreshTimer) {
+		clearTimeout(refreshTimer);
+		refreshTimer = null;
+	}
+}
+
+async function login(email: string, password: string): Promise<LoginResult> {
+	const result = await api.post<LoginResult>('/api/auth/login', { email, password }, true);
+	if (!isMfaChallenge(result)) {
+		setSession(result);
+	}
+	return result;
+}
+
+async function silentRefresh(): Promise<boolean> {
+	const refreshToken = getStoredRefreshToken();
+	if (!refreshToken) return false;
+
+	try {
+		const response = await api.post<LoginResponse>('/api/auth/refresh', { refreshToken }, true);
+		setSession(response);
+		return true;
+	} catch (e) {
+		if (e instanceof HttpError && (e.status === 401 || e.status === 403)) {
+			clearSession();
+		}
+		return false;
+	}
+}
+
+async function logout(): Promise<void> {
+	try {
+		await api.post('/api/auth/logout', undefined, false);
+	} catch {
+		// best-effort
+	}
+	clearSession();
+}
+
+async function initialize(): Promise<void> {
+	configureAuth({
+		getAccessToken: () => accessToken,
+		onRefreshNeeded: silentRefresh,
+		onAuthFailure: () => {
+			clearSession();
+		}
+	});
+
+	const refreshToken = getStoredRefreshToken();
+	if (refreshToken) {
+		await silentRefresh();
+	}
+	initialized = true;
+}
+
+export const authService = {
+	get user() {
+		return user;
+	},
+	get isAuthenticated() {
+		return accessToken !== null;
+	},
+	get isInitialized() {
+		return initialized;
+	},
+	get accessToken() {
+		return accessToken;
+	},
+	login,
+	logout,
+	refresh: silentRefresh,
+	initialize
+};

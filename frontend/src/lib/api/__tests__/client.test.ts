@@ -1,0 +1,326 @@
+// Copyright 2026 Aleksandr Listopad
+// SPDX-License-Identifier: Apache-2.0
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+function mockResponse(status: number, body?: unknown, ok?: boolean, statusText?: string): Response {
+	return {
+		status,
+		ok: ok ?? (status >= 200 && status < 300),
+		statusText: statusText ?? (status === 200 ? 'OK' : status === 204 ? 'No Content' : 'Error'),
+		json: vi.fn().mockResolvedValue(body ?? {}),
+		headers: new Headers(),
+		redirected: false,
+		type: 'basic',
+		url: '',
+		body: null,
+		bodyUsed: false,
+		clone: vi.fn(),
+		arrayBuffer: vi.fn(),
+		blob: vi.fn(),
+		formData: vi.fn(),
+		text: vi.fn(),
+		bytes: vi.fn()
+	} as unknown as Response;
+}
+
+function expectHttpError(err: unknown, status: number, message?: string) {
+	expect(err).toBeTypeOf('object');
+	const e = err as {
+		name: string;
+		status: number;
+		body: { message: string; correlationId?: string; fieldErrors?: Record<string, string> };
+	};
+	expect(e.name).toBe('HttpError');
+	expect(e.status).toBe(status);
+	if (message) expect(e.body.message).toBe(message);
+	return e;
+}
+
+function expectNetworkError(err: unknown) {
+	expect(err).toBeTypeOf('object');
+	const e = err as { name: string; message: string };
+	expect(e.name).toBe('NetworkError');
+	return e;
+}
+
+let fetchMock: ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+	fetchMock = vi.fn();
+	vi.stubGlobal('fetch', fetchMock);
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
+
+describe('api.get', () => {
+	it('makes a GET request and returns parsed JSON', async () => {
+		vi.resetModules();
+		const { api } = await import('../client');
+
+		const data = { id: 1, name: 'test' };
+		fetchMock.mockResolvedValue(mockResponse(200, data));
+
+		const result = await api.get('/items');
+
+		expect(fetchMock).toHaveBeenCalledOnce();
+		const [url, options] = fetchMock.mock.calls[0];
+		expect(url).toBe('/items');
+		expect(options.method).toBe('GET');
+		expect(result).toEqual(data);
+	});
+
+	it('attaches Authorization header when token is configured', async () => {
+		vi.resetModules();
+		const { api, configureAuth } = await import('../client');
+
+		configureAuth({
+			getAccessToken: () => 'my-token',
+			onRefreshNeeded: async () => false,
+			onAuthFailure: () => {}
+		});
+
+		fetchMock.mockResolvedValue(mockResponse(200, { ok: true }));
+		await api.get('/protected');
+
+		const [, options] = fetchMock.mock.calls[0];
+		expect(options.headers['Authorization']).toBe('Bearer my-token');
+	});
+});
+
+describe('api.post', () => {
+	it('sends JSON body with Content-Type header', async () => {
+		vi.resetModules();
+		const { api } = await import('../client');
+
+		const payload = { username: 'alice', email: 'alice@example.com' };
+		fetchMock.mockResolvedValue(mockResponse(200, { created: true }));
+
+		await api.post('/users', payload);
+
+		const [url, options] = fetchMock.mock.calls[0];
+		expect(url).toBe('/users');
+		expect(options.method).toBe('POST');
+		expect(options.headers['Content-Type']).toBe('application/json');
+		expect(JSON.parse(options.body)).toEqual(payload);
+	});
+
+	it('omits body when no payload provided', async () => {
+		vi.resetModules();
+		const { api } = await import('../client');
+
+		fetchMock.mockResolvedValue(mockResponse(200, {}));
+		await api.post('/trigger');
+
+		const [, options] = fetchMock.mock.calls[0];
+		expect(options.body).toBeUndefined();
+	});
+});
+
+describe('api.post with skipAuth', () => {
+	it('does not attach Authorization header when skipAuth is true', async () => {
+		vi.resetModules();
+		const { api, configureAuth } = await import('../client');
+
+		configureAuth({
+			getAccessToken: () => 'secret-token',
+			onRefreshNeeded: async () => false,
+			onAuthFailure: () => {}
+		});
+
+		fetchMock.mockResolvedValue(mockResponse(200, {}));
+		await api.post('/public/login', { user: 'test' }, true);
+
+		const [, options] = fetchMock.mock.calls[0];
+		expect(options.headers['Authorization']).toBeUndefined();
+	});
+});
+
+describe('204 response', () => {
+	it('returns undefined for 204 No Content', async () => {
+		vi.resetModules();
+		const { api } = await import('../client');
+
+		fetchMock.mockResolvedValue(mockResponse(204));
+		const result = await api.delete('/items/1');
+
+		expect(result).toBeUndefined();
+	});
+});
+
+describe('error responses', () => {
+	it('throws HttpError with parsed body on non-OK response', async () => {
+		vi.resetModules();
+		const { api } = await import('../client');
+
+		const errorBody = {
+			message: 'Validation failed',
+			correlationId: 'abc-123',
+			fieldErrors: { email: 'invalid format' }
+		};
+		fetchMock.mockResolvedValue(mockResponse(422, errorBody, false));
+
+		try {
+			await api.post('/users', { email: 'bad' });
+			expect.unreachable('should have thrown');
+		} catch (err) {
+			const e = expectHttpError(err, 422, 'Validation failed');
+			expect(e.body.correlationId).toBe('abc-123');
+			expect(e.body.fieldErrors).toEqual({ email: 'invalid format' });
+		}
+	});
+
+	it('uses statusText when response body is not valid JSON', async () => {
+		vi.resetModules();
+		const { api } = await import('../client');
+
+		const response = mockResponse(500, undefined, false, 'Internal Server Error');
+		(response.json as ReturnType<typeof vi.fn>).mockRejectedValue(new SyntaxError('bad json'));
+		fetchMock.mockResolvedValue(response);
+
+		try {
+			await api.get('/broken');
+			expect.unreachable('should have thrown');
+		} catch (err) {
+			expectHttpError(err, 500, 'Internal Server Error');
+		}
+	});
+});
+
+describe('network error', () => {
+	it('throws NetworkError when fetch rejects', async () => {
+		vi.resetModules();
+		const { api } = await import('../client');
+
+		fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+
+		try {
+			await api.get('/offline');
+			expect.unreachable('should have thrown');
+		} catch (err) {
+			const e = expectNetworkError(err);
+			expect(e.message).toBe('Network request failed');
+		}
+	});
+});
+
+describe('401 handling and token refresh', () => {
+	it('retries the request after successful refresh', async () => {
+		vi.resetModules();
+		const { api, configureAuth } = await import('../client');
+
+		const onRefreshNeeded = vi.fn().mockResolvedValue(true);
+		configureAuth({
+			getAccessToken: vi
+				.fn()
+				.mockReturnValueOnce('expired-token')
+				.mockReturnValueOnce('fresh-token'),
+			onRefreshNeeded,
+			onAuthFailure: () => {}
+		});
+
+		const successData = { id: 42 };
+		fetchMock
+			.mockResolvedValueOnce(mockResponse(401, {}, false))
+			.mockResolvedValueOnce(mockResponse(200, successData));
+
+		const result = await api.get('/resource');
+
+		expect(onRefreshNeeded).toHaveBeenCalledOnce();
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		const [, retryOptions] = fetchMock.mock.calls[1];
+		expect(retryOptions.headers['Authorization']).toBe('Bearer fresh-token');
+		expect(result).toEqual(successData);
+	});
+
+	it('calls onAuthFailure and throws HttpError when refresh fails', async () => {
+		vi.resetModules();
+		const { api, configureAuth } = await import('../client');
+
+		const onAuthFailure = vi.fn();
+		configureAuth({
+			getAccessToken: () => 'expired-token',
+			onRefreshNeeded: async () => false,
+			onAuthFailure
+		});
+
+		fetchMock.mockResolvedValue(mockResponse(401, {}, false));
+
+		try {
+			await api.get('/secure');
+			expect.unreachable('should have thrown');
+		} catch (err) {
+			expectHttpError(err, 401, 'Session expired');
+		}
+
+		expect(onAuthFailure).toHaveBeenCalledOnce();
+	});
+});
+
+describe('concurrent 401 refresh deduplication', () => {
+	it('calls onRefreshNeeded only once for concurrent 401 responses', async () => {
+		vi.resetModules();
+		const { api, configureAuth } = await import('../client');
+
+		let resolveRefresh!: (value: boolean) => void;
+		const refreshPromise = new Promise<boolean>((resolve) => {
+			resolveRefresh = resolve;
+		});
+		const onRefreshNeeded = vi.fn().mockReturnValue(refreshPromise);
+
+		let callCount = 0;
+		configureAuth({
+			getAccessToken: () => {
+				callCount++;
+				return callCount <= 2 ? 'expired' : 'fresh';
+			},
+			onRefreshNeeded,
+			onAuthFailure: () => {}
+		});
+
+		fetchMock.mockImplementation(async () => {
+			const currentCallCount = fetchMock.mock.calls.length;
+			if (currentCallCount <= 2) {
+				return mockResponse(401, {}, false);
+			}
+			return mockResponse(200, { ok: true });
+		});
+
+		const req1 = api.get('/a');
+		const req2 = api.get('/b');
+
+		await vi.waitFor(() => {
+			expect(onRefreshNeeded).toHaveBeenCalled();
+		});
+
+		resolveRefresh(true);
+		await Promise.all([req1, req2]);
+
+		expect(onRefreshNeeded).toHaveBeenCalledOnce();
+	});
+});
+
+describe('configureAuth', () => {
+	it('sets callbacks that are used by subsequent requests', async () => {
+		vi.resetModules();
+		const { api, configureAuth } = await import('../client');
+
+		fetchMock.mockResolvedValue(mockResponse(200, {}));
+
+		await api.get('/no-auth');
+		const [, firstOptions] = fetchMock.mock.calls[0];
+		expect(firstOptions.headers['Authorization']).toBeUndefined();
+
+		configureAuth({
+			getAccessToken: () => 'configured-token',
+			onRefreshNeeded: async () => false,
+			onAuthFailure: () => {}
+		});
+
+		await api.get('/with-auth');
+		const [, secondOptions] = fetchMock.mock.calls[1];
+		expect(secondOptions.headers['Authorization']).toBe('Bearer configured-token');
+	});
+});

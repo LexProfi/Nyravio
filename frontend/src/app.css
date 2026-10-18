@@ -1,3 +1,81 @@
 /* Copyright 2026 Aleksandr Listopad */
 /* SPDX-License-Identifier: Apache-2.0 */
 @import 'tailwindcss';
+@import './lib/theme/tokens.css';
+
+@theme {
+	--color-bg: var(--color-bg);
+	--color-surface: var(--color-surface);
+	--color-surface-elevated: var(--color-surface-elevated);
+	--color-surface-sunken: var(--color-surface-sunken);
+
+	--color-text-primary: var(--color-text-primary);
+	--color-text-secondary: var(--color-text-secondary);
+	--color-text-tertiary: var(--color-text-tertiary);
+	--color-text-disabled: var(--color-text-disabled);
+	--color-text-inverse: var(--color-text-inverse);
+
+	--color-border-default: var(--color-border-default);
+	--color-border-strong: var(--color-border-strong);
+	--color-border-subtle: var(--color-border-subtle);
+	--color-border-focus: var(--color-border-focus);
+
+	--color-accent: var(--color-accent);
+	--color-accent-hover: var(--color-accent-hover);
+	--color-accent-active: var(--color-accent-active);
+	--color-accent-text: var(--color-accent-text);
+	--color-accent-subtle-bg: var(--color-accent-subtle-bg);
+	--color-accent-subtle-border: var(--color-accent-subtle-border);
+
+	--color-feedback-error-fg: var(--color-feedback-error-fg);
+	--color-feedback-error-bg: var(--color-feedback-error-bg);
+	--color-feedback-error-border: var(--color-feedback-error-border);
+
+	--color-state-hover-bg: var(--color-state-hover-bg);
+	--color-state-active-bg: var(--color-state-active-bg);
+	--color-state-disabled-bg: var(--color-state-disabled-bg);
+	--color-state-disabled-fg: var(--color-state-disabled-fg);
+
+	--font-sans: var(--font-sans);
+	--font-mono: var(--font-mono);
+
+	--radius-sm: var(--radius-sm);
+	--radius-md: var(--radius-md);
+	--radius-lg: var(--radius-lg);
+	--radius-full: var(--radius-full);
+}
+
+html {
+	font-family: var(--font-sans);
+	font-size: var(--font-size-base);
+	line-height: var(--line-height-normal);
+	color: var(--color-text-primary);
+	background-color: var(--color-bg);
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+	text-rendering: optimizeLegibility;
+}
+
+*,
+*::before,
+*::after {
+	border-color: var(--color-border-default);
+}
+
+::selection {
+	background-color: var(--color-accent-subtle-bg);
+	color: var(--color-text-primary);
+}
+
+:focus-visible {
+	outline: 2px solid var(--color-border-focus);
+	outline-offset: 2px;
+}
+
+input,
+button,
+textarea,
+select {
+	font: inherit;
+	color: inherit;
+}
