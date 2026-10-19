@@ -18,6 +18,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.EmbeddedId;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
+import java.util.Objects;
 
 @Entity
 @Table(name = "message_attachments")
@@ -40,4 +41,16 @@ public class MessageAttachment {
     public String getMessageId() { return id.getMessageId(); }
     public String getFileId() { return id.getFileId(); }
     public int getDisplayOrder() { return displayOrder; }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof MessageAttachment other)) return false;
+        return Objects.equals(id, other.id);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(id);
+    }
 }

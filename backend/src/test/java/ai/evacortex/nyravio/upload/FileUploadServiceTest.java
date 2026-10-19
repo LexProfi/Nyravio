@@ -123,7 +123,7 @@ class FileUploadServiceTest {
         when(multipartFile.getBytes()).thenReturn(pngHeader);
         when(multipartFile.getOriginalFilename()).thenReturn("image.png");
         when(storageService.write(anyString(), any(byte[].class)))
-                .thenReturn(new WriteResult(pngHeader.length, "image/png"));
+                .thenReturn(new WriteResult(pngHeader.length, "application/octet-stream"));
         when(repository.save(any(FileUpload.class))).thenAnswer(inv -> inv.getArgument(0));
 
         FileUploadResponse response = service.upload(multipartFile, TENANT, USER_ID);
@@ -241,6 +241,88 @@ class FileUploadServiceTest {
         assertThat(entity.getStatus()).isEqualTo(FileUploadStatus.DELETED);
         assertThat(entity.getDeletedAt()).isNotNull();
         verify(repository).save(entity);
+    }
+
+    @Test
+    void uploadDbFailureDeletesStorageFile() throws IOException {
+        byte[] data = "orphan".getBytes();
+        when(multipartFile.getSize()).thenReturn((long) data.length);
+        when(multipartFile.getBytes()).thenReturn(data);
+        when(multipartFile.getOriginalFilename()).thenReturn("orphan.txt");
+        when(storageService.write(anyString(), any(byte[].class)))
+                .thenReturn(new WriteResult(data.length, "text/plain"));
+        when(repository.save(any(FileUpload.class)))
+                .thenThrow(new RuntimeException("DB constraint violation"));
+
+        assertThatThrownBy(() -> service.upload(multipartFile, TENANT, USER_ID))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("DB constraint violation");
+
+        verify(storageService).delete(anyString());
+    }
+
+    @Test
+    void uploadReadBytesFailureThrowsStorageException() throws IOException {
+        when(multipartFile.getSize()).thenReturn(10L);
+        when(multipartFile.getBytes()).thenThrow(new IOException("stream closed"));
+
+        assertThatThrownBy(() -> service.upload(multipartFile, TENANT, USER_ID))
+                .isInstanceOf(FileStorageException.class)
+                .hasMessageContaining("Failed to read uploaded file");
+
+        verify(storageService, never()).write(anyString(), any());
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void sanitizeFilenameStripsPathSeparators() {
+        assertThat(FileUploadService.sanitizeFilename("C:\\Users\\foo\\doc.txt"))
+                .isEqualTo("doc.txt");
+        assertThat(FileUploadService.sanitizeFilename("/home/user/report.pdf"))
+                .isEqualTo("report.pdf");
+        assertThat(FileUploadService.sanitizeFilename("nested/path/file.txt"))
+                .isEqualTo("file.txt");
+    }
+
+    @Test
+    void sanitizeFilenamePathSeparatorOnlyReturnsUnnamed() {
+        assertThat(FileUploadService.sanitizeFilename("/")).isEqualTo("unnamed");
+        assertThat(FileUploadService.sanitizeFilename("\\")).isEqualTo("unnamed");
+        assertThat(FileUploadService.sanitizeFilename("/   ")).isEqualTo("unnamed");
+    }
+
+    @Test
+    void sanitizeFilenameDotOnlyReturnsUnnamed() {
+        assertThat(FileUploadService.sanitizeFilename(".")).isEqualTo("unnamed");
+        assertThat(FileUploadService.sanitizeFilename("..")).isEqualTo("unnamed");
+    }
+
+    @Test
+    void sanitizeFilenameStripsControlCharacters() {
+        assertThat(FileUploadService.sanitizeFilename("evil\u0000.txt")).isEqualTo("evil.txt");
+        assertThat(FileUploadService.sanitizeFilename("tab\there.txt")).isEqualTo("tabhere.txt");
+    }
+
+    @Test
+    void sanitizeFilenameTruncatesPreservingExtension() {
+        String longName = "a".repeat(498) + ".txt";
+        String result = FileUploadService.sanitizeFilename(longName);
+
+        assertThat(result.length()).isEqualTo(FileUploadService.MAX_FILENAME_LENGTH);
+        assertThat(result).endsWith(".txt");
+    }
+
+    @Test
+    void sanitizeFilenameTruncatesWhenExtensionExceedsLimit() {
+        String longExt = "a." + "x".repeat(FileUploadService.MAX_FILENAME_LENGTH);
+        String result = FileUploadService.sanitizeFilename(longExt);
+
+        assertThat(result.length()).isEqualTo(FileUploadService.MAX_FILENAME_LENGTH);
+    }
+
+    @Test
+    void sanitizeFilenameWithinLimitPassesThrough() {
+        assertThat(FileUploadService.sanitizeFilename("normal.txt")).isEqualTo("normal.txt");
     }
 
     @Test

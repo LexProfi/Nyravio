@@ -73,7 +73,16 @@ public class FileUploadService {
 
         FileUpload entity = new FileUpload(fileId, tenantId, userId, originalFilename,
                 storagePath, size, detectedType);
-        repository.save(entity);
+        try {
+            repository.save(entity);
+        } catch (RuntimeException e) {
+            try {
+                storageService.delete(storagePath);
+            } catch (RuntimeException suppressed) {
+                e.addSuppressed(suppressed);
+            }
+            throw e;
+        }
 
         return FileUploadResponse.from(entity);
     }
@@ -109,8 +118,16 @@ public class FileUploadService {
                 .orElseThrow(() -> new FileNotFoundException(fileId));
     }
 
-    private static String sanitizeFilename(String filename) {
+    static String sanitizeFilename(String filename) {
         if (filename == null || filename.isBlank()) {
+            return "unnamed";
+        }
+        int lastSep = Math.max(filename.lastIndexOf('/'), filename.lastIndexOf('\\'));
+        if (lastSep >= 0) {
+            filename = filename.substring(lastSep + 1);
+        }
+        filename = filename.replaceAll("[\\x00-\\x1f\\x7f]", "");
+        if (filename.isBlank() || filename.equals(".") || filename.equals("..")) {
             return "unnamed";
         }
         if (filename.length() <= MAX_FILENAME_LENGTH) {

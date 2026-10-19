@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.chat;
 
+import jakarta.persistence.Column;
 import jakarta.persistence.Embeddable;
 import java.io.Serializable;
 import java.util.Objects;
@@ -21,7 +22,10 @@ import java.util.Objects;
 @Embeddable
 public class MessageAttachmentId implements Serializable {
 
+    @Column(name = "message_id")
     private String messageId;
+
+    @Column(name = "file_id")
     private String fileId;
 
     protected MessageAttachmentId() {}
