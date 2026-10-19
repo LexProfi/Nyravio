@@ -13,7 +13,6 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { onMount, onDestroy } from 'svelte';
 	import type { ToolCallInfo } from '#lib/chat/types.ts';
 	import Spinner from './Spinner.svelte';
 
@@ -23,14 +22,15 @@
 
 	let expanded = $state(false);
 	let now = $state(Date.now());
-	let ticker: ReturnType<typeof setInterval> | undefined;
 
+	const detailId = $derived(`tool-detail-${toolCall.id ?? toolCall.index}`);
 	const isRunning = $derived(toolCall.status === 'running' || toolCall.status === 'pending');
 	const isFailed = $derived(toolCall.status === 'failed');
 
 	const elapsed = $derived.by(() => {
+		const start = toolCall.startedAt || now;
 		const end = toolCall.completedAt ?? now;
-		return ((end - toolCall.startedAt) / 1000).toFixed(1);
+		return ((end - start) / 1000).toFixed(1);
 	});
 
 	const parsedArgs = $derived.by(() => {
@@ -46,14 +46,12 @@
 		if (isFailed) expanded = true;
 	});
 
-	onMount(() => {
-		ticker = setInterval(() => {
-			if (isRunning) now = Date.now();
+	$effect(() => {
+		if (!isRunning) return;
+		const id = setInterval(() => {
+			now = Date.now();
 		}, 100);
-	});
-
-	onDestroy(() => {
-		if (ticker) clearInterval(ticker);
+		return () => clearInterval(id);
 	});
 
 	function toggle() {
@@ -62,7 +60,13 @@
 </script>
 
 <div class="tool-call-block" class:expanded class:failed={isFailed}>
-	<button type="button" class="tool-header" onclick={toggle} aria-expanded={expanded}>
+	<button
+		type="button"
+		class="tool-header"
+		onclick={toggle}
+		aria-expanded={expanded}
+		aria-controls={expanded ? detailId : undefined}
+	>
 		<svg
 			class="toggle-chevron"
 			class:expanded
@@ -95,7 +99,7 @@
 	</button>
 
 	{#if expanded}
-		<div class="tool-detail">
+		<div class="tool-detail" id={detailId}>
 			<div class="detail-section">
 				<span class="detail-label">Input</span>
 				{#if parsedArgs}

@@ -21,6 +21,8 @@
 	let showTooltip = $state(false);
 	let containerEl: HTMLDivElement | undefined = $state(undefined);
 
+	const tooltipId = `context-usage-tooltip-${Math.random().toString(36).slice(2, 9)}`;
+
 	const percentage = $derived.by(() => {
 		if (!usage || !contextWindow || contextWindow === 0) return 0;
 		return Math.min(100, Math.round((usage.totalTokens / contextWindow) * 100));
@@ -46,8 +48,18 @@
 			}
 		}
 
+		function handleEscape(e: KeyboardEvent) {
+			if (e.key === 'Escape') {
+				showTooltip = false;
+			}
+		}
+
 		document.addEventListener('mousedown', handleClickOutside);
-		return () => document.removeEventListener('mousedown', handleClickOutside);
+		document.addEventListener('keydown', handleEscape);
+		return () => {
+			document.removeEventListener('mousedown', handleClickOutside);
+			document.removeEventListener('keydown', handleEscape);
+		};
 	});
 
 	function handleFocusIn() {
@@ -75,12 +87,11 @@
 		<button
 			type="button"
 			class="usage-trigger"
-			onmouseenter={() => (showTooltip = true)}
-			onmouseleave={() => (showTooltip = false)}
 			onfocusin={handleFocusIn}
 			onfocusout={handleFocusOut}
 			onclick={() => (showTooltip = !showTooltip)}
 			aria-expanded={showTooltip}
+			aria-controls={showTooltip ? tooltipId : undefined}
 		>
 			<div class="usage-bar">
 				<div
@@ -101,7 +112,7 @@
 		</button>
 
 		{#if showTooltip}
-			<div class="usage-tooltip" role="tooltip">
+			<div class="usage-tooltip" id={tooltipId}>
 				<div class="tooltip-row">
 					<span class="tooltip-key">Total</span>
 					<span class="tooltip-value"

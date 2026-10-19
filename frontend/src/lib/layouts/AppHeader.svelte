@@ -103,4 +103,10 @@
 	.header-spacer {
 		flex: 1;
 	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.header-toggle {
+			transition: none;
+		}
+	}
 </style>

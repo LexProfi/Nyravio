@@ -15,7 +15,7 @@
 
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/svelte';
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/svelte';
 import MessageActions from '../MessageActions.svelte';
 
 beforeEach(() => {
@@ -46,7 +46,7 @@ describe('MessageActions — assistant', () => {
 	it('shows "Copied" label after click', async () => {
 		render(MessageActions, baseProps);
 		await fireEvent.click(screen.getByLabelText('Copy message'));
-		expect(screen.getByLabelText('Copied')).toBeTruthy();
+		await waitFor(() => expect(screen.getByLabelText('Copied')).toBeTruthy());
 	});
 
 	it('renders rate good button', () => {
@@ -106,7 +106,7 @@ describe('MessageActions — assistant', () => {
 	it('shows "Shared" label after share click', async () => {
 		render(MessageActions, baseProps);
 		await fireEvent.click(screen.getByLabelText('Share response'));
-		expect(screen.getByLabelText('Shared')).toBeTruthy();
+		await waitFor(() => expect(screen.getByLabelText('Shared')).toBeTruthy());
 	});
 
 	it('handles clipboard failure gracefully', async () => {
@@ -115,13 +115,17 @@ describe('MessageActions — assistant', () => {
 		);
 		render(MessageActions, baseProps);
 		await fireEvent.click(screen.getByLabelText('Copy message'));
-		expect(screen.getByLabelText('Copied')).toBeTruthy();
+		await waitFor(() => {
+			expect(screen.getByLabelText('Copy message')).toBeTruthy();
+			expect(screen.queryByLabelText('Copied')).toBeNull();
+		});
 	});
 
 	it('cleans up timeout on unmount', async () => {
 		vi.useFakeTimers();
 		const { unmount } = render(MessageActions, baseProps);
 		await fireEvent.click(screen.getByLabelText('Copy message'));
+		await vi.advanceTimersByTimeAsync(0);
 		unmount();
 		vi.advanceTimersByTime(3000);
 		vi.useRealTimers();

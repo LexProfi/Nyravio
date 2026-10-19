@@ -207,6 +207,7 @@
 	--shadow-lg: 0 8px 24px -2px var(--shadow-color-12);
 	--shadow-xl: 0 16px 48px -4px var(--shadow-color-16);
 
+	--z-sticky: 10;
 	--z-dropdown: 100;
 	--z-modal: 200;
 	--z-toast: 300;

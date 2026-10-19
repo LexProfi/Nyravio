@@ -14,6 +14,7 @@
  -->
 <script lang="ts">
 	import { fly } from 'svelte/transition';
+	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 
 	let {
 		visible = false,
@@ -24,10 +25,6 @@
 		unreadCount?: number;
 		onclick: () => void;
 	} = $props();
-
-	const reducedMotion = $derived(
-		typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-	);
 
 	const label = $derived.by(() => {
 		if (unreadCount <= 0) return null;
@@ -43,7 +40,7 @@
 		class:has-label={!!label}
 		{onclick}
 		aria-label={label ?? 'Scroll to bottom'}
-		in:fly={{ y: 8, duration: reducedMotion ? 0 : 100 }}
+		in:fly={{ y: 8, duration: reducedMotionStore.active ? 0 : 100 }}
 	>
 		{#if label}
 			<span class="pill-label">{label}</span>
@@ -83,7 +80,7 @@
 		transition:
 			background-color var(--duration-fast) var(--ease-out),
 			color var(--duration-fast) var(--ease-out);
-		z-index: 10;
+		z-index: var(--z-sticky);
 	}
 
 	.scroll-pill.has-label {

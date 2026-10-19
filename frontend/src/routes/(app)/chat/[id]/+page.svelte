@@ -17,6 +17,7 @@
 	import { fly, fade } from 'svelte/transition';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
+	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import { scrollPositionStore } from '#lib/stores/scrollPosition.svelte.ts';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
 	import ChatComposer from '#lib/components/ChatComposer.svelte';
@@ -35,10 +36,7 @@
 	let editContent = $state('');
 	let editMessageId = $state('');
 	let previousMessageCount = $state(0);
-
-	const reducedMotion = $derived(
-		typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-	);
+	let scrollRafId = 0;
 
 	$effect(() => {
 		const threadId = data.threadId;
@@ -54,8 +52,10 @@
 		unreadCount = 0;
 		skipAnimation = true;
 
+		const capturedThreadId = threadId;
 		tick().then(() => {
-			const saved = scrollPositionStore.restore(threadId);
+			if (data.threadId !== capturedThreadId) return;
+			const saved = scrollPositionStore.restore(capturedThreadId);
 			if (saved && !saved.wasAtBottom && messageContainer) {
 				messageContainer.scrollTop = saved.scrollTop;
 			} else {
@@ -69,6 +69,7 @@
 	onMount(() => {
 		return () => {
 			observer?.disconnect();
+			cancelAnimationFrame(scrollRafId);
 			if (chatStore.activeThreadId && messageContainer) {
 				scrollPositionStore.save(chatStore.activeThreadId, messageContainer.scrollTop, isAtBottom);
 			}
@@ -90,15 +91,18 @@
 
 	$effect(() => {
 		const currentCount = chatStore.messages.length;
-		if (currentCount > previousMessageCount && !isAtBottom) {
-			unreadCount += currentCount - previousMessageCount;
-		}
-		previousMessageCount = currentCount;
+		untrack(() => {
+			if (currentCount > previousMessageCount && !isAtBottom) {
+				unreadCount += currentCount - previousMessageCount;
+			}
+			previousMessageCount = currentCount;
+		});
 	});
 
 	$effect(() => {
 		if (isAtBottom && (chatStore.streamingContent || chatStore.messages.length)) {
-			scrollToBottom();
+			cancelAnimationFrame(scrollRafId);
+			scrollRafId = requestAnimationFrame(scrollToBottom);
 		}
 	});
 
@@ -144,7 +148,7 @@
 	}
 
 	function messageTransition(node: Element) {
-		if (skipAnimation || reducedMotion) return { duration: 0 };
+		if (skipAnimation || reducedMotionStore.active) return { duration: 0 };
 		if (breakpointStore.isCompact) {
 			return fade(node, { duration: 100 });
 		}

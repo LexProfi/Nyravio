@@ -20,6 +20,7 @@
 	import { themeStore } from '#lib/theme/store.svelte.ts';
 	import { authService } from '#lib/auth/service.svelte.ts';
 	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
+	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import { onMount } from 'svelte';
 	import type { LayoutProps } from './$types';
 
@@ -29,6 +30,7 @@
 	onMount(async () => {
 		themeStore.initialize();
 		breakpointStore.initialize();
+		reducedMotionStore.initialize();
 		await authService.initialize();
 		ready = true;
 	});
