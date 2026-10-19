@@ -15,6 +15,7 @@
 
 import { SvelteMap } from 'svelte/reactivity';
 import { api } from '#lib/api/client.ts';
+import { modelStore } from '#lib/model/store.svelte.ts';
 import { streamCompletion, type StreamCallbacks } from './streaming.ts';
 import type { ThreadSummary, ChatMessage, CompletionRequest, PageResponse } from './types.ts';
 
@@ -115,6 +116,7 @@ async function sendMessage(content: string, threadId?: string): Promise<string> 
 	}));
 
 	const request: CompletionRequest = {
+		model: modelStore.selectedModelId ?? undefined,
 		messages: requestMessages,
 		stream: true as const,
 		chat_id: targetThreadId

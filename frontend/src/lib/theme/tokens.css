@@ -33,6 +33,7 @@
 	--color-border-focus: oklch(0.55 0.14 250);
 
 	--color-accent: oklch(0.55 0.14 250);
+	--color-accent-base: var(--color-accent);
 	--color-accent-hover: oklch(0.51 0.14 250);
 	--color-accent-active: oklch(0.47 0.14 250);
 	--color-accent-text: oklch(0.98 0 0);
@@ -98,6 +99,7 @@
 	--color-border-focus: oklch(0.65 0.14 250);
 
 	--color-accent: oklch(0.65 0.14 250);
+	--color-accent-base: var(--color-accent);
 	--color-accent-hover: oklch(0.69 0.14 250);
 	--color-accent-active: oklch(0.73 0.14 250);
 	--color-accent-text: oklch(0.15 0.01 250);
@@ -196,6 +198,7 @@
 	--radius-sm: 0.25rem;
 	--radius-md: 0.5rem;
 	--radius-lg: 0.75rem;
+	--radius-xl: 1rem;
 	--radius-full: 9999px;
 
 	--shadow-sm: 0 1px 2px 0 var(--shadow-color-5);

@@ -17,6 +17,7 @@
 	import { renderMarkdown } from '#lib/chat/markdown.ts';
 	import ThinkingBlock from './ThinkingBlock.svelte';
 	import CodeBlock from './CodeBlock.svelte';
+	import MessageActions from './MessageActions.svelte';
 
 	let {
 		message,
@@ -81,6 +82,10 @@
 </script>
 
 <div class="chat-message" class:user={isUser} class:assistant={!isUser}>
+	{#if !isUser && displayContent && !isStreaming}
+		<MessageActions content={message?.content ?? ''} />
+	{/if}
+
 	{#if thinkingContent}
 		<ThinkingBlock content={thinkingContent} {isStreaming} />
 	{/if}
@@ -109,8 +114,14 @@
 
 <style>
 	.chat-message {
+		position: relative;
 		padding: var(--space-4);
 		max-width: 100%;
+	}
+
+	.chat-message:hover > :global(.message-actions) {
+		opacity: 1;
+		pointer-events: auto;
 	}
 
 	.chat-message.user {

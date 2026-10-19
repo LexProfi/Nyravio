@@ -34,6 +34,7 @@
 	--color-border-focus: var(--color-border-focus);
 
 	--color-accent: var(--color-accent);
+	--color-accent-base: var(--color-accent-base);
 	--color-accent-hover: var(--color-accent-hover);
 	--color-accent-active: var(--color-accent-active);
 	--color-accent-text: var(--color-accent-text);
@@ -79,6 +80,7 @@
 	--radius-sm: var(--radius-sm);
 	--radius-md: var(--radius-md);
 	--radius-lg: var(--radius-lg);
+	--radius-xl: var(--radius-xl);
 	--radius-full: var(--radius-full);
 
 	--shadow-sm: var(--shadow-sm);

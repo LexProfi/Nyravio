@@ -13,6 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import ModelPicker from '#lib/components/ModelPicker.svelte';
+
 	interface Props {
 		ontogglesidebar: () => void;
 	}
@@ -40,6 +42,8 @@
 	</button>
 
 	<span class="header-title">Nyravio</span>
+
+	<ModelPicker />
 
 	<div class="header-spacer"></div>
 </header>

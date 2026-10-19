@@ -16,6 +16,7 @@
 	import { goto } from '$app/navigation';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import ChatComposer from '#lib/components/ChatComposer.svelte';
+	import ModelPicker from '#lib/components/ModelPicker.svelte';
 	import { toast } from 'svelte-sonner';
 
 	let sending = $state(false);
@@ -38,6 +39,9 @@
 	<div class="new-chat-hero">
 		<h1 class="new-chat-heading">How can I help you?</h1>
 		<p class="new-chat-hint">Start a conversation with Nyravio</p>
+		<div class="new-chat-model">
+			<ModelPicker />
+		</div>
 	</div>
 	<div class="new-chat-composer">
 		<ChatComposer
@@ -76,6 +80,12 @@
 		font-size: var(--font-size-base);
 		color: var(--color-text-tertiary);
 		margin: var(--space-3) 0 0;
+	}
+
+	.new-chat-model {
+		display: flex;
+		justify-content: center;
+		margin-top: var(--space-4);
 	}
 
 	.new-chat-composer {
