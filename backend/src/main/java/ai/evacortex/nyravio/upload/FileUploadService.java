@@ -74,7 +74,7 @@ public class FileUploadService {
         FileUpload entity = new FileUpload(fileId, tenantId, userId, originalFilename,
                 storagePath, size, detectedType);
         try {
-            repository.save(entity);
+            repository.saveAndFlush(entity);
         } catch (RuntimeException e) {
             try {
                 storageService.delete(storagePath);

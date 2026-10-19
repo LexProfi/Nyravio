@@ -32,6 +32,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @RestControllerAdvice
@@ -122,6 +123,13 @@ public class GlobalExceptionHandler {
                                                             HttpServletRequest request) {
         String message = "Invalid value for parameter: " + ex.getName();
         return respond(HttpStatus.BAD_REQUEST, message, request, null, null);
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ErrorResponse> handleMaxUploadSize(MaxUploadSizeExceededException ex,
+                                                              HttpServletRequest request) {
+        return respond(HttpStatus.PAYLOAD_TOO_LARGE, "File size exceeds the maximum allowed limit",
+                request, null, null);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

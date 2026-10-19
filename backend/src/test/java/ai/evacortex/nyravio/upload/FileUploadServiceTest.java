@@ -69,7 +69,7 @@ class FileUploadServiceTest {
         when(multipartFile.getOriginalFilename()).thenReturn("test.txt");
         when(storageService.write(anyString(), any(byte[].class)))
                 .thenReturn(new WriteResult(data.length, "text/plain"));
-        when(repository.save(any(FileUpload.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(repository.saveAndFlush(any(FileUpload.class))).thenAnswer(inv -> inv.getArgument(0));
 
         FileUploadResponse response = service.upload(multipartFile, TENANT, USER_ID);
 
@@ -83,7 +83,7 @@ class FileUploadServiceTest {
         verify(storageService).write(anyString(), eq(data));
 
         ArgumentCaptor<FileUpload> captor = ArgumentCaptor.forClass(FileUpload.class);
-        verify(repository).save(captor.capture());
+        verify(repository).saveAndFlush(captor.capture());
         FileUpload saved = captor.getValue();
         assertThat(saved.getTenantId()).isEqualTo(TENANT);
         assertThat(saved.getOwnerId()).isEqualTo(USER_ID);
@@ -98,7 +98,7 @@ class FileUploadServiceTest {
                 .isInstanceOf(FileSizeLimitExceededException.class);
 
         verify(storageService, never()).write(anyString(), any());
-        verify(repository, never()).save(any());
+        verify(repository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -109,7 +109,7 @@ class FileUploadServiceTest {
         when(multipartFile.getOriginalFilename()).thenReturn("empty.txt");
         when(storageService.write(anyString(), any(byte[].class)))
                 .thenReturn(new WriteResult(0, "application/octet-stream"));
-        when(repository.save(any(FileUpload.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(repository.saveAndFlush(any(FileUpload.class))).thenAnswer(inv -> inv.getArgument(0));
 
         FileUploadResponse response = service.upload(multipartFile, TENANT, USER_ID);
 
@@ -124,7 +124,7 @@ class FileUploadServiceTest {
         when(multipartFile.getOriginalFilename()).thenReturn("image.png");
         when(storageService.write(anyString(), any(byte[].class)))
                 .thenReturn(new WriteResult(pngHeader.length, "application/octet-stream"));
-        when(repository.save(any(FileUpload.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(repository.saveAndFlush(any(FileUpload.class))).thenAnswer(inv -> inv.getArgument(0));
 
         FileUploadResponse response = service.upload(multipartFile, TENANT, USER_ID);
 
@@ -139,7 +139,7 @@ class FileUploadServiceTest {
         when(multipartFile.getOriginalFilename()).thenReturn(null);
         when(storageService.write(anyString(), any(byte[].class)))
                 .thenReturn(new WriteResult(data.length, "application/octet-stream"));
-        when(repository.save(any(FileUpload.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(repository.saveAndFlush(any(FileUpload.class))).thenAnswer(inv -> inv.getArgument(0));
 
         FileUploadResponse response = service.upload(multipartFile, TENANT, USER_ID);
 
@@ -159,7 +159,7 @@ class FileUploadServiceTest {
                 .isInstanceOf(FileStorageException.class)
                 .hasMessageContaining("disk full");
 
-        verify(repository, never()).save(any());
+        verify(repository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -251,7 +251,7 @@ class FileUploadServiceTest {
         when(multipartFile.getOriginalFilename()).thenReturn("orphan.txt");
         when(storageService.write(anyString(), any(byte[].class)))
                 .thenReturn(new WriteResult(data.length, "text/plain"));
-        when(repository.save(any(FileUpload.class)))
+        when(repository.saveAndFlush(any(FileUpload.class)))
                 .thenThrow(new RuntimeException("DB constraint violation"));
 
         assertThatThrownBy(() -> service.upload(multipartFile, TENANT, USER_ID))
@@ -271,7 +271,7 @@ class FileUploadServiceTest {
                 .hasMessageContaining("Failed to read uploaded file");
 
         verify(storageService, never()).write(anyString(), any());
-        verify(repository, never()).save(any());
+        verify(repository, never()).saveAndFlush(any());
     }
 
     @Test

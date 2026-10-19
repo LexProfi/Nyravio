@@ -218,7 +218,7 @@ class FileControllerIntegrationTest {
     }
 
     @Test
-    void tenantIsolationPreventsAccess() throws Exception {
+    void ownerIsolationPreventsAccess() throws Exception {
         String fileId = uploadFile("private.txt", "secret data");
 
         User other = new User("test-tenant", "otherfile@example.com", "Other File",
