@@ -66,7 +66,9 @@ async function loadModels(): Promise<void> {
 }
 
 function selectModel(id: string): void {
-	selectedModelId = id;
+	if (models.some((m) => m.id === id)) {
+		selectedModelId = id;
+	}
 }
 
 function clearSelection(): void {

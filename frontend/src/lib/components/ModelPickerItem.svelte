@@ -37,6 +37,7 @@
 	class="picker-item"
 	class:active
 	class:focused
+	id="model-option-{model.id}"
 	role="option"
 	aria-selected={active}
 	onclick={onselect}
@@ -55,6 +56,7 @@
 					stroke-width="2"
 					stroke-linecap="round"
 					stroke-linejoin="round"
+					role="img"
 					aria-label="Pinned"
 				>
 					<line x1="12" y1="17" x2="12" y2="22" />
@@ -87,6 +89,7 @@
 		gap: var(--space-1);
 		width: 100%;
 		padding: var(--space-2_5) var(--space-3);
+		min-height: var(--space-11);
 		border: none;
 		border-radius: var(--radius-md);
 		background: transparent;
@@ -107,7 +110,7 @@
 
 	.picker-item.active {
 		background: var(--color-accent-subtle-bg);
-		color: var(--color-accent-text);
+		color: var(--color-accent);
 	}
 
 	.picker-item:focus-visible {
@@ -143,7 +146,7 @@
 
 	.default-label {
 		font-size: var(--font-size-xs);
-		color: var(--color-accent-text);
+		color: var(--color-accent);
 		font-weight: var(--font-weight-medium);
 	}
 
@@ -157,7 +160,7 @@
 	}
 
 	.active .item-desc {
-		color: var(--color-accent-text);
+		color: var(--color-accent);
 		opacity: 0.7;
 	}
 
@@ -166,5 +169,11 @@
 		flex-wrap: wrap;
 		gap: var(--space-1);
 		margin-top: var(--space-0_5);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.picker-item {
+			transition: none;
+		}
 	}
 </style>

@@ -26,6 +26,7 @@
 	let focusedIndex = $state(-1);
 	let searchInput: HTMLInputElement | undefined = $state(undefined);
 	let triggerRef: HTMLButtonElement | undefined = $state(undefined);
+	let dropdownRef: HTMLDivElement | undefined = $state(undefined);
 
 	const isMobile = $derived(breakpointStore.isCompact);
 	const sorted = $derived(sortModels(modelStore.models));
@@ -58,6 +59,20 @@
 		close();
 	}
 
+	$effect(() => {
+		void search;
+		if (open) {
+			focusedIndex = -1;
+		}
+	});
+
+	$effect(() => {
+		if (focusedIndex >= 0 && filtered.length > 0) {
+			const el = document.getElementById(`model-option-${filtered[focusedIndex].id}`);
+			el?.scrollIntoView?.({ block: 'nearest' });
+		}
+	});
+
 	function handleKeydown(e: KeyboardEvent) {
 		if (!open) return;
 
@@ -68,11 +83,21 @@
 				break;
 			case 'ArrowDown':
 				e.preventDefault();
+				if (filtered.length === 0) return;
 				focusedIndex = (focusedIndex + 1) % filtered.length;
 				break;
 			case 'ArrowUp':
 				e.preventDefault();
+				if (filtered.length === 0) return;
 				focusedIndex = focusedIndex <= 0 ? filtered.length - 1 : focusedIndex - 1;
+				break;
+			case 'Home':
+				e.preventDefault();
+				if (filtered.length > 0) focusedIndex = 0;
+				break;
+			case 'End':
+				e.preventDefault();
+				if (filtered.length > 0) focusedIndex = filtered.length - 1;
 				break;
 			case 'Enter':
 				e.preventDefault();
@@ -83,12 +108,33 @@
 		}
 	}
 
+	function handleSheetKeydown(e: KeyboardEvent) {
+		if (e.key !== 'Tab') return;
+		const sheet = e.currentTarget as HTMLElement;
+		const focusable = sheet.querySelectorAll<HTMLElement>(
+			'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+		);
+		if (focusable.length === 0) return;
+		const first = focusable[0];
+		const last = focusable[focusable.length - 1];
+		if (e.shiftKey) {
+			if (document.activeElement === first) {
+				e.preventDefault();
+				last.focus();
+			}
+		} else {
+			if (document.activeElement === last) {
+				e.preventDefault();
+				first.focus();
+			}
+		}
+	}
+
 	function handleClickOutside(e: MouseEvent) {
 		if (!open || isMobile) return;
 		const target = e.target as Node;
 		if (triggerRef?.contains(target)) return;
-		const panel = document.querySelector('.picker-dropdown');
-		if (panel?.contains(target)) return;
+		if (dropdownRef?.contains(target)) return;
 		close();
 	}
 
@@ -104,11 +150,26 @@
 		}
 	});
 
+	$effect(() => {
+		if (open && isMobile) {
+			document.body.style.overflow = 'hidden';
+			return () => {
+				document.body.style.overflow = '';
+			};
+		}
+	});
+
 	onDestroy(() => {
 		clickOutsideCleanup?.();
+		document.body.style.overflow = '';
 	});
 
 	const activeModelId = $derived(modelStore.selectedModelId ?? modelStore.defaultModel?.id ?? null);
+	const focusedOptionId = $derived(
+		focusedIndex >= 0 && focusedIndex < filtered.length
+			? `model-option-${filtered[focusedIndex].id}`
+			: undefined
+	);
 </script>
 
 <svelte:window onkeydown={handleKeydown} />
@@ -151,6 +212,9 @@
 				class="picker-sheet"
 				role="dialog"
 				aria-label="Model picker"
+				aria-modal="true"
+				tabindex="-1"
+				onkeydown={handleSheetKeydown}
 				transition:fly={{ y: 300, duration: reducedMotion ? 0 : 200 }}
 			>
 				<div class="sheet-header">
@@ -181,13 +245,19 @@
 						aria-label="Search models"
 					/>
 				</div>
-				<div class="picker-list" role="listbox" aria-label="Available models">
+				<div
+					class="picker-list"
+					role="listbox"
+					tabindex="-1"
+					aria-label="Available models"
+					aria-activedescendant={focusedOptionId}
+				>
 					{#if modelStore.isLoading}
 						<div class="picker-loading">
 							<Spinner size="md" />
 						</div>
 					{:else if filtered.length === 0}
-						<div class="picker-empty">No models found</div>
+						<div class="picker-empty" role="status" aria-live="polite">No models found</div>
 					{:else}
 						{#each filtered as model, i (model.id)}
 							<ModelPickerItem
@@ -201,7 +271,15 @@
 				</div>
 			</div>
 		{:else}
-			<div class="picker-dropdown" role="dialog" aria-label="Model picker">
+			<div
+				class="picker-dropdown"
+				role="dialog"
+				aria-label="Model picker"
+				aria-modal="true"
+				tabindex="-1"
+				bind:this={dropdownRef}
+				onkeydown={handleSheetKeydown}
+			>
 				<div class="picker-search">
 					<input
 						bind:this={searchInput}
@@ -211,13 +289,19 @@
 						aria-label="Search models"
 					/>
 				</div>
-				<div class="picker-list" role="listbox" aria-label="Available models">
+				<div
+					class="picker-list"
+					role="listbox"
+					tabindex="-1"
+					aria-label="Available models"
+					aria-activedescendant={focusedOptionId}
+				>
 					{#if modelStore.isLoading}
 						<div class="picker-loading">
 							<Spinner size="md" />
 						</div>
 					{:else if filtered.length === 0}
-						<div class="picker-empty">No models found</div>
+						<div class="picker-empty" role="status" aria-live="polite">No models found</div>
 					{:else}
 						{#each filtered as model, i (model.id)}
 							<ModelPickerItem
@@ -251,7 +335,7 @@
 		font-family: var(--font-sans);
 		font-size: var(--font-size-sm);
 		cursor: pointer;
-		min-height: var(--space-8);
+		min-height: var(--space-11);
 		max-width: 220px;
 		transition:
 			border-color var(--duration-fast) var(--ease-out),
@@ -414,6 +498,11 @@
 
 	@media (prefers-reduced-motion: reduce) {
 		.trigger-chevron {
+			transition: none;
+		}
+
+		.picker-trigger,
+		.sheet-close {
 			transition: none;
 		}
 	}

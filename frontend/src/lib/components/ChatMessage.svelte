@@ -119,7 +119,8 @@
 		max-width: 100%;
 	}
 
-	.chat-message:hover > :global(.message-actions) {
+	.chat-message:hover > :global(.message-actions),
+	.chat-message:focus-within > :global(.message-actions) {
 		opacity: 1;
 		pointer-events: auto;
 	}

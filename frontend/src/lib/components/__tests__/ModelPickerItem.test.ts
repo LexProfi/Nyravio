@@ -94,4 +94,41 @@ describe('ModelPickerItem', () => {
 		const badges = container.querySelectorAll('.badge');
 		expect(badges.length).toBe(2);
 	});
+
+	it('applies focused class when focused prop is true', () => {
+		render(ModelPickerItem, {
+			model: makeModel(),
+			focused: true,
+			onselect: vi.fn()
+		});
+		const option = screen.getByRole('option');
+		expect(option.classList.contains('focused')).toBe(true);
+	});
+
+	it('does not render description when shortDescription is null', () => {
+		const { container } = render(ModelPickerItem, {
+			model: makeModel({ shortDescription: null }),
+			onselect: vi.fn()
+		});
+		expect(container.querySelector('.item-desc')).toBeNull();
+	});
+
+	it('applies active class when active prop is true', () => {
+		render(ModelPickerItem, {
+			model: makeModel(),
+			active: true,
+			onselect: vi.fn()
+		});
+		const option = screen.getByRole('option');
+		expect(option.classList.contains('active')).toBe(true);
+	});
+
+	it('has a unique id based on model id', () => {
+		render(ModelPickerItem, {
+			model: makeModel({ id: 'test-model-42' }),
+			onselect: vi.fn()
+		});
+		const option = screen.getByRole('option');
+		expect(option.id).toBe('model-option-test-model-42');
+	});
 });

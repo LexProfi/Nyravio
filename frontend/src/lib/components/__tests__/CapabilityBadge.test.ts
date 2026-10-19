@@ -53,4 +53,16 @@ describe('CapabilityBadge', () => {
 		const badge = container.querySelector('.badge');
 		expect(badge?.getAttribute('title')).toBe('Code');
 	});
+
+	it('has aria-label on badge', () => {
+		const { container } = render(CapabilityBadge, { capability: 'Vision' });
+		const badge = container.querySelector('.badge');
+		expect(badge?.getAttribute('aria-label')).toBe('Vision');
+	});
+
+	it('has aria-label in compact mode for screen readers', () => {
+		const { container } = render(CapabilityBadge, { capability: 'Reasoning', compact: true });
+		const badge = container.querySelector('.badge');
+		expect(badge?.getAttribute('aria-label')).toBe('Reasoning');
+	});
 });

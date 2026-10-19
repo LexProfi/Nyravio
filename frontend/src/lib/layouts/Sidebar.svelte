@@ -17,6 +17,7 @@
 	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
 	import { authService } from '#lib/auth/service.svelte.ts';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
+	import { modelStore } from '#lib/model/store.svelte.ts';
 	import Button from '#lib/components/Button.svelte';
 	import ConversationList from '#lib/components/ConversationList.svelte';
 
@@ -35,6 +36,8 @@
 	const isCompact = $derived(breakpointStore.isCompact);
 
 	async function handleLogout() {
+		chatStore.clearOnLogout();
+		modelStore.clearOnLogout();
 		await authService.logout();
 		window.location.href = '/login';
 	}

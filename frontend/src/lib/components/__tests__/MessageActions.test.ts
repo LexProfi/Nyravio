@@ -14,14 +14,18 @@
  */
 
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/svelte';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, cleanup } from '@testing-library/svelte';
 import MessageActions from '../MessageActions.svelte';
 
 beforeEach(() => {
 	Object.assign(navigator, {
 		clipboard: { writeText: vi.fn().mockResolvedValue(undefined) }
 	});
+});
+
+afterEach(() => {
+	cleanup();
 });
 
 describe('MessageActions', () => {
@@ -51,5 +55,23 @@ describe('MessageActions', () => {
 		const { container } = render(MessageActions, { content: 'test' });
 		const btn = container.querySelector('.action-btn');
 		expect(btn).toBeTruthy();
+	});
+
+	it('handles clipboard failure gracefully', async () => {
+		vi.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(
+			new Error('Clipboard unavailable')
+		);
+		render(MessageActions, { content: 'test' });
+		await fireEvent.click(screen.getByLabelText('Copy message'));
+		expect(screen.getByLabelText('Copied')).toBeTruthy();
+	});
+
+	it('cleans up timeout on unmount', async () => {
+		vi.useFakeTimers();
+		const { unmount } = render(MessageActions, { content: 'test' });
+		await fireEvent.click(screen.getByLabelText('Copy message'));
+		unmount();
+		vi.advanceTimersByTime(3000);
+		vi.useRealTimers();
 	});
 });

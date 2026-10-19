@@ -24,7 +24,7 @@
 	} = $props();
 </script>
 
-<span class="badge" class:compact title={capability}>
+<span class="badge" class:compact title={capability} aria-label={capability}>
 	<svg
 		width="12"
 		height="12"

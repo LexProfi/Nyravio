@@ -113,5 +113,9 @@
 		.message-actions {
 			transition: none;
 		}
+
+		.action-btn {
+			transition: none;
+		}
 	}
 </style>

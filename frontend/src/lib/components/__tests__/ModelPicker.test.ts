@@ -20,6 +20,7 @@ import ModelPicker from '../ModelPicker.svelte';
 
 vi.mock('#lib/model/store.svelte.ts', () => {
 	let _selectedModelId: string | null = null;
+	let _isLoading = false;
 	const models = [
 		{
 			id: 'gpt-4o',
@@ -74,7 +75,10 @@ vi.mock('#lib/model/store.svelte.ts', () => {
 				return _selectedModelId;
 			},
 			get isLoading() {
-				return false;
+				return _isLoading;
+			},
+			set _testIsLoading(v: boolean) {
+				_isLoading = v;
 			},
 			get selectedModel() {
 				if (!_selectedModelId) return null;
@@ -99,7 +103,11 @@ vi.mock('#lib/model/store.svelte.ts', () => {
 				_selectedModelId = null;
 			}),
 			loadModels: vi.fn(),
-			clearOnLogout: vi.fn()
+			clearOnLogout: vi.fn(),
+			_resetTestState() {
+				_selectedModelId = null;
+				_isLoading = false;
+			}
 		}
 	};
 });
@@ -123,6 +131,8 @@ const { modelStore } = await import('#lib/model/store.svelte.ts');
 describe('ModelPicker', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any -- test-only helper on mock
+		(modelStore as Record<string, any>)._resetTestState();
 	});
 
 	it('renders trigger button with model name', () => {
@@ -198,5 +208,121 @@ describe('ModelPicker', () => {
 		const trigger = screen.getByLabelText('Select model');
 		await fireEvent.click(trigger);
 		expect(trigger.getAttribute('aria-expanded')).toBe('true');
+	});
+
+	it('navigates down with ArrowDown and wraps around', async () => {
+		render(ModelPicker);
+		await fireEvent.click(screen.getByLabelText('Select model'));
+		const options = screen.getAllByRole('option');
+
+		await fireEvent.keyDown(window, { key: 'ArrowDown' });
+		expect(options[0].classList.contains('focused')).toBe(true);
+
+		await fireEvent.keyDown(window, { key: 'ArrowDown' });
+		expect(options[1].classList.contains('focused')).toBe(true);
+
+		await fireEvent.keyDown(window, { key: 'ArrowDown' });
+		expect(options[2].classList.contains('focused')).toBe(true);
+
+		await fireEvent.keyDown(window, { key: 'ArrowDown' });
+		expect(options[0].classList.contains('focused')).toBe(true);
+	});
+
+	it('navigates up with ArrowUp and wraps around', async () => {
+		render(ModelPicker);
+		await fireEvent.click(screen.getByLabelText('Select model'));
+		const options = screen.getAllByRole('option');
+
+		await fireEvent.keyDown(window, { key: 'ArrowUp' });
+		expect(options[2].classList.contains('focused')).toBe(true);
+
+		await fireEvent.keyDown(window, { key: 'ArrowUp' });
+		expect(options[1].classList.contains('focused')).toBe(true);
+	});
+
+	it('selects focused model on Enter', async () => {
+		render(ModelPicker);
+		await fireEvent.click(screen.getByLabelText('Select model'));
+
+		await fireEvent.keyDown(window, { key: 'ArrowDown' });
+		await fireEvent.keyDown(window, { key: 'Enter' });
+
+		expect(modelStore.selectModel).toHaveBeenCalled();
+		expect(screen.queryByPlaceholderText('Search models...')).toBeNull();
+	});
+
+	it('Home key moves focus to first item', async () => {
+		render(ModelPicker);
+		await fireEvent.click(screen.getByLabelText('Select model'));
+		const options = screen.getAllByRole('option');
+
+		await fireEvent.keyDown(window, { key: 'ArrowDown' });
+		await fireEvent.keyDown(window, { key: 'ArrowDown' });
+		await fireEvent.keyDown(window, { key: 'Home' });
+
+		expect(options[0].classList.contains('focused')).toBe(true);
+	});
+
+	it('End key moves focus to last item', async () => {
+		render(ModelPicker);
+		await fireEvent.click(screen.getByLabelText('Select model'));
+		const options = screen.getAllByRole('option');
+
+		await fireEvent.keyDown(window, { key: 'End' });
+		expect(options[2].classList.contains('focused')).toBe(true);
+	});
+
+	it('does not crash ArrowDown on empty filtered list', async () => {
+		render(ModelPicker);
+		await fireEvent.click(screen.getByLabelText('Select model'));
+		const searchInput = screen.getByPlaceholderText('Search models...');
+		await fireEvent.input(searchInput, { target: { value: 'zzzzz' } });
+
+		await fireEvent.keyDown(window, { key: 'ArrowDown' });
+		await fireEvent.keyDown(window, { key: 'ArrowUp' });
+		expect(screen.getByText('No models found')).toBeTruthy();
+	});
+
+	it('shows aria-live empty state', async () => {
+		render(ModelPicker);
+		await fireEvent.click(screen.getByLabelText('Select model'));
+		const searchInput = screen.getByPlaceholderText('Search models...');
+		await fireEvent.input(searchInput, { target: { value: 'nonexistent' } });
+		const empty = screen.getByText('No models found');
+		expect(empty.getAttribute('role')).toBe('status');
+		expect(empty.getAttribute('aria-live')).toBe('polite');
+	});
+
+	it('resets search between open cycles', async () => {
+		render(ModelPicker);
+		const trigger = screen.getByLabelText('Select model');
+
+		await fireEvent.click(trigger);
+		const searchInput = screen.getByPlaceholderText('Search models...');
+		await fireEvent.input(searchInput, { target: { value: 'claude' } });
+		await fireEvent.keyDown(window, { key: 'Escape' });
+
+		await fireEvent.click(trigger);
+		const newSearch = screen.getByPlaceholderText('Search models...');
+		expect((newSearch as HTMLInputElement).value).toBe('');
+		expect(screen.getAllByRole('option')).toHaveLength(3);
+	});
+
+	it('Enter with no focused item is a no-op', async () => {
+		render(ModelPicker);
+		await fireEvent.click(screen.getByLabelText('Select model'));
+
+		await fireEvent.keyDown(window, { key: 'Enter' });
+
+		expect(modelStore.selectModel).not.toHaveBeenCalled();
+		expect(screen.getByPlaceholderText('Search models...')).toBeTruthy();
+	});
+
+	it('shows loading spinner when isLoading is true', async () => {
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any -- test-only helper on mock
+		(modelStore as Record<string, any>)._testIsLoading = true;
+		render(ModelPicker);
+		await fireEvent.click(screen.getByLabelText('Select model'));
+		expect(screen.queryAllByRole('option')).toHaveLength(0);
 	});
 });

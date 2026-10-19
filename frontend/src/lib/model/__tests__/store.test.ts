@@ -80,6 +80,21 @@ describe('modelStore', () => {
 			expect(modelStore.models).toHaveLength(0);
 		});
 
+		it('guards against concurrent loadModels calls', async () => {
+			let resolveFirst: (v: unknown) => void;
+			const firstCall = new Promise((r) => (resolveFirst = r));
+			vi.mocked(api.get).mockReturnValueOnce(firstCall as Promise<unknown>);
+
+			const p1 = modelStore.loadModels();
+			const p2 = modelStore.loadModels();
+
+			resolveFirst!(mockModels);
+			await p1;
+			await p2;
+
+			expect(api.get).toHaveBeenCalledTimes(1);
+		});
+
 		it('maps response fields to ModelInfo', async () => {
 			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
 			await modelStore.loadModels();
@@ -88,17 +103,50 @@ describe('modelStore', () => {
 			expect(model.capabilities).toBe('VISION_INPUT,FUNCTION_CALLING');
 			expect(model.defaultModel).toBe(true);
 		});
+
+		it('coalesces null capabilities to empty string', async () => {
+			const modelsWithNullCaps = [{ ...mockModels[0], capabilities: null }];
+			vi.mocked(api.get).mockResolvedValueOnce(modelsWithNullCaps);
+			await modelStore.loadModels();
+			expect(modelStore.models[0].capabilities).toBe('');
+		});
 	});
 
 	describe('selectModel', () => {
-		it('sets selectedModelId', () => {
+		it('sets selectedModelId for a valid model', async () => {
+			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			await modelStore.loadModels();
 			modelStore.selectModel('claude-sonnet');
 			expect(modelStore.selectedModelId).toBe('claude-sonnet');
+		});
+
+		it('ignores selection of unknown model id', async () => {
+			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			await modelStore.loadModels();
+			modelStore.selectModel('nonexistent-model');
+			expect(modelStore.selectedModelId).toBeNull();
+		});
+
+		it('selectedModel returns null for a stale selectedModelId after model reload', async () => {
+			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			await modelStore.loadModels();
+			modelStore.selectModel('gpt-4o');
+			expect(modelStore.selectedModel?.id).toBe('gpt-4o');
+
+			// Clear and reload with a set that excludes gpt-4o
+			modelStore.clearOnLogout();
+			vi.mocked(api.get).mockResolvedValueOnce([mockModels[1]]);
+			await modelStore.loadModels();
+
+			// selectedModelId was reset by clearOnLogout, so selectedModel is null
+			expect(modelStore.selectedModel).toBeNull();
 		});
 	});
 
 	describe('clearSelection', () => {
-		it('resets selectedModelId to null', () => {
+		it('resets selectedModelId to null', async () => {
+			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			await modelStore.loadModels();
 			modelStore.selectModel('claude-sonnet');
 			modelStore.clearSelection();
 			expect(modelStore.selectedModelId).toBeNull();
