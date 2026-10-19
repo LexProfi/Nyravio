@@ -14,7 +14,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { parseSseFrames, type StreamHandlers, type SseFrame } from '../stream';
+import { parseSseFrames, type StreamHandlers } from '../stream';
 
 function makeHandlers(): StreamHandlers & {
 	events: Array<{ type: string; payload: Record<string, unknown> }>;

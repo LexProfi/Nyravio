@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { connectEventStream } from './stream.ts';
 import type { RealtimeEvent, EventHandler, ConnectionState } from './types.ts';
 import type { StreamHandlers } from './stream.ts';
@@ -27,12 +28,12 @@ let abortController: AbortController | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let heartbeatTimer: ReturnType<typeof setTimeout> | null = null;
 let stopped = false;
-const listeners: Map<string, Set<EventHandler>> = new Map();
+const listeners: SvelteMap<string, SvelteSet<EventHandler>> = new SvelteMap();
 
 function subscribe(eventType: string, handler: EventHandler): () => void {
 	let handlerSet = listeners.get(eventType);
 	if (!handlerSet) {
-		handlerSet = new Set();
+		handlerSet = new SvelteSet();
 		listeners.set(eventType, handlerSet);
 	}
 	handlerSet.add(handler);

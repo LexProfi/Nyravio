@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { SvelteMap } from 'svelte/reactivity';
 import { uploadFile } from '#lib/api/client.ts';
 import {
 	MAX_FILE_SIZE,
@@ -24,7 +25,7 @@ import {
 
 let files: FileAttachment[] = $state([]);
 
-const abortControllers = new Map<string, AbortController>();
+const abortControllers = new SvelteMap<string, AbortController>();
 
 function addFiles(fileList: FileList | File[]): string[] {
 	const errors: string[] = [];
