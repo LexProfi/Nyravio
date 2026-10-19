@@ -1,0 +1,137 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.upload;
+
+import ai.evacortex.nyravio.storage.ContentTypeDetector;
+import ai.evacortex.nyravio.storage.FileStorageException;
+import ai.evacortex.nyravio.storage.FileSizeLimitExceededException;
+import ai.evacortex.nyravio.storage.FileStorageProperties;
+import ai.evacortex.nyravio.storage.FileStorageService;
+import ai.evacortex.nyravio.storage.StoragePath;
+import ai.evacortex.nyravio.storage.StorageScope;
+import java.io.IOException;
+import java.util.Locale;
+import java.util.UUID;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+@Service
+public class FileUploadService {
+
+    static final int MAX_FILENAME_LENGTH = 500;
+
+    private final FileStorageService storageService;
+    private final FileUploadRepository repository;
+    private final FileStorageProperties storageProperties;
+
+    public FileUploadService(FileStorageService storageService,
+                             FileUploadRepository repository,
+                             FileStorageProperties storageProperties) {
+        this.storageService = storageService;
+        this.repository = repository;
+        this.storageProperties = storageProperties;
+    }
+
+    @Transactional
+    public FileUploadResponse upload(MultipartFile file, String tenantId, String userId) {
+        long size = file.getSize();
+        if (size > storageProperties.maxFileSizeBytes()) {
+            throw new FileSizeLimitExceededException(size, storageProperties.maxFileSizeBytes());
+        }
+
+        byte[] data;
+        try {
+            data = file.getBytes();
+        } catch (IOException e) {
+            throw new FileStorageException("Failed to read uploaded file", e);
+        }
+
+        String originalFilename = sanitizeFilename(file.getOriginalFilename());
+        String detectedType = ContentTypeDetector.detect(data, originalFilename);
+
+        String fileId = UUID.randomUUID().toString();
+        String extension = extractExtension(originalFilename);
+        String storageName = extension.isEmpty() ? fileId : fileId + "." + extension;
+        String storagePath = StoragePath.compute(StorageScope.USER_PERSONAL, tenantId, userId, storageName);
+
+        storageService.write(storagePath, data);
+
+        FileUpload entity = new FileUpload(fileId, tenantId, userId, originalFilename,
+                storagePath, size, detectedType);
+        repository.save(entity);
+
+        return FileUploadResponse.from(entity);
+    }
+
+    public FileUploadResponse getMetadata(String fileId, String tenantId, String userId) {
+        FileUpload entity = findActiveFile(fileId, tenantId, userId);
+        return FileUploadResponse.from(entity);
+    }
+
+    public FileContentResult getContent(String fileId, String tenantId, String userId) {
+        FileUpload entity = findActiveFile(fileId, tenantId, userId);
+        byte[] data = storageService.read(entity.getStoragePath())
+                .orElseThrow(() -> new FileNotFoundException(fileId));
+        return new FileContentResult(data, entity.getContentType(), entity.getOriginalFilename());
+    }
+
+    @Transactional
+    public void softDelete(String fileId, String tenantId, String userId) {
+        FileUpload entity = findActiveFile(fileId, tenantId, userId);
+        entity.markDeleted();
+        repository.save(entity);
+    }
+
+    public Page<FileUploadResponse> listFiles(String tenantId, String userId, Pageable pageable) {
+        return repository.findAllByTenantIdAndOwnerIdAndStatusOrderByCreatedAtDesc(
+                tenantId, userId, FileUploadStatus.READY, pageable)
+                .map(FileUploadResponse::from);
+    }
+
+    private FileUpload findActiveFile(String fileId, String tenantId, String userId) {
+        return repository.findByIdAndTenantIdAndOwnerIdAndStatus(
+                fileId, tenantId, userId, FileUploadStatus.READY)
+                .orElseThrow(() -> new FileNotFoundException(fileId));
+    }
+
+    private static String sanitizeFilename(String filename) {
+        if (filename == null || filename.isBlank()) {
+            return "unnamed";
+        }
+        if (filename.length() <= MAX_FILENAME_LENGTH) {
+            return filename;
+        }
+        String extension = extractExtension(filename);
+        int dotAndExt = extension.isEmpty() ? 0 : extension.length() + 1;
+        if (dotAndExt >= MAX_FILENAME_LENGTH) {
+            return filename.substring(0, MAX_FILENAME_LENGTH);
+        }
+        return filename.substring(0, MAX_FILENAME_LENGTH - dotAndExt) + "." + extension;
+    }
+
+    private static String extractExtension(String filename) {
+        if (filename == null || filename.isBlank()) {
+            return "";
+        }
+        int dotIndex = filename.lastIndexOf('.');
+        if (dotIndex < 0 || dotIndex == filename.length() - 1) {
+            return "";
+        }
+        return filename.substring(dotIndex + 1).toLowerCase(Locale.ROOT);
+    }
+}
