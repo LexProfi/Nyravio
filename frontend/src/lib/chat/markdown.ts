@@ -24,6 +24,10 @@ export function escapeHtml(text: string): string {
 		.replace(/'/g, '&#39;');
 }
 
+function escapeAttr(value: string): string {
+	return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
 function renderInline(text: string): string {
 	let result = escapeHtml(text);
 
@@ -32,20 +36,23 @@ function renderInline(text: string): string {
 	result = result.replace(
 		/\[([^\]]+)\]\(([^)]+)\)/g,
 		(_match: string, label: string, url: string) => {
-			const decoded = url.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+			const decoded = url
+				.replace(/&amp;/g, '&')
+				.replace(/&lt;/g, '<')
+				.replace(/&gt;/g, '>')
+				.replace(/&quot;/g, '"')
+				.replace(/&#39;/g, "'");
 			if (!SAFE_URL_RE.test(decoded)) return `${label}`;
-			return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+			const safeHref = escapeAttr(decoded);
+			return `<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${label}</a>`;
 		}
 	);
 
 	result = result.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
-	result = result.replace(/___(.+?)___/g, '<strong><em>$1</em></strong>');
 
 	result = result.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-	result = result.replace(/__(.+?)__/g, '<strong>$1</strong>');
 
 	result = result.replace(/\*(.+?)\*/g, '<em>$1</em>');
-	result = result.replace(/_(.+?)_/g, '<em>$1</em>');
 
 	return result;
 }
@@ -85,32 +92,32 @@ export function renderMarkdown(source: string): ParseResult {
 			continue;
 		}
 
-		if (line.startsWith('######')) {
+		if (line.startsWith('###### ')) {
 			htmlParts.push(`<h6>${renderInline(line.slice(7))}</h6>`);
 			i++;
 			continue;
 		}
-		if (line.startsWith('#####')) {
+		if (line.startsWith('##### ')) {
 			htmlParts.push(`<h5>${renderInline(line.slice(6))}</h5>`);
 			i++;
 			continue;
 		}
-		if (line.startsWith('####')) {
+		if (line.startsWith('#### ')) {
 			htmlParts.push(`<h4>${renderInline(line.slice(5))}</h4>`);
 			i++;
 			continue;
 		}
-		if (line.startsWith('###')) {
+		if (line.startsWith('### ')) {
 			htmlParts.push(`<h3>${renderInline(line.slice(4))}</h3>`);
 			i++;
 			continue;
 		}
-		if (line.startsWith('##')) {
+		if (line.startsWith('## ')) {
 			htmlParts.push(`<h2>${renderInline(line.slice(3))}</h2>`);
 			i++;
 			continue;
 		}
-		if (line.startsWith('#')) {
+		if (line.startsWith('# ')) {
 			htmlParts.push(`<h1>${renderInline(line.slice(2))}</h1>`);
 			i++;
 			continue;
@@ -129,14 +136,22 @@ export function renderMarkdown(source: string): ParseResult {
 				i++;
 			}
 			const inner = renderMarkdown(quoteLines.join('\n'));
-			codeBlocks.push(...inner.codeBlocks.map((b) => ({ ...b })));
-			htmlParts.push(`<blockquote>${inner.html}</blockquote>`);
+			const baseIndex = codeBlocks.length;
+			let reindexedHtml = inner.html;
+			for (let ci = inner.codeBlocks.length - 1; ci >= 0; ci--) {
+				reindexedHtml = reindexedHtml.replaceAll(
+					`data-code-block="${ci}"`,
+					`data-code-block="${baseIndex + ci}"`
+				);
+			}
+			codeBlocks.push(...inner.codeBlocks);
+			htmlParts.push(`<blockquote>${reindexedHtml}</blockquote>`);
 			continue;
 		}
 
 		const ulMatch = line.match(/^(\s*)[*-]\s+(.*)$/);
 		if (ulMatch) {
-			const listResult = parseList(lines, i, false);
+			const listResult = parseList(lines, i, false, codeBlocks.length);
 			htmlParts.push(listResult.html);
 			codeBlocks.push(...listResult.codeBlocks);
 			i = listResult.nextIndex;
@@ -145,7 +160,7 @@ export function renderMarkdown(source: string): ParseResult {
 
 		const olMatch = line.match(/^(\s*)\d+\.\s+(.*)$/);
 		if (olMatch) {
-			const listResult = parseList(lines, i, true);
+			const listResult = parseList(lines, i, true, codeBlocks.length);
 			htmlParts.push(listResult.html);
 			codeBlocks.push(...listResult.codeBlocks);
 			i = listResult.nextIndex;
@@ -161,9 +176,10 @@ export function renderMarkdown(source: string): ParseResult {
 		while (
 			i < lines.length &&
 			lines[i].trim() !== '' &&
-			!lines[i].startsWith('#') &&
+			!/^#{1,6}\s/.test(lines[i]) &&
 			!lines[i].startsWith('```') &&
 			!lines[i].startsWith('> ') &&
+			lines[i] !== '>' &&
 			!/^(\s*)[*-]\s+/.test(lines[i]) &&
 			!/^(\s*)\d+\.\s+/.test(lines[i]) &&
 			!/^---$|^\*\*\*$|^___$/.test(lines[i].trim())
@@ -183,7 +199,12 @@ interface ListParseResult {
 	nextIndex: number;
 }
 
-function parseList(lines: string[], startIndex: number, ordered: boolean): ListParseResult {
+function parseList(
+	lines: string[],
+	startIndex: number,
+	ordered: boolean,
+	baseCodeBlockIndex: number = 0
+): ListParseResult {
 	const tag = ordered ? 'ol' : 'ul';
 	const itemPattern = ordered ? /^(\s*)\d+\.\s+(.*)$/ : /^(\s*)[*-]\s+(.*)$/;
 	const items: string[] = [];
@@ -201,7 +222,12 @@ function parseList(lines: string[], startIndex: number, ordered: boolean): ListP
 		if (indent < baseIndent) break;
 
 		if (indent > baseIndent) {
-			const nested = parseList(lines, i, /^\s*\d+\.\s+/.test(lines[i]));
+			const nested = parseList(
+				lines,
+				i,
+				/^\s*\d+\.\s+/.test(lines[i]),
+				baseCodeBlockIndex + codeBlocks.length
+			);
 			const lastItem = items.length - 1;
 			if (lastItem >= 0) {
 				items[lastItem] += nested.html;

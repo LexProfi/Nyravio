@@ -83,7 +83,6 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 
 	if (choice.finish_reason) {
 		callbacks.onFinish(choice.finish_reason);
-		return false;
 	}
 
 	return true;
@@ -182,7 +181,7 @@ export async function streamCompletion(
 		callbacks.onError(err instanceof Error ? err : new Error('Stream reading failed'));
 	} finally {
 		try {
-			reader.cancel();
+			await reader.cancel();
 		} catch {
 			// already closed
 		}

@@ -26,13 +26,13 @@
 	} = $props();
 </script>
 
-<div class="conversation-list">
+<div class="conversation-list" aria-live="polite">
 	{#if chatStore.isLoadingThreads}
-		<div class="loading-state">
+		<div class="loading-state" role="status">
 			<Spinner size="md" />
 		</div>
 	{:else if chatStore.threads.length === 0}
-		<div class="empty-state">
+		<div class="empty-state" role="status">
 			<p>No conversations yet</p>
 		</div>
 	{:else}

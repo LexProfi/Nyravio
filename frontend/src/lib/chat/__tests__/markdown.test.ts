@@ -213,6 +213,74 @@ describe('XSS protection', () => {
 	});
 });
 
+describe('headings require space after #', () => {
+	it('does not parse #hashtag as heading', () => {
+		const { html } = renderMarkdown('#hashtag');
+		expect(html).toBe('<p>#hashtag</p>');
+	});
+
+	it('does not parse ##no-space as heading', () => {
+		const { html } = renderMarkdown('##no-space');
+		expect(html).toBe('<p>##no-space</p>');
+	});
+});
+
+describe('XSS link vectors', () => {
+	it('strips data: URI links', () => {
+		const { html } = renderMarkdown('[click](data:text/html,<script>alert(1)</script>)');
+		expect(html).not.toContain('href');
+		expect(html).toContain('click');
+	});
+
+	it('prevents attribute breakout via double-quote in URL', () => {
+		const { html } = renderMarkdown('[click](https://evil.com" onclick="alert(1))');
+		expect(html).toContain('&quot;');
+		expect(html).not.toContain('" onclick=');
+		expect(html).toContain('href="https://evil.com&quot; onclick=&quot;alert(1"');
+	});
+
+	it('handles ampersand in URLs', () => {
+		const { html } = renderMarkdown('[link](https://example.com?a=1&b=2)');
+		expect(html).toContain('href="https://example.com?a=1&amp;b=2"');
+	});
+
+	it('escapes label XSS in links', () => {
+		const { html } = renderMarkdown('[<img onerror=alert(1)>](https://safe.com)');
+		expect(html).not.toContain('<img');
+		expect(html).toContain('&lt;img');
+	});
+});
+
+describe('underscore does not trigger emphasis', () => {
+	it('does not italicize snake_case identifiers', () => {
+		const { html } = renderMarkdown('my_variable_name');
+		expect(html).not.toContain('<em>');
+		expect(html).toContain('my_variable_name');
+	});
+});
+
+describe('blockquote with code blocks', () => {
+	it('correctly indexes code blocks inside blockquotes', () => {
+		const input = '```js\nouter\n```\n\n> ```py\n> inner\n> ```';
+		const { html, codeBlocks } = renderMarkdown(input);
+		expect(codeBlocks).toHaveLength(2);
+		expect(codeBlocks[0].language).toBe('js');
+		expect(codeBlocks[1].language).toBe('py');
+		expect(html).toContain('data-code-block="0"');
+		expect(html).toContain('data-code-block="1"');
+	});
+});
+
+describe('nested lists', () => {
+	it('renders nested unordered list', () => {
+		const input = '- Parent\n  - Child';
+		const { html } = renderMarkdown(input);
+		expect(html).toContain('<ul>');
+		expect(html).toContain('<li>Parent');
+		expect(html).toContain('<li>Child</li>');
+	});
+});
+
 describe('empty and edge cases', () => {
 	it('handles empty string', () => {
 		const { html, codeBlocks } = renderMarkdown('');
@@ -233,5 +301,15 @@ describe('empty and edge cases', () => {
 		expect(html).toContain('<code>code</code>');
 		expect(codeBlocks).toHaveLength(1);
 		expect(html).toContain('<li>Item</li>');
+	});
+
+	it('handles empty heading', () => {
+		const { html } = renderMarkdown('# ');
+		expect(html).toContain('<h1></h1>');
+	});
+
+	it('treats bare > as blockquote', () => {
+		const { html } = renderMarkdown('>\n> text');
+		expect(html).toContain('<blockquote>');
 	});
 });

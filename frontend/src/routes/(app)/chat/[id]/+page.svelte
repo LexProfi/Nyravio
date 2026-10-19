@@ -26,22 +26,26 @@
 	let messageContainer: HTMLDivElement | undefined = $state(undefined);
 	let scrollSentinel: HTMLDivElement | undefined = $state(undefined);
 	let isAtBottom = $state(true);
+	let observer: IntersectionObserver | undefined;
+
+	$effect(() => {
+		chatStore.setActiveThread(data.threadId);
+	});
 
 	onMount(() => {
-		chatStore.setActiveThread(data.threadId);
+		return () => observer?.disconnect();
+	});
 
-		if (!scrollSentinel) return;
-
-		const observer = new IntersectionObserver(
+	$effect(() => {
+		observer?.disconnect();
+		if (!scrollSentinel || !messageContainer) return;
+		observer = new IntersectionObserver(
 			(entries) => {
 				isAtBottom = entries[0].isIntersecting;
 			},
 			{ root: messageContainer, threshold: 0.1 }
 		);
-
 		observer.observe(scrollSentinel);
-
-		return () => observer.disconnect();
 	});
 
 	$effect(() => {
@@ -52,7 +56,7 @@
 
 	function scrollToBottom() {
 		if (messageContainer) {
-			messageContainer.scrollTop = messageContainer.scrollHeight;
+			messageContainer.scrollTo({ top: messageContainer.scrollHeight, behavior: 'instant' });
 		}
 	}
 
@@ -75,7 +79,10 @@
 			<Spinner size="lg" />
 		</div>
 	{:else}
-		<div class="message-list" bind:this={messageContainer}>
+		<div class="message-list" bind:this={messageContainer} role="log" aria-live="polite">
+			{#if chatStore.messages.length === 0 && !chatStore.isStreaming}
+				<div class="empty-state">Send a message to start the conversation</div>
+			{/if}
 			{#each chatStore.messages as message (message.id)}
 				<ChatMessage {message} />
 			{/each}
@@ -87,9 +94,9 @@
 				/>
 			{/if}
 			<div class="scroll-sentinel" bind:this={scrollSentinel}></div>
-
-			<ScrollToBottom visible={!isAtBottom} onclick={scrollToBottom} />
 		</div>
+
+		<ScrollToBottom visible={!isAtBottom} onclick={scrollToBottom} />
 	{/if}
 
 	<ChatComposer
@@ -115,12 +122,20 @@
 		justify-content: center;
 	}
 
+	.empty-state {
+		flex: 1;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		color: var(--color-text-tertiary);
+		font-size: var(--font-size-sm);
+		padding: var(--space-8);
+	}
+
 	.message-list {
 		flex: 1;
 		overflow-y: auto;
 		padding: var(--space-4) 0;
-		position: relative;
-		scroll-behavior: smooth;
 	}
 
 	.scroll-sentinel {

@@ -25,7 +25,7 @@
 		sending = true;
 		try {
 			const threadId = await chatStore.sendMessage(content);
-			await goto(`/chat/${threadId}`);
+			goto(`/chat/${threadId}`, { replaceState: true });
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Failed to start conversation');
 		} finally {

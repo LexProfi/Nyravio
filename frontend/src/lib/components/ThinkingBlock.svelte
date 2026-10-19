@@ -13,23 +13,28 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { onDestroy } from 'svelte';
+
 	let { content, isStreaming = false }: { content: string; isStreaming?: boolean } = $props();
 
 	let expanded = $state(false);
-	let wasStreaming = $state(false);
+	let prevStreaming = false;
 	let copied = $state(false);
 	let copyTimeout: ReturnType<typeof setTimeout> | null = null;
 
 	const tokenEstimate = $derived(Math.round(content.length / 4));
 
 	$effect(() => {
-		if (isStreaming) {
+		if (isStreaming && !prevStreaming) {
 			expanded = true;
-			wasStreaming = true;
-		} else if (wasStreaming) {
+		} else if (!isStreaming && prevStreaming) {
 			expanded = false;
-			wasStreaming = false;
 		}
+		prevStreaming = isStreaming;
+	});
+
+	onDestroy(() => {
+		if (copyTimeout) clearTimeout(copyTimeout);
 	});
 
 	function toggle() {
@@ -37,7 +42,7 @@
 	}
 
 	function copyContent() {
-		navigator.clipboard.writeText(content);
+		navigator.clipboard.writeText(content).catch(() => {});
 		copied = true;
 		if (copyTimeout) clearTimeout(copyTimeout);
 		copyTimeout = setTimeout(() => {
@@ -125,7 +130,9 @@
 		background: var(--color-surface-sunken);
 		margin-bottom: var(--space-3);
 		overflow: hidden;
-		transition: all var(--duration-normal) var(--ease-in-out);
+		transition:
+			border-color var(--duration-normal) var(--ease-in-out),
+			background-color var(--duration-normal) var(--ease-in-out);
 	}
 
 	.thinking-header {

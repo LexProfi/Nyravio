@@ -97,7 +97,7 @@
 				{@html segment.html}
 			{/if}
 		{/each}
-		{#if isStreaming && displayContent}
+		{#if isStreaming}
 			<span class="streaming-cursor" aria-hidden="true"></span>
 		{/if}
 	</div>
@@ -166,8 +166,8 @@
 
 	.message-content :global(code) {
 		font-family: var(--font-mono);
-		font-size: 0.875em;
-		padding: 0.125em 0.375em;
+		font-size: var(--font-size-sm);
+		padding: var(--space-0_5) var(--space-1);
 		background: var(--color-surface-sunken);
 		border-radius: var(--radius-sm);
 	}
@@ -209,10 +209,10 @@
 
 	.streaming-cursor {
 		display: inline-block;
-		width: 2px;
+		width: var(--space-0_5);
 		height: 1.1em;
 		background: var(--color-accent-base);
-		margin-left: 2px;
+		margin-left: var(--space-0_5);
 		vertical-align: text-bottom;
 		animation: blink 1s step-end infinite;
 	}

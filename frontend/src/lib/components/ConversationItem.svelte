@@ -45,7 +45,13 @@
 	}
 </script>
 
-<button type="button" class="conversation-item" class:active {onclick}>
+<button
+	type="button"
+	class="conversation-item"
+	class:active
+	{onclick}
+	aria-current={active ? 'page' : undefined}
+>
 	<span class="conv-title">{displayTitle}</span>
 	<time class="conv-time" datetime={thread.updatedAt}>{relativeTime}</time>
 </button>

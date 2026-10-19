@@ -22,6 +22,10 @@
 		visible: boolean;
 		onclick: () => void;
 	} = $props();
+
+	const reducedMotion = $derived(
+		typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+	);
 </script>
 
 {#if visible}
@@ -30,7 +34,7 @@
 		class="scroll-pill"
 		{onclick}
 		aria-label="Scroll to bottom"
-		transition:fade={{ duration: 150 }}
+		transition:fade={{ duration: reducedMotion ? 0 : 150 }}
 	>
 		<svg
 			width="16"
@@ -77,5 +81,11 @@
 	.scroll-pill:focus-visible {
 		outline: 2px solid var(--color-border-focus);
 		outline-offset: 2px;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.scroll-pill {
+			transition: none;
+		}
 	}
 </style>

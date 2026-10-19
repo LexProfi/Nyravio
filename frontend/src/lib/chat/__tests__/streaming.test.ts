@@ -171,13 +171,23 @@ describe('dispatchChunk', () => {
 		expect(cb.usages[0].completionTokens).toBe(75);
 	});
 
-	it('dispatches finish and returns false', () => {
+	it('dispatches finish and returns true to allow usage chunk', () => {
 		const cb = makeCallbacks();
 		const chunk: StreamChunk = {
 			choices: [{ delta: {}, index: 0, finish_reason: 'stop' }]
 		};
 		const result = dispatchChunk(chunk, cb);
-		expect(result).toBe(false);
+		expect(result).toBe(true);
+		expect(cb.finishReasons).toEqual(['stop']);
+	});
+
+	it('dispatches content and finish in same chunk', () => {
+		const cb = makeCallbacks();
+		const chunk: StreamChunk = {
+			choices: [{ delta: { content: 'done' }, index: 0, finish_reason: 'stop' }]
+		};
+		dispatchChunk(chunk, cb);
+		expect(cb.contentParts).toEqual(['done']);
 		expect(cb.finishReasons).toEqual(['stop']);
 	});
 

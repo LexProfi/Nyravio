@@ -13,6 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { onDestroy } from 'svelte';
+
 	let { code, language = '' }: { code: string; language?: string } = $props();
 
 	let copied = $state(false);
@@ -23,8 +25,12 @@
 	const showLineNumbers = $derived(lines.length >= 3);
 	const isLong = $derived(lines.length > 40);
 
+	onDestroy(() => {
+		if (copyTimeout) clearTimeout(copyTimeout);
+	});
+
 	function copyCode() {
-		navigator.clipboard.writeText(code);
+		navigator.clipboard.writeText(code).catch(() => {});
 		copied = true;
 		if (copyTimeout) clearTimeout(copyTimeout);
 		copyTimeout = setTimeout(() => {
@@ -38,7 +44,12 @@
 		{#if language}
 			<span class="code-lang">{language}</span>
 		{/if}
-		<button type="button" class="copy-btn" onclick={copyCode} aria-label="Copy code">
+		<button
+			type="button"
+			class="copy-btn"
+			onclick={copyCode}
+			aria-label={copied ? 'Copied' : 'Copy code'}
+		>
 			{#if copied}
 				<svg
 					width="14"
@@ -78,9 +89,14 @@
 		{/if}
 		<pre><code>{code}</code></pre>
 	</div>
-	{#if isLong && !expanded}
-		<button type="button" class="expand-btn" onclick={() => (expanded = true)}>
-			Show all ({lines.length} lines)
+	{#if isLong}
+		<button
+			type="button"
+			class="expand-btn"
+			onclick={() => (expanded = !expanded)}
+			aria-expanded={expanded}
+		>
+			{expanded ? 'Collapse' : `Show all (${lines.length} lines)`}
 		</button>
 	{/if}
 </div>
@@ -128,6 +144,7 @@
 		color: var(--color-text-tertiary);
 		cursor: pointer;
 		border-radius: var(--radius-sm);
+		margin-left: auto;
 		transition:
 			color var(--duration-fast) var(--ease-out),
 			background-color var(--duration-fast) var(--ease-out);
@@ -158,7 +175,6 @@
 		color: var(--color-text-disabled);
 		user-select: none;
 		flex-shrink: 0;
-		font-size: var(--font-size-xs);
 	}
 
 	.line-numbers span {
@@ -168,8 +184,8 @@
 	pre {
 		margin: 0;
 		padding: var(--space-3);
-		overflow-x: auto;
 		flex: 1;
+		min-width: 0;
 	}
 
 	code {

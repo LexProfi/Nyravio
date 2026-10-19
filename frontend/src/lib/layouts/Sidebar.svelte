@@ -14,11 +14,11 @@
  -->
 <script lang="ts">
 	import { fly, fade } from 'svelte/transition';
-	import { breakpointStore } from '../stores/breakpoint.svelte';
-	import { authService } from '../auth/service.svelte';
+	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
+	import { authService } from '#lib/auth/service.svelte.ts';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
-	import Button from '../components/Button.svelte';
-	import ConversationList from '../components/ConversationList.svelte';
+	import Button from '#lib/components/Button.svelte';
+	import ConversationList from '#lib/components/ConversationList.svelte';
 
 	interface Props {
 		open: boolean;
@@ -63,7 +63,9 @@
 		class:sidebar-overlay={isOverlay}
 		class:sidebar-compact={isCompact && isOverlay}
 		aria-label="Main navigation"
-		transition:fly={{ x: -280, duration: 200 }}
+		aria-modal={isOverlay ? 'true' : undefined}
+		role={isOverlay ? 'dialog' : undefined}
+		transition:fly={{ x: -280, duration: isOverlay ? 200 : 0 }}
 	>
 		<div class="sidebar-header">
 			<span class="sidebar-logo">Nyravio</span>

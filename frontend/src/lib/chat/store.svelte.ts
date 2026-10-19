@@ -20,7 +20,7 @@ import type { ThreadSummary, ChatMessage, CompletionRequest, PageResponse } from
 
 let threads: ThreadSummary[] = $state([]);
 let activeThreadId: string | null = $state(null);
-let messagesCache: SvelteMap<string, ChatMessage[]> = new SvelteMap();
+const messagesCache: SvelteMap<string, ChatMessage[]> = new SvelteMap();
 let streamingContent: string = $state('');
 let streamingThinking: string = $state('');
 let isStreaming: boolean = $state(false);
@@ -48,8 +48,8 @@ async function loadThreads(): Promise<void> {
 	}
 }
 
-async function loadMessages(threadId: string): Promise<void> {
-	if (messagesCache.has(threadId)) return;
+async function loadMessages(threadId: string, force = false): Promise<void> {
+	if (!force && messagesCache.has(threadId)) return;
 	isLoadingMessages = true;
 	try {
 		const response = await api.get<PageResponse<ChatMessage>>(
@@ -57,7 +57,7 @@ async function loadMessages(threadId: string): Promise<void> {
 		);
 		messagesCache.set(threadId, response.content);
 	} catch {
-		messagesCache.set(threadId, []);
+		// do not cache failures — allow retry on next navigation
 	} finally {
 		isLoadingMessages = false;
 	}
@@ -89,6 +89,8 @@ function appendMessage(threadId: string, message: ChatMessage): void {
 }
 
 async function sendMessage(content: string, threadId?: string): Promise<string> {
+	if (isStreaming) throw new Error('A message is already being streamed');
+
 	let targetThreadId = threadId ?? activeThreadId;
 
 	if (!targetThreadId) {
@@ -124,6 +126,31 @@ async function sendMessage(content: string, threadId?: string): Promise<string> 
 	abortController = new AbortController();
 
 	const capturedThreadId = targetThreadId;
+	let finalized = false;
+
+	function finalizeStream() {
+		if (finalized) return;
+		finalized = true;
+		if (streamingContent) {
+			const assistantMessage: ChatMessage = {
+				id: crypto.randomUUID(),
+				threadId: capturedThreadId,
+				role: 'assistant',
+				content: streamingContent,
+				createdAt: new Date().toISOString(),
+				thinkingContent: streamingThinking || undefined
+			};
+			appendMessage(capturedThreadId, assistantMessage);
+		}
+		streamingContent = '';
+		streamingThinking = '';
+		isStreaming = false;
+		abortController = null;
+		const thread = threads.find((t) => t.id === capturedThreadId);
+		if (!thread?.title) {
+			refreshThreadTitle(capturedThreadId);
+		}
+	}
 
 	const callbacks: StreamCallbacks = {
 		onContent(text: string) {
@@ -139,22 +166,12 @@ async function sendMessage(content: string, threadId?: string): Promise<string> 
 			// usage display deferred to future iteration
 		},
 		onFinish() {
-			const assistantMessage: ChatMessage = {
-				id: crypto.randomUUID(),
-				threadId: capturedThreadId,
-				role: 'assistant',
-				content: streamingContent,
-				createdAt: new Date().toISOString(),
-				thinkingContent: streamingThinking || undefined
-			};
-			appendMessage(capturedThreadId, assistantMessage);
-			streamingContent = '';
-			streamingThinking = '';
-			isStreaming = false;
-			abortController = null;
-			refreshThreadTitle(capturedThreadId);
+			finalizeStream();
 		},
+		// eslint-disable-next-line @typescript-eslint/no-unused-vars
 		onError(error: Error) {
+			if (finalized) return;
+			finalized = true;
 			const wasAborted = abortController?.signal.aborted ?? false;
 			if (wasAborted && streamingContent) {
 				const partialMessage: ChatMessage = {
@@ -171,17 +188,12 @@ async function sendMessage(content: string, threadId?: string): Promise<string> 
 			streamingThinking = '';
 			isStreaming = false;
 			abortController = null;
-			if (!wasAborted) {
-				throw error;
-			}
 		}
 	};
 
-	try {
-		await streamCompletion(request, callbacks, abortController.signal);
-	} catch {
-		// errors handled via onError callback
-	}
+	streamCompletion(request, callbacks, abortController.signal).then(() => {
+		finalizeStream();
+	});
 
 	return capturedThreadId;
 }
@@ -195,23 +207,23 @@ function stopStreaming(): void {
 async function archiveThread(threadId: string): Promise<void> {
 	await api.post(`/api/threads/${threadId}/archive`);
 	threads = threads.filter((t) => t.id !== threadId);
+	messagesCache.delete(threadId);
 	if (activeThreadId === threadId) {
 		activeThreadId = null;
-		messagesCache.delete(threadId);
 	}
 }
 
 function clearOnLogout(): void {
-	threads = [];
-	activeThreadId = null;
-	messagesCache = new SvelteMap();
-	streamingContent = '';
-	streamingThinking = '';
-	isStreaming = false;
 	if (abortController) {
 		abortController.abort();
 		abortController = null;
 	}
+	threads = [];
+	activeThreadId = null;
+	messagesCache.clear();
+	streamingContent = '';
+	streamingThinking = '';
+	isStreaming = false;
 }
 
 export const chatStore = {
