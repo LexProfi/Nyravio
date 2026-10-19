@@ -44,8 +44,7 @@ afterEach(() => {
 });
 
 function setConnectionState(state: ConnectionState) {
-	(eventStore as unknown as { _testConnectionState: ConnectionState })._testConnectionState =
-		state;
+	(eventStore as unknown as { _testConnectionState: ConnectionState })._testConnectionState = state;
 }
 
 describe('ConnectionIndicator', () => {

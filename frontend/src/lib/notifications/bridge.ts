@@ -18,6 +18,7 @@ import type { Notification, NotificationSeverity } from './types.ts';
 
 interface EventMapping {
 	severity: NotificationSeverity;
+	toast: boolean;
 	title: (payload: Record<string, unknown>) => string;
 	description: (payload: Record<string, unknown>) => string | undefined;
 	actionHref: (payload: Record<string, unknown>) => string | undefined;
@@ -27,6 +28,7 @@ interface EventMapping {
 const EVENT_MAPPINGS: Record<string, EventMapping> = {
 	'thread.title_updated': {
 		severity: 'info',
+		toast: false,
 		title: () => 'Thread titled',
 		description: (p) => (typeof p.title === 'string' ? p.title : undefined),
 		actionHref: (p) => (typeof p.threadId === 'string' ? `/chat/${p.threadId}` : undefined),
@@ -34,12 +36,17 @@ const EVENT_MAPPINGS: Record<string, EventMapping> = {
 	},
 	'upload.completed': {
 		severity: 'success',
+		toast: true,
 		title: () => 'Upload complete',
 		description: (p) => (typeof p.filename === 'string' ? p.filename : undefined),
 		actionHref: () => undefined,
 		actionLabel: () => undefined
 	}
 };
+
+export function shouldShowToast(eventType: string): boolean {
+	return EVENT_MAPPINGS[eventType]?.toast ?? true;
+}
 
 export function mapEventToNotification(event: RealtimeEvent): Notification | null {
 	if (event.type.startsWith('system.')) return null;

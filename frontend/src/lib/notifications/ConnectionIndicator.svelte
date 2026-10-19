@@ -15,10 +15,7 @@
 <script lang="ts">
 	import { eventStore } from '#lib/events/store.svelte.ts';
 
-	const STATE_META: Record<
-		string,
-		{ label: string; className: string }
-	> = {
+	const STATE_META: Record<string, { label: string; className: string }> = {
 		connected: { label: 'Connected', className: 'connected' },
 		connecting: { label: 'Connecting', className: 'connecting' },
 		reconnecting: { label: 'Reconnecting', className: 'reconnecting' },

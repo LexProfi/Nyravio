@@ -14,7 +14,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { mapEventToNotification } from '../bridge';
+import { mapEventToNotification, shouldShowToast } from '../bridge';
 import type { RealtimeEvent } from '#lib/events/types.ts';
 
 function makeEvent(type: string, payload: Record<string, unknown> = {}): RealtimeEvent {
@@ -98,5 +98,19 @@ describe('mapEventToNotification', () => {
 		const result = mapEventToNotification(event);
 
 		expect(result!.createdAt).toBe('2026-12-25T00:00:00Z');
+	});
+});
+
+describe('shouldShowToast', () => {
+	it('returns false for thread.title_updated', () => {
+		expect(shouldShowToast('thread.title_updated')).toBe(false);
+	});
+
+	it('returns true for upload.completed', () => {
+		expect(shouldShowToast('upload.completed')).toBe(true);
+	});
+
+	it('returns true for unknown event types', () => {
+		expect(shouldShowToast('some.unknown.event')).toBe(true);
 	});
 });

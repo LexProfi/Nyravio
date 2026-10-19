@@ -64,6 +64,10 @@
 		onclose();
 		onnavigate?.(href);
 	}
+
+	function autofocus(node: HTMLElement) {
+		node.focus();
+	}
 </script>
 
 <svelte:window onkeydown={handleKeydown} />
@@ -82,6 +86,7 @@
 		aria-modal="true"
 		tabindex="-1"
 		onkeydown={handleSheetKeydown}
+		use:autofocus
 		transition:fly={{ y: 300, duration: reducedMotion ? 0 : 200 }}
 	>
 		<div class="panel-header">
@@ -97,7 +102,17 @@
 					</button>
 				{/if}
 				<button type="button" class="panel-close" onclick={onclose} aria-label="Close">
-					<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+					<svg
+						width="20"
+						height="20"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
 						<line x1="18" y1="6" x2="6" y2="18" />
 						<line x1="6" y1="6" x2="18" y2="18" />
 					</svg>
@@ -120,9 +135,9 @@
 		class="panel-dropdown"
 		role="dialog"
 		aria-label="Notifications"
-		aria-modal="true"
 		tabindex="-1"
 		onkeydown={handleSheetKeydown}
+		use:autofocus
 	>
 		<div class="panel-header">
 			<span class="panel-title">Notifications</span>
