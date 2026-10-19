@@ -18,18 +18,28 @@
 		onstop,
 		isStreaming = false,
 		disabled = false,
-		placeholder = 'Send a message...'
+		placeholder = 'Send a message...',
+		prefill = ''
 	}: {
 		onsend: (content: string) => void;
 		onstop?: () => void;
 		isStreaming?: boolean;
 		disabled?: boolean;
 		placeholder?: string;
+		prefill?: string;
 	} = $props();
 
 	let value = $state('');
 	let textarea: HTMLTextAreaElement | undefined = $state(undefined);
 	let composing = $state(false);
+
+	$effect(() => {
+		if (prefill && textarea) {
+			value = prefill;
+			resize();
+			textarea.focus();
+		}
+	});
 
 	function resize() {
 		if (!textarea) return;
@@ -135,7 +145,7 @@
 
 	textarea {
 		width: 100%;
-		min-height: 40px;
+		min-height: var(--space-10);
 		max-height: 40vh;
 		padding: var(--space-2_5) var(--space-3);
 		border: 1px solid var(--color-border-default);

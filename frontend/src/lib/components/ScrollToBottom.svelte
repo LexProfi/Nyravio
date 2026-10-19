@@ -13,29 +13,41 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { fade } from 'svelte/transition';
+	import { fly } from 'svelte/transition';
 
 	let {
 		visible = false,
+		unreadCount = 0,
 		onclick
 	}: {
 		visible: boolean;
+		unreadCount?: number;
 		onclick: () => void;
 	} = $props();
 
 	const reducedMotion = $derived(
 		typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 	);
+
+	const label = $derived.by(() => {
+		if (unreadCount <= 0) return null;
+		if (unreadCount === 1) return '1 new message';
+		return `${unreadCount} new messages`;
+	});
 </script>
 
 {#if visible}
 	<button
 		type="button"
 		class="scroll-pill"
+		class:has-label={!!label}
 		{onclick}
-		aria-label="Scroll to bottom"
-		transition:fade={{ duration: reducedMotion ? 0 : 150 }}
+		aria-label={label ?? 'Scroll to bottom'}
+		in:fly={{ y: 8, duration: reducedMotion ? 0 : 100 }}
 	>
+		{#if label}
+			<span class="pill-label">{label}</span>
+		{/if}
 		<svg
 			width="16"
 			height="16"
@@ -59,7 +71,8 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: var(--space-10);
+		gap: var(--space-1);
+		min-width: var(--space-10);
 		height: var(--space-10);
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-full);
@@ -71,6 +84,16 @@
 			background-color var(--duration-fast) var(--ease-out),
 			color var(--duration-fast) var(--ease-out);
 		z-index: 10;
+	}
+
+	.scroll-pill.has-label {
+		padding: 0 var(--space-3);
+	}
+
+	.pill-label {
+		font-size: var(--font-size-xs);
+		font-weight: var(--font-weight-medium);
+		white-space: nowrap;
 	}
 
 	.scroll-pill:hover {

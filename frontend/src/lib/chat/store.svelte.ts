@@ -17,7 +17,14 @@ import { SvelteMap } from 'svelte/reactivity';
 import { api } from '#lib/api/client.ts';
 import { modelStore } from '#lib/model/store.svelte.ts';
 import { streamCompletion, type StreamCallbacks } from './streaming.ts';
-import type { ThreadSummary, ChatMessage, CompletionRequest, PageResponse } from './types.ts';
+import type {
+	ThreadSummary,
+	ChatMessage,
+	CompletionRequest,
+	PageResponse,
+	ToolCallInfo,
+	UsageInfo
+} from './types.ts';
 
 let threads: ThreadSummary[] = $state([]);
 let activeThreadId: string | null = $state(null);
@@ -27,6 +34,8 @@ let streamingThinking: string = $state('');
 let isStreaming: boolean = $state(false);
 let isLoadingThreads: boolean = $state(false);
 let isLoadingMessages: boolean = $state(false);
+let streamingToolCalls: ToolCallInfo[] = $state([]);
+let lastUsage: UsageInfo | null = $state(null);
 let abortController: AbortController | null = null;
 
 function activeMessages(): ChatMessage[] {
@@ -124,6 +133,8 @@ async function sendMessage(content: string, threadId?: string): Promise<string> 
 
 	streamingContent = '';
 	streamingThinking = '';
+	streamingToolCalls = [];
+	lastUsage = null;
 	isStreaming = true;
 	abortController = new AbortController();
 
@@ -133,6 +144,11 @@ async function sendMessage(content: string, threadId?: string): Promise<string> 
 	function finalizeStream() {
 		if (finalized) return;
 		finalized = true;
+		const completedToolCalls = streamingToolCalls.map((tc) => ({
+			...tc,
+			status: tc.status === 'failed' ? tc.status : ('completed' as const),
+			completedAt: tc.completedAt ?? Date.now()
+		}));
 		if (streamingContent) {
 			const assistantMessage: ChatMessage = {
 				id: crypto.randomUUID(),
@@ -140,12 +156,15 @@ async function sendMessage(content: string, threadId?: string): Promise<string> 
 				role: 'assistant',
 				content: streamingContent,
 				createdAt: new Date().toISOString(),
-				thinkingContent: streamingThinking || undefined
+				thinkingContent: streamingThinking || undefined,
+				toolCalls: completedToolCalls.length > 0 ? completedToolCalls : undefined,
+				usage: lastUsage ?? undefined
 			};
 			appendMessage(capturedThreadId, assistantMessage);
 		}
 		streamingContent = '';
 		streamingThinking = '';
+		streamingToolCalls = [];
 		isStreaming = false;
 		abortController = null;
 		const thread = threads.find((t) => t.id === capturedThreadId);
@@ -161,11 +180,37 @@ async function sendMessage(content: string, threadId?: string): Promise<string> 
 		onThinking(text: string) {
 			streamingThinking += text;
 		},
-		onToolCall() {
-			// tool invocation display deferred to future iteration
+		onToolCall(
+			index: number,
+			id: string | undefined,
+			name: string | undefined,
+			args: string | undefined
+		) {
+			const existing = streamingToolCalls.find((tc) => tc.index === index);
+			if (existing) {
+				if (args) existing.arguments += args;
+				if (existing.status === 'pending') existing.status = 'running';
+			} else {
+				streamingToolCalls = [
+					...streamingToolCalls,
+					{
+						index,
+						id: id ?? `tc-${index}`,
+						name: name ?? 'unknown',
+						arguments: args ?? '',
+						status: 'running',
+						startedAt: Date.now()
+					}
+				];
+			}
 		},
-		onUsage() {
-			// usage display deferred to future iteration
+		onUsage(usage: { promptTokens: number; completionTokens: number; reasoningTokens?: number }) {
+			lastUsage = {
+				promptTokens: usage.promptTokens,
+				completionTokens: usage.completionTokens,
+				reasoningTokens: usage.reasoningTokens,
+				totalTokens: usage.promptTokens + usage.completionTokens
+			};
 		},
 		onFinish() {
 			finalizeStream();
@@ -174,20 +219,30 @@ async function sendMessage(content: string, threadId?: string): Promise<string> 
 		onError(error: Error) {
 			if (finalized) return;
 			finalized = true;
+			for (const tc of streamingToolCalls) {
+				if (tc.status !== 'completed') {
+					tc.status = 'failed';
+					tc.completedAt = Date.now();
+				}
+			}
 			const wasAborted = abortController?.signal.aborted ?? false;
 			if (wasAborted && streamingContent) {
+				const failedToolCalls = streamingToolCalls.length > 0 ? [...streamingToolCalls] : undefined;
 				const partialMessage: ChatMessage = {
 					id: crypto.randomUUID(),
 					threadId: capturedThreadId,
 					role: 'assistant',
 					content: streamingContent,
 					createdAt: new Date().toISOString(),
-					thinkingContent: streamingThinking || undefined
+					thinkingContent: streamingThinking || undefined,
+					toolCalls: failedToolCalls,
+					usage: lastUsage ?? undefined
 				};
 				appendMessage(capturedThreadId, partialMessage);
 			}
 			streamingContent = '';
 			streamingThinking = '';
+			streamingToolCalls = [];
 			isStreaming = false;
 			abortController = null;
 		}
@@ -215,6 +270,143 @@ async function archiveThread(threadId: string): Promise<void> {
 	}
 }
 
+async function regenerateFrom(messageId: string): Promise<void> {
+	if (isStreaming) throw new Error('A message is already being streamed');
+	const threadId = activeThreadId;
+	if (!threadId) throw new Error('No active thread');
+
+	const messages = messagesCache.get(threadId) ?? [];
+	const targetIdx = messages.findIndex((m) => m.id === messageId);
+	if (targetIdx < 0) throw new Error('Message not found');
+
+	const target = messages[targetIdx];
+	if (target.role !== 'assistant') throw new Error('Can only regenerate assistant messages');
+
+	const truncated = messages.slice(0, targetIdx);
+	messagesCache.set(threadId, truncated);
+
+	const requestMessages = truncated.map((m) => ({ role: m.role, content: m.content }));
+	if (requestMessages.length === 0) throw new Error('No messages to regenerate from');
+
+	const request: CompletionRequest = {
+		model: modelStore.selectedModelId ?? undefined,
+		messages: requestMessages,
+		stream: true as const,
+		chat_id: threadId
+	};
+
+	streamingContent = '';
+	streamingThinking = '';
+	streamingToolCalls = [];
+	lastUsage = null;
+	isStreaming = true;
+	abortController = new AbortController();
+
+	let finalized = false;
+	const capturedThreadId = threadId;
+
+	function finalizeRegeneration() {
+		if (finalized) return;
+		finalized = true;
+		const completedToolCalls = streamingToolCalls.map((tc) => ({
+			...tc,
+			status: tc.status === 'failed' ? tc.status : ('completed' as const),
+			completedAt: tc.completedAt ?? Date.now()
+		}));
+		if (streamingContent) {
+			const assistantMessage: ChatMessage = {
+				id: crypto.randomUUID(),
+				threadId: capturedThreadId,
+				role: 'assistant',
+				content: streamingContent,
+				createdAt: new Date().toISOString(),
+				thinkingContent: streamingThinking || undefined,
+				toolCalls: completedToolCalls.length > 0 ? completedToolCalls : undefined,
+				usage: lastUsage ?? undefined
+			};
+			appendMessage(capturedThreadId, assistantMessage);
+		}
+		streamingContent = '';
+		streamingThinking = '';
+		streamingToolCalls = [];
+		isStreaming = false;
+		abortController = null;
+	}
+
+	const callbacks: StreamCallbacks = {
+		onContent(text: string) {
+			streamingContent += text;
+		},
+		onThinking(text: string) {
+			streamingThinking += text;
+		},
+		onToolCall(
+			index: number,
+			id: string | undefined,
+			name: string | undefined,
+			args: string | undefined
+		) {
+			const existing = streamingToolCalls.find((tc) => tc.index === index);
+			if (existing) {
+				if (args) existing.arguments += args;
+				if (existing.status === 'pending') existing.status = 'running';
+			} else {
+				streamingToolCalls = [
+					...streamingToolCalls,
+					{
+						index,
+						id: id ?? `tc-${index}`,
+						name: name ?? 'unknown',
+						arguments: args ?? '',
+						status: 'running',
+						startedAt: Date.now()
+					}
+				];
+			}
+		},
+		onUsage(usage: { promptTokens: number; completionTokens: number; reasoningTokens?: number }) {
+			lastUsage = {
+				promptTokens: usage.promptTokens,
+				completionTokens: usage.completionTokens,
+				reasoningTokens: usage.reasoningTokens,
+				totalTokens: usage.promptTokens + usage.completionTokens
+			};
+		},
+		onFinish() {
+			finalizeRegeneration();
+		},
+		// eslint-disable-next-line @typescript-eslint/no-unused-vars
+		onError(_error: Error) {
+			if (finalized) return;
+			finalized = true;
+			streamingContent = '';
+			streamingThinking = '';
+			streamingToolCalls = [];
+			isStreaming = false;
+			abortController = null;
+		}
+	};
+
+	streamCompletion(request, callbacks, abortController.signal).then(() => {
+		finalizeRegeneration();
+	});
+}
+
+async function editAndResend(messageId: string, newContent: string): Promise<string> {
+	if (isStreaming) throw new Error('A message is already being streamed');
+	const threadId = activeThreadId;
+	if (!threadId) throw new Error('No active thread');
+
+	const messages = messagesCache.get(threadId) ?? [];
+	const targetIdx = messages.findIndex((m) => m.id === messageId);
+	if (targetIdx < 0) throw new Error('Message not found');
+
+	const truncated = messages.slice(0, targetIdx);
+	messagesCache.set(threadId, truncated);
+
+	return sendMessage(newContent, threadId);
+}
+
 function clearOnLogout(): void {
 	if (abortController) {
 		abortController.abort();
@@ -225,6 +417,8 @@ function clearOnLogout(): void {
 	messagesCache.clear();
 	streamingContent = '';
 	streamingThinking = '';
+	streamingToolCalls = [];
+	lastUsage = null;
 	isStreaming = false;
 }
 
@@ -244,6 +438,12 @@ export const chatStore = {
 	get streamingThinking() {
 		return streamingThinking;
 	},
+	get streamingToolCalls(): ToolCallInfo[] {
+		return streamingToolCalls;
+	},
+	get lastUsage(): UsageInfo | null {
+		return lastUsage;
+	},
 	get isStreaming() {
 		return isStreaming;
 	},
@@ -258,6 +458,8 @@ export const chatStore = {
 	setActiveThread,
 	createThread,
 	sendMessage,
+	regenerateFrom,
+	editAndResend,
 	stopStreaming,
 	archiveThread,
 	clearOnLogout

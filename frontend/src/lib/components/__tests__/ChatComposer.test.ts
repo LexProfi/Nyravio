@@ -88,4 +88,18 @@ describe('ChatComposer', () => {
 		const textarea = screen.getByLabelText('Message input');
 		expect(textarea).toHaveProperty('disabled', true);
 	});
+
+	it('prefill sets textarea value', async () => {
+		render(ChatComposer, { onsend: vi.fn(), prefill: 'prefilled text' });
+		await new Promise((r) => setTimeout(r, 10));
+		const textarea = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+		expect(textarea.value).toBe('prefilled text');
+	});
+
+	it('prefill focuses the textarea', async () => {
+		render(ChatComposer, { onsend: vi.fn(), prefill: 'focus me' });
+		await new Promise((r) => setTimeout(r, 10));
+		const textarea = screen.getByLabelText('Message input');
+		expect(document.activeElement).toBe(textarea);
+	});
 });

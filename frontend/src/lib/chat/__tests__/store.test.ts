@@ -221,3 +221,63 @@ describe('chatStore.archiveThread', () => {
 		expect(chatStore.threads).toHaveLength(0);
 	});
 });
+
+describe('chatStore streaming state', () => {
+	it('exposes streamingToolCalls as empty array initially', async () => {
+		const { chatStore } = await import('../store.svelte');
+		expect(chatStore.streamingToolCalls).toEqual([]);
+	});
+
+	it('exposes lastUsage as null initially', async () => {
+		const { chatStore } = await import('../store.svelte');
+		expect(chatStore.lastUsage).toBeNull();
+	});
+
+	it('clearOnLogout resets streaming state', async () => {
+		const { chatStore } = await import('../store.svelte');
+		chatStore.clearOnLogout();
+		expect(chatStore.streamingToolCalls).toEqual([]);
+		expect(chatStore.lastUsage).toBeNull();
+		expect(chatStore.isStreaming).toBe(false);
+	});
+});
+
+describe('chatStore.regenerateFrom', () => {
+	it('throws when no active thread', async () => {
+		const { chatStore } = await import('../store.svelte');
+		await expect(chatStore.regenerateFrom('msg-1')).rejects.toThrow('No active thread');
+	});
+
+	it('throws when already streaming', async () => {
+		fetchMock.mockResolvedValue(mockFetchJson(mockPageResponse([])));
+		const { chatStore } = await import('../store.svelte');
+		await chatStore.setActiveThread('t1');
+
+		const streamingBody = new ReadableStream({
+			start(controller) {
+				controller.enqueue(new TextEncoder().encode('data: {"choices":[]}\n\n'));
+			}
+		});
+
+		fetchMock.mockResolvedValue({
+			ok: true,
+			status: 200,
+			headers: new Headers({ 'content-type': 'text/event-stream' }),
+			body: streamingBody
+		} as unknown as Response);
+
+		const sendPromise = chatStore.sendMessage('hello', 't1');
+		await expect(chatStore.regenerateFrom('msg-1')).rejects.toThrow(
+			'A message is already being streamed'
+		);
+		chatStore.stopStreaming();
+		await sendPromise.catch(() => {});
+	});
+});
+
+describe('chatStore.editAndResend', () => {
+	it('throws when no active thread', async () => {
+		const { chatStore } = await import('../store.svelte');
+		await expect(chatStore.editAndResend('msg-1', 'new text')).rejects.toThrow('No active thread');
+	});
+});

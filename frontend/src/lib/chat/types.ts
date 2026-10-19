@@ -21,6 +21,29 @@ export interface ThreadSummary {
 	archived: boolean;
 }
 
+export type ToolCallStatus = 'pending' | 'running' | 'completed' | 'failed';
+
+export interface ToolCallInfo {
+	index: number;
+	id: string;
+	name: string;
+	arguments: string;
+	status: ToolCallStatus;
+	startedAt: number;
+	completedAt?: number;
+	result?: string;
+	error?: string;
+}
+
+export interface UsageInfo {
+	promptTokens: number;
+	completionTokens: number;
+	reasoningTokens?: number;
+	totalTokens: number;
+}
+
+export type MessageRating = 'good' | 'bad' | null;
+
 export interface ChatMessage {
 	id: string;
 	threadId: string;
@@ -28,6 +51,8 @@ export interface ChatMessage {
 	content: string;
 	createdAt: string;
 	thinkingContent?: string;
+	toolCalls?: ToolCallInfo[];
+	usage?: UsageInfo;
 }
 
 export interface CompletionRequest {

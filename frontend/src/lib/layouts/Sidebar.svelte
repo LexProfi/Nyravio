@@ -18,6 +18,8 @@
 	import { authService } from '#lib/auth/service.svelte.ts';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
+	import { scrollPositionStore } from '#lib/stores/scrollPosition.svelte.ts';
+	import { messageRatingsStore } from '#lib/stores/messageRatings.svelte.ts';
 	import Button from '#lib/components/Button.svelte';
 	import ConversationList from '#lib/components/ConversationList.svelte';
 
@@ -38,6 +40,8 @@
 	async function handleLogout() {
 		chatStore.clearOnLogout();
 		modelStore.clearOnLogout();
+		scrollPositionStore.clearAll();
+		messageRatingsStore.clearAll();
 		await authService.logout();
 		window.location.href = '/login';
 	}
@@ -186,7 +190,7 @@
 		font-size: var(--font-size-lg);
 		font-weight: var(--font-weight-semibold);
 		color: var(--color-text-primary);
-		letter-spacing: -0.02em;
+		letter-spacing: var(--tracking-tighter);
 	}
 
 	.sidebar-close {

@@ -95,4 +95,54 @@ describe('ChatMessage', () => {
 		const { container } = render(ChatMessage, { message: msg });
 		expect(container.querySelector('.streaming-cursor')).toBeNull();
 	});
+
+	it('renders tool call blocks when message has toolCalls', () => {
+		const msg = makeMessage({
+			toolCalls: [
+				{
+					index: 0,
+					id: 'tc-0',
+					name: 'search_web',
+					arguments: '{"q":"test"}',
+					status: 'completed',
+					startedAt: Date.now() - 1000,
+					completedAt: Date.now()
+				}
+			]
+		});
+		render(ChatMessage, { message: msg });
+		expect(screen.getByText('search_web')).toBeTruthy();
+	});
+
+	it('renders streaming tool calls during streaming', () => {
+		render(ChatMessage, {
+			isStreaming: true,
+			streamingContent: 'working...',
+			streamingToolCalls: [
+				{
+					index: 0,
+					id: 'tc-0',
+					name: 'calculate',
+					arguments: '',
+					status: 'running',
+					startedAt: Date.now()
+				}
+			]
+		});
+		expect(screen.getByText('calculate')).toBeTruthy();
+	});
+
+	it('shows MessageActions for non-streaming assistant message with content', () => {
+		const msg = makeMessage({ content: 'response text' });
+		const { container } = render(ChatMessage, { message: msg });
+		expect(container.querySelector('.message-actions')).toBeTruthy();
+	});
+
+	it('does not show MessageActions during streaming', () => {
+		const { container } = render(ChatMessage, {
+			isStreaming: true,
+			streamingContent: 'still typing'
+		});
+		expect(container.querySelector('.message-actions')).toBeNull();
+	});
 });

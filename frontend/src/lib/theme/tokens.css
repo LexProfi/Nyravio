@@ -213,6 +213,7 @@
 	--z-tooltip: 400;
 
 	--opacity-transparent: 0;
+	--opacity-disabled: 0.4;
 	--opacity-overlay-light: 0.1;
 	--opacity-overlay-medium: 0.3;
 	--opacity-overlay-heavy: 0.6;

@@ -13,8 +13,11 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { tick, onMount, untrack } from 'svelte';
+	import { fly, fade } from 'svelte/transition';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
+	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
+	import { scrollPositionStore } from '#lib/stores/scrollPosition.svelte.ts';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
 	import ChatComposer from '#lib/components/ChatComposer.svelte';
 	import ScrollToBottom from '#lib/components/ScrollToBottom.svelte';
@@ -27,13 +30,49 @@
 	let scrollSentinel: HTMLDivElement | undefined = $state(undefined);
 	let isAtBottom = $state(true);
 	let observer: IntersectionObserver | undefined;
+	let skipAnimation = $state(true);
+	let unreadCount = $state(0);
+	let editContent = $state('');
+	let editMessageId = $state('');
+	let previousMessageCount = $state(0);
+
+	const reducedMotion = $derived(
+		typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+	);
 
 	$effect(() => {
-		chatStore.setActiveThread(data.threadId);
+		const threadId = data.threadId;
+
+		untrack(() => {
+			const prevThreadId = chatStore.activeThreadId;
+			if (prevThreadId && prevThreadId !== threadId && messageContainer) {
+				scrollPositionStore.save(prevThreadId, messageContainer.scrollTop, isAtBottom);
+			}
+		});
+
+		chatStore.setActiveThread(threadId);
+		unreadCount = 0;
+		skipAnimation = true;
+
+		tick().then(() => {
+			const saved = scrollPositionStore.restore(threadId);
+			if (saved && !saved.wasAtBottom && messageContainer) {
+				messageContainer.scrollTop = saved.scrollTop;
+			} else {
+				scrollToBottom();
+			}
+			skipAnimation = false;
+			previousMessageCount = chatStore.messages.length;
+		});
 	});
 
 	onMount(() => {
-		return () => observer?.disconnect();
+		return () => {
+			observer?.disconnect();
+			if (chatStore.activeThreadId && messageContainer) {
+				scrollPositionStore.save(chatStore.activeThreadId, messageContainer.scrollTop, isAtBottom);
+			}
+		};
 	});
 
 	$effect(() => {
@@ -42,10 +81,19 @@
 		observer = new IntersectionObserver(
 			(entries) => {
 				isAtBottom = entries[0].isIntersecting;
+				if (isAtBottom) unreadCount = 0;
 			},
 			{ root: messageContainer, threshold: 0.1 }
 		);
 		observer.observe(scrollSentinel);
+	});
+
+	$effect(() => {
+		const currentCount = chatStore.messages.length;
+		if (currentCount > previousMessageCount && !isAtBottom) {
+			unreadCount += currentCount - previousMessageCount;
+		}
+		previousMessageCount = currentCount;
 	});
 
 	$effect(() => {
@@ -60,9 +108,21 @@
 		}
 	}
 
+	function handleScrollToBottom() {
+		scrollToBottom();
+		unreadCount = 0;
+	}
+
 	async function handleSend(content: string) {
+		const pendingEditId = editMessageId;
+		editContent = '';
+		editMessageId = '';
 		try {
-			await chatStore.sendMessage(content, data.threadId);
+			if (pendingEditId) {
+				await chatStore.editAndResend(pendingEditId, content);
+			} else {
+				await chatStore.sendMessage(content, data.threadId);
+			}
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Failed to send message');
 		}
@@ -70,6 +130,25 @@
 
 	function handleStop() {
 		chatStore.stopStreaming();
+	}
+
+	function handleRegenerate(messageId: string) {
+		chatStore.regenerateFrom(messageId).catch((err) => {
+			toast.error(err instanceof Error ? err.message : 'Failed to regenerate');
+		});
+	}
+
+	function handleEdit(messageId: string, content: string) {
+		editMessageId = messageId;
+		editContent = content;
+	}
+
+	function messageTransition(node: Element) {
+		if (skipAnimation || reducedMotion) return { duration: 0 };
+		if (breakpointStore.isCompact) {
+			return fade(node, { duration: 100 });
+		}
+		return fly(node, { y: 8, duration: 200 });
 	}
 </script>
 
@@ -84,19 +163,24 @@
 				<div class="empty-state">Send a message to start the conversation</div>
 			{/if}
 			{#each chatStore.messages as message (message.id)}
-				<ChatMessage {message} />
+				<div in:messageTransition>
+					<ChatMessage {message} onregenerate={handleRegenerate} onedit={handleEdit} />
+				</div>
 			{/each}
 			{#if chatStore.isStreaming}
-				<ChatMessage
-					isStreaming={true}
-					streamingContent={chatStore.streamingContent}
-					streamingThinking={chatStore.streamingThinking}
-				/>
+				<div in:messageTransition>
+					<ChatMessage
+						isStreaming={true}
+						streamingContent={chatStore.streamingContent}
+						streamingThinking={chatStore.streamingThinking}
+						streamingToolCalls={chatStore.streamingToolCalls}
+					/>
+				</div>
 			{/if}
 			<div class="scroll-sentinel" bind:this={scrollSentinel}></div>
 		</div>
 
-		<ScrollToBottom visible={!isAtBottom} onclick={scrollToBottom} />
+		<ScrollToBottom visible={!isAtBottom} {unreadCount} onclick={handleScrollToBottom} />
 	{/if}
 
 	<ChatComposer
@@ -104,6 +188,7 @@
 		onstop={handleStop}
 		isStreaming={chatStore.isStreaming}
 		disabled={chatStore.isLoadingMessages}
+		prefill={editContent}
 	/>
 </div>
 

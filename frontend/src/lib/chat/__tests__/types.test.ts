@@ -19,7 +19,9 @@ import {
 	getFinishReason,
 	getContentDelta,
 	getThinkingDelta,
-	type StreamChunk
+	type StreamChunk,
+	type ToolCallInfo,
+	type UsageInfo
 } from '../types';
 
 describe('isStreamError', () => {
@@ -77,5 +79,31 @@ describe('getThinkingDelta', () => {
 	it('returns null when no reasoning_content', () => {
 		const chunk: StreamChunk = { choices: [{ delta: { content: 'x' }, index: 0 }] };
 		expect(getThinkingDelta(chunk)).toBeNull();
+	});
+});
+
+describe('ToolCallInfo', () => {
+	it('can be constructed with required fields', () => {
+		const tc: ToolCallInfo = {
+			index: 0,
+			id: 'tc-0',
+			name: 'search',
+			arguments: '{"q":"test"}',
+			status: 'running',
+			startedAt: 1000
+		};
+		expect(tc.name).toBe('search');
+		expect(tc.completedAt).toBeUndefined();
+	});
+});
+
+describe('UsageInfo', () => {
+	it('totalTokens equals prompt + completion', () => {
+		const usage: UsageInfo = {
+			promptTokens: 100,
+			completionTokens: 50,
+			totalTokens: 150
+		};
+		expect(usage.totalTokens).toBe(usage.promptTokens + usage.completionTokens);
 	});
 });

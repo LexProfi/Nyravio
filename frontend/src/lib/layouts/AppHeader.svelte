@@ -14,12 +14,19 @@
  -->
 <script lang="ts">
 	import ModelPicker from '#lib/components/ModelPicker.svelte';
+	import ContextUsageIndicator from '#lib/components/ContextUsageIndicator.svelte';
+	import { chatStore } from '#lib/chat/store.svelte.ts';
+	import { modelStore } from '#lib/model/store.svelte.ts';
 
 	interface Props {
 		ontogglesidebar: () => void;
 	}
 
 	let { ontogglesidebar }: Props = $props();
+
+	const contextWindow = $derived(
+		(modelStore.selectedModel ?? modelStore.defaultModel)?.contextWindow ?? null
+	);
 </script>
 
 <header class="app-header">
@@ -44,6 +51,8 @@
 	<span class="header-title">Nyravio</span>
 
 	<ModelPicker />
+
+	<ContextUsageIndicator usage={chatStore.lastUsage} {contextWindow} />
 
 	<div class="header-spacer"></div>
 </header>

@@ -13,22 +13,30 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import type { ChatMessage as ChatMessageType } from '#lib/chat/types.ts';
+	import type { ChatMessage as ChatMessageType, ToolCallInfo } from '#lib/chat/types.ts';
 	import { renderMarkdown } from '#lib/chat/markdown.ts';
+	import { modelStore } from '#lib/model/store.svelte.ts';
 	import ThinkingBlock from './ThinkingBlock.svelte';
 	import CodeBlock from './CodeBlock.svelte';
+	import ToolCallBlock from './ToolCallBlock.svelte';
 	import MessageActions from './MessageActions.svelte';
 
 	let {
 		message,
 		isStreaming = false,
 		streamingContent = '',
-		streamingThinking = ''
+		streamingThinking = '',
+		streamingToolCalls = [],
+		onregenerate,
+		onedit
 	}: {
 		message?: ChatMessageType;
 		isStreaming?: boolean;
 		streamingContent?: string;
 		streamingThinking?: string;
+		streamingToolCalls?: ToolCallInfo[];
+		onregenerate?: (messageId: string) => void;
+		onedit?: (messageId: string, content: string) => void;
 	} = $props();
 
 	const isUser = $derived(message?.role === 'user');
@@ -36,6 +44,7 @@
 	const thinkingContent = $derived(
 		isStreaming ? streamingThinking : (message?.thinkingContent ?? '')
 	);
+	const toolCalls = $derived(isStreaming ? streamingToolCalls : (message?.toolCalls ?? []));
 
 	const parsed = $derived(renderMarkdown(displayContent));
 
@@ -82,12 +91,27 @@
 </script>
 
 <div class="chat-message" class:user={isUser} class:assistant={!isUser}>
-	{#if !isUser && displayContent && !isStreaming}
-		<MessageActions content={message?.content ?? ''} />
+	{#if displayContent && !isStreaming && message}
+		<MessageActions
+			content={message.content}
+			messageId={message.id}
+			role={isUser ? 'user' : 'assistant'}
+			modelName={modelStore.displayLabel}
+			onregenerate={!isUser ? () => onregenerate?.(message.id) : undefined}
+			onedit={isUser ? (content) => onedit?.(message.id, content) : undefined}
+		/>
 	{/if}
 
 	{#if thinkingContent}
 		<ThinkingBlock content={thinkingContent} {isStreaming} />
+	{/if}
+
+	{#if toolCalls.length > 0}
+		<div class="tool-calls-stack">
+			{#each toolCalls as tc (tc.index)}
+				<ToolCallBlock toolCall={tc} {isStreaming} />
+			{/each}
+		</div>
 	{/if}
 
 	<!-- eslint-disable svelte/no-at-html-tags -- XSS-safe: all user input HTML-escaped in renderMarkdown -->
@@ -134,6 +158,13 @@
 	.chat-message.assistant {
 		padding-left: 0;
 		padding-right: var(--space-12);
+	}
+
+	.tool-calls-stack {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		margin-bottom: var(--space-3);
 	}
 
 	.message-content {
