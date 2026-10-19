@@ -90,12 +90,16 @@ public class FileUploadService {
             throw e;
         }
 
-        eventPublisher.publish(tenantId, "upload.completed",
-                Map.of("fileId", entity.getId(),
-                        "filename", entity.getOriginalFilename(),
-                        "size", entity.getFileSize(),
-                        "contentType", entity.getContentType()),
-                EventTarget.forUser(userId));
+        try {
+            eventPublisher.publish(tenantId, "upload.completed",
+                    Map.of("fileId", entity.getId(),
+                            "filename", entity.getOriginalFilename(),
+                            "size", entity.getFileSize(),
+                            "contentType", entity.getContentType()),
+                    EventTarget.forUser(userId));
+        } catch (RuntimeException ignored) {
+            // event publishing is fire-and-forget — must not fail upload
+        }
 
         return FileUploadResponse.from(entity);
     }

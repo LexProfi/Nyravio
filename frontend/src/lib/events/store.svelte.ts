@@ -101,7 +101,10 @@ function scheduleReconnect(attempt: number, immediate: boolean): void {
 		? 0
 		: Math.min(INITIAL_BACKOFF_MS * Math.pow(2, attempt) + Math.random() * 500, MAX_BACKOFF_MS);
 
-	reconnectTimer = setTimeout(() => attemptConnect(immediate ? 0 : attempt), delay);
+	reconnectTimer = setTimeout(() => {
+		reconnectTimer = null;
+		attemptConnect(immediate ? 0 : attempt);
+	}, delay);
 }
 
 function attemptConnect(attempt: number): void {
@@ -133,6 +136,9 @@ function attemptConnect(attempt: number): void {
 		},
 		onShuttingDown() {
 			clearHeartbeatTimer();
+			if (abortController && !abortController.signal.aborted) {
+				abortController.abort();
+			}
 			scheduleReconnect(0, true);
 		},
 		onDisconnected(reason) {
@@ -151,7 +157,7 @@ function attemptConnect(attempt: number): void {
 
 	connectEventStream(lastEventId, handlers, signal).then(() => {
 		clearHeartbeatTimer();
-		if (!stopped && !signal.aborted) {
+		if (!stopped && connectionState !== 'disconnected' && !reconnectTimer) {
 			scheduleReconnect(attempt + 1, false);
 		}
 	});

@@ -154,12 +154,10 @@ describe('parseSseFrames', () => {
 
 describe('connectEventStream', () => {
 	let fetchMock: ReturnType<typeof vi.fn>;
-	let attemptRefreshMock: ReturnType<typeof vi.fn>;
 
 	beforeEach(() => {
 		vi.resetModules();
 		fetchMock = vi.fn();
-		attemptRefreshMock = vi.fn();
 		vi.stubGlobal('fetch', fetchMock);
 		vi.stubGlobal('localStorage', {
 			getItem: vi.fn(() => null),

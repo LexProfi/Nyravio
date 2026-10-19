@@ -119,9 +119,13 @@ public class BackgroundTaskService {
         if (title != null) {
             threadService.updateThread(threadId, tenantId, ownerId,
                     title, null, null, null);
-            eventPublisher.publish(tenantId, "thread.title_updated",
-                    Map.of("threadId", threadId, "title", title),
-                    EventTarget.forUser(ownerId));
+            try {
+                eventPublisher.publish(tenantId, "thread.title_updated",
+                        Map.of("threadId", threadId, "title", title),
+                        EventTarget.forUser(ownerId));
+            } catch (RuntimeException ignored) {
+                // event publishing is fire-and-forget — must not fail title update
+            }
         }
 
         return title;
