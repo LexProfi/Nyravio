@@ -23,6 +23,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ai.evacortex.nyravio.event.EventPublisher;
+import ai.evacortex.nyravio.event.EventTarget;
 import ai.evacortex.nyravio.storage.FileStorageException;
 import ai.evacortex.nyravio.storage.FileStorageProperties;
 import ai.evacortex.nyravio.storage.FileStorageService;
@@ -30,6 +32,7 @@ import ai.evacortex.nyravio.storage.FileSizeLimitExceededException;
 import ai.evacortex.nyravio.storage.WriteResult;
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -51,6 +54,7 @@ class FileUploadServiceTest {
 
     @Mock private FileStorageService storageService;
     @Mock private FileUploadRepository repository;
+    @Mock private EventPublisher eventPublisher;
     @Mock private MultipartFile multipartFile;
 
     private FileUploadService service;
@@ -58,7 +62,7 @@ class FileUploadServiceTest {
     @BeforeEach
     void setUp() {
         FileStorageProperties properties = new FileStorageProperties("/tmp/test", MAX_SIZE, "local");
-        service = new FileUploadService(storageService, repository, properties);
+        service = new FileUploadService(storageService, repository, properties, eventPublisher);
     }
 
     @Test
@@ -323,6 +327,64 @@ class FileUploadServiceTest {
     @Test
     void sanitizeFilenameWithinLimitPassesThrough() {
         assertThat(FileUploadService.sanitizeFilename("normal.txt")).isEqualTo("normal.txt");
+    }
+
+    @Test
+    void uploadPublishesEventOnSuccess() throws IOException {
+        byte[] data = "hello".getBytes();
+        when(multipartFile.getSize()).thenReturn((long) data.length);
+        when(multipartFile.getBytes()).thenReturn(data);
+        when(multipartFile.getOriginalFilename()).thenReturn("test.txt");
+        when(storageService.write(anyString(), any(byte[].class)))
+                .thenReturn(new WriteResult(data.length, "text/plain"));
+        when(repository.saveAndFlush(any(FileUpload.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        FileUploadResponse response = service.upload(multipartFile, TENANT, USER_ID);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> payloadCaptor =
+                ArgumentCaptor.forClass(Map.class);
+        verify(eventPublisher).publish(
+                eq(TENANT), eq("upload.completed"),
+                payloadCaptor.capture(),
+                eq(EventTarget.forUser(USER_ID)));
+
+        Map<String, Object> payload = payloadCaptor.getValue();
+        assertThat(payload.get("fileId")).isEqualTo(response.id());
+        assertThat(payload.get("filename")).isEqualTo("test.txt");
+        assertThat(payload.get("size")).isEqualTo((long) data.length);
+        assertThat(payload.get("contentType")).isEqualTo("text/plain");
+    }
+
+    @Test
+    void uploadDoesNotPublishEventOnSizeExceeded() {
+        when(multipartFile.getSize()).thenReturn(MAX_SIZE + 1);
+
+        try {
+            service.upload(multipartFile, TENANT, USER_ID);
+        } catch (FileSizeLimitExceededException ignored) {
+        }
+
+        verify(eventPublisher, never()).publish(any(), any(), any(), any());
+    }
+
+    @Test
+    void uploadDoesNotPublishEventOnDbFailure() throws IOException {
+        byte[] data = "fail".getBytes();
+        when(multipartFile.getSize()).thenReturn((long) data.length);
+        when(multipartFile.getBytes()).thenReturn(data);
+        when(multipartFile.getOriginalFilename()).thenReturn("fail.txt");
+        when(storageService.write(anyString(), any(byte[].class)))
+                .thenReturn(new WriteResult(data.length, "text/plain"));
+        when(repository.saveAndFlush(any(FileUpload.class)))
+                .thenThrow(new RuntimeException("DB error"));
+
+        try {
+            service.upload(multipartFile, TENANT, USER_ID);
+        } catch (RuntimeException ignored) {
+        }
+
+        verify(eventPublisher, never()).publish(any(), any(), any(), any());
     }
 
     @Test

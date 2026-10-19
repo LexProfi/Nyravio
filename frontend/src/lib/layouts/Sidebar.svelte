@@ -21,6 +21,7 @@
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { scrollPositionStore } from '#lib/stores/scrollPosition.svelte.ts';
 	import { messageRatingsStore } from '#lib/stores/messageRatings.svelte.ts';
+	import { eventStore } from '#lib/events/store.svelte.ts';
 	import Button from '#lib/components/Button.svelte';
 	import ConversationList from '#lib/components/ConversationList.svelte';
 
@@ -39,6 +40,7 @@
 	const isCompact = $derived(breakpointStore.isCompact);
 
 	async function handleLogout() {
+		eventStore.clearOnLogout();
 		chatStore.clearOnLogout();
 		modelStore.clearOnLogout();
 		scrollPositionStore.clearAll();

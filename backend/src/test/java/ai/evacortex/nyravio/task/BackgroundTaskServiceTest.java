@@ -30,11 +30,14 @@ import ai.evacortex.nyravio.chat.ChatThread;
 import ai.evacortex.nyravio.chat.MessageRepository;
 import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.chat.ThreadService;
+import ai.evacortex.nyravio.event.EventPublisher;
+import ai.evacortex.nyravio.event.EventTarget;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.CompletionService;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.StreamEvent;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -65,6 +68,8 @@ class BackgroundTaskServiceTest {
     private ThreadService threadService;
     @Mock
     private MessageRepository messageRepository;
+    @Mock
+    private EventPublisher eventPublisher;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private BackgroundTaskService service;
@@ -73,7 +78,8 @@ class BackgroundTaskServiceTest {
     void setUp() {
         service = new BackgroundTaskService(
                 completionService, adminConfigService,
-                threadService, messageRepository, objectMapper);
+                threadService, messageRepository,
+                objectMapper, eventPublisher);
     }
 
     @Test
@@ -402,6 +408,50 @@ class BackgroundTaskServiceTest {
                 .extractFirstUserContent(List.of(systemMsg, userMsg));
 
         assertThat(result).isEqualTo("My question");
+    }
+
+    @Test
+    void syncTitlePublishesEventAfterUpdate() {
+        setupDefaultConfig();
+        setupMessages(userMessage("Deploy to Kubernetes"));
+        setupLlmResponse("{\"title\": \"K8s deployment\"}");
+
+        service.generateTitleSync(
+                THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
+
+        verify(eventPublisher).publish(
+                eq(TENANT_ID), eq("thread.title_updated"),
+                eq(Map.of("threadId", THREAD_ID,
+                        "title", "K8s deployment")),
+                eq(EventTarget.forUser(OWNER_ID)));
+    }
+
+    @Test
+    void syncTitleDoesNotPublishEventWhenNull() {
+        setupDefaultConfig();
+        when(messageRepository.findAllByThreadIdOrderByCreatedAtAsc(
+                eq(THREAD_ID), any(Pageable.class)))
+                .thenReturn(Page.empty());
+
+        service.generateTitleSync(
+                THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
+
+        verify(eventPublisher, never()).publish(
+                any(), any(), any(), any());
+    }
+
+    @Test
+    void syncTitleDoesNotPublishWhenDisabled() {
+        ObjectNode config = objectMapper.createObjectNode();
+        config.put(BackgroundTaskConfig.FIELD_AUTO_TITLING_ENABLED, false);
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(config));
+
+        service.generateTitleSync(
+                THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
+
+        verify(eventPublisher, never()).publish(
+                any(), any(), any(), any());
     }
 
     private void setupDefaultConfig() {

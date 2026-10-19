@@ -1,0 +1,362 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { parseSseFrames, type StreamHandlers, type SseFrame } from '../stream';
+
+function makeHandlers(): StreamHandlers & {
+	events: Array<{ type: string; payload: Record<string, unknown> }>;
+	systemGaps: number;
+	shuttingDowns: number;
+	connections: string[];
+	disconnections: Array<'network' | 'unauthorized' | 'closed'>;
+	heartbeats: number;
+} {
+	const events: Array<{ type: string; payload: Record<string, unknown> }> = [];
+	const connections: string[] = [];
+	const disconnections: Array<'network' | 'unauthorized' | 'closed'> = [];
+
+	return {
+		events,
+		systemGaps: 0,
+		shuttingDowns: 0,
+		connections,
+		disconnections,
+		heartbeats: 0,
+		onEvent(event) {
+			events.push({ type: event.type, payload: event.payload });
+		},
+		onSystemGap() {
+			this.systemGaps++;
+		},
+		onShuttingDown() {
+			this.shuttingDowns++;
+		},
+		onConnected(connectionId: string) {
+			connections.push(connectionId);
+		},
+		onDisconnected(reason) {
+			disconnections.push(reason);
+		},
+		onHeartbeat() {
+			this.heartbeats++;
+		}
+	};
+}
+
+describe('parseSseFrames', () => {
+	it('parses a single complete frame', () => {
+		const raw = 'id: 1\nevent: test.event\ndata: {"id":1,"type":"test.event","timestamp":"2026-01-01T00:00:00Z","payload":{"key":"value"}}\n\n';
+		const { frames, remainder } = parseSseFrames(raw, '');
+
+		expect(frames).toHaveLength(1);
+		expect(frames[0].id).toBe('1');
+		expect(frames[0].event).toBe('test.event');
+		expect(frames[0].data).toContain('"key":"value"');
+		expect(remainder).toBe('');
+	});
+
+	it('parses multiple frames', () => {
+		const raw =
+			'id: 1\nevent: a\ndata: {"id":1}\n\n' +
+			'id: 2\nevent: b\ndata: {"id":2}\n\n';
+		const { frames, remainder } = parseSseFrames(raw, '');
+
+		expect(frames).toHaveLength(2);
+		expect(frames[0].event).toBe('a');
+		expect(frames[1].event).toBe('b');
+		expect(remainder).toBe('');
+	});
+
+	it('buffers partial frames', () => {
+		const { frames: frames1, remainder: rem1 } = parseSseFrames('id: 1\nevent: test', '');
+		expect(frames1).toHaveLength(0);
+		expect(rem1).toBe('id: 1\nevent: test');
+
+		const { frames: frames2, remainder: rem2 } = parseSseFrames('\ndata: {"id":1}\n\n', rem1);
+		expect(frames2).toHaveLength(1);
+		expect(frames2[0].id).toBe('1');
+		expect(frames2[0].event).toBe('test');
+		expect(rem2).toBe('');
+	});
+
+	it('recognizes heartbeat comment frames', () => {
+		const raw = ': heartbeat\n\n';
+		const { frames, remainder } = parseSseFrames(raw, '');
+
+		expect(frames).toHaveLength(1);
+		expect(frames[0].id).toBeNull();
+		expect(frames[0].event).toBeNull();
+		expect(frames[0].data).toBeNull();
+		expect(remainder).toBe('');
+	});
+
+	it('handles multi-line data fields', () => {
+		const raw = 'id: 1\nevent: test\ndata: line1\ndata: line2\n\n';
+		const { frames } = parseSseFrames(raw, '');
+
+		expect(frames).toHaveLength(1);
+		expect(frames[0].data).toBe('line1\nline2');
+	});
+
+	it('handles multiple chunks accumulating', () => {
+		const chunk1 = 'id: 5\neve';
+		const { frames: f1, remainder: r1 } = parseSseFrames(chunk1, '');
+		expect(f1).toHaveLength(0);
+
+		const chunk2 = 'nt: thread.title_updated\nda';
+		const { frames: f2, remainder: r2 } = parseSseFrames(chunk2, r1);
+		expect(f2).toHaveLength(0);
+
+		const chunk3 = 'ta: {"id":5,"type":"thread.title_updated","timestamp":"2026-01-01","payload":{"threadId":"t1","title":"Test"}}\n\n';
+		const { frames: f3, remainder: r3 } = parseSseFrames(chunk3, r2);
+		expect(f3).toHaveLength(1);
+		expect(f3[0].id).toBe('5');
+		expect(f3[0].event).toBe('thread.title_updated');
+		expect(r3).toBe('');
+	});
+
+	it('ignores empty frames between double newlines', () => {
+		const raw = '\n\nid: 1\nevent: test\ndata: ok\n\n';
+		const { frames } = parseSseFrames(raw, '');
+
+		expect(frames).toHaveLength(1);
+		expect(frames[0].event).toBe('test');
+	});
+
+	it('returns empty frames for empty input', () => {
+		const { frames, remainder } = parseSseFrames('', '');
+		expect(frames).toHaveLength(0);
+		expect(remainder).toBe('');
+	});
+
+	it('handles frame with only event and no data', () => {
+		const raw = 'event: system.gap\n\n';
+		const { frames } = parseSseFrames(raw, '');
+
+		expect(frames).toHaveLength(1);
+		expect(frames[0].event).toBe('system.gap');
+		expect(frames[0].data).toBeNull();
+	});
+});
+
+describe('connectEventStream', () => {
+	let fetchMock: ReturnType<typeof vi.fn>;
+	let attemptRefreshMock: ReturnType<typeof vi.fn>;
+
+	beforeEach(() => {
+		vi.resetModules();
+		fetchMock = vi.fn();
+		attemptRefreshMock = vi.fn();
+		vi.stubGlobal('fetch', fetchMock);
+		vi.stubGlobal('localStorage', {
+			getItem: vi.fn(() => null),
+			setItem: vi.fn(),
+			removeItem: vi.fn()
+		});
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	function makeStreamBody(chunks: string[]): ReadableStream<Uint8Array> {
+		const encoder = new TextEncoder();
+		let index = 0;
+		return new ReadableStream({
+			pull(controller) {
+				if (index < chunks.length) {
+					controller.enqueue(encoder.encode(chunks[index++]));
+				} else {
+					controller.close();
+				}
+			}
+		});
+	}
+
+	function makeOkResponse(chunks: string[]): Response {
+		return {
+			ok: true,
+			status: 200,
+			body: makeStreamBody(chunks),
+			headers: new Headers({ 'content-type': 'text/event-stream' })
+		} as unknown as Response;
+	}
+
+	it('dispatches regular events', async () => {
+		const sseData = 'id: 1\nevent: thread.title_updated\ndata: {"id":1,"type":"thread.title_updated","timestamp":"2026-01-01T00:00:00Z","payload":{"threadId":"t1","title":"Test"}}\n\n';
+		fetchMock.mockResolvedValue(makeOkResponse([sseData]));
+
+		const { connectEventStream } = await import('../stream');
+		const handlers = makeHandlers();
+		const ac = new AbortController();
+
+		await connectEventStream(null, handlers, ac.signal);
+
+		expect(handlers.events).toHaveLength(1);
+		expect(handlers.events[0].type).toBe('thread.title_updated');
+		expect(handlers.events[0].payload).toEqual({ threadId: 't1', title: 'Test' });
+	});
+
+	it('dispatches system.connected event', async () => {
+		const sseData = 'event: system.connected\ndata: {"payload":{"connectionId":"conn-1"}}\n\n';
+		fetchMock.mockResolvedValue(makeOkResponse([sseData]));
+
+		const { connectEventStream } = await import('../stream');
+		const handlers = makeHandlers();
+		const ac = new AbortController();
+
+		await connectEventStream(null, handlers, ac.signal);
+
+		expect(handlers.connections).toHaveLength(1);
+		expect(handlers.connections[0]).toBe('conn-1');
+	});
+
+	it('dispatches system.gap event', async () => {
+		const sseData = 'event: system.gap\ndata: {}\n\n';
+		fetchMock.mockResolvedValue(makeOkResponse([sseData]));
+
+		const { connectEventStream } = await import('../stream');
+		const handlers = makeHandlers();
+		const ac = new AbortController();
+
+		await connectEventStream(null, handlers, ac.signal);
+
+		expect(handlers.systemGaps).toBe(1);
+	});
+
+	it('dispatches system.shutting_down event', async () => {
+		const sseData = 'event: system.shutting_down\ndata: {}\n\n';
+		fetchMock.mockResolvedValue(makeOkResponse([sseData]));
+
+		const { connectEventStream } = await import('../stream');
+		const handlers = makeHandlers();
+		const ac = new AbortController();
+
+		await connectEventStream(null, handlers, ac.signal);
+
+		expect(handlers.shuttingDowns).toBe(1);
+	});
+
+	it('recognizes heartbeat frames', async () => {
+		const sseData = ': heartbeat\n\n';
+		fetchMock.mockResolvedValue(makeOkResponse([sseData]));
+
+		const { connectEventStream } = await import('../stream');
+		const handlers = makeHandlers();
+		const ac = new AbortController();
+
+		await connectEventStream(null, handlers, ac.signal);
+
+		expect(handlers.heartbeats).toBe(1);
+	});
+
+	it('calls onDisconnected on network error', async () => {
+		fetchMock.mockRejectedValue(new Error('Network failure'));
+
+		const { connectEventStream } = await import('../stream');
+		const handlers = makeHandlers();
+		const ac = new AbortController();
+
+		await connectEventStream(null, handlers, ac.signal);
+
+		expect(handlers.disconnections).toEqual(['network']);
+	});
+
+	it('calls onDisconnected closed when stream ends', async () => {
+		fetchMock.mockResolvedValue(makeOkResponse([]));
+
+		const { connectEventStream } = await import('../stream');
+		const handlers = makeHandlers();
+		const ac = new AbortController();
+
+		await connectEventStream(null, handlers, ac.signal);
+
+		expect(handlers.disconnections).toEqual(['closed']);
+	});
+
+	it('sends Last-Event-ID header when provided', async () => {
+		fetchMock.mockResolvedValue(makeOkResponse([]));
+
+		const { connectEventStream } = await import('../stream');
+		const handlers = makeHandlers();
+		const ac = new AbortController();
+
+		await connectEventStream('42', handlers, ac.signal);
+
+		const callHeaders = fetchMock.mock.calls[0][1].headers;
+		expect(callHeaders['Last-Event-ID']).toBe('42');
+	});
+
+	it('does not send Last-Event-ID when null', async () => {
+		fetchMock.mockResolvedValue(makeOkResponse([]));
+
+		const { connectEventStream } = await import('../stream');
+		const handlers = makeHandlers();
+		const ac = new AbortController();
+
+		await connectEventStream(null, handlers, ac.signal);
+
+		const callHeaders = fetchMock.mock.calls[0][1].headers;
+		expect(callHeaders['Last-Event-ID']).toBeUndefined();
+	});
+
+	it('returns silently when signal is already aborted', async () => {
+		fetchMock.mockRejectedValue(new DOMException('Aborted', 'AbortError'));
+
+		const { connectEventStream } = await import('../stream');
+		const handlers = makeHandlers();
+		const ac = new AbortController();
+		ac.abort();
+
+		await connectEventStream(null, handlers, ac.signal);
+
+		expect(handlers.disconnections).toHaveLength(0);
+	});
+
+	it('handles non-200 response', async () => {
+		fetchMock.mockResolvedValue({
+			ok: false,
+			status: 500,
+			body: null,
+			headers: new Headers()
+		} as unknown as Response);
+
+		const { connectEventStream } = await import('../stream');
+		const handlers = makeHandlers();
+		const ac = new AbortController();
+
+		await connectEventStream(null, handlers, ac.signal);
+
+		expect(handlers.disconnections).toEqual(['network']);
+	});
+
+	it('handles null response body', async () => {
+		fetchMock.mockResolvedValue({
+			ok: true,
+			status: 200,
+			body: null,
+			headers: new Headers()
+		} as unknown as Response);
+
+		const { connectEventStream } = await import('../stream');
+		const handlers = makeHandlers();
+		const ac = new AbortController();
+
+		await connectEventStream(null, handlers, ac.signal);
+
+		expect(handlers.disconnections).toEqual(['closed']);
+	});
+});

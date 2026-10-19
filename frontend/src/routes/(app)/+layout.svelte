@@ -20,6 +20,7 @@
 	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
+	import { eventStore } from '#lib/events/store.svelte.ts';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -30,6 +31,7 @@
 	onMount(() => {
 		chatStore.loadThreads();
 		modelStore.loadModels();
+		eventStore.connect();
 	});
 
 	function toggleSidebar() {

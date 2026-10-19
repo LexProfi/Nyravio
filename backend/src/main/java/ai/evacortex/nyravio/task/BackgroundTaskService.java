@@ -20,6 +20,8 @@ import ai.evacortex.nyravio.chat.ChatThread;
 import ai.evacortex.nyravio.chat.MessageRepository;
 import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.chat.ThreadService;
+import ai.evacortex.nyravio.event.EventPublisher;
+import ai.evacortex.nyravio.event.EventTarget;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.CompletionService;
 import ai.evacortex.nyravio.llm.LlmRole;
@@ -29,6 +31,7 @@ import ai.evacortex.nyravio.llm.StreamEvent;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -57,17 +60,20 @@ public class BackgroundTaskService {
     private final ThreadService threadService;
     private final MessageRepository messageRepository;
     private final ObjectMapper objectMapper;
+    private final EventPublisher eventPublisher;
 
     public BackgroundTaskService(CompletionService completionService,
                                  AdminConfigService adminConfigService,
                                  ThreadService threadService,
                                  MessageRepository messageRepository,
-                                 ObjectMapper objectMapper) {
+                                 ObjectMapper objectMapper,
+                                 EventPublisher eventPublisher) {
         this.completionService = completionService;
         this.adminConfigService = adminConfigService;
         this.threadService = threadService;
         this.messageRepository = messageRepository;
         this.objectMapper = objectMapper;
+        this.eventPublisher = eventPublisher;
     }
 
     public String generateTitleSync(String threadId, String tenantId,
@@ -113,6 +119,9 @@ public class BackgroundTaskService {
         if (title != null) {
             threadService.updateThread(threadId, tenantId, ownerId,
                     title, null, null, null);
+            eventPublisher.publish(tenantId, "thread.title_updated",
+                    Map.of("threadId", threadId, "title", title),
+                    EventTarget.forUser(ownerId));
         }
 
         return title;

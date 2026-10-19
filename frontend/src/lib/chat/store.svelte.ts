@@ -18,6 +18,7 @@ import { api } from '#lib/api/client.ts';
 import { modelStore } from '#lib/model/store.svelte.ts';
 import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
 import { uploadStore } from '#lib/upload/store.svelte.ts';
+import { eventStore } from '#lib/events/store.svelte.ts';
 import { streamCompletion, type StreamCallbacks } from './streaming.ts';
 import type {
 	ThreadSummary,
@@ -39,6 +40,7 @@ let isLoadingMessages: boolean = $state(false);
 let streamingToolCalls: ToolCallInfo[] = $state([]);
 let lastUsage: UsageInfo | null = $state(null);
 let abortController: AbortController | null = null;
+let titleUpdateSubscribed = false;
 
 function activeMessages(): ChatMessage[] {
 	if (!activeThreadId) return [];
@@ -46,6 +48,13 @@ function activeMessages(): ChatMessage[] {
 }
 
 async function loadThreads(): Promise<void> {
+	if (!titleUpdateSubscribed) {
+		titleUpdateSubscribed = true;
+		eventStore.subscribe('thread.title_updated', (event) => {
+			const { threadId, title } = event.payload as { threadId: string; title: string };
+			threads = threads.map((t) => (t.id === threadId ? { ...t, title } : t));
+		});
+	}
 	if (isLoadingThreads) return;
 	isLoadingThreads = true;
 	try {
@@ -454,6 +463,7 @@ function clearOnLogout(): void {
 		abortController.abort();
 		abortController = null;
 	}
+	titleUpdateSubscribed = false;
 	threads = [];
 	activeThreadId = null;
 	messagesCache.clear();

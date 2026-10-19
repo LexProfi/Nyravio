@@ -100,7 +100,7 @@ async function executeRequest<T>(
 	return response.json();
 }
 
-async function attemptRefresh(): Promise<boolean> {
+export async function attemptRefresh(): Promise<boolean> {
 	if (refreshPromise) {
 		return refreshPromise;
 	}

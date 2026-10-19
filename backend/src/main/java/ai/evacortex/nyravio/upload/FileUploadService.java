@@ -14,6 +14,8 @@
  */
 package ai.evacortex.nyravio.upload;
 
+import ai.evacortex.nyravio.event.EventPublisher;
+import ai.evacortex.nyravio.event.EventTarget;
 import ai.evacortex.nyravio.storage.ContentTypeDetector;
 import ai.evacortex.nyravio.storage.FileStorageException;
 import ai.evacortex.nyravio.storage.FileSizeLimitExceededException;
@@ -23,6 +25,7 @@ import ai.evacortex.nyravio.storage.StoragePath;
 import ai.evacortex.nyravio.storage.StorageScope;
 import java.io.IOException;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -38,13 +41,16 @@ public class FileUploadService {
     private final FileStorageService storageService;
     private final FileUploadRepository repository;
     private final FileStorageProperties storageProperties;
+    private final EventPublisher eventPublisher;
 
     public FileUploadService(FileStorageService storageService,
                              FileUploadRepository repository,
-                             FileStorageProperties storageProperties) {
+                             FileStorageProperties storageProperties,
+                             EventPublisher eventPublisher) {
         this.storageService = storageService;
         this.repository = repository;
         this.storageProperties = storageProperties;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -83,6 +89,13 @@ public class FileUploadService {
             }
             throw e;
         }
+
+        eventPublisher.publish(tenantId, "upload.completed",
+                Map.of("fileId", entity.getId(),
+                        "filename", entity.getOriginalFilename(),
+                        "size", entity.getFileSize(),
+                        "contentType", entity.getContentType()),
+                EventTarget.forUser(userId));
 
         return FileUploadResponse.from(entity);
     }
