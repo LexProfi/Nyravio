@@ -15,12 +15,15 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { toast } from 'svelte-sonner';
 	import Sidebar from '#lib/layouts/Sidebar.svelte';
 	import AppHeader from '#lib/layouts/AppHeader.svelte';
 	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { eventStore } from '#lib/events/store.svelte.ts';
+	import { notificationStore } from '#lib/notifications/store.svelte.ts';
+	import { mapEventToNotification } from '#lib/notifications/bridge.ts';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -28,10 +31,26 @@
 
 	const showHeader = $derived(!breakpointStore.hasPersistentSidebar);
 
+	const TOAST_DISPATCH: Record<string, typeof toast.info> = {
+		info: toast.info,
+		success: toast.success,
+		warning: toast.warning,
+		error: toast.error
+	};
+
 	onMount(() => {
 		chatStore.loadThreads();
 		modelStore.loadModels();
 		eventStore.connect();
+
+		eventStore.subscribe('*', (event) => {
+			if (event.type.startsWith('system.')) return;
+			const notification = mapEventToNotification(event);
+			if (!notification) return;
+			notificationStore.add(notification);
+			const toastFn = TOAST_DISPATCH[notification.severity] ?? toast.info;
+			toastFn(notification.title, { description: notification.description });
+		});
 	});
 
 	function toggleSidebar() {

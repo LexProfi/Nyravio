@@ -15,6 +15,8 @@
 <script lang="ts">
 	import ModelPicker from '#lib/components/ModelPicker.svelte';
 	import ContextUsageIndicator from '#lib/components/ContextUsageIndicator.svelte';
+	import ConnectionIndicator from '#lib/notifications/ConnectionIndicator.svelte';
+	import NotificationBell from '#lib/notifications/NotificationBell.svelte';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
 
@@ -55,6 +57,9 @@
 	<ContextUsageIndicator usage={chatStore.lastUsage} {contextWindow} />
 
 	<div class="header-spacer"></div>
+
+	<ConnectionIndicator />
+	<NotificationBell />
 </header>
 
 <style>

@@ -22,6 +22,7 @@
 	import { scrollPositionStore } from '#lib/stores/scrollPosition.svelte.ts';
 	import { messageRatingsStore } from '#lib/stores/messageRatings.svelte.ts';
 	import { eventStore } from '#lib/events/store.svelte.ts';
+	import { notificationStore } from '#lib/notifications/store.svelte.ts';
 	import Button from '#lib/components/Button.svelte';
 	import ConversationList from '#lib/components/ConversationList.svelte';
 
@@ -41,6 +42,7 @@
 
 	async function handleLogout() {
 		eventStore.clearOnLogout();
+		notificationStore.clearOnLogout();
 		chatStore.clearOnLogout();
 		modelStore.clearOnLogout();
 		scrollPositionStore.clearAll();
