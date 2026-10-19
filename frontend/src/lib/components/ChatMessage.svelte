@@ -175,11 +175,7 @@
 				<div class="image-attachments">
 					{#each imageAttachments as img (img.fileId)}
 						{#if imageUrls[img.fileId]}
-							<img
-								src={imageUrls[img.fileId]}
-								alt={img.originalFilename}
-								class="inline-image"
-							/>
+							<img src={imageUrls[img.fileId]} alt={img.originalFilename} class="inline-image" />
 						{/if}
 					{/each}
 				</div>

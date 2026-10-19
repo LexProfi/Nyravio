@@ -41,12 +41,7 @@ export interface FileUploadResponse {
 export const MAX_FILE_SIZE = 100 * 1024 * 1024;
 export const MAX_FILES_PER_MESSAGE = 10;
 
-const IMAGE_TYPES = new Set([
-	'image/png',
-	'image/jpeg',
-	'image/gif',
-	'image/webp'
-]);
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
 export function isImageType(contentType: string): boolean {
 	return IMAGE_TYPES.has(contentType);

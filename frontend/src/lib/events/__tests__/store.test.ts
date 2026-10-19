@@ -58,9 +58,11 @@ describe('eventStore.subscribe', () => {
 		const received: RealtimeEvent[] = [];
 		store.subscribe('test.event', (e) => received.push(e));
 
-		connectMock.mockImplementation(async (_lastId: unknown, handlers: { onEvent: (e: RealtimeEvent) => void }) => {
-			handlers.onEvent(makeEvent('test.event'));
-		});
+		connectMock.mockImplementation(
+			async (_lastId: unknown, handlers: { onEvent: (e: RealtimeEvent) => void }) => {
+				handlers.onEvent(makeEvent('test.event'));
+			}
+		);
 
 		store.connect();
 		await vi.waitFor(() => expect(received).toHaveLength(1));
@@ -76,9 +78,11 @@ describe('eventStore.subscribe', () => {
 		const received: RealtimeEvent[] = [];
 		const unsub = store.subscribe('test.event', (e) => received.push(e));
 
-		connectMock.mockImplementation(async (_lastId: unknown, handlers: { onEvent: (e: RealtimeEvent) => void }) => {
-			handlers.onEvent(makeEvent('test.event', 1));
-		});
+		connectMock.mockImplementation(
+			async (_lastId: unknown, handlers: { onEvent: (e: RealtimeEvent) => void }) => {
+				handlers.onEvent(makeEvent('test.event', 1));
+			}
+		);
 
 		store.connect();
 		await vi.waitFor(() => expect(received).toHaveLength(1));
@@ -86,9 +90,11 @@ describe('eventStore.subscribe', () => {
 
 		unsub();
 
-		connectMock.mockImplementation(async (_lastId: unknown, handlers: { onEvent: (e: RealtimeEvent) => void }) => {
-			handlers.onEvent(makeEvent('test.event', 2));
-		});
+		connectMock.mockImplementation(
+			async (_lastId: unknown, handlers: { onEvent: (e: RealtimeEvent) => void }) => {
+				handlers.onEvent(makeEvent('test.event', 2));
+			}
+		);
 
 		store.connect();
 		await vi.waitFor(() => expect(connectMock).toHaveBeenCalledTimes(2));
@@ -102,9 +108,11 @@ describe('eventStore.subscribe', () => {
 		const received: RealtimeEvent[] = [];
 		store.subscribe('*', (e) => received.push(e));
 
-		connectMock.mockImplementation(async (_lastId: unknown, handlers: { onEvent: (e: RealtimeEvent) => void }) => {
-			handlers.onEvent(makeEvent('any.event'));
-		});
+		connectMock.mockImplementation(
+			async (_lastId: unknown, handlers: { onEvent: (e: RealtimeEvent) => void }) => {
+				handlers.onEvent(makeEvent('any.event'));
+			}
+		);
 
 		store.connect();
 		await vi.waitFor(() => expect(received).toHaveLength(1));
@@ -121,9 +129,11 @@ describe('eventStore.subscribe', () => {
 		});
 		store.subscribe('test.event', (e) => received.push(e));
 
-		connectMock.mockImplementation(async (_lastId: unknown, handlers: { onEvent: (e: RealtimeEvent) => void }) => {
-			handlers.onEvent(makeEvent('test.event'));
-		});
+		connectMock.mockImplementation(
+			async (_lastId: unknown, handlers: { onEvent: (e: RealtimeEvent) => void }) => {
+				handlers.onEvent(makeEvent('test.event'));
+			}
+		);
 
 		store.connect();
 		await vi.waitFor(() => expect(received).toHaveLength(1));
@@ -150,10 +160,12 @@ describe('eventStore.connectionState', () => {
 	it('transitions to connected on system.connected', async () => {
 		const store = await importStore();
 
-		connectMock.mockImplementation(async (_lastId: unknown, handlers: { onConnected: (id: string) => void }) => {
-			handlers.onConnected('conn-1');
-			return new Promise<void>(() => {});
-		});
+		connectMock.mockImplementation(
+			async (_lastId: unknown, handlers: { onConnected: (id: string) => void }) => {
+				handlers.onConnected('conn-1');
+				return new Promise<void>(() => {});
+			}
+		);
 
 		store.connect();
 		await vi.waitFor(() => expect(store.connectionState).toBe('connected'));
@@ -190,10 +202,12 @@ describe('eventStore.disconnect', () => {
 		const store = await importStore();
 		let capturedSignal: AbortSignal | null = null;
 
-		connectMock.mockImplementation(async (_lastId: unknown, _handlers: unknown, signal: AbortSignal) => {
-			capturedSignal = signal;
-			return new Promise<void>(() => {});
-		});
+		connectMock.mockImplementation(
+			async (_lastId: unknown, _handlers: unknown, signal: AbortSignal) => {
+				capturedSignal = signal;
+				return new Promise<void>(() => {});
+			}
+		);
 
 		store.connect();
 		await vi.waitFor(() => expect(capturedSignal).not.toBeNull());
@@ -211,9 +225,11 @@ describe('eventStore.clearOnLogout', () => {
 
 		store.clearOnLogout();
 
-		connectMock.mockImplementation(async (_lastId: unknown, handlers: { onEvent: (e: RealtimeEvent) => void }) => {
-			handlers.onEvent(makeEvent('test.event'));
-		});
+		connectMock.mockImplementation(
+			async (_lastId: unknown, handlers: { onEvent: (e: RealtimeEvent) => void }) => {
+				handlers.onEvent(makeEvent('test.event'));
+			}
+		);
 
 		store.connect();
 		await vi.waitFor(() => expect(connectMock).toHaveBeenCalledTimes(1));

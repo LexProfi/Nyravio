@@ -102,9 +102,12 @@ describe('upload store', () => {
 		const file = makeFile('test.txt', 1024);
 		uploadStore.addFiles([file]);
 
-		await vi.waitFor(() => {
-			expect(uploadStore.files[0]?.state).toBe('ready');
-		}, { timeout: 2000 });
+		await vi.waitFor(
+			() => {
+				expect(uploadStore.files[0]?.state).toBe('ready');
+			},
+			{ timeout: 2000 }
+		);
 
 		const ids = uploadStore.getReadyFileIds();
 		expect(ids).toEqual(['server-file-1']);
@@ -130,29 +133,33 @@ describe('upload store', () => {
 
 	it('retryFile resets failed state and re-uploads', async () => {
 		const { uploadFile } = await import('#lib/api/client.ts');
-		vi.mocked(uploadFile)
-			.mockRejectedValueOnce(new Error('Network error'))
-			.mockResolvedValueOnce({
-				id: 'server-file-retry',
-				originalFilename: 'test.txt',
-				fileSize: 1024,
-				contentType: 'text/plain',
-				status: 'READY',
-				createdAt: '2026-10-19T00:00:00Z'
-			});
+		vi.mocked(uploadFile).mockRejectedValueOnce(new Error('Network error')).mockResolvedValueOnce({
+			id: 'server-file-retry',
+			originalFilename: 'test.txt',
+			fileSize: 1024,
+			contentType: 'text/plain',
+			status: 'READY',
+			createdAt: '2026-10-19T00:00:00Z'
+		});
 
 		const file = makeFile('test.txt', 1024);
 		uploadStore.addFiles([file]);
 
-		await vi.waitFor(() => {
-			expect(uploadStore.files[0]?.state).toBe('failed');
-		}, { timeout: 2000 });
+		await vi.waitFor(
+			() => {
+				expect(uploadStore.files[0]?.state).toBe('failed');
+			},
+			{ timeout: 2000 }
+		);
 
 		uploadStore.retryFile(uploadStore.files[0].localId);
 
-		await vi.waitFor(() => {
-			expect(uploadStore.files[0]?.state).toBe('ready');
-		}, { timeout: 2000 });
+		await vi.waitFor(
+			() => {
+				expect(uploadStore.files[0]?.state).toBe('ready');
+			},
+			{ timeout: 2000 }
+		);
 
 		expect(uploadStore.files[0].serverId).toBe('server-file-retry');
 	});

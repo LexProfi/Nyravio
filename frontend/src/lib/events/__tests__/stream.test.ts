@@ -58,7 +58,8 @@ function makeHandlers(): StreamHandlers & {
 
 describe('parseSseFrames', () => {
 	it('parses a single complete frame', () => {
-		const raw = 'id: 1\nevent: test.event\ndata: {"id":1,"type":"test.event","timestamp":"2026-01-01T00:00:00Z","payload":{"key":"value"}}\n\n';
+		const raw =
+			'id: 1\nevent: test.event\ndata: {"id":1,"type":"test.event","timestamp":"2026-01-01T00:00:00Z","payload":{"key":"value"}}\n\n';
 		const { frames, remainder } = parseSseFrames(raw, '');
 
 		expect(frames).toHaveLength(1);
@@ -69,9 +70,7 @@ describe('parseSseFrames', () => {
 	});
 
 	it('parses multiple frames', () => {
-		const raw =
-			'id: 1\nevent: a\ndata: {"id":1}\n\n' +
-			'id: 2\nevent: b\ndata: {"id":2}\n\n';
+		const raw = 'id: 1\nevent: a\ndata: {"id":1}\n\n' + 'id: 2\nevent: b\ndata: {"id":2}\n\n';
 		const { frames, remainder } = parseSseFrames(raw, '');
 
 		expect(frames).toHaveLength(2);
@@ -120,7 +119,8 @@ describe('parseSseFrames', () => {
 		const { frames: f2, remainder: r2 } = parseSseFrames(chunk2, r1);
 		expect(f2).toHaveLength(0);
 
-		const chunk3 = 'ta: {"id":5,"type":"thread.title_updated","timestamp":"2026-01-01","payload":{"threadId":"t1","title":"Test"}}\n\n';
+		const chunk3 =
+			'ta: {"id":5,"type":"thread.title_updated","timestamp":"2026-01-01","payload":{"threadId":"t1","title":"Test"}}\n\n';
 		const { frames: f3, remainder: r3 } = parseSseFrames(chunk3, r2);
 		expect(f3).toHaveLength(1);
 		expect(f3[0].id).toBe('5');
@@ -194,7 +194,8 @@ describe('connectEventStream', () => {
 	}
 
 	it('dispatches regular events', async () => {
-		const sseData = 'id: 1\nevent: thread.title_updated\ndata: {"id":1,"type":"thread.title_updated","timestamp":"2026-01-01T00:00:00Z","payload":{"threadId":"t1","title":"Test"}}\n\n';
+		const sseData =
+			'id: 1\nevent: thread.title_updated\ndata: {"id":1,"type":"thread.title_updated","timestamp":"2026-01-01T00:00:00Z","payload":{"threadId":"t1","title":"Test"}}\n\n';
 		fetchMock.mockResolvedValue(makeOkResponse([sseData]));
 
 		const { connectEventStream } = await import('../stream');

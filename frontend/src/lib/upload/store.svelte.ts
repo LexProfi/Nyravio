@@ -90,7 +90,9 @@ function retryFile(localId: string): void {
 	if (attachment.state !== 'failed') return;
 
 	files = files.map((f) =>
-		f.localId === localId ? { ...f, state: 'pending' as UploadState, progress: 0, speed: 0, error: null } : f
+		f.localId === localId
+			? { ...f, state: 'pending' as UploadState, progress: 0, speed: 0, error: null }
+			: f
 	);
 
 	startUpload(localId);
