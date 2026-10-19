@@ -17,6 +17,7 @@
 	import { renderMarkdown } from '#lib/chat/markdown.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { isImageType } from '#lib/upload/types.ts';
+	import { fetchFileUrl } from '#lib/api/client.ts';
 	import ThinkingBlock from './ThinkingBlock.svelte';
 	import CodeBlock from './CodeBlock.svelte';
 	import ToolCallBlock from './ToolCallBlock.svelte';
@@ -50,6 +51,38 @@
 	const attachments = $derived(message?.attachments ?? []);
 	const imageAttachments = $derived(attachments.filter((a) => isImageType(a.contentType)));
 	const fileAttachments = $derived(attachments.filter((a) => !isImageType(a.contentType)));
+
+	let imageUrls = $state<Record<string, string>>({});
+
+	$effect(() => {
+		const images = imageAttachments;
+		if (images.length === 0) return;
+
+		const urls: Record<string, string> = {};
+		let cancelled = false;
+
+		for (const img of images) {
+			fetchFileUrl(img.fileId)
+				.then((blobUrl) => {
+					if (cancelled) {
+						URL.revokeObjectURL(blobUrl);
+						return;
+					}
+					urls[img.fileId] = blobUrl;
+					imageUrls = { ...urls };
+				})
+				.catch(() => {
+					// Image load failed — skip silently
+				});
+		}
+
+		return () => {
+			cancelled = true;
+			for (const url of Object.values(urls)) {
+				URL.revokeObjectURL(url);
+			}
+		};
+	});
 
 	const parsed = $derived(renderMarkdown(displayContent));
 
@@ -141,12 +174,13 @@
 			{#if imageAttachments.length > 0}
 				<div class="image-attachments">
 					{#each imageAttachments as img (img.fileId)}
-						<img
-							src="/api/files/{img.fileId}/content"
-							alt={img.originalFilename}
-							class="inline-image"
-							loading="lazy"
-						/>
+						{#if imageUrls[img.fileId]}
+							<img
+								src={imageUrls[img.fileId]}
+								alt={img.originalFilename}
+								class="inline-image"
+							/>
+						{/if}
 					{/each}
 				</div>
 			{/if}

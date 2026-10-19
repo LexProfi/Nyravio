@@ -23,14 +23,19 @@ import ai.evacortex.nyravio.chat.MessageService;
 import ai.evacortex.nyravio.chat.ThreadService;
 import ai.evacortex.nyravio.task.BackgroundTaskService;
 import ai.evacortex.nyravio.tenant.TenantContext;
+import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import ai.evacortex.nyravio.upload.FileUploadStatus;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -40,6 +45,7 @@ import reactor.core.publisher.Flux;
 public class ChatCompletionHandler {
 
     static final String CHAT_ID_KEY = "chat_id";
+    static final int MAX_FILES_PER_MESSAGE = 10;
     static final long AUTO_TITLE_MIN_MESSAGES = 2;
 
     private static final Logger log =
@@ -126,20 +132,27 @@ public class ChatCompletionHandler {
         if (fileIds == null || fileIds.isEmpty()) {
             return;
         }
+        Set<String> validFileIds = fileUploadRepository
+                .findAllByIdInAndTenantIdAndOwnerIdAndStatus(
+                        fileIds, tenantId, ownerId,
+                        FileUploadStatus.READY)
+                .stream()
+                .map(FileUpload::getId)
+                .collect(Collectors.toSet());
+
+        List<MessageAttachment> attachments = new ArrayList<>();
         int order = 0;
         for (String fileId : fileIds) {
-            boolean exists = fileUploadRepository
-                    .findByIdAndTenantIdAndOwnerIdAndStatus(
-                            fileId, tenantId, ownerId,
-                            FileUploadStatus.READY)
-                    .isPresent();
-            if (!exists) {
-                log.warn("Skipping attachment: file {} not found or not "
-                        + "owned by user", fileId);
+            if (!validFileIds.contains(fileId)) {
+                log.warn("Skipping attachment: file {} not found or "
+                        + "not owned by user", fileId);
                 continue;
             }
-            attachmentRepository.save(
+            attachments.add(
                     new MessageAttachment(messageId, fileId, order++));
+        }
+        if (!attachments.isEmpty()) {
+            attachmentRepository.saveAll(attachments);
         }
     }
 
@@ -199,10 +212,16 @@ public class ChatCompletionHandler {
         if (raw == null || raw.isBlank()) {
             return List.of();
         }
-        return Arrays.stream(raw.split(","))
-                .map(String::trim)
-                .filter(s -> !s.isEmpty())
-                .toList();
+        List<String> ids = new LinkedHashSet<>(
+                Arrays.stream(raw.split(","))
+                        .map(String::trim)
+                        .filter(s -> !s.isEmpty())
+                        .toList()
+        ).stream().toList();
+        if (ids.size() > MAX_FILES_PER_MESSAGE) {
+            return ids.subList(0, MAX_FILES_PER_MESSAGE);
+        }
+        return ids;
     }
 
     static String extractLastUserContent(List<MessageEntry> messages) {

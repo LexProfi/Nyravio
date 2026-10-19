@@ -86,7 +86,8 @@ public class MessageController {
                         claims.subject(), pageable);
 
         Map<String, List<AttachmentInfo>> attachmentsByMessage =
-                buildAttachmentMap(messagePage.getContent());
+                buildAttachmentMap(messagePage.getContent(),
+                        claims.tenantId());
 
         Page<MessageResponse> page = messagePage.map(m ->
                 MessageResponse.from(m,
@@ -96,7 +97,7 @@ public class MessageController {
     }
 
     private Map<String, List<AttachmentInfo>> buildAttachmentMap(
-            List<ChatMessage> messages) {
+            List<ChatMessage> messages, String tenantId) {
         if (messages.isEmpty()) {
             return Map.of();
         }
@@ -105,7 +106,7 @@ public class MessageController {
                 .collect(Collectors.toSet());
 
         List<MessageAttachment> allAttachments =
-                attachmentRepository.findAllByIdMessageIdIn(messageIds);
+                attachmentRepository.findAllByIdMessageIdInOrderByDisplayOrderAsc(messageIds);
         if (allAttachments.isEmpty()) {
             return Map.of();
         }
@@ -114,9 +115,11 @@ public class MessageController {
                 .map(MessageAttachment::getFileId)
                 .collect(Collectors.toSet());
         Map<String, FileUpload> filesById = fileUploadRepository
-                .findAllByIdInAndStatus(fileIds, FileUploadStatus.READY)
+                .findAllByIdInAndTenantIdAndStatus(fileIds, tenantId,
+                        FileUploadStatus.READY)
                 .stream()
-                .collect(Collectors.toMap(FileUpload::getId, f -> f));
+                .collect(Collectors.toMap(FileUpload::getId, f -> f,
+                        (a, b) -> a));
 
         Map<String, List<AttachmentInfo>> result = new HashMap<>();
         for (MessageAttachment ma : allAttachments) {

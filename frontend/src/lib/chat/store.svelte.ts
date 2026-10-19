@@ -17,6 +17,7 @@ import { SvelteMap } from 'svelte/reactivity';
 import { api } from '#lib/api/client.ts';
 import { modelStore } from '#lib/model/store.svelte.ts';
 import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
+import { uploadStore } from '#lib/upload/store.svelte.ts';
 import { streamCompletion, type StreamCallbacks } from './streaming.ts';
 import type {
 	ThreadSummary,
@@ -461,6 +462,7 @@ function clearOnLogout(): void {
 	streamingToolCalls = [];
 	lastUsage = null;
 	isStreaming = false;
+	uploadStore.clearAll();
 	preferencesStore.clearOnLogout();
 }
 

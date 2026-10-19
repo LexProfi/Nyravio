@@ -94,10 +94,7 @@
 
 	function send() {
 		const trimmed = value.trim();
-		const hasContent = trimmed.length > 0;
-		const hasFiles = uploadStore.hasFiles && uploadStore.allReady;
-
-		if ((!hasContent && !hasFiles) || isStreaming || disabled || uploadStore.hasPending) return;
+		if (!trimmed || isStreaming || disabled || uploadStore.hasPending) return;
 
 		const fileIds = uploadStore.getReadyFileIds();
 		onsend(trimmed, fileIds.length > 0 ? fileIds : undefined);
@@ -114,10 +111,7 @@
 	}
 
 	const canSend = $derived(
-		(value.trim().length > 0 || (uploadStore.hasFiles && uploadStore.allReady)) &&
-			!isStreaming &&
-			!disabled &&
-			!uploadStore.hasPending
+		value.trim().length > 0 && !isStreaming && !disabled && !uploadStore.hasPending
 	);
 </script>
 

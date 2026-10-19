@@ -22,5 +22,5 @@ public interface MessageAttachmentRepository extends JpaRepository<MessageAttach
 
     List<MessageAttachment> findAllByIdMessageIdOrderByDisplayOrderAsc(String messageId);
 
-    List<MessageAttachment> findAllByIdMessageIdIn(Collection<String> messageIds);
+    List<MessageAttachment> findAllByIdMessageIdInOrderByDisplayOrderAsc(Collection<String> messageIds);
 }

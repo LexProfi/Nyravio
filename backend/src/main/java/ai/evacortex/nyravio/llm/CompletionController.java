@@ -166,8 +166,14 @@ public class CompletionController {
                 auxiliaryFields.put("session_id", body.sessionId());
             }
             if (body.fileIds() != null && !body.fileIds().isEmpty()) {
-                auxiliaryFields.put("file_ids",
-                        String.join(",", body.fileIds()));
+                List<String> safeIds = body.fileIds().stream()
+                        .filter(id -> id != null && !id.isBlank()
+                                && !id.contains(","))
+                        .toList();
+                if (!safeIds.isEmpty()) {
+                    auxiliaryFields.put("file_ids",
+                            String.join(",", safeIds));
+                }
             }
         }
 

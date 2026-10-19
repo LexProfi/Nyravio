@@ -26,11 +26,18 @@
 		onretry?: (localId: string) => void;
 	} = $props();
 
-	const truncatedName = $derived(
-		attachment.name.length > 24
-			? attachment.name.slice(0, 20) + '…' + attachment.name.slice(attachment.name.lastIndexOf('.'))
-			: attachment.name
-	);
+	const truncatedName = $derived.by(() => {
+		if (attachment.name.length <= 24) return attachment.name;
+		const dotIndex = attachment.name.lastIndexOf('.');
+		if (dotIndex > 0 && dotIndex < attachment.name.length - 1) {
+			const ext = attachment.name.slice(dotIndex);
+			const maxBase = 24 - ext.length - 1;
+			if (maxBase > 3) {
+				return attachment.name.slice(0, maxBase) + '…' + ext;
+			}
+		}
+		return attachment.name.slice(0, 23) + '…';
+	});
 
 	const iconType = $derived(getFileTypeIcon(attachment.contentType));
 	const sizeLabel = $derived(formatFileSize(attachment.size));
@@ -164,7 +171,7 @@
 	}
 
 	.chip-meta {
-		font-size: 11px;
+		font-size: var(--font-size-xs);
 		color: var(--color-text-tertiary);
 	}
 

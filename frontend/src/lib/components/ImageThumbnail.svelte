@@ -134,4 +134,12 @@
 		outline: 2px solid var(--color-border-focus);
 		outline-offset: 1px;
 	}
+
+	@media (hover: none) {
+		.thumbnail-remove {
+			opacity: 1;
+			width: 28px;
+			height: 28px;
+		}
+	}
 </style>

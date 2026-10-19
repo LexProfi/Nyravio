@@ -66,7 +66,7 @@
 	</div>
 
 	<div class="card-info">
-		<span class="card-name">{attachment.originalFilename}</span>
+		<span class="card-name" title={attachment.originalFilename}>{attachment.originalFilename}</span>
 		<span class="card-size">{sizeLabel}</span>
 	</div>
 

@@ -140,11 +140,25 @@ export function uploadFile(
 	onProgress: (loaded: number, total: number) => void,
 	signal: AbortSignal
 ): Promise<FileUploadResponse> {
+	return doUploadFile(file, onProgress, signal, false);
+}
+
+function doUploadFile(
+	file: File,
+	onProgress: (loaded: number, total: number) => void,
+	signal: AbortSignal,
+	isRetry: boolean
+): Promise<FileUploadResponse> {
+	if (signal.aborted) {
+		return Promise.reject(new DOMException('Upload cancelled', 'AbortError'));
+	}
+
 	return new Promise((resolve, reject) => {
 		const xhr = new XMLHttpRequest();
 		const url = `${BASE_URL}/api/files`;
 
-		signal.addEventListener('abort', () => xhr.abort());
+		const onAbort = () => xhr.abort();
+		signal.addEventListener('abort', onAbort);
 
 		xhr.upload.onprogress = (event) => {
 			if (event.lengthComputable) {
@@ -153,26 +167,47 @@ export function uploadFile(
 		};
 
 		xhr.onload = () => {
+			signal.removeEventListener('abort', onAbort);
 			if (xhr.status === 201) {
 				try {
 					resolve(JSON.parse(xhr.responseText) as FileUploadResponse);
 				} catch {
 					reject(new NetworkError('Failed to parse upload response'));
 				}
+			} else if (xhr.status === 401 && !isRetry) {
+				attemptRefresh()
+					.then((refreshed) => {
+						if (refreshed) {
+							doUploadFile(file, onProgress, signal, true).then(resolve, reject);
+						} else {
+							onAuthFailure();
+							reject(new HttpError(401, { status: 401, message: 'Session expired' }));
+						}
+					})
+					.catch(() => {
+						onAuthFailure();
+						reject(new HttpError(401, { status: 401, message: 'Session expired' }));
+					});
 			} else {
-				let message = xhr.statusText;
+				let message = xhr.statusText || `HTTP ${xhr.status}`;
 				try {
 					const body = JSON.parse(xhr.responseText);
 					if (body.message) message = body.message;
 				} catch {
-					// use statusText
+					// use statusText fallback
 				}
 				reject(new HttpError(xhr.status, { status: xhr.status, message }));
 			}
 		};
 
-		xhr.onerror = () => reject(new NetworkError('Upload failed'));
-		xhr.onabort = () => reject(new DOMException('Upload cancelled', 'AbortError'));
+		xhr.onerror = () => {
+			signal.removeEventListener('abort', onAbort);
+			reject(new NetworkError('Upload failed'));
+		};
+		xhr.onabort = () => {
+			signal.removeEventListener('abort', onAbort);
+			reject(new DOMException('Upload cancelled', 'AbortError'));
+		};
 
 		xhr.open('POST', url);
 		xhr.setRequestHeader(CSRF_HEADER, CSRF_VALUE);
@@ -189,33 +224,91 @@ export function uploadFile(
 
 export async function downloadFile(fileId: string, filename: string): Promise<void> {
 	const url = `${BASE_URL}/api/files/${encodeURIComponent(fileId)}/content`;
-	const headers: Record<string, string> = {
-		[CSRF_HEADER]: CSRF_VALUE
-	};
-	const token = getAccessToken();
-	if (token) {
-		headers['Authorization'] = `Bearer ${token}`;
+
+	async function doFetch(isRetry: boolean): Promise<Response> {
+		const headers: Record<string, string> = {
+			[CSRF_HEADER]: CSRF_VALUE
+		};
+		const token = getAccessToken();
+		if (token) {
+			headers['Authorization'] = `Bearer ${token}`;
+		}
+
+		let response: Response;
+		try {
+			response = await fetch(url, { headers });
+		} catch {
+			throw new NetworkError('Download failed');
+		}
+
+		if (response.status === 401 && !isRetry) {
+			const refreshed = await attemptRefresh();
+			if (refreshed) {
+				return doFetch(true);
+			}
+			onAuthFailure();
+			throw new HttpError(401, { status: 401, message: 'Session expired' });
+		}
+
+		if (!response.ok) {
+			const errorBody = await parseErrorBody(response);
+			throw new HttpError(response.status, errorBody);
+		}
+
+		return response;
 	}
 
-	let response: Response;
-	try {
-		response = await fetch(url, { headers });
-	} catch {
-		throw new NetworkError('Download failed');
-	}
-
-	if (!response.ok) {
-		const errorBody = await parseErrorBody(response);
-		throw new HttpError(response.status, errorBody);
-	}
-
+	const response = await doFetch(false);
 	const blob = await response.blob();
 	const objectUrl = URL.createObjectURL(blob);
 	const anchor = document.createElement('a');
 	anchor.href = objectUrl;
 	anchor.download = filename;
+	document.body.appendChild(anchor);
 	anchor.click();
+	document.body.removeChild(anchor);
 	URL.revokeObjectURL(objectUrl);
+}
+
+export async function fetchFileUrl(fileId: string): Promise<string> {
+	const url = `${BASE_URL}/api/files/${encodeURIComponent(fileId)}/content`;
+
+	async function doFetch(isRetry: boolean): Promise<Response> {
+		const headers: Record<string, string> = {
+			[CSRF_HEADER]: CSRF_VALUE
+		};
+		const token = getAccessToken();
+		if (token) {
+			headers['Authorization'] = `Bearer ${token}`;
+		}
+
+		let response: Response;
+		try {
+			response = await fetch(url, { headers });
+		} catch {
+			throw new NetworkError('Failed to load file');
+		}
+
+		if (response.status === 401 && !isRetry) {
+			const refreshed = await attemptRefresh();
+			if (refreshed) {
+				return doFetch(true);
+			}
+			onAuthFailure();
+			throw new HttpError(401, { status: 401, message: 'Session expired' });
+		}
+
+		if (!response.ok) {
+			const errorBody = await parseErrorBody(response);
+			throw new HttpError(response.status, errorBody);
+		}
+
+		return response;
+	}
+
+	const response = await doFetch(false);
+	const blob = await response.blob();
+	return URL.createObjectURL(blob);
 }
 
 export const api = {

@@ -29,13 +29,6 @@ export interface FileAttachment {
 	thumbnailUrl: string | null;
 }
 
-export interface AttachmentInfo {
-	fileId: string;
-	originalFilename: string;
-	fileSize: number;
-	contentType: string;
-}
-
 export interface FileUploadResponse {
 	id: string;
 	originalFilename: string;
@@ -52,8 +45,7 @@ const IMAGE_TYPES = new Set([
 	'image/png',
 	'image/jpeg',
 	'image/gif',
-	'image/webp',
-	'image/svg+xml'
+	'image/webp'
 ]);
 
 export function isImageType(contentType: string): boolean {
@@ -61,9 +53,11 @@ export function isImageType(contentType: string): boolean {
 }
 
 export function formatFileSize(bytes: number): string {
+	if (bytes === 0) return '0 B';
 	if (bytes < 1024) return `${bytes} B`;
 	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+	if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+	return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }
 
 export function getFileTypeIcon(contentType: string): string {
