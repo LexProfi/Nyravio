@@ -71,6 +71,7 @@ describe('chatStore.loadThreads', () => {
 				title: 'First chat',
 				createdAt: '2026-01-01T00:00:00Z',
 				updatedAt: '2026-01-01T01:00:00Z',
+				pinned: false,
 				archived: false
 			}
 		];
@@ -205,6 +206,7 @@ describe('chatStore.archiveThread', () => {
 				title: 'Chat',
 				createdAt: '2026-01-01T00:00:00Z',
 				updatedAt: '2026-01-01T01:00:00Z',
+				pinned: false,
 				archived: false
 			}
 		];
@@ -279,5 +281,157 @@ describe('chatStore.editAndResend', () => {
 	it('throws when no active thread', async () => {
 		const { chatStore } = await import('../store.svelte');
 		await expect(chatStore.editAndResend('msg-1', 'new text')).rejects.toThrow('No active thread');
+	});
+});
+
+describe('chatStore.renameThread', () => {
+	it('updates thread title in local state', async () => {
+		const threads = [
+			{
+				id: 't1',
+				title: 'Old title',
+				createdAt: '2026-01-01T00:00:00Z',
+				updatedAt: '2026-01-01T01:00:00Z',
+				pinned: false,
+				archived: false
+			}
+		];
+
+		fetchMock
+			.mockResolvedValueOnce(mockFetchJson(mockPageResponse(threads)))
+			.mockResolvedValueOnce(mockFetchJson({ ...threads[0], title: 'New title' }));
+
+		const { chatStore } = await import('../store.svelte');
+		await chatStore.loadThreads();
+		await chatStore.renameThread('t1', 'New title');
+		expect(chatStore.threads[0].title).toBe('New title');
+	});
+
+	it('reverts on API failure', async () => {
+		const threads = [
+			{
+				id: 't1',
+				title: 'Old title',
+				createdAt: '2026-01-01T00:00:00Z',
+				updatedAt: '2026-01-01T01:00:00Z',
+				pinned: false,
+				archived: false
+			}
+		];
+
+		fetchMock
+			.mockResolvedValueOnce(mockFetchJson(mockPageResponse(threads)))
+			.mockRejectedValueOnce(new Error('Server error'));
+
+		const { chatStore } = await import('../store.svelte');
+		await chatStore.loadThreads();
+		await chatStore.renameThread('t1', 'New title');
+		expect(chatStore.threads[0].title).toBe('Old title');
+	});
+});
+
+describe('chatStore.togglePinThread', () => {
+	it('toggles pin state', async () => {
+		const threads = [
+			{
+				id: 't1',
+				title: 'Chat',
+				createdAt: '2026-01-01T00:00:00Z',
+				updatedAt: '2026-01-01T01:00:00Z',
+				pinned: false,
+				archived: false
+			}
+		];
+
+		fetchMock
+			.mockResolvedValueOnce(mockFetchJson(mockPageResponse(threads)))
+			.mockResolvedValueOnce(mockFetchJson({ ...threads[0], pinned: true }));
+
+		const { chatStore } = await import('../store.svelte');
+		await chatStore.loadThreads();
+		expect(chatStore.threads[0].pinned).toBe(false);
+
+		await chatStore.togglePinThread('t1');
+		expect(chatStore.threads[0].pinned).toBe(true);
+	});
+
+	it('reverts on API failure', async () => {
+		const threads = [
+			{
+				id: 't1',
+				title: 'Chat',
+				createdAt: '2026-01-01T00:00:00Z',
+				updatedAt: '2026-01-01T01:00:00Z',
+				pinned: false,
+				archived: false
+			}
+		];
+
+		fetchMock
+			.mockResolvedValueOnce(mockFetchJson(mockPageResponse(threads)))
+			.mockRejectedValueOnce(new Error('Server error'));
+
+		const { chatStore } = await import('../store.svelte');
+		await chatStore.loadThreads();
+		await chatStore.togglePinThread('t1');
+		expect(chatStore.threads[0].pinned).toBe(false);
+	});
+});
+
+describe('chatStore.pinnedThreads / recentThreads', () => {
+	it('splits threads by pinned status', async () => {
+		const threads = [
+			{
+				id: 't1',
+				title: 'Pinned',
+				createdAt: '2026-01-01T00:00:00Z',
+				updatedAt: '2026-01-01T01:00:00Z',
+				pinned: true,
+				archived: false
+			},
+			{
+				id: 't2',
+				title: 'Recent',
+				createdAt: '2026-01-01T00:00:00Z',
+				updatedAt: '2026-01-01T01:00:00Z',
+				pinned: false,
+				archived: false
+			}
+		];
+
+		fetchMock.mockResolvedValueOnce(mockFetchJson(mockPageResponse(threads)));
+
+		const { chatStore } = await import('../store.svelte');
+		await chatStore.loadThreads();
+		expect(chatStore.pinnedThreads).toHaveLength(1);
+		expect(chatStore.pinnedThreads[0].id).toBe('t1');
+		expect(chatStore.recentThreads).toHaveLength(1);
+		expect(chatStore.recentThreads[0].id).toBe('t2');
+	});
+});
+
+describe('chatStore.deleteThread', () => {
+	it('removes thread from list', async () => {
+		const threads = [
+			{
+				id: 't1',
+				title: 'Chat',
+				createdAt: '2026-01-01T00:00:00Z',
+				updatedAt: '2026-01-01T01:00:00Z',
+				pinned: false,
+				archived: false
+			}
+		];
+
+		fetchMock
+			.mockResolvedValueOnce(mockFetchJson(mockPageResponse(threads)))
+			.mockResolvedValueOnce(mockFetchJson({ ...threads[0], archived: true }));
+
+		const { chatStore } = await import('../store.svelte');
+		await chatStore.loadThreads();
+		expect(chatStore.threads).toHaveLength(1);
+
+		await chatStore.deleteThread('t1');
+		expect(chatStore.threads).toHaveLength(0);
 	});
 });

@@ -16,6 +16,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { api } from '#lib/api/client.ts';
 import { modelStore } from '#lib/model/store.svelte.ts';
+import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
 import { streamCompletion, type StreamCallbacks } from './streaming.ts';
 import type {
 	ThreadSummary,
@@ -261,6 +262,28 @@ function stopStreaming(): void {
 	}
 }
 
+async function renameThread(threadId: string, title: string): Promise<void> {
+	const previous = threads.map((t) => (t.id === threadId ? { ...t } : t));
+	threads = threads.map((t) => (t.id === threadId ? { ...t, title } : t));
+	try {
+		await api.patch<ThreadSummary>(`/api/threads/${threadId}`, { title });
+	} catch {
+		threads = previous;
+	}
+}
+
+async function togglePinThread(threadId: string): Promise<void> {
+	const thread = threads.find((t) => t.id === threadId);
+	if (!thread) return;
+	const pinned = !thread.pinned;
+	threads = threads.map((t) => (t.id === threadId ? { ...t, pinned } : t));
+	try {
+		await api.patch<ThreadSummary>(`/api/threads/${threadId}`, { pinned });
+	} catch {
+		threads = threads.map((t) => (t.id === threadId ? { ...t, pinned: !pinned } : t));
+	}
+}
+
 async function archiveThread(threadId: string): Promise<void> {
 	await api.post(`/api/threads/${threadId}/archive`);
 	threads = threads.filter((t) => t.id !== threadId);
@@ -268,6 +291,23 @@ async function archiveThread(threadId: string): Promise<void> {
 	if (activeThreadId === threadId) {
 		activeThreadId = null;
 	}
+}
+
+async function deleteThread(threadId: string): Promise<void> {
+	await api.patch(`/api/threads/${threadId}`, { archived: true });
+	threads = threads.filter((t) => t.id !== threadId);
+	messagesCache.delete(threadId);
+	if (activeThreadId === threadId) {
+		activeThreadId = null;
+	}
+}
+
+function pinnedThreads(): ThreadSummary[] {
+	return threads.filter((t) => t.pinned);
+}
+
+function recentThreads(): ThreadSummary[] {
+	return threads.filter((t) => !t.pinned);
 }
 
 async function regenerateFrom(messageId: string): Promise<void> {
@@ -420,6 +460,7 @@ function clearOnLogout(): void {
 	streamingToolCalls = [];
 	lastUsage = null;
 	isStreaming = false;
+	preferencesStore.clearOnLogout();
 }
 
 export const chatStore = {
@@ -453,6 +494,12 @@ export const chatStore = {
 	get isLoadingMessages() {
 		return isLoadingMessages;
 	},
+	get pinnedThreads() {
+		return pinnedThreads();
+	},
+	get recentThreads() {
+		return recentThreads();
+	},
 	loadThreads,
 	loadMessages,
 	setActiveThread,
@@ -461,6 +508,9 @@ export const chatStore = {
 	regenerateFrom,
 	editAndResend,
 	stopStreaming,
+	renameThread,
+	togglePinThread,
 	archiveThread,
+	deleteThread,
 	clearOnLogout
 };

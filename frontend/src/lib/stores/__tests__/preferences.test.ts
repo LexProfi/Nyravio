@@ -1,0 +1,192 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+let fetchMock: ReturnType<typeof vi.fn>;
+
+function mockFetchJson(data: unknown): Response {
+	return {
+		ok: true,
+		status: 200,
+		statusText: 'OK',
+		json: () => Promise.resolve(data),
+		headers: new Headers(),
+		redirected: false,
+		type: 'basic',
+		url: '',
+		body: null,
+		bodyUsed: false,
+		clone: vi.fn(),
+		arrayBuffer: vi.fn(),
+		blob: vi.fn(),
+		formData: vi.fn(),
+		text: vi.fn(),
+		bytes: vi.fn()
+	} as unknown as Response;
+}
+
+function mockFetch204(): Response {
+	return {
+		ok: true,
+		status: 204,
+		statusText: 'No Content',
+		json: vi.fn(),
+		headers: new Headers(),
+		redirected: false,
+		type: 'basic',
+		url: '',
+		body: null,
+		bodyUsed: false,
+		clone: vi.fn(),
+		arrayBuffer: vi.fn(),
+		blob: vi.fn(),
+		formData: vi.fn(),
+		text: vi.fn(),
+		bytes: vi.fn()
+	} as unknown as Response;
+}
+
+const MOCK_PREFS = {
+	customInstructions: 'Be concise',
+	verbosity: 'CONCISE' as const,
+	formality: 'NEUTRAL' as const,
+	codeStyle: 'STANDARD' as const,
+	preferredResponseLanguage: 'en',
+	maxCustomInstructionsLength: 2000
+};
+
+beforeEach(() => {
+	vi.resetModules();
+	fetchMock = vi.fn();
+	vi.stubGlobal('fetch', fetchMock);
+	vi.stubGlobal('localStorage', {
+		getItem: vi.fn(() => null),
+		setItem: vi.fn(),
+		removeItem: vi.fn()
+	});
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
+
+describe('preferencesStore', () => {
+	it('starts with default preferences', async () => {
+		const { preferencesStore } = await import('../preferences.svelte');
+		expect(preferencesStore.preferences.customInstructions).toBeNull();
+		expect(preferencesStore.preferences.verbosity).toBeNull();
+		expect(preferencesStore.isLoading).toBe(false);
+		expect(preferencesStore.loaded).toBe(false);
+	});
+
+	it('loads preferences from API', async () => {
+		fetchMock.mockResolvedValue(mockFetchJson(MOCK_PREFS));
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+		expect(preferencesStore.preferences.customInstructions).toBe('Be concise');
+		expect(preferencesStore.preferences.verbosity).toBe('CONCISE');
+		expect(preferencesStore.loaded).toBe(true);
+	});
+
+	it('handles load failure gracefully', async () => {
+		fetchMock.mockRejectedValue(new Error('Network error'));
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+		expect(preferencesStore.loaded).toBe(false);
+		expect(preferencesStore.isLoading).toBe(false);
+	});
+
+	it('updates preferences via API', async () => {
+		const updated = { ...MOCK_PREFS, verbosity: 'DETAILED' as const };
+		fetchMock.mockResolvedValueOnce(mockFetchJson(MOCK_PREFS));
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+
+		fetchMock.mockResolvedValueOnce(mockFetchJson(updated));
+		await preferencesStore.update({ verbosity: 'DETAILED' });
+		expect(preferencesStore.preferences.verbosity).toBe('DETAILED');
+		expect(preferencesStore.lastSavedAt).not.toBeNull();
+	});
+
+	it('reverts on update failure', async () => {
+		fetchMock.mockResolvedValueOnce(mockFetchJson(MOCK_PREFS));
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+
+		fetchMock.mockRejectedValueOnce(new Error('Server error'));
+		await preferencesStore.update({ verbosity: 'DETAILED' });
+		expect(preferencesStore.preferences.verbosity).toBe('CONCISE');
+		expect(preferencesStore.saveError).toBe('Failed to save preferences');
+	});
+
+	it('resets preferences via DELETE', async () => {
+		fetchMock.mockResolvedValueOnce(mockFetchJson(MOCK_PREFS));
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+
+		fetchMock.mockResolvedValueOnce(mockFetch204());
+		await preferencesStore.reset();
+		expect(preferencesStore.preferences.customInstructions).toBeNull();
+		expect(preferencesStore.preferences.verbosity).toBeNull();
+	});
+
+	it('reverts on reset failure', async () => {
+		fetchMock.mockResolvedValueOnce(mockFetchJson(MOCK_PREFS));
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+
+		fetchMock.mockRejectedValueOnce(new Error('Server error'));
+		await preferencesStore.reset();
+		expect(preferencesStore.preferences.verbosity).toBe('CONCISE');
+		expect(preferencesStore.saveError).toBe('Failed to reset preferences');
+	});
+
+	it('sets isSaving during update', async () => {
+		let resolveFetch: (v: Response) => void;
+		const fetchPromise = new Promise<Response>((r) => (resolveFetch = r));
+
+		fetchMock.mockResolvedValueOnce(mockFetchJson(MOCK_PREFS));
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+
+		fetchMock.mockReturnValueOnce(fetchPromise);
+		const updatePromise = preferencesStore.update({ verbosity: 'DETAILED' });
+		expect(preferencesStore.isSaving).toBe(true);
+
+		resolveFetch!(mockFetchJson({ ...MOCK_PREFS, verbosity: 'DETAILED' }));
+		await updatePromise;
+		expect(preferencesStore.isSaving).toBe(false);
+	});
+
+	it('clearOnLogout resets all state', async () => {
+		fetchMock.mockResolvedValueOnce(mockFetchJson(MOCK_PREFS));
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+		preferencesStore.clearOnLogout();
+		expect(preferencesStore.preferences.customInstructions).toBeNull();
+		expect(preferencesStore.loaded).toBe(false);
+		expect(preferencesStore.lastSavedAt).toBeNull();
+	});
+
+	it('prevents concurrent loads', async () => {
+		fetchMock.mockResolvedValue(mockFetchJson(MOCK_PREFS));
+		const { preferencesStore } = await import('../preferences.svelte');
+		const p1 = preferencesStore.load();
+		const p2 = preferencesStore.load();
+		await Promise.all([p1, p2]);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+});

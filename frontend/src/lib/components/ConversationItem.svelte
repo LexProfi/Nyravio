@@ -18,50 +18,173 @@
 	let {
 		thread,
 		active = false,
-		onclick
+		editing = false,
+		onclick,
+		oncontextmenu,
+		onrename,
+		oncanceledit
 	}: {
 		thread: ThreadSummary;
 		active?: boolean;
+		editing?: boolean;
 		onclick: () => void;
+		oncontextmenu?: (position: { x: number; y: number }) => void;
+		onrename?: (title: string) => void;
+		oncanceledit?: () => void;
 	} = $props();
+
+	let editInput: HTMLInputElement | undefined = $state(undefined);
+	let editValue = $state('');
+	let editSubmitted = false;
 
 	const displayTitle = $derived(thread.title || 'New conversation');
 
-	const relativeTime = $derived(formatRelative(thread.updatedAt));
+	$effect(() => {
+		if (editing) {
+			editValue = thread.title ?? '';
+			editSubmitted = false;
+			requestAnimationFrame(() => {
+				editInput?.focus();
+				editInput?.select();
+			});
+		}
+	});
 
-	function formatRelative(isoString: string): string {
-		const date = new Date(isoString);
-		const now = new Date();
-		const diffMs = now.getTime() - date.getTime();
-		const diffMin = Math.floor(diffMs / 60000);
+	function handleContextMenu(e: MouseEvent) {
+		e.preventDefault();
+		oncontextmenu?.({ x: e.clientX, y: e.clientY });
+	}
 
-		if (diffMin < 1) return 'just now';
-		if (diffMin < 60) return `${diffMin}m`;
-		const diffHr = Math.floor(diffMin / 60);
-		if (diffHr < 24) return `${diffHr}h`;
-		const diffDays = Math.floor(diffHr / 24);
-		if (diffDays < 7) return `${diffDays}d`;
-		return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+	function handleKebabClick(e: MouseEvent) {
+		e.stopPropagation();
+		const target = e.currentTarget as HTMLElement;
+		const rect = target.getBoundingClientRect();
+		oncontextmenu?.({ x: rect.right, y: rect.bottom });
+	}
+
+	function handleEditKeydown(e: KeyboardEvent) {
+		if (e.key === 'Enter') {
+			e.preventDefault();
+			editSubmitted = true;
+			const trimmed = editValue.trim();
+			if (trimmed && onrename) {
+				onrename(trimmed);
+			} else {
+				oncanceledit?.();
+			}
+		} else if (e.key === 'Escape') {
+			e.preventDefault();
+			editSubmitted = true;
+			oncanceledit?.();
+		}
+	}
+
+	function handleEditBlur() {
+		if (editSubmitted) return;
+		const trimmed = editValue.trim();
+		if (trimmed && onrename) {
+			onrename(trimmed);
+		} else {
+			oncanceledit?.();
+		}
 	}
 </script>
 
-<button
-	type="button"
-	class="conversation-item"
-	class:active
-	{onclick}
-	aria-current={active ? 'page' : undefined}
->
-	<span class="conv-title">{displayTitle}</span>
-	<time class="conv-time" datetime={thread.updatedAt}>{relativeTime}</time>
-</button>
+{#if editing}
+	<div class="conversation-item editing" class:active>
+		<input
+			bind:this={editInput}
+			bind:value={editValue}
+			type="text"
+			class="edit-input"
+			maxlength={500}
+			onkeydown={handleEditKeydown}
+			onblur={handleEditBlur}
+			aria-label="Rename conversation"
+		/>
+	</div>
+{:else}
+	<div
+		class="conversation-item-wrapper"
+		role="group"
+		aria-label={displayTitle}
+		oncontextmenu={handleContextMenu}
+	>
+		<button
+			type="button"
+			class="conversation-item"
+			class:active
+			{onclick}
+			aria-current={active ? 'page' : undefined}
+		>
+			{#if thread.pinned}
+				<svg
+					class="pin-icon"
+					width="12"
+					height="12"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<path d="M12 17v5" /><path
+						d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V5a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v5.76Z"
+					/>
+				</svg>
+			{/if}
+			<span class="conv-title">{displayTitle}</span>
+		</button>
+		{#if oncontextmenu}
+			<button
+				type="button"
+				class="kebab-button"
+				onclick={handleKebabClick}
+				aria-label="Thread actions for {displayTitle}"
+			>
+				<svg
+					width="14"
+					height="14"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<circle cx="12" cy="5" r="1" /><circle cx="12" cy="12" r="1" /><circle
+						cx="12"
+						cy="19"
+						r="1"
+					/>
+				</svg>
+			</button>
+		{/if}
+	</div>
+{/if}
 
 <style>
+	.conversation-item-wrapper {
+		display: flex;
+		align-items: center;
+		border-radius: var(--radius-md);
+		position: relative;
+	}
+
+	.conversation-item-wrapper:hover .kebab-button,
+	.conversation-item-wrapper:focus-within .kebab-button {
+		opacity: 1;
+	}
+
 	.conversation-item {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
-		width: 100%;
+		gap: var(--space-1_5);
+		flex: 1;
+		min-width: 0;
 		padding: var(--space-2_5) var(--space-3);
 		border: none;
 		border-radius: var(--radius-md);
@@ -76,7 +199,7 @@
 			color var(--duration-fast) var(--ease-out);
 	}
 
-	.conversation-item:hover {
+	.conversation-item-wrapper:hover .conversation-item {
 		background: var(--color-state-hover-bg);
 	}
 
@@ -90,6 +213,16 @@
 		outline-offset: -2px;
 	}
 
+	.pin-icon {
+		flex-shrink: 0;
+		color: var(--color-text-tertiary);
+	}
+
+	.active .pin-icon {
+		color: var(--color-accent-text);
+		opacity: 0.7;
+	}
+
 	.conv-title {
 		flex: 1;
 		min-width: 0;
@@ -98,14 +231,60 @@
 		white-space: nowrap;
 	}
 
-	.conv-time {
+	.kebab-button {
 		flex-shrink: 0;
-		font-size: var(--font-size-xs);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: var(--space-8);
+		height: var(--space-8);
+		border: none;
+		background: none;
 		color: var(--color-text-tertiary);
+		cursor: pointer;
+		border-radius: var(--radius-sm);
+		opacity: 0;
+		margin-right: var(--space-1);
+		transition:
+			opacity var(--duration-fast) var(--ease-out),
+			background-color var(--duration-fast) var(--ease-out);
 	}
 
-	.active .conv-time {
-		color: var(--color-accent-text);
-		opacity: 0.7;
+	.kebab-button:hover {
+		background: var(--color-state-hover-bg);
+		color: var(--color-text-primary);
+	}
+
+	.kebab-button:focus-visible {
+		opacity: 1;
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
+	}
+
+	.conversation-item.editing {
+		padding: var(--space-1) var(--space-1_5);
+	}
+
+	.edit-input {
+		width: 100%;
+		padding: var(--space-1_5) var(--space-2);
+		border: 1px solid var(--color-border-focus);
+		border-radius: var(--radius-sm);
+		background: var(--color-surface);
+		color: var(--color-text-primary);
+		font-family: var(--font-sans);
+		font-size: var(--font-size-sm);
+		box-shadow: 0 0 0 1px var(--color-border-focus);
+	}
+
+	.edit-input:focus {
+		outline: none;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.conversation-item,
+		.kebab-button {
+			transition: none;
+		}
 	}
 </style>

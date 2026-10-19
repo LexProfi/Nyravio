@@ -18,6 +18,7 @@ export interface ThreadSummary {
 	title: string | null;
 	createdAt: string;
 	updatedAt: string;
+	pinned: boolean;
 	archived: boolean;
 }
 

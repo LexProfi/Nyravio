@@ -1,0 +1,153 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { api } from '#lib/api/client.ts';
+
+export type Verbosity = 'CONCISE' | 'BALANCED' | 'DETAILED';
+export type Formality = 'CASUAL' | 'NEUTRAL' | 'FORMAL';
+export type CodeStyle = 'MINIMAL' | 'STANDARD' | 'VERBOSE';
+
+export interface UserPreferences {
+	customInstructions: string | null;
+	verbosity: Verbosity | null;
+	formality: Formality | null;
+	codeStyle: CodeStyle | null;
+	preferredResponseLanguage: string | null;
+	maxCustomInstructionsLength: number;
+}
+
+interface PreferencesResponse {
+	customInstructions: string | null;
+	verbosity: Verbosity | null;
+	formality: Formality | null;
+	codeStyle: CodeStyle | null;
+	preferredResponseLanguage: string | null;
+	maxCustomInstructionsLength: number;
+}
+
+const DEFAULT_PREFERENCES: UserPreferences = {
+	customInstructions: null,
+	verbosity: null,
+	formality: null,
+	codeStyle: null,
+	preferredResponseLanguage: null,
+	maxCustomInstructionsLength: 2000
+};
+
+let preferences: UserPreferences = $state({ ...DEFAULT_PREFERENCES });
+let isLoading: boolean = $state(false);
+let isSaving: boolean = $state(false);
+let saveError: string | null = $state(null);
+let lastSavedAt: number | null = $state(null);
+let loaded: boolean = $state(false);
+
+async function load(): Promise<void> {
+	if (isLoading) return;
+	isLoading = true;
+	try {
+		const response = await api.get<PreferencesResponse>('/api/preferences');
+		preferences = {
+			customInstructions: response.customInstructions,
+			verbosity: response.verbosity,
+			formality: response.formality,
+			codeStyle: response.codeStyle,
+			preferredResponseLanguage: response.preferredResponseLanguage,
+			maxCustomInstructionsLength: response.maxCustomInstructionsLength
+		};
+		loaded = true;
+	} catch {
+		// non-fatal — user can retry
+	} finally {
+		isLoading = false;
+	}
+}
+
+async function update(
+	partial: Partial<Omit<UserPreferences, 'maxCustomInstructionsLength'>>
+): Promise<void> {
+	const previous = { ...preferences };
+	preferences = { ...preferences, ...partial };
+	isSaving = true;
+	saveError = null;
+	try {
+		const response = await api.put<PreferencesResponse>('/api/preferences', partial);
+		preferences = {
+			customInstructions: response.customInstructions,
+			verbosity: response.verbosity,
+			formality: response.formality,
+			codeStyle: response.codeStyle,
+			preferredResponseLanguage: response.preferredResponseLanguage,
+			maxCustomInstructionsLength: response.maxCustomInstructionsLength
+		};
+		lastSavedAt = Date.now();
+	} catch {
+		preferences = previous;
+		saveError = 'Failed to save preferences';
+	} finally {
+		isSaving = false;
+	}
+}
+
+async function reset(): Promise<void> {
+	const previous = { ...preferences };
+	const maxLen = preferences.maxCustomInstructionsLength;
+	preferences = { ...DEFAULT_PREFERENCES, maxCustomInstructionsLength: maxLen };
+	isSaving = true;
+	saveError = null;
+	try {
+		await api.delete('/api/preferences');
+		lastSavedAt = Date.now();
+		loaded = false;
+	} catch {
+		preferences = previous;
+		saveError = 'Failed to reset preferences';
+	} finally {
+		isSaving = false;
+	}
+}
+
+function clearOnLogout(): void {
+	preferences = { ...DEFAULT_PREFERENCES };
+	isLoading = false;
+	isSaving = false;
+	saveError = null;
+	lastSavedAt = null;
+	loaded = false;
+}
+
+export const preferencesStore = {
+	get preferences() {
+		return preferences;
+	},
+	get isLoading() {
+		return isLoading;
+	},
+	get isSaving() {
+		return isSaving;
+	},
+	get saveError() {
+		return saveError;
+	},
+	get lastSavedAt() {
+		return lastSavedAt;
+	},
+	get loaded() {
+		return loaded;
+	},
+	load,
+	update,
+	reset,
+	clearOnLogout
+};

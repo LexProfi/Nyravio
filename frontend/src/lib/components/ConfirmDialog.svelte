@@ -1,0 +1,157 @@
+<!--
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ -->
+<script lang="ts">
+	import { fade, fly } from 'svelte/transition';
+	import Button from './Button.svelte';
+
+	let {
+		open,
+		title,
+		message,
+		confirmLabel = 'Confirm',
+		variant = 'destructive',
+		onconfirm,
+		oncancel
+	}: {
+		open: boolean;
+		title: string;
+		message: string;
+		confirmLabel?: string;
+		variant?: 'destructive' | 'primary';
+		onconfirm: () => void;
+		oncancel: () => void;
+	} = $props();
+
+	let dialogRef: HTMLDivElement | undefined = $state(undefined);
+
+	$effect(() => {
+		if (open) {
+			requestAnimationFrame(() => {
+				const cancelBtn = dialogRef?.querySelector<HTMLButtonElement>('.confirm-actions button');
+				cancelBtn?.focus();
+			});
+		}
+	});
+
+	$effect(() => {
+		if (!open) return;
+		function handleKeydown(e: KeyboardEvent) {
+			if (e.key === 'Escape') {
+				oncancel();
+				return;
+			}
+			if (e.key === 'Tab' && dialogRef) {
+				const focusable = dialogRef.querySelectorAll<HTMLElement>(
+					'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+				);
+				if (focusable.length === 0) return;
+				const first = focusable[0];
+				const last = focusable[focusable.length - 1];
+				if (e.shiftKey && document.activeElement === first) {
+					e.preventDefault();
+					last.focus();
+				} else if (!e.shiftKey && document.activeElement === last) {
+					e.preventDefault();
+					first.focus();
+				}
+			}
+		}
+		document.addEventListener('keydown', handleKeydown);
+		return () => document.removeEventListener('keydown', handleKeydown);
+	});
+
+	function handleBackdropClick() {
+		oncancel();
+	}
+</script>
+
+{#if open}
+	<div
+		class="confirm-backdrop"
+		onclick={handleBackdropClick}
+		role="presentation"
+		transition:fade={{ duration: 150 }}
+	></div>
+	<div
+		class="confirm-dialog"
+		role="alertdialog"
+		aria-modal="true"
+		aria-labelledby="confirm-dialog-title"
+		bind:this={dialogRef}
+		transition:fly={{ y: 8, duration: 150 }}
+	>
+		<h2 id="confirm-dialog-title" class="confirm-title">{title}</h2>
+		<p class="confirm-message">{message}</p>
+		<div class="confirm-actions">
+			<Button variant="secondary" size="sm" onclick={oncancel}>Cancel</Button>
+			<Button {variant} size="sm" onclick={onconfirm}>{confirmLabel}</Button>
+		</div>
+	</div>
+{/if}
+
+<style>
+	.confirm-backdrop {
+		position: fixed;
+		inset: 0;
+		background-color: var(--color-overlay);
+		z-index: var(--z-modal);
+		backdrop-filter: blur(var(--blur-sm));
+	}
+
+	.confirm-dialog {
+		position: fixed;
+		top: 50%;
+		left: 50%;
+		transform: translate(-50%, -50%);
+		width: calc(100% - var(--space-8));
+		max-width: 400px;
+		background: var(--color-surface-elevated);
+		border-radius: var(--radius-lg);
+		box-shadow: var(--shadow-lg);
+		padding: var(--space-5);
+		z-index: calc(var(--z-modal) + 1);
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+	}
+
+	.confirm-title {
+		font-size: var(--font-size-base);
+		font-weight: var(--font-weight-semibold);
+		color: var(--color-text-primary);
+		margin: 0;
+	}
+
+	.confirm-message {
+		font-size: var(--font-size-sm);
+		color: var(--color-text-secondary);
+		line-height: var(--leading-relaxed);
+		margin: 0;
+	}
+
+	.confirm-actions {
+		display: flex;
+		justify-content: flex-end;
+		gap: var(--space-2);
+		margin-top: var(--space-1);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.confirm-backdrop,
+		.confirm-dialog {
+			transition: none;
+		}
+	}
+</style>
