@@ -15,12 +15,17 @@
 package ai.evacortex.nyravio.llm;
 
 import ai.evacortex.nyravio.chat.ChatThread;
+import ai.evacortex.nyravio.chat.MessageAttachment;
+import ai.evacortex.nyravio.chat.MessageAttachmentRepository;
 import ai.evacortex.nyravio.chat.MessageRepository;
 import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.chat.MessageService;
 import ai.evacortex.nyravio.chat.ThreadService;
 import ai.evacortex.nyravio.task.BackgroundTaskService;
 import ai.evacortex.nyravio.tenant.TenantContext;
+import ai.evacortex.nyravio.upload.FileUploadRepository;
+import ai.evacortex.nyravio.upload.FileUploadStatus;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -44,15 +49,21 @@ public class ChatCompletionHandler {
 
     private final MessageService messageService;
     private final MessageRepository messageRepository;
+    private final MessageAttachmentRepository attachmentRepository;
+    private final FileUploadRepository fileUploadRepository;
     private final BackgroundTaskService backgroundTaskService;
     private final ThreadService threadService;
 
     public ChatCompletionHandler(MessageService messageService,
                                  MessageRepository messageRepository,
+                                 MessageAttachmentRepository attachmentRepository,
+                                 FileUploadRepository fileUploadRepository,
                                  BackgroundTaskService backgroundTaskService,
                                  ThreadService threadService) {
         this.messageService = messageService;
         this.messageRepository = messageRepository;
+        this.attachmentRepository = attachmentRepository;
+        this.fileUploadRepository = fileUploadRepository;
         this.backgroundTaskService = backgroundTaskService;
         this.threadService = threadService;
     }
@@ -68,10 +79,12 @@ public class ChatCompletionHandler {
 
         String userContent = extractLastUserContent(request.messages());
         String modelId = request.modelIdentifier();
+        List<String> fileIds = extractFileIds(request);
         ResponseAccumulator accumulator = new ResponseAccumulator();
 
         return Flux.defer(() -> {
-                    persistUserMessage(chatId, tenantId, ownerId, userContent);
+                    persistUserMessage(chatId, tenantId, ownerId,
+                            userContent, fileIds);
                     return events;
                 })
                 .doOnNext(accumulator::observe)
@@ -92,17 +105,41 @@ public class ChatCompletionHandler {
     }
 
     private void persistUserMessage(String chatId, String tenantId,
-                                    String ownerId, String userContent) {
+                                    String ownerId, String userContent,
+                                    List<String> fileIds) {
         if (userContent == null || userContent.isBlank()) {
             return;
         }
         try {
-            messageService.createMessage(chatId, tenantId, ownerId,
-                    MessageRole.USER, userContent, null,
+            var message = messageService.createMessage(chatId, tenantId,
+                    ownerId, MessageRole.USER, userContent, null,
                     null, null, null, null, null, null, null);
+            persistAttachments(message.getId(), tenantId, ownerId, fileIds);
         } catch (Exception e) {
             log.warn("Failed to persist user message (chatId={}): {}",
                     chatId, e.getMessage());
+        }
+    }
+
+    private void persistAttachments(String messageId, String tenantId,
+                                    String ownerId, List<String> fileIds) {
+        if (fileIds == null || fileIds.isEmpty()) {
+            return;
+        }
+        int order = 0;
+        for (String fileId : fileIds) {
+            boolean exists = fileUploadRepository
+                    .findByIdAndTenantIdAndOwnerIdAndStatus(
+                            fileId, tenantId, ownerId,
+                            FileUploadStatus.READY)
+                    .isPresent();
+            if (!exists) {
+                log.warn("Skipping attachment: file {} not found or not "
+                        + "owned by user", fileId);
+                continue;
+            }
+            attachmentRepository.save(
+                    new MessageAttachment(messageId, fileId, order++));
         }
     }
 
@@ -151,6 +188,21 @@ public class ChatCompletionHandler {
         }
         String chatId = aux.get(CHAT_ID_KEY);
         return (chatId != null && !chatId.isBlank()) ? chatId : null;
+    }
+
+    static List<String> extractFileIds(ChatCompletionRequest request) {
+        Map<String, String> aux = request.auxiliaryFields();
+        if (aux == null) {
+            return List.of();
+        }
+        String raw = aux.get("file_ids");
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        return Arrays.stream(raw.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
     }
 
     static String extractLastUserContent(List<MessageEntry> messages) {

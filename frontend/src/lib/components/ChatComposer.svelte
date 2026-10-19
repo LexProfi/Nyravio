@@ -13,6 +13,11 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { uploadStore } from '#lib/upload/store.svelte.ts';
+	import { isImageType } from '#lib/upload/types.ts';
+	import AttachmentStrip from './AttachmentStrip.svelte';
+	import { toast } from 'svelte-sonner';
+
 	let {
 		onsend,
 		onstop,
@@ -21,7 +26,7 @@
 		placeholder = 'Send a message...',
 		prefill = ''
 	}: {
-		onsend: (content: string) => void;
+		onsend: (content: string, fileIds?: string[]) => void;
 		onstop?: () => void;
 		isStreaming?: boolean;
 		disabled?: boolean;
@@ -31,6 +36,7 @@
 
 	let value = $state('');
 	let textarea: HTMLTextAreaElement | undefined = $state(undefined);
+	let fileInput: HTMLInputElement | undefined = $state(undefined);
 	let composing = $state(false);
 
 	$effect(() => {
@@ -59,11 +65,44 @@
 		}
 	}
 
+	function handlePaste(event: ClipboardEvent) {
+		const items = event.clipboardData?.files;
+		if (!items || items.length === 0) return;
+
+		const imageFiles = Array.from(items).filter((f) => isImageType(f.type));
+		if (imageFiles.length === 0) return;
+
+		event.preventDefault();
+		const errors = uploadStore.addFiles(imageFiles);
+		for (const error of errors) {
+			toast.error(error);
+		}
+	}
+
+	function openFilePicker() {
+		fileInput?.click();
+	}
+
+	function handleFileSelect() {
+		if (!fileInput?.files || fileInput.files.length === 0) return;
+		const errors = uploadStore.addFiles(fileInput.files);
+		for (const error of errors) {
+			toast.error(error);
+		}
+		fileInput.value = '';
+	}
+
 	function send() {
 		const trimmed = value.trim();
-		if (!trimmed || isStreaming || disabled) return;
-		onsend(trimmed);
+		const hasContent = trimmed.length > 0;
+		const hasFiles = uploadStore.hasFiles && uploadStore.allReady;
+
+		if ((!hasContent && !hasFiles) || isStreaming || disabled || uploadStore.hasPending) return;
+
+		const fileIds = uploadStore.getReadyFileIds();
+		onsend(trimmed, fileIds.length > 0 ? fileIds : undefined);
 		value = '';
+		uploadStore.clearAll();
 		if (textarea) {
 			textarea.style.height = 'auto';
 			textarea.focus();
@@ -74,61 +113,96 @@
 		if (onstop) onstop();
 	}
 
-	const canSend = $derived(value.trim().length > 0 && !isStreaming && !disabled);
+	const canSend = $derived(
+		(value.trim().length > 0 || (uploadStore.hasFiles && uploadStore.allReady)) &&
+			!isStreaming &&
+			!disabled &&
+			!uploadStore.hasPending
+	);
 </script>
 
 <div class="composer" class:disabled>
-	<div class="composer-input">
-		<textarea
-			bind:this={textarea}
-			bind:value
-			oninput={handleInput}
-			onkeydown={handleKeydown}
-			oncompositionstart={() => (composing = true)}
-			oncompositionend={() => (composing = false)}
-			{placeholder}
-			{disabled}
-			rows="1"
-			aria-label="Message input"></textarea>
-	</div>
-	<div class="composer-actions">
-		{#if isStreaming}
-			<button type="button" class="stop-btn" onclick={stop} aria-label="Stop generating">
-				<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-					<rect x="6" y="6" width="12" height="12" rx="2" />
-				</svg>
-			</button>
-		{:else}
+	<input
+		bind:this={fileInput}
+		type="file"
+		multiple
+		class="file-input-hidden"
+		onchange={handleFileSelect}
+		tabindex="-1"
+		aria-hidden="true"
+	/>
+
+	{#if uploadStore.hasFiles}
+		<AttachmentStrip
+			files={uploadStore.files}
+			onremove={(id) => uploadStore.removeFile(id)}
+			onretry={(id) => uploadStore.retryFile(id)}
+		/>
+	{/if}
+
+	<div class="composer-row">
+		<div class="composer-input">
+			<textarea
+				bind:this={textarea}
+				bind:value
+				oninput={handleInput}
+				onkeydown={handleKeydown}
+				onpaste={handlePaste}
+				oncompositionstart={() => (composing = true)}
+				oncompositionend={() => (composing = false)}
+				{placeholder}
+				{disabled}
+				rows="1"
+				aria-label="Message input"></textarea>
+		</div>
+		<div class="composer-actions">
 			<button
 				type="button"
-				class="send-btn"
-				onclick={send}
-				disabled={!canSend}
-				aria-label="Send message"
+				class="attach-btn"
+				onclick={openFilePicker}
+				disabled={isStreaming || disabled}
+				aria-label="Attach files"
 			>
-				<svg
-					width="16"
-					height="16"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					aria-hidden="true"
-				>
-					<line x1="22" y1="2" x2="11" y2="13" />
-					<polygon points="22 2 15 22 11 13 2 9 22 2" />
+				<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+					<path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
 				</svg>
 			</button>
-		{/if}
+			{#if isStreaming}
+				<button type="button" class="stop-btn" onclick={stop} aria-label="Stop generating">
+					<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+						<rect x="6" y="6" width="12" height="12" rx="2" />
+					</svg>
+				</button>
+			{:else}
+				<button
+					type="button"
+					class="send-btn"
+					onclick={send}
+					disabled={!canSend}
+					aria-label="Send message"
+				>
+					<svg
+						width="16"
+						height="16"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						aria-hidden="true"
+					>
+						<line x1="22" y1="2" x2="11" y2="13" />
+						<polygon points="22 2 15 22 11 13 2 9 22 2" />
+					</svg>
+				</button>
+			{/if}
+		</div>
 	</div>
 </div>
 
 <style>
 	.composer {
 		display: flex;
-		align-items: flex-end;
-		gap: var(--space-2);
-		padding: var(--space-3) var(--space-4);
+		flex-direction: column;
 		border-top: 1px solid var(--color-border-subtle);
 		background: var(--color-surface);
 	}
@@ -138,9 +212,26 @@
 		pointer-events: none;
 	}
 
+	.composer-row {
+		display: flex;
+		align-items: flex-end;
+		gap: var(--space-2);
+		padding: var(--space-3) var(--space-4);
+	}
+
 	.composer-input {
 		flex: 1;
 		min-width: 0;
+	}
+
+	.file-input-hidden {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip: rect(0, 0, 0, 0);
+		white-space: nowrap;
+		border: 0;
 	}
 
 	textarea {
@@ -173,8 +264,42 @@
 	}
 
 	.composer-actions {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
 		flex-shrink: 0;
 		padding-bottom: var(--space-0_5);
+	}
+
+	.attach-btn {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: var(--space-10);
+		height: var(--space-10);
+		border: none;
+		border-radius: var(--radius-full);
+		background: transparent;
+		color: var(--color-text-secondary);
+		cursor: pointer;
+		transition:
+			color var(--duration-fast) var(--ease-out),
+			background-color var(--duration-fast) var(--ease-out);
+	}
+
+	.attach-btn:hover:not(:disabled) {
+		color: var(--color-text-primary);
+		background: var(--color-surface-sunken);
+	}
+
+	.attach-btn:disabled {
+		opacity: var(--opacity-disabled);
+		cursor: not-allowed;
+	}
+
+	.attach-btn:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 2px;
 	}
 
 	.send-btn,
@@ -230,7 +355,7 @@
 	}
 
 	@media (max-width: 767px) {
-		.composer {
+		.composer-row {
 			padding: var(--space-2) var(--space-3);
 		}
 	}

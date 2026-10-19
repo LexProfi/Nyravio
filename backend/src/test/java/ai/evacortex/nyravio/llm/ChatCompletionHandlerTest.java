@@ -26,11 +26,13 @@ import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.chat.ChatMessage;
 import ai.evacortex.nyravio.chat.ChatThread;
+import ai.evacortex.nyravio.chat.MessageAttachmentRepository;
 import ai.evacortex.nyravio.chat.MessageRepository;
 import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.chat.MessageService;
 import ai.evacortex.nyravio.chat.ThreadService;
 import ai.evacortex.nyravio.task.BackgroundTaskService;
+import ai.evacortex.nyravio.upload.FileUploadRepository;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -52,6 +54,8 @@ class ChatCompletionHandlerTest {
 
     @Mock private MessageService messageService;
     @Mock private MessageRepository messageRepository;
+    @Mock private MessageAttachmentRepository attachmentRepository;
+    @Mock private FileUploadRepository fileUploadRepository;
     @Mock private BackgroundTaskService backgroundTaskService;
     @Mock private ThreadService threadService;
 
@@ -61,6 +65,7 @@ class ChatCompletionHandlerTest {
     void setUp() {
         handler = new ChatCompletionHandler(
                 messageService, messageRepository,
+                attachmentRepository, fileUploadRepository,
                 backgroundTaskService, threadService);
     }
 

@@ -16,10 +16,12 @@
 	import type { ChatMessage as ChatMessageType, ToolCallInfo } from '#lib/chat/types.ts';
 	import { renderMarkdown } from '#lib/chat/markdown.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
+	import { isImageType } from '#lib/upload/types.ts';
 	import ThinkingBlock from './ThinkingBlock.svelte';
 	import CodeBlock from './CodeBlock.svelte';
 	import ToolCallBlock from './ToolCallBlock.svelte';
 	import MessageActions from './MessageActions.svelte';
+	import MessageAttachmentCard from './MessageAttachmentCard.svelte';
 
 	let {
 		message,
@@ -45,6 +47,9 @@
 		isStreaming ? streamingThinking : (message?.thinkingContent ?? '')
 	);
 	const toolCalls = $derived(isStreaming ? streamingToolCalls : (message?.toolCalls ?? []));
+	const attachments = $derived(message?.attachments ?? []);
+	const imageAttachments = $derived(attachments.filter((a) => isImageType(a.contentType)));
+	const fileAttachments = $derived(attachments.filter((a) => !isImageType(a.contentType)));
 
 	const parsed = $derived(renderMarkdown(displayContent));
 
@@ -130,6 +135,30 @@
 			<span class="streaming-cursor" aria-hidden="true"></span>
 		{/if}
 	</div>
+
+	{#if attachments.length > 0}
+		<div class="message-attachments">
+			{#if imageAttachments.length > 0}
+				<div class="image-attachments">
+					{#each imageAttachments as img (img.fileId)}
+						<img
+							src="/api/files/{img.fileId}/content"
+							alt={img.originalFilename}
+							class="inline-image"
+							loading="lazy"
+						/>
+					{/each}
+				</div>
+			{/if}
+			{#if fileAttachments.length > 0}
+				<div class="file-attachments">
+					{#each fileAttachments as file (file.fileId)}
+						<MessageAttachmentCard attachment={file} />
+					{/each}
+				</div>
+			{/if}
+		</div>
+	{/if}
 
 	{#if timestamp}
 		<time class="message-time" datetime={message?.createdAt}>{timestamp}</time>
@@ -268,6 +297,32 @@
 		50% {
 			opacity: 0;
 		}
+	}
+
+	.message-attachments {
+		margin-top: var(--space-3);
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+
+	.image-attachments {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+
+	.inline-image {
+		max-width: 100%;
+		max-height: 400px;
+		border-radius: var(--radius-md);
+		object-fit: contain;
+	}
+
+	.file-attachments {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
 	}
 
 	.message-time {

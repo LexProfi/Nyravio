@@ -16,6 +16,7 @@
 	import { tick, onMount, untrack } from 'svelte';
 	import { fly, fade } from 'svelte/transition';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
+	import { uploadStore } from '#lib/upload/store.svelte.ts';
 	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import { scrollPositionStore } from '#lib/stores/scrollPosition.svelte.ts';
@@ -37,6 +38,8 @@
 	let editMessageId = $state('');
 	let previousMessageCount = $state(0);
 	let scrollRafId = 0;
+	let isDragging = $state(false);
+	let dragCounter = 0;
 
 	$effect(() => {
 		const threadId = data.threadId;
@@ -49,6 +52,7 @@
 		});
 
 		chatStore.setActiveThread(threadId);
+		uploadStore.clearAll();
 		unreadCount = 0;
 		skipAnimation = true;
 
@@ -117,7 +121,7 @@
 		unreadCount = 0;
 	}
 
-	async function handleSend(content: string) {
+	async function handleSend(content: string, fileIds?: string[]) {
 		const pendingEditId = editMessageId;
 		editContent = '';
 		editMessageId = '';
@@ -125,7 +129,7 @@
 			if (pendingEditId) {
 				await chatStore.editAndResend(pendingEditId, content);
 			} else {
-				await chatStore.sendMessage(content, data.threadId);
+				await chatStore.sendMessage(content, data.threadId, fileIds);
 			}
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Failed to send message');
@@ -147,6 +151,43 @@
 		editContent = content;
 	}
 
+	function handleDragEnter(event: DragEvent) {
+		event.preventDefault();
+		if (!event.dataTransfer?.types.includes('Files')) return;
+		dragCounter++;
+		isDragging = true;
+	}
+
+	function handleDragOver(event: DragEvent) {
+		event.preventDefault();
+		if (event.dataTransfer) {
+			event.dataTransfer.dropEffect = 'copy';
+		}
+	}
+
+	function handleDragLeave(event: DragEvent) {
+		event.preventDefault();
+		dragCounter--;
+		if (dragCounter <= 0) {
+			dragCounter = 0;
+			isDragging = false;
+		}
+	}
+
+	function handleDrop(event: DragEvent) {
+		event.preventDefault();
+		dragCounter = 0;
+		isDragging = false;
+
+		const files = event.dataTransfer?.files;
+		if (!files || files.length === 0) return;
+
+		const errors = uploadStore.addFiles(files);
+		for (const error of errors) {
+			toast.error(error);
+		}
+	}
+
 	function messageTransition(node: Element) {
 		if (skipAnimation || reducedMotionStore.active) return { duration: 0 };
 		if (breakpointStore.isCompact) {
@@ -156,7 +197,27 @@
 	}
 </script>
 
-<div class="chat-page">
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+	class="chat-page"
+	ondragenter={handleDragEnter}
+	ondragover={handleDragOver}
+	ondragleave={handleDragLeave}
+	ondrop={handleDrop}
+>
+	{#if isDragging}
+		<div class="drop-overlay" aria-hidden="true">
+			<div class="drop-label">
+				<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+					<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+					<polyline points="17 8 12 3 7 8" />
+					<line x1="12" y1="3" x2="12" y2="15" />
+				</svg>
+				<span>Drop files here</span>
+			</div>
+		</div>
+	{/if}
+
 	{#if chatStore.isLoadingMessages}
 		<div class="loading-state">
 			<Spinner size="lg" />
@@ -202,6 +263,29 @@
 		flex-direction: column;
 		height: 100%;
 		position: relative;
+	}
+
+	.drop-overlay {
+		position: absolute;
+		inset: 0;
+		z-index: var(--z-dropdown, 100);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		background: oklch(from var(--color-accent-base) l c h / 0.08);
+		border: 2px dashed var(--color-accent-base);
+		border-radius: var(--radius-lg);
+		pointer-events: none;
+	}
+
+	.drop-label {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: var(--space-2);
+		color: var(--color-accent-text);
+		font-size: var(--font-size-lg);
+		font-weight: var(--font-weight-medium);
 	}
 
 	.loading-state {

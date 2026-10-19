@@ -99,7 +99,7 @@ function appendMessage(threadId: string, message: ChatMessage): void {
 	messagesCache.set(threadId, [...existing, message]);
 }
 
-async function sendMessage(content: string, threadId?: string): Promise<string> {
+async function sendMessage(content: string, threadId?: string, fileIds?: string[]): Promise<string> {
 	if (isStreaming) throw new Error('A message is already being streamed');
 
 	let targetThreadId = threadId ?? activeThreadId;
@@ -129,7 +129,8 @@ async function sendMessage(content: string, threadId?: string): Promise<string> 
 		model: modelStore.selectedModelId ?? undefined,
 		messages: requestMessages,
 		stream: true as const,
-		chat_id: targetThreadId
+		chat_id: targetThreadId,
+		file_ids: fileIds && fileIds.length > 0 ? fileIds : undefined
 	};
 
 	streamingContent = '';

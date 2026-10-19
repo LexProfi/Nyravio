@@ -14,6 +14,7 @@
  */
 
 import { HttpError, NetworkError, type ApiError } from './types';
+import type { FileUploadResponse } from '#lib/upload/types.ts';
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';
 const CSRF_HEADER = 'X-Requested-With';
@@ -132,6 +133,89 @@ export function getAuthHeaders(): Record<string, string> {
 		headers['Authorization'] = `Bearer ${token}`;
 	}
 	return headers;
+}
+
+export function uploadFile(
+	file: File,
+	onProgress: (loaded: number, total: number) => void,
+	signal: AbortSignal
+): Promise<FileUploadResponse> {
+	return new Promise((resolve, reject) => {
+		const xhr = new XMLHttpRequest();
+		const url = `${BASE_URL}/api/files`;
+
+		signal.addEventListener('abort', () => xhr.abort());
+
+		xhr.upload.onprogress = (event) => {
+			if (event.lengthComputable) {
+				onProgress(event.loaded, event.total);
+			}
+		};
+
+		xhr.onload = () => {
+			if (xhr.status === 201) {
+				try {
+					resolve(JSON.parse(xhr.responseText) as FileUploadResponse);
+				} catch {
+					reject(new NetworkError('Failed to parse upload response'));
+				}
+			} else {
+				let message = xhr.statusText;
+				try {
+					const body = JSON.parse(xhr.responseText);
+					if (body.message) message = body.message;
+				} catch {
+					// use statusText
+				}
+				reject(new HttpError(xhr.status, { status: xhr.status, message }));
+			}
+		};
+
+		xhr.onerror = () => reject(new NetworkError('Upload failed'));
+		xhr.onabort = () => reject(new DOMException('Upload cancelled', 'AbortError'));
+
+		xhr.open('POST', url);
+		xhr.setRequestHeader(CSRF_HEADER, CSRF_VALUE);
+		const token = getAccessToken();
+		if (token) {
+			xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+		}
+
+		const formData = new FormData();
+		formData.append('file', file);
+		xhr.send(formData);
+	});
+}
+
+export async function downloadFile(fileId: string, filename: string): Promise<void> {
+	const url = `${BASE_URL}/api/files/${encodeURIComponent(fileId)}/content`;
+	const headers: Record<string, string> = {
+		[CSRF_HEADER]: CSRF_VALUE
+	};
+	const token = getAccessToken();
+	if (token) {
+		headers['Authorization'] = `Bearer ${token}`;
+	}
+
+	let response: Response;
+	try {
+		response = await fetch(url, { headers });
+	} catch {
+		throw new NetworkError('Download failed');
+	}
+
+	if (!response.ok) {
+		const errorBody = await parseErrorBody(response);
+		throw new HttpError(response.status, errorBody);
+	}
+
+	const blob = await response.blob();
+	const objectUrl = URL.createObjectURL(blob);
+	const anchor = document.createElement('a');
+	anchor.href = objectUrl;
+	anchor.download = filename;
+	anchor.click();
+	URL.revokeObjectURL(objectUrl);
 }
 
 export const api = {

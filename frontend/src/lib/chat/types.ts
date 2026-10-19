@@ -45,6 +45,13 @@ export interface UsageInfo {
 
 export type MessageRating = 'good' | 'bad' | null;
 
+export interface AttachmentInfo {
+	fileId: string;
+	originalFilename: string;
+	fileSize: number;
+	contentType: string;
+}
+
 export interface ChatMessage {
 	id: string;
 	threadId: string;
@@ -54,6 +61,7 @@ export interface ChatMessage {
 	thinkingContent?: string;
 	toolCalls?: ToolCallInfo[];
 	usage?: UsageInfo;
+	attachments?: AttachmentInfo[];
 }
 
 export interface CompletionRequest {
@@ -61,6 +69,7 @@ export interface CompletionRequest {
 	messages: Array<{ role: string; content: string }>;
 	stream: true;
 	chat_id?: string;
+	file_ids?: string[];
 }
 
 export interface StreamDelta {

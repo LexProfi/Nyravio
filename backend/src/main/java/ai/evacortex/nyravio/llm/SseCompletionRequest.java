@@ -33,7 +33,8 @@ public record SseCompletionRequest(
         Map<String, String> metadata,
         @JsonProperty("chat_id") String chatId,
         @JsonProperty("folder_id") String folderId,
-        @JsonProperty("session_id") String sessionId) {
+        @JsonProperty("session_id") String sessionId,
+        @JsonProperty("file_ids") List<String> fileIds) {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record SseMessage(

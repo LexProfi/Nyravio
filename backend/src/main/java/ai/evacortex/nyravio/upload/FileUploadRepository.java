@@ -14,6 +14,8 @@
  */
 package ai.evacortex.nyravio.upload;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -26,4 +28,7 @@ public interface FileUploadRepository extends JpaRepository<FileUpload, String> 
 
     Page<FileUpload> findAllByTenantIdAndOwnerIdAndStatusOrderByCreatedAtDesc(
             String tenantId, String ownerId, FileUploadStatus status, Pageable pageable);
+
+    List<FileUpload> findAllByIdInAndStatus(
+            Collection<String> ids, FileUploadStatus status);
 }

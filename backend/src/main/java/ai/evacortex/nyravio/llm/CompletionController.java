@@ -156,13 +156,18 @@ public class CompletionController {
                 correlationId);
 
         Map<String, String> auxiliaryFields = null;
-        if (body.chatId() != null || body.sessionId() != null) {
+        if (body.chatId() != null || body.sessionId() != null
+                || (body.fileIds() != null && !body.fileIds().isEmpty())) {
             auxiliaryFields = new HashMap<>();
             if (body.chatId() != null) {
                 auxiliaryFields.put("chat_id", body.chatId());
             }
             if (body.sessionId() != null) {
                 auxiliaryFields.put("session_id", body.sessionId());
+            }
+            if (body.fileIds() != null && !body.fileIds().isEmpty()) {
+                auxiliaryFields.put("file_ids",
+                        String.join(",", body.fileIds()));
             }
         }
 

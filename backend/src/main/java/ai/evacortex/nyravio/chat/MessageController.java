@@ -15,8 +15,17 @@
 package ai.evacortex.nyravio.chat;
 
 import ai.evacortex.nyravio.identity.TokenClaims;
+import ai.evacortex.nyravio.upload.FileUpload;
+import ai.evacortex.nyravio.upload.FileUploadRepository;
+import ai.evacortex.nyravio.upload.FileUploadStatus;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -33,9 +42,15 @@ import org.springframework.web.bind.annotation.RestController;
 public class MessageController {
 
     private final MessageService messageService;
+    private final MessageAttachmentRepository attachmentRepository;
+    private final FileUploadRepository fileUploadRepository;
 
-    public MessageController(MessageService messageService) {
+    public MessageController(MessageService messageService,
+                             MessageAttachmentRepository attachmentRepository,
+                             FileUploadRepository fileUploadRepository) {
         this.messageService = messageService;
+        this.attachmentRepository = attachmentRepository;
+        this.fileUploadRepository = fileUploadRepository;
     }
 
     @PostMapping
@@ -66,10 +81,56 @@ public class MessageController {
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        Page<MessageResponse> page = messageService
-                .listMessages(threadId, claims.tenantId(), claims.subject(), pageable)
-                .map(MessageResponse::from);
+        Page<ChatMessage> messagePage = messageService
+                .listMessages(threadId, claims.tenantId(),
+                        claims.subject(), pageable);
+
+        Map<String, List<AttachmentInfo>> attachmentsByMessage =
+                buildAttachmentMap(messagePage.getContent());
+
+        Page<MessageResponse> page = messagePage.map(m ->
+                MessageResponse.from(m,
+                        attachmentsByMessage.getOrDefault(
+                                m.getId(), List.of())));
         return ResponseEntity.ok(page);
+    }
+
+    private Map<String, List<AttachmentInfo>> buildAttachmentMap(
+            List<ChatMessage> messages) {
+        if (messages.isEmpty()) {
+            return Map.of();
+        }
+        Set<String> messageIds = messages.stream()
+                .map(ChatMessage::getId)
+                .collect(Collectors.toSet());
+
+        List<MessageAttachment> allAttachments =
+                attachmentRepository.findAllByIdMessageIdIn(messageIds);
+        if (allAttachments.isEmpty()) {
+            return Map.of();
+        }
+
+        Set<String> fileIds = allAttachments.stream()
+                .map(MessageAttachment::getFileId)
+                .collect(Collectors.toSet());
+        Map<String, FileUpload> filesById = fileUploadRepository
+                .findAllByIdInAndStatus(fileIds, FileUploadStatus.READY)
+                .stream()
+                .collect(Collectors.toMap(FileUpload::getId, f -> f));
+
+        Map<String, List<AttachmentInfo>> result = new HashMap<>();
+        for (MessageAttachment ma : allAttachments) {
+            FileUpload file = filesById.get(ma.getFileId());
+            if (file == null) continue;
+            result.computeIfAbsent(ma.getMessageId(),
+                            k -> new ArrayList<>())
+                    .add(new AttachmentInfo(
+                            file.getId(),
+                            file.getOriginalFilename(),
+                            file.getFileSize(),
+                            file.getContentType()));
+        }
+        return result;
     }
 
     private TokenClaims requireClaims(HttpServletRequest request) {

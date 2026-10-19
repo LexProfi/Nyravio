@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.chat;
 
 import java.time.Instant;
+import java.util.List;
 
 public record MessageResponse(
         String id,
@@ -29,9 +30,15 @@ public record MessageResponse(
         String modelId,
         String finishReason,
         String metadata,
-        Instant createdAt
+        Instant createdAt,
+        List<AttachmentInfo> attachments
 ) {
     public static MessageResponse from(ChatMessage message) {
+        return from(message, List.of());
+    }
+
+    public static MessageResponse from(ChatMessage message,
+                                        List<AttachmentInfo> attachments) {
         return new MessageResponse(
                 message.getId(),
                 message.getThreadId(),
@@ -45,6 +52,7 @@ public record MessageResponse(
                 message.getModelId(),
                 message.getFinishReason(),
                 message.getMetadata(),
-                message.getCreatedAt());
+                message.getCreatedAt(),
+                attachments);
     }
 }
