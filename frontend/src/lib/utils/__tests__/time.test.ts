@@ -14,7 +14,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { formatRelativeTime } from '../time';
+import { formatRelativeTime, formatAbsoluteTime, formatTimestamp } from '../time';
 
 const NOW = new Date('2026-06-15T12:00:00Z');
 
@@ -91,5 +91,64 @@ describe('formatRelativeTime', () => {
 		const recent = new Date(Date.now() - 10 * SECOND);
 		const result = formatRelativeTime(recent);
 		expect(result.toLowerCase()).toContain('now');
+	});
+});
+
+describe('formatAbsoluteTime', () => {
+	it('returns a locale string containing year, date, and time', () => {
+		const result = formatAbsoluteTime(new Date('2026-06-15T09:30:00Z'));
+		expect(result).toContain('2026');
+		expect(result).toMatch(/\d{2}/);
+		expect(result.length).toBeGreaterThan(10);
+	});
+
+	it('accepts string dates and includes year', () => {
+		const result = formatAbsoluteTime('2026-06-15T09:30:00Z');
+		expect(result).toContain('2026');
+	});
+
+	it('accepts Date objects and includes year', () => {
+		const date = new Date('2026-01-01T00:00:00Z');
+		const result = formatAbsoluteTime(date);
+		expect(result).toContain('2026');
+	});
+
+	it('produces same output for equivalent string and Date inputs', () => {
+		const iso = '2026-06-15T12:00:00Z';
+		const fromString = formatAbsoluteTime(iso);
+		const fromDate = formatAbsoluteTime(new Date(iso));
+		expect(fromString).toBe(fromDate);
+	});
+});
+
+describe('formatTimestamp', () => {
+	it('dispatches to formatRelativeTime for "relative" format', () => {
+		const result = formatTimestamp(ago(5 * MINUTE), 'relative', NOW);
+		expect(result).toContain('5');
+		expect(result.toLowerCase()).toContain('minute');
+	});
+
+	it('dispatches to formatAbsoluteTime for "absolute" format', () => {
+		const date = new Date('2026-06-15T09:30:00Z');
+		const result = formatTimestamp(date, 'absolute');
+		expect(result).toContain('2026');
+		expect(result).toBe(formatAbsoluteTime(date));
+	});
+
+	it('passes now parameter through to relative formatter', () => {
+		const result = formatTimestamp(ago(3 * HOUR), 'relative', NOW);
+		expect(result).toContain('3');
+		expect(result.toLowerCase()).toContain('hour');
+	});
+
+	it('handles string input for relative format', () => {
+		const result = formatTimestamp('2026-06-15T11:55:00Z', 'relative', NOW);
+		expect(result).toContain('5');
+		expect(result.toLowerCase()).toContain('minute');
+	});
+
+	it('handles string input for absolute format', () => {
+		const result = formatTimestamp('2026-06-15T09:30:00Z', 'absolute');
+		expect(result).toContain('2026');
 	});
 });

@@ -14,7 +14,8 @@
  -->
 <script lang="ts">
 	import type { Notification } from './types.ts';
-	import { formatRelativeTime } from '#lib/utils/time.ts';
+	import { formatTimestamp } from '#lib/utils/time.ts';
+	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
 	import { notificationStore } from './store.svelte.ts';
 
 	interface Props {
@@ -24,7 +25,9 @@
 
 	let { notification, onnavigate }: Props = $props();
 
-	const timestamp = $derived(formatRelativeTime(notification.createdAt));
+	const timestamp = $derived(
+		formatTimestamp(notification.createdAt, displaySettingsStore.timestampFormat)
+	);
 
 	function handleClick() {
 		if (!notification.read) {

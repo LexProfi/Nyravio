@@ -19,6 +19,7 @@
 	import Sidebar from '#lib/layouts/Sidebar.svelte';
 	import AppHeader from '#lib/layouts/AppHeader.svelte';
 	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
+	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { eventStore } from '#lib/events/store.svelte.ts';
@@ -42,6 +43,13 @@
 	};
 
 	onMount(() => {
+		if (
+			displaySettingsStore.sidebarDefault === 'expanded' &&
+			breakpointStore.hasPersistentSidebar
+		) {
+			sidebarOpen = true;
+		}
+
 		chatStore.loadThreads();
 		modelStore.loadModels();
 		eventStore.connect();

@@ -21,6 +21,8 @@
 	import { authService } from '#lib/auth/service.svelte.ts';
 	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
+	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
+	import { fontScaleStore } from '#lib/stores/fontScale.svelte.ts';
 	import { onMount } from 'svelte';
 	import type { LayoutProps } from './$types';
 
@@ -31,6 +33,8 @@
 		themeStore.initialize();
 		breakpointStore.initialize();
 		reducedMotionStore.initialize();
+		displaySettingsStore.initialize();
+		fontScaleStore.initialize();
 		await authService.initialize();
 		ready = true;
 	});

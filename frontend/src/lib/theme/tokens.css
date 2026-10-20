@@ -250,6 +250,17 @@
 	}
 }
 
+:root[data-reduced-motion='true'] {
+	--duration-fast: 0ms;
+	--duration-normal: 0ms;
+	--duration-slow: 0ms;
+	--duration-extra-slow: 0ms;
+	--ease-out: linear;
+	--ease-in: linear;
+	--ease-in-out: linear;
+	--ease-spring: linear;
+}
+
 .theme-transitioning {
 	*,
 	*::before,

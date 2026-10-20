@@ -16,12 +16,15 @@
 	import { goto } from '$app/navigation';
 	import SettingsTabs from '#lib/components/SettingsTabs.svelte';
 	import SettingsChatTab from '#lib/components/SettingsChatTab.svelte';
+	import SettingsDisplayTab from '#lib/components/SettingsDisplayTab.svelte';
+	import SettingsAccessibilityTab from '#lib/components/SettingsAccessibilityTab.svelte';
 
 	let activeTab = $state('chat');
 
 	const tabs = [
 		{ id: 'chat', label: 'Chat' },
-		{ id: 'display', label: 'Display', disabled: true },
+		{ id: 'display', label: 'Display' },
+		{ id: 'accessibility', label: 'Accessibility' },
 		{ id: 'account', label: 'Account', disabled: true }
 	];
 
@@ -62,6 +65,10 @@
 		>
 			{#if activeTab === 'chat'}
 				<SettingsChatTab />
+			{:else if activeTab === 'display'}
+				<SettingsDisplayTab />
+			{:else if activeTab === 'accessibility'}
+				<SettingsAccessibilityTab />
 			{:else}
 				<div class="coming-soon">
 					<svg

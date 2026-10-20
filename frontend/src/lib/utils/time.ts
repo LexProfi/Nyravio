@@ -34,3 +34,20 @@ export function formatRelativeTime(date: Date | string, now?: Date): string {
 
 	return target.toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric' });
 }
+
+export function formatAbsoluteTime(date: Date | string): string {
+	const target = typeof date === 'string' ? new Date(date) : date;
+	return target.toLocaleString(undefined, {
+		year: 'numeric',
+		month: '2-digit',
+		day: '2-digit',
+		hour: '2-digit',
+		minute: '2-digit'
+	});
+}
+
+export type TimestampFormat = 'relative' | 'absolute';
+
+export function formatTimestamp(date: Date | string, format: TimestampFormat, now?: Date): string {
+	return format === 'absolute' ? formatAbsoluteTime(date) : formatRelativeTime(date, now);
+}

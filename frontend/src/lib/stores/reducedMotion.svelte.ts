@@ -13,23 +13,79 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-let active = $state(false);
+export type MotionPreference = 'auto' | 'reduce' | 'no-preference';
+
+const STORAGE_KEY = 'nyravio:reduced-motion';
+const DATA_ATTR = 'data-reduced-motion';
+
+const VALID_PREFS: ReadonlySet<string> = new Set(['auto', 'reduce', 'no-preference']);
+
+let osPrefers = $state(false);
+let userPreference: MotionPreference = $state('auto');
 let initialized = false;
+
+const active: boolean = $derived(
+	userPreference === 'auto' ? osPrefers : userPreference === 'reduce'
+);
+
+function applyDataAttribute(): void {
+	if (typeof document === 'undefined') return;
+	if (userPreference === 'reduce') {
+		document.documentElement.setAttribute(DATA_ATTR, 'true');
+	} else {
+		document.documentElement.removeAttribute(DATA_ATTR);
+	}
+}
 
 function initialize(): void {
 	if (initialized || typeof window === 'undefined') return;
 	initialized = true;
 
 	const mql = window.matchMedia('(prefers-reduced-motion: reduce)');
-	active = mql.matches;
+	osPrefers = mql.matches;
 	mql.addEventListener('change', (e: MediaQueryListEvent) => {
-		active = e.matches;
+		osPrefers = e.matches;
 	});
+
+	const stored = localStorage.getItem(STORAGE_KEY);
+	if (stored !== null && VALID_PREFS.has(stored)) {
+		userPreference = stored as MotionPreference;
+	}
+	applyDataAttribute();
+}
+
+function setPreference(pref: MotionPreference): void {
+	userPreference = pref;
+	if (typeof window !== 'undefined') {
+		if (pref === 'auto') {
+			localStorage.removeItem(STORAGE_KEY);
+		} else {
+			localStorage.setItem(STORAGE_KEY, pref);
+		}
+	}
+	applyDataAttribute();
+}
+
+function clearOnLogout(): void {
+	userPreference = 'auto';
+	initialized = false;
+	if (typeof window !== 'undefined') {
+		localStorage.removeItem(STORAGE_KEY);
+	}
+	applyDataAttribute();
 }
 
 export const reducedMotionStore = {
 	get active() {
 		return active;
 	},
-	initialize
+	get preference(): MotionPreference {
+		return userPreference;
+	},
+	get osPrefers(): boolean {
+		return osPrefers;
+	},
+	initialize,
+	setPreference,
+	clearOnLogout
 };

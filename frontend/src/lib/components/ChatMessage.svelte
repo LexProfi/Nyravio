@@ -16,6 +16,8 @@
 	import type { ChatMessage as ChatMessageType, ToolCallInfo } from '#lib/chat/types.ts';
 	import { renderMarkdown } from '#lib/chat/markdown.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
+	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
+	import { formatTimestamp } from '#lib/utils/time.ts';
 	import { isImageType } from '#lib/upload/types.ts';
 	import { fetchFileUrl } from '#lib/api/client.ts';
 	import ThinkingBlock from './ThinkingBlock.svelte';
@@ -111,21 +113,11 @@
 		return result;
 	});
 
-	const timestamp = $derived(formatTime(message?.createdAt));
-
-	function formatTime(isoString?: string): string {
-		if (!isoString) return '';
-		const date = new Date(isoString);
-		const now = new Date();
-		const diffMs = now.getTime() - date.getTime();
-		const diffMin = Math.floor(diffMs / 60000);
-
-		if (diffMin < 1) return 'just now';
-		if (diffMin < 60) return `${diffMin}m`;
-		const diffHr = Math.floor(diffMin / 60);
-		if (diffHr < 24) return `${diffHr}h`;
-		return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-	}
+	const timestamp = $derived(
+		message?.createdAt
+			? formatTimestamp(message.createdAt, displaySettingsStore.timestampFormat)
+			: ''
+	);
 </script>
 
 <div class="chat-message" class:user={isUser} class:assistant={!isUser}>

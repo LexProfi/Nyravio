@@ -17,7 +17,7 @@ const STORAGE_KEY = 'theme';
 const TRANSITION_CLASS = 'theme-transitioning';
 const TRANSITION_DURATION = 220;
 
-type ThemePreference = 'light' | 'dark' | 'system';
+export type ThemePreference = 'light' | 'dark' | 'system';
 type ResolvedTheme = 'light' | 'dark';
 
 let preference: ThemePreference = $state('system');
