@@ -491,26 +491,40 @@ describe('5xx auto-retry', () => {
 		expect(fetchMock).toHaveBeenCalledTimes(3);
 	});
 
-	it('retries on 503 and succeeds on third attempt', async () => {
+	it('does not retry on 503 (maintenance)', async () => {
 		vi.resetModules();
 		const { api } = await import('../client');
 
-		fetchMock
-			.mockResolvedValueOnce(
-				mockResponse(503, { message: 'Unavailable' }, false, 'Service Unavailable')
-			)
-			.mockResolvedValueOnce(
-				mockResponse(503, { message: 'Unavailable' }, false, 'Service Unavailable')
-			)
-			.mockResolvedValueOnce(mockResponse(200, { recovered: true }));
+		fetchMock.mockResolvedValue(
+			mockResponse(503, { message: 'Unavailable' }, false, 'Service Unavailable')
+		);
 
-		const promise = api.get('/recovering');
-		await vi.advanceTimersByTimeAsync(2000);
-		await vi.advanceTimersByTimeAsync(5000);
-		const result = await promise;
+		try {
+			await api.get('/maintenance');
+			expect.unreachable('should have thrown');
+		} catch (err) {
+			expectHttpError(err, 503, 'Unavailable');
+		}
 
-		expect(result).toEqual({ recovered: true });
-		expect(fetchMock).toHaveBeenCalledTimes(3);
+		expect(fetchMock).toHaveBeenCalledOnce();
+	});
+
+	it('does not retry POST on 500', async () => {
+		vi.resetModules();
+		const { api } = await import('../client');
+
+		fetchMock.mockResolvedValue(
+			mockResponse(500, { message: 'Internal error' }, false, 'Internal Server Error')
+		);
+
+		try {
+			await api.post('/create', { data: 'test' });
+			expect.unreachable('should have thrown');
+		} catch (err) {
+			expectHttpError(err, 500, 'Internal error');
+		}
+
+		expect(fetchMock).toHaveBeenCalledOnce();
 	});
 
 	it('does not retry on 400 client errors', async () => {

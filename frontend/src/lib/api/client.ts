@@ -123,12 +123,16 @@ async function executeWithRetry<T>(
 	options: RequestInit,
 	skipAuth = false
 ): Promise<T> {
-	for (let attempt = 0; attempt <= RETRY_DELAYS.length; attempt++) {
+	const method = (options.method ?? 'GET').toUpperCase();
+	const canRetry = method === 'GET';
+
+	for (let attempt = 0; attempt <= (canRetry ? RETRY_DELAYS.length : 0); attempt++) {
 		try {
 			return await executeRequest<T>(path, options, skipAuth);
 		} catch (err) {
 			if (err instanceof RateLimitError) throw err;
 			if (
+				canRetry &&
 				err instanceof HttpError &&
 				isRetryableStatus(err.status) &&
 				attempt < RETRY_DELAYS.length

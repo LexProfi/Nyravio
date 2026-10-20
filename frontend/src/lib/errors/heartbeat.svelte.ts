@@ -26,6 +26,7 @@ let timerId: ReturnType<typeof setTimeout> | null = null;
 let consecutiveFailures = 0;
 let currentInterval = ONLINE_INTERVAL;
 let running = false;
+let tickInProgress = false;
 
 async function checkHealth(): Promise<boolean> {
 	try {
@@ -43,37 +44,42 @@ async function checkHealth(): Promise<boolean> {
 }
 
 async function tick(): Promise<void> {
-	if (!running) return;
+	if (!running || tickInProgress) return;
+	tickInProgress = true;
 
-	const browserOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+	try {
+		const browserOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
-	if (!browserOnline) {
-		consecutiveFailures = FAILURE_THRESHOLD;
-		errorStore.setOffline(false);
+		if (!browserOnline) {
+			consecutiveFailures = FAILURE_THRESHOLD;
+			errorStore.setOffline(false);
+			scheduleNext();
+			return;
+		}
+
+		const healthy = await checkHealth();
+
+		if (healthy) {
+			if (consecutiveFailures >= FAILURE_THRESHOLD) {
+				errorStore.clearOffline();
+			}
+			consecutiveFailures = 0;
+			currentInterval = ONLINE_INTERVAL;
+		} else {
+			consecutiveFailures++;
+			if (consecutiveFailures >= FAILURE_THRESHOLD) {
+				errorStore.setOffline(true);
+			}
+			currentInterval = Math.min(
+				RECOVERING_MAX,
+				RECOVERING_INITIAL * Math.pow(2, Math.max(0, consecutiveFailures - FAILURE_THRESHOLD))
+			);
+		}
+
 		scheduleNext();
-		return;
+	} finally {
+		tickInProgress = false;
 	}
-
-	const healthy = await checkHealth();
-
-	if (healthy) {
-		if (consecutiveFailures >= FAILURE_THRESHOLD) {
-			errorStore.clearOffline();
-		}
-		consecutiveFailures = 0;
-		currentInterval = ONLINE_INTERVAL;
-	} else {
-		consecutiveFailures++;
-		if (consecutiveFailures >= FAILURE_THRESHOLD) {
-			errorStore.setOffline(true);
-		}
-		currentInterval = Math.min(
-			RECOVERING_MAX,
-			RECOVERING_INITIAL * Math.pow(2, Math.max(0, consecutiveFailures - FAILURE_THRESHOLD))
-		);
-	}
-
-	scheduleNext();
 }
 
 function scheduleNext(): void {
@@ -124,6 +130,7 @@ function stop(): void {
 	cancelTimer();
 	consecutiveFailures = 0;
 	currentInterval = ONLINE_INTERVAL;
+	tickInProgress = false;
 
 	if (typeof window !== 'undefined') {
 		window.removeEventListener('online', handleOnline);

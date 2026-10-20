@@ -14,7 +14,7 @@
  */
 
 import { getAuthHeaders } from '#lib/api/client.ts';
-import { HttpError, type ApiError } from '#lib/api/types.ts';
+import { HttpError, RateLimitError, type ApiError } from '#lib/api/types.ts';
 import type { CompletionRequest, StreamChunk } from './types.ts';
 
 export interface StreamCallbacks {
@@ -127,6 +127,16 @@ export async function streamCompletion(
 			message,
 			correlationId
 		};
+		if (response.status === 429) {
+			const retryHeader = response.headers.get('Retry-After');
+			let retryAfterMs: number | null = null;
+			if (retryHeader) {
+				const seconds = Number(retryHeader);
+				if (!Number.isNaN(seconds) && seconds > 0) retryAfterMs = Math.round(seconds * 1000);
+			}
+			callbacks.onError(new RateLimitError(errorBody, retryAfterMs));
+			return;
+		}
 		callbacks.onError(new HttpError(response.status, errorBody));
 		return;
 	}

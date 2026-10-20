@@ -115,6 +115,9 @@ async function silentRefresh(): Promise<boolean> {
 	} catch (e) {
 		if (e instanceof HttpError && (e.status === 401 || e.status === 403)) {
 			clearSession();
+			const returnUrl =
+				typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
+			errorStore.setSessionExpired(returnUrl);
 		}
 		return false;
 	}

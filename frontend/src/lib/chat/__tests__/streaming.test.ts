@@ -281,6 +281,7 @@ describe('streamCompletion', () => {
 			ok: false,
 			status: 429,
 			statusText: 'Too Many Requests',
+			headers: new Headers(),
 			json: () => Promise.resolve({ message: 'Rate limited' })
 		});
 
@@ -288,7 +289,48 @@ describe('streamCompletion', () => {
 		await streamCompletion({ messages: [], stream: true }, cb, controller.signal);
 
 		expect(cb.errors).toHaveLength(1);
+		expect(cb.errors[0].name).toBe('RateLimitError');
 		expect(cb.errors[0].message).toBe('Rate limited');
+	});
+
+	it('parses Retry-After header on 429 response', async () => {
+		const { streamCompletion } = await import('../streaming');
+		const cb = makeCallbacks();
+
+		fetchMock.mockResolvedValue({
+			ok: false,
+			status: 429,
+			statusText: 'Too Many Requests',
+			headers: new Headers({ 'Retry-After': '30' }),
+			json: () => Promise.resolve({ message: 'Rate limited' })
+		});
+
+		const controller = new AbortController();
+		await streamCompletion({ messages: [], stream: true }, cb, controller.signal);
+
+		expect(cb.errors).toHaveLength(1);
+		expect(cb.errors[0].name).toBe('RateLimitError');
+		expect((cb.errors[0] as unknown as { retryAfterMs: number }).retryAfterMs).toBe(30000);
+	});
+
+	it('calls onError with HttpError for 500 response', async () => {
+		const { streamCompletion } = await import('../streaming');
+		const cb = makeCallbacks();
+
+		fetchMock.mockResolvedValue({
+			ok: false,
+			status: 500,
+			statusText: 'Internal Server Error',
+			headers: new Headers(),
+			json: () => Promise.resolve({ message: 'Server error', correlationId: 'corr-123' })
+		});
+
+		const controller = new AbortController();
+		await streamCompletion({ messages: [], stream: true }, cb, controller.signal);
+
+		expect(cb.errors).toHaveLength(1);
+		expect(cb.errors[0].name).toBe('HttpError');
+		expect(cb.errors[0].message).toBe('Server error');
 	});
 
 	it('calls onError for network failure', async () => {

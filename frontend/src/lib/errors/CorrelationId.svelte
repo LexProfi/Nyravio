@@ -22,6 +22,15 @@
 	let copied = $state(false);
 	let copyTimerId: ReturnType<typeof setTimeout> | null = null;
 
+	$effect(() => {
+		return () => {
+			if (copyTimerId !== null) {
+				clearTimeout(copyTimerId);
+				copyTimerId = null;
+			}
+		};
+	});
+
 	async function handleCopy() {
 		try {
 			await navigator.clipboard.writeText(correlationId);

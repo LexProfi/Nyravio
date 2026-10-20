@@ -34,7 +34,7 @@ export interface StreamingErrorInfo {
 
 export const RETRY_DELAYS = [2000, 5000] as const;
 
-const RETRYABLE_SERVER_STATUSES = new Set([500, 502, 503]);
+const RETRYABLE_SERVER_STATUSES = new Set([500, 502]);
 
 export function classifyHttpError(status: number): ErrorCategory {
 	if (status === 401) return 'auth';

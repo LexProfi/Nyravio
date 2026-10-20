@@ -71,8 +71,8 @@ describe('isRetryableStatus', () => {
 		expect(isRetryableStatus(502)).toBe(true);
 	});
 
-	it('returns true for 503', () => {
-		expect(isRetryableStatus(503)).toBe(true);
+	it('returns false for 503 (maintenance, not retryable)', () => {
+		expect(isRetryableStatus(503)).toBe(false);
 	});
 
 	it('returns false for 504', () => {

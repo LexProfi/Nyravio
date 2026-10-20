@@ -86,8 +86,7 @@ describe('SessionExpiredModal', () => {
 	it('prevents Escape key from closing', async () => {
 		setExpired(true);
 		render(SessionExpiredModal);
-		const dialog = screen.getByRole('alertdialog');
-		await fireEvent.keyDown(dialog, { key: 'Escape' });
+		await fireEvent.keyDown(document, { key: 'Escape' });
 		expect(screen.getByRole('alertdialog')).toBeTruthy();
 	});
 

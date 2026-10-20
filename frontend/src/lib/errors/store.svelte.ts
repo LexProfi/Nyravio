@@ -91,7 +91,7 @@ function formatCountdown(ms: number): string {
 function setRateLimit(retryAfterMs: number | null): void {
 	clearRateLimitTimer();
 	isRateLimited = true;
-	const effectiveMs = retryAfterMs ?? FALLBACK_RATE_LIMIT_MS;
+	const effectiveMs = Math.max(1000, retryAfterMs ?? FALLBACK_RATE_LIMIT_MS);
 	rateLimitExpiresAt = Date.now() + effectiveMs;
 	rateLimitTimerId = setTimeout(() => {
 		clearRateLimit();

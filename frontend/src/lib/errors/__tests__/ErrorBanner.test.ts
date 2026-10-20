@@ -123,26 +123,23 @@ describe('ErrorBanner', () => {
 		expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
 	});
 
-	it('has role="alert" and aria-live', () => {
+	it('uses role="alert" for offline banner', () => {
 		setBanner({
 			type: 'offline',
 			message: 'Offline',
 			dismissible: false
 		});
 		render(ErrorBanner);
-		const alert = screen.getByRole('alert');
-		expect(alert).toBeTruthy();
-		expect(alert.getAttribute('aria-live')).toBe('assertive');
+		expect(screen.getByRole('alert')).toBeTruthy();
 	});
 
-	it('uses polite aria-live for rate-limit banner', () => {
+	it('uses role="status" for rate-limit banner', () => {
 		setBanner({
 			type: 'rate-limit',
 			message: 'Rate limited',
 			dismissible: false
 		});
 		render(ErrorBanner);
-		const el = screen.getByRole('status');
-		expect(el.getAttribute('aria-live')).toBe('polite');
+		expect(screen.getByRole('status')).toBeTruthy();
 	});
 });

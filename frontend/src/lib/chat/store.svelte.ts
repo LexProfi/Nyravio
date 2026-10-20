@@ -15,11 +15,12 @@
 
 import { SvelteMap } from 'svelte/reactivity';
 import { api } from '#lib/api/client.ts';
-import { HttpError } from '#lib/api/types.ts';
+import { HttpError, RateLimitError } from '#lib/api/types.ts';
 import { modelStore } from '#lib/model/store.svelte.ts';
 import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
 import { uploadStore } from '#lib/upload/store.svelte.ts';
 import { eventStore } from '#lib/events/store.svelte.ts';
+import { errorStore } from '#lib/errors/store.svelte.ts';
 import { streamCompletion, type StreamCallbacks } from './streaming.ts';
 import type { StreamingErrorInfo } from '#lib/errors/types.ts';
 import type {
@@ -44,6 +45,7 @@ let lastUsage: UsageInfo | null = $state(null);
 let streamingError: StreamingErrorInfo | null = $state(null);
 let abortController: AbortController | null = null;
 let titleUpdateSubscribed = false;
+let titleUpdateUnsubscribe: (() => void) | null = null;
 let lastSentContent: string | null = null;
 let lastSentThreadId: string | null = null;
 let lastSentFileIds: string[] | undefined = undefined;
@@ -64,7 +66,7 @@ function activeMessages(): ChatMessage[] {
 async function loadThreads(): Promise<void> {
 	if (!titleUpdateSubscribed) {
 		titleUpdateSubscribed = true;
-		eventStore.subscribe('thread.title_updated', (event) => {
+		titleUpdateUnsubscribe = eventStore.subscribe('thread.title_updated', (event) => {
 			const { threadId, title } = event.payload as { threadId: string; title: string };
 			threads = threads.map((t) => (t.id === threadId ? { ...t, title } : t));
 		});
@@ -277,6 +279,15 @@ async function sendMessage(
 				streamingThinking = '';
 				streamingToolCalls = [];
 			} else if (!wasAborted) {
+				if (error instanceof RateLimitError) {
+					errorStore.setRateLimit(error.retryAfterMs);
+					streamingContent = '';
+					streamingThinking = '';
+					streamingToolCalls = [];
+					isStreaming = false;
+					abortController = null;
+					return;
+				}
 				const correlationId = extractCorrelationId(error);
 				if (streamingContent) {
 					const partialToolCalls =
@@ -490,6 +501,15 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			finalized = true;
 			const wasAborted = abortController?.signal.aborted ?? false;
 			if (!wasAborted) {
+				if (error instanceof RateLimitError) {
+					errorStore.setRateLimit(error.retryAfterMs);
+					streamingContent = '';
+					streamingThinking = '';
+					streamingToolCalls = [];
+					isStreaming = false;
+					abortController = null;
+					return;
+				}
 				const correlationId = extractCorrelationId(error);
 				if (streamingContent) {
 					const partialToolCalls =
@@ -556,6 +576,13 @@ async function retryLastMessage(): Promise<string | void> {
 		return regenerateFrom(lastRegenerateMessageId);
 	}
 	if (!lastSentContent || !lastSentThreadId) return;
+	const threadMessages = messagesCache.get(lastSentThreadId);
+	if (threadMessages && threadMessages.length > 0) {
+		const lastMsg = threadMessages[threadMessages.length - 1];
+		if (lastMsg.role === 'user' && lastMsg.content === lastSentContent) {
+			messagesCache.set(lastSentThreadId, threadMessages.slice(0, -1));
+		}
+	}
 	return sendMessage(lastSentContent, lastSentThreadId, lastSentFileIds);
 }
 
@@ -563,6 +590,10 @@ function clearOnLogout(): void {
 	if (abortController) {
 		abortController.abort();
 		abortController = null;
+	}
+	if (titleUpdateUnsubscribe) {
+		titleUpdateUnsubscribe();
+		titleUpdateUnsubscribe = null;
 	}
 	titleUpdateSubscribed = false;
 	threads = [];

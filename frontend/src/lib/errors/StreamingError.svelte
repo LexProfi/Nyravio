@@ -129,7 +129,6 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
-		margin-left: calc(14px + var(--space-2));
 	}
 
 	.mid-stream .error-actions {

@@ -79,17 +79,12 @@
 				return 'banner-success';
 		}
 	}
-
-	function ariaLive(type: BannerType): 'assertive' | 'polite' {
-		return type === 'offline' || type === 'server-unreachable' ? 'assertive' : 'polite';
-	}
 </script>
 
 {#if banner}
 	<div
 		class="error-banner {variantClass(banner.type)}"
 		role={banner.type === 'offline' || banner.type === 'server-unreachable' ? 'alert' : 'status'}
-		aria-live={ariaLive(banner.type)}
 		transition:slide={{ duration: reducedMotion ? 0 : 200 }}
 	>
 		<span class="banner-message">

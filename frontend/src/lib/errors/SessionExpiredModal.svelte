@@ -18,38 +18,48 @@
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 
 	const reducedMotion = $derived(reducedMotionStore.active);
+	let modalEl: HTMLElement | undefined = $state(undefined);
 
 	function handleSignIn() {
 		const returnUrl = errorStore.returnUrl ?? '/';
 		window.location.href = `/login?returnUrl=${encodeURIComponent(returnUrl)}`;
 	}
 
-	function handleKeydown(e: KeyboardEvent) {
-		if (e.key === 'Escape') {
-			e.preventDefault();
-		}
-		if (e.key !== 'Tab') return;
-		const modal = e.currentTarget as HTMLElement;
-		const focusable = modal.querySelectorAll<HTMLElement>(
-			'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-		);
-		if (focusable.length === 0) return;
-		const first = focusable[0];
-		const last = focusable[focusable.length - 1];
-		if (e.shiftKey) {
-			if (document.activeElement === first) {
+	$effect(() => {
+		if (!errorStore.sessionExpired) return;
+		function handleKeydown(e: KeyboardEvent) {
+			if (e.key === 'Escape') {
 				e.preventDefault();
-				last.focus();
+				return;
 			}
-		} else {
-			if (document.activeElement === last) {
+			if (e.key !== 'Tab' || !modalEl) return;
+			const focusable = modalEl.querySelectorAll<HTMLElement>(
+				'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+			);
+			if (focusable.length === 0) {
 				e.preventDefault();
-				first.focus();
+				return;
+			}
+			const first = focusable[0];
+			const last = focusable[focusable.length - 1];
+			if (e.shiftKey) {
+				if (document.activeElement === first || !modalEl.contains(document.activeElement)) {
+					e.preventDefault();
+					last.focus();
+				}
+			} else {
+				if (document.activeElement === last || !modalEl.contains(document.activeElement)) {
+					e.preventDefault();
+					first.focus();
+				}
 			}
 		}
-	}
+		document.addEventListener('keydown', handleKeydown);
+		return () => document.removeEventListener('keydown', handleKeydown);
+	});
 
 	function autofocus(node: HTMLElement) {
+		modalEl = node;
 		node.focus();
 	}
 </script>
@@ -67,7 +77,6 @@
 		aria-labelledby="session-expired-title"
 		aria-describedby="session-expired-message"
 		tabindex="-1"
-		onkeydown={handleKeydown}
 		use:autofocus
 		transition:fade={{ duration: reducedMotion ? 0 : 150 }}
 	>
@@ -81,6 +90,7 @@
 				stroke-width="1.5"
 				stroke-linecap="round"
 				stroke-linejoin="round"
+				aria-hidden="true"
 			>
 				<rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
 				<path d="M7 11V7a5 5 0 0 1 10 0v4" />
@@ -167,6 +177,10 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
+		.session-backdrop {
+			backdrop-filter: none;
+		}
+
 		.modal-action {
 			transition: none;
 		}
