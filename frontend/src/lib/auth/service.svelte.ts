@@ -15,6 +15,7 @@
 
 import { api, configureAuth } from '../api/client';
 import { HttpError, type LoginResponse, type LoginResult, isMfaChallenge } from '../api/types';
+import { errorStore } from '#lib/errors/store.svelte.ts';
 
 const REFRESH_TOKEN_KEY = 'nyravio_rt';
 const REFRESH_THRESHOLD = 0.8;
@@ -134,6 +135,9 @@ async function initialize(): Promise<void> {
 		onRefreshNeeded: silentRefresh,
 		onAuthFailure: () => {
 			clearSession();
+			const returnUrl =
+				typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
+			errorStore.setSessionExpired(returnUrl);
 		}
 	});
 

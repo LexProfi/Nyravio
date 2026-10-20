@@ -14,6 +14,7 @@
  */
 
 import { getAuthHeaders } from '#lib/api/client.ts';
+import { HttpError, type ApiError } from '#lib/api/types.ts';
 import type { CompletionRequest, StreamChunk } from './types.ts';
 
 export interface StreamCallbacks {
@@ -112,14 +113,21 @@ export async function streamCompletion(
 
 	if (!response.ok) {
 		let message = response.statusText;
+		let correlationId: string | undefined;
 		try {
 			const body = await response.json();
 			if (body.error?.message) message = body.error.message;
 			else if (body.message) message = body.message;
+			if (body.correlationId) correlationId = body.correlationId;
 		} catch {
 			// use statusText
 		}
-		callbacks.onError(new Error(message));
+		const errorBody: ApiError = {
+			status: response.status,
+			message,
+			correlationId
+		};
+		callbacks.onError(new HttpError(response.status, errorBody));
 		return;
 	}
 

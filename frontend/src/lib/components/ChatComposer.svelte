@@ -15,6 +15,7 @@
 <script lang="ts">
 	import { uploadStore } from '#lib/upload/store.svelte.ts';
 	import { isImageType } from '#lib/upload/types.ts';
+	import { errorStore } from '#lib/errors/store.svelte.ts';
 	import AttachmentStrip from './AttachmentStrip.svelte';
 	import { toast } from 'svelte-sonner';
 
@@ -38,6 +39,7 @@
 	let textarea: HTMLTextAreaElement | undefined = $state(undefined);
 	let fileInput: HTMLInputElement | undefined = $state(undefined);
 	let composing = $state(false);
+	let sendBtnEl: HTMLButtonElement | undefined = $state(undefined);
 
 	$effect(() => {
 		if (prefill && textarea) {
@@ -92,7 +94,17 @@
 		fileInput.value = '';
 	}
 
+	function shakeSendButton() {
+		if (!sendBtnEl) return;
+		sendBtnEl.classList.add('shake');
+		setTimeout(() => sendBtnEl?.classList.remove('shake'), 200);
+	}
+
 	function send() {
+		if (errorStore.isRateLimited) {
+			shakeSendButton();
+			return;
+		}
 		const trimmed = value.trim();
 		if (!trimmed || isStreaming || disabled || uploadStore.hasPending) return;
 
@@ -111,7 +123,11 @@
 	}
 
 	const canSend = $derived(
-		value.trim().length > 0 && !isStreaming && !disabled && !uploadStore.hasPending
+		value.trim().length > 0 &&
+			!isStreaming &&
+			!disabled &&
+			!uploadStore.hasPending &&
+			!errorStore.isRateLimited
 	);
 </script>
 
@@ -179,6 +195,7 @@
 				</button>
 			{:else}
 				<button
+					bind:this={sendBtnEl}
 					type="button"
 					class="send-btn"
 					onclick={send}
@@ -356,6 +373,38 @@
 
 	.stop-btn:active {
 		background: var(--color-interactive-destructive-active);
+	}
+
+	.send-btn:global(.shake) {
+		animation: shake 200ms var(--ease-out);
+	}
+
+	@keyframes shake {
+		0%,
+		100% {
+			transform: translateX(0);
+		}
+		16.67% {
+			transform: translateX(3px);
+		}
+		33.33% {
+			transform: translateX(-3px);
+		}
+		50% {
+			transform: translateX(3px);
+		}
+		66.67% {
+			transform: translateX(-3px);
+		}
+		83.33% {
+			transform: translateX(3px);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.send-btn:global(.shake) {
+			animation: none;
+		}
 	}
 
 	@media (max-width: 767px) {

@@ -24,6 +24,9 @@
 	import { eventStore } from '#lib/events/store.svelte.ts';
 	import { notificationStore } from '#lib/notifications/store.svelte.ts';
 	import { mapEventToNotification, shouldShowToast } from '#lib/notifications/bridge.ts';
+	import ErrorBanner from '#lib/errors/ErrorBanner.svelte';
+	import SessionExpiredModal from '#lib/errors/SessionExpiredModal.svelte';
+	import { heartbeatService } from '#lib/errors/heartbeat.svelte.ts';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -42,6 +45,7 @@
 		chatStore.loadThreads();
 		modelStore.loadModels();
 		eventStore.connect();
+		heartbeatService.start();
 
 		const unsubscribe = eventStore.subscribe('*', (event) => {
 			if (event.type.startsWith('system.')) return;
@@ -54,7 +58,10 @@
 			}
 		});
 
-		return unsubscribe;
+		return () => {
+			unsubscribe();
+			heartbeatService.stop();
+		};
 	});
 
 	function toggleSidebar() {
@@ -88,11 +95,15 @@
 			<AppHeader ontogglesidebar={toggleSidebar} />
 		{/if}
 
+		<ErrorBanner />
+
 		<main class="app-content">
 			{@render children()}
 		</main>
 	</div>
 </div>
+
+<SessionExpiredModal />
 
 <style>
 	.app-shell {

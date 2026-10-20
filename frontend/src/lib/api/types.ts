@@ -60,3 +60,13 @@ export class HttpError extends Error {
 		this.body = body;
 	}
 }
+
+export class RateLimitError extends HttpError {
+	readonly retryAfterMs: number | null;
+
+	constructor(body: ApiError, retryAfterMs: number | null) {
+		super(429, body);
+		this.name = 'RateLimitError';
+		this.retryAfterMs = retryAfterMs;
+	}
+}

@@ -15,13 +15,19 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-function mockResponse(status: number, body?: unknown, ok?: boolean, statusText?: string): Response {
+function mockResponse(
+	status: number,
+	body?: unknown,
+	ok?: boolean,
+	statusText?: string,
+	headers?: Record<string, string>
+): Response {
 	return {
 		status,
 		ok: ok ?? (status >= 200 && status < 300),
 		statusText: statusText ?? (status === 200 ? 'OK' : status === 204 ? 'No Content' : 'Error'),
 		json: vi.fn().mockResolvedValue(body ?? {}),
-		headers: new Headers(),
+		headers: new Headers(headers),
 		redirected: false,
 		type: 'basic',
 		url: '',
@@ -188,7 +194,7 @@ describe('error responses', () => {
 		vi.resetModules();
 		const { api } = await import('../client');
 
-		const response = mockResponse(500, undefined, false, 'Internal Server Error');
+		const response = mockResponse(418, undefined, false, 'I am a teapot');
 		(response.json as ReturnType<typeof vi.fn>).mockRejectedValue(new SyntaxError('bad json'));
 		fetchMock.mockResolvedValue(response);
 
@@ -196,7 +202,7 @@ describe('error responses', () => {
 			await api.get('/broken');
 			expect.unreachable('should have thrown');
 		} catch (err) {
-			expectHttpError(err, 500, 'Internal Server Error');
+			expectHttpError(err, 418, 'I am a teapot');
 		}
 	});
 });
@@ -375,5 +381,185 @@ describe('configureAuth', () => {
 		await api.get('/with-auth');
 		const [, secondOptions] = fetchMock.mock.calls[1];
 		expect(secondOptions.headers['Authorization']).toBe('Bearer configured-token');
+	});
+});
+
+describe('429 rate-limit handling', () => {
+	it('throws RateLimitError with retryAfterMs from Retry-After header', async () => {
+		vi.resetModules();
+		const { api } = await import('../client');
+
+		fetchMock.mockResolvedValue(
+			mockResponse(429, { message: 'Too many requests' }, false, 'Too Many Requests', {
+				'Retry-After': '30'
+			})
+		);
+
+		try {
+			await api.get('/limited');
+			expect.unreachable('should have thrown');
+		} catch (err) {
+			const e = err as { name: string; status: number; retryAfterMs: number | null };
+			expect(e.name).toBe('RateLimitError');
+			expect(e.status).toBe(429);
+			expect(e.retryAfterMs).toBe(30000);
+		}
+	});
+
+	it('throws RateLimitError with null when no Retry-After header', async () => {
+		vi.resetModules();
+		const { api } = await import('../client');
+
+		fetchMock.mockResolvedValue(
+			mockResponse(429, { message: 'Rate limited' }, false, 'Too Many Requests')
+		);
+
+		try {
+			await api.get('/limited');
+			expect.unreachable('should have thrown');
+		} catch (err) {
+			const e = err as { name: string; retryAfterMs: number | null };
+			expect(e.name).toBe('RateLimitError');
+			expect(e.retryAfterMs).toBeNull();
+		}
+	});
+
+	it('does not retry on 429', async () => {
+		vi.resetModules();
+		const { api } = await import('../client');
+
+		fetchMock.mockResolvedValue(
+			mockResponse(429, { message: 'Rate limited' }, false, 'Too Many Requests')
+		);
+
+		try {
+			await api.post('/action', {});
+			expect.unreachable('should have thrown');
+		} catch {
+			// expected
+		}
+
+		expect(fetchMock).toHaveBeenCalledOnce();
+	});
+});
+
+describe('5xx auto-retry', () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it('retries on 500 and succeeds on second attempt', async () => {
+		vi.resetModules();
+		const { api } = await import('../client');
+
+		fetchMock
+			.mockResolvedValueOnce(
+				mockResponse(500, { message: 'Internal error' }, false, 'Internal Server Error')
+			)
+			.mockResolvedValueOnce(mockResponse(200, { ok: true }));
+
+		const promise = api.get('/flaky');
+		await vi.advanceTimersByTimeAsync(2000);
+		const result = await promise;
+
+		expect(result).toEqual({ ok: true });
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	it('retries on 502 up to 2 times then throws', async () => {
+		vi.resetModules();
+		const { api } = await import('../client');
+
+		fetchMock.mockImplementation(() =>
+			Promise.resolve(mockResponse(502, { message: 'Bad gateway' }, false, 'Bad Gateway'))
+		);
+
+		let caught: unknown;
+		const promise = api.get('/down').catch((err: unknown) => {
+			caught = err;
+		});
+
+		await vi.advanceTimersByTimeAsync(2000);
+		await vi.advanceTimersByTimeAsync(5000);
+		await promise;
+
+		expectHttpError(caught, 502, 'Bad gateway');
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+	});
+
+	it('retries on 503 and succeeds on third attempt', async () => {
+		vi.resetModules();
+		const { api } = await import('../client');
+
+		fetchMock
+			.mockResolvedValueOnce(
+				mockResponse(503, { message: 'Unavailable' }, false, 'Service Unavailable')
+			)
+			.mockResolvedValueOnce(
+				mockResponse(503, { message: 'Unavailable' }, false, 'Service Unavailable')
+			)
+			.mockResolvedValueOnce(mockResponse(200, { recovered: true }));
+
+		const promise = api.get('/recovering');
+		await vi.advanceTimersByTimeAsync(2000);
+		await vi.advanceTimersByTimeAsync(5000);
+		const result = await promise;
+
+		expect(result).toEqual({ recovered: true });
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+	});
+
+	it('does not retry on 400 client errors', async () => {
+		vi.resetModules();
+		const { api } = await import('../client');
+
+		fetchMock.mockResolvedValue(
+			mockResponse(400, { message: 'Bad request' }, false, 'Bad Request')
+		);
+
+		try {
+			await api.post('/bad', {});
+			expect.unreachable('should have thrown');
+		} catch (err) {
+			expectHttpError(err, 400, 'Bad request');
+		}
+
+		expect(fetchMock).toHaveBeenCalledOnce();
+	});
+
+	it('does not retry on 404', async () => {
+		vi.resetModules();
+		const { api } = await import('../client');
+
+		fetchMock.mockResolvedValue(mockResponse(404, { message: 'Not found' }, false, 'Not Found'));
+
+		try {
+			await api.get('/missing');
+			expect.unreachable('should have thrown');
+		} catch (err) {
+			expectHttpError(err, 404, 'Not found');
+		}
+
+		expect(fetchMock).toHaveBeenCalledOnce();
+	});
+
+	it('does not retry NetworkError', async () => {
+		vi.resetModules();
+		const { api } = await import('../client');
+
+		fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+
+		try {
+			await api.get('/offline');
+			expect.unreachable('should have thrown');
+		} catch (err) {
+			expectNetworkError(err);
+		}
+
+		expect(fetchMock).toHaveBeenCalledOnce();
 	});
 });

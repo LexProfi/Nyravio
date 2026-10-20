@@ -13,8 +13,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { HttpError, NetworkError, type ApiError } from './types';
+import { HttpError, NetworkError, RateLimitError, type ApiError } from './types';
 import type { FileUploadResponse } from '#lib/upload/types.ts';
+import { isRetryableStatus, RETRY_DELAYS } from '#lib/errors/types.ts';
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';
 const CSRF_HEADER = 'X-Requested-With';
@@ -88,6 +89,12 @@ async function executeRequest<T>(
 		throw new HttpError(401, { status: 401, message: 'Session expired' });
 	}
 
+	if (response.status === 429) {
+		const errorBody = await parseErrorBody(response);
+		const retryAfter = parseRetryAfter(response.headers.get('Retry-After'));
+		throw new RateLimitError(errorBody, retryAfter);
+	}
+
 	if (!response.ok) {
 		const errorBody = await parseErrorBody(response);
 		throw new HttpError(response.status, errorBody);
@@ -98,6 +105,41 @@ async function executeRequest<T>(
 	}
 
 	return response.json();
+}
+
+function parseRetryAfter(value: string | null): number | null {
+	if (!value) return null;
+	const seconds = Number(value);
+	if (!Number.isNaN(seconds) && seconds > 0) return Math.round(seconds * 1000);
+	return null;
+}
+
+function delay(ms: number): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function executeWithRetry<T>(
+	path: string,
+	options: RequestInit,
+	skipAuth = false
+): Promise<T> {
+	for (let attempt = 0; attempt <= RETRY_DELAYS.length; attempt++) {
+		try {
+			return await executeRequest<T>(path, options, skipAuth);
+		} catch (err) {
+			if (err instanceof RateLimitError) throw err;
+			if (
+				err instanceof HttpError &&
+				isRetryableStatus(err.status) &&
+				attempt < RETRY_DELAYS.length
+			) {
+				await delay(RETRY_DELAYS[attempt]);
+				continue;
+			}
+			throw err;
+		}
+	}
+	throw new Error('Unreachable');
 }
 
 export async function attemptRefresh(): Promise<boolean> {
@@ -120,7 +162,7 @@ function request<T>(method: string, path: string, body?: unknown, skipAuth = fal
 	if (body !== undefined) {
 		options.body = JSON.stringify(body);
 	}
-	return executeRequest<T>(path, options, skipAuth);
+	return executeWithRetry<T>(path, options, skipAuth);
 }
 
 export function getAuthHeaders(): Record<string, string> {
@@ -313,7 +355,7 @@ export async function fetchFileUrl(fileId: string): Promise<string> {
 
 export const api = {
 	get<T>(path: string): Promise<T> {
-		return executeRequest<T>(path, { method: 'GET' });
+		return executeWithRetry<T>(path, { method: 'GET' });
 	},
 	post<T>(path: string, body?: unknown, skipAuth = false): Promise<T> {
 		return request<T>('POST', path, body, skipAuth);
@@ -325,6 +367,6 @@ export const api = {
 		return request<T>('PATCH', path, body);
 	},
 	delete<T>(path: string): Promise<T> {
-		return executeRequest<T>(path, { method: 'DELETE' });
+		return executeWithRetry<T>(path, { method: 'DELETE' });
 	}
 };

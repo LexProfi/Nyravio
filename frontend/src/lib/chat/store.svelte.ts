@@ -15,11 +15,13 @@
 
 import { SvelteMap } from 'svelte/reactivity';
 import { api } from '#lib/api/client.ts';
+import { HttpError } from '#lib/api/types.ts';
 import { modelStore } from '#lib/model/store.svelte.ts';
 import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
 import { uploadStore } from '#lib/upload/store.svelte.ts';
 import { eventStore } from '#lib/events/store.svelte.ts';
 import { streamCompletion, type StreamCallbacks } from './streaming.ts';
+import type { StreamingErrorInfo } from '#lib/errors/types.ts';
 import type {
 	ThreadSummary,
 	ChatMessage,
@@ -39,8 +41,20 @@ let isLoadingThreads: boolean = $state(false);
 let isLoadingMessages: boolean = $state(false);
 let streamingToolCalls: ToolCallInfo[] = $state([]);
 let lastUsage: UsageInfo | null = $state(null);
+let streamingError: StreamingErrorInfo | null = $state(null);
 let abortController: AbortController | null = null;
 let titleUpdateSubscribed = false;
+let lastSentContent: string | null = null;
+let lastSentThreadId: string | null = null;
+let lastSentFileIds: string[] | undefined = undefined;
+let lastRegenerateMessageId: string | null = null;
+
+function extractCorrelationId(error: Error): string | undefined {
+	if (error instanceof HttpError) {
+		return error.body?.correlationId;
+	}
+	return undefined;
+}
 
 function activeMessages(): ChatMessage[] {
 	if (!activeThreadId) return [];
@@ -151,8 +165,13 @@ async function sendMessage(
 	streamingThinking = '';
 	streamingToolCalls = [];
 	lastUsage = null;
+	streamingError = null;
 	isStreaming = true;
 	abortController = new AbortController();
+	lastSentContent = content;
+	lastSentThreadId = targetThreadId;
+	lastSentFileIds = fileIds;
+	lastRegenerateMessageId = null;
 
 	const capturedThreadId = targetThreadId;
 	let finalized = false;
@@ -231,7 +250,6 @@ async function sendMessage(
 		onFinish() {
 			finalizeStream();
 		},
-		// eslint-disable-next-line @typescript-eslint/no-unused-vars
 		onError(error: Error) {
 			if (finalized) return;
 			finalized = true;
@@ -255,10 +273,45 @@ async function sendMessage(
 					usage: lastUsage ?? undefined
 				};
 				appendMessage(capturedThreadId, partialMessage);
+				streamingContent = '';
+				streamingThinking = '';
+				streamingToolCalls = [];
+			} else if (!wasAborted) {
+				const correlationId = extractCorrelationId(error);
+				if (streamingContent) {
+					const partialToolCalls =
+						streamingToolCalls.length > 0 ? [...streamingToolCalls] : undefined;
+					const partialMessage: ChatMessage = {
+						id: crypto.randomUUID(),
+						threadId: capturedThreadId,
+						role: 'assistant',
+						content: streamingContent,
+						createdAt: new Date().toISOString(),
+						thinkingContent: streamingThinking || undefined,
+						toolCalls: partialToolCalls,
+						usage: lastUsage ?? undefined
+					};
+					appendMessage(capturedThreadId, partialMessage);
+					streamingError = {
+						phase: 'mid-stream',
+						message: error.message || 'Connection lost during response',
+						correlationId
+					};
+				} else {
+					streamingError = {
+						phase: 'pre-stream',
+						message: error.message || 'Failed to get a response',
+						correlationId
+					};
+				}
+				streamingContent = '';
+				streamingThinking = '';
+				streamingToolCalls = [];
+			} else {
+				streamingContent = '';
+				streamingThinking = '';
+				streamingToolCalls = [];
 			}
-			streamingContent = '';
-			streamingThinking = '';
-			streamingToolCalls = [];
 			isStreaming = false;
 			abortController = null;
 		}
@@ -354,8 +407,10 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	streamingThinking = '';
 	streamingToolCalls = [];
 	lastUsage = null;
+	streamingError = null;
 	isStreaming = true;
 	abortController = new AbortController();
+	lastRegenerateMessageId = messageId;
 
 	let finalized = false;
 	const capturedThreadId = threadId;
@@ -430,10 +485,39 @@ async function regenerateFrom(messageId: string): Promise<void> {
 		onFinish() {
 			finalizeRegeneration();
 		},
-		// eslint-disable-next-line @typescript-eslint/no-unused-vars
-		onError(_error: Error) {
+		onError(error: Error) {
 			if (finalized) return;
 			finalized = true;
+			const wasAborted = abortController?.signal.aborted ?? false;
+			if (!wasAborted) {
+				const correlationId = extractCorrelationId(error);
+				if (streamingContent) {
+					const partialToolCalls =
+						streamingToolCalls.length > 0 ? [...streamingToolCalls] : undefined;
+					const partialMessage: ChatMessage = {
+						id: crypto.randomUUID(),
+						threadId: capturedThreadId,
+						role: 'assistant',
+						content: streamingContent,
+						createdAt: new Date().toISOString(),
+						thinkingContent: streamingThinking || undefined,
+						toolCalls: partialToolCalls,
+						usage: lastUsage ?? undefined
+					};
+					appendMessage(capturedThreadId, partialMessage);
+					streamingError = {
+						phase: 'mid-stream',
+						message: error.message || 'Connection lost during response',
+						correlationId
+					};
+				} else {
+					streamingError = {
+						phase: 'pre-stream',
+						message: error.message || 'Failed to get a response',
+						correlationId
+					};
+				}
+			}
 			streamingContent = '';
 			streamingThinking = '';
 			streamingToolCalls = [];
@@ -462,6 +546,19 @@ async function editAndResend(messageId: string, newContent: string): Promise<str
 	return sendMessage(newContent, threadId);
 }
 
+function clearStreamingError(): void {
+	streamingError = null;
+}
+
+async function retryLastMessage(): Promise<string | void> {
+	streamingError = null;
+	if (lastRegenerateMessageId) {
+		return regenerateFrom(lastRegenerateMessageId);
+	}
+	if (!lastSentContent || !lastSentThreadId) return;
+	return sendMessage(lastSentContent, lastSentThreadId, lastSentFileIds);
+}
+
 function clearOnLogout(): void {
 	if (abortController) {
 		abortController.abort();
@@ -470,6 +567,11 @@ function clearOnLogout(): void {
 	titleUpdateSubscribed = false;
 	threads = [];
 	activeThreadId = null;
+	streamingError = null;
+	lastSentContent = null;
+	lastSentThreadId = null;
+	lastSentFileIds = undefined;
+	lastRegenerateMessageId = null;
 	messagesCache.clear();
 	streamingContent = '';
 	streamingThinking = '';
@@ -502,6 +604,9 @@ export const chatStore = {
 	get lastUsage(): UsageInfo | null {
 		return lastUsage;
 	},
+	get streamingError(): StreamingErrorInfo | null {
+		return streamingError;
+	},
 	get isStreaming() {
 		return isStreaming;
 	},
@@ -525,6 +630,8 @@ export const chatStore = {
 	regenerateFrom,
 	editAndResend,
 	stopStreaming,
+	clearStreamingError,
+	retryLastMessage,
 	renameThread,
 	togglePinThread,
 	archiveThread,

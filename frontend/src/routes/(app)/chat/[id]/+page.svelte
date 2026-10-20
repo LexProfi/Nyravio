@@ -24,6 +24,9 @@
 	import ChatComposer from '#lib/components/ChatComposer.svelte';
 	import ScrollToBottom from '#lib/components/ScrollToBottom.svelte';
 	import Spinner from '#lib/components/Spinner.svelte';
+	import StreamingError from '#lib/errors/StreamingError.svelte';
+	import { errorStore } from '#lib/errors/store.svelte.ts';
+	import { RateLimitError } from '#lib/api/types.ts';
 	import { toast } from 'svelte-sonner';
 
 	let { data } = $props();
@@ -132,7 +135,11 @@
 				await chatStore.sendMessage(content, data.threadId, fileIds);
 			}
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : 'Failed to send message');
+			if (err instanceof RateLimitError) {
+				errorStore.setRateLimit(err.retryAfterMs);
+			} else {
+				toast.error(err instanceof Error ? err.message : 'Failed to send message');
+			}
 		}
 	}
 
@@ -142,8 +149,26 @@
 
 	function handleRegenerate(messageId: string) {
 		chatStore.regenerateFrom(messageId).catch((err) => {
-			toast.error(err instanceof Error ? err.message : 'Failed to regenerate');
+			if (err instanceof RateLimitError) {
+				errorStore.setRateLimit(err.retryAfterMs);
+			} else {
+				toast.error(err instanceof Error ? err.message : 'Failed to regenerate');
+			}
 		});
+	}
+
+	function handleStreamingRetry() {
+		chatStore.retryLastMessage().catch((err) => {
+			if (err instanceof RateLimitError) {
+				errorStore.setRateLimit(err.retryAfterMs);
+			} else {
+				toast.error(err instanceof Error ? err.message : 'Retry failed');
+			}
+		});
+	}
+
+	function handleKeepPartial() {
+		chatStore.clearStreamingError();
 	}
 
 	function handleEdit(messageId: string, content: string) {
@@ -250,6 +275,17 @@
 					/>
 				</div>
 			{/if}
+			{#if chatStore.streamingError}
+				<div class="streaming-error-container" in:messageTransition>
+					<StreamingError
+						error={chatStore.streamingError}
+						onretry={handleStreamingRetry}
+						onkeeppartial={chatStore.streamingError.phase === 'mid-stream'
+							? handleKeepPartial
+							: undefined}
+					/>
+				</div>
+			{/if}
 			<div class="scroll-sentinel" bind:this={scrollSentinel}></div>
 		</div>
 
@@ -321,5 +357,11 @@
 
 	.scroll-sentinel {
 		height: 1px;
+	}
+
+	.streaming-error-container {
+		max-width: 768px;
+		margin: 0 auto;
+		padding: 0 var(--space-4);
 	}
 </style>
