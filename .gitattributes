@@ -1,0 +1,7 @@
+# Force LF line endings for shell scripts to prevent CRLF issues in containers
+*.sh text eol=lf
+backend/gradlew text eol=lf
+
+# Keep Windows batch files with CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf

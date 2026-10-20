@@ -35,7 +35,7 @@ WORKDIR /build/backend
 
 COPY backend/gradlew backend/gradlew.bat ./
 COPY backend/gradle/ gradle/
-RUN chmod +x gradlew && ./gradlew --version
+RUN sed -i 's/\r$//' gradlew && chmod +x gradlew && ./gradlew --version
 
 COPY backend/build.gradle.kts backend/settings.gradle.kts ./
 COPY backend/src/ src/
