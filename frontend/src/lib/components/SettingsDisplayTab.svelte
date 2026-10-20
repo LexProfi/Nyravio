@@ -24,7 +24,7 @@
 
 	let showResetConfirm = $state(false);
 
-	const previewDate = new Date('2026-10-20T09:15:00Z');
+	const previewDate = new Date(Date.now() - 5 * 60 * 1000);
 	const timestampPreview = $derived(
 		formatTimestamp(previewDate, displaySettingsStore.timestampFormat)
 	);
@@ -85,7 +85,7 @@
 		<legend class="section-label">Timestamp format</legend>
 		<p class="section-description">How timestamps are displayed throughout the interface.</p>
 		<div class="radio-group" role="radiogroup" aria-label="Timestamp format">
-			{#each [{ value: 'relative', label: 'Relative', desc: 'e.g., "5 minutes ago", "yesterday"' }, { value: 'absolute', label: 'Absolute', desc: 'e.g., "10/20/2026, 09:15 AM"' }] as option (option.value)}
+			{#each [{ value: 'relative', label: 'Relative', desc: 'e.g., "5 minutes ago", "yesterday"' }, { value: 'absolute', label: 'Absolute', desc: 'Full date and time in your locale' }] as option (option.value)}
 				<label
 					class="radio-option"
 					class:selected={displaySettingsStore.timestampFormat === option.value}
@@ -312,12 +312,5 @@
 	.reset-link:focus-visible {
 		outline: 2px solid var(--color-border-focus);
 		outline-offset: 2px;
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.radio-option,
-		.radio-indicator {
-			transition: none;
-		}
 	}
 </style>

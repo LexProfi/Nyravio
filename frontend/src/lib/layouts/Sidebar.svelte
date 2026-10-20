@@ -24,6 +24,7 @@
 	import { eventStore } from '#lib/events/store.svelte.ts';
 	import { notificationStore } from '#lib/notifications/store.svelte.ts';
 	import { errorStore } from '#lib/errors/store.svelte.ts';
+	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
 	import { fontScaleStore } from '#lib/stores/fontScale.svelte.ts';
 	import Button from '#lib/components/Button.svelte';
@@ -51,6 +52,7 @@
 		modelStore.clearOnLogout();
 		scrollPositionStore.clearAll();
 		messageRatingsStore.clearAll();
+		reducedMotionStore.clearOnLogout();
 		displaySettingsStore.clearOnLogout();
 		fontScaleStore.clearOnLogout();
 		await authService.logout();

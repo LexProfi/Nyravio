@@ -135,7 +135,7 @@ describe('reducedMotionStore', () => {
 		expect(document.documentElement.getAttribute(DATA_ATTR)).toBe('true');
 	});
 
-	it('removes data-reduced-motion attribute when preference is not "reduce"', async () => {
+	it('removes data-reduced-motion attribute when preference is "auto"', async () => {
 		stubMatchMedia(false);
 		const { reducedMotionStore } = await import('../reducedMotion.svelte');
 		reducedMotionStore.initialize();
@@ -143,6 +143,14 @@ describe('reducedMotionStore', () => {
 		expect(document.documentElement.getAttribute(DATA_ATTR)).toBe('true');
 		reducedMotionStore.setPreference('auto');
 		expect(document.documentElement.hasAttribute(DATA_ATTR)).toBe(false);
+	});
+
+	it('sets data-reduced-motion="false" when preference is "no-preference"', async () => {
+		stubMatchMedia(false);
+		const { reducedMotionStore } = await import('../reducedMotion.svelte');
+		reducedMotionStore.initialize();
+		reducedMotionStore.setPreference('no-preference');
+		expect(document.documentElement.getAttribute(DATA_ATTR)).toBe('false');
 	});
 
 	it('does not set data-attribute when OS prefers reduced motion but user is on auto', async () => {

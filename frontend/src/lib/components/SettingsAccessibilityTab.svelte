@@ -284,11 +284,4 @@
 		outline: 2px solid var(--color-border-focus);
 		outline-offset: 2px;
 	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.radio-option,
-		.radio-indicator {
-			transition: none;
-		}
-	}
 </style>

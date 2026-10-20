@@ -32,6 +32,8 @@ function applyDataAttribute(): void {
 	if (typeof document === 'undefined') return;
 	if (userPreference === 'reduce') {
 		document.documentElement.setAttribute(DATA_ATTR, 'true');
+	} else if (userPreference === 'no-preference') {
+		document.documentElement.setAttribute(DATA_ATTR, 'false');
 	} else {
 		document.documentElement.removeAttribute(DATA_ATTR);
 	}
