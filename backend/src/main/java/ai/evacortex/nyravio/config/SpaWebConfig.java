@@ -15,8 +15,12 @@
 package ai.evacortex.nyravio.config;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
 import org.springframework.core.io.Resource;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.resource.PathResourceResolver;
@@ -28,6 +32,21 @@ import java.io.IOException;
 public class SpaWebConfig implements WebMvcConfigurer {
 
     private static final String FRONTEND_DIR = "file:/app/frontend/static/";
+
+    @Bean
+    @Order(0)
+    SecurityFilterChain spaSecurityFilterChain(HttpSecurity http) throws Exception {
+        return http
+                .securityMatcher(request ->
+                        "GET".equals(request.getMethod())
+                                && !request.getServletPath().startsWith("/api/")
+                                && !request.getServletPath().startsWith("/health/")
+                                && !request.getServletPath().startsWith("/actuator/"))
+                .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
+                .csrf(csrf -> csrf.disable())
+                .headers(headers -> headers.frameOptions(fo -> fo.deny()))
+                .build();
+    }
 
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
