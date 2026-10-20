@@ -1,0 +1,54 @@
+#
+# Nyravio — Open-Source AI Workspace
+#
+# Copyright (c) 2026 Aleksandr Listopad.
+# Developed by EvaCortex Lab.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# You may not use this file except in compliance with the License.
+# You may obtain a copy of the License at:
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+
+services:
+  nyravio:
+    build: .
+    ports:
+      - "${NYRAVIO_PORT:-8080}:8080"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-nyravio}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-nyravio}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
+      NYRAVIO_SIGNING_SECRET: ${NYRAVIO_SIGNING_SECRET:?Set NYRAVIO_SIGNING_SECRET in .env}
+      NYRAVIO_IDENTITY_SIGNING_SECRET: "env:NYRAVIO_SIGNING_SECRET"
+      JAVA_OPTS: ${JAVA_OPTS:-}
+    volumes:
+      - uploads:/app/data/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-nyravio}
+      POSTGRES_USER: ${POSTGRES_USER:-nyravio}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nyravio} -d ${POSTGRES_DB:-nyravio}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  uploads:

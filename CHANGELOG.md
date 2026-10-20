@@ -2,16 +2,45 @@
 
 All notable user-visible changes to Nyravio will be documented here.
 
-The format follows Keep a Changelog, and versions follow Semantic Versioning.
+The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
 ### Added
 
-- Initial public project documentation and proposed engineering policies.
-- Backend project: Java 21, Spring Boot 4.1.1, Gradle 9.8.1, Flyway, H2 (dev), PostgreSQL 16 (production).
-- Frontend project: TypeScript, Svelte 5, SvelteKit, Tailwind CSS 4, Vite.
-- Backend test foundation: JUnit 5, Spring Boot test slices, context-loads test.
-- Frontend tooling: ESLint 9, Prettier, Vitest, Playwright, svelte-check.
-- GitHub Actions CI workflow for backend, frontend, and repository safety checks.
-- Baseline database migration (users, admin settings tables).
+- **Backend foundation**: Java 21, Spring Boot 4.1.1, Gradle 9.8.1, Flyway, PostgreSQL 16 (production), H2 (dev).
+- **Frontend foundation**: TypeScript, Svelte 5, SvelteKit 3 (static adapter), Tailwind CSS 4, Vite.
+- **Identity and access**: JWT authentication with token rotation, account lockout, MFA/TOTP with recovery codes, trusted devices, password reset with rate limiting, session management with FIFO eviction, API key lifecycle.
+- **Federated identity**: OIDC authorization code flow with PKCE, SAML 2.0 SP-initiated SSO, JIT user provisioning, SSO-only mode.
+- **Groups and permissions**: Fine-grained permission model (8 permissions), role defaults, group grants, SpEL enforcement, permission caching.
+- **Chat domain**: Thread and message CRUD, paginated responses, thread ownership isolation.
+- **Model registry**: Registered model entity, visibility filtering, soft-delete/restore, default model management, capability flags.
+- **LLM provider abstraction**: Stateless adapter routing, streaming events (10 typed subtypes), 4 provider adapters (OpenAI-compatible, Anthropic, Google, Local/Ollama).
+- **SSE streaming**: POST completion endpoint (4 path aliases), keep-alive pings, stream timeout, error events.
+- **Prompt pipeline**: Priority-ordered preprocessing stages, reasoning model adaptation, tool injection, user preferences, context engine.
+- **Tool execution**: Built-in tool handlers (remember, forget), MCP 2025-03-26 Streamable HTTP client, tool loop orchestration with safety limits.
+- **Context engine**: Budget-aware prompt window assembly, pressure-mode compression, telemetry ring buffer.
+- **Personal memory**: Keyword-scored fact retrieval, project-scoped memory, 500-fact cap, soft-delete forgetting.
+- **Projects**: Project workspaces with membership, scoped memory and context binding.
+- **Folders**: Nestable per-user folder hierarchy with depth limits and item management.
+- **User preferences**: Custom instructions, response style (verbosity, formality, code style), preferred language.
+- **File storage**: Local filesystem with atomic writes, content-type detection (magic bytes + extension), path traversal protection.
+- **File upload API**: Multipart upload (100 MB limit), paginated listing, binary download, soft-delete, message attachments.
+- **Background tasks**: Auto-title generation (sync + async), model selection priority, fallback chain.
+- **Chat completion handler**: Message persistence, auto-title trigger, attachment wiring.
+- **Realtime events**: SSE-based server-to-client push, tenant-partitioned connections, event buffering with replay, heartbeat.
+- **Health and observability**: Liveness/readiness probes, Prometheus metrics with cardinality control, structured logging, lifecycle webhooks, startup validation.
+- **Frontend auth**: Access token in memory, refresh in localStorage, proactive refresh, 401 replay, CSRF header.
+- **Frontend chat**: SSE streaming client, markdown rendering, conversation list with search/pin/archive, model picker with keyboard nav, message actions (copy, rate, regenerate, edit), tool call display, context usage indicator.
+- **Frontend file upload**: Drag-and-drop, paste, progress tracking, inline image preview, attachment cards.
+- **Frontend realtime**: Event stream client with reconnection, heartbeat watchdog, notification bridge, toast integration.
+- **Frontend notifications**: Session-scoped store, bell with unread badge, dropdown/bottom-sheet panel, connection indicator.
+- **Frontend error handling**: Centralized error store, heartbeat service, API auto-retry, rate-limit detection, session expired modal, streaming error display.
+- **Frontend settings**: Chat preferences, display settings (theme, timestamps, sidebar), accessibility (reduced motion, font scale).
+- **Frontend shortcuts**: Type-safe shortcut registry (9 shortcuts), platform-aware display, discovery panel, key event listener.
+- **Frontend command palette**: Fuzzy search, 3 modes (search/command/navigation), 5 built-in commands, recent items.
+- **Frontend in-chat search**: Entity-safe HTML highlighting, cumulative match navigation, scroll-to-active-match.
+- **Docker deployment**: Multi-stage Dockerfile (frontend build + backend build + runtime), compose.yaml with PostgreSQL, `.env.example`.
+- **Licensing**: Third-party notice inventory, license text bundle (`licenses/third-party/`).
+- **CI**: GitHub Actions workflow for backend, frontend, and repository safety checks.
+- **Documentation**: README with Quick Start, CONTRIBUTING.md, SECURITY.md, TRADEMARKS.md.

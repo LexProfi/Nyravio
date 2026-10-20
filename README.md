@@ -1,61 +1,116 @@
 # Nyravio
 
-**An open-source AI workspace. Your models. Your infrastructure.**
+**A workspace for AI work. Not just another chat window.**
 
-Nyravio is a self-hostable workspace for working with AI models, conversations, knowledge, and tools. It is designed to bring everyday AI workflows into one coherent environment—without making a single model provider or retrieval system the center of the product.
+Nyravio is an open-source, self-hostable AI workspace that brings models, conversations, projects, knowledge, and tools into one coherent environment.
 
-Developed by **EvaCortex Lab**.
+Built for people who want to work with AI on their own terms — choosing their models, managing their context, and running the workspace on infrastructure they control.
 
-## Why Nyravio
+Developed by **[EvaCortex Lab](https://evacortex.ai)**.
 
-A useful AI workspace should do more than relay messages to a model. It should help people organize work, manage context, use information responsibly, and connect the services they choose—while remaining understandable to the people who operate it.
+## Beyond the conversation
 
-Nyravio is guided by five principles:
+AI work rarely ends with a single prompt.
 
-- **Freedom of choice.** Connect hosted or local models and replace integrations as needs change.
-- **One coherent workspace.** Bring conversations, projects, instructions, memory, and artifacts together.
-- **Knowledge with provenance.** Use documents and retrieval with source attribution and access-aware boundaries.
-- **Tools with control.** Integrate external tools and MCP servers with explicit permissions and visible execution.
-- **Self-hosting without lock-in.** Keep deployment, configuration, and data under the operator's control.
+Conversations become projects. Documents become context. Tools turn responses into actions. Knowledge needs to remain accessible beyond the session in which it was introduced.
 
-## What Nyravio is designed to support
+Yet these pieces are often scattered across providers, applications, and disconnected workflows.
 
-| Area | Planned capabilities |
-| --- | --- |
-| **Models & conversations** | Multi-provider chat, model switching, conversation management, and streaming responses. |
-| **Projects & context** | Project-scoped workspaces, configurable instructions, context assembly, and personal memory controls. |
-| **Knowledge & retrieval** | Document collections, hybrid retrieval, citations, and configurable access policies. |
-| **Tools & agents** | MCP-compatible integrations, controlled tool execution, and agent workflows with human oversight. |
-| **Artifacts** | Dedicated views for generated code, documents, diagrams, and other structured outputs. |
-| **Administration** | Identity, permissions, provider configuration, usage visibility, and multi-user operation. |
-| **Optional services** | Voice, image generation, web search, and isolated code execution through replaceable service integrations. |
+**Nyravio is built to bring them together.**
 
-These are **design targets**, not a statement that all features are currently available. Implemented functionality will be documented as development progresses.
+The goal is not to put every AI feature behind one interface. It is to create a workspace where different capabilities can work together without sacrificing clarity, control, or freedom of choice.
 
-## Built around clear boundaries
+## One workspace. Your way of working.
 
-Nyravio is intended to remain useful with standard model providers and open retrieval options. External capabilities connect through explicit interfaces rather than being embedded as inseparable parts of the workspace.
+**Choose your models.**
 
-The architecture is being developed around a Java/Spring Boot backend and a TypeScript/Svelte frontend, with attention to tenant isolation, structured streaming, responsive rendering, and testable service boundaries. Architectural choices will be validated against implementation and operational evidence.
+Work with different hosted and local model providers through a unified experience. Model choice should be a configuration decision, not a commitment to an entire ecosystem.
 
-Specialized third-party and commercial services may be supported through optional adapters. Their availability and licensing remain independent of Nyravio.
+**Keep context connected.**
+
+Organize conversations into projects, shape responses with instructions, and use personal memory and context management to maintain continuity across work.
+
+**Bring knowledge into the workflow.**
+
+Work with files and information alongside conversations. Make room for retrieval, source-aware knowledge, and replaceable knowledge integrations.
+
+**Connect tools, retain control.**
+
+Extend the workspace with external services and MCP-compatible tools. Keep permissions and execution boundaries explicit rather than hiding them behind automation.
+
+**Make it yours.**
+
+Run Nyravio on your own infrastructure. Configure providers, identities, access policies, and integrations according to your environment.
+
+## Designed to stay independent
+
+Nyravio is built around a simple principle: **the workspace should not depend on one model, one service, or one way of working.**
+
+Its foundations emphasize:
+
+- **Provider choice** — hosted and local models through replaceable integrations.
+- **Context with structure** — conversations, projects, instructions, and memory as connected parts of the workspace.
+- **Controlled extensibility** — tools and external capabilities with defined interfaces and permissions.
+- **Operational ownership** — self-hosting, configuration, and administrative control.
+- **A coherent experience** — responsive interaction without exposing unnecessary infrastructure complexity.
+
+Nyravio is intended to remain useful on its own. Specialized services and commercial integrations are optional, not prerequisites.
+
+## Get started
+
+Nyravio provides a Docker-based local deployment with PostgreSQL.
+
+**Requirements:** Docker with Compose v2 and credentials for a supported AI model provider.
+
+```bash
+git clone https://github.com/evacortex/nyravio.git
+cd nyravio
+
+cp .env.example .env
+```
+
+Configure the required secrets in `.env`, including `NYRAVIO_SIGNING_SECRET` and `POSTGRES_PASSWORD`, then start the workspace:
+
+```bash
+docker compose up -d --build
+```
+
+Open **http://localhost:8080** to access Nyravio and complete the initial setup.
+
+For configuration details, refer to [.env.example](.env.example) and the deployment configuration in [compose.yaml](compose.yaml).
+
+## Built for extensibility
+
+Nyravio combines a Java and Spring Boot backend with a TypeScript and Svelte frontend, using PostgreSQL for persistence.
+
+The architecture separates the workspace from external AI capabilities, with defined boundaries for model providers, context management, tools, identity, and access control.
+
+The aim is a foundation that is understandable, testable, and practical to extend — without requiring a particular proprietary AI stack.
 
 ## Project status
 
-**Early development — specification-led implementation.**
+**Early developer preview.**
 
-Nyravio is not yet presented as a production-ready release. Installation instructions, supported deployment modes, and a verified feature matrix will be published when the first reproducible build is available.
+Nyravio is under active development. Its current implementation includes the foundations of multi-provider conversations, project context, personal memory, tool integrations, file handling, authentication, permissions, and the web interface.
 
-Until then, the repository is primarily a place to follow implementation, review the public code, and participate in its development.
+Some capabilities and deployment modes are still evolving. APIs and configuration may change before the first stable release.
+
+Nyravio has not yet completed a formal production security assessment.
+
+See [CHANGELOG.md](CHANGELOG.md) for development progress.
 
 ## Contributing
 
-Bug reports, improvements, documentation, and integration proposals are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a contribution. Security issues should be reported according to [SECURITY.md](SECURITY.md).
+Nyravio is developed in the open and welcomes thoughtful contributions, bug reports, documentation improvements, and integration proposals.
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) to get involved. For security-related issues, follow [SECURITY.md](SECURITY.md).
 
 ## License
 
-Nyravio is licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for applicable attribution and [TRADEMARKS.md](TRADEMARKS.md) for brand usage. Third-party components retain their respective licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) where applicable.
+Nyravio is released under the **[Apache License, Version 2.0](LICENSE)**.
+
+See [NOTICE](NOTICE) for attribution, [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party licensing information, and [TRADEMARKS.md](TRADEMARKS.md) for brand usage.
 
 ---
 
-**Nyravio** · Developed by **[EvaCortex Lab](https://evacortex.ai)**
+**Nyravio** — An open-source project by **[EvaCortex Lab](https://evacortex.ai)**.

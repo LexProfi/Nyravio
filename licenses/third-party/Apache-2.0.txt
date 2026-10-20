@@ -1,0 +1,2 @@
+The Apache License, Version 2.0 text is provided in the root LICENSE file
+of this distribution.

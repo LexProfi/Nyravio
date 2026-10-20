@@ -31,6 +31,9 @@ node_modules/
 coverage/
 dist/
 
+# Generated SBOMs (release artifacts, not source)
+sbom-*.cdx.json
+
 # Diagnostics and ephemeral artifacts
 *.log
 *.pid
