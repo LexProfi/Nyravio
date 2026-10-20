@@ -20,6 +20,7 @@
 	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import { scrollPositionStore } from '#lib/stores/scrollPosition.svelte.ts';
+	import { shortcutStore } from '#lib/shortcuts/registry.svelte.ts';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
 	import ChatComposer from '#lib/components/ChatComposer.svelte';
 	import ScrollToBottom from '#lib/components/ScrollToBottom.svelte';
@@ -74,7 +75,23 @@
 	});
 
 	onMount(() => {
+		shortcutStore.setActiveContext('chat');
+		shortcutStore.registerAction('stop-generation', handleStop);
+		shortcutStore.registerAction('regenerate-response', () => {
+			const messages = chatStore.messages;
+			const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant');
+			if (lastAssistant) handleRegenerate(lastAssistant.id);
+		});
+		shortcutStore.registerAction('focus-chat-input', () => {
+			const textarea = document.querySelector<HTMLTextAreaElement>('[aria-label="Message input"]');
+			textarea?.focus();
+		});
+
 		return () => {
+			shortcutStore.setActiveContext('global');
+			shortcutStore.unregisterAction('stop-generation');
+			shortcutStore.unregisterAction('regenerate-response');
+			shortcutStore.unregisterAction('focus-chat-input');
 			observer?.disconnect();
 			cancelAnimationFrame(scrollRafId);
 			if (chatStore.activeThreadId && messageContainer) {

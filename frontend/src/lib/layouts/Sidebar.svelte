@@ -27,6 +27,7 @@
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
 	import { fontScaleStore } from '#lib/stores/fontScale.svelte.ts';
+	import { shortcutStore } from '#lib/shortcuts/registry.svelte.ts';
 	import Button from '#lib/components/Button.svelte';
 	import ConversationList from '#lib/components/ConversationList.svelte';
 
@@ -55,6 +56,7 @@
 		reducedMotionStore.clearOnLogout();
 		displaySettingsStore.clearOnLogout();
 		fontScaleStore.clearOnLogout();
+		shortcutStore.clearOnLogout();
 		await authService.logout();
 		window.location.href = '/login';
 	}

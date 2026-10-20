@@ -25,6 +25,9 @@
 	import { eventStore } from '#lib/events/store.svelte.ts';
 	import { notificationStore } from '#lib/notifications/store.svelte.ts';
 	import { mapEventToNotification, shouldShowToast } from '#lib/notifications/bridge.ts';
+	import { shortcutStore } from '#lib/shortcuts/registry.svelte.ts';
+	import { findMatchingShortcut } from '#lib/shortcuts/listener.ts';
+	import ShortcutsPanel from '#lib/components/ShortcutsPanel.svelte';
 	import ErrorBanner from '#lib/errors/ErrorBanner.svelte';
 	import SessionExpiredModal from '#lib/errors/SessionExpiredModal.svelte';
 	import { heartbeatService } from '#lib/errors/heartbeat.svelte.ts';
@@ -32,6 +35,7 @@
 
 	let { children }: LayoutProps = $props();
 	let sidebarOpen = $state(false);
+	let showShortcutsPanel = $state(false);
 
 	const showHeader = $derived(!breakpointStore.hasPersistentSidebar);
 
@@ -50,6 +54,13 @@
 			sidebarOpen = true;
 		}
 
+		shortcutStore.registerAction('new-conversation', () => handleNewChat());
+		shortcutStore.registerAction('toggle-sidebar', () => toggleSidebar());
+		shortcutStore.registerAction('go-to-settings', () => goto('/settings'));
+		shortcutStore.registerAction('show-shortcuts', () => {
+			showShortcutsPanel = !showShortcutsPanel;
+		});
+
 		chatStore.loadThreads();
 		modelStore.loadModels();
 		eventStore.connect();
@@ -67,6 +78,10 @@
 		});
 
 		return () => {
+			shortcutStore.unregisterAction('new-conversation');
+			shortcutStore.unregisterAction('toggle-sidebar');
+			shortcutStore.unregisterAction('go-to-settings');
+			shortcutStore.unregisterAction('show-shortcuts');
 			unsubscribe();
 			heartbeatService.stop();
 		};
@@ -88,7 +103,25 @@
 	function handleThreadSelect(threadId: string) {
 		goto(`/chat/${threadId}`);
 	}
+
+	function handleShortcutKeydown(event: KeyboardEvent) {
+		if (showShortcutsPanel) return;
+		const activeShortcuts = shortcutStore.getActiveShortcuts();
+		const match = findMatchingShortcut(event, activeShortcuts, (id) =>
+			shortcutStore.getBinding(id)
+		);
+		if (match) {
+			event.preventDefault();
+			shortcutStore.executeAction(match.id);
+		}
+	}
+
+	function closeShortcutsPanel() {
+		showShortcutsPanel = false;
+	}
 </script>
+
+<svelte:window onkeydown={handleShortcutKeydown} />
 
 <div class="app-shell">
 	<Sidebar
@@ -112,6 +145,7 @@
 </div>
 
 <SessionExpiredModal />
+<ShortcutsPanel open={showShortcutsPanel} onclose={closeShortcutsPanel} />
 
 <style>
 	.app-shell {
