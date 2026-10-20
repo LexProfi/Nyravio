@@ -15,6 +15,7 @@
 <script lang="ts">
 	import type { ChatMessage as ChatMessageType, ToolCallInfo } from '#lib/chat/types.ts';
 	import { renderMarkdown } from '#lib/chat/markdown.ts';
+	import { highlightHtmlText, countTextMatches, MIN_QUERY_LENGTH } from '#lib/chat/highlight.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
 	import { formatTimestamp } from '#lib/utils/time.ts';
@@ -32,6 +33,9 @@
 		streamingContent = '',
 		streamingThinking = '',
 		streamingToolCalls = [],
+		searchQuery = '',
+		matchStartIndex = 0,
+		activeMatchIndex = -1,
 		onregenerate,
 		onedit
 	}: {
@@ -40,6 +44,9 @@
 		streamingContent?: string;
 		streamingThinking?: string;
 		streamingToolCalls?: ToolCallInfo[];
+		searchQuery?: string;
+		matchStartIndex?: number;
+		activeMatchIndex?: number;
 		onregenerate?: (messageId: string) => void;
 		onedit?: (messageId: string, content: string) => void;
 	} = $props();
@@ -92,24 +99,70 @@
 		type: 'html' | 'code';
 		html?: string;
 		codeIndex?: number;
+		codeMatchStart?: number;
 	}
 
 	const segments: Segment[] = $derived.by(() => {
+		let cumulativeOffset = matchStartIndex;
+
+		const hasSearchQuery = searchQuery && searchQuery.length >= MIN_QUERY_LENGTH;
+
 		if (parsed.codeBlocks.length === 0) {
+			if (hasSearchQuery) {
+				const result = highlightHtmlText(
+					parsed.html,
+					searchQuery,
+					cumulativeOffset,
+					activeMatchIndex
+				);
+				return [{ type: 'html' as const, html: result.html }];
+			}
 			return [{ type: 'html' as const, html: parsed.html }];
 		}
+
 		const result: Segment[] = [];
 		let remaining = parsed.html;
+
 		for (let idx = 0; idx < parsed.codeBlocks.length; idx++) {
 			const placeholder = `<div data-code-block="${idx}"></div>`;
 			const pos = remaining.indexOf(placeholder);
 			if (pos === -1) continue;
 			const before = remaining.slice(0, pos);
-			if (before) result.push({ type: 'html' as const, html: before });
-			result.push({ type: 'code' as const, codeIndex: idx });
+			if (before) {
+				if (hasSearchQuery) {
+					const highlighted = highlightHtmlText(
+						before,
+						searchQuery,
+						cumulativeOffset,
+						activeMatchIndex
+					);
+					result.push({ type: 'html' as const, html: highlighted.html });
+					cumulativeOffset += highlighted.matchCount;
+				} else {
+					result.push({ type: 'html' as const, html: before });
+				}
+			}
+			result.push({ type: 'code' as const, codeIndex: idx, codeMatchStart: cumulativeOffset });
+			if (hasSearchQuery) {
+				cumulativeOffset += countTextMatches(parsed.codeBlocks[idx].code, searchQuery);
+			}
 			remaining = remaining.slice(pos + placeholder.length);
 		}
-		if (remaining) result.push({ type: 'html' as const, html: remaining });
+
+		if (remaining) {
+			if (hasSearchQuery) {
+				const highlighted = highlightHtmlText(
+					remaining,
+					searchQuery,
+					cumulativeOffset,
+					activeMatchIndex
+				);
+				result.push({ type: 'html' as const, html: highlighted.html });
+			} else {
+				result.push({ type: 'html' as const, html: remaining });
+			}
+		}
+
 		return result;
 	});
 
@@ -151,6 +204,9 @@
 				<CodeBlock
 					code={parsed.codeBlocks[segment.codeIndex].code}
 					language={parsed.codeBlocks[segment.codeIndex].language}
+					{searchQuery}
+					matchStartIndex={segment.codeMatchStart ?? 0}
+					{activeMatchIndex}
 				/>
 			{:else if segment.html}
 				{@html segment.html}
@@ -358,6 +414,26 @@
 		.streaming-cursor {
 			animation: none;
 		}
+	}
+
+	.message-content :global(.chat-search-match) {
+		background: oklch(0.85 0.12 85);
+		border-radius: 2px;
+		padding: 0 1px;
+	}
+
+	.message-content :global(.chat-search-match-active) {
+		background: oklch(0.72 0.16 55);
+		color: oklch(0.15 0 0);
+	}
+
+	:global([data-theme='dark']) .message-content :global(.chat-search-match) {
+		background: oklch(0.45 0.1 85);
+	}
+
+	:global([data-theme='dark']) .message-content :global(.chat-search-match-active) {
+		background: oklch(0.6 0.14 55);
+		color: oklch(0.98 0 0);
 	}
 
 	@media (max-width: 767px) {

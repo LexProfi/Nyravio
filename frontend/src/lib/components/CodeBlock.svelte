@@ -14,8 +14,25 @@
  -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import { highlightCode } from '#lib/chat/highlight.ts';
 
-	let { code, language = '' }: { code: string; language?: string } = $props();
+	let {
+		code,
+		language = '',
+		searchQuery = '',
+		matchStartIndex = 0,
+		activeMatchIndex = -1
+	}: {
+		code: string;
+		language?: string;
+		searchQuery?: string;
+		matchStartIndex?: number;
+		activeMatchIndex?: number;
+	} = $props();
+
+	const highlighted = $derived(
+		searchQuery ? highlightCode(code, searchQuery, matchStartIndex, activeMatchIndex) : null
+	);
 
 	let copied = $state(false);
 	let expanded = $state(false);
@@ -87,7 +104,13 @@
 				{/each}
 			</div>
 		{/if}
-		<pre><code>{code}</code></pre>
+		<pre><code
+				>{#if highlighted}{#each highlighted.segments as seg, si (si)}{#if seg.isMatch}<mark
+								class="code-search-match"
+								class:code-search-match-active={seg.isActive}
+								data-match-global={seg.globalIndex}>{seg.text}</mark
+							>{:else}{seg.text}{/if}{/each}{:else}{code}{/if}</code
+			></pre>
 	</div>
 	{#if isLong}
 		<button
@@ -216,5 +239,25 @@
 	.expand-btn:focus-visible {
 		outline: 2px solid var(--color-border-focus);
 		outline-offset: -2px;
+	}
+
+	.code-search-match {
+		background: oklch(0.85 0.12 85);
+		border-radius: 2px;
+		color: inherit;
+	}
+
+	.code-search-match-active {
+		background: oklch(0.72 0.16 55);
+		color: oklch(0.15 0 0);
+	}
+
+	:global([data-theme='dark']) .code-search-match {
+		background: oklch(0.45 0.1 85);
+	}
+
+	:global([data-theme='dark']) .code-search-match-active {
+		background: oklch(0.6 0.14 55);
+		color: oklch(0.98 0 0);
 	}
 </style>

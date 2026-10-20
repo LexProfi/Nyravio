@@ -53,6 +53,13 @@ const DEFAULT_SHORTCUTS: readonly ShortcutDefinition[] = [
 		rebindable: true
 	},
 	{
+		id: 'find-in-chat',
+		label: 'Find in conversation',
+		context: 'chat',
+		defaultBinding: { key: 'f', modifiers: ['primary'] },
+		rebindable: true
+	},
+	{
 		id: 'focus-chat-input',
 		label: 'Focus chat input',
 		context: 'chat',

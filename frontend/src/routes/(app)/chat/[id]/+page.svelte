@@ -16,6 +16,8 @@
 	import { tick, onMount, untrack } from 'svelte';
 	import { fly, fade } from 'svelte/transition';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
+	import { chatSearchStore } from '#lib/chat/search.svelte.ts';
+	import { MIN_QUERY_LENGTH } from '#lib/chat/highlight.ts';
 	import { uploadStore } from '#lib/upload/store.svelte.ts';
 	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
@@ -23,6 +25,7 @@
 	import { shortcutStore } from '#lib/shortcuts/registry.svelte.ts';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
 	import ChatComposer from '#lib/components/ChatComposer.svelte';
+	import ChatSearchBar from '#lib/components/ChatSearchBar.svelte';
 	import ScrollToBottom from '#lib/components/ScrollToBottom.svelte';
 	import Spinner from '#lib/components/Spinner.svelte';
 	import StreamingError from '#lib/errors/StreamingError.svelte';
@@ -44,6 +47,7 @@
 	let scrollRafId = 0;
 	let isDragging = $state(false);
 	let dragCounter = 0;
+	let searchTriggerElement: Element | null = null;
 
 	$effect(() => {
 		const threadId = data.threadId;
@@ -57,6 +61,8 @@
 
 		chatStore.setActiveThread(threadId);
 		uploadStore.clearAll();
+		cancelAnimationFrame(searchDebounceTimer);
+		chatSearchStore.close();
 		unreadCount = 0;
 		skipAnimation = true;
 
@@ -86,14 +92,29 @@
 			const textarea = document.querySelector<HTMLTextAreaElement>('[aria-label="Message input"]');
 			textarea?.focus();
 		});
+		shortcutStore.registerAction('find-in-chat', () => {
+			if (chatSearchStore.isOpen) {
+				chatSearchStore.close();
+				if (searchTriggerElement instanceof HTMLElement) {
+					searchTriggerElement.focus();
+				}
+				searchTriggerElement = null;
+			} else {
+				searchTriggerElement = document.activeElement;
+				chatSearchStore.open();
+			}
+		});
 
 		return () => {
 			shortcutStore.setActiveContext('global');
 			shortcutStore.unregisterAction('stop-generation');
 			shortcutStore.unregisterAction('regenerate-response');
 			shortcutStore.unregisterAction('focus-chat-input');
+			shortcutStore.unregisterAction('find-in-chat');
+			chatSearchStore.close();
 			observer?.disconnect();
 			cancelAnimationFrame(scrollRafId);
+			cancelAnimationFrame(searchDebounceTimer);
 			if (chatStore.activeThreadId && messageContainer) {
 				scrollPositionStore.save(chatStore.activeThreadId, messageContainer.scrollTop, isAtBottom);
 			}
@@ -230,6 +251,55 @@
 		}
 	}
 
+	let searchDebounceTimer = 0;
+
+	function handleSearchQuery(q: string) {
+		chatSearchStore.setQuery(q, chatStore.messages);
+	}
+
+	function handleSearchQueryDebounced(q: string) {
+		cancelAnimationFrame(searchDebounceTimer);
+		searchDebounceTimer = requestAnimationFrame(() => handleSearchQuery(q));
+	}
+
+	function handleSearchClose() {
+		cancelAnimationFrame(searchDebounceTimer);
+		chatSearchStore.close();
+		if (searchTriggerElement instanceof HTMLElement) {
+			searchTriggerElement.focus();
+		}
+		searchTriggerElement = null;
+	}
+
+	$effect(() => {
+		const idx = chatSearchStore.currentIndex;
+		// eslint-disable-next-line @typescript-eslint/no-unused-vars -- reactive trigger
+		const _q = chatSearchStore.query;
+		if (idx < 0 || !messageContainer) return;
+		let cancelled = false;
+		tick().then(() => {
+			if (cancelled) return;
+			const mark = messageContainer?.querySelector(`[data-match-global="${idx}"]`);
+			mark?.scrollIntoView({
+				block: 'center',
+				behavior: reducedMotionStore.active ? 'instant' : 'smooth'
+			});
+		});
+		return () => {
+			cancelled = true;
+		};
+	});
+
+	$effect(() => {
+		// eslint-disable-next-line @typescript-eslint/no-unused-vars -- reactive trigger
+		const _messageCount = chatStore.messages.length;
+		untrack(() => {
+			if (chatSearchStore.isOpen && chatSearchStore.query.length >= MIN_QUERY_LENGTH) {
+				chatSearchStore.setQuery(chatSearchStore.query, chatStore.messages);
+			}
+		});
+	});
+
 	function messageTransition(node: Element) {
 		if (skipAnimation || reducedMotionStore.active) return { duration: 0 };
 		if (breakpointStore.isCompact) {
@@ -273,13 +343,30 @@
 			<Spinner size="lg" />
 		</div>
 	{:else}
+		<ChatSearchBar
+			open={chatSearchStore.isOpen}
+			query={chatSearchStore.query}
+			currentIndex={chatSearchStore.currentIndex}
+			totalMatches={chatSearchStore.totalMatches}
+			onquery={handleSearchQueryDebounced}
+			onclose={handleSearchClose}
+			onnext={() => chatSearchStore.next()}
+			onprev={() => chatSearchStore.prev()}
+		/>
 		<div class="message-list" bind:this={messageContainer} role="log" aria-live="polite">
 			{#if chatStore.messages.length === 0 && !chatStore.isStreaming}
 				<div class="empty-state">Send a message to start the conversation</div>
 			{/if}
-			{#each chatStore.messages as message (message.id)}
+			{#each chatStore.messages as message, msgIdx (message.id)}
 				<div in:messageTransition>
-					<ChatMessage {message} onregenerate={handleRegenerate} onedit={handleEdit} />
+					<ChatMessage
+						{message}
+						onregenerate={handleRegenerate}
+						onedit={handleEdit}
+						searchQuery={chatSearchStore.query}
+						matchStartIndex={chatSearchStore.getMessageMatchStart(msgIdx)}
+						activeMatchIndex={chatSearchStore.currentIndex}
+					/>
 				</div>
 			{/each}
 			{#if chatStore.isStreaming}

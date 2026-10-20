@@ -30,6 +30,7 @@
 	import { shortcutStore } from '#lib/shortcuts/registry.svelte.ts';
 	import { paletteHistoryStore } from '#lib/palette/history.svelte.ts';
 	import { commandStore } from '#lib/palette/commands.svelte.ts';
+	import { chatSearchStore } from '#lib/chat/search.svelte.ts';
 	import Button from '#lib/components/Button.svelte';
 	import ConversationList from '#lib/components/ConversationList.svelte';
 
@@ -61,6 +62,7 @@
 		shortcutStore.clearOnLogout();
 		paletteHistoryStore.clearOnLogout();
 		commandStore.clearOnLogout();
+		chatSearchStore.clearOnLogout();
 		await authService.logout();
 		window.location.href = '/login';
 	}
