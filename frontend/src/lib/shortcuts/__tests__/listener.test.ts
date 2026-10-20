@@ -191,6 +191,13 @@ describe('matchesKeyCombo', () => {
 		expect(matchesKeyCombo(event, combo)).toBe(false);
 	});
 
+	it('rejects extra ctrl on Mac even when primary (meta) is required', () => {
+		stubPlatform(true);
+		const combo: KeyCombo = { key: 'n', modifiers: ['primary'] };
+		const event = makeKeyEvent({ key: 'n', metaKey: true, ctrlKey: true });
+		expect(matchesKeyCombo(event, combo)).toBe(false);
+	});
+
 	it('matches combo with no modifiers', () => {
 		stubPlatform(false);
 		const combo: KeyCombo = { key: 'escape', modifiers: [] };

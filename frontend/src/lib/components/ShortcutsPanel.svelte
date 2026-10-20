@@ -231,19 +231,21 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: var(--space-8);
-		height: var(--space-8);
+		width: var(--space-10);
+		height: var(--space-10);
 		border: none;
 		background: none;
 		color: var(--color-text-tertiary);
 		cursor: pointer;
 		border-radius: var(--radius-md);
-		transition: color var(--duration-fast) var(--ease-out);
+		transition:
+			background-color var(--duration-fast) var(--ease-out),
+			color var(--duration-fast) var(--ease-out);
 	}
 
 	.shortcuts-close:hover {
 		color: var(--color-text-primary);
-		background: var(--color-state-hover-bg);
+		background-color: var(--color-state-hover-bg);
 	}
 
 	.shortcuts-close:focus-visible {
@@ -377,8 +379,8 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.shortcuts-backdrop,
-		.shortcuts-panel {
+		.shortcuts-close,
+		.shortcuts-search-input {
 			transition: none;
 		}
 	}

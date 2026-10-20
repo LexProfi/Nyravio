@@ -59,7 +59,7 @@ export function matchesKeyCombo(event: KeyboardEvent, combo: KeyCombo): boolean 
 	const wantAlt = combo.modifiers.includes('alt');
 	if (event.altKey !== wantAlt) return false;
 
-	if (mac && !wantPrimary && event.ctrlKey) return false;
+	if (mac && event.ctrlKey) return false;
 	if (!mac && event.metaKey) return false;
 
 	return event.key.toLowerCase() === combo.key.toLowerCase();
