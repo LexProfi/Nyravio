@@ -39,6 +39,13 @@ const DEFAULT_SHORTCUTS: readonly ShortcutDefinition[] = [
 		rebindable: true
 	},
 	{
+		id: 'open-palette',
+		label: 'Open command palette',
+		context: 'global',
+		defaultBinding: { key: 'k', modifiers: ['primary'] },
+		rebindable: true
+	},
+	{
 		id: 'show-shortcuts',
 		label: 'Show keyboard shortcuts',
 		context: 'global',

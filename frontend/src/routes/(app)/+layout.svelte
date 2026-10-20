@@ -28,6 +28,10 @@
 	import { shortcutStore } from '#lib/shortcuts/registry.svelte.ts';
 	import { findMatchingShortcut } from '#lib/shortcuts/listener.ts';
 	import ShortcutsPanel from '#lib/components/ShortcutsPanel.svelte';
+	import CommandPalette from '#lib/components/CommandPalette.svelte';
+	import { commandStore } from '#lib/palette/commands.svelte.ts';
+	import { paletteHistoryStore } from '#lib/palette/history.svelte.ts';
+	import { themeStore } from '#lib/theme/store.svelte.ts';
 	import ErrorBanner from '#lib/errors/ErrorBanner.svelte';
 	import SessionExpiredModal from '#lib/errors/SessionExpiredModal.svelte';
 	import { heartbeatService } from '#lib/errors/heartbeat.svelte.ts';
@@ -36,6 +40,7 @@
 	let { children }: LayoutProps = $props();
 	let sidebarOpen = $state(false);
 	let showShortcutsPanel = $state(false);
+	let showPalette = $state(false);
 
 	const showHeader = $derived(!breakpointStore.hasPersistentSidebar);
 
@@ -54,12 +59,59 @@
 			sidebarOpen = true;
 		}
 
+		paletteHistoryStore.initialize();
+
 		shortcutStore.registerAction('new-conversation', () => handleNewChat());
 		shortcutStore.registerAction('toggle-sidebar', () => toggleSidebar());
 		shortcutStore.registerAction('go-to-settings', () => goto('/settings'));
 		shortcutStore.registerAction('show-shortcuts', () => {
 			showShortcutsPanel = !showShortcutsPanel;
 		});
+		shortcutStore.registerAction('open-palette', () => {
+			showPalette = !showPalette;
+		});
+
+		commandStore.registerMany([
+			{
+				id: 'cmd-new-conversation',
+				label: 'New conversation',
+				category: 'general',
+				keywords: ['chat', 'create'],
+				execute: () => handleNewChat()
+			},
+			{
+				id: 'cmd-toggle-sidebar',
+				label: 'Toggle sidebar',
+				category: 'general',
+				keywords: ['panel', 'nav'],
+				execute: () => toggleSidebar()
+			},
+			{
+				id: 'cmd-open-settings',
+				label: 'Open settings',
+				category: 'navigation',
+				keywords: ['preferences', 'config'],
+				execute: () => goto('/settings')
+			},
+			{
+				id: 'cmd-show-shortcuts',
+				label: 'Show keyboard shortcuts',
+				category: 'general',
+				keywords: ['keys', 'hotkeys', 'bindings'],
+				execute: () => {
+					showShortcutsPanel = true;
+				}
+			},
+			{
+				id: 'cmd-toggle-theme',
+				label: 'Toggle theme',
+				category: 'appearance',
+				keywords: ['dark', 'light', 'mode'],
+				execute: () => {
+					themeStore.setTheme(themeStore.resolved === 'light' ? 'dark' : 'light');
+				}
+			}
+		]);
 
 		chatStore.loadThreads();
 		modelStore.loadModels();
@@ -82,6 +134,14 @@
 			shortcutStore.unregisterAction('toggle-sidebar');
 			shortcutStore.unregisterAction('go-to-settings');
 			shortcutStore.unregisterAction('show-shortcuts');
+			shortcutStore.unregisterAction('open-palette');
+			commandStore.unregisterMany([
+				'cmd-new-conversation',
+				'cmd-toggle-sidebar',
+				'cmd-open-settings',
+				'cmd-show-shortcuts',
+				'cmd-toggle-theme'
+			]);
 			unsubscribe();
 			heartbeatService.stop();
 		};
@@ -105,7 +165,7 @@
 	}
 
 	function handleShortcutKeydown(event: KeyboardEvent) {
-		if (showShortcutsPanel) return;
+		if (showShortcutsPanel || showPalette) return;
 		const activeShortcuts = shortcutStore.getActiveShortcuts();
 		const match = findMatchingShortcut(event, activeShortcuts, (id) =>
 			shortcutStore.getBinding(id)
@@ -118,6 +178,10 @@
 
 	function closeShortcutsPanel() {
 		showShortcutsPanel = false;
+	}
+
+	function closePalette() {
+		showPalette = false;
 	}
 </script>
 
@@ -146,6 +210,7 @@
 
 <SessionExpiredModal />
 <ShortcutsPanel open={showShortcutsPanel} onclose={closeShortcutsPanel} />
+<CommandPalette open={showPalette} onclose={closePalette} />
 
 <style>
 	.app-shell {

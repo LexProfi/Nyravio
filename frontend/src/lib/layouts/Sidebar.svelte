@@ -28,6 +28,8 @@
 	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
 	import { fontScaleStore } from '#lib/stores/fontScale.svelte.ts';
 	import { shortcutStore } from '#lib/shortcuts/registry.svelte.ts';
+	import { paletteHistoryStore } from '#lib/palette/history.svelte.ts';
+	import { commandStore } from '#lib/palette/commands.svelte.ts';
 	import Button from '#lib/components/Button.svelte';
 	import ConversationList from '#lib/components/ConversationList.svelte';
 
@@ -57,6 +59,8 @@
 		displaySettingsStore.clearOnLogout();
 		fontScaleStore.clearOnLogout();
 		shortcutStore.clearOnLogout();
+		paletteHistoryStore.clearOnLogout();
+		commandStore.clearOnLogout();
 		await authService.logout();
 		window.location.href = '/login';
 	}
