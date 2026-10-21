@@ -15,12 +15,13 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import Button from '#lib/components/Button.svelte';
 	import Input from '#lib/components/Input.svelte';
 	import { authService } from '#lib/auth/service.svelte.ts';
 	import { getReturnUrl } from '#lib/auth/guard.ts';
+	import { api } from '#lib/api/client.ts';
 	import { HttpError, isMfaChallenge } from '#lib/api/types.ts';
 	import { themeStore } from '#lib/theme/store.svelte.ts';
 
@@ -30,6 +31,17 @@
 	let error = $state('');
 	let rateLimitSeconds = $state(0);
 	let rateLimitTimer: ReturnType<typeof setInterval> | null = null;
+
+	onMount(async () => {
+		try {
+			const status = await api.get<{ setupRequired: boolean }>('/api/setup/status');
+			if (status.setupRequired) {
+				await goto('/setup', { replaceState: true });
+			}
+		} catch {
+			// Ignore — show login form normally
+		}
+	});
 
 	const emailError = $derived(
 		email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? 'Enter a valid email address' : ''

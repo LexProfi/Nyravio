@@ -164,5 +164,6 @@ export const authService = {
 	login,
 	logout,
 	refresh: silentRefresh,
-	initialize
+	initialize,
+	createSession: setSession
 };
