@@ -21,6 +21,7 @@
 	import { api } from '#lib/api/client.ts';
 	import { HttpError, type LoginResponse } from '#lib/api/types.ts';
 	import { themeStore } from '#lib/theme/store.svelte.ts';
+	import Spinner from '#lib/components/Spinner.svelte';
 
 	interface FieldError {
 		field: string;
@@ -139,7 +140,7 @@
 
 {#if checking}
 	<div class="setup-loading" aria-live="polite">
-		<div class="spinner"></div>
+		<Spinner size="lg" />
 	</div>
 {:else}
 	<div class="setup-card">
@@ -287,22 +288,7 @@
 		justify-content: center;
 	}
 
-	.spinner {
-		width: 32px;
-		height: 32px;
-		border: 3px solid var(--color-border-subtle);
-		border-top-color: var(--color-accent-base);
-		border-radius: 50%;
-		animation: spin 0.8s linear infinite;
-	}
-
-	@keyframes spin {
-		to {
-			transform: rotate(360deg);
-		}
-	}
-
-	.setup-card {
+.setup-card {
 		width: 100%;
 		max-width: 400px;
 		display: flex;

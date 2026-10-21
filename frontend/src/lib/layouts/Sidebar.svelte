@@ -38,18 +38,28 @@
 
 	interface Props {
 		open: boolean;
+		collapsed?: boolean;
 		onclose: () => void;
+		oncollapse?: () => void;
 		onnewchat: () => void;
 		onthreadselect: (threadId: string) => void;
 		onnewproject: () => void;
 		onprojectselect?: (projectId: string) => void;
 	}
 
-	let { open, onclose, onnewchat, onthreadselect, onnewproject, onprojectselect }: Props =
-		$props();
+	let {
+		open,
+		collapsed = false,
+		onclose,
+		oncollapse,
+		onnewchat,
+		onthreadselect,
+		onnewproject,
+		onprojectselect
+	}: Props = $props();
 
 	const isPersistent = $derived(breakpointStore.hasPersistentSidebar);
-	const isVisible = $derived(isPersistent || open);
+	const isVisible = $derived(isPersistent ? !collapsed : open);
 	const isOverlay = $derived(!isPersistent && open);
 	const isCompact = $derived(breakpointStore.isCompact);
 	const motionDuration = $derived(reducedMotionStore.active ? 0 : 150);
@@ -106,7 +116,7 @@
 		aria-label="Main navigation"
 		aria-modal={isOverlay ? 'true' : undefined}
 		role={isOverlay ? 'dialog' : undefined}
-		transition:fly={{ x: -280, duration: isOverlay ? slideDuration : 0 }}
+		transition:fly={{ x: -280, duration: isOverlay || isPersistent ? slideDuration : 0 }}
 	>
 		<div class="sidebar-header">
 			<ContextSwitcher {onnewproject} {onprojectselect} />
@@ -125,6 +135,24 @@
 					>
 						<line x1="18" y1="6" x2="6" y2="18" />
 						<line x1="6" y1="6" x2="18" y2="18" />
+					</svg>
+				</button>
+			{:else if isPersistent && oncollapse}
+				<button class="sidebar-collapse" onclick={oncollapse} aria-label="Collapse sidebar">
+					<svg
+						width="20"
+						height="20"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<rect width="18" height="18" x="3" y="3" rx="2" />
+						<path d="M9 3v18" />
+						<path d="m16 15-3-3 3-3" />
 					</svg>
 				</button>
 			{/if}
@@ -157,7 +185,8 @@
 					</div>
 				</div>
 			{/if}
-			<button class="sidebar-action-btn" onclick={handleSettings} aria-label="Settings">
+			<div class="sidebar-footer-actions">
+				<button class="sidebar-action-btn" onclick={handleSettings} aria-label="Settings">
 				<svg
 					width="16"
 					height="16"
@@ -194,6 +223,7 @@
 				</svg>
 				Sign out
 			</button>
+			</div>
 			<div class="sidebar-copyright">Nyravio &mdash; EvaCortex Lab</div>
 		</div>
 	</nav>
@@ -265,6 +295,39 @@
 		outline-offset: -2px;
 	}
 
+	.sidebar-collapse {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: var(--space-11);
+		height: var(--space-11);
+		border-radius: var(--radius-md);
+		border: none;
+		background: none;
+		color: var(--color-text-tertiary);
+		cursor: pointer;
+		opacity: 0;
+		transition:
+			opacity var(--duration-fast) var(--ease-out),
+			background-color var(--duration-fast) var(--ease-out),
+			color var(--duration-fast) var(--ease-out);
+	}
+
+	.sidebar:hover .sidebar-collapse,
+	.sidebar-collapse:focus-visible {
+		opacity: 1;
+	}
+
+	.sidebar-collapse:hover {
+		background-color: var(--color-state-hover-bg);
+		color: var(--color-text-primary);
+	}
+
+	.sidebar-collapse:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
+	}
+
 	.sidebar-actions {
 		padding: 0 var(--space-3) var(--space-3);
 	}
@@ -273,6 +336,7 @@
 		flex: 1;
 		overflow-y: auto;
 		min-height: 0;
+		scrollbar-gutter: stable;
 	}
 
 	.sidebar-footer {
@@ -280,8 +344,14 @@
 		padding: var(--space-3);
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: var(--space-1);
 		flex-shrink: 0;
+	}
+
+	.sidebar-footer-actions {
+		display: flex;
+		flex-direction: column;
+		margin-top: var(--space-1);
 	}
 
 	.sidebar-user {
@@ -354,7 +424,19 @@
 	.sidebar-copyright {
 		text-align: center;
 		font-size: var(--font-size-xs);
-		color: var(--color-text-tertiary);
+		color: var(--color-text-disabled);
 		padding-top: var(--space-2);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.sidebar-close,
+		.sidebar-collapse,
+		.sidebar-action-btn {
+			transition: none;
+		}
+
+		.sidebar-collapse {
+			opacity: 1;
+		}
 	}
 </style>

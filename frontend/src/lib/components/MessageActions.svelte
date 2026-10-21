@@ -337,4 +337,14 @@
 			transition: none;
 		}
 	}
+
+	@media (hover: none) {
+		.message-actions {
+			opacity: 1;
+			pointer-events: auto;
+			position: relative;
+			top: auto;
+			right: auto;
+		}
+	}
 </style>

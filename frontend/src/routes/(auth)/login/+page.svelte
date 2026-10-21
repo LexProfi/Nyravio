@@ -225,7 +225,7 @@
 <style>
 	.login-card {
 		width: 100%;
-		max-width: 380px;
+		max-width: 400px;
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-6);

@@ -43,11 +43,12 @@
 
 	let { children }: LayoutProps = $props();
 	let sidebarOpen = $state(false);
+	let sidebarCollapsed = $state(false);
 	let showShortcutsPanel = $state(false);
 	let showPalette = $state(false);
 	let showCreateProject = $state(false);
 
-	const showHeader = $derived(!breakpointStore.hasPersistentSidebar);
+	const showHeader = $derived(!breakpointStore.hasPersistentSidebar || sidebarCollapsed);
 
 	const TOAST_DISPATCH: Record<string, typeof toast.info> = {
 		info: toast.info,
@@ -177,7 +178,15 @@
 	});
 
 	function toggleSidebar() {
-		sidebarOpen = !sidebarOpen;
+		if (breakpointStore.hasPersistentSidebar && sidebarCollapsed) {
+			sidebarCollapsed = false;
+		} else {
+			sidebarOpen = !sidebarOpen;
+		}
+	}
+
+	function collapseSidebar() {
+		sidebarCollapsed = true;
 	}
 
 	function closeSidebar() {
@@ -229,7 +238,9 @@
 <div class="app-shell">
 	<Sidebar
 		open={sidebarOpen}
+		collapsed={sidebarCollapsed}
 		onclose={closeSidebar}
+		oncollapse={collapseSidebar}
 		onnewchat={handleNewChat}
 		onthreadselect={handleThreadSelect}
 		onnewproject={() => (showCreateProject = true)}

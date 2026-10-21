@@ -89,6 +89,10 @@
 		gap: var(--space-1);
 		border-bottom: 1px solid var(--color-border-subtle);
 		margin-bottom: var(--space-6);
+		position: sticky;
+		top: 0;
+		z-index: 1;
+		background: var(--color-bg);
 	}
 
 	.tab-button {
