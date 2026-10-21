@@ -15,7 +15,7 @@
 
 import { errorStore } from './store.svelte.ts';
 
-const HEALTH_ENDPOINT = '/api/health';
+const HEALTH_ENDPOINT = '/health/live';
 const FETCH_TIMEOUT = 5000;
 const ONLINE_INTERVAL = 30000;
 const RECOVERING_INITIAL = 5000;
