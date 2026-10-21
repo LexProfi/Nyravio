@@ -25,6 +25,7 @@ services:
       SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
       NYRAVIO_SIGNING_SECRET: ${NYRAVIO_SIGNING_SECRET:?Set NYRAVIO_SIGNING_SECRET in .env}
       NYRAVIO_IDENTITY_SIGNING_SECRET: "env:NYRAVIO_SIGNING_SECRET"
+      NYRAVIO_FRONTEND_SERVE_STATIC: "true"
       JAVA_OPTS: ${JAVA_OPTS:-}
     volumes:
       - uploads:/app/data/uploads

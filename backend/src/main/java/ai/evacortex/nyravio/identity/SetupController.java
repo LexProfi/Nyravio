@@ -30,6 +30,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -59,6 +60,17 @@ public class SetupController {
         this.tenantProperties = tenantProperties;
         this.adminConfigRepository = adminConfigRepository;
         this.networkAllowlistChecker = new NetworkAllowlistChecker(setupProperties.networkAllowlist());
+    }
+
+    @GetMapping("/status")
+    public ResponseEntity<?> status() {
+        if (!tenantProperties.singleTenant()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+        }
+        String tenantId = tenantProperties.defaultId();
+        boolean completed = adminConfigRepository
+                .findByTenantIdAndConfigKey(tenantId, SETUP_COMPLETED_KEY).isPresent();
+        return ResponseEntity.ok(Map.of("setupRequired", !completed));
     }
 
     @PostMapping
