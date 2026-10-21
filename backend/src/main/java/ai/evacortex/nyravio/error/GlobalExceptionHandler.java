@@ -15,12 +15,17 @@
 package ai.evacortex.nyravio.error;
 
 import jakarta.servlet.http.HttpServletRequest;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
@@ -39,6 +44,24 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    private final byte[] spaIndexHtml;
+
+    public GlobalExceptionHandler(
+            @Value("${nyravio.spa.enabled:false}") boolean spaEnabled,
+            @Value("${nyravio.spa.frontend-dir:/app/frontend/static}") String spaFrontendDir) {
+        byte[] html = null;
+        if (spaEnabled) {
+            Path indexPath = Path.of(spaFrontendDir, "index.html");
+            try {
+                html = Files.readAllBytes(indexPath);
+                log.info("SPA fallback loaded ({} bytes) from {}", html.length, indexPath);
+            } catch (IOException e) {
+                log.warn("SPA enabled but index.html not readable at {}", indexPath);
+            }
+        }
+        this.spaIndexHtml = html;
+    }
 
     private static final String AUTH_FAILED = "Authentication failed";
     private static final String ACCESS_DENIED = "You do not have permission to access this resource";
@@ -95,9 +118,26 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(NoResourceFoundException.class)
-    public ResponseEntity<ErrorResponse> handleNotFound(NoResourceFoundException ex,
-                                                        HttpServletRequest request) {
+    public ResponseEntity<?> handleNotFound(NoResourceFoundException ex,
+                                            HttpServletRequest request) {
+        if (spaIndexHtml != null && isSpaRoute(request)) {
+            return ResponseEntity.ok()
+                    .contentType(MediaType.TEXT_HTML)
+                    .body(spaIndexHtml);
+        }
         return respond(HttpStatus.NOT_FOUND, "Resource not found", request, null, null);
+    }
+
+    private static boolean isSpaRoute(HttpServletRequest request) {
+        if (!"GET".equals(request.getMethod())) {
+            return false;
+        }
+        String uri = request.getRequestURI();
+        if (uri.startsWith("/api/") || uri.startsWith("/health/") || uri.startsWith("/actuator/")) {
+            return false;
+        }
+        String lastSegment = uri.substring(uri.lastIndexOf('/') + 1);
+        return !lastSegment.contains(".");
     }
 
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
