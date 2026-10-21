@@ -15,6 +15,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { SvelteSet } from 'svelte/reactivity';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { formatTimestamp } from '#lib/utils/time.ts';
 	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
@@ -24,20 +25,18 @@
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 
 	let deleteTarget: ThreadSummary | null = $state(null);
-	let restoringIds = $state(new Set<string>());
+	let restoringIds = new SvelteSet<string>();
 
 	onMount(() => {
 		chatStore.loadArchivedThreads();
 	});
 
 	async function handleRestore(thread: ThreadSummary) {
-		restoringIds = new Set([...restoringIds, thread.id]);
+		restoringIds.add(thread.id);
 		try {
 			await chatStore.unarchiveThread(thread.id);
 		} finally {
-			const next = new Set(restoringIds);
-			next.delete(thread.id);
-			restoringIds = next;
+			restoringIds.delete(thread.id);
 		}
 	}
 

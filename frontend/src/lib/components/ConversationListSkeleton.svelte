@@ -20,7 +20,7 @@
 	<div class="skeleton-header">
 		<Skeleton width="80px" height="10px" />
 	</div>
-	{#each { length: 6 } as _, i}
+	{#each [0, 1, 2, 3, 4, 5] as i (i)}
 		<div class="skeleton-row" style:opacity={1 - i * 0.1}>
 			<Skeleton width={`${60 + Math.random() * 30}%`} height="14px" rounded />
 			<Skeleton width="28px" height="10px" />

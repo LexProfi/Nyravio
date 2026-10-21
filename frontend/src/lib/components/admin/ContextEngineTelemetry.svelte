@@ -14,7 +14,6 @@
  -->
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
 	import type { TelemetryResponse, TelemetryRecord } from '#lib/admin/types.ts';
 	import Spinner from '../Spinner.svelte';

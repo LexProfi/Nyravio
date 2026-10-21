@@ -26,6 +26,7 @@
 		ConnectionVerifyResponse,
 		ToolDiscoveryResponse
 	} from '#lib/admin/types.ts';
+	import { SvelteSet } from 'svelte/reactivity';
 	import Spinner from '../Spinner.svelte';
 	import Button from '../Button.svelte';
 	import ConfirmDialog from '../ConfirmDialog.svelte';
@@ -56,7 +57,7 @@
 
 	let discoveringId = $state<string | null>(null);
 	let discoveryResult = $state<{ serverId: string; data: ToolDiscoveryResponse } | null>(null);
-	let expandedSchemas = $state<Set<string>>(new Set());
+	let expandedSchemas = new SvelteSet<string>();
 
 	let healthCheckingId = $state<string | null>(null);
 
@@ -220,7 +221,7 @@
 	async function handleDiscover(server: ToolServerResponse) {
 		discoveringId = server.id;
 		discoveryResult = null;
-		expandedSchemas = new Set();
+		expandedSchemas.clear();
 		try {
 			const data = await adminApi.discoverToolServerTools(server.id);
 			discoveryResult = { serverId: server.id, data };
@@ -249,13 +250,11 @@
 	}
 
 	function toggleSchema(toolName: string) {
-		const next = new Set(expandedSchemas);
-		if (next.has(toolName)) {
-			next.delete(toolName);
+		if (expandedSchemas.has(toolName)) {
+			expandedSchemas.delete(toolName);
 		} else {
-			next.add(toolName);
+			expandedSchemas.add(toolName);
 		}
-		expandedSchemas = next;
 	}
 
 	function formatSchema(raw: string | null): string {
@@ -355,7 +354,7 @@
 										<span class="meta-item">Tools: {verifyResult.data.toolCount}</span>
 										{#if verifyResult.data.tools.length > 0}
 											<ul class="tool-list">
-												{#each verifyResult.data.tools as tool}
+												{#each verifyResult.data.tools as tool (tool.name)}
 													<li>{tool.name}{tool.description ? ` — ${tool.description}` : ''}</li>
 												{/each}
 											</ul>
@@ -383,7 +382,7 @@
 									<span class="panel-title">Discovered {discoveryResult.data.tools.length} tool{discoveryResult.data.tools.length !== 1 ? 's' : ''}</span>
 								</div>
 								<div class="panel-body">
-									{#each discoveryResult.data.tools as tool}
+									{#each discoveryResult.data.tools as tool (tool.name)}
 										<div class="discovered-tool">
 											<div class="discovered-tool-header">
 												<span class="discovered-tool-name">{tool.name}</span>

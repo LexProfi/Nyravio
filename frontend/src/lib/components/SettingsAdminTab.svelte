@@ -13,21 +13,20 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { SvelteSet } from 'svelte/reactivity';
 	import FederationProviders from './admin/FederationProviders.svelte';
 	import UserManagement from './admin/UserManagement.svelte';
 	import ToolServers from './admin/ToolServers.svelte';
 	import ContextEngineTelemetry from './admin/ContextEngineTelemetry.svelte';
 
-	let expandedSections = $state<Set<string>>(new Set(['federation']));
+	let expandedSections = new SvelteSet(['federation']);
 
 	function toggleSection(id: string) {
-		const next = new Set(expandedSections);
-		if (next.has(id)) {
-			next.delete(id);
+		if (expandedSections.has(id)) {
+			expandedSections.delete(id);
 		} else {
-			next.add(id);
+			expandedSections.add(id);
 		}
-		expandedSections = next;
 	}
 </script>
 

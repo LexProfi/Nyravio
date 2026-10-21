@@ -14,6 +14,7 @@
  -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import Button from '#lib/components/Button.svelte';
 	import Input from '#lib/components/Input.svelte';
@@ -223,7 +224,7 @@
 		</form>
 
 		<div class="setup-footer">
-			<a href="/login" class="setup-link">Already set up? Sign in</a>
+			<a href={resolve('/(auth)/login')} class="setup-link">Already set up? Sign in</a>
 		</div>
 
 		<div class="setup-footer">

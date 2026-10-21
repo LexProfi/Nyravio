@@ -18,8 +18,8 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/svelte';
 import ContextSwitcher from '../ContextSwitcher.svelte';
 
-let mockProjects: any[] = [];
-let mockActiveContext: any = { type: 'personal' };
+let mockProjects: { id: string; name: string }[] = [];
+let mockActiveContext: { type: string; projectId?: string; projectName?: string } = { type: 'personal' };
 
 vi.mock('#lib/projects/store.svelte.ts', () => ({
 	projectStore: {

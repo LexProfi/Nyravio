@@ -17,7 +17,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-let mockThreads: any[] = [];
+let mockThreads: { id: string; title: string }[] = [];
 
 vi.mock('#lib/chat/store.svelte.ts', () => ({
 	chatStore: {

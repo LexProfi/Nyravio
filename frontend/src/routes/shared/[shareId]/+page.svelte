@@ -14,6 +14,7 @@
  -->
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { resolve } from '$app/paths';
 	import { api } from '#lib/api/client.ts';
 	import { HttpError } from '#lib/api/types.ts';
 	import type { ThreadSummary, ChatMessage, PageResponse } from '#lib/chat/types.ts';
@@ -53,7 +54,7 @@
 
 <div class="shared-page">
 	<header class="shared-header">
-		<a href="/" class="shared-brand">Nyravio</a>
+		<a href={resolve('/(app)')} class="shared-brand">Nyravio</a>
 		{#if thread}
 			<div class="shared-header-info">
 				<h1 class="shared-title">{thread.title ?? 'Untitled conversation'}</h1>
@@ -81,7 +82,7 @@
 	</main>
 
 	<footer class="shared-footer">
-		<a href="/" class="shared-cta">Start your own conversation</a>
+		<a href={resolve('/(app)')} class="shared-cta">Start your own conversation</a>
 	</footer>
 </div>
 
