@@ -25,7 +25,8 @@ const threads = [
 		createdAt: '2026-01-01T00:00:00Z',
 		updatedAt: '2026-01-02T00:00:00Z',
 		pinned: true,
-		archived: false
+		archived: false,
+		projectId: null
 	},
 	{
 		id: 't2',
@@ -33,7 +34,8 @@ const threads = [
 		createdAt: '2026-01-01T00:00:00Z',
 		updatedAt: '2026-01-01T01:00:00Z',
 		pinned: false,
-		archived: false
+		archived: false,
+		projectId: null
 	},
 	{
 		id: 't3',
@@ -41,7 +43,8 @@ const threads = [
 		createdAt: '2026-01-01T00:00:00Z',
 		updatedAt: '2026-01-01T00:30:00Z',
 		pinned: false,
-		archived: false
+		archived: false,
+		projectId: null
 	}
 ];
 

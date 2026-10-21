@@ -1,0 +1,214 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { chatStore } from '#lib/chat/store.svelte.ts';
+import { ONBOARDING_STEPS, type OnboardingStep, type OnboardingProgress } from './types.ts';
+
+const STORAGE_KEY = 'nyravio_onboarding';
+const COMPLETED_KEY = 'nyravio_onboarding_completed';
+
+let isActive: boolean = $state(false);
+let currentStepIndex: number = $state(0);
+let completedSteps: Set<OnboardingStep> = $state(new Set());
+let skippedSteps: Set<OnboardingStep> = $state(new Set());
+let completedAt: string | null = $state(null);
+let dismissedAt: string | null = $state(null);
+
+function currentStep(): OnboardingStep {
+	return ONBOARDING_STEPS[currentStepIndex];
+}
+
+function isComplete(): boolean {
+	return completedAt !== null || dismissedAt !== null;
+}
+
+function progress(): { current: number; total: number } {
+	return { current: currentStepIndex + 1, total: ONBOARDING_STEPS.length };
+}
+
+function detectFirstRun(): void {
+	const alreadyCompleted = localStorage.getItem(COMPLETED_KEY) === 'true';
+	if (alreadyCompleted) return;
+
+	loadProgress();
+	if (isComplete()) return;
+
+	const hasNoConversations = chatStore.threads.length === 0;
+	if (hasNoConversations) {
+		startWizard();
+	}
+}
+
+function startWizard(): void {
+	loadProgress();
+	if (isComplete()) {
+		resetProgress();
+	}
+	if (completedSteps.size > 0 || skippedSteps.size > 0) {
+		const lastCompleted = findResumeIndex();
+		currentStepIndex = lastCompleted;
+	} else {
+		currentStepIndex = 0;
+	}
+	isActive = true;
+}
+
+function findResumeIndex(): number {
+	for (let i = 0; i < ONBOARDING_STEPS.length; i++) {
+		const step = ONBOARDING_STEPS[i];
+		if (!completedSteps.has(step) && !skippedSteps.has(step)) {
+			return i;
+		}
+	}
+	return 0;
+}
+
+function nextStep(): void {
+	if (currentStepIndex < ONBOARDING_STEPS.length - 1) {
+		currentStepIndex++;
+		persistProgress();
+	} else {
+		completeOnboarding();
+	}
+}
+
+function previousStep(): void {
+	if (currentStepIndex > 0) {
+		currentStepIndex--;
+	}
+}
+
+function skipStep(): void {
+	const step = ONBOARDING_STEPS[currentStepIndex];
+	skippedSteps = new Set([...skippedSteps, step]);
+	nextStep();
+}
+
+function skipAll(): void {
+	dismissedAt = new Date().toISOString();
+	isActive = false;
+	persistProgress();
+	markCompleted();
+}
+
+function completeStep(step: OnboardingStep): void {
+	completedSteps = new Set([...completedSteps, step]);
+	persistProgress();
+}
+
+function completeOnboarding(): void {
+	completedAt = new Date().toISOString();
+	isActive = false;
+	persistProgress();
+	markCompleted();
+}
+
+function restartOnboarding(): void {
+	resetProgress();
+	try {
+		localStorage.removeItem(COMPLETED_KEY);
+	} catch {
+		// non-fatal
+	}
+	startWizard();
+}
+
+function resetProgress(): void {
+	currentStepIndex = 0;
+	completedSteps = new Set();
+	skippedSteps = new Set();
+	completedAt = null;
+	dismissedAt = null;
+}
+
+function markCompleted(): void {
+	try {
+		localStorage.setItem(COMPLETED_KEY, 'true');
+	} catch {
+		// non-fatal
+	}
+}
+
+function persistProgress(): void {
+	const data: OnboardingProgress = {
+		completedSteps: [...completedSteps],
+		skippedSteps: [...skippedSteps],
+		currentStep: ONBOARDING_STEPS[currentStepIndex],
+		completedAt,
+		dismissedAt
+	};
+	try {
+		localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+	} catch {
+		// non-fatal
+	}
+}
+
+function loadProgress(): void {
+	try {
+		const stored = localStorage.getItem(STORAGE_KEY);
+		if (!stored) return;
+		const data: OnboardingProgress = JSON.parse(stored);
+		completedSteps = new Set(data.completedSteps ?? []);
+		skippedSteps = new Set(data.skippedSteps ?? []);
+		completedAt = data.completedAt ?? null;
+		dismissedAt = data.dismissedAt ?? null;
+		if (data.currentStep) {
+			const idx = ONBOARDING_STEPS.indexOf(data.currentStep);
+			if (idx >= 0) currentStepIndex = idx;
+		}
+	} catch {
+		// non-fatal
+	}
+}
+
+function clearOnLogout(): void {
+	isActive = false;
+	resetProgress();
+}
+
+export const onboardingStore = {
+	get isActive() {
+		return isActive;
+	},
+	get currentStep() {
+		return currentStep();
+	},
+	get currentStepIndex() {
+		return currentStepIndex;
+	},
+	get isComplete() {
+		return isComplete();
+	},
+	get progress() {
+		return progress();
+	},
+	get completedSteps() {
+		return completedSteps;
+	},
+	get skippedSteps() {
+		return skippedSteps;
+	},
+	detectFirstRun,
+	startWizard,
+	nextStep,
+	previousStep,
+	skipStep,
+	skipAll,
+	completeStep,
+	completeOnboarding,
+	restartOnboarding,
+	clearOnLogout
+};

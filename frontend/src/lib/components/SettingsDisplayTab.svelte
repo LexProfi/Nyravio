@@ -20,7 +20,10 @@
 		type SidebarDefault
 	} from '#lib/stores/displaySettings.svelte.ts';
 	import { formatTimestamp } from '#lib/utils/time.ts';
+	import { goto } from '$app/navigation';
+	import { onboardingStore } from '#lib/onboarding/store.svelte.ts';
 	import ConfirmDialog from './ConfirmDialog.svelte';
+	import Button from './Button.svelte';
 
 	let showResetConfirm = $state(false);
 
@@ -135,6 +138,23 @@
 			{/each}
 		</div>
 		<p class="note-text">You can always toggle the sidebar during a session.</p>
+	</fieldset>
+
+	<fieldset class="settings-section">
+		<legend class="section-label">Setup</legend>
+		<p class="section-description">Restart the initial setup wizard to review key settings.</p>
+		<div class="setup-action">
+			<Button
+				variant="secondary"
+				size="sm"
+				onclick={() => {
+					onboardingStore.restartOnboarding();
+					goto('/');
+				}}
+			>
+				Restart onboarding
+			</Button>
+		</div>
 	</fieldset>
 
 	<div class="reset-section">
@@ -288,6 +308,10 @@
 		color: var(--color-text-tertiary);
 		margin: 0;
 		font-style: italic;
+	}
+
+	.setup-action {
+		padding-top: var(--space-1);
 	}
 
 	.reset-section {

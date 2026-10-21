@@ -33,15 +33,20 @@
 	import { chatSearchStore } from '#lib/chat/search.svelte.ts';
 	import Button from '#lib/components/Button.svelte';
 	import ConversationList from '#lib/components/ConversationList.svelte';
+	import ContextSwitcher from '#lib/components/ContextSwitcher.svelte';
+	import { projectStore } from '#lib/projects/store.svelte.ts';
 
 	interface Props {
 		open: boolean;
 		onclose: () => void;
 		onnewchat: () => void;
 		onthreadselect: (threadId: string) => void;
+		onnewproject: () => void;
+		onprojectselect?: (projectId: string) => void;
 	}
 
-	let { open, onclose, onnewchat, onthreadselect }: Props = $props();
+	let { open, onclose, onnewchat, onthreadselect, onnewproject, onprojectselect }: Props =
+		$props();
 
 	const isPersistent = $derived(breakpointStore.hasPersistentSidebar);
 	const isVisible = $derived(isPersistent || open);
@@ -63,6 +68,7 @@
 		paletteHistoryStore.clearOnLogout();
 		commandStore.clearOnLogout();
 		chatSearchStore.clearOnLogout();
+		projectStore.clearOnLogout();
 		await authService.logout();
 		window.location.href = '/login';
 	}
@@ -101,7 +107,7 @@
 		transition:fly={{ x: -280, duration: isOverlay ? 200 : 0 }}
 	>
 		<div class="sidebar-header">
-			<span class="sidebar-logo">Nyravio</span>
+			<ContextSwitcher {onnewproject} {onprojectselect} />
 			{#if isOverlay}
 				<button class="sidebar-close" onclick={onclose} aria-label="Close navigation">
 					<svg
@@ -129,6 +135,7 @@
 		<div class="sidebar-content">
 			<ConversationList
 				activeThreadId={chatStore.activeThreadId}
+				projectId={projectStore.activeContext.type === 'project' ? projectStore.activeContext.projectId : null}
 				onselect={(threadId) => {
 					onthreadselect(threadId);
 					if (isOverlay) onclose();
@@ -229,13 +236,6 @@
 		padding: var(--space-4);
 		height: var(--space-12);
 		flex-shrink: 0;
-	}
-
-	.sidebar-logo {
-		font-size: var(--font-size-lg);
-		font-weight: var(--font-weight-semibold);
-		color: var(--color-text-primary);
-		letter-spacing: var(--tracking-tighter);
 	}
 
 	.sidebar-close {

@@ -1,0 +1,398 @@
+<!--
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ -->
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { toast } from 'svelte-sonner';
+	import { projectStore } from '#lib/projects/store.svelte.ts';
+	import { authService } from '#lib/auth/service.svelte.ts';
+	import SettingsTabs from '#lib/components/SettingsTabs.svelte';
+	import ProjectHeader from '#lib/components/ProjectHeader.svelte';
+	import MemberList from '#lib/components/MemberList.svelte';
+	import AddMemberDialog from '#lib/components/AddMemberDialog.svelte';
+	import DeleteProjectDialog from '#lib/components/DeleteProjectDialog.svelte';
+	import EmptyState from '#lib/components/EmptyState.svelte';
+	import Button from '#lib/components/Button.svelte';
+	import Input from '#lib/components/Input.svelte';
+	import Spinner from '#lib/components/Spinner.svelte';
+
+	let { data } = $props();
+
+	let activeTab = $state('conversations');
+	let showAddMember = $state(false);
+	let showDelete = $state(false);
+	let isAddingMember = $state(false);
+	let editName = $state('');
+	let editDescription = $state('');
+	let isSaving = $state(false);
+
+	const project = $derived(projectStore.projects.find((p) => p.id === data.projectId));
+	const isOwner = $derived(authService.user?.id === project?.ownerId);
+	const members = $derived(projectStore.getMembers(data.projectId));
+
+	const tabs = [
+		{ id: 'conversations', label: 'Conversations' },
+		{ id: 'members', label: 'Members' },
+		{ id: 'settings', label: 'Settings' }
+	];
+
+	onMount(() => {
+		if (project) {
+			projectStore.setContext({
+				type: 'project',
+				projectId: project.id,
+				projectName: project.name
+			});
+			editName = project.name;
+			editDescription = project.description ?? '';
+		}
+		projectStore.loadMembers(data.projectId);
+	});
+
+	$effect(() => {
+		if (project) {
+			editName = project.name;
+			editDescription = project.description ?? '';
+		}
+	});
+
+	function handleBack() {
+		projectStore.setContext({ type: 'personal' });
+		goto('/');
+	}
+
+	async function handleAddMember(userId: string) {
+		isAddingMember = true;
+		try {
+			await projectStore.addMember(data.projectId, userId);
+			showAddMember = false;
+			toast.success('Member added');
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Failed to add member');
+		} finally {
+			isAddingMember = false;
+		}
+	}
+
+	async function handleRemoveMember(userId: string) {
+		try {
+			await projectStore.removeMember(data.projectId, userId);
+			toast.success('Member removed');
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Failed to remove member');
+		}
+	}
+
+	async function handleSaveSettings() {
+		if (!project) return;
+		isSaving = true;
+		try {
+			await projectStore.updateProject(project.id, {
+				name: editName.trim(),
+				description: editDescription.trim() || undefined
+			});
+			toast.success('Project updated');
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Failed to update project');
+		} finally {
+			isSaving = false;
+		}
+	}
+
+	async function handleArchive() {
+		if (!project) return;
+		try {
+			await projectStore.archiveProject(project.id);
+			toast.success('Project archived');
+			goto('/');
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Failed to archive project');
+		}
+	}
+
+	async function handleDelete() {
+		if (!project) return;
+		showDelete = false;
+		try {
+			await projectStore.deleteProject(project.id);
+			toast.success('Project deleted');
+			goto('/');
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Failed to delete project');
+		}
+	}
+</script>
+
+<div class="project-page">
+	{#if !project}
+		<div class="loading-state">
+			<Spinner size="lg" />
+		</div>
+	{:else}
+		<ProjectHeader {project} onback={handleBack} />
+
+		<SettingsTabs {tabs} {activeTab} onchange={(id) => (activeTab = id)} />
+
+		<div class="tab-content">
+			{#if activeTab === 'conversations'}
+				<div id="tabpanel-conversations" role="tabpanel" aria-labelledby="tab-conversations">
+					<EmptyState
+						heading="No conversations yet"
+						description="Start a conversation while this project is selected to see it here."
+						actionLabel="New conversation"
+						onaction={() => goto('/')}
+					/>
+				</div>
+			{:else if activeTab === 'members'}
+				<div id="tabpanel-members" role="tabpanel" aria-labelledby="tab-members">
+					<MemberList
+						{members}
+						ownerId={project.ownerId}
+						isLoading={projectStore.isLoadingMembers}
+						onadd={isOwner ? () => (showAddMember = true) : undefined}
+						onremove={isOwner ? handleRemoveMember : undefined}
+					/>
+				</div>
+			{:else if activeTab === 'settings'}
+				<div id="tabpanel-settings" role="tabpanel" aria-labelledby="tab-settings">
+					{#if isOwner}
+						<form class="settings-form" onsubmit={(e) => { e.preventDefault(); handleSaveSettings(); }}>
+							<Input
+								label="Project name"
+								bind:value={editName}
+								maxlength={255}
+							/>
+							<div class="textarea-group">
+								<label for="edit-description" class="textarea-label">Description</label>
+								<textarea
+									id="edit-description"
+									class="textarea-field"
+									bind:value={editDescription}
+									maxlength={5000}
+									rows={4}
+								></textarea>
+							</div>
+							<div class="form-actions">
+								<Button variant="primary" size="sm" onclick={handleSaveSettings} disabled={isSaving}>
+									{isSaving ? 'Saving...' : 'Save changes'}
+								</Button>
+							</div>
+						</form>
+
+						<div class="danger-zone">
+							<h3 class="danger-title">Danger zone</h3>
+							{#if !project.archived}
+								<div class="danger-action">
+									<div class="danger-info">
+										<span class="danger-label">Archive project</span>
+										<span class="danger-desc">
+											Hide this project from the sidebar. It can be restored later.
+										</span>
+									</div>
+									<Button variant="secondary" size="sm" onclick={handleArchive}>Archive</Button>
+								</div>
+							{/if}
+							<div class="danger-action">
+								<div class="danger-info">
+									<span class="danger-label">Delete project</span>
+									<span class="danger-desc">
+										Permanently delete this project and all its data.
+									</span>
+								</div>
+								<Button
+									variant="destructive"
+									size="sm"
+									onclick={() => (showDelete = true)}
+								>
+									Delete
+								</Button>
+							</div>
+						</div>
+					{:else}
+						<div class="readonly-notice">
+							<p>Only the project owner can change these settings.</p>
+						</div>
+						<div class="settings-readonly">
+							<div class="readonly-field">
+								<span class="readonly-label">Name</span>
+								<span class="readonly-value">{project.name}</span>
+							</div>
+							<div class="readonly-field">
+								<span class="readonly-label">Description</span>
+								<span class="readonly-value">{project.description || 'No description'}</span>
+							</div>
+						</div>
+					{/if}
+				</div>
+			{/if}
+		</div>
+	{/if}
+</div>
+
+<AddMemberDialog
+	open={showAddMember}
+	isLoading={isAddingMember}
+	onclose={() => (showAddMember = false)}
+	onadd={handleAddMember}
+/>
+
+<DeleteProjectDialog
+	open={showDelete}
+	projectName={project?.name ?? ''}
+	onconfirm={handleDelete}
+	oncancel={() => (showDelete = false)}
+/>
+
+<style>
+	.project-page {
+		max-width: 720px;
+		margin: 0 auto;
+		padding: var(--space-6) var(--space-6) var(--space-12);
+		height: 100%;
+		overflow-y: auto;
+	}
+
+	.loading-state {
+		display: flex;
+		justify-content: center;
+		padding: var(--space-16) 0;
+	}
+
+	.tab-content {
+		min-height: 200px;
+	}
+
+	.settings-form {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-4);
+		max-width: 480px;
+	}
+
+	.textarea-group {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+
+	.textarea-label {
+		font-size: var(--font-size-sm);
+		font-weight: var(--font-weight-medium);
+		color: var(--color-text-secondary);
+	}
+
+	.textarea-field {
+		width: 100%;
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--color-border-default);
+		border-radius: var(--radius-md);
+		background-color: var(--color-surface);
+		color: var(--color-text-primary);
+		font-family: var(--font-sans);
+		font-size: var(--font-size-sm);
+		line-height: var(--leading-relaxed);
+		resize: vertical;
+	}
+
+	.textarea-field:focus {
+		outline: none;
+		border-color: var(--color-border-focus);
+		box-shadow: 0 0 0 1px var(--color-border-focus);
+	}
+
+	.form-actions {
+		display: flex;
+		justify-content: flex-start;
+	}
+
+	.danger-zone {
+		margin-top: var(--space-10);
+		padding-top: var(--space-6);
+		border-top: 1px solid var(--color-border-subtle);
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-4);
+	}
+
+	.danger-title {
+		font-size: var(--font-size-base);
+		font-weight: var(--font-weight-semibold);
+		color: var(--color-interactive-destructive);
+		margin: 0;
+	}
+
+	.danger-action {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-4);
+		padding: var(--space-4);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-md);
+	}
+
+	.danger-info {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-0_5);
+	}
+
+	.danger-label {
+		font-size: var(--font-size-sm);
+		font-weight: var(--font-weight-medium);
+		color: var(--color-text-primary);
+	}
+
+	.danger-desc {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+	}
+
+	.readonly-notice {
+		padding: var(--space-3) var(--space-4);
+		background: var(--color-surface-sunken);
+		border-radius: var(--radius-md);
+		margin-bottom: var(--space-4);
+	}
+
+	.readonly-notice p {
+		font-size: var(--font-size-sm);
+		color: var(--color-text-tertiary);
+		margin: 0;
+	}
+
+	.settings-readonly {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-4);
+	}
+
+	.readonly-field {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+
+	.readonly-label {
+		font-size: var(--font-size-sm);
+		font-weight: var(--font-weight-medium);
+		color: var(--color-text-secondary);
+	}
+
+	.readonly-value {
+		font-size: var(--font-size-sm);
+		color: var(--color-text-primary);
+	}
+</style>

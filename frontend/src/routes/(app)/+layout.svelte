@@ -32,6 +32,10 @@
 	import { commandStore } from '#lib/palette/commands.svelte.ts';
 	import { paletteHistoryStore } from '#lib/palette/history.svelte.ts';
 	import { themeStore } from '#lib/theme/store.svelte.ts';
+	import { projectStore } from '#lib/projects/store.svelte.ts';
+	import { onboardingStore } from '#lib/onboarding/store.svelte.ts';
+	import OnboardingWizard from '#lib/onboarding/OnboardingWizard.svelte';
+	import CreateProjectDialog from '#lib/components/CreateProjectDialog.svelte';
 	import ErrorBanner from '#lib/errors/ErrorBanner.svelte';
 	import SessionExpiredModal from '#lib/errors/SessionExpiredModal.svelte';
 	import { heartbeatService } from '#lib/errors/heartbeat.svelte.ts';
@@ -41,6 +45,7 @@
 	let sidebarOpen = $state(false);
 	let showShortcutsPanel = $state(false);
 	let showPalette = $state(false);
+	let showCreateProject = $state(false);
 
 	const showHeader = $derived(!breakpointStore.hasPersistentSidebar);
 
@@ -110,11 +115,33 @@
 				execute: () => {
 					themeStore.setTheme(themeStore.resolved === 'light' ? 'dark' : 'light');
 				}
+			},
+			{
+				id: 'cmd-new-project',
+				label: 'New project',
+				category: 'general',
+				keywords: ['create', 'workspace'],
+				execute: () => {
+					showCreateProject = true;
+				}
+			},
+			{
+				id: 'cmd-personal-workspace',
+				label: 'Switch to personal workspace',
+				category: 'navigation',
+				keywords: ['home', 'global'],
+				execute: () => {
+					projectStore.setContext({ type: 'personal' });
+					goto('/');
+				}
 			}
 		]);
 
-		chatStore.loadThreads();
+		chatStore.loadThreads().then(() => {
+			onboardingStore.detectFirstRun();
+		});
 		modelStore.loadModels();
+		projectStore.loadProjects();
 		eventStore.connect();
 		heartbeatService.start();
 
@@ -140,7 +167,9 @@
 				'cmd-toggle-sidebar',
 				'cmd-open-settings',
 				'cmd-show-shortcuts',
-				'cmd-toggle-theme'
+				'cmd-toggle-theme',
+				'cmd-new-project',
+				'cmd-personal-workspace'
 			]);
 			unsubscribe();
 			heartbeatService.stop();
@@ -193,6 +222,8 @@
 		onclose={closeSidebar}
 		onnewchat={handleNewChat}
 		onthreadselect={handleThreadSelect}
+		onnewproject={() => (showCreateProject = true)}
+		onprojectselect={(id) => goto(`/projects/${id}`)}
 	/>
 
 	<div class="app-main">
@@ -211,6 +242,21 @@
 <SessionExpiredModal />
 <ShortcutsPanel open={showShortcutsPanel} onclose={closeShortcutsPanel} />
 <CommandPalette open={showPalette} onclose={closePalette} />
+
+<CreateProjectDialog
+	open={showCreateProject}
+	onclose={() => (showCreateProject = false)}
+	oncreated={(id) => goto(`/projects/${id}`)}
+/>
+
+{#if onboardingStore.isActive}
+	<OnboardingWizard
+		onsendmessage={async (content) => {
+			const threadId = await chatStore.sendMessage(content);
+			goto(`/chat/${threadId}`);
+		}}
+	/>
+{/if}
 
 <style>
 	.app-shell {

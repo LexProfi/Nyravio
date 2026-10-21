@@ -21,6 +21,7 @@ import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
 import { uploadStore } from '#lib/upload/store.svelte.ts';
 import { eventStore } from '#lib/events/store.svelte.ts';
 import { errorStore } from '#lib/errors/store.svelte.ts';
+import { projectStore } from '#lib/projects/store.svelte.ts';
 import { streamCompletion, type StreamCallbacks } from './streaming.ts';
 import type { StreamingErrorInfo } from '#lib/errors/types.ts';
 import type {
@@ -105,8 +106,9 @@ async function setActiveThread(threadId: string): Promise<void> {
 	await loadMessages(threadId);
 }
 
-async function createThread(): Promise<ThreadSummary> {
-	const thread = await api.post<ThreadSummary>('/api/threads', {});
+async function createThread(projectId?: string): Promise<ThreadSummary> {
+	const body = projectId ? { projectId } : {};
+	const thread = await api.post<ThreadSummary>('/api/threads', body);
 	threads = [thread, ...threads];
 	return thread;
 }
@@ -135,7 +137,9 @@ async function sendMessage(
 	let targetThreadId = threadId ?? activeThreadId;
 
 	if (!targetThreadId) {
-		const thread = await createThread();
+		const ctx = projectStore.activeContext;
+		const ctxProjectId = ctx.type === 'project' ? ctx.projectId : undefined;
+		const thread = await createThread(ctxProjectId);
 		targetThreadId = thread.id;
 		activeThreadId = targetThreadId;
 	}

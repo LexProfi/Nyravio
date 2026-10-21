@@ -70,3 +70,11 @@ export class RateLimitError extends HttpError {
 		this.retryAfterMs = retryAfterMs;
 	}
 }
+
+export interface PageResponse<T> {
+	content: T[];
+	totalElements: number;
+	totalPages: number;
+	number: number;
+	size: number;
+}

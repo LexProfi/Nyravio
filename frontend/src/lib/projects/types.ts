@@ -1,0 +1,49 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+export interface ProjectSummary {
+	id: string;
+	ownerId: string;
+	name: string;
+	description: string | null;
+	archived: boolean;
+	settings: string | null;
+	memberCount: number;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface ProjectMember {
+	id: string;
+	projectId: string;
+	userId: string;
+	roleLabel: string;
+	joinedAt: string;
+}
+
+export interface CreateProjectPayload {
+	name: string;
+	description?: string;
+}
+
+export interface UpdateProjectPayload {
+	name?: string;
+	description?: string;
+	settings?: string;
+}
+
+export type WorkspaceContext =
+	| { type: 'personal' }
+	| { type: 'project'; projectId: string; projectName: string };

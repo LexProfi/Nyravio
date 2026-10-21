@@ -28,7 +28,8 @@ const baseThread = {
 	createdAt: '2026-01-01T00:00:00Z',
 	updatedAt: '2026-01-01T01:00:00Z',
 	pinned: false,
-	archived: false
+	archived: false,
+	projectId: null
 };
 
 describe('ConversationItem', () => {

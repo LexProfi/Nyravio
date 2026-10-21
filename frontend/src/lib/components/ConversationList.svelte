@@ -22,10 +22,12 @@
 
 	let {
 		onselect,
-		activeThreadId = null
+		activeThreadId = null,
+		projectId = null
 	}: {
 		onselect: (threadId: string) => void;
 		activeThreadId?: string | null;
+		projectId?: string | null;
 	} = $props();
 
 	let searchQuery = $state('');
@@ -36,10 +38,17 @@
 
 	const allThreads = $derived(chatStore.threads);
 
+	const contextThreads = $derived.by(() => {
+		if (projectId === null) {
+			return allThreads.filter((t) => !t.projectId);
+		}
+		return allThreads.filter((t) => t.projectId === projectId);
+	});
+
 	const filteredThreads = $derived.by(() => {
-		if (!searchQuery.trim()) return allThreads;
+		if (!searchQuery.trim()) return contextThreads;
 		const query = searchQuery.trim().toLowerCase();
-		return allThreads.filter((t) => (t.title ?? '').toLowerCase().includes(query));
+		return contextThreads.filter((t) => (t.title ?? '').toLowerCase().includes(query));
 	});
 
 	const pinnedThreads = $derived(filteredThreads.filter((t) => t.pinned));
@@ -135,9 +144,9 @@
 		<div class="loading-state" role="status">
 			<Spinner size="md" />
 		</div>
-	{:else if allThreads.length === 0}
+	{:else if contextThreads.length === 0}
 		<div class="empty-state" role="status">
-			<p>No conversations yet</p>
+			<p>{projectId ? 'No conversations in this project' : 'No conversations yet'}</p>
 		</div>
 	{:else if filteredThreads.length === 0}
 		<div class="empty-state" role="status">

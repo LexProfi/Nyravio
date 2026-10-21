@@ -17,8 +17,10 @@
 	import ContextUsageIndicator from '#lib/components/ContextUsageIndicator.svelte';
 	import ConnectionIndicator from '#lib/notifications/ConnectionIndicator.svelte';
 	import NotificationBell from '#lib/notifications/NotificationBell.svelte';
+	import { goto } from '$app/navigation';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
+	import { projectStore } from '#lib/projects/store.svelte.ts';
 
 	interface Props {
 		ontogglesidebar: () => void;
@@ -29,6 +31,21 @@
 	const contextWindow = $derived(
 		(modelStore.selectedModel ?? modelStore.defaultModel)?.contextWindow ?? null
 	);
+
+	const projectContext = $derived(
+		projectStore.activeContext.type === 'project' ? projectStore.activeContext : null
+	);
+
+	function handleLeaveProject() {
+		projectStore.setContext({ type: 'personal' });
+		goto('/');
+	}
+
+	function handleProjectClick() {
+		if (projectContext) {
+			goto(`/projects/${projectContext.projectId}`);
+		}
+	}
 </script>
 
 <header class="app-header">
@@ -50,7 +67,51 @@
 		</svg>
 	</button>
 
-	<span class="header-title">Nyravio</span>
+	{#if projectContext}
+		<div class="project-pill">
+			<button class="pill-link" onclick={handleProjectClick} title={projectContext.projectName}>
+				<svg
+					class="pill-icon"
+					width="14"
+					height="14"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<path
+						d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"
+					/>
+				</svg>
+				<span class="pill-name">{projectContext.projectName}</span>
+			</button>
+			<button
+				class="pill-close"
+				onclick={handleLeaveProject}
+				aria-label="Leave project context"
+			>
+				<svg
+					width="12"
+					height="12"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2.5"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<path d="M18 6 6 18" />
+					<path d="m6 6 12 12" />
+				</svg>
+			</button>
+		</div>
+	{:else}
+		<span class="header-title">Nyravio</span>
+	{/if}
 
 	<ModelPicker />
 
@@ -105,12 +166,86 @@
 		color: var(--color-text-primary);
 	}
 
+	.project-pill {
+		display: flex;
+		align-items: center;
+		background: var(--color-accent-subtle-bg);
+		border-radius: var(--radius-full);
+		max-width: 200px;
+	}
+
+	.pill-link {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1_5);
+		padding: var(--space-1) 0 var(--space-1) var(--space-2);
+		border: none;
+		background: none;
+		border-radius: var(--radius-full) 0 0 var(--radius-full);
+		cursor: pointer;
+		font-family: var(--font-sans);
+		overflow: hidden;
+		transition: background-color var(--duration-fast) var(--ease-out);
+	}
+
+	.pill-link:hover {
+		background: var(--color-state-hover-bg);
+	}
+
+	.pill-link:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 2px;
+	}
+
+	.pill-icon {
+		flex-shrink: 0;
+		color: var(--color-accent);
+	}
+
+	.pill-name {
+		font-size: var(--font-size-xs);
+		font-weight: var(--font-weight-medium);
+		color: var(--color-accent);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.pill-close {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: var(--space-5);
+		height: var(--space-5);
+		border: none;
+		background: none;
+		border-radius: var(--radius-full);
+		color: var(--color-accent);
+		cursor: pointer;
+		flex-shrink: 0;
+		transition:
+			background-color var(--duration-fast) var(--ease-out),
+			color var(--duration-fast) var(--ease-out);
+	}
+
+	.pill-close:hover {
+		background: var(--color-accent-subtle-bg);
+		color: var(--color-text-primary);
+	}
+
+	.pill-close:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
+	}
+
 	.header-spacer {
 		flex: 1;
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.header-toggle {
+		.header-toggle,
+		.pill-link,
+		.pill-close {
 			transition: none;
 		}
 	}

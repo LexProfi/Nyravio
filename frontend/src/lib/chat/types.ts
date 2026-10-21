@@ -15,6 +15,7 @@
 
 export interface ThreadSummary {
 	id: string;
+	projectId: string | null;
 	title: string | null;
 	createdAt: string;
 	updatedAt: string;
@@ -101,13 +102,7 @@ export interface StreamChunk {
 	status?: { id: string; label: string; phase: string };
 }
 
-export interface PageResponse<T> {
-	content: T[];
-	totalElements: number;
-	totalPages: number;
-	number: number;
-	size: number;
-}
+export type { PageResponse } from '#lib/api/types.ts';
 
 export function isStreamError(chunk: StreamChunk): boolean {
 	return chunk.error !== undefined;

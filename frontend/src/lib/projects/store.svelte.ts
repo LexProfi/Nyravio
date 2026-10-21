@@ -1,0 +1,211 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { SvelteMap } from 'svelte/reactivity';
+import { api } from '#lib/api/client.ts';
+import type { PageResponse } from '#lib/api/types.ts';
+import type {
+	ProjectSummary,
+	ProjectMember,
+	CreateProjectPayload,
+	UpdateProjectPayload,
+	WorkspaceContext
+} from './types.ts';
+
+const CONTEXT_STORAGE_KEY = 'nyravio:workspace-context';
+
+let projects: ProjectSummary[] = $state([]);
+let isLoadingProjects: boolean = $state(false);
+let isCreating: boolean = $state(false);
+let isLoadingMembers: boolean = $state(false);
+let activeContext: WorkspaceContext = $state(loadContextFromStorage());
+const membersCache: SvelteMap<string, ProjectMember[]> = new SvelteMap();
+
+function loadContextFromStorage(): WorkspaceContext {
+	try {
+		const stored = localStorage.getItem(CONTEXT_STORAGE_KEY);
+		if (stored) {
+			const parsed = JSON.parse(stored);
+			if (parsed.type === 'project' && parsed.projectId && parsed.projectName) {
+				return parsed as WorkspaceContext;
+			}
+		}
+	} catch {
+		// ignore malformed
+	}
+	return { type: 'personal' };
+}
+
+function persistContext(ctx: WorkspaceContext): void {
+	try {
+		localStorage.setItem(CONTEXT_STORAGE_KEY, JSON.stringify(ctx));
+	} catch {
+		// non-fatal
+	}
+}
+
+function activeProject(): ProjectSummary | null {
+	const ctx = activeContext;
+	if (ctx.type !== 'project') return null;
+	return projects.find((p) => p.id === ctx.projectId) ?? null;
+}
+
+function getProjectName(projectId: string): string | null {
+	const project = projects.find((p) => p.id === projectId);
+	return project?.name ?? null;
+}
+
+async function loadProjects(): Promise<void> {
+	if (isLoadingProjects) return;
+	isLoadingProjects = true;
+	try {
+		const response = await api.get<PageResponse<ProjectSummary>>(
+			'/api/projects?page=0&size=50&sort=updatedAt,desc'
+		);
+		projects = response.content;
+	} catch {
+		// non-fatal
+	} finally {
+		isLoadingProjects = false;
+	}
+}
+
+async function createProject(payload: CreateProjectPayload): Promise<ProjectSummary> {
+	isCreating = true;
+	try {
+		const project = await api.post<ProjectSummary>('/api/projects', payload);
+		projects = [project, ...projects];
+		return project;
+	} finally {
+		isCreating = false;
+	}
+}
+
+async function updateProject(id: string, payload: UpdateProjectPayload): Promise<ProjectSummary> {
+	const updated = await api.patch<ProjectSummary>(`/api/projects/${id}`, payload);
+	projects = projects.map((p) => (p.id === id ? updated : p));
+	if (activeContext.type === 'project' && activeContext.projectId === id && updated.name) {
+		setContext({ type: 'project', projectId: id, projectName: updated.name });
+	}
+	return updated;
+}
+
+async function archiveProject(id: string): Promise<ProjectSummary> {
+	const archived = await api.post<ProjectSummary>(`/api/projects/${id}/archive`);
+	projects = projects.map((p) => (p.id === id ? archived : p));
+	if (activeContext.type === 'project' && activeContext.projectId === id) {
+		setContext({ type: 'personal' });
+	}
+	return archived;
+}
+
+async function deleteProject(id: string): Promise<void> {
+	await api.delete(`/api/projects/${id}`);
+	projects = projects.filter((p) => p.id !== id);
+	membersCache.delete(id);
+	if (activeContext.type === 'project' && activeContext.projectId === id) {
+		setContext({ type: 'personal' });
+	}
+}
+
+async function loadMembers(projectId: string): Promise<void> {
+	isLoadingMembers = true;
+	try {
+		const members = await api.get<ProjectMember[]>(`/api/projects/${projectId}/members`);
+		membersCache.set(projectId, members);
+	} catch {
+		// non-fatal
+	} finally {
+		isLoadingMembers = false;
+	}
+}
+
+async function addMember(projectId: string, userId: string): Promise<ProjectMember> {
+	const member = await api.post<ProjectMember>(`/api/projects/${projectId}/members`, { userId });
+	const existing = membersCache.get(projectId) ?? [];
+	membersCache.set(projectId, [...existing, member]);
+	projects = projects.map((p) =>
+		p.id === projectId ? { ...p, memberCount: p.memberCount + 1 } : p
+	);
+	return member;
+}
+
+async function removeMember(projectId: string, userId: string): Promise<void> {
+	await api.delete(`/api/projects/${projectId}/members/${userId}`);
+	const existing = membersCache.get(projectId) ?? [];
+	membersCache.set(
+		projectId,
+		existing.filter((m) => m.userId !== userId)
+	);
+	projects = projects.map((p) =>
+		p.id === projectId ? { ...p, memberCount: Math.max(0, p.memberCount - 1) } : p
+	);
+}
+
+function setContext(ctx: WorkspaceContext): void {
+	activeContext = ctx;
+	persistContext(ctx);
+}
+
+function getMembers(projectId: string): ProjectMember[] {
+	return membersCache.get(projectId) ?? [];
+}
+
+function clearOnLogout(): void {
+	projects = [];
+	membersCache.clear();
+	activeContext = { type: 'personal' };
+	isLoadingProjects = false;
+	isCreating = false;
+	isLoadingMembers = false;
+	try {
+		localStorage.removeItem(CONTEXT_STORAGE_KEY);
+	} catch {
+		// non-fatal
+	}
+}
+
+export const projectStore = {
+	get projects() {
+		return projects;
+	},
+	get activeContext() {
+		return activeContext;
+	},
+	get activeProject() {
+		return activeProject();
+	},
+	get isLoadingProjects() {
+		return isLoadingProjects;
+	},
+	get isCreating() {
+		return isCreating;
+	},
+	get isLoadingMembers() {
+		return isLoadingMembers;
+	},
+	loadProjects,
+	createProject,
+	updateProject,
+	archiveProject,
+	deleteProject,
+	loadMembers,
+	addMember,
+	removeMember,
+	setContext,
+	getMembers,
+	getProjectName,
+	clearOnLogout
+};
