@@ -70,5 +70,5 @@ ENTRYPOINT ["java", \
     "-XX:+UseContainerSupport", \
     "-XX:MaxRAMPercentage=75.0", \
     "-Djava.security.egd=file:/dev/urandom", \
-    "-jar", "app.jar", \
-    "--nyravio.frontend.serve-static=true"]
+    "-Dnyravio.frontend.serve-static=true", \
+    "-jar", "app.jar"]
