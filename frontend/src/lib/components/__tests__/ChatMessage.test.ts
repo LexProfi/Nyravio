@@ -132,6 +132,24 @@ describe('ChatMessage', () => {
 		expect(screen.getByText('calculate')).toBeTruthy();
 	});
 
+	it('shows edited indicator when message is edited', () => {
+		const msg = makeMessage({ edited: true, content: 'Updated text' });
+		render(ChatMessage, { message: msg });
+		expect(screen.getByText('(edited)')).toBeTruthy();
+	});
+
+	it('does not show edited indicator for non-edited messages', () => {
+		const msg = makeMessage({ content: 'Normal text' });
+		render(ChatMessage, { message: msg });
+		expect(screen.queryByText('(edited)')).toBeNull();
+	});
+
+	it('hides MessageActions in readonly mode', () => {
+		const msg = makeMessage({ content: 'Read-only content' });
+		const { container } = render(ChatMessage, { message: msg, readonly: true });
+		expect(container.querySelector('.message-actions')).toBeNull();
+	});
+
 	it('shows MessageActions for non-streaming assistant message with content', () => {
 		const msg = makeMessage({ content: 'response text' });
 		const { container } = render(ChatMessage, { message: msg });

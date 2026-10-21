@@ -358,8 +358,8 @@ export async function fetchFileUrl(fileId: string): Promise<string> {
 }
 
 export const api = {
-	get<T>(path: string): Promise<T> {
-		return executeWithRetry<T>(path, { method: 'GET' });
+	get<T>(path: string, skipAuth = false): Promise<T> {
+		return executeWithRetry<T>(path, { method: 'GET' }, skipAuth);
 	},
 	post<T>(path: string, body?: unknown, skipAuth = false): Promise<T> {
 		return request<T>('POST', path, body, skipAuth);

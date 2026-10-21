@@ -21,6 +21,7 @@ export interface ThreadSummary {
 	updatedAt: string;
 	pinned: boolean;
 	archived: boolean;
+	shareId?: string | null;
 }
 
 export type ToolCallStatus = 'pending' | 'running' | 'completed' | 'failed';
@@ -53,6 +54,24 @@ export interface AttachmentInfo {
 	contentType: string;
 }
 
+export type FeedbackRating = 'THUMBS_UP' | 'THUMBS_DOWN';
+
+export interface FeedbackInfo {
+	id: string;
+	rating: FeedbackRating;
+	comment?: string;
+	userId: string;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface ReactionInfo {
+	id: string;
+	emoji: string;
+	userId: string;
+	createdAt: string;
+}
+
 export interface ChatMessage {
 	id: string;
 	threadId: string;
@@ -63,6 +82,11 @@ export interface ChatMessage {
 	toolCalls?: ToolCallInfo[];
 	usage?: UsageInfo;
 	attachments?: AttachmentInfo[];
+	parentMessageId?: string;
+	edited?: boolean;
+	editCount?: number;
+	feedback?: FeedbackInfo | null;
+	reactions?: ReactionInfo[];
 }
 
 export interface CompletionRequest {

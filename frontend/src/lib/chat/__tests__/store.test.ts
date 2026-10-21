@@ -48,6 +48,27 @@ function mockFetchJson(data: unknown): Response {
 	} as unknown as Response;
 }
 
+function mockFetch204(): Response {
+	return {
+		ok: true,
+		status: 204,
+		statusText: 'No Content',
+		json: vi.fn(),
+		headers: new Headers(),
+		redirected: false,
+		type: 'basic',
+		url: '',
+		body: null,
+		bodyUsed: false,
+		clone: vi.fn(),
+		arrayBuffer: vi.fn(),
+		blob: vi.fn(),
+		formData: vi.fn(),
+		text: vi.fn(),
+		bytes: vi.fn()
+	} as unknown as Response;
+}
+
 beforeEach(() => {
 	vi.resetModules();
 	fetchMock = vi.fn();
@@ -425,7 +446,7 @@ describe('chatStore.deleteThread', () => {
 
 		fetchMock
 			.mockResolvedValueOnce(mockFetchJson(mockPageResponse(threads)))
-			.mockResolvedValueOnce(mockFetchJson({ ...threads[0], archived: true }));
+			.mockResolvedValueOnce(mockFetch204());
 
 		const { chatStore } = await import('../store.svelte');
 		await chatStore.loadThreads();

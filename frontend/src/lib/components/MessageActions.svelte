@@ -15,29 +15,42 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { messageRatingsStore } from '#lib/stores/messageRatings.svelte.ts';
+	import { submitFeedback } from '#lib/chat/feedback.ts';
+	import type { FeedbackInfo } from '#lib/chat/types.ts';
 
 	let {
 		content,
 		messageId,
+		threadId = '',
 		role = 'assistant',
 		modelName = '',
+		feedback = null,
 		onregenerate,
 		onedit
 	}: {
 		content: string;
 		messageId: string;
+		threadId?: string;
 		role?: 'user' | 'assistant';
 		modelName?: string;
+		feedback?: FeedbackInfo | null;
 		onregenerate?: () => void;
 		onedit?: (content: string) => void;
 	} = $props();
 
 	let copied = $state(false);
 	let shared = $state(false);
+	let isRatingSubmitting = $state(false);
 	let copyTimeout: ReturnType<typeof setTimeout> | null = null;
 	let shareTimeout: ReturnType<typeof setTimeout> | null = null;
 
-	const rating = $derived(messageRatingsStore.get(messageId));
+	const effectiveRating = $derived(
+		feedback
+			? feedback.rating === 'THUMBS_UP'
+				? 'good'
+				: 'bad'
+			: messageRatingsStore.get(messageId)
+	);
 	const isAssistant = $derived(role === 'assistant');
 
 	onDestroy(() => {
@@ -58,12 +71,34 @@
 		}, 2000);
 	}
 
-	function rateGood() {
+	async function rateGood() {
+		if (isRatingSubmitting) return;
+		const previous = messageRatingsStore.get(messageId);
 		messageRatingsStore.set(messageId, 'good');
+		if (!threadId) return;
+		isRatingSubmitting = true;
+		try {
+			await submitFeedback(threadId, messageId, 'THUMBS_UP');
+		} catch {
+			messageRatingsStore.set(messageId, previous);
+		} finally {
+			isRatingSubmitting = false;
+		}
 	}
 
-	function rateBad() {
+	async function rateBad() {
+		if (isRatingSubmitting) return;
+		const previous = messageRatingsStore.get(messageId);
 		messageRatingsStore.set(messageId, 'bad');
+		if (!threadId) return;
+		isRatingSubmitting = true;
+		try {
+			await submitFeedback(threadId, messageId, 'THUMBS_DOWN');
+		} catch {
+			messageRatingsStore.set(messageId, previous);
+		} finally {
+			isRatingSubmitting = false;
+		}
 	}
 
 	function regenerate() {
@@ -127,16 +162,16 @@
 		<button
 			type="button"
 			class="action-btn"
-			class:rate-active={rating === 'good'}
+			class:rate-active={effectiveRating === 'good'}
 			onclick={rateGood}
-			aria-label={rating === 'good' ? 'Remove good rating' : 'Rate good'}
-			aria-pressed={rating === 'good'}
+			aria-label={effectiveRating === 'good' ? 'Remove good rating' : 'Rate good'}
+			aria-pressed={effectiveRating === 'good'}
 		>
 			<svg
 				width="14"
 				height="14"
 				viewBox="0 0 24 24"
-				fill={rating === 'good' ? 'currentColor' : 'none'}
+				fill={effectiveRating === 'good' ? 'currentColor' : 'none'}
 				stroke="currentColor"
 				stroke-width="2"
 				aria-hidden="true"
@@ -149,16 +184,16 @@
 		<button
 			type="button"
 			class="action-btn"
-			class:rate-bad-active={rating === 'bad'}
+			class:rate-bad-active={effectiveRating === 'bad'}
 			onclick={rateBad}
-			aria-label={rating === 'bad' ? 'Remove bad rating' : 'Rate bad'}
-			aria-pressed={rating === 'bad'}
+			aria-label={effectiveRating === 'bad' ? 'Remove bad rating' : 'Rate bad'}
+			aria-pressed={effectiveRating === 'bad'}
 		>
 			<svg
 				width="14"
 				height="14"
 				viewBox="0 0 24 24"
-				fill={rating === 'bad' ? 'currentColor' : 'none'}
+				fill={effectiveRating === 'bad' ? 'currentColor' : 'none'}
 				stroke="currentColor"
 				stroke-width="2"
 				aria-hidden="true"

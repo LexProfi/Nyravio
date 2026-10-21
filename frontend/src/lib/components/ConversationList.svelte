@@ -21,6 +21,7 @@
 	import ConversationGroup from './ConversationGroup.svelte';
 	import ThreadContextMenu from './ThreadContextMenu.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
+	import ShareDialog from './ShareDialog.svelte';
 
 	let {
 		onselect,
@@ -37,6 +38,7 @@
 	let menuPosition: { x: number; y: number } = $state({ x: 0, y: 0 });
 	let editingThreadId: string | null = $state(null);
 	let deleteThread: ThreadSummary | null = $state(null);
+	let shareDialogThread: ThreadSummary | null = $state(null);
 
 	const allThreads = $derived(chatStore.threads);
 
@@ -84,6 +86,12 @@
 	async function handleTogglePin() {
 		if (menuThread) {
 			await chatStore.togglePinThread(menuThread.id);
+		}
+	}
+
+	function handleShare() {
+		if (menuThread) {
+			shareDialogThread = menuThread;
 		}
 	}
 
@@ -235,6 +243,7 @@
 		onclose={closeMenu}
 		onrename={handleRename}
 		ontogglepin={handleTogglePin}
+		onshare={handleShare}
 		onarchive={handleArchive}
 		ondelete={handleDeleteRequest}
 	/>
@@ -248,6 +257,12 @@
 	variant="destructive"
 	onconfirm={confirmDelete}
 	oncancel={cancelDelete}
+/>
+
+<ShareDialog
+	thread={shareDialogThread}
+	open={shareDialogThread !== null}
+	onclose={() => (shareDialogThread = null)}
 />
 
 <style>

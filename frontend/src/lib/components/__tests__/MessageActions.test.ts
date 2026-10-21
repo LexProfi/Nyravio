@@ -132,6 +132,51 @@ describe('MessageActions — assistant', () => {
 	});
 });
 
+describe('MessageActions — feedback integration', () => {
+	it('shows good rating when server feedback is THUMBS_UP', () => {
+		render(MessageActions, {
+			content: 'Test',
+			messageId: 'msg-fb-1',
+			role: 'assistant' as const,
+			feedback: {
+				id: 'fb-1',
+				rating: 'THUMBS_UP' as const,
+				userId: 'u1',
+				createdAt: '2026-01-01T00:00:00Z',
+				updatedAt: '2026-01-01T00:00:00Z'
+			}
+		});
+		expect(screen.getByLabelText('Remove good rating')).toBeTruthy();
+	});
+
+	it('shows bad rating when server feedback is THUMBS_DOWN', () => {
+		render(MessageActions, {
+			content: 'Test',
+			messageId: 'msg-fb-2',
+			role: 'assistant' as const,
+			feedback: {
+				id: 'fb-2',
+				rating: 'THUMBS_DOWN' as const,
+				userId: 'u1',
+				createdAt: '2026-01-01T00:00:00Z',
+				updatedAt: '2026-01-01T00:00:00Z'
+			}
+		});
+		expect(screen.getByLabelText('Remove bad rating')).toBeTruthy();
+	});
+
+	it('shows no initial rating when feedback is null', () => {
+		render(MessageActions, {
+			content: 'Test',
+			messageId: 'msg-fb-3',
+			role: 'assistant' as const,
+			feedback: null
+		});
+		expect(screen.getByLabelText('Rate good')).toBeTruthy();
+		expect(screen.getByLabelText('Rate bad')).toBeTruthy();
+	});
+});
+
 describe('MessageActions — user', () => {
 	const baseProps = { content: 'User text', messageId: 'msg-2', role: 'user' as const };
 

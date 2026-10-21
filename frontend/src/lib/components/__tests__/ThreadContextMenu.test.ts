@@ -38,6 +38,7 @@ const baseProps = {
 	onclose: vi.fn(),
 	onrename: vi.fn(),
 	ontogglepin: vi.fn(),
+	onshare: vi.fn(),
 	onarchive: vi.fn(),
 	ondelete: vi.fn()
 };
@@ -47,6 +48,7 @@ describe('ThreadContextMenu', () => {
 		render(ThreadContextMenu, baseProps);
 		expect(screen.getByText('Rename')).toBeTruthy();
 		expect(screen.getByText('Pin')).toBeTruthy();
+		expect(screen.getByText('Share')).toBeTruthy();
 		expect(screen.getByText('Archive')).toBeTruthy();
 		expect(screen.getByText('Delete')).toBeTruthy();
 	});

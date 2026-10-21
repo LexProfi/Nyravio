@@ -44,6 +44,8 @@ let isLoadingMessages: boolean = $state(false);
 let streamingToolCalls: ToolCallInfo[] = $state([]);
 let lastUsage: UsageInfo | null = $state(null);
 let streamingError: StreamingErrorInfo | null = $state(null);
+let archivedThreads: ThreadSummary[] = $state([]);
+let isLoadingArchivedThreads: boolean = $state(false);
 let abortController: AbortController | null = null;
 let titleUpdateSubscribed = false;
 let titleUpdateUnsubscribe: (() => void) | null = null;
@@ -377,12 +379,42 @@ async function archiveThread(threadId: string): Promise<void> {
 }
 
 async function deleteThread(threadId: string): Promise<void> {
-	await api.patch(`/api/threads/${threadId}`, { archived: true });
+	await api.delete(`/api/threads/${threadId}`);
 	threads = threads.filter((t) => t.id !== threadId);
+	archivedThreads = archivedThreads.filter((t) => t.id !== threadId);
 	messagesCache.delete(threadId);
 	if (activeThreadId === threadId) {
 		activeThreadId = null;
 	}
+}
+
+async function shareThread(threadId: string): Promise<string> {
+	const result = await api.post<{ shareId: string }>(`/api/threads/${threadId}/share`);
+	threads = threads.map((t) => (t.id === threadId ? { ...t, shareId: result.shareId } : t));
+	return result.shareId;
+}
+
+async function revokeShare(threadId: string): Promise<void> {
+	await api.delete(`/api/threads/${threadId}/share`);
+	threads = threads.map((t) => (t.id === threadId ? { ...t, shareId: null } : t));
+}
+
+async function loadArchivedThreads(): Promise<void> {
+	if (isLoadingArchivedThreads) return;
+	isLoadingArchivedThreads = true;
+	try {
+		const page = await api.get<PageResponse<ThreadSummary>>(
+			'/api/threads?archived=true&page=0&size=100&sort=updatedAt,desc'
+		);
+		archivedThreads = page.content;
+	} finally {
+		isLoadingArchivedThreads = false;
+	}
+}
+
+async function unarchiveThread(threadId: string): Promise<void> {
+	await api.post('/api/threads/batch/unarchive', { threadIds: [threadId] });
+	archivedThreads = archivedThreads.filter((t) => t.id !== threadId);
 }
 
 function pinnedThreads(): ThreadSummary[] {
@@ -601,6 +633,7 @@ function clearOnLogout(): void {
 	}
 	titleUpdateSubscribed = false;
 	threads = [];
+	archivedThreads = [];
 	activeThreadId = null;
 	streamingError = null;
 	lastSentContent = null;
@@ -651,6 +684,12 @@ export const chatStore = {
 	get isLoadingMessages() {
 		return isLoadingMessages;
 	},
+	get archivedThreads() {
+		return archivedThreads;
+	},
+	get isLoadingArchivedThreads() {
+		return isLoadingArchivedThreads;
+	},
 	get pinnedThreads() {
 		return pinnedThreads();
 	},
@@ -671,5 +710,9 @@ export const chatStore = {
 	togglePinThread,
 	archiveThread,
 	deleteThread,
+	shareThread,
+	revokeShare,
+	loadArchivedThreads,
+	unarchiveThread,
 	clearOnLogout
 };

@@ -36,6 +36,7 @@
 		searchQuery = '',
 		matchStartIndex = 0,
 		activeMatchIndex = -1,
+		readonly = false,
 		onregenerate,
 		onedit
 	}: {
@@ -47,6 +48,7 @@
 		searchQuery?: string;
 		matchStartIndex?: number;
 		activeMatchIndex?: number;
+		readonly?: boolean;
 		onregenerate?: (messageId: string) => void;
 		onedit?: (messageId: string, content: string) => void;
 	} = $props();
@@ -174,12 +176,14 @@
 </script>
 
 <div class="chat-message" class:user={isUser} class:assistant={!isUser}>
-	{#if displayContent && !isStreaming && message}
+	{#if displayContent && !isStreaming && message && !readonly}
 		<MessageActions
 			content={message.content}
 			messageId={message.id}
+			threadId={message.threadId}
 			role={isUser ? 'user' : 'assistant'}
 			modelName={modelStore.displayLabel}
+			feedback={message.feedback ?? null}
 			onregenerate={!isUser ? () => onregenerate?.(message.id) : undefined}
 			onedit={isUser ? (content) => onedit?.(message.id, content) : undefined}
 		/>
@@ -238,8 +242,15 @@
 		</div>
 	{/if}
 
-	{#if timestamp}
-		<time class="message-time" datetime={message?.createdAt}>{timestamp}</time>
+	{#if timestamp || message?.edited}
+		<div class="message-meta">
+			{#if timestamp}
+				<time class="message-time" datetime={message?.createdAt}>{timestamp}</time>
+			{/if}
+			{#if message?.edited}
+				<span class="edited-indicator" aria-label="Edited">(edited)</span>
+			{/if}
+		</div>
 	{/if}
 </div>
 
@@ -408,9 +419,19 @@
 		gap: var(--space-2);
 	}
 
-	.message-time {
-		display: block;
+	.message-meta {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
 		margin-top: var(--space-2);
+	}
+
+	.message-time {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+	}
+
+	.edited-indicator {
 		font-size: var(--font-size-xs);
 		color: var(--color-text-tertiary);
 	}
