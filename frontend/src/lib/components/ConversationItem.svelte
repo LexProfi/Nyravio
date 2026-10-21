@@ -14,6 +14,7 @@
  -->
 <script lang="ts">
 	import type { ThreadSummary } from '#lib/chat/types.ts';
+	import { formatRelativeShort } from '#lib/chat/dateGroups.ts';
 
 	let {
 		thread,
@@ -38,6 +39,7 @@
 	let editSubmitted = false;
 
 	const displayTitle = $derived(thread.title || 'New conversation');
+	const relativeTime = $derived(formatRelativeShort(thread.updatedAt));
 
 	$effect(() => {
 		if (editing) {
@@ -136,6 +138,9 @@
 				</svg>
 			{/if}
 			<span class="conv-title">{displayTitle}</span>
+			<time class="conv-time" datetime={thread.updatedAt} title={new Date(thread.updatedAt).toLocaleString()}>
+				{relativeTime}
+			</time>
 		</button>
 		{#if oncontextmenu}
 			<button
@@ -231,6 +236,19 @@
 		white-space: nowrap;
 	}
 
+	.conv-time {
+		flex-shrink: 0;
+		font-size: var(--font-size-xs);
+		color: var(--color-text-disabled);
+		font-variant-numeric: tabular-nums;
+		margin-left: auto;
+		padding-left: var(--space-1);
+	}
+
+	.conversation-item-wrapper:hover .conv-time {
+		display: none;
+	}
+
 	.kebab-button {
 		flex-shrink: 0;
 		display: flex;
@@ -238,21 +256,39 @@
 		justify-content: center;
 		width: var(--space-8);
 		height: var(--space-8);
+		min-width: var(--space-8);
+		min-height: 44px;
 		border: none;
 		background: none;
 		color: var(--color-text-tertiary);
 		cursor: pointer;
 		border-radius: var(--radius-sm);
-		opacity: 0;
 		margin-right: var(--space-1);
 		transition:
 			opacity var(--duration-fast) var(--ease-out),
 			background-color var(--duration-fast) var(--ease-out);
 	}
 
+	@media (hover: hover) {
+		.kebab-button {
+			opacity: 0;
+		}
+	}
+
+	@media (hover: none) {
+		.kebab-button {
+			opacity: 0.5;
+		}
+
+		.conversation-item-wrapper:hover .conv-time {
+			display: block;
+		}
+	}
+
 	.kebab-button:hover {
 		background: var(--color-state-hover-bg);
 		color: var(--color-text-primary);
+		opacity: 1;
 	}
 
 	.kebab-button:focus-visible {

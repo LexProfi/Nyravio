@@ -15,8 +15,10 @@
 <script lang="ts">
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import type { ThreadSummary } from '#lib/chat/types.ts';
-	import Spinner from './Spinner.svelte';
+	import { groupByDate } from '#lib/chat/dateGroups.ts';
+	import ConversationListSkeleton from './ConversationListSkeleton.svelte';
 	import ConversationItem from './ConversationItem.svelte';
+	import ConversationGroup from './ConversationGroup.svelte';
 	import ThreadContextMenu from './ThreadContextMenu.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 
@@ -53,6 +55,7 @@
 
 	const pinnedThreads = $derived(filteredThreads.filter((t) => t.pinned));
 	const recentThreads = $derived(filteredThreads.filter((t) => !t.pinned));
+	const dateGroups = $derived(groupByDate(recentThreads));
 
 	function openMenu(thread: ThreadSummary, position: { x: number; y: number }) {
 		menuThread = thread;
@@ -141,9 +144,7 @@
 	</div>
 
 	{#if chatStore.isLoadingThreads}
-		<div class="loading-state" role="status">
-			<Spinner size="md" />
-		</div>
+		<ConversationListSkeleton />
 	{:else if contextThreads.length === 0}
 		<div class="empty-state" role="status">
 			<p>{projectId ? 'No conversations in this project' : 'No conversations yet'}</p>
@@ -192,14 +193,9 @@
 				</div>
 			{/if}
 
-			<div class="thread-section">
-				{#if pinnedThreads.length > 0}
-					<div class="section-header">
-						<span>Recent</span>
-					</div>
-				{/if}
-				<div class="thread-list" role="list">
-					{#each recentThreads as thread (thread.id)}
+			{#each dateGroups as group (group.label)}
+				<ConversationGroup label={group.label} count={group.threads.length}>
+					{#each group.threads as thread (thread.id)}
 						<div role="listitem">
 							<ConversationItem
 								{thread}
@@ -212,8 +208,8 @@
 							/>
 						</div>
 					{/each}
-				</div>
-			</div>
+				</ConversationGroup>
+			{/each}
 		</div>
 	{/if}
 </div>
@@ -301,12 +297,6 @@
 	.search-clear:focus-visible {
 		outline: 2px solid var(--color-border-focus);
 		outline-offset: -2px;
-	}
-
-	.loading-state {
-		display: flex;
-		justify-content: center;
-		padding: var(--space-8) 0;
 	}
 
 	.empty-state {

@@ -89,9 +89,9 @@ describe('ConversationList', () => {
 		expect(screen.getByText('Pinned')).toBeTruthy();
 	});
 
-	it('shows Recent section header when pinned threads exist', () => {
+	it('shows date group header for unpinned threads', () => {
 		render(ConversationList, { onselect: vi.fn() });
-		expect(screen.getByText('Recent')).toBeTruthy();
+		expect(screen.getByText('Older')).toBeTruthy();
 	});
 
 	it('filters threads by search query', async () => {

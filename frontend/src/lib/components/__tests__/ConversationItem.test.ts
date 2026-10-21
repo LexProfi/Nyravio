@@ -107,8 +107,10 @@ describe('ConversationItem', () => {
 		expect(oncanceledit).toHaveBeenCalledOnce();
 	});
 
-	it('does not render timestamp', () => {
+	it('renders relative timestamp', () => {
 		const { container } = render(ConversationItem, { thread: baseThread, onclick: vi.fn() });
-		expect(container.querySelector('time')).toBeNull();
+		const timeEl = container.querySelector('time');
+		expect(timeEl).toBeTruthy();
+		expect(timeEl?.getAttribute('datetime')).toBe(baseThread.updatedAt);
 	});
 });
