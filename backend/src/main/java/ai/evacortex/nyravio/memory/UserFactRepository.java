@@ -16,7 +16,11 @@ package ai.evacortex.nyravio.memory;
 
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface UserFactRepository extends JpaRepository<UserFact, String> {
 
@@ -29,4 +33,38 @@ public interface UserFactRepository extends JpaRepository<UserFact, String> {
             String tenantId, String userId, String projectId);
 
     Optional<UserFact> findByIdAndTenantIdAndUserId(String id, String tenantId, String userId);
+
+    Page<UserFact> findAllByTenantIdAndUserIdAndForgottenFalse(
+            String tenantId, String userId, Pageable pageable);
+
+    Page<UserFact> findAllByTenantIdAndUserIdAndCategoryAndForgottenFalse(
+            String tenantId, String userId, String category, Pageable pageable);
+
+    @Query("SELECT f FROM UserFact f WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.forgotten = false AND LOWER(f.content) LIKE LOWER(CONCAT('%', :search, '%'))")
+    Page<UserFact> searchByContent(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("search") String search,
+            Pageable pageable);
+
+    @Query("SELECT f FROM UserFact f WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.forgotten = false AND f.category = :category "
+            + "AND LOWER(f.content) LIKE LOWER(CONCAT('%', :search, '%'))")
+    Page<UserFact> searchByContentAndCategory(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("search") String search,
+            @Param("category") String category,
+            Pageable pageable);
+
+    @Query("SELECT f.category, COUNT(f) FROM UserFact f "
+            + "WHERE f.tenantId = :tenantId AND f.userId = :userId AND f.forgotten = false "
+            + "GROUP BY f.category")
+    List<Object[]> countByCategory(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId);
+
+    List<UserFact> findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(
+            List<String> ids, String tenantId, String userId);
 }

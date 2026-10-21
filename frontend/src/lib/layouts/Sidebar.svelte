@@ -31,6 +31,7 @@
 	import { paletteHistoryStore } from '#lib/palette/history.svelte.ts';
 	import { commandStore } from '#lib/palette/commands.svelte.ts';
 	import { chatSearchStore } from '#lib/chat/search.svelte.ts';
+	import { memoryStore } from '#lib/memory/store.svelte.ts';
 	import Button from '#lib/components/Button.svelte';
 	import ConversationList from '#lib/components/ConversationList.svelte';
 	import ContextSwitcher from '#lib/components/ContextSwitcher.svelte';
@@ -80,6 +81,7 @@
 		paletteHistoryStore.clearOnLogout();
 		commandStore.clearOnLogout();
 		chatSearchStore.clearOnLogout();
+		memoryStore.clearOnLogout();
 		projectStore.clearOnLogout();
 		await authService.logout();
 		window.location.href = '/login';
@@ -87,6 +89,11 @@
 
 	function handleSettings() {
 		goto('/settings');
+		if (isOverlay) onclose();
+	}
+
+	function handleMemory() {
+		goto('/memory');
 		if (isOverlay) onclose();
 	}
 
@@ -209,6 +216,24 @@
 					<circle cx="12" cy="12" r="3" />
 				</svg>
 				Settings
+			</button>
+			<button class="sidebar-action-btn" onclick={handleMemory} aria-label="Memory management">
+				<svg
+					width="16"
+					height="16"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z" />
+					<path d="M12 16v-4" />
+					<path d="M12 8h.01" />
+				</svg>
+				Memory
 			</button>
 			<button class="sidebar-action-btn" onclick={handleArchived} aria-label="Archived conversations">
 				<svg

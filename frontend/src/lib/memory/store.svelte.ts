@@ -1,0 +1,184 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { SvelteSet } from 'svelte/reactivity';
+import type { MemoryFact, MemoryStats, CreateMemoryFactRequest, UpdateMemoryFactRequest } from './types.ts';
+import * as memoryApi from './api.ts';
+
+let facts: MemoryFact[] = $state([]);
+let stats: MemoryStats | null = $state(null);
+let isLoading = $state(false);
+let isLoadingStats = $state(false);
+let error: string | null = $state(null);
+let totalElements = $state(0);
+let totalPages = $state(0);
+let currentPage = $state(0);
+const pageSize = 20;
+let searchQuery = $state('');
+let categoryFilter = $state('');
+const selectedIds = new SvelteSet<string>();
+
+async function loadFacts(page = 0) {
+	isLoading = true;
+	error = null;
+	try {
+		const result = await memoryApi.listFacts({
+			page,
+			size: pageSize,
+			search: searchQuery || undefined,
+			category: categoryFilter || undefined
+		});
+		facts = result.content;
+		totalElements = result.totalElements;
+		totalPages = result.totalPages;
+		currentPage = result.number;
+	} catch {
+		error = 'Failed to load memory facts.';
+	} finally {
+		isLoading = false;
+	}
+}
+
+async function loadStats() {
+	isLoadingStats = true;
+	try {
+		stats = await memoryApi.getStats();
+	} catch {
+		// stats are supplementary, don't block UX
+	} finally {
+		isLoadingStats = false;
+	}
+}
+
+async function createFact(req: CreateMemoryFactRequest): Promise<MemoryFact | null> {
+	try {
+		const fact = await memoryApi.createFact(req);
+		await loadFacts(currentPage);
+		await loadStats();
+		return fact;
+	} catch {
+		throw new Error('Failed to create memory fact.');
+	}
+}
+
+async function updateFact(id: string, req: UpdateMemoryFactRequest): Promise<MemoryFact | null> {
+	try {
+		const fact = await memoryApi.updateFact(id, req);
+		const idx = facts.findIndex((f) => f.id === id);
+		if (idx !== -1) {
+			facts[idx] = fact;
+		}
+		await loadStats();
+		return fact;
+	} catch {
+		throw new Error('Failed to update memory fact.');
+	}
+}
+
+async function deleteFact(id: string): Promise<void> {
+	try {
+		await memoryApi.deleteFact(id);
+		facts = facts.filter((f) => f.id !== id);
+		selectedIds.delete(id);
+		totalElements = Math.max(0, totalElements - 1);
+		await loadStats();
+	} catch {
+		throw new Error('Failed to delete memory fact.');
+	}
+}
+
+async function batchDelete(): Promise<number> {
+	if (selectedIds.size === 0) return 0;
+	try {
+		const ids = [...selectedIds];
+		const result = await memoryApi.batchForget(ids);
+		for (const id of ids) {
+			selectedIds.delete(id);
+		}
+		await loadFacts(currentPage);
+		await loadStats();
+		return result.forgotten;
+	} catch {
+		throw new Error('Failed to delete selected facts.');
+	}
+}
+
+function setSearch(query: string) {
+	searchQuery = query;
+}
+
+function setCategory(category: string) {
+	categoryFilter = category;
+}
+
+function toggleSelection(id: string) {
+	if (selectedIds.has(id)) {
+		selectedIds.delete(id);
+	} else {
+		selectedIds.add(id);
+	}
+}
+
+function selectAll() {
+	for (const fact of facts) {
+		selectedIds.add(fact.id);
+	}
+}
+
+function clearSelection() {
+	selectedIds.clear();
+}
+
+function clearOnLogout() {
+	facts = [];
+	stats = null;
+	isLoading = false;
+	isLoadingStats = false;
+	error = null;
+	totalElements = 0;
+	totalPages = 0;
+	currentPage = 0;
+	searchQuery = '';
+	categoryFilter = '';
+	selectedIds.clear();
+}
+
+export const memoryStore = {
+	get facts() { return facts; },
+	get stats() { return stats; },
+	get isLoading() { return isLoading; },
+	get isLoadingStats() { return isLoadingStats; },
+	get error() { return error; },
+	get totalElements() { return totalElements; },
+	get totalPages() { return totalPages; },
+	get currentPage() { return currentPage; },
+	get pageSize() { return pageSize; },
+	get searchQuery() { return searchQuery; },
+	get categoryFilter() { return categoryFilter; },
+	get selectedIds() { return selectedIds; },
+	get hasSelection() { return selectedIds.size > 0; },
+	loadFacts,
+	loadStats,
+	createFact,
+	updateFact,
+	deleteFact,
+	batchDelete,
+	setSearch,
+	setCategory,
+	toggleSelection,
+	selectAll,
+	clearSelection,
+	clearOnLogout
+};

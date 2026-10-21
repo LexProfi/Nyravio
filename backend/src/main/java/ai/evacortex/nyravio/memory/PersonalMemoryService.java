@@ -20,10 +20,14 @@ import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -218,6 +222,97 @@ public class PersonalMemoryService {
     @Transactional(readOnly = true)
     public long countActiveFacts(String tenantId, String userId) {
         return repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<UserFact> listFacts(String tenantId, String userId,
+                                     String search, String category, Pageable pageable) {
+        boolean hasSearch = search != null && !search.isBlank();
+        boolean hasCategory = category != null && !category.isBlank();
+
+        if (hasSearch && hasCategory) {
+            return repository.searchByContentAndCategory(
+                    tenantId, userId, search.strip(), category, pageable);
+        }
+        if (hasSearch) {
+            return repository.searchByContent(tenantId, userId, search.strip(), pageable);
+        }
+        if (hasCategory) {
+            return repository.findAllByTenantIdAndUserIdAndCategoryAndForgottenFalse(
+                    tenantId, userId, category, pageable);
+        }
+        return repository.findAllByTenantIdAndUserIdAndForgottenFalse(
+                tenantId, userId, pageable);
+    }
+
+    @Transactional
+    public UserFact updateFact(String tenantId, String userId, String factId,
+                               String content, String category) {
+        Optional<UserFact> found = repository.findByIdAndTenantIdAndUserId(factId, tenantId, userId);
+        if (found.isEmpty() || found.get().isForgotten()) {
+            return null;
+        }
+
+        if (content == null || content.isBlank()) {
+            return null;
+        }
+        if (content.length() > MAX_CONTENT_LENGTH) {
+            return null;
+        }
+
+        UserFact fact = found.get();
+        fact.setContent(content);
+        fact.setCategory(normalizeCategory(category));
+        repository.save(fact);
+
+        auditService.record(
+                AuditEntry.builder(tenantId, AuditAction.FACT_UPDATED, AuditResourceType.USER_FACT)
+                        .actorId(userId)
+                        .resourceId(fact.getId())
+                        .build());
+
+        return fact;
+    }
+
+    @Transactional(readOnly = true)
+    public MemoryStatsResponse getStats(String tenantId, String userId) {
+        long totalFacts = repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
+        List<Object[]> rawCounts = repository.countByCategory(tenantId, userId);
+        Map<String, Long> categoryCounts = new LinkedHashMap<>();
+        for (Object[] row : rawCounts) {
+            categoryCounts.put((String) row[0], (Long) row[1]);
+        }
+        return new MemoryStatsResponse(totalFacts, MAX_FACTS_PER_USER, categoryCounts);
+    }
+
+    @Transactional
+    public int batchForget(String tenantId, String userId, List<String> factIds) {
+        if (factIds == null || factIds.isEmpty()) {
+            return 0;
+        }
+
+        List<UserFact> facts = repository.findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(
+                factIds, tenantId, userId);
+        if (facts.isEmpty()) {
+            return 0;
+        }
+
+        Instant now = Instant.now();
+        for (UserFact fact : facts) {
+            fact.setForgotten(true);
+            fact.setForgottenAt(now);
+        }
+        repository.saveAll(facts);
+
+        for (UserFact fact : facts) {
+            auditService.record(
+                    AuditEntry.builder(tenantId, AuditAction.FACT_BATCH_FORGOTTEN, AuditResourceType.USER_FACT)
+                            .actorId(userId)
+                            .resourceId(fact.getId())
+                            .build());
+        }
+
+        return facts.size();
     }
 
     private List<UserFact> loadVisibleFacts(String tenantId, String userId, String projectId) {
