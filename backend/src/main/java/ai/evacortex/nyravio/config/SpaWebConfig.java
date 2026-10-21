@@ -28,7 +28,7 @@ import org.springframework.web.servlet.resource.PathResourceResolver;
 import java.io.IOException;
 
 @Configuration
-@ConditionalOnProperty(name = "nyravio.frontend.serve-static", havingValue = "true", matchIfMissing = false)
+@ConditionalOnProperty(name = "nyravio.spa.enabled", havingValue = "true", matchIfMissing = false)
 public class SpaWebConfig implements WebMvcConfigurer {
 
     private static final String FRONTEND_DIR = "file:/app/frontend/static/";
