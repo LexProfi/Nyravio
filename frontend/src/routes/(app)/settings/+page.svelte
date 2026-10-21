@@ -14,19 +14,31 @@
  -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { authService } from '#lib/auth/service.svelte.ts';
 	import SettingsTabs from '#lib/components/SettingsTabs.svelte';
 	import SettingsChatTab from '#lib/components/SettingsChatTab.svelte';
 	import SettingsDisplayTab from '#lib/components/SettingsDisplayTab.svelte';
 	import SettingsAccessibilityTab from '#lib/components/SettingsAccessibilityTab.svelte';
+	import SettingsAdminTab from '#lib/components/SettingsAdminTab.svelte';
 
 	let activeTab = $state('chat');
 
-	const tabs = [
-		{ id: 'chat', label: 'Chat' },
-		{ id: 'display', label: 'Display' },
-		{ id: 'accessibility', label: 'Accessibility' },
-		{ id: 'account', label: 'Account', disabled: true }
-	];
+	const isAdmin = $derived(
+		authService.user?.role === 'ADMIN' || authService.user?.role === 'SYSTEM_ADMIN'
+	);
+
+	const tabs = $derived.by(() => {
+		const base = [
+			{ id: 'chat', label: 'Chat' },
+			{ id: 'display', label: 'Display' },
+			{ id: 'accessibility', label: 'Accessibility' },
+			{ id: 'account', label: 'Account', disabled: true }
+		];
+		if (isAdmin) {
+			base.push({ id: 'admin', label: 'Admin' });
+		}
+		return base;
+	});
 
 	function handleBack() {
 		goto('/');
@@ -69,6 +81,8 @@
 				<SettingsDisplayTab />
 			{:else if activeTab === 'accessibility'}
 				<SettingsAccessibilityTab />
+			{:else if activeTab === 'admin' && isAdmin}
+				<SettingsAdminTab />
 			{:else}
 				<div class="coming-soon">
 					<svg

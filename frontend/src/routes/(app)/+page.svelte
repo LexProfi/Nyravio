@@ -15,6 +15,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
+	import { modelStore } from '#lib/model/store.svelte.ts';
 	import ChatComposer from '#lib/components/ChatComposer.svelte';
 	import ModelPicker from '#lib/components/ModelPicker.svelte';
 	import { toast } from 'svelte-sonner';
@@ -23,6 +24,10 @@
 
 	async function handleSend(content: string) {
 		if (sending) return;
+		if (!modelStore.selectedModelId && modelStore.models.length === 0) {
+			toast.error('No models configured. Please contact your administrator.');
+			return;
+		}
 		sending = true;
 		try {
 			const threadId = await chatStore.sendMessage(content);

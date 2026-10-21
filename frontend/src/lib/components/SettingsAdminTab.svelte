@@ -1,0 +1,241 @@
+<!--
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ -->
+<script lang="ts">
+	import FederationProviders from './admin/FederationProviders.svelte';
+	import UserManagement from './admin/UserManagement.svelte';
+	import ContextEngineTelemetry from './admin/ContextEngineTelemetry.svelte';
+
+	let expandedSections = $state<Set<string>>(new Set(['federation']));
+
+	function toggleSection(id: string) {
+		const next = new Set(expandedSections);
+		if (next.has(id)) {
+			next.delete(id);
+		} else {
+			next.add(id);
+		}
+		expandedSections = next;
+	}
+</script>
+
+<div class="admin-settings">
+	<div class="admin-notice">
+		<svg
+			width="14"
+			height="14"
+			viewBox="0 0 24 24"
+			fill="none"
+			stroke="currentColor"
+			stroke-width="2"
+			stroke-linecap="round"
+			stroke-linejoin="round"
+			aria-hidden="true"
+		>
+			<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+		</svg>
+		<span>These settings affect all users on this instance.</span>
+	</div>
+
+	<div class="admin-section">
+		<button
+			type="button"
+			class="section-header"
+			onclick={() => toggleSection('federation')}
+			aria-expanded={expandedSections.has('federation')}
+		>
+			<div class="section-header-text">
+				<h3 class="section-title">Federation Providers</h3>
+				<p class="section-desc">Configure SSO identity providers (OIDC, SAML)</p>
+			</div>
+			<svg
+				width="16"
+				height="16"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				class="chevron"
+				class:expanded={expandedSections.has('federation')}
+				aria-hidden="true"
+			>
+				<polyline points="6 9 12 15 18 9" />
+			</svg>
+		</button>
+		{#if expandedSections.has('federation')}
+			<div class="section-body">
+				<FederationProviders />
+			</div>
+		{/if}
+	</div>
+
+	<div class="admin-section">
+		<button
+			type="button"
+			class="section-header"
+			onclick={() => toggleSection('users')}
+			aria-expanded={expandedSections.has('users')}
+		>
+			<div class="section-header-text">
+				<h3 class="section-title">User Management</h3>
+				<p class="section-desc">Unlock accounts and view user configuration</p>
+			</div>
+			<svg
+				width="16"
+				height="16"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				class="chevron"
+				class:expanded={expandedSections.has('users')}
+				aria-hidden="true"
+			>
+				<polyline points="6 9 12 15 18 9" />
+			</svg>
+		</button>
+		{#if expandedSections.has('users')}
+			<div class="section-body">
+				<UserManagement />
+			</div>
+		{/if}
+	</div>
+
+	<div class="admin-section">
+		<button
+			type="button"
+			class="section-header"
+			onclick={() => toggleSection('telemetry')}
+			aria-expanded={expandedSections.has('telemetry')}
+		>
+			<div class="section-header-text">
+				<h3 class="section-title">Context Engine</h3>
+				<p class="section-desc">View context assembly telemetry and performance metrics</p>
+			</div>
+			<svg
+				width="16"
+				height="16"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				class="chevron"
+				class:expanded={expandedSections.has('telemetry')}
+				aria-hidden="true"
+			>
+				<polyline points="6 9 12 15 18 9" />
+			</svg>
+		</button>
+		{#if expandedSections.has('telemetry')}
+			<div class="section-body">
+				<ContextEngineTelemetry />
+			</div>
+		{/if}
+	</div>
+</div>
+
+<style>
+	.admin-settings {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-4);
+	}
+
+	.admin-notice {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-2_5) var(--space-3);
+		border-radius: var(--radius-md);
+		background: var(--color-feedback-warning-bg);
+		border: 1px solid var(--color-feedback-warning-border);
+		color: var(--color-feedback-warning-fg);
+		font-size: var(--font-size-xs);
+	}
+
+	.admin-section {
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-lg);
+		overflow: hidden;
+	}
+
+	.section-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		width: 100%;
+		padding: var(--space-3) var(--space-4);
+		border: none;
+		background: none;
+		cursor: pointer;
+		text-align: left;
+		transition: background-color var(--duration-fast) var(--ease-out);
+	}
+
+	.section-header:hover {
+		background: var(--color-state-hover-bg);
+	}
+
+	.section-header:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
+	}
+
+	.section-header-text {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-0_5);
+	}
+
+	.section-title {
+		font-size: var(--font-size-sm);
+		font-weight: var(--font-weight-semibold);
+		color: var(--color-text-primary);
+		margin: 0;
+	}
+
+	.section-desc {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+		margin: 0;
+	}
+
+	.chevron {
+		flex-shrink: 0;
+		color: var(--color-text-tertiary);
+		transition: transform var(--duration-fast) var(--ease-out);
+	}
+
+	.chevron.expanded {
+		transform: rotate(180deg);
+	}
+
+	.section-body {
+		padding: var(--space-4);
+		border-top: 1px solid var(--color-border-subtle);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.section-header,
+		.chevron {
+			transition: none;
+		}
+	}
+</style>

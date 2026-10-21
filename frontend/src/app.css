@@ -91,6 +91,7 @@ html,
 body {
 	height: 100%;
 	margin: 0;
+	overflow: hidden;
 }
 
 html {
@@ -133,6 +134,11 @@ html {
 ::selection {
 	background-color: var(--color-accent-subtle-bg);
 	color: var(--color-text-primary);
+}
+
+:root.dark textarea::selection,
+:root.dark input::selection {
+	background-color: oklch(0.35 0.08 250);
 }
 
 :focus-visible {

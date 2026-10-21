@@ -88,11 +88,11 @@
 }
 
 :root.dark {
-	--color-bg: oklch(0.145 0.01 250);
-	--color-surface: oklch(0.17 0.01 250);
-	--color-surface-elevated: oklch(0.195 0.01 250);
-	--color-surface-sunken: oklch(0.12 0.01 250);
-	--color-overlay: oklch(0.05 0 0 / 0.7);
+	--color-bg: oklch(0.18 0.01 250);
+	--color-surface: oklch(0.205 0.01 250);
+	--color-surface-elevated: oklch(0.23 0.01 250);
+	--color-surface-sunken: oklch(0.155 0.01 250);
+	--color-overlay: oklch(0.05 0 0 / 0.65);
 
 	--color-text-primary: oklch(0.85 0.005 250);
 	--color-text-secondary: oklch(0.7 0.005 250);
@@ -100,9 +100,9 @@
 	--color-text-disabled: oklch(0.4 0.005 250);
 	--color-text-inverse: oklch(0.2 0.005 250);
 
-	--color-border-default: oklch(0.28 0.01 250);
-	--color-border-strong: oklch(0.4 0.01 250);
-	--color-border-subtle: oklch(0.22 0.005 250);
+	--color-border-default: oklch(0.31 0.01 250);
+	--color-border-strong: oklch(0.42 0.01 250);
+	--color-border-subtle: oklch(0.26 0.005 250);
 	--color-border-focus: oklch(0.65 0.14 250);
 
 	--color-accent: oklch(0.65 0.14 250);
@@ -110,8 +110,8 @@
 	--color-accent-hover: oklch(0.69 0.14 250);
 	--color-accent-active: oklch(0.73 0.14 250);
 	--color-accent-text: oklch(0.15 0.01 250);
-	--color-accent-subtle-bg: oklch(0.2 0.03 250);
-	--color-accent-subtle-border: oklch(0.3 0.06 250);
+	--color-accent-subtle-bg: oklch(0.28 0.03 250);
+	--color-accent-subtle-border: oklch(0.35 0.06 250);
 
 	--color-feedback-error: var(--color-feedback-error-fg);
 
@@ -120,44 +120,44 @@
 	--color-interactive-destructive-active: oklch(0.73 0.14 25);
 
 	--color-feedback-success-fg: oklch(0.8 0.1 145);
-	--color-feedback-success-bg: oklch(0.2 0.04 145);
-	--color-feedback-success-border: oklch(0.35 0.06 145);
+	--color-feedback-success-bg: oklch(0.25 0.04 145);
+	--color-feedback-success-border: oklch(0.38 0.06 145);
 	--color-feedback-success-icon: oklch(0.75 0.12 145);
 
 	--color-feedback-warning-fg: oklch(0.8 0.1 75);
-	--color-feedback-warning-bg: oklch(0.2 0.04 75);
-	--color-feedback-warning-border: oklch(0.35 0.06 75);
+	--color-feedback-warning-bg: oklch(0.25 0.04 75);
+	--color-feedback-warning-border: oklch(0.38 0.06 75);
 	--color-feedback-warning-icon: oklch(0.75 0.12 75);
 
 	--color-feedback-error-fg: oklch(0.8 0.1 25);
-	--color-feedback-error-bg: oklch(0.2 0.04 25);
-	--color-feedback-error-border: oklch(0.35 0.06 25);
+	--color-feedback-error-bg: oklch(0.25 0.04 25);
+	--color-feedback-error-border: oklch(0.38 0.06 25);
 	--color-feedback-error-icon: oklch(0.75 0.12 25);
 
 	--color-feedback-info-fg: oklch(0.8 0.1 220);
-	--color-feedback-info-bg: oklch(0.2 0.04 220);
-	--color-feedback-info-border: oklch(0.35 0.06 220);
+	--color-feedback-info-bg: oklch(0.25 0.04 220);
+	--color-feedback-info-border: oklch(0.38 0.06 220);
 	--color-feedback-info-icon: oklch(0.75 0.12 220);
 
-	--color-state-hover-bg: oklch(0.2 0.005 250);
-	--color-state-active-bg: oklch(0.23 0.005 250);
+	--color-state-hover-bg: oklch(0.24 0.005 250);
+	--color-state-active-bg: oklch(0.27 0.005 250);
 	--color-state-selected-bg: var(--color-accent-subtle-bg);
-	--color-state-focus-bg: oklch(0.2 0.03 250 / 0.5);
-	--color-state-disabled-bg: oklch(0.18 0 0);
-	--color-state-disabled-fg: oklch(0.38 0 0);
+	--color-state-focus-bg: oklch(0.25 0.03 250 / 0.5);
+	--color-state-disabled-bg: oklch(0.22 0 0);
+	--color-state-disabled-fg: oklch(0.40 0 0);
 
-	--color-search-match-bg: oklch(0.45 0.1 85);
+	--color-search-match-bg: oklch(0.48 0.1 85);
 	--color-search-match-active-bg: oklch(0.6 0.14 55);
 	--color-search-match-active-fg: oklch(0.98 0 0);
 
-	--scrollbar-thumb: oklch(0.35 0.005 250);
+	--scrollbar-thumb: oklch(0.38 0.005 250);
 	--scrollbar-track: transparent;
-	--scrollbar-thumb-hover: oklch(0.45 0.005 250);
+	--scrollbar-thumb-hover: oklch(0.48 0.005 250);
 
-	--shadow-color-5: oklch(0.05 0.005 250 / 0.05);
-	--shadow-color-8: oklch(0.05 0.005 250 / 0.08);
-	--shadow-color-12: oklch(0.05 0.005 250 / 0.12);
-	--shadow-color-16: oklch(0.05 0.005 250 / 0.16);
+	--shadow-color-5: oklch(0.08 0.005 250 / 0.05);
+	--shadow-color-8: oklch(0.08 0.005 250 / 0.08);
+	--shadow-color-12: oklch(0.08 0.005 250 / 0.12);
+	--shadow-color-16: oklch(0.08 0.005 250 / 0.16);
 }
 
 :root {

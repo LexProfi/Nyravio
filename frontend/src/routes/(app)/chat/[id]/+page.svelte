@@ -30,6 +30,7 @@
 	import Spinner from '#lib/components/Spinner.svelte';
 	import StreamingError from '#lib/errors/StreamingError.svelte';
 	import { errorStore } from '#lib/errors/store.svelte.ts';
+	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { RateLimitError } from '#lib/api/types.ts';
 	import { toast } from 'svelte-sonner';
 
@@ -163,6 +164,10 @@
 	}
 
 	async function handleSend(content: string, fileIds?: string[]) {
+		if (!modelStore.selectedModelId && modelStore.models.length === 0) {
+			toast.error('No models configured. Please contact your administrator.');
+			return;
+		}
 		const pendingEditId = editMessageId;
 		editContent = '';
 		editMessageId = '';
