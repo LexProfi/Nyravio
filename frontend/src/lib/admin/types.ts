@@ -106,3 +106,75 @@ export interface AdminCustomInstructionsResponse {
 	userId: string;
 	customInstructions: string | null;
 }
+
+export type ToolServerProtocol = 'STRUCTURED' | 'DECLARATIVE';
+export type AuthStrategy = 'BEARER_TOKEN' | 'CUSTOM_HEADER' | 'CLOUD_KEY_VERSIONED' | 'NONE';
+export type WriteActionDefault = 'REQUIRE_CONFIRMATION' | 'ALLOW' | 'DENY';
+export type HealthStatus = 'UNKNOWN' | 'HEALTHY' | 'DEGRADED' | 'UNREACHABLE';
+
+export interface ToolServerRequest {
+	displayName: string;
+	protocol: ToolServerProtocol;
+	endpoint: string;
+	authStrategy: AuthStrategy;
+	authCredential?: string;
+	authHeaderName?: string;
+	enabled: boolean;
+	description?: string;
+	writeActionDefault: WriteActionDefault;
+	accessGroups?: string[];
+}
+
+export interface ToolServerResponse {
+	id: string;
+	displayName: string;
+	protocol: ToolServerProtocol;
+	endpoint: string;
+	authStrategy: AuthStrategy;
+	authCredentialRedacted: string | null;
+	authHeaderName: string | null;
+	enabled: boolean;
+	description: string | null;
+	writeActionDefault: WriteActionDefault;
+	accessGroups: string[];
+	createdAt: string;
+	updatedAt: string;
+	lastModifiedBy: string | null;
+	healthStatus: HealthStatus;
+	lastHealthCheck: string | null;
+}
+
+export interface ToolSummary {
+	name: string;
+	description: string | null;
+}
+
+export interface ConnectionVerifyResponse {
+	success: boolean;
+	serverName: string | null;
+	serverVersion: string | null;
+	toolCount: number;
+	tools: ToolSummary[];
+	errorMessage: string | null;
+	responseTimeMs: number;
+}
+
+export interface DiscoveredTool {
+	name: string;
+	description: string | null;
+	inputSchema: string | null;
+}
+
+export interface ToolDiscoveryResponse {
+	serverId: string;
+	serverName: string | null;
+	tools: DiscoveredTool[];
+}
+
+export interface HealthCheckResponse {
+	serverId: string;
+	status: HealthStatus;
+	lastChecked: string | null;
+	responseTimeMs: number;
+	errorMessage: string | null;
+}

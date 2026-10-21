@@ -15,6 +15,7 @@
 <script lang="ts">
 	import FederationProviders from './admin/FederationProviders.svelte';
 	import UserManagement from './admin/UserManagement.svelte';
+	import ToolServers from './admin/ToolServers.svelte';
 	import ContextEngineTelemetry from './admin/ContextEngineTelemetry.svelte';
 
 	let expandedSections = $state<Set<string>>(new Set(['federation']));
@@ -112,6 +113,40 @@
 		{#if expandedSections.has('users')}
 			<div class="section-body">
 				<UserManagement />
+			</div>
+		{/if}
+	</div>
+
+	<div class="admin-section">
+		<button
+			type="button"
+			class="section-header"
+			onclick={() => toggleSection('toolservers')}
+			aria-expanded={expandedSections.has('toolservers')}
+		>
+			<div class="section-header-text">
+				<h3 class="section-title">Tool Servers</h3>
+				<p class="section-desc">Manage external tool server connections (MCP)</p>
+			</div>
+			<svg
+				width="16"
+				height="16"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				class="chevron"
+				class:expanded={expandedSections.has('toolservers')}
+				aria-hidden="true"
+			>
+				<polyline points="6 9 12 15 18 9" />
+			</svg>
+		</button>
+		{#if expandedSections.has('toolservers')}
+			<div class="section-body">
+				<ToolServers />
 			</div>
 		{/if}
 	</div>

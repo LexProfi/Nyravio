@@ -18,12 +18,18 @@ import type {
 	FederationProviderRequest,
 	FederationProviderResponse,
 	TelemetryResponse,
-	AdminCustomInstructionsResponse
+	AdminCustomInstructionsResponse,
+	ToolServerRequest,
+	ToolServerResponse,
+	ConnectionVerifyResponse,
+	ToolDiscoveryResponse,
+	HealthCheckResponse
 } from './types.ts';
 
 const FEDERATION_BASE = '/api/admin/federation/providers';
 const USERS_BASE = '/api/admin/users';
 const TELEMETRY_BASE = '/api/admin/context-engine/telemetry';
+const TOOL_SERVERS_BASE = '/api/admin/tool-servers';
 
 export const adminApi = {
 	listFederationProviders(): Promise<FederationProviderResponse[]> {
@@ -73,5 +79,52 @@ export const adminApi = {
 		if (params?.groupByModel) searchParams.set('group-by-model', 'true');
 		const query = searchParams.toString();
 		return api.get<TelemetryResponse>(`${TELEMETRY_BASE}${query ? `?${query}` : ''}`);
+	},
+
+	listToolServers(): Promise<ToolServerResponse[]> {
+		return api.get<ToolServerResponse[]>(TOOL_SERVERS_BASE);
+	},
+
+	getToolServer(id: string): Promise<ToolServerResponse> {
+		return api.get<ToolServerResponse>(`${TOOL_SERVERS_BASE}/${encodeURIComponent(id)}`);
+	},
+
+	createToolServer(req: ToolServerRequest): Promise<ToolServerResponse> {
+		return api.post<ToolServerResponse>(TOOL_SERVERS_BASE, req);
+	},
+
+	updateToolServer(id: string, req: ToolServerRequest): Promise<ToolServerResponse> {
+		return api.put<ToolServerResponse>(
+			`${TOOL_SERVERS_BASE}/${encodeURIComponent(id)}`,
+			req
+		);
+	},
+
+	deleteToolServer(id: string): Promise<void> {
+		return api.delete<void>(`${TOOL_SERVERS_BASE}/${encodeURIComponent(id)}`);
+	},
+
+	verifyToolServer(id: string): Promise<ConnectionVerifyResponse> {
+		return api.post<ConnectionVerifyResponse>(
+			`${TOOL_SERVERS_BASE}/${encodeURIComponent(id)}/verify`
+		);
+	},
+
+	discoverToolServerTools(id: string): Promise<ToolDiscoveryResponse> {
+		return api.get<ToolDiscoveryResponse>(
+			`${TOOL_SERVERS_BASE}/${encodeURIComponent(id)}/tools`
+		);
+	},
+
+	getToolServerHealth(id: string): Promise<HealthCheckResponse> {
+		return api.get<HealthCheckResponse>(
+			`${TOOL_SERVERS_BASE}/${encodeURIComponent(id)}/health`
+		);
+	},
+
+	checkToolServerHealth(id: string): Promise<HealthCheckResponse> {
+		return api.post<HealthCheckResponse>(
+			`${TOOL_SERVERS_BASE}/${encodeURIComponent(id)}/health`
+		);
 	}
 };
