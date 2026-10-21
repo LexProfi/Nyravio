@@ -123,7 +123,7 @@
 		font-size: var(--font-size-sm);
 		color: var(--color-text-tertiary);
 		cursor: pointer;
-		padding: 0;
+		padding: var(--space-2) var(--space-3);
 		align-self: flex-start;
 		transition: color var(--duration-fast) var(--ease-out);
 	}

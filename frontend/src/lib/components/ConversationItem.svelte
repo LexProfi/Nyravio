@@ -210,7 +210,7 @@
 
 	.conversation-item.active {
 		background: var(--color-accent-subtle-bg);
-		color: var(--color-accent-text);
+		color: var(--color-accent);
 	}
 
 	.conversation-item:focus-visible {
@@ -224,7 +224,7 @@
 	}
 
 	.active .pin-icon {
-		color: var(--color-accent-text);
+		color: var(--color-accent);
 		opacity: 0.7;
 	}
 
@@ -249,15 +249,20 @@
 		display: none;
 	}
 
+	.active .conv-time {
+		color: var(--color-accent);
+		opacity: 0.6;
+	}
+
 	.kebab-button {
 		flex-shrink: 0;
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: var(--space-8);
-		height: var(--space-8);
-		min-width: var(--space-8);
-		min-height: 44px;
+		width: var(--space-11);
+		height: var(--space-11);
+		min-width: var(--space-11);
+		min-height: var(--space-11);
 		border: none;
 		background: none;
 		color: var(--color-text-tertiary);

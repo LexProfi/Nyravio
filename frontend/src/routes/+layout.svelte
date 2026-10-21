@@ -46,6 +46,7 @@
 </svelte:head>
 
 <Toaster
+	richColors
 	position="top-right"
 	visibleToasts={3}
 	duration={5000}

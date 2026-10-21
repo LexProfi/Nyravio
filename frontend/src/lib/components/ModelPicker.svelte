@@ -18,6 +18,7 @@
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { filterModels, sortModels } from '#lib/model/types.ts';
 	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
+	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import Spinner from './Spinner.svelte';
 	import ModelPickerItem from './ModelPickerItem.svelte';
 
@@ -32,9 +33,7 @@
 	const sorted = $derived(sortModels(modelStore.models));
 	const filtered = $derived(filterModels(sorted, search));
 
-	const reducedMotion = $derived(
-		typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-	);
+	const reducedMotion = $derived(reducedMotionStore.active);
 
 	function toggle() {
 		if (open) {

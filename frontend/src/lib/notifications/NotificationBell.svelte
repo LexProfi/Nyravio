@@ -158,7 +158,7 @@
 		padding: 0 var(--space-1);
 		border-radius: var(--radius-full);
 		background-color: var(--color-accent);
-		color: white;
+		color: var(--color-accent-text);
 		font-family: var(--font-sans);
 		font-size: var(--font-size-xs);
 		font-weight: var(--font-weight-semibold);

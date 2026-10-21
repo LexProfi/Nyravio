@@ -215,8 +215,8 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: var(--space-5);
-		height: var(--space-5);
+		width: var(--space-11);
+		height: var(--space-11);
 		border: none;
 		background: none;
 		border-radius: var(--radius-full);

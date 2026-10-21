@@ -15,6 +15,7 @@
 <script lang="ts">
 	import { fade, fly } from 'svelte/transition';
 	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
+	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import { notificationStore } from './store.svelte.ts';
 	import NotificationItem from './NotificationItem.svelte';
 
@@ -27,9 +28,7 @@
 
 	const isMobile = $derived(breakpointStore.isCompact);
 
-	const reducedMotion = $derived(
-		typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-	);
+	const reducedMotion = $derived(reducedMotionStore.active);
 
 	function handleKeydown(e: KeyboardEvent) {
 		if (e.key === 'Escape') {

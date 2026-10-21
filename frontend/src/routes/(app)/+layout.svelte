@@ -195,6 +195,16 @@
 
 	function handleShortcutKeydown(event: KeyboardEvent) {
 		if (showShortcutsPanel || showPalette) return;
+
+		const el = document.activeElement;
+		const isTextInput =
+			el instanceof HTMLTextAreaElement ||
+			(el instanceof HTMLInputElement && (!el.type || el.type === 'text' || el.type === 'search'));
+		if (isTextInput && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
+			const k = event.key.toLowerCase();
+			if (k === 'b' || k === 'n') return;
+		}
+
 		const activeShortcuts = shortcutStore.getActiveShortcuts();
 		const match = findMatchingShortcut(event, activeShortcuts, (id) =>
 			shortcutStore.getBinding(id)
@@ -261,9 +271,16 @@
 <style>
 	.app-shell {
 		display: flex;
+		height: 100dvh;
 		height: 100vh;
 		overflow: hidden;
 		background-color: var(--color-bg);
+	}
+
+	@supports (height: 100dvh) {
+		.app-shell {
+			height: 100dvh;
+		}
 	}
 
 	.app-main {
@@ -271,11 +288,13 @@
 		flex-direction: column;
 		flex: 1;
 		min-width: 0;
+		min-height: 0;
 		overflow: hidden;
 	}
 
 	.app-content {
 		flex: 1;
+		min-height: 0;
 		overflow: hidden;
 	}
 </style>

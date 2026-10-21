@@ -41,8 +41,6 @@
 	--color-accent-subtle-bg: var(--color-accent-subtle-bg);
 	--color-accent-subtle-border: var(--color-accent-subtle-border);
 
-	--color-interactive-primary: var(--color-interactive-primary);
-	--color-interactive-secondary: var(--color-interactive-secondary);
 	--color-interactive-destructive: var(--color-interactive-destructive);
 	--color-interactive-destructive-hover: var(--color-interactive-destructive-hover);
 	--color-interactive-destructive-active: var(--color-interactive-destructive-active);
@@ -89,6 +87,12 @@
 	--shadow-xl: var(--shadow-xl);
 }
 
+html,
+body {
+	height: 100%;
+	margin: 0;
+}
+
 html {
 	font-family: var(--font-sans);
 	font-size: var(--font-size-base);
@@ -98,6 +102,26 @@ html {
 	-webkit-font-smoothing: antialiased;
 	-moz-osx-font-smoothing: grayscale;
 	text-rendering: optimizeLegibility;
+	scrollbar-width: thin;
+	scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+::-webkit-scrollbar {
+	width: 6px;
+	height: 6px;
+}
+
+::-webkit-scrollbar-track {
+	background: var(--scrollbar-track);
+}
+
+::-webkit-scrollbar-thumb {
+	background: var(--scrollbar-thumb);
+	border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+	background: var(--scrollbar-thumb-hover);
 }
 
 *,

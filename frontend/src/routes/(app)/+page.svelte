@@ -96,7 +96,7 @@
 	@media (max-width: 767px) {
 		.new-chat {
 			justify-content: flex-end;
-			padding-bottom: 0;
+			padding-bottom: env(safe-area-inset-bottom, var(--space-2));
 		}
 
 		.new-chat-composer {

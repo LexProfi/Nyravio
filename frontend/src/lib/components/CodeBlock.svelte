@@ -242,22 +242,13 @@
 	}
 
 	.code-search-match {
-		background: oklch(0.85 0.12 85);
-		border-radius: 2px;
+		background: var(--color-search-match-bg);
+		border-radius: var(--radius-sm);
 		color: inherit;
 	}
 
 	.code-search-match-active {
-		background: oklch(0.72 0.16 55);
-		color: oklch(0.15 0 0);
-	}
-
-	:global([data-theme='dark']) .code-search-match {
-		background: oklch(0.45 0.1 85);
-	}
-
-	:global([data-theme='dark']) .code-search-match-active {
-		background: oklch(0.6 0.14 55);
-		color: oklch(0.98 0 0);
+		background: var(--color-search-match-active-bg);
+		color: var(--color-search-match-active-fg);
 	}
 </style>

@@ -14,8 +14,11 @@
  -->
 <script lang="ts">
 	import { fade, fly } from 'svelte/transition';
+	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import Button from './Button.svelte';
 	import Input from './Input.svelte';
+
+	const transitionDuration = $derived(reducedMotionStore.active ? 0 : 150);
 
 	let {
 		open,
@@ -76,7 +79,7 @@
 		class="dialog-backdrop"
 		onclick={oncancel}
 		role="presentation"
-		transition:fade={{ duration: 150 }}
+		transition:fade={{ duration: transitionDuration }}
 	></div>
 	<div
 		class="dialog"
@@ -84,7 +87,7 @@
 		aria-modal="true"
 		aria-labelledby="delete-project-title"
 		bind:this={dialogRef}
-		transition:fly={{ y: 8, duration: 150 }}
+		transition:fly={{ y: 8, duration: transitionDuration }}
 	>
 		<h2 id="delete-project-title" class="dialog-title">Delete project</h2>
 		<p class="dialog-warning">

@@ -326,7 +326,7 @@
 		font-size: var(--font-size-sm);
 		color: var(--color-interactive-destructive);
 		cursor: pointer;
-		padding: 0;
+		padding: var(--space-1) var(--space-2);
 	}
 
 	.reset-link:hover {

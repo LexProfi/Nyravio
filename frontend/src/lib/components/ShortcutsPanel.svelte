@@ -202,7 +202,7 @@
 		transform: translate(-50%, -50%);
 		width: calc(100% - var(--space-8));
 		max-width: 560px;
-		max-height: calc(100vh - var(--space-16));
+		max-height: calc(100dvh - var(--space-16));
 		background: var(--color-surface-elevated);
 		border-radius: var(--radius-lg);
 		box-shadow: var(--shadow-lg);

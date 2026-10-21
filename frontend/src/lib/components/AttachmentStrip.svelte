@@ -47,15 +47,5 @@
 		padding: var(--space-2) var(--space-4) 0;
 		overflow-x: auto;
 		overflow-y: hidden;
-		scrollbar-width: thin;
-	}
-
-	.attachment-strip::-webkit-scrollbar {
-		height: 4px;
-	}
-
-	.attachment-strip::-webkit-scrollbar-thumb {
-		background: var(--color-border-subtle);
-		border-radius: var(--radius-full);
 	}
 </style>

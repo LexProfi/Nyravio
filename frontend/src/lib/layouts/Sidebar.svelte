@@ -52,6 +52,8 @@
 	const isVisible = $derived(isPersistent || open);
 	const isOverlay = $derived(!isPersistent && open);
 	const isCompact = $derived(breakpointStore.isCompact);
+	const motionDuration = $derived(reducedMotionStore.active ? 0 : 150);
+	const slideDuration = $derived(reducedMotionStore.active ? 0 : 200);
 
 	async function handleLogout() {
 		eventStore.clearOnLogout();
@@ -92,7 +94,7 @@
 		class="sidebar-backdrop"
 		onclick={onclose}
 		role="presentation"
-		transition:fade={{ duration: 150 }}
+		transition:fade={{ duration: motionDuration }}
 	></div>
 {/if}
 
@@ -104,7 +106,7 @@
 		aria-label="Main navigation"
 		aria-modal={isOverlay ? 'true' : undefined}
 		role={isOverlay ? 'dialog' : undefined}
-		transition:fly={{ x: -280, duration: isOverlay ? 200 : 0 }}
+		transition:fly={{ x: -280, duration: isOverlay ? slideDuration : 0 }}
 	>
 		<div class="sidebar-header">
 			<ContextSwitcher {onnewproject} {onprojectselect} />
@@ -207,9 +209,10 @@
 	}
 
 	.sidebar {
+		--sidebar-width: 280px;
 		display: flex;
 		flex-direction: column;
-		width: 280px;
+		width: var(--sidebar-width);
 		height: 100%;
 		background-color: var(--color-surface);
 		border-right: 1px solid var(--color-border-subtle);
@@ -269,7 +272,7 @@
 	.sidebar-content {
 		flex: 1;
 		overflow-y: auto;
-		padding: 0 var(--space-3);
+		min-height: 0;
 	}
 
 	.sidebar-footer {

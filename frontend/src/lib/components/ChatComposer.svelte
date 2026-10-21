@@ -52,7 +52,8 @@
 	function resize() {
 		if (!textarea) return;
 		textarea.style.height = 'auto';
-		const maxHeight = window.innerHeight * 0.4;
+		const vh = window.visualViewport?.height ?? window.innerHeight;
+		const maxHeight = vh * 0.4;
 		textarea.style.height = `${Math.min(textarea.scrollHeight, maxHeight)}px`;
 	}
 
@@ -61,17 +62,23 @@
 	}
 
 	function handleKeydown(event: KeyboardEvent) {
-		if (event.key === 'Enter' && !event.shiftKey && !composing) {
+		if (event.key === 'Enter' && !event.shiftKey && !composing && !event.isComposing) {
 			event.preventDefault();
 			send();
 		}
 	}
 
 	function handlePaste(event: ClipboardEvent) {
-		const items = event.clipboardData?.files;
-		if (!items || items.length === 0) return;
+		const dataItems = event.clipboardData?.items;
+		if (!dataItems || dataItems.length === 0) return;
 
-		const imageFiles = Array.from(items).filter((f) => isImageType(f.type));
+		const imageFiles: File[] = [];
+		for (const item of dataItems) {
+			if (item.kind === 'file') {
+				const file = item.getAsFile();
+				if (file && isImageType(file.type)) imageFiles.push(file);
+			}
+		}
 		if (imageFiles.length === 0) return;
 
 		event.preventDefault();
@@ -131,7 +138,7 @@
 	);
 </script>
 
-<div class="composer" class:disabled>
+<div class="composer" class:disabled role="region" aria-label="Message composer">
 	<input
 		bind:this={fileInput}
 		type="file"
@@ -163,6 +170,8 @@
 				{placeholder}
 				{disabled}
 				rows="1"
+				enterkeyhint="send"
+				autocapitalize="sentences"
 				aria-label="Message input"></textarea>
 		</div>
 		<div class="composer-actions">
@@ -230,7 +239,6 @@
 
 	.composer.disabled {
 		opacity: var(--opacity-disabled);
-		pointer-events: none;
 	}
 
 	.composer-row {
@@ -258,7 +266,6 @@
 	textarea {
 		width: 100%;
 		min-height: var(--space-10);
-		max-height: 40vh;
 		padding: var(--space-2_5) var(--space-3);
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-lg);

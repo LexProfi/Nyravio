@@ -117,8 +117,22 @@
 
 <div class="conversation-list" aria-live="polite">
 	<div class="search-wrapper">
+		<svg
+			class="search-icon"
+			width="14"
+			height="14"
+			viewBox="0 0 24 24"
+			fill="none"
+			stroke="currentColor"
+			stroke-width="2"
+			stroke-linecap="round"
+			stroke-linejoin="round"
+			aria-hidden="true"
+		>
+			<circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+		</svg>
 		<input
-			type="text"
+			type="search"
 			class="search-input"
 			placeholder="Search conversations..."
 			bind:value={searchQuery}
@@ -241,8 +255,7 @@
 		flex: 1;
 		display: flex;
 		flex-direction: column;
-		overflow-y: auto;
-		padding: var(--space-1);
+		padding: 0 var(--space-2);
 	}
 
 	.search-wrapper {
@@ -251,9 +264,19 @@
 		flex-shrink: 0;
 	}
 
+	.search-icon {
+		position: absolute;
+		left: calc(var(--space-1) + var(--space-2_5));
+		top: 50%;
+		transform: translateY(calc(-50% - var(--space-1)));
+		color: var(--color-text-disabled);
+		pointer-events: none;
+	}
+
 	.search-input {
 		width: 100%;
 		padding: var(--space-1_5) var(--space-3);
+		padding-left: var(--space-8);
 		padding-right: var(--space-8);
 		border: 1px solid var(--color-border-subtle);
 		border-radius: var(--radius-md);
@@ -261,6 +284,10 @@
 		color: var(--color-text-primary);
 		font-family: var(--font-sans);
 		font-size: var(--font-size-sm);
+	}
+
+	.search-wrapper:focus-within .search-icon {
+		color: var(--color-text-secondary);
 	}
 
 	.search-input::placeholder {

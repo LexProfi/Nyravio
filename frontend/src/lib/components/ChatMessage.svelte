@@ -247,7 +247,10 @@
 	.chat-message {
 		position: relative;
 		padding: var(--space-4);
-		max-width: 100%;
+		max-width: 768px;
+		width: 100%;
+		margin-left: auto;
+		margin-right: auto;
 	}
 
 	.chat-message:hover > :global(.message-actions),
@@ -259,12 +262,14 @@
 	.chat-message.user {
 		background: var(--color-surface-elevated);
 		border-radius: var(--radius-lg);
-		margin-left: var(--space-12);
+		max-width: 640px;
+		margin-left: auto;
+		margin-right: var(--space-4);
 	}
 
 	.chat-message.assistant {
-		padding-left: 0;
-		padding-right: var(--space-12);
+		padding-left: var(--space-4);
+		padding-right: var(--space-4);
 	}
 
 	.tool-calls-stack {
@@ -392,7 +397,7 @@
 
 	.inline-image {
 		max-width: 100%;
-		max-height: 400px;
+		max-height: 25rem;
 		border-radius: var(--radius-md);
 		object-fit: contain;
 	}
@@ -417,32 +422,19 @@
 	}
 
 	.message-content :global(.chat-search-match) {
-		background: oklch(0.85 0.12 85);
-		border-radius: 2px;
+		background: var(--color-search-match-bg);
+		border-radius: var(--radius-sm);
 		padding: 0 1px;
 	}
 
 	.message-content :global(.chat-search-match-active) {
-		background: oklch(0.72 0.16 55);
-		color: oklch(0.15 0 0);
-	}
-
-	:global([data-theme='dark']) .message-content :global(.chat-search-match) {
-		background: oklch(0.45 0.1 85);
-	}
-
-	:global([data-theme='dark']) .message-content :global(.chat-search-match-active) {
-		background: oklch(0.6 0.14 55);
-		color: oklch(0.98 0 0);
+		background: var(--color-search-match-active-bg);
+		color: var(--color-search-match-active-fg);
 	}
 
 	@media (max-width: 767px) {
 		.chat-message.user {
-			margin-left: var(--space-4);
-		}
-
-		.chat-message.assistant {
-			padding-right: var(--space-4);
+			margin-right: var(--space-2);
 		}
 	}
 </style>

@@ -457,6 +457,9 @@
 		flex: 1;
 		overflow-y: auto;
 		padding: var(--space-4) 0;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
 	}
 
 	.scroll-sentinel {

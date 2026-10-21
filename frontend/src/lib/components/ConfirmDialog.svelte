@@ -14,7 +14,10 @@
  -->
 <script lang="ts">
 	import { fade, fly } from 'svelte/transition';
+	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import Button from './Button.svelte';
+
+	const transitionDuration = $derived(reducedMotionStore.active ? 0 : 150);
 
 	let {
 		open,
@@ -82,7 +85,7 @@
 		class="confirm-backdrop"
 		onclick={handleBackdropClick}
 		role="presentation"
-		transition:fade={{ duration: 150 }}
+		transition:fade={{ duration: transitionDuration }}
 	></div>
 	<div
 		class="confirm-dialog"
@@ -90,7 +93,7 @@
 		aria-modal="true"
 		aria-labelledby="confirm-dialog-title"
 		bind:this={dialogRef}
-		transition:fly={{ y: 8, duration: 150 }}
+		transition:fly={{ y: 8, duration: transitionDuration }}
 	>
 		<h2 id="confirm-dialog-title" class="confirm-title">{title}</h2>
 		<p class="confirm-message">{message}</p>

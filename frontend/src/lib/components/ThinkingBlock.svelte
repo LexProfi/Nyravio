@@ -233,7 +233,7 @@
 	}
 
 	.thinking-content {
-		max-height: 400px;
+		max-height: 25rem;
 		overflow-y: auto;
 		padding: 0 var(--space-3) var(--space-3);
 		border-top: 1px solid var(--color-border-subtle);
