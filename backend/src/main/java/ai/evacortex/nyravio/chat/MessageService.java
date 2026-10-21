@@ -19,6 +19,7 @@ import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import java.time.Instant;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
@@ -37,14 +38,20 @@ public class MessageService {
     private static final String DEFAULT_CONTENT_TYPE = "text/plain";
 
     private final MessageRepository messageRepository;
+    private final MessageVersionRepository versionRepository;
     private final ThreadService threadService;
+    private final ChatProperties chatProperties;
     private final AuditService auditService;
 
     public MessageService(MessageRepository messageRepository,
+                          MessageVersionRepository versionRepository,
                           ThreadService threadService,
+                          ChatProperties chatProperties,
                           AuditService auditService) {
         this.messageRepository = messageRepository;
+        this.versionRepository = versionRepository;
         this.threadService = threadService;
+        this.chatProperties = chatProperties;
         this.auditService = auditService;
     }
 
@@ -95,6 +102,96 @@ public class MessageService {
                                           String ownerId, Pageable pageable) {
         threadService.getThreadForOwner(threadId, tenantId, ownerId);
 
+        Pageable capped = capPageSize(pageable, MAX_PAGE_SIZE, DEFAULT_PAGE_SIZE);
+        return messageRepository.findAllByThreadIdOrderByCreatedAtAsc(threadId, capped);
+    }
+
+    @Transactional
+    public ChatMessage editMessage(String tenantId, String ownerId,
+                                   String threadId, String messageId,
+                                   String newContent) {
+        threadService.getThreadForOwner(threadId, tenantId, ownerId);
+
+        ChatMessage message = messageRepository.findByIdAndThreadId(messageId, threadId)
+                .filter(m -> m.getTenantId().equals(tenantId))
+                .orElseThrow(MessageNotFoundException::new);
+
+        if (message.getRole() != MessageRole.USER) {
+            throw new IllegalArgumentException("Only user messages can be edited");
+        }
+
+        if (newContent != null && newContent.length() > chatProperties.maxEditContentLength()) {
+            throw new IllegalArgumentException(
+                    "Edit content exceeds maximum length of "
+                            + chatProperties.maxEditContentLength());
+        }
+
+        int nextVersion = versionRepository.countByMessageId(messageId) + 1;
+        MessageVersion version = new MessageVersion(
+                messageId, message.getContent(), nextVersion);
+        versionRepository.save(version);
+
+        message.setContent(newContent);
+        message.setEdited(true);
+        message.setEditCount(message.getEditCount() + 1);
+        ChatMessage saved = messageRepository.save(message);
+
+        auditService.record(AuditEntry.builder(tenantId,
+                        AuditAction.MESSAGE_EDITED,
+                        AuditResourceType.MESSAGE)
+                .actorId(ownerId)
+                .resourceId(messageId)
+                .details("{\"threadId\":\"" + threadId
+                        + "\",\"version\":" + nextVersion + "}")
+                .build());
+
+        log.info("Message edited (id={}, threadId={}, version={}, tenant={})",
+                messageId, threadId, nextVersion, tenantId);
+        return saved;
+    }
+
+    @Transactional(readOnly = true)
+    public List<MessageVersionResponse> getMessageVersions(String tenantId, String ownerId,
+                                                            String threadId, String messageId) {
+        threadService.getThreadForOwner(threadId, tenantId, ownerId);
+
+        messageRepository.findByIdAndThreadId(messageId, threadId)
+                .filter(m -> m.getTenantId().equals(tenantId))
+                .orElseThrow(MessageNotFoundException::new);
+
+        return versionRepository.findAllByMessageIdOrderByVersionNumberDesc(messageId)
+                .stream()
+                .map(MessageVersionResponse::from)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<ChatMessage> getSiblings(String tenantId, String ownerId,
+                                         String threadId, String parentMessageId) {
+        threadService.getThreadForOwner(threadId, tenantId, ownerId);
+        return messageRepository
+                .findAllByThreadIdAndParentMessageIdOrderByCreatedAtAsc(
+                        threadId, parentMessageId);
+    }
+
+    @Transactional
+    public void setActiveGeneration(String tenantId, String threadId,
+                                    String messageId, boolean active) {
+        ChatMessage message = messageRepository.findByIdAndThreadId(messageId, threadId)
+                .filter(m -> m.getTenantId().equals(tenantId))
+                .orElseThrow(MessageNotFoundException::new);
+
+        message.setActiveGeneration(active);
+        messageRepository.save(message);
+    }
+
+    @Transactional
+    public void clearActiveGenerations(String tenantId, String threadId) {
+        messageRepository.clearActiveGenerations(threadId);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<ChatMessage> listMessagesByThreadId(String threadId, Pageable pageable) {
         Pageable capped = capPageSize(pageable, MAX_PAGE_SIZE, DEFAULT_PAGE_SIZE);
         return messageRepository.findAllByThreadIdOrderByCreatedAtAsc(threadId, capped);
     }

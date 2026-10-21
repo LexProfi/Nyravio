@@ -14,6 +14,8 @@
  */
 package ai.evacortex.nyravio.chat;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -25,4 +27,12 @@ public interface ThreadRepository extends JpaRepository<ChatThread, String> {
 
     Page<ChatThread> findAllByTenantIdAndOwnerIdAndArchivedFalseOrderByUpdatedAtDesc(
             String tenantId, String ownerId, Pageable pageable);
+
+    Page<ChatThread> findAllByTenantIdAndOwnerIdAndArchivedTrueOrderByUpdatedAtDesc(
+            String tenantId, String ownerId, Pageable pageable);
+
+    Optional<ChatThread> findByShareIdAndTenantId(String shareId, String tenantId);
+
+    List<ChatThread> findAllByIdInAndTenantIdAndOwnerId(
+            Collection<String> ids, String tenantId, String ownerId);
 }

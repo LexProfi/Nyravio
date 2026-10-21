@@ -18,6 +18,8 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import java.util.List;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
@@ -34,10 +36,17 @@ public class ThreadService {
     private static final int MAX_PAGE_SIZE = 100;
 
     private final ThreadRepository threadRepository;
+    private final MessageRepository messageRepository;
+    private final ChatProperties chatProperties;
     private final AuditService auditService;
 
-    public ThreadService(ThreadRepository threadRepository, AuditService auditService) {
+    public ThreadService(ThreadRepository threadRepository,
+                         MessageRepository messageRepository,
+                         ChatProperties chatProperties,
+                         AuditService auditService) {
         this.threadRepository = threadRepository;
+        this.messageRepository = messageRepository;
+        this.chatProperties = chatProperties;
         this.auditService = auditService;
     }
 
@@ -128,9 +137,156 @@ public class ThreadService {
         return saved;
     }
 
+    @Transactional(readOnly = true)
+    public Page<ChatThread> listArchivedThreads(String tenantId, String ownerId,
+                                                 Pageable pageable) {
+        Pageable capped = capPageSize(pageable, MAX_PAGE_SIZE, DEFAULT_PAGE_SIZE);
+        return threadRepository
+                .findAllByTenantIdAndOwnerIdAndArchivedTrueOrderByUpdatedAtDesc(
+                        tenantId, ownerId, capped);
+    }
+
+    @Transactional
+    public String generateShareId(String tenantId, String ownerId, String threadId) {
+        ChatThread thread = threadRepository.findByIdAndTenantIdAndOwnerId(
+                        threadId, tenantId, ownerId)
+                .orElseThrow(ThreadNotFoundException::new);
+
+        String shareId = UUID.randomUUID().toString();
+        thread.setShareId(shareId);
+        threadRepository.save(thread);
+
+        auditService.record(AuditEntry.builder(tenantId, AuditAction.THREAD_SHARED,
+                        AuditResourceType.THREAD)
+                .actorId(ownerId)
+                .resourceId(threadId)
+                .details("{\"shareId\":\"" + shareId + "\"}")
+                .build());
+
+        log.info("Thread shared (id={}, shareId={}, tenant={})",
+                threadId, shareId, tenantId);
+        return shareId;
+    }
+
+    @Transactional
+    public void revokeShareId(String tenantId, String ownerId, String threadId) {
+        ChatThread thread = threadRepository.findByIdAndTenantIdAndOwnerId(
+                        threadId, tenantId, ownerId)
+                .orElseThrow(ThreadNotFoundException::new);
+
+        thread.setShareId(null);
+        threadRepository.save(thread);
+
+        auditService.record(AuditEntry.builder(tenantId,
+                        AuditAction.THREAD_SHARE_REVOKED,
+                        AuditResourceType.THREAD)
+                .actorId(ownerId)
+                .resourceId(threadId)
+                .build());
+
+        log.info("Thread share revoked (id={}, tenant={})", threadId, tenantId);
+    }
+
+    @Transactional(readOnly = true)
+    public ChatThread getThreadByShareId(String tenantId, String shareId) {
+        return threadRepository.findByShareIdAndTenantId(shareId, tenantId)
+                .orElseThrow(ThreadNotFoundException::new);
+    }
+
+    @Transactional
+    public int batchArchive(String tenantId, String ownerId, List<String> threadIds) {
+        validateBatchSize(threadIds);
+        List<ChatThread> threads = threadRepository
+                .findAllByIdInAndTenantIdAndOwnerId(threadIds, tenantId, ownerId);
+        for (ChatThread thread : threads) {
+            thread.setArchived(true);
+        }
+        threadRepository.saveAll(threads);
+
+        auditService.record(AuditEntry.builder(tenantId,
+                        AuditAction.THREAD_BATCH_ARCHIVED,
+                        AuditResourceType.THREAD)
+                .actorId(ownerId)
+                .details("{\"count\":" + threads.size() + "}")
+                .build());
+
+        log.info("Batch archived {} threads (tenant={})", threads.size(), tenantId);
+        return threads.size();
+    }
+
+    @Transactional
+    public int batchUnarchive(String tenantId, String ownerId, List<String> threadIds) {
+        validateBatchSize(threadIds);
+        List<ChatThread> threads = threadRepository
+                .findAllByIdInAndTenantIdAndOwnerId(threadIds, tenantId, ownerId);
+        for (ChatThread thread : threads) {
+            thread.setArchived(false);
+        }
+        threadRepository.saveAll(threads);
+        int updated = threads.size();
+
+        auditService.record(AuditEntry.builder(tenantId,
+                        AuditAction.THREAD_BATCH_UNARCHIVED,
+                        AuditResourceType.THREAD)
+                .actorId(ownerId)
+                .details("{\"count\":" + updated + "}")
+                .build());
+
+        log.info("Batch unarchived {} threads (tenant={})", updated, tenantId);
+        return updated;
+    }
+
+    @Transactional
+    public int batchDelete(String tenantId, String ownerId, List<String> threadIds) {
+        validateBatchSize(threadIds);
+        List<ChatThread> threads = threadRepository
+                .findAllByIdInAndTenantIdAndOwnerId(threadIds, tenantId, ownerId);
+
+        for (ChatThread thread : threads) {
+            messageRepository.deleteAllByThreadId(thread.getId());
+            threadRepository.delete(thread);
+        }
+
+        auditService.record(AuditEntry.builder(tenantId,
+                        AuditAction.THREAD_BATCH_DELETED,
+                        AuditResourceType.THREAD)
+                .actorId(ownerId)
+                .details("{\"count\":" + threads.size() + "}")
+                .build());
+
+        log.info("Batch deleted {} threads (tenant={})", threads.size(), tenantId);
+        return threads.size();
+    }
+
+    @Transactional
+    public void permanentDeleteThread(String tenantId, String ownerId, String threadId) {
+        ChatThread thread = threadRepository.findByIdAndTenantIdAndOwnerId(
+                        threadId, tenantId, ownerId)
+                .orElseThrow(ThreadNotFoundException::new);
+
+        messageRepository.deleteAllByThreadId(threadId);
+        threadRepository.delete(thread);
+
+        auditService.record(AuditEntry.builder(tenantId,
+                        AuditAction.THREAD_PERMANENT_DELETED,
+                        AuditResourceType.THREAD)
+                .actorId(ownerId)
+                .resourceId(threadId)
+                .build());
+
+        log.info("Thread permanently deleted (id={}, tenant={})", threadId, tenantId);
+    }
+
     ChatThread getThreadForOwner(String threadId, String tenantId, String ownerId) {
         return threadRepository.findByIdAndTenantIdAndOwnerId(threadId, tenantId, ownerId)
                 .orElseThrow(ThreadNotFoundException::new);
+    }
+
+    private void validateBatchSize(List<String> ids) {
+        if (ids.size() > chatProperties.maxBatchSize()) {
+            throw new IllegalArgumentException(
+                    "Batch size exceeds maximum of " + chatProperties.maxBatchSize());
+        }
     }
 
     private static Pageable capPageSize(Pageable pageable, int max, int defaultSize) {

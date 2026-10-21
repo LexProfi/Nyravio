@@ -66,6 +66,13 @@ public class ToolServerCatalogueService {
     }
 
     @Transactional(readOnly = true)
+    public Optional<ToolServerConnection> findById(String id) {
+        return getCatalogue().stream()
+                .filter(c -> c.id() != null && c.id().equals(id))
+                .findFirst();
+    }
+
+    @Transactional(readOnly = true)
     public Optional<ToolServerConnection> findByDisplayName(
             String displayName) {
         return getCatalogue().stream()

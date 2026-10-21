@@ -204,9 +204,9 @@ class DefaultToolDispatcherTest {
         ToolCallResult result =
                 disp.dispatch(call, context).join();
 
-        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
-        assertThat(((ToolCallResult.Success) result).content())
-                .isEqualTo("handled");
+        assertThat(result).isInstanceOf(ToolCallResult.SideEffectAck.class);
+        assertThat(result.toolCallId()).isEqualTo("c1");
+        assertThat(result.toolName()).isEqualTo("remember");
     }
 
     @Test

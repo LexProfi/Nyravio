@@ -216,6 +216,8 @@ public class ToolLoopOrchestrator {
                                 s.content();
                         case ToolCallResult.Failure f ->
                                 "Error: " + f.errorMessage();
+                        case ToolCallResult.SideEffectAck a ->
+                                "Action dispatched";
                     };
                     return new StreamEvent.ToolResultEvent(
                             result.toolCallId(), content);
@@ -235,10 +237,15 @@ public class ToolLoopOrchestrator {
                 LlmRole.ASSISTANT, null, null, toolCallsJson));
 
         for (ToolCallResult result : results) {
+            if (result instanceof ToolCallResult.SideEffectAck) {
+                continue;
+            }
             String content = switch (result) {
                 case ToolCallResult.Success s -> s.content();
                 case ToolCallResult.Failure f ->
                         "Error: " + f.errorMessage();
+                case ToolCallResult.SideEffectAck a ->
+                        "Action dispatched";
             };
             messages.add(new MessageEntry(
                     LlmRole.TOOL, content,

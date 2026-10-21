@@ -30,15 +30,28 @@ public record MessageResponse(
         String modelId,
         String finishReason,
         String metadata,
+        boolean activeGeneration,
+        boolean truncated,
+        boolean edited,
+        int editCount,
         Instant createdAt,
-        List<AttachmentInfo> attachments
+        List<AttachmentInfo> attachments,
+        List<ReactionResponse> reactions,
+        FeedbackResponse feedback
 ) {
     public static MessageResponse from(ChatMessage message) {
-        return from(message, List.of());
+        return from(message, List.of(), List.of(), null);
     }
 
     public static MessageResponse from(ChatMessage message,
                                         List<AttachmentInfo> attachments) {
+        return from(message, attachments, List.of(), null);
+    }
+
+    public static MessageResponse from(ChatMessage message,
+                                        List<AttachmentInfo> attachments,
+                                        List<ReactionResponse> reactions,
+                                        FeedbackResponse feedback) {
         return new MessageResponse(
                 message.getId(),
                 message.getThreadId(),
@@ -52,7 +65,13 @@ public record MessageResponse(
                 message.getModelId(),
                 message.getFinishReason(),
                 message.getMetadata(),
+                message.isActiveGeneration(),
+                message.isTruncated(),
+                message.isEdited(),
+                message.getEditCount(),
                 message.getCreatedAt(),
-                attachments);
+                attachments,
+                reactions,
+                feedback);
     }
 }

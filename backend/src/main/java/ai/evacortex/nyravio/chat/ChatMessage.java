@@ -70,6 +70,18 @@ public class ChatMessage {
     @Column(columnDefinition = "TEXT")
     private String metadata;
 
+    @Column(name = "active_generation", nullable = false)
+    private boolean activeGeneration;
+
+    @Column(nullable = false)
+    private boolean truncated;
+
+    @Column(nullable = false)
+    private boolean edited;
+
+    @Column(name = "edit_count", nullable = false)
+    private int editCount;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -98,6 +110,7 @@ public class ChatMessage {
     public String getTenantId() { return tenantId; }
     public MessageRole getRole() { return role; }
     public String getContent() { return content; }
+    public void setContent(String content) { this.content = content; }
     public String getContentType() { return contentType; }
 
     public String getToolCalls() { return toolCalls; }
@@ -120,6 +133,18 @@ public class ChatMessage {
 
     public String getMetadata() { return metadata; }
     public void setMetadata(String metadata) { this.metadata = metadata; }
+
+    public boolean isActiveGeneration() { return activeGeneration; }
+    public void setActiveGeneration(boolean activeGeneration) { this.activeGeneration = activeGeneration; }
+
+    public boolean isTruncated() { return truncated; }
+    public void setTruncated(boolean truncated) { this.truncated = truncated; }
+
+    public boolean isEdited() { return edited; }
+    public void setEdited(boolean edited) { this.edited = edited; }
+
+    public int getEditCount() { return editCount; }
+    public void setEditCount(int editCount) { this.editCount = editCount; }
 
     public Instant getCreatedAt() { return createdAt; }
 

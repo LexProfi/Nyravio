@@ -74,7 +74,8 @@ class ToolServerCatalogueServiceTest {
 
         ToolServerConnection conn = new ToolServerConnection(
                 "srv-1", "TestServer", ToolServerProtocol.STRUCTURED,
-                "http://localhost:8080", null, true, null);
+                "http://localhost:8080", null, true, null,
+                null, null, null, null, null, null, null);
 
         when(objectMapper.getTypeFactory())
                 .thenReturn(realMapper.getTypeFactory());
@@ -96,7 +97,8 @@ class ToolServerCatalogueServiceTest {
 
         ToolServerConnection conn = new ToolServerConnection(
                 "srv-1", "Server", ToolServerProtocol.STRUCTURED,
-                "http://localhost", null, true, null);
+                "http://localhost", null, true, null,
+                null, null, null, null, null, null, null);
 
         service.saveCatalogue(List.of(conn), "admin-user");
 
@@ -117,10 +119,12 @@ class ToolServerCatalogueServiceTest {
 
         ToolServerConnection conn1 = new ToolServerConnection(
                 "srv-1", "Alpha", ToolServerProtocol.STRUCTURED,
-                "http://alpha", null, true, null);
+                "http://alpha", null, true, null,
+                null, null, null, null, null, null, null);
         ToolServerConnection conn2 = new ToolServerConnection(
                 "srv-2", "Beta", ToolServerProtocol.STRUCTURED,
-                "http://beta", null, true, null);
+                "http://beta", null, true, null,
+                null, null, null, null, null, null, null);
 
         when(objectMapper.getTypeFactory())
                 .thenReturn(realMapper.getTypeFactory());
@@ -154,7 +158,8 @@ class ToolServerCatalogueServiceTest {
 
         ToolServerConnection conn = new ToolServerConnection(
                 "srv-1", "Server", ToolServerProtocol.STRUCTURED,
-                "http://localhost", null, true, null);
+                "http://localhost", null, true, null,
+                null, null, null, null, null, null, null);
 
         service.saveCatalogue(List.of(conn), "operator-x");
 
@@ -167,12 +172,12 @@ class ToolServerCatalogueServiceTest {
     @Test
     void maxServersEnforcedOnSave() {
         List<ToolServerConnection> tooMany = List.of(
-                new ToolServerConnection("1", "S1", ToolServerProtocol.STRUCTURED, "http://1", null, true, null),
-                new ToolServerConnection("2", "S2", ToolServerProtocol.STRUCTURED, "http://2", null, true, null),
-                new ToolServerConnection("3", "S3", ToolServerProtocol.STRUCTURED, "http://3", null, true, null),
-                new ToolServerConnection("4", "S4", ToolServerProtocol.STRUCTURED, "http://4", null, true, null),
-                new ToolServerConnection("5", "S5", ToolServerProtocol.STRUCTURED, "http://5", null, true, null),
-                new ToolServerConnection("6", "S6", ToolServerProtocol.STRUCTURED, "http://6", null, true, null)
+                new ToolServerConnection("1", "S1", ToolServerProtocol.STRUCTURED, "http://1", null, true, null, null, null, null, null, null, null, null),
+                new ToolServerConnection("2", "S2", ToolServerProtocol.STRUCTURED, "http://2", null, true, null, null, null, null, null, null, null, null),
+                new ToolServerConnection("3", "S3", ToolServerProtocol.STRUCTURED, "http://3", null, true, null, null, null, null, null, null, null, null),
+                new ToolServerConnection("4", "S4", ToolServerProtocol.STRUCTURED, "http://4", null, true, null, null, null, null, null, null, null, null),
+                new ToolServerConnection("5", "S5", ToolServerProtocol.STRUCTURED, "http://5", null, true, null, null, null, null, null, null, null, null),
+                new ToolServerConnection("6", "S6", ToolServerProtocol.STRUCTURED, "http://6", null, true, null, null, null, null, null, null, null, null)
         );
 
         assertThatThrownBy(() -> service.saveCatalogue(tooMany, "admin"))

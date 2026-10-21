@@ -14,9 +14,13 @@
  */
 package ai.evacortex.nyravio.chat;
 
+import java.util.List;
+import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
 
 public interface MessageRepository extends JpaRepository<ChatMessage, String> {
 
@@ -25,4 +29,13 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
     long countByThreadIdAndTenantId(String threadId, String tenantId);
 
     void deleteAllByThreadId(String threadId);
+
+    Optional<ChatMessage> findByIdAndThreadId(String id, String threadId);
+
+    List<ChatMessage> findAllByThreadIdAndParentMessageIdOrderByCreatedAtAsc(
+            String threadId, String parentMessageId);
+
+    @Modifying
+    @Query("UPDATE ChatMessage m SET m.activeGeneration = false WHERE m.threadId = :threadId")
+    int clearActiveGenerations(String threadId);
 }

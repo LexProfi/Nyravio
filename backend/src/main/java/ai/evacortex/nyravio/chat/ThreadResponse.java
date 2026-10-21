@@ -24,6 +24,7 @@ public record ThreadResponse(
         boolean pinned,
         boolean archived,
         String modelId,
+        String shareId,
         String systemPromptOverride,
         Instant createdAt,
         Instant updatedAt
@@ -37,6 +38,7 @@ public record ThreadResponse(
                 thread.isPinned(),
                 thread.isArchived(),
                 thread.getModelId(),
+                thread.getShareId(),
                 thread.getSystemPromptOverride(),
                 thread.getCreatedAt(),
                 thread.getUpdatedAt());

@@ -54,18 +54,35 @@ class ToolCallResultTest {
     void exhaustiveSwitchCoversAll() {
         ToolCallResult success = new ToolCallResult.Success("c1", "fn", "ok");
         ToolCallResult failure = new ToolCallResult.Failure("c2", "fn2", "bad");
+        ToolCallResult sideEffect = new ToolCallResult.SideEffectAck("c3", "fn3");
 
         String successLabel = switch (success) {
             case ToolCallResult.Success s -> "success";
             case ToolCallResult.Failure f -> "failure";
+            case ToolCallResult.SideEffectAck a -> "side_effect";
         };
         String failureLabel = switch (failure) {
             case ToolCallResult.Success s -> "success";
             case ToolCallResult.Failure f -> "failure";
+            case ToolCallResult.SideEffectAck a -> "side_effect";
+        };
+        String sideEffectLabel = switch (sideEffect) {
+            case ToolCallResult.Success s -> "success";
+            case ToolCallResult.Failure f -> "failure";
+            case ToolCallResult.SideEffectAck a -> "side_effect";
         };
 
         assertThat(successLabel).isEqualTo("success");
         assertThat(failureLabel).isEqualTo("failure");
+        assertThat(sideEffectLabel).isEqualTo("side_effect");
+    }
+
+    @Test
+    void sideEffectAckAccessors() {
+        var result = new ToolCallResult.SideEffectAck("c3", "fn3");
+
+        assertThat(result.toolCallId()).isEqualTo("c3");
+        assertThat(result.toolName()).isEqualTo("fn3");
     }
 
     @Test

@@ -20,6 +20,7 @@ import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.tool.BuiltInToolHandler;
 import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
+import ai.evacortex.nyravio.tool.ToolExecutionType;
 import ai.evacortex.nyravio.toolserver.ExternalToolRegistry;
 import ai.evacortex.nyravio.toolserver.McpClient;
 import ai.evacortex.nyravio.toolserver.McpJsonRpc;
@@ -70,10 +71,18 @@ public class DefaultToolDispatcher implements ToolDispatcher {
         Optional<BuiltInToolHandler> handler =
                 registry.handler(call.name());
         if (handler.isPresent()) {
+            BuiltInToolHandler h = handler.get();
             log.debug("Dispatching built-in tool '{}' "
-                            + "(correlationId={})",
-                    call.name(), context.correlationId());
-            return handler.get().execute(call, context);
+                            + "(executionType={}, correlationId={})",
+                    call.name(), h.executionType(),
+                    context.correlationId());
+
+            if (h.executionType() == ToolExecutionType.SIDE_EFFECT) {
+                return h.execute(call, context)
+                        .thenApply(result -> new ToolCallResult.SideEffectAck(
+                                call.toolCallId(), call.name()));
+            }
+            return h.execute(call, context);
         }
 
         log.info("Built-in tool '{}' — no handler "

@@ -75,6 +75,8 @@ public class McpClient {
     private volatile boolean toolsFetched;
     private volatile List<McpJsonRpc.ToolInfo> cachedTools =
             Collections.emptyList();
+    private volatile String serverName;
+    private volatile String serverVersion;
 
     McpClient(McpTransport transport, ObjectMapper objectMapper,
               Duration initTimeout, Duration discoveryTimeout,
@@ -128,6 +130,14 @@ public class McpClient {
         return initialized;
     }
 
+    public String getServerName() {
+        return serverName;
+    }
+
+    public String getServerVersion() {
+        return serverVersion;
+    }
+
     public void close() {
         toolsFetched = false;
         cachedTools = Collections.emptyList();
@@ -164,11 +174,12 @@ public class McpClient {
 
         JsonNode serverInfo = result.get(FIELD_SERVER_INFO);
         if (serverInfo != null) {
+            serverName = serverInfo.path(FIELD_NAME)
+                    .asString(UNKNOWN_VALUE);
+            serverVersion = serverInfo.path(FIELD_VERSION)
+                    .asString(UNKNOWN_VALUE);
             log.info("MCP server initialized: {} v{}",
-                    serverInfo.path(FIELD_NAME)
-                            .asString(UNKNOWN_VALUE),
-                    serverInfo.path(FIELD_VERSION)
-                            .asString(UNKNOWN_VALUE));
+                    serverName, serverVersion);
         }
 
         transport.sendNotification(METHOD_INITIALIZED,

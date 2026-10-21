@@ -39,5 +39,8 @@ public enum AuditResourceType {
     USER_FACT,
     TOOL_SERVER,
     FOLDER,
-    USER_PREFERENCE
+    USER_PREFERENCE,
+    MESSAGE_REACTION,
+    MESSAGE_FEEDBACK,
+    MESSAGE_VERSION
 }

@@ -56,7 +56,8 @@ class ExternalToolRegistryTest {
                 "http://localhost:8080",
                 new ToolServerAuth(
                         AuthStrategy.BEARER_TOKEN, "tok", null),
-                enabled, null);
+                enabled, null,
+                null, null, null, null, null, null, null);
     }
 
     private ToolServerConnection declarativeServer(
@@ -66,7 +67,8 @@ class ExternalToolRegistryTest {
                 "http://localhost:8081",
                 new ToolServerAuth(
                         AuthStrategy.BEARER_TOKEN, "tok", null),
-                true, null);
+                true, null,
+                null, null, null, null, null, null, null);
     }
 
     private McpClient mockInitializedClient(

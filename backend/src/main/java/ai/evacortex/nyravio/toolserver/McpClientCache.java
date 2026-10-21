@@ -115,7 +115,7 @@ public class McpClientCache {
         return cache.size();
     }
 
-    private McpClient createClient(
+    McpClient createClient(
             ToolServerConnection connection) {
         validateEndpoint(connection.endpoint());
 

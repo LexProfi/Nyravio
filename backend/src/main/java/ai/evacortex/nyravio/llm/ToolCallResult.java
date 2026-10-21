@@ -25,4 +25,7 @@ public sealed interface ToolCallResult {
 
     record Failure(String toolCallId, String toolName,
                    String errorMessage) implements ToolCallResult {}
+
+    record SideEffectAck(String toolCallId, String toolName)
+            implements ToolCallResult {}
 }

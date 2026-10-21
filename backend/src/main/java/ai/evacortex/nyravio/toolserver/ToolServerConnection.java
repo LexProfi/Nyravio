@@ -14,6 +14,9 @@
  */
 package ai.evacortex.nyravio.toolserver;
 
+import java.time.Instant;
+import java.util.List;
+
 public record ToolServerConnection(
         String id,
         String displayName,
@@ -21,8 +24,27 @@ public record ToolServerConnection(
         String endpoint,
         ToolServerAuth auth,
         boolean enabled,
-        String description
+        String description,
+        WriteActionDefault writeActionDefault,
+        List<String> accessGroups,
+        Instant createdAt,
+        Instant updatedAt,
+        String lastModifiedBy,
+        HealthStatus healthStatus,
+        Instant lastHealthCheck
 ) {
+
+    public ToolServerConnection {
+        if (writeActionDefault == null) {
+            writeActionDefault = WriteActionDefault.REQUIRE_CONFIRMATION;
+        }
+        if (accessGroups == null) {
+            accessGroups = List.of();
+        }
+        if (healthStatus == null) {
+            healthStatus = HealthStatus.UNKNOWN;
+        }
+    }
 
     @Override
     public String toString() {
@@ -30,6 +52,7 @@ public record ToolServerConnection(
                 + ", displayName=" + displayName
                 + ", protocol=" + protocol
                 + ", endpoint=" + endpoint
-                + ", enabled=" + enabled + "]";
+                + ", enabled=" + enabled
+                + ", healthStatus=" + healthStatus + "]";
     }
 }

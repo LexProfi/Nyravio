@@ -30,9 +30,11 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -42,13 +44,19 @@ import org.springframework.web.bind.annotation.RestController;
 public class MessageController {
 
     private final MessageService messageService;
+    private final ReactionService reactionService;
+    private final FeedbackService feedbackService;
     private final MessageAttachmentRepository attachmentRepository;
     private final FileUploadRepository fileUploadRepository;
 
     public MessageController(MessageService messageService,
+                             ReactionService reactionService,
+                             FeedbackService feedbackService,
                              MessageAttachmentRepository attachmentRepository,
                              FileUploadRepository fileUploadRepository) {
         this.messageService = messageService;
+        this.reactionService = reactionService;
+        this.feedbackService = feedbackService;
         this.attachmentRepository = attachmentRepository;
         this.fileUploadRepository = fileUploadRepository;
     }
@@ -85,15 +93,124 @@ public class MessageController {
                 .listMessages(threadId, claims.tenantId(),
                         claims.subject(), pageable);
 
+        Set<String> messageIds = messagePage.getContent().stream()
+                .map(ChatMessage::getId)
+                .collect(Collectors.toSet());
+
         Map<String, List<AttachmentInfo>> attachmentsByMessage =
                 buildAttachmentMap(messagePage.getContent(),
                         claims.tenantId());
 
+        Map<String, List<ReactionResponse>> reactionsByMessage =
+                reactionService.batchLoadReactions(messageIds);
+
+        Map<String, FeedbackResponse> feedbackByMessage =
+                feedbackService.batchLoadFeedbackForUser(
+                        messageIds, claims.subject());
+
         Page<MessageResponse> page = messagePage.map(m ->
                 MessageResponse.from(m,
-                        attachmentsByMessage.getOrDefault(
-                                m.getId(), List.of())));
+                        attachmentsByMessage.getOrDefault(m.getId(), List.of()),
+                        reactionsByMessage.getOrDefault(m.getId(), List.of()),
+                        feedbackByMessage.get(m.getId())));
         return ResponseEntity.ok(page);
+    }
+
+    @PutMapping("/{messageId}")
+    public ResponseEntity<MessageResponse> edit(
+            @PathVariable String threadId,
+            @PathVariable String messageId,
+            @Valid @RequestBody EditMessageRequest body,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        ChatMessage message = messageService.editMessage(
+                claims.tenantId(), claims.subject(),
+                threadId, messageId, body.content());
+        return ResponseEntity.ok(MessageResponse.from(message));
+    }
+
+    @GetMapping("/{messageId}/siblings")
+    public ResponseEntity<List<MessageResponse>> siblings(
+            @PathVariable String threadId,
+            @PathVariable String messageId,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        List<ChatMessage> siblings = messageService.getSiblings(
+                claims.tenantId(), claims.subject(),
+                threadId, messageId);
+        List<MessageResponse> responses = siblings.stream()
+                .map(MessageResponse::from)
+                .toList();
+        return ResponseEntity.ok(responses);
+    }
+
+    @GetMapping("/{messageId}/versions")
+    public ResponseEntity<List<MessageVersionResponse>> versions(
+            @PathVariable String threadId,
+            @PathVariable String messageId,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        List<MessageVersionResponse> versions = messageService.getMessageVersions(
+                claims.tenantId(), claims.subject(),
+                threadId, messageId);
+        return ResponseEntity.ok(versions);
+    }
+
+    @PostMapping("/{messageId}/reactions")
+    public ResponseEntity<ReactionResponse> addReaction(
+            @PathVariable String threadId,
+            @PathVariable String messageId,
+            @Valid @RequestBody AddReactionRequest body,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        ReactionResponse reaction = reactionService.addReaction(
+                claims.tenantId(), claims.subject(),
+                messageId, body.emoji());
+        return ResponseEntity.status(HttpStatus.CREATED).body(reaction);
+    }
+
+    @DeleteMapping("/{messageId}/reactions/{emoji}")
+    public ResponseEntity<Void> removeReaction(
+            @PathVariable String threadId,
+            @PathVariable String messageId,
+            @PathVariable String emoji,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        reactionService.removeReaction(
+                claims.tenantId(), claims.subject(),
+                messageId, emoji);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/{messageId}/feedback")
+    public ResponseEntity<FeedbackResponse> submitFeedback(
+            @PathVariable String threadId,
+            @PathVariable String messageId,
+            @Valid @RequestBody SubmitFeedbackRequest body,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        FeedbackResponse feedback = feedbackService.submitFeedback(
+                claims.tenantId(), claims.subject(),
+                messageId, body.rating(), body.comment());
+        return ResponseEntity.ok(feedback);
     }
 
     private Map<String, List<AttachmentInfo>> buildAttachmentMap(

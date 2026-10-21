@@ -39,7 +39,8 @@ class McpClientCacheTest {
             ToolServerAuth auth) {
         return new ToolServerConnection(
                 id, name, ToolServerProtocol.STRUCTURED,
-                endpoint, auth, true, null);
+                endpoint, auth, true, null,
+                null, null, null, null, null, null, null);
     }
 
     @Test
