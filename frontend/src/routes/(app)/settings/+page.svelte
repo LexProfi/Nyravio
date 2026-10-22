@@ -16,12 +16,15 @@
 	import { goto } from '$app/navigation';
 	import { authService } from '#lib/auth/service.svelte.ts';
 	import SettingsTabs from '#lib/components/SettingsTabs.svelte';
+	import SettingsProfileTab from '#lib/components/SettingsProfileTab.svelte';
 	import SettingsChatTab from '#lib/components/SettingsChatTab.svelte';
 	import SettingsDisplayTab from '#lib/components/SettingsDisplayTab.svelte';
 	import SettingsAccessibilityTab from '#lib/components/SettingsAccessibilityTab.svelte';
+	import SettingsAccountTab from '#lib/components/SettingsAccountTab.svelte';
+	import SettingsShortcutsTab from '#lib/components/SettingsShortcutsTab.svelte';
 	import SettingsAdminTab from '#lib/components/SettingsAdminTab.svelte';
 
-	let activeTab = $state('chat');
+	let activeTab = $state('profile');
 
 	const isAdmin = $derived(
 		authService.user?.role === 'ADMIN' || authService.user?.role === 'SYSTEM_ADMIN'
@@ -29,10 +32,12 @@
 
 	const tabs = $derived.by(() => {
 		const base = [
+			{ id: 'profile', label: 'Profile' },
 			{ id: 'chat', label: 'Chat' },
 			{ id: 'display', label: 'Display' },
 			{ id: 'accessibility', label: 'Accessibility' },
-			{ id: 'account', label: 'Account', disabled: true }
+			{ id: 'account', label: 'Account' },
+			{ id: 'shortcuts', label: 'Shortcuts' }
 		];
 		if (isAdmin) {
 			base.push({ id: 'admin', label: 'Admin' });
@@ -75,12 +80,18 @@
 			aria-labelledby="tab-{activeTab}"
 			class="settings-panel"
 		>
-			{#if activeTab === 'chat'}
+			{#if activeTab === 'profile'}
+				<SettingsProfileTab />
+			{:else if activeTab === 'chat'}
 				<SettingsChatTab />
 			{:else if activeTab === 'display'}
 				<SettingsDisplayTab />
 			{:else if activeTab === 'accessibility'}
 				<SettingsAccessibilityTab />
+			{:else if activeTab === 'account'}
+				<SettingsAccountTab />
+			{:else if activeTab === 'shortcuts'}
+				<SettingsShortcutsTab />
 			{:else if activeTab === 'admin' && isAdmin}
 				<SettingsAdminTab />
 			{:else}

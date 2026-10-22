@@ -1,0 +1,419 @@
+<!--
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ -->
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
+	import { api } from '#lib/api/client.ts';
+	import { HttpError } from '#lib/api/types.ts';
+	import { formatTimestamp } from '#lib/utils/time.ts';
+	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
+	import Button from '#lib/components/Button.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import Spinner from '#lib/components/Spinner.svelte';
+
+	interface Session {
+		id: string;
+		userAgent: string;
+		ipAddress: string;
+		createdAt: string;
+		lastActiveAt: string;
+		expiresAt: string;
+		current: boolean;
+	}
+
+	// Password change
+	let currentPassword = $state('');
+	let newPassword = $state('');
+	let confirmPassword = $state('');
+	let isChangingPassword = $state(false);
+	let passwordError = $state('');
+	const passwordMatch = $derived(newPassword === confirmPassword);
+	const canChangePassword = $derived(
+		currentPassword.length > 0 &&
+		newPassword.length >= 8 &&
+		passwordMatch &&
+		!isChangingPassword
+	);
+
+	// Sessions
+	let sessions: Session[] = $state([]);
+	let isLoadingSessions = $state(true);
+	let revokingSessionId: string | null = $state(null);
+	let showRevokeAllConfirm = $state(false);
+	let isRevokingAll = $state(false);
+
+	onMount(async () => {
+		await loadSessions();
+	});
+
+	async function loadSessions() {
+		isLoadingSessions = true;
+		try {
+			sessions = await api.get<Session[]>('/api/user/sessions');
+		} catch {
+			toast.error('Failed to load sessions');
+		} finally {
+			isLoadingSessions = false;
+		}
+	}
+
+	async function handleChangePassword() {
+		if (!canChangePassword) return;
+		isChangingPassword = true;
+		passwordError = '';
+		try {
+			await api.post('/api/user/profile/change-password', {
+				currentPassword,
+				newPassword
+			});
+			toast.success('Password changed successfully');
+			currentPassword = '';
+			newPassword = '';
+			confirmPassword = '';
+		} catch (err) {
+			if (err instanceof HttpError) {
+				passwordError = err.body.message || 'Failed to change password';
+			} else {
+				passwordError = 'Failed to change password';
+			}
+		} finally {
+			isChangingPassword = false;
+		}
+	}
+
+	async function handleRevokeSession(sessionId: string) {
+		revokingSessionId = sessionId;
+		try {
+			await api.delete(`/api/user/sessions/${sessionId}`);
+			sessions = sessions.filter((s) => s.id !== sessionId);
+			toast.success('Session revoked');
+		} catch {
+			toast.error('Failed to revoke session');
+		} finally {
+			revokingSessionId = null;
+		}
+	}
+
+	async function handleRevokeAll() {
+		isRevokingAll = true;
+		try {
+			await api.delete('/api/user/sessions');
+			sessions = sessions.filter((s) => s.current);
+			toast.success('All other sessions revoked');
+		} catch {
+			toast.error('Failed to revoke sessions');
+		} finally {
+			isRevokingAll = false;
+			showRevokeAllConfirm = false;
+		}
+	}
+
+	function parseUserAgent(ua: string): string {
+		if (!ua) return 'Unknown device';
+		if (ua.includes('Chrome')) return 'Chrome';
+		if (ua.includes('Firefox')) return 'Firefox';
+		if (ua.includes('Safari')) return 'Safari';
+		if (ua.includes('Edge')) return 'Edge';
+		return 'Browser';
+	}
+</script>
+
+<div class="settings-sections">
+	<!-- Password Change -->
+	<div class="settings-section">
+		<h2 class="section-title">Change password</h2>
+		<form
+			class="password-form"
+			onsubmit={(e) => {
+				e.preventDefault();
+				handleChangePassword();
+			}}
+		>
+			{#if passwordError}
+				<div class="form-error" role="alert">{passwordError}</div>
+			{/if}
+
+			<div class="field-group">
+				<label for="current-password" class="field-label">Current password</label>
+				<input
+					id="current-password"
+					type="password"
+					class="field-input"
+					autocomplete="current-password"
+					bind:value={currentPassword}
+					disabled={isChangingPassword}
+				/>
+			</div>
+
+			<div class="field-group">
+				<label for="new-password" class="field-label">New password</label>
+				<input
+					id="new-password"
+					type="password"
+					class="field-input"
+					autocomplete="new-password"
+					bind:value={newPassword}
+					disabled={isChangingPassword}
+				/>
+				{#if newPassword && newPassword.length < 8}
+					<span class="field-error">Must be at least 8 characters</span>
+				{/if}
+			</div>
+
+			<div class="field-group">
+				<label for="confirm-password" class="field-label">Confirm new password</label>
+				<input
+					id="confirm-password"
+					type="password"
+					class="field-input"
+					autocomplete="new-password"
+					bind:value={confirmPassword}
+					disabled={isChangingPassword}
+				/>
+				{#if confirmPassword && !passwordMatch}
+					<span class="field-error">Passwords do not match</span>
+				{/if}
+			</div>
+
+			<Button
+				type="submit"
+				variant="primary"
+				size="sm"
+				loading={isChangingPassword}
+				disabled={!canChangePassword}
+			>
+				Change password
+			</Button>
+		</form>
+	</div>
+
+	<!-- Active Sessions -->
+	<div class="settings-section">
+		<div class="section-header">
+			<div>
+				<h2 class="section-title">Active sessions</h2>
+				<p class="section-desc">Manage your active sessions across devices.</p>
+			</div>
+			{#if sessions.length > 1}
+				<Button
+					variant="destructive"
+					size="sm"
+					loading={isRevokingAll}
+					onclick={() => (showRevokeAllConfirm = true)}
+				>
+					Revoke all others
+				</Button>
+			{/if}
+		</div>
+
+		{#if isLoadingSessions}
+			<div class="tab-loading">
+				<Spinner size="sm" />
+			</div>
+		{:else if sessions.length === 0}
+			<p class="empty-text">No active sessions found.</p>
+		{:else}
+			<div class="session-list">
+				{#each sessions as session (session.id)}
+					<div class="session-row" class:session-current={session.current}>
+						<div class="session-info">
+							<div class="session-device">
+								{parseUserAgent(session.userAgent)}
+								{#if session.current}
+									<span class="session-badge">Current</span>
+								{/if}
+							</div>
+							<div class="session-meta">
+								<span>{session.ipAddress}</span>
+								<span>&middot;</span>
+								<span>Active {formatTimestamp(session.lastActiveAt, displaySettingsStore.timestampFormat)}</span>
+							</div>
+						</div>
+						{#if !session.current}
+							<Button
+								variant="ghost"
+								size="sm"
+								loading={revokingSessionId === session.id}
+								onclick={() => handleRevokeSession(session.id)}
+							>
+								Revoke
+							</Button>
+						{/if}
+					</div>
+				{/each}
+			</div>
+		{/if}
+	</div>
+</div>
+
+<ConfirmDialog
+	open={showRevokeAllConfirm}
+	title="Revoke all other sessions"
+	message="All sessions except your current one will be signed out. This is useful if you suspect unauthorized access."
+	confirmLabel="Revoke all"
+	variant="destructive"
+	onconfirm={handleRevokeAll}
+	oncancel={() => (showRevokeAllConfirm = false)}
+/>
+
+<style>
+	.settings-sections {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-8);
+	}
+
+	.settings-section {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-4);
+	}
+
+	.section-header {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: var(--space-3);
+	}
+
+	.section-title {
+		font-size: var(--font-size-base);
+		font-weight: var(--font-weight-semibold);
+		color: var(--color-text-primary);
+		margin: 0;
+	}
+
+	.section-desc {
+		font-size: var(--font-size-sm);
+		color: var(--color-text-secondary);
+		margin: var(--space-1) 0 0;
+	}
+
+	.password-form {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+		max-width: 360px;
+	}
+
+	.form-error {
+		padding: var(--space-2_5) var(--space-3);
+		border-radius: var(--radius-md);
+		background-color: var(--color-feedback-error-bg);
+		border: 1px solid var(--color-feedback-error-border);
+		color: var(--color-feedback-error-fg);
+		font-size: var(--font-size-sm);
+	}
+
+	.field-group {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+
+	.field-label {
+		font-size: var(--font-size-sm);
+		font-weight: var(--font-weight-medium);
+		color: var(--color-text-secondary);
+	}
+
+	.field-input {
+		height: var(--space-10);
+		padding: 0 var(--space-3);
+		border: 1px solid var(--color-border-default);
+		border-radius: var(--radius-md);
+		background: var(--color-surface);
+		font-size: var(--font-size-sm);
+		color: var(--color-text-primary);
+	}
+
+	.field-input:focus {
+		outline: none;
+		border-color: var(--color-border-focus);
+		box-shadow: 0 0 0 1px var(--color-border-focus);
+	}
+
+	.field-error {
+		font-size: var(--font-size-xs);
+		color: var(--color-feedback-error-fg);
+	}
+
+	.tab-loading {
+		display: flex;
+		justify-content: center;
+		padding: var(--space-6) 0;
+	}
+
+	.empty-text {
+		font-size: var(--font-size-sm);
+		color: var(--color-text-tertiary);
+		margin: 0;
+	}
+
+	.session-list {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+
+	.session-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
+		padding: var(--space-3) var(--space-4);
+		background: var(--color-surface);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-md);
+	}
+
+	.session-current {
+		border-color: var(--color-accent-base);
+		background: var(--color-accent-subtle-bg);
+	}
+
+	.session-info {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-0_5);
+		min-width: 0;
+	}
+
+	.session-device {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		font-size: var(--font-size-sm);
+		font-weight: var(--font-weight-medium);
+		color: var(--color-text-primary);
+	}
+
+	.session-badge {
+		font-size: var(--font-size-xs);
+		color: var(--color-accent-text);
+		background: var(--color-accent-subtle-bg);
+		padding: var(--space-0_5) var(--space-1_5);
+		border-radius: var(--radius-full);
+		border: 1px solid var(--color-accent-base);
+	}
+
+	.session-meta {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+	}
+</style>
