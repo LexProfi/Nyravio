@@ -14,11 +14,7 @@
  */
 
 export type OnboardingStep =
-	| 'welcome'
-	| 'model-selection'
-	| 'theme'
-	| 'key-concepts'
-	| 'first-conversation';
+	'welcome' | 'model-selection' | 'theme' | 'key-concepts' | 'first-conversation';
 
 export interface OnboardingProgress {
 	completedSteps: OnboardingStep[];

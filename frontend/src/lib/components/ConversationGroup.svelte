@@ -70,11 +70,7 @@
 	</button>
 
 	{#if !collapsed && children}
-		<div
-			class="group-content"
-			role="list"
-			transition:slide={{ duration: transitionDuration }}
-		>
+		<div class="group-content" role="list" transition:slide={{ duration: transitionDuration }}>
 			{@render children()}
 		</div>
 	{/if}

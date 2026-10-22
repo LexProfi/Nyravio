@@ -40,8 +40,8 @@
 	<h2 id="onboarding-title" class="welcome-title">Welcome to Nyravio</h2>
 
 	<p class="welcome-description">
-		Your AI workspace for conversations, research, and knowledge management.
-		Let's set a few things up to get you started.
+		Your AI workspace for conversations, research, and knowledge management. Let's set a few things
+		up to get you started.
 	</p>
 
 	<div class="welcome-action">

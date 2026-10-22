@@ -168,12 +168,14 @@
 			{:else if activeTab === 'settings'}
 				<div id="tabpanel-settings" role="tabpanel" aria-labelledby="tab-settings">
 					{#if isOwner}
-						<form class="settings-form" onsubmit={(e) => { e.preventDefault(); handleSaveSettings(); }}>
-							<Input
-								label="Project name"
-								bind:value={editName}
-								maxlength={255}
-							/>
+						<form
+							class="settings-form"
+							onsubmit={(e) => {
+								e.preventDefault();
+								handleSaveSettings();
+							}}
+						>
+							<Input label="Project name" bind:value={editName} maxlength={255} />
 							<div class="textarea-group">
 								<label for="edit-description" class="textarea-label">Description</label>
 								<textarea
@@ -181,11 +183,15 @@
 									class="textarea-field"
 									bind:value={editDescription}
 									maxlength={5000}
-									rows={4}
-								></textarea>
+									rows={4}></textarea>
 							</div>
 							<div class="form-actions">
-								<Button variant="primary" size="sm" onclick={handleSaveSettings} disabled={isSaving}>
+								<Button
+									variant="primary"
+									size="sm"
+									onclick={handleSaveSettings}
+									disabled={isSaving}
+								>
 									{isSaving ? 'Saving...' : 'Save changes'}
 								</Button>
 							</div>
@@ -211,11 +217,7 @@
 										Permanently delete this project and all its data.
 									</span>
 								</div>
-								<Button
-									variant="destructive"
-									size="sm"
-									onclick={() => (showDelete = true)}
-								>
+								<Button variant="destructive" size="sm" onclick={() => (showDelete = true)}>
 									Delete
 								</Button>
 							</div>

@@ -20,8 +20,20 @@ import CreateProjectDialog from '../CreateProjectDialog.svelte';
 
 vi.mock('#lib/projects/store.svelte.ts', () => ({
 	projectStore: {
-		get isCreating() { return false; },
-		createProject: vi.fn().mockResolvedValue({ id: 'new-p1', name: 'Test', ownerId: 'u1', description: null, archived: false, settings: null, memberCount: 1, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' })
+		get isCreating() {
+			return false;
+		},
+		createProject: vi.fn().mockResolvedValue({
+			id: 'new-p1',
+			name: 'Test',
+			ownerId: 'u1',
+			description: null,
+			archived: false,
+			settings: null,
+			memberCount: 1,
+			createdAt: '2026-01-01T00:00:00Z',
+			updatedAt: '2026-01-01T00:00:00Z'
+		})
 	}
 }));
 

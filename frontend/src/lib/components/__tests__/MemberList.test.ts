@@ -31,8 +31,20 @@ afterEach(() => {
 });
 
 const members = [
-	{ id: 'm1', projectId: 'p1', userId: 'user-1', roleLabel: 'Owner', joinedAt: '2026-01-01T00:00:00Z' },
-	{ id: 'm2', projectId: 'p1', userId: 'user-2', roleLabel: 'Member', joinedAt: '2026-01-02T00:00:00Z' }
+	{
+		id: 'm1',
+		projectId: 'p1',
+		userId: 'user-1',
+		roleLabel: 'Owner',
+		joinedAt: '2026-01-01T00:00:00Z'
+	},
+	{
+		id: 'm2',
+		projectId: 'p1',
+		userId: 'user-2',
+		roleLabel: 'Member',
+		joinedAt: '2026-01-02T00:00:00Z'
+	}
 ];
 
 describe('MemberList', () => {

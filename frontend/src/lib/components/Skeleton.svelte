@@ -26,14 +26,7 @@
 	} = $props();
 </script>
 
-<div
-	class="skeleton"
-	class:rounded
-	class:circle
-	style:width
-	style:height
-	aria-hidden="true"
-></div>
+<div class="skeleton" class:rounded class:circle style:width style:height aria-hidden="true"></div>
 
 <style>
 	.skeleton {

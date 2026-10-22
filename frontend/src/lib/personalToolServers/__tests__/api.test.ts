@@ -97,7 +97,15 @@ describe('personal tool server api', () => {
 	});
 
 	it('verifyPersonalToolServer posts to id/verify', async () => {
-		const verifyData = { success: true, toolCount: 3, responseTimeMs: 42, tools: [], serverName: 'Test', serverVersion: '1.0', errorMessage: null };
+		const verifyData = {
+			success: true,
+			toolCount: 3,
+			responseTimeMs: 42,
+			tools: [],
+			serverName: 'Test',
+			serverVersion: '1.0',
+			errorMessage: null
+		};
 		mockPost.mockResolvedValue(verifyData);
 		const result = await verifyPersonalToolServer('s1');
 		expect(mockPost).toHaveBeenCalledWith('/api/user/tool-servers/s1/verify');
@@ -105,7 +113,11 @@ describe('personal tool server api', () => {
 	});
 
 	it('discoverPersonalToolServerTools posts to id/discover', async () => {
-		const discovery = { serverId: 's1', serverName: 'Test', tools: [{ name: 'tool1', description: 'desc', inputSchema: null }] };
+		const discovery = {
+			serverId: 's1',
+			serverName: 'Test',
+			tools: [{ name: 'tool1', description: 'desc', inputSchema: null }]
+		};
 		mockPost.mockResolvedValue(discovery);
 		const result = await discoverPersonalToolServerTools('s1');
 		expect(mockPost).toHaveBeenCalledWith('/api/user/tool-servers/s1/discover');

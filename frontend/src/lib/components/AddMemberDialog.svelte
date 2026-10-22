@@ -101,7 +101,13 @@
 	>
 		<h2 id="add-member-title" class="dialog-title">Add member</h2>
 
-		<form class="dialog-form" onsubmit={(e) => { e.preventDefault(); handleSubmit(); }}>
+		<form
+			class="dialog-form"
+			onsubmit={(e) => {
+				e.preventDefault();
+				handleSubmit();
+			}}
+		>
 			<Input
 				label="User ID"
 				placeholder="Enter user ID"

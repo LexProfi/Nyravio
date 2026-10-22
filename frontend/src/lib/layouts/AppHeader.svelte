@@ -88,11 +88,7 @@
 				</svg>
 				<span class="pill-name">{projectContext.projectName}</span>
 			</button>
-			<button
-				class="pill-close"
-				onclick={handleLeaveProject}
-				aria-label="Leave project context"
-			>
+			<button class="pill-close" onclick={handleLeaveProject} aria-label="Leave project context">
 				<svg
 					width="12"
 					height="12"

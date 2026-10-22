@@ -45,5 +45,4 @@ export interface UpdateProjectPayload {
 }
 
 export type WorkspaceContext =
-	| { type: 'personal' }
-	| { type: 'project'; projectId: string; projectName: string };
+	{ type: 'personal' } | { type: 'project'; projectId: string; projectName: string };

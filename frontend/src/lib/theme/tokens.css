@@ -144,7 +144,7 @@
 	--color-state-selected-bg: var(--color-accent-subtle-bg);
 	--color-state-focus-bg: oklch(0.25 0.03 250 / 0.5);
 	--color-state-disabled-bg: oklch(0.22 0 0);
-	--color-state-disabled-fg: oklch(0.40 0 0);
+	--color-state-disabled-fg: oklch(0.4 0 0);
 
 	--color-search-match-bg: oklch(0.48 0.1 85);
 	--color-search-match-active-bg: oklch(0.6 0.14 55);

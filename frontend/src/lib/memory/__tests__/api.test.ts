@@ -26,9 +26,21 @@ vi.mock('#lib/api/client.ts', () => ({
 
 import { api } from '#lib/api/client.ts';
 import {
-	listFacts, createFact, updateFact, deleteFact, batchForget, getStats,
-	getTags, addTag, removeTag, bulkAddTag, bulkRemoveTag, renameTag, deleteTag,
-	exportFacts, importFacts
+	listFacts,
+	createFact,
+	updateFact,
+	deleteFact,
+	batchForget,
+	getStats,
+	getTags,
+	addTag,
+	removeTag,
+	bulkAddTag,
+	bulkRemoveTag,
+	renameTag,
+	deleteTag,
+	exportFacts,
+	importFacts
 } from '../api.ts';
 
 const mockGet = api.get as ReturnType<typeof vi.fn>;
@@ -42,7 +54,13 @@ beforeEach(() => {
 
 describe('memory api', () => {
 	it('listFacts builds correct query params', async () => {
-		mockGet.mockResolvedValue({ content: [], totalElements: 0, totalPages: 0, number: 0, size: 20 });
+		mockGet.mockResolvedValue({
+			content: [],
+			totalElements: 0,
+			totalPages: 0,
+			number: 0,
+			size: 20
+		});
 		await listFacts({ page: 1, size: 10, search: 'hello', category: 'identity' });
 		const call = mockGet.mock.calls[0][0] as string;
 		expect(call).toContain('/api/memory/facts?');
@@ -53,7 +71,13 @@ describe('memory api', () => {
 	});
 
 	it('listFacts defaults to page 0 size 20', async () => {
-		mockGet.mockResolvedValue({ content: [], totalElements: 0, totalPages: 0, number: 0, size: 20 });
+		mockGet.mockResolvedValue({
+			content: [],
+			totalElements: 0,
+			totalPages: 0,
+			number: 0,
+			size: 20
+		});
 		await listFacts({});
 		const call = mockGet.mock.calls[0][0] as string;
 		expect(call).toContain('page=0');
@@ -61,7 +85,13 @@ describe('memory api', () => {
 	});
 
 	it('listFacts omits empty search and category', async () => {
-		mockGet.mockResolvedValue({ content: [], totalElements: 0, totalPages: 0, number: 0, size: 20 });
+		mockGet.mockResolvedValue({
+			content: [],
+			totalElements: 0,
+			totalPages: 0,
+			number: 0,
+			size: 20
+		});
 		await listFacts({});
 		const call = mockGet.mock.calls[0][0] as string;
 		expect(call).not.toContain('search=');
@@ -72,7 +102,10 @@ describe('memory api', () => {
 		const fact = { id: '1', content: 'test', category: 'general' };
 		mockPost.mockResolvedValue(fact);
 		const result = await createFact({ content: 'test', category: 'general' });
-		expect(mockPost).toHaveBeenCalledWith('/api/memory/facts', { content: 'test', category: 'general' });
+		expect(mockPost).toHaveBeenCalledWith('/api/memory/facts', {
+			content: 'test',
+			category: 'general'
+		});
 		expect(result).toEqual(fact);
 	});
 
@@ -80,7 +113,10 @@ describe('memory api', () => {
 		const fact = { id: '1', content: 'updated', category: 'identity' };
 		mockPut.mockResolvedValue(fact);
 		const result = await updateFact('1', { content: 'updated', category: 'identity' });
-		expect(mockPut).toHaveBeenCalledWith('/api/memory/facts/1', { content: 'updated', category: 'identity' });
+		expect(mockPut).toHaveBeenCalledWith('/api/memory/facts/1', {
+			content: 'updated',
+			category: 'identity'
+		});
 		expect(result).toEqual(fact);
 	});
 
@@ -129,14 +165,20 @@ describe('memory api', () => {
 	it('bulkAddTag posts to bulk-add-tag', async () => {
 		mockPost.mockResolvedValue({ updated: 3 });
 		const result = await bulkAddTag(['a', 'b', 'c'], 'tag1');
-		expect(mockPost).toHaveBeenCalledWith('/api/memory/facts/bulk-add-tag', { factIds: ['a', 'b', 'c'], tag: 'tag1' });
+		expect(mockPost).toHaveBeenCalledWith('/api/memory/facts/bulk-add-tag', {
+			factIds: ['a', 'b', 'c'],
+			tag: 'tag1'
+		});
 		expect(result.updated).toBe(3);
 	});
 
 	it('bulkRemoveTag posts to bulk-remove-tag', async () => {
 		mockPost.mockResolvedValue({ updated: 2 });
 		const result = await bulkRemoveTag(['a', 'b'], 'tag1');
-		expect(mockPost).toHaveBeenCalledWith('/api/memory/facts/bulk-remove-tag', { factIds: ['a', 'b'], tag: 'tag1' });
+		expect(mockPost).toHaveBeenCalledWith('/api/memory/facts/bulk-remove-tag', {
+			factIds: ['a', 'b'],
+			tag: 'tag1'
+		});
 		expect(result.updated).toBe(2);
 	});
 
@@ -168,7 +210,10 @@ describe('memory api', () => {
 			conflictStrategy: 'skip',
 			facts: []
 		});
-		expect(mockPost).toHaveBeenCalledWith('/api/memory/import', expect.objectContaining({ version: 1, conflictStrategy: 'skip' }));
+		expect(mockPost).toHaveBeenCalledWith(
+			'/api/memory/import',
+			expect.objectContaining({ version: 1, conflictStrategy: 'skip' })
+		);
 		expect(result.imported).toBe(10);
 	});
 });

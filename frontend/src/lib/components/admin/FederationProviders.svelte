@@ -209,7 +209,9 @@
 		</div>
 	{:else}
 		<div class="section-toolbar">
-			<span class="provider-count">{providers.length} provider{providers.length !== 1 ? 's' : ''}</span>
+			<span class="provider-count"
+				>{providers.length} provider{providers.length !== 1 ? 's' : ''}</span
+			>
 			<Button variant="primary" size="sm" onclick={openAdd}>Add provider</Button>
 		</div>
 
@@ -242,8 +244,14 @@
 							{/if}
 						</div>
 						<div class="provider-actions">
-							<button type="button" class="action-link" onclick={() => openEdit(provider)}>Edit</button>
-							<button type="button" class="action-link destructive" onclick={() => confirmDelete(provider)}>Delete</button>
+							<button type="button" class="action-link" onclick={() => openEdit(provider)}
+								>Edit</button
+							>
+							<button
+								type="button"
+								class="action-link destructive"
+								onclick={() => confirmDelete(provider)}>Delete</button
+							>
 						</div>
 					</div>
 				{/each}
@@ -254,7 +262,14 @@
 			<div class="form-overlay">
 				<div class="form-card">
 					<h3 class="form-title">{editingId ? 'Edit provider' : 'Add provider'}</h3>
-					<form onsubmit={(e) => { e.preventDefault(); handleSave(); }} class="form-body" novalidate>
+					<form
+						onsubmit={(e) => {
+							e.preventDefault();
+							handleSave();
+						}}
+						class="form-body"
+						novalidate
+					>
 						<div class="form-row">
 							<label class="form-label" for="fed-name">Provider name *</label>
 							<input id="fed-name" type="text" class="form-input" bind:value={formName} required />
@@ -276,24 +291,52 @@
 						{#if formProtocol === 'OIDC'}
 							<div class="form-row">
 								<label class="form-label" for="fed-issuer">Issuer URL</label>
-								<input id="fed-issuer" type="url" class="form-input" bind:value={formIssuerUrl} placeholder="https://accounts.example.com" />
+								<input
+									id="fed-issuer"
+									type="url"
+									class="form-input"
+									bind:value={formIssuerUrl}
+									placeholder="https://accounts.example.com"
+								/>
 							</div>
 							<div class="form-row">
 								<label class="form-label" for="fed-client-id">Client ID</label>
-								<input id="fed-client-id" type="text" class="form-input" bind:value={formClientId} />
+								<input
+									id="fed-client-id"
+									type="text"
+									class="form-input"
+									bind:value={formClientId}
+								/>
 							</div>
 							<div class="form-row">
 								<label class="form-label" for="fed-client-secret">Client secret</label>
-								<input id="fed-client-secret" type="password" class="form-input" bind:value={formClientSecret} placeholder={editingId ? '(unchanged if empty)' : ''} />
+								<input
+									id="fed-client-secret"
+									type="password"
+									class="form-input"
+									bind:value={formClientSecret}
+									placeholder={editingId ? '(unchanged if empty)' : ''}
+								/>
 							</div>
 							<div class="form-row">
 								<label class="form-label" for="fed-scopes">Scopes</label>
-								<input id="fed-scopes" type="text" class="form-input" bind:value={formScopes} placeholder="openid profile email" />
+								<input
+									id="fed-scopes"
+									type="text"
+									class="form-input"
+									bind:value={formScopes}
+									placeholder="openid profile email"
+								/>
 							</div>
 						{:else}
 							<div class="form-row">
 								<label class="form-label" for="fed-idp-entity">IdP Entity ID</label>
-								<input id="fed-idp-entity" type="text" class="form-input" bind:value={formIdpEntityId} />
+								<input
+									id="fed-idp-entity"
+									type="text"
+									class="form-input"
+									bind:value={formIdpEntityId}
+								/>
 							</div>
 							<div class="form-row">
 								<label class="form-label" for="fed-idp-sso">IdP SSO URL</label>
@@ -301,21 +344,43 @@
 							</div>
 							<div class="form-row">
 								<label class="form-label" for="fed-sp-entity">SP Entity ID</label>
-								<input id="fed-sp-entity" type="text" class="form-input" bind:value={formSpEntityId} />
+								<input
+									id="fed-sp-entity"
+									type="text"
+									class="form-input"
+									bind:value={formSpEntityId}
+								/>
 							</div>
 							<div class="form-row">
 								<label class="form-label" for="fed-idp-certs">IdP Certificates</label>
-								<textarea id="fed-idp-certs" class="form-textarea" bind:value={formIdpCertificates} rows={3} placeholder="PEM-encoded certificate"></textarea>
+								<textarea
+									id="fed-idp-certs"
+									class="form-textarea"
+									bind:value={formIdpCertificates}
+									rows={3}
+									placeholder="PEM-encoded certificate"></textarea>
 							</div>
 						{/if}
 
 						<div class="form-row">
 							<label class="form-label" for="fed-email-attr">Email attribute</label>
-							<input id="fed-email-attr" type="text" class="form-input" bind:value={formEmailAttr} placeholder="email" />
+							<input
+								id="fed-email-attr"
+								type="text"
+								class="form-input"
+								bind:value={formEmailAttr}
+								placeholder="email"
+							/>
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="fed-display-attr">Display name attribute</label>
-							<input id="fed-display-attr" type="text" class="form-input" bind:value={formDisplayNameAttr} placeholder="name" />
+							<input
+								id="fed-display-attr"
+								type="text"
+								class="form-input"
+								bind:value={formDisplayNameAttr}
+								placeholder="name"
+							/>
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="fed-role-attr">Role attribute</label>
@@ -323,7 +388,13 @@
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="fed-default-role">Default role</label>
-							<input id="fed-default-role" type="text" class="form-input" bind:value={formDefaultRole} placeholder="USER" />
+							<input
+								id="fed-default-role"
+								type="text"
+								class="form-input"
+								bind:value={formDefaultRole}
+								placeholder="USER"
+							/>
 						</div>
 						<div class="form-row form-row-check">
 							<label class="form-label">
@@ -334,7 +405,13 @@
 
 						<div class="form-actions">
 							<Button variant="secondary" size="sm" onclick={closeForm}>Cancel</Button>
-							<Button variant="primary" size="sm" type="submit" disabled={!canSave} loading={saving}>
+							<Button
+								variant="primary"
+								size="sm"
+								type="submit"
+								disabled={!canSave}
+								loading={saving}
+							>
 								{editingId ? 'Save changes' : 'Create'}
 							</Button>
 						</div>

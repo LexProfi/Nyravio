@@ -40,9 +40,7 @@ export const adminApi = {
 		return api.get<FederationProviderResponse>(`${FEDERATION_BASE}/${encodeURIComponent(id)}`);
 	},
 
-	createFederationProvider(
-		req: FederationProviderRequest
-	): Promise<FederationProviderResponse> {
+	createFederationProvider(req: FederationProviderRequest): Promise<FederationProviderResponse> {
 		return api.post<FederationProviderResponse>(FEDERATION_BASE, req);
 	},
 
@@ -50,10 +48,7 @@ export const adminApi = {
 		id: string,
 		req: FederationProviderRequest
 	): Promise<FederationProviderResponse> {
-		return api.put<FederationProviderResponse>(
-			`${FEDERATION_BASE}/${encodeURIComponent(id)}`,
-			req
-		);
+		return api.put<FederationProviderResponse>(`${FEDERATION_BASE}/${encodeURIComponent(id)}`, req);
 	},
 
 	deleteFederationProvider(id: string): Promise<void> {
@@ -70,10 +65,7 @@ export const adminApi = {
 		);
 	},
 
-	getTelemetry(params?: {
-		limit?: number;
-		groupByModel?: boolean;
-	}): Promise<TelemetryResponse> {
+	getTelemetry(params?: { limit?: number; groupByModel?: boolean }): Promise<TelemetryResponse> {
 		const searchParams = new URLSearchParams();
 		if (params?.limit !== undefined) searchParams.set('limit', String(params.limit));
 		if (params?.groupByModel) searchParams.set('group-by-model', 'true');
@@ -94,10 +86,7 @@ export const adminApi = {
 	},
 
 	updateToolServer(id: string, req: ToolServerRequest): Promise<ToolServerResponse> {
-		return api.put<ToolServerResponse>(
-			`${TOOL_SERVERS_BASE}/${encodeURIComponent(id)}`,
-			req
-		);
+		return api.put<ToolServerResponse>(`${TOOL_SERVERS_BASE}/${encodeURIComponent(id)}`, req);
 	},
 
 	deleteToolServer(id: string): Promise<void> {
@@ -111,20 +100,14 @@ export const adminApi = {
 	},
 
 	discoverToolServerTools(id: string): Promise<ToolDiscoveryResponse> {
-		return api.get<ToolDiscoveryResponse>(
-			`${TOOL_SERVERS_BASE}/${encodeURIComponent(id)}/tools`
-		);
+		return api.get<ToolDiscoveryResponse>(`${TOOL_SERVERS_BASE}/${encodeURIComponent(id)}/tools`);
 	},
 
 	getToolServerHealth(id: string): Promise<HealthCheckResponse> {
-		return api.get<HealthCheckResponse>(
-			`${TOOL_SERVERS_BASE}/${encodeURIComponent(id)}/health`
-		);
+		return api.get<HealthCheckResponse>(`${TOOL_SERVERS_BASE}/${encodeURIComponent(id)}/health`);
 	},
 
 	checkToolServerHealth(id: string): Promise<HealthCheckResponse> {
-		return api.post<HealthCheckResponse>(
-			`${TOOL_SERVERS_BASE}/${encodeURIComponent(id)}/health`
-		);
+		return api.post<HealthCheckResponse>(`${TOOL_SERVERS_BASE}/${encodeURIComponent(id)}/health`);
 	}
 };

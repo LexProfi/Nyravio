@@ -61,7 +61,14 @@
 		<p class="subsection-desc">
 			Unlock a user account that has been locked due to failed login attempts.
 		</p>
-		<form onsubmit={(e) => { e.preventDefault(); handleUnlock(); }} class="inline-form" novalidate>
+		<form
+			onsubmit={(e) => {
+				e.preventDefault();
+				handleUnlock();
+			}}
+			class="inline-form"
+			novalidate
+		>
 			<input
 				type="text"
 				class="user-input"
@@ -84,7 +91,14 @@
 	<div class="subsection">
 		<h4 class="subsection-title">View user instructions</h4>
 		<p class="subsection-desc">View custom AI instructions set by a specific user.</p>
-		<form onsubmit={(e) => { e.preventDefault(); handleViewInstructions(); }} class="inline-form" novalidate>
+		<form
+			onsubmit={(e) => {
+				e.preventDefault();
+				handleViewInstructions();
+			}}
+			class="inline-form"
+			novalidate
+		>
 			<input
 				type="text"
 				class="user-input"

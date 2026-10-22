@@ -41,10 +41,7 @@ export function updatePersonalToolServer(
 	id: string,
 	req: PersonalToolServerRequest
 ): Promise<PersonalToolServerResponse> {
-	return api.put<PersonalToolServerResponse>(
-		`${BASE}/${encodeURIComponent(id)}`,
-		req
-	);
+	return api.put<PersonalToolServerResponse>(`${BASE}/${encodeURIComponent(id)}`, req);
 }
 
 export function deletePersonalToolServer(id: string): Promise<void> {
@@ -52,15 +49,9 @@ export function deletePersonalToolServer(id: string): Promise<void> {
 }
 
 export function verifyPersonalToolServer(id: string): Promise<ConnectionVerifyResponse> {
-	return api.post<ConnectionVerifyResponse>(
-		`${BASE}/${encodeURIComponent(id)}/verify`
-	);
+	return api.post<ConnectionVerifyResponse>(`${BASE}/${encodeURIComponent(id)}/verify`);
 }
 
-export function discoverPersonalToolServerTools(
-	id: string
-): Promise<ToolDiscoveryResponse> {
-	return api.post<ToolDiscoveryResponse>(
-		`${BASE}/${encodeURIComponent(id)}/discover`
-	);
+export function discoverPersonalToolServerTools(id: string): Promise<ToolDiscoveryResponse> {
+	return api.post<ToolDiscoveryResponse>(`${BASE}/${encodeURIComponent(id)}/discover`);
 }

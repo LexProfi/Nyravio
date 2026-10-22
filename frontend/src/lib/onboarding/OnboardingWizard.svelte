@@ -38,9 +38,7 @@
 		((onboardingStore.currentStepIndex + 1) / ONBOARDING_STEPS.length) * 100
 	);
 	const isFirstStep = $derived(onboardingStore.currentStepIndex === 0);
-	const isLastStep = $derived(
-		onboardingStore.currentStepIndex === ONBOARDING_STEPS.length - 1
-	);
+	const isLastStep = $derived(onboardingStore.currentStepIndex === ONBOARDING_STEPS.length - 1);
 
 	$effect(() => {
 		if (!onboardingStore.isActive) return;
@@ -124,9 +122,7 @@
 		<div class="wizard-footer">
 			<div class="footer-left">
 				{#if !isFirstStep}
-					<Button variant="secondary" size="sm" onclick={onboardingStore.previousStep}>
-						Back
-					</Button>
+					<Button variant="secondary" size="sm" onclick={onboardingStore.previousStep}>Back</Button>
 				{/if}
 			</div>
 			<span class="step-indicator" aria-live="polite">

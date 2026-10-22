@@ -41,7 +41,9 @@
 
 	const shareId = $derived(thread?.shareId ?? null);
 	const shareUrl = $derived(
-		shareId ? `${typeof window !== 'undefined' ? window.location.origin : ''}/shared/${shareId}` : ''
+		shareId
+			? `${typeof window !== 'undefined' ? window.location.origin : ''}/shared/${shareId}`
+			: ''
 	);
 
 	$effect(() => {

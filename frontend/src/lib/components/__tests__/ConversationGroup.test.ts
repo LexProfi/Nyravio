@@ -18,7 +18,11 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/svelte';
 
 vi.mock('#lib/stores/reducedMotion.svelte.ts', () => ({
-	reducedMotionStore: { get active() { return true; } }
+	reducedMotionStore: {
+		get active() {
+			return true;
+		}
+	}
 }));
 
 import ConversationGroup from '../ConversationGroup.svelte';

@@ -19,18 +19,28 @@ import { render, screen, fireEvent, cleanup } from '@testing-library/svelte';
 import ContextSwitcher from '../ContextSwitcher.svelte';
 
 let mockProjects: { id: string; name: string }[] = [];
-let mockActiveContext: { type: string; projectId?: string; projectName?: string } = { type: 'personal' };
+let mockActiveContext: { type: string; projectId?: string; projectName?: string } = {
+	type: 'personal'
+};
 
 vi.mock('#lib/projects/store.svelte.ts', () => ({
 	projectStore: {
-		get projects() { return mockProjects; },
-		get activeContext() { return mockActiveContext; },
+		get projects() {
+			return mockProjects;
+		},
+		get activeContext() {
+			return mockActiveContext;
+		},
 		setContext: vi.fn()
 	}
 }));
 
 vi.mock('#lib/stores/reducedMotion.svelte.ts', () => ({
-	reducedMotionStore: { get active() { return true; } }
+	reducedMotionStore: {
+		get active() {
+			return true;
+		}
+	}
 }));
 
 afterEach(() => {
@@ -38,8 +48,28 @@ afterEach(() => {
 });
 
 const sampleProjects = [
-	{ id: 'p1', name: 'Project Alpha', archived: false, ownerId: 'u1', description: null, settings: null, memberCount: 2, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-02T00:00:00Z' },
-	{ id: 'p2', name: 'Project Beta', archived: false, ownerId: 'u1', description: null, settings: null, memberCount: 1, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-02T00:00:00Z' }
+	{
+		id: 'p1',
+		name: 'Project Alpha',
+		archived: false,
+		ownerId: 'u1',
+		description: null,
+		settings: null,
+		memberCount: 2,
+		createdAt: '2026-01-01T00:00:00Z',
+		updatedAt: '2026-01-02T00:00:00Z'
+	},
+	{
+		id: 'p2',
+		name: 'Project Beta',
+		archived: false,
+		ownerId: 'u1',
+		description: null,
+		settings: null,
+		memberCount: 1,
+		createdAt: '2026-01-01T00:00:00Z',
+		updatedAt: '2026-01-02T00:00:00Z'
+	}
 ];
 
 const baseProps = {

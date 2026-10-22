@@ -37,16 +37,13 @@ async function loadServers(): Promise<void> {
 	}
 }
 
-async function createServer(
-	req: PersonalToolServerRequest
-): Promise<PersonalToolServerResponse> {
+async function createServer(req: PersonalToolServerRequest): Promise<PersonalToolServerResponse> {
 	try {
 		const created = await personalApi.createPersonalToolServer(req);
 		await loadServers();
 		return created;
 	} catch (e) {
-		const msg =
-			e instanceof Error ? e.message : 'Failed to create tool server.';
+		const msg = e instanceof Error ? e.message : 'Failed to create tool server.';
 		throw new Error(msg, { cause: e });
 	}
 }
@@ -63,8 +60,7 @@ async function updateServer(
 		}
 		return updated;
 	} catch (e) {
-		const msg =
-			e instanceof Error ? e.message : 'Failed to update tool server.';
+		const msg = e instanceof Error ? e.message : 'Failed to update tool server.';
 		throw new Error(msg, { cause: e });
 	}
 }
@@ -78,15 +74,11 @@ async function deleteServer(id: string): Promise<void> {
 	}
 }
 
-async function verifyServer(
-	id: string
-): Promise<ConnectionVerifyResponse> {
+async function verifyServer(id: string): Promise<ConnectionVerifyResponse> {
 	return personalApi.verifyPersonalToolServer(id);
 }
 
-async function discoverTools(
-	id: string
-): Promise<ToolDiscoveryResponse> {
+async function discoverTools(id: string): Promise<ToolDiscoveryResponse> {
 	return personalApi.discoverPersonalToolServerTools(id);
 }
 

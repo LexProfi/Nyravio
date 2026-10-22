@@ -138,7 +138,11 @@
 				</svg>
 			{/if}
 			<span class="conv-title">{displayTitle}</span>
-			<time class="conv-time" datetime={thread.updatedAt} title={new Date(thread.updatedAt).toLocaleString()}>
+			<time
+				class="conv-time"
+				datetime={thread.updatedAt}
+				title={new Date(thread.updatedAt).toLocaleString()}
+			>
 				{relativeTime}
 			</time>
 		</button>

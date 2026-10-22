@@ -24,10 +24,18 @@ let mockProgress = { current: 1, total: 5 };
 
 vi.mock('#lib/onboarding/store.svelte.ts', () => ({
 	onboardingStore: {
-		get isActive() { return mockIsActive; },
-		get currentStep() { return mockCurrentStep; },
-		get currentStepIndex() { return mockCurrentStepIndex; },
-		get progress() { return mockProgress; },
+		get isActive() {
+			return mockIsActive;
+		},
+		get currentStep() {
+			return mockCurrentStep;
+		},
+		get currentStepIndex() {
+			return mockCurrentStepIndex;
+		},
+		get progress() {
+			return mockProgress;
+		},
 		completeStep: vi.fn(),
 		nextStep: vi.fn(),
 		previousStep: vi.fn(),
@@ -39,7 +47,9 @@ vi.mock('#lib/onboarding/store.svelte.ts', () => ({
 
 vi.mock('#lib/stores/reducedMotion.svelte.ts', () => ({
 	reducedMotionStore: {
-		get active() { return true; }
+		get active() {
+			return true;
+		}
 	}
 }));
 

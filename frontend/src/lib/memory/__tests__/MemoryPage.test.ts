@@ -81,23 +81,57 @@ const mockImportMemories = vi.fn();
 
 vi.mock('#lib/memory/store.svelte.ts', () => ({
 	memoryStore: {
-		get facts() { return mockFacts; },
-		get stats() { return mockStats; },
-		get isLoading() { return mockIsLoading; },
-		get isLoadingStats() { return false; },
-		get error() { return mockError; },
-		get totalElements() { return mockTotalElements; },
-		get totalPages() { return mockTotalPages; },
-		get currentPage() { return mockCurrentPage; },
-		get pageSize() { return 20; },
-		get searchQuery() { return mockSearchQuery; },
-		get categoryFilter() { return mockCategoryFilter; },
-		get sortOption() { return mockSortOption; },
-		get tagFilter() { return mockTagFilter; },
-		get allTags() { return mockAllTags; },
-		get viewMode() { return mockViewMode; },
-		get selectedIds() { return mockSelectedIds; },
-		get hasSelection() { return mockSelectedIds.size > 0; },
+		get facts() {
+			return mockFacts;
+		},
+		get stats() {
+			return mockStats;
+		},
+		get isLoading() {
+			return mockIsLoading;
+		},
+		get isLoadingStats() {
+			return false;
+		},
+		get error() {
+			return mockError;
+		},
+		get totalElements() {
+			return mockTotalElements;
+		},
+		get totalPages() {
+			return mockTotalPages;
+		},
+		get currentPage() {
+			return mockCurrentPage;
+		},
+		get pageSize() {
+			return 20;
+		},
+		get searchQuery() {
+			return mockSearchQuery;
+		},
+		get categoryFilter() {
+			return mockCategoryFilter;
+		},
+		get sortOption() {
+			return mockSortOption;
+		},
+		get tagFilter() {
+			return mockTagFilter;
+		},
+		get allTags() {
+			return mockAllTags;
+		},
+		get viewMode() {
+			return mockViewMode;
+		},
+		get selectedIds() {
+			return mockSelectedIds;
+		},
+		get hasSelection() {
+			return mockSelectedIds.size > 0;
+		},
 		loadFacts: mockLoadFacts,
 		loadStats: mockLoadStats,
 		loadTags: mockLoadTags,
@@ -141,11 +175,19 @@ vi.mock('#lib/utils/time.ts', () => ({
 }));
 
 vi.mock('#lib/stores/displaySettings.svelte.ts', () => ({
-	displaySettingsStore: { get timestampFormat() { return 'relative'; } }
+	displaySettingsStore: {
+		get timestampFormat() {
+			return 'relative';
+		}
+	}
 }));
 
 vi.mock('#lib/stores/reducedMotion.svelte.ts', () => ({
-	reducedMotionStore: { get active() { return true; } }
+	reducedMotionStore: {
+		get active() {
+			return true;
+		}
+	}
 }));
 
 const importPage = () => import('../../../routes/(app)/memory/+page.svelte');
@@ -202,7 +244,12 @@ describe('Memory Page', () => {
 	it('renders fact list', async () => {
 		mockFacts = [
 			makeFact({ id: 'f1', content: 'I prefer dark mode', category: 'preference' }),
-			makeFact({ id: 'f2', content: 'I am a senior engineer', category: 'profession', createdAt: '2026-01-02T00:00:00Z' })
+			makeFact({
+				id: 'f2',
+				content: 'I am a senior engineer',
+				category: 'profession',
+				createdAt: '2026-01-02T00:00:00Z'
+			})
 		];
 		mockTotalElements = 2;
 		const Page = (await importPage()).default;
@@ -294,7 +341,9 @@ describe('Memory Page', () => {
 		const selects = container.querySelectorAll('.memory-toolbar-select');
 		expect(selects.length).toBe(2);
 		expect(selects[0].querySelector('option[value=""]')?.textContent).toBe('All categories');
-		expect(selects[1].querySelector('option[value="createdAt,desc"]')?.textContent).toBe('Newest first');
+		expect(selects[1].querySelector('option[value="createdAt,desc"]')?.textContent).toBe(
+			'Newest first'
+		);
 	});
 
 	it('shows source indicator on facts', async () => {
@@ -323,7 +372,10 @@ describe('Memory Page', () => {
 			totalFacts: 10,
 			maxFacts: 500,
 			categoryCounts: {},
-			topTags: [{ tag: 'coding', count: 5 }, { tag: 'design', count: 3 }],
+			topTags: [
+				{ tag: 'coding', count: 5 },
+				{ tag: 'design', count: 3 }
+			],
 			recentlyAdded: 0,
 			recentlyAccessed: 0
 		};

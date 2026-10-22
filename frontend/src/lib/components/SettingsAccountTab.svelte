@@ -41,10 +41,7 @@
 	let passwordError = $state('');
 	const passwordMatch = $derived(newPassword === confirmPassword);
 	const canChangePassword = $derived(
-		currentPassword.length > 0 &&
-		newPassword.length >= 8 &&
-		passwordMatch &&
-		!isChangingPassword
+		currentPassword.length > 0 && newPassword.length >= 8 && passwordMatch && !isChangingPassword
 	);
 
 	// Sessions
@@ -238,7 +235,12 @@
 							<div class="session-meta">
 								<span>{session.ipAddress}</span>
 								<span>&middot;</span>
-								<span>Active {formatTimestamp(session.lastActiveAt, displaySettingsStore.timestampFormat)}</span>
+								<span
+									>Active {formatTimestamp(
+										session.lastActiveAt,
+										displaySettingsStore.timestampFormat
+									)}</span
+								>
 							</div>
 						</div>
 						{#if !session.current}

@@ -58,7 +58,12 @@
 
 <div class="archived-page">
 	<div class="archived-header">
-		<button type="button" class="back-btn" onclick={() => goto('/')} aria-label="Back to conversations">
+		<button
+			type="button"
+			class="back-btn"
+			onclick={() => goto('/')}
+			aria-label="Back to conversations"
+		>
 			<svg
 				width="16"
 				height="16"
@@ -104,11 +109,7 @@
 						>
 							Restore
 						</Button>
-						<Button
-							variant="destructive"
-							size="sm"
-							onclick={() => handleDeleteRequest(thread)}
-						>
+						<Button variant="destructive" size="sm" onclick={() => handleDeleteRequest(thread)}>
 							Delete
 						</Button>
 					</div>

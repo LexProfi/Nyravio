@@ -433,9 +433,7 @@
 							class:tag-chip-active={memoryStore.tagFilter === tagItem.tag}
 							style:--tag-color={tagColor(tagItem.tag)}
 							onclick={() => {
-								memoryStore.setTagFilter(
-									memoryStore.tagFilter === tagItem.tag ? '' : tagItem.tag
-								);
+								memoryStore.setTagFilter(memoryStore.tagFilter === tagItem.tag ? '' : tagItem.tag);
 								memoryStore.loadFacts(0);
 							}}
 						>
@@ -512,7 +510,11 @@
 			{/each}
 		</select>
 
-		<select class="memory-toolbar-select" value={memoryStore.sortOption} onchange={handleSortChange}>
+		<select
+			class="memory-toolbar-select"
+			value={memoryStore.sortOption}
+			onchange={handleSortChange}
+		>
 			<option value="createdAt,desc">Newest first</option>
 			<option value="createdAt,asc">Oldest first</option>
 			<option value="updatedAt,desc">Recently updated</option>
@@ -527,7 +529,17 @@
 				onclick={() => memoryStore.setViewMode('list')}
 				aria-label="List view"
 			>
-				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+				<svg
+					width="16"
+					height="16"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
 					<line x1="8" y1="6" x2="21" y2="6" />
 					<line x1="8" y1="12" x2="21" y2="12" />
 					<line x1="8" y1="18" x2="21" y2="18" />
@@ -543,7 +555,17 @@
 				onclick={() => memoryStore.setViewMode('timeline')}
 				aria-label="Timeline view"
 			>
-				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+				<svg
+					width="16"
+					height="16"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
 					<circle cx="12" cy="12" r="10" />
 					<polyline points="12 6 12 12 16 14" />
 				</svg>
@@ -557,7 +579,9 @@
 			<Button variant="ghost" size="sm" onclick={() => memoryStore.selectAll()}>Select all</Button>
 			<Button variant="ghost" size="sm" onclick={() => memoryStore.clearSelection()}>Clear</Button>
 			<Button variant="ghost" size="sm" onclick={() => openBulkTagDialog('add')}>Add tag</Button>
-			<Button variant="ghost" size="sm" onclick={() => openBulkTagDialog('remove')}>Remove tag</Button>
+			<Button variant="ghost" size="sm" onclick={() => openBulkTagDialog('remove')}
+				>Remove tag</Button
+			>
 			<Button variant="destructive" size="sm" onclick={handleBatchDelete}>Forget selected</Button>
 		</div>
 	{/if}
@@ -626,7 +650,12 @@
 						{#each group.facts as fact (fact.id)}
 							<div class="timeline-card">
 								<div class="timeline-card-header">
-									<span class="timeline-card-source" class:source-ai={fact.source === 'ai'} class:source-manual={fact.source === 'manual'} class:source-edited={fact.source === 'user_corrected'}>
+									<span
+										class="timeline-card-source"
+										class:source-ai={fact.source === 'ai'}
+										class:source-manual={fact.source === 'manual'}
+										class:source-edited={fact.source === 'user_corrected'}
+									>
 										{sourceLabel(fact.source)}
 									</span>
 									<time class="timeline-card-date" datetime={fact.createdAt}>
@@ -696,7 +725,12 @@
 						<p class="memory-card-content">{fact.content}</p>
 						<div class="memory-card-meta">
 							<span class="memory-card-category">{categoryLabel(fact.category)}</span>
-							<span class="memory-card-source" class:source-ai={fact.source === 'ai'} class:source-manual={fact.source === 'manual'} class:source-edited={fact.source === 'user_corrected'}>
+							<span
+								class="memory-card-source"
+								class:source-ai={fact.source === 'ai'}
+								class:source-manual={fact.source === 'manual'}
+								class:source-edited={fact.source === 'user_corrected'}
+							>
 								{sourceLabel(fact.source)}
 							</span>
 							<time class="memory-card-date" datetime={fact.createdAt}>
@@ -720,8 +754,8 @@
 											type="button"
 											class="tag-remove"
 											onclick={() => handleRemoveTag(fact.id, tag)}
-											aria-label="Remove tag {tag}"
-										>&times;</button>
+											aria-label="Remove tag {tag}">&times;</button
+										>
 									</span>
 								{/each}
 								{#if tagInputFactId === fact.id}
@@ -731,8 +765,13 @@
 										placeholder="tag name"
 										bind:value={tagInputValue}
 										onkeydown={(e) => {
-											if (e.key === 'Enter') { e.preventDefault(); submitTag(); }
-											if (e.key === 'Escape') { tagInputFactId = null; }
+											if (e.key === 'Enter') {
+												e.preventDefault();
+												submitTag();
+											}
+											if (e.key === 'Escape') {
+												tagInputFactId = null;
+											}
 										}}
 									/>
 								{/if}
@@ -741,8 +780,8 @@
 										type="button"
 										class="tag-add-btn"
 										onclick={() => openTagInput(fact.id)}
-										aria-label="Add tag"
-									>+</button>
+										aria-label="Add tag">+</button
+									>
 								{/if}
 							</div>
 						{:else}
@@ -751,8 +790,8 @@
 									type="button"
 									class="tag-add-btn"
 									onclick={() => openTagInput(fact.id)}
-									aria-label="Add tag"
-								>+ tag</button>
+									aria-label="Add tag">+ tag</button
+								>
 							</div>
 						{/if}
 					</div>
@@ -796,7 +835,9 @@
 								aria-hidden="true"
 							>
 								<polyline points="3 6 5 6 21 6" />
-								<path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+								<path
+									d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
+								/>
 							</svg>
 						</button>
 					</div>
@@ -853,18 +894,12 @@
 					maxlength="2000"
 					placeholder="What should the AI remember about you?"
 					bind:value={formContent}
-					disabled={saving}
-				></textarea>
+					disabled={saving}></textarea>
 				<span class="form-char-count">{formContent.length} / 2000</span>
 			</div>
 			<div class="form-field">
 				<label for="fact-category" class="form-label">Category</label>
-				<select
-					id="fact-category"
-					class="form-select"
-					bind:value={formCategory}
-					disabled={saving}
-				>
+				<select id="fact-category" class="form-select" bind:value={formCategory} disabled={saving}>
 					<option value="">Auto-detect</option>
 					{#each KNOWN_CATEGORIES as cat (cat)}
 						<option value={cat}>{categoryLabel(cat)}</option>
@@ -884,9 +919,7 @@
 				<span class="form-hint">Comma-separated, max 10 tags</span>
 			</div>
 			<div class="form-actions">
-				<Button variant="secondary" size="sm" onclick={closeForm} disabled={saving}>
-					Cancel
-				</Button>
+				<Button variant="secondary" size="sm" onclick={closeForm} disabled={saving}>Cancel</Button>
 				<Button
 					type="submit"
 					variant="primary"
@@ -940,7 +973,12 @@
 <!-- Import dialog -->
 {#if showImportDialog}
 	<div class="form-backdrop" onclick={() => (showImportDialog = false)} role="presentation"></div>
-	<div class="form-dialog form-dialog-wide" role="dialog" aria-modal="true" aria-labelledby="import-title">
+	<div
+		class="form-dialog form-dialog-wide"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="import-title"
+	>
 		<h2 id="import-title" class="form-title">Import memories</h2>
 		<div class="form-body">
 			<div class="form-field">
@@ -961,7 +999,9 @@
 					<div class="import-preview-list">
 						{#each importPreview as entry, i (i)}
 							<div class="import-preview-item">
-								<span class="import-preview-content">{entry.content.slice(0, 80)}{entry.content.length > 80 ? '...' : ''}</span>
+								<span class="import-preview-content"
+									>{entry.content.slice(0, 80)}{entry.content.length > 80 ? '...' : ''}</span
+								>
 								<span class="import-preview-category">{categoryLabel(entry.category)}</span>
 							</div>
 						{/each}
@@ -1207,7 +1247,8 @@
 		font-size: var(--font-size-xs);
 		color: var(--tag-color, var(--color-text-secondary));
 		background: color-mix(in srgb, var(--tag-color, var(--color-text-secondary)) 10%, transparent);
-		border: 1px solid color-mix(in srgb, var(--tag-color, var(--color-border-subtle)) 30%, transparent);
+		border: 1px solid
+			color-mix(in srgb, var(--tag-color, var(--color-border-subtle)) 30%, transparent);
 		border-radius: var(--radius-full);
 		cursor: pointer;
 		transition:

@@ -261,8 +261,8 @@
 <div class="tools-tab">
 	<div class="tools-intro">
 		<p class="intro-text">
-			Connect your own tool servers to extend the AI with custom integrations.
-			Personal servers are private to your account.
+			Connect your own tool servers to extend the AI with custom integrations. Personal servers are
+			private to your account.
 		</p>
 	</div>
 
@@ -271,16 +271,19 @@
 	{:else if personalToolServerStore.error}
 		<div class="error-state">
 			<p>{personalToolServerStore.error}</p>
-			<Button variant="secondary" size="sm" onclick={() => personalToolServerStore.loadServers()}>Retry</Button>
+			<Button variant="secondary" size="sm" onclick={() => personalToolServerStore.loadServers()}
+				>Retry</Button
+			>
 		</div>
 	{:else}
 		<div class="section-toolbar">
 			<span class="server-count">
-				{personalToolServerStore.servers.length} / {MAX_SERVERS} server{personalToolServerStore.servers.length !== 1 ? 's' : ''}
+				{personalToolServerStore.servers.length} / {MAX_SERVERS} server{personalToolServerStore
+					.servers.length !== 1
+					? 's'
+					: ''}
 			</span>
-			<Button variant="primary" size="sm" onclick={openAdd} disabled={atLimit}>
-				Add server
-			</Button>
+			<Button variant="primary" size="sm" onclick={openAdd} disabled={atLimit}>Add server</Button>
 		</div>
 
 		{#if personalToolServerStore.servers.length === 0}
@@ -325,7 +328,9 @@
 									onchange={() => toggleEnabled(server)}
 									disabled={togglingId === server.id}
 								/>
-								<span class="sr-only">{server.enabled ? 'Disable' : 'Enable'} {server.displayName}</span>
+								<span class="sr-only"
+									>{server.enabled ? 'Disable' : 'Enable'} {server.displayName}</span
+								>
 							</label>
 						</div>
 						<div class="server-meta">
@@ -334,21 +339,47 @@
 								<span class="meta-item">{server.description}</span>
 							{/if}
 							<span class="meta-item">
-								Auth: {server.authStrategy === 'NONE' ? 'None' : server.authStrategy === 'BEARER_TOKEN' ? 'Bearer token' : 'Custom header'}
+								Auth: {server.authStrategy === 'NONE'
+									? 'None'
+									: server.authStrategy === 'BEARER_TOKEN'
+										? 'Bearer token'
+										: 'Custom header'}
 								{#if server.authCredentialRedacted}
 									({server.authCredentialRedacted})
 								{/if}
 							</span>
 						</div>
 						<div class="server-actions">
-							<button type="button" class="action-link" onclick={() => openEdit(server)} aria-label="Edit {server.displayName}">Edit</button>
-							<button type="button" class="action-link" onclick={() => handleVerify(server)} disabled={verifyingId === server.id} aria-label="Verify {server.displayName}">
+							<button
+								type="button"
+								class="action-link"
+								onclick={() => openEdit(server)}
+								aria-label="Edit {server.displayName}">Edit</button
+							>
+							<button
+								type="button"
+								class="action-link"
+								onclick={() => handleVerify(server)}
+								disabled={verifyingId === server.id}
+								aria-label="Verify {server.displayName}"
+							>
 								{verifyingId === server.id ? 'Verifying…' : 'Verify'}
 							</button>
-							<button type="button" class="action-link" onclick={() => handleDiscover(server)} disabled={discoveringId === server.id} aria-label="Discover tools from {server.displayName}">
+							<button
+								type="button"
+								class="action-link"
+								onclick={() => handleDiscover(server)}
+								disabled={discoveringId === server.id}
+								aria-label="Discover tools from {server.displayName}"
+							>
 								{discoveringId === server.id ? 'Discovering…' : 'Discover tools'}
 							</button>
-							<button type="button" class="action-link destructive" onclick={() => confirmDelete(server)} aria-label="Delete {server.displayName}">Delete</button>
+							<button
+								type="button"
+								class="action-link destructive"
+								onclick={() => confirmDelete(server)}
+								aria-label="Delete {server.displayName}">Delete</button
+							>
 						</div>
 
 						{#if verifyingId === server.id}
@@ -356,7 +387,11 @@
 						{/if}
 
 						{#if verifyResult?.serverId === server.id}
-							<div class="inline-panel" class:panel-success={verifyResult.data.success} class:panel-error={!verifyResult.data.success}>
+							<div
+								class="inline-panel"
+								class:panel-success={verifyResult.data.success}
+								class:panel-error={!verifyResult.data.success}
+							>
 								{#if verifyResult.data.success}
 									<div class="panel-header">
 										<span class="panel-title">Connection verified</span>
@@ -364,7 +399,10 @@
 									</div>
 									<div class="panel-body">
 										{#if verifyResult.data.serverName}
-											<span class="meta-item">Server: {verifyResult.data.serverName} {verifyResult.data.serverVersion ?? ''}</span>
+											<span class="meta-item"
+												>Server: {verifyResult.data.serverName}
+												{verifyResult.data.serverVersion ?? ''}</span
+											>
 										{/if}
 										<span class="meta-item">Tools: {verifyResult.data.toolCount}</span>
 										{#if verifyResult.data.tools.length > 0}
@@ -383,7 +421,11 @@
 										<span class="error-text">{verifyResult.data.errorMessage}</span>
 									</div>
 								{/if}
-								<button type="button" class="action-link dismiss-link" onclick={() => (verifyResult = null)}>Dismiss</button>
+								<button
+									type="button"
+									class="action-link dismiss-link"
+									onclick={() => (verifyResult = null)}>Dismiss</button
+								>
 							</div>
 						{/if}
 
@@ -394,7 +436,12 @@
 						{#if discoveryResult?.serverId === server.id}
 							<div class="inline-panel panel-success">
 								<div class="panel-header">
-									<span class="panel-title">Discovered {discoveryResult.data.tools.length} tool{discoveryResult.data.tools.length !== 1 ? 's' : ''}</span>
+									<span class="panel-title"
+										>Discovered {discoveryResult.data.tools.length} tool{discoveryResult.data.tools
+											.length !== 1
+											? 's'
+											: ''}</span
+									>
 								</div>
 								<div class="panel-body">
 									{#each discoveryResult.data.tools as tool (tool.name)}
@@ -402,7 +449,11 @@
 											<div class="discovered-tool-header">
 												<span class="discovered-tool-name">{tool.name}</span>
 												{#if tool.inputSchema}
-													<button type="button" class="action-link" onclick={() => toggleSchema(tool.name)}>
+													<button
+														type="button"
+														class="action-link"
+														onclick={() => toggleSchema(tool.name)}
+													>
 														{expandedSchemas.has(tool.name) ? 'Hide schema' : 'Show schema'}
 													</button>
 												{/if}
@@ -416,7 +467,11 @@
 										</div>
 									{/each}
 								</div>
-								<button type="button" class="action-link dismiss-link" onclick={() => (discoveryResult = null)}>Dismiss</button>
+								<button
+									type="button"
+									class="action-link dismiss-link"
+									onclick={() => (discoveryResult = null)}>Dismiss</button
+								>
 							</div>
 						{/if}
 
@@ -428,7 +483,11 @@
 								<div class="panel-body">
 									<span class="error-text">{discoveryError.message}</span>
 								</div>
-								<button type="button" class="action-link dismiss-link" onclick={() => (discoveryError = null)}>Dismiss</button>
+								<button
+									type="button"
+									class="action-link dismiss-link"
+									onclick={() => (discoveryError = null)}>Dismiss</button
+								>
 							</div>
 						{/if}
 					</div>
@@ -440,15 +499,36 @@
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
 			<div class="form-overlay" onkeydown={handleFormKeydown} onclick={handleOverlayClick}>
 				<div class="form-card" role="dialog" aria-modal="true" aria-labelledby="pts-dialog-title">
-					<h3 class="form-title" id="pts-dialog-title">{editingId ? 'Edit tool server' : 'Add tool server'}</h3>
-					<form onsubmit={(e) => { e.preventDefault(); handleSave(); }} class="form-body" novalidate>
+					<h3 class="form-title" id="pts-dialog-title">
+						{editingId ? 'Edit tool server' : 'Add tool server'}
+					</h3>
+					<form
+						onsubmit={(e) => {
+							e.preventDefault();
+							handleSave();
+						}}
+						class="form-body"
+						novalidate
+					>
 						<div class="form-row">
 							<label class="form-label" for="pts-name">Display name *</label>
-							<input id="pts-name" type="text" class="form-input" bind:value={formDisplayName} maxlength={100} required />
+							<input
+								id="pts-name"
+								type="text"
+								class="form-input"
+								bind:value={formDisplayName}
+								maxlength={100}
+								required
+							/>
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="pts-protocol">Protocol *</label>
-							<select id="pts-protocol" class="form-input" bind:value={formProtocol} disabled={editingId !== null}>
+							<select
+								id="pts-protocol"
+								class="form-input"
+								bind:value={formProtocol}
+								disabled={editingId !== null}
+							>
 								<option value="STRUCTURED">Structured (MCP)</option>
 								<option value="DECLARATIVE">Declarative (OpenAPI)</option>
 							</select>
@@ -458,7 +538,14 @@
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="pts-endpoint">Endpoint *</label>
-							<input id="pts-endpoint" type="url" class="form-input" bind:value={formEndpoint} placeholder="https://tools.example.com/mcp" required />
+							<input
+								id="pts-endpoint"
+								type="url"
+								class="form-input"
+								bind:value={formEndpoint}
+								placeholder="https://tools.example.com/mcp"
+								required
+							/>
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="pts-auth">Authentication</label>
@@ -471,13 +558,25 @@
 						{#if formAuthStrategy !== 'NONE'}
 							<div class="form-row">
 								<label class="form-label" for="pts-credential">Credential</label>
-								<input id="pts-credential" type="password" class="form-input" bind:value={formAuthCredential} placeholder={editingId ? '(unchanged if empty)' : ''} />
+								<input
+									id="pts-credential"
+									type="password"
+									class="form-input"
+									bind:value={formAuthCredential}
+									placeholder={editingId ? '(unchanged if empty)' : ''}
+								/>
 							</div>
 						{/if}
 						{#if formAuthStrategy === 'CUSTOM_HEADER'}
 							<div class="form-row">
 								<label class="form-label" for="pts-header-name">Header name</label>
-								<input id="pts-header-name" type="text" class="form-input" bind:value={formAuthHeaderName} placeholder="X-API-Key" />
+								<input
+									id="pts-header-name"
+									type="text"
+									class="form-input"
+									bind:value={formAuthHeaderName}
+									placeholder="X-API-Key"
+								/>
 							</div>
 						{/if}
 						<div class="form-row form-row-check">
@@ -488,12 +587,23 @@
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="pts-desc">Description</label>
-							<textarea id="pts-desc" class="form-textarea" bind:value={formDescription} rows={2} maxlength={500}></textarea>
+							<textarea
+								id="pts-desc"
+								class="form-textarea"
+								bind:value={formDescription}
+								rows={2}
+								maxlength={500}></textarea>
 						</div>
 
 						<div class="form-actions">
 							<Button variant="secondary" size="sm" onclick={closeForm}>Cancel</Button>
-							<Button variant="primary" size="sm" type="submit" disabled={!canSave} loading={saving}>
+							<Button
+								variant="primary"
+								size="sm"
+								type="submit"
+								disabled={!canSave}
+								loading={saving}
+							>
 								{editingId ? 'Save changes' : 'Add server'}
 							</Button>
 						</div>

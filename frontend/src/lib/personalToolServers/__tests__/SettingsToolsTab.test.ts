@@ -57,9 +57,15 @@ const mockClearOnLogout = vi.fn();
 
 vi.mock('#lib/personalToolServers/store.svelte.ts', () => ({
 	personalToolServerStore: {
-		get servers() { return mockServers; },
-		get isLoading() { return mockIsLoading; },
-		get error() { return mockError; },
+		get servers() {
+			return mockServers;
+		},
+		get isLoading() {
+			return mockIsLoading;
+		},
+		get error() {
+			return mockError;
+		},
 		loadServers: mockLoadServers,
 		createServer: mockCreateServer,
 		updateServer: mockUpdateServer,
@@ -75,7 +81,11 @@ vi.mock('svelte-sonner', () => ({
 }));
 
 vi.mock('#lib/stores/reducedMotion.svelte.ts', () => ({
-	reducedMotionStore: { get active() { return true; } }
+	reducedMotionStore: {
+		get active() {
+			return true;
+		}
+	}
 }));
 
 const importComponent = () => import('../../components/SettingsToolsTab.svelte');
@@ -152,7 +162,9 @@ describe('SettingsToolsTab', () => {
 	});
 
 	it('shows endpoint in mono font', async () => {
-		mockServers = [makeServer({ id: 's1', displayName: 'Test', endpoint: 'https://my-tools.dev/mcp' })];
+		mockServers = [
+			makeServer({ id: 's1', displayName: 'Test', endpoint: 'https://my-tools.dev/mcp' })
+		];
 		const Comp = (await importComponent()).default;
 		render(Comp);
 		expect(screen.getByText('https://my-tools.dev/mcp')).toBeTruthy();
@@ -166,7 +178,14 @@ describe('SettingsToolsTab', () => {
 	});
 
 	it('shows auth strategy info', async () => {
-		mockServers = [makeServer({ id: 's1', displayName: 'Test', authStrategy: 'BEARER_TOKEN', authCredentialRedacted: '***abcd' })];
+		mockServers = [
+			makeServer({
+				id: 's1',
+				displayName: 'Test',
+				authStrategy: 'BEARER_TOKEN',
+				authCredentialRedacted: '***abcd'
+			})
+		];
 		const Comp = (await importComponent()).default;
 		render(Comp);
 		expect(screen.getByText('Auth: Bearer token (***abcd)')).toBeTruthy();
@@ -193,7 +212,9 @@ describe('SettingsToolsTab', () => {
 	});
 
 	it('opens edit form when clicking edit', async () => {
-		mockServers = [makeServer({ id: 's1', displayName: 'My Server', endpoint: 'https://test.com' })];
+		mockServers = [
+			makeServer({ id: 's1', displayName: 'My Server', endpoint: 'https://test.com' })
+		];
 		const Comp = (await importComponent()).default;
 		render(Comp);
 		await fireEvent.click(screen.getByLabelText('Edit My Server'));
@@ -244,7 +265,9 @@ describe('SettingsToolsTab', () => {
 		mockServers = [makeServer({ id: 's1', displayName: 'Test', enabled: true })];
 		const Comp = (await importComponent()).default;
 		const { container } = render(Comp);
-		const toggle = container.querySelector('.toggle-label input[type="checkbox"]') as HTMLInputElement;
+		const toggle = container.querySelector(
+			'.toggle-label input[type="checkbox"]'
+		) as HTMLInputElement;
 		expect(toggle).toBeTruthy();
 		expect(toggle.checked).toBe(true);
 	});
@@ -273,7 +296,10 @@ describe('SettingsToolsTab', () => {
 		await fireEvent.input(nameInput, { target: { value: 'New Name' } });
 		const form = nameInput.closest('form')!;
 		await fireEvent.submit(form);
-		expect(mockUpdateServer).toHaveBeenCalledWith('s1', expect.objectContaining({ displayName: 'New Name' }));
+		expect(mockUpdateServer).toHaveBeenCalledWith(
+			's1',
+			expect.objectContaining({ displayName: 'New Name' })
+		);
 	});
 
 	it('calls deleteServer on confirm', async () => {
@@ -289,33 +315,54 @@ describe('SettingsToolsTab', () => {
 
 	it('calls updateServer on toggle', async () => {
 		mockServers = [makeServer({ id: 's1', displayName: 'Toggler', enabled: true })];
-		mockUpdateServer.mockResolvedValue(makeServer({ id: 's1', displayName: 'Toggler', enabled: false }));
+		mockUpdateServer.mockResolvedValue(
+			makeServer({ id: 's1', displayName: 'Toggler', enabled: false })
+		);
 		const Comp = (await importComponent()).default;
 		const { container } = render(Comp);
-		const toggle = container.querySelector('.toggle-label input[type="checkbox"]') as HTMLInputElement;
+		const toggle = container.querySelector(
+			'.toggle-label input[type="checkbox"]'
+		) as HTMLInputElement;
 		await fireEvent.change(toggle);
-		expect(mockUpdateServer).toHaveBeenCalledWith('s1', expect.objectContaining({ enabled: false }));
+		expect(mockUpdateServer).toHaveBeenCalledWith(
+			's1',
+			expect.objectContaining({ enabled: false })
+		);
 	});
 
 	it('preserves authHeaderName on toggle for CUSTOM_HEADER', async () => {
-		mockServers = [makeServer({
-			id: 's1', displayName: 'CH', enabled: true,
-			authStrategy: 'CUSTOM_HEADER', authHeaderName: 'X-Key'
-		})];
+		mockServers = [
+			makeServer({
+				id: 's1',
+				displayName: 'CH',
+				enabled: true,
+				authStrategy: 'CUSTOM_HEADER',
+				authHeaderName: 'X-Key'
+			})
+		];
 		mockUpdateServer.mockResolvedValue(makeServer({ id: 's1', displayName: 'CH', enabled: false }));
 		const Comp = (await importComponent()).default;
 		const { container } = render(Comp);
-		const toggle = container.querySelector('.toggle-label input[type="checkbox"]') as HTMLInputElement;
+		const toggle = container.querySelector(
+			'.toggle-label input[type="checkbox"]'
+		) as HTMLInputElement;
 		await fireEvent.change(toggle);
-		expect(mockUpdateServer).toHaveBeenCalledWith('s1', expect.objectContaining({ authHeaderName: 'X-Key' }));
+		expect(mockUpdateServer).toHaveBeenCalledWith(
+			's1',
+			expect.objectContaining({ authHeaderName: 'X-Key' })
+		);
 	});
 
 	it('shows verify success panel', async () => {
 		mockServers = [makeServer({ id: 's1', displayName: 'Verified' })];
 		mockVerifyServer.mockResolvedValue({
-			success: true, serverName: 'TestMCP', serverVersion: '2.0',
-			toolCount: 2, tools: [{ name: 'tool_a', description: 'Tool A' }],
-			errorMessage: null, responseTimeMs: 55
+			success: true,
+			serverName: 'TestMCP',
+			serverVersion: '2.0',
+			toolCount: 2,
+			tools: [{ name: 'tool_a', description: 'Tool A' }],
+			errorMessage: null,
+			responseTimeMs: 55
 		});
 		const Comp = (await importComponent()).default;
 		render(Comp);
@@ -337,9 +384,9 @@ describe('SettingsToolsTab', () => {
 	it('shows discover results panel', async () => {
 		mockServers = [makeServer({ id: 's1', displayName: 'Disco' })];
 		mockDiscoverTools.mockResolvedValue({
-			serverId: 's1', serverName: 'Disco', tools: [
-				{ name: 'my_tool', description: 'Does stuff', inputSchema: '{"type":"object"}' }
-			]
+			serverId: 's1',
+			serverName: 'Disco',
+			tools: [{ name: 'my_tool', description: 'Does stuff', inputSchema: '{"type":"object"}' }]
 		});
 		const Comp = (await importComponent()).default;
 		render(Comp);
@@ -362,7 +409,9 @@ describe('SettingsToolsTab', () => {
 		const Comp = (await importComponent()).default;
 		const { container } = render(Comp);
 		await fireEvent.click(screen.getByText('Add your first server'));
-		const submitBtn = container.querySelector('.form-actions button[type="submit"]') as HTMLButtonElement;
+		const submitBtn = container.querySelector(
+			'.form-actions button[type="submit"]'
+		) as HTMLButtonElement;
 		expect(submitBtn).toBeTruthy();
 		expect(submitBtn.disabled).toBe(true);
 	});
@@ -387,11 +436,18 @@ describe('SettingsToolsTab', () => {
 
 	it('disables toggle checkbox during toggle', async () => {
 		let resolveUpdate: (v: PersonalToolServerResponse) => void;
-		mockUpdateServer.mockImplementation(() => new Promise((r) => { resolveUpdate = r; }));
+		mockUpdateServer.mockImplementation(
+			() =>
+				new Promise((r) => {
+					resolveUpdate = r;
+				})
+		);
 		mockServers = [makeServer({ id: 's1', displayName: 'Tog', enabled: true })];
 		const Comp = (await importComponent()).default;
 		const { container } = render(Comp);
-		const toggle = container.querySelector('.toggle-label input[type="checkbox"]') as HTMLInputElement;
+		const toggle = container.querySelector(
+			'.toggle-label input[type="checkbox"]'
+		) as HTMLInputElement;
 		await fireEvent.change(toggle);
 		expect(toggle.disabled).toBe(true);
 		resolveUpdate!(makeServer({ id: 's1', displayName: 'Tog', enabled: false }));
@@ -400,8 +456,13 @@ describe('SettingsToolsTab', () => {
 	it('dismisses verify panel', async () => {
 		mockServers = [makeServer({ id: 's1', displayName: 'V' })];
 		mockVerifyServer.mockResolvedValue({
-			success: true, serverName: 'V', serverVersion: '1.0',
-			toolCount: 0, tools: [], errorMessage: null, responseTimeMs: 10
+			success: true,
+			serverName: 'V',
+			serverVersion: '1.0',
+			toolCount: 0,
+			tools: [],
+			errorMessage: null,
+			responseTimeMs: 10
 		});
 		const Comp = (await importComponent()).default;
 		render(Comp);

@@ -45,7 +45,11 @@
 				aria-checked={themeStore.preference === theme.id}
 				onclick={() => selectTheme(theme.id)}
 			>
-				<div class="theme-preview" class:preview-light={theme.id === 'light' || theme.id === 'system'} class:preview-dark={theme.id === 'dark'}>
+				<div
+					class="theme-preview"
+					class:preview-light={theme.id === 'light' || theme.id === 'system'}
+					class:preview-dark={theme.id === 'dark'}
+				>
 					<div class="preview-sidebar"></div>
 					<div class="preview-content">
 						<div class="preview-line short"></div>

@@ -34,11 +34,7 @@
 	</p>
 
 	<div class="message-area">
-		<textarea
-			class="message-input"
-			bind:value={message}
-			rows={3}
-			aria-label="Your first message"
+		<textarea class="message-input" bind:value={message} rows={3} aria-label="Your first message"
 		></textarea>
 	</div>
 

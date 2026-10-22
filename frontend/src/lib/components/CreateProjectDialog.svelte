@@ -127,7 +127,13 @@
 	>
 		<h2 id="create-project-title" class="dialog-title">New project</h2>
 
-		<form class="dialog-form" onsubmit={(e) => { e.preventDefault(); handleSubmit(); }}>
+		<form
+			class="dialog-form"
+			onsubmit={(e) => {
+				e.preventDefault();
+				handleSubmit();
+			}}
+		>
 			<Input
 				label="Name"
 				placeholder="My project"
@@ -145,8 +151,7 @@
 					placeholder="What is this project about?"
 					bind:value={description}
 					maxlength={DESCRIPTION_MAX}
-					rows={3}
-				></textarea>
+					rows={3}></textarea>
 			</div>
 
 			{#if serverError}

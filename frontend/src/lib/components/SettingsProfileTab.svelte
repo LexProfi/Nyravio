@@ -128,7 +128,11 @@
 		<div class="field-group">
 			<span class="field-label">Account created</span>
 			<div class="field-value">
-				{new Date(profile.createdAt).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}
+				{new Date(profile.createdAt).toLocaleDateString(undefined, {
+					year: 'numeric',
+					month: 'long',
+					day: 'numeric'
+				})}
 			</div>
 		</div>
 	</div>

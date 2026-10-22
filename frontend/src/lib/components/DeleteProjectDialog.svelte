@@ -91,18 +91,14 @@
 	>
 		<h2 id="delete-project-title" class="dialog-title">Delete project</h2>
 		<p class="dialog-warning">
-			This will permanently delete <strong>{projectName}</strong> and all its data.
-			This action cannot be undone.
+			This will permanently delete <strong>{projectName}</strong> and all its data. This action cannot
+			be undone.
 		</p>
 		<p class="dialog-instruction">
 			Type <strong>{projectName}</strong> to confirm.
 		</p>
 
-		<Input
-			placeholder={projectName}
-			bind:value={confirmInput}
-			autocomplete="off"
-		/>
+		<Input placeholder={projectName} bind:value={confirmInput} autocomplete="off" />
 
 		<div class="dialog-actions">
 			<Button variant="secondary" size="sm" onclick={oncancel}>Cancel</Button>

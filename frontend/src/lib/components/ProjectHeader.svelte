@@ -62,7 +62,8 @@
 		{/if}
 		<div class="project-meta">
 			<span class="meta-item">
-				{project.memberCount} {project.memberCount === 1 ? 'member' : 'members'}
+				{project.memberCount}
+				{project.memberCount === 1 ? 'member' : 'members'}
 			</span>
 		</div>
 	</div>

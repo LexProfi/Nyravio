@@ -302,7 +302,11 @@
 					<div class="server-card">
 						<div class="server-header">
 							<div class="server-info">
-								<span class="health-dot" style="background:{healthColor(server.healthStatus)}" title={server.healthStatus}></span>
+								<span
+									class="health-dot"
+									style="background:{healthColor(server.healthStatus)}"
+									title={server.healthStatus}
+								></span>
 								<span class="server-name">{server.displayName}</span>
 								<span class="server-protocol">{server.protocol}</span>
 							</div>
@@ -320,20 +324,45 @@
 							{#if server.description}
 								<span class="meta-item">{server.description}</span>
 							{/if}
-							<span class="meta-item">Auth: {server.authStrategy} · Write: {server.writeActionDefault.replace(/_/g, ' ').toLowerCase()}</span>
+							<span class="meta-item"
+								>Auth: {server.authStrategy} · Write: {server.writeActionDefault
+									.replace(/_/g, ' ')
+									.toLowerCase()}</span
+							>
 						</div>
 						<div class="server-actions">
-							<button type="button" class="action-link" onclick={() => openEdit(server)}>Edit</button>
-							<button type="button" class="action-link" onclick={() => handleVerify(server)} disabled={verifyingId === server.id}>
+							<button type="button" class="action-link" onclick={() => openEdit(server)}
+								>Edit</button
+							>
+							<button
+								type="button"
+								class="action-link"
+								onclick={() => handleVerify(server)}
+								disabled={verifyingId === server.id}
+							>
 								{verifyingId === server.id ? 'Verifying…' : 'Verify'}
 							</button>
-							<button type="button" class="action-link" onclick={() => handleDiscover(server)} disabled={discoveringId === server.id}>
+							<button
+								type="button"
+								class="action-link"
+								onclick={() => handleDiscover(server)}
+								disabled={discoveringId === server.id}
+							>
 								{discoveringId === server.id ? 'Discovering…' : 'Discover'}
 							</button>
-							<button type="button" class="action-link" onclick={() => handleHealthCheck(server)} disabled={healthCheckingId === server.id}>
+							<button
+								type="button"
+								class="action-link"
+								onclick={() => handleHealthCheck(server)}
+								disabled={healthCheckingId === server.id}
+							>
 								{healthCheckingId === server.id ? 'Checking…' : 'Health'}
 							</button>
-							<button type="button" class="action-link destructive" onclick={() => confirmDelete(server)}>Delete</button>
+							<button
+								type="button"
+								class="action-link destructive"
+								onclick={() => confirmDelete(server)}>Delete</button
+							>
 						</div>
 
 						{#if verifyingId === server.id}
@@ -341,7 +370,11 @@
 						{/if}
 
 						{#if verifyResult?.serverId === server.id}
-							<div class="inline-panel" class:panel-success={verifyResult.data.success} class:panel-error={!verifyResult.data.success}>
+							<div
+								class="inline-panel"
+								class:panel-success={verifyResult.data.success}
+								class:panel-error={!verifyResult.data.success}
+							>
 								{#if verifyResult.data.success}
 									<div class="panel-header">
 										<span class="panel-title">Connection verified</span>
@@ -349,7 +382,10 @@
 									</div>
 									<div class="panel-body">
 										{#if verifyResult.data.serverName}
-											<span class="meta-item">Server: {verifyResult.data.serverName} {verifyResult.data.serverVersion ?? ''}</span>
+											<span class="meta-item"
+												>Server: {verifyResult.data.serverName}
+												{verifyResult.data.serverVersion ?? ''}</span
+											>
 										{/if}
 										<span class="meta-item">Tools: {verifyResult.data.toolCount}</span>
 										{#if verifyResult.data.tools.length > 0}
@@ -368,7 +404,11 @@
 										<span class="error-text">{verifyResult.data.errorMessage}</span>
 									</div>
 								{/if}
-								<button type="button" class="action-link dismiss-link" onclick={() => (verifyResult = null)}>Dismiss</button>
+								<button
+									type="button"
+									class="action-link dismiss-link"
+									onclick={() => (verifyResult = null)}>Dismiss</button
+								>
 							</div>
 						{/if}
 
@@ -379,7 +419,12 @@
 						{#if discoveryResult?.serverId === server.id}
 							<div class="inline-panel panel-success">
 								<div class="panel-header">
-									<span class="panel-title">Discovered {discoveryResult.data.tools.length} tool{discoveryResult.data.tools.length !== 1 ? 's' : ''}</span>
+									<span class="panel-title"
+										>Discovered {discoveryResult.data.tools.length} tool{discoveryResult.data.tools
+											.length !== 1
+											? 's'
+											: ''}</span
+									>
 								</div>
 								<div class="panel-body">
 									{#each discoveryResult.data.tools as tool (tool.name)}
@@ -387,7 +432,11 @@
 											<div class="discovered-tool-header">
 												<span class="discovered-tool-name">{tool.name}</span>
 												{#if tool.inputSchema}
-													<button type="button" class="action-link" onclick={() => toggleSchema(tool.name)}>
+													<button
+														type="button"
+														class="action-link"
+														onclick={() => toggleSchema(tool.name)}
+													>
 														{expandedSchemas.has(tool.name) ? 'Hide schema' : 'Show schema'}
 													</button>
 												{/if}
@@ -401,7 +450,11 @@
 										</div>
 									{/each}
 								</div>
-								<button type="button" class="action-link dismiss-link" onclick={() => (discoveryResult = null)}>Dismiss</button>
+								<button
+									type="button"
+									class="action-link dismiss-link"
+									onclick={() => (discoveryResult = null)}>Dismiss</button
+								>
 							</div>
 						{/if}
 					</div>
@@ -413,10 +466,23 @@
 			<div class="form-overlay">
 				<div class="form-card">
 					<h3 class="form-title">{editingId ? 'Edit tool server' : 'Add tool server'}</h3>
-					<form onsubmit={(e) => { e.preventDefault(); handleSave(); }} class="form-body" novalidate>
+					<form
+						onsubmit={(e) => {
+							e.preventDefault();
+							handleSave();
+						}}
+						class="form-body"
+						novalidate
+					>
 						<div class="form-row">
 							<label class="form-label" for="ts-name">Display name *</label>
-							<input id="ts-name" type="text" class="form-input" bind:value={formDisplayName} required />
+							<input
+								id="ts-name"
+								type="text"
+								class="form-input"
+								bind:value={formDisplayName}
+								required
+							/>
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="ts-protocol">Protocol *</label>
@@ -427,7 +493,14 @@
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="ts-endpoint">Endpoint *</label>
-							<input id="ts-endpoint" type="url" class="form-input" bind:value={formEndpoint} placeholder="https://tools.example.com/mcp" required />
+							<input
+								id="ts-endpoint"
+								type="url"
+								class="form-input"
+								bind:value={formEndpoint}
+								placeholder="https://tools.example.com/mcp"
+								required
+							/>
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="ts-auth">Auth strategy</label>
@@ -441,13 +514,25 @@
 						{#if formAuthStrategy !== 'NONE'}
 							<div class="form-row">
 								<label class="form-label" for="ts-credential">Credential</label>
-								<input id="ts-credential" type="password" class="form-input" bind:value={formAuthCredential} placeholder={editingId ? '(unchanged if empty)' : ''} />
+								<input
+									id="ts-credential"
+									type="password"
+									class="form-input"
+									bind:value={formAuthCredential}
+									placeholder={editingId ? '(unchanged if empty)' : ''}
+								/>
 							</div>
 						{/if}
 						{#if formAuthStrategy === 'CUSTOM_HEADER'}
 							<div class="form-row">
 								<label class="form-label" for="ts-header-name">Header name</label>
-								<input id="ts-header-name" type="text" class="form-input" bind:value={formAuthHeaderName} placeholder="X-API-Key" />
+								<input
+									id="ts-header-name"
+									type="text"
+									class="form-input"
+									bind:value={formAuthHeaderName}
+									placeholder="X-API-Key"
+								/>
 							</div>
 						{/if}
 						<div class="form-row form-row-check">
@@ -458,7 +543,8 @@
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="ts-desc">Description</label>
-							<textarea id="ts-desc" class="form-textarea" bind:value={formDescription} rows={2}></textarea>
+							<textarea id="ts-desc" class="form-textarea" bind:value={formDescription} rows={2}
+							></textarea>
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="ts-write-action">Write action default</label>
@@ -471,7 +557,13 @@
 
 						<div class="form-actions">
 							<Button variant="secondary" size="sm" onclick={closeForm}>Cancel</Button>
-							<Button variant="primary" size="sm" type="submit" disabled={!canSave} loading={saving}>
+							<Button
+								variant="primary"
+								size="sm"
+								type="submit"
+								disabled={!canSave}
+								loading={saving}
+							>
 								{editingId ? 'Save changes' : 'Create'}
 							</Button>
 						</div>
