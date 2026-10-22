@@ -1,0 +1,338 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.toolserver;
+
+import ai.evacortex.nyravio.audit.AuditAction;
+import ai.evacortex.nyravio.audit.AuditEntry;
+import ai.evacortex.nyravio.audit.AuditResourceType;
+import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.llm.AuthStrategy;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class PersonalToolServerService {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(PersonalToolServerService.class);
+
+    static final int MAX_SERVERS_PER_USER = 10;
+
+    private final PersonalToolServerRepository repository;
+    private final McpClientCache clientCache;
+    private final ToolServerProperties properties;
+    private final AuditService auditService;
+
+    public PersonalToolServerService(
+            PersonalToolServerRepository repository,
+            McpClientCache clientCache,
+            ToolServerProperties properties,
+            AuditService auditService) {
+        this.repository = repository;
+        this.clientCache = clientCache;
+        this.properties = properties;
+        this.auditService = auditService;
+    }
+
+    @Transactional(readOnly = true)
+    public List<PersonalToolServer> listServers(
+            String tenantId, String userId) {
+        return repository
+                .findByTenantIdAndUserIdOrderByCreatedAtAsc(
+                        tenantId, userId);
+    }
+
+    @Transactional(readOnly = true)
+    public PersonalToolServer getServer(
+            String tenantId, String userId, String serverId) {
+        return repository
+                .findByIdAndTenantIdAndUserId(
+                        serverId, tenantId, userId)
+                .orElseThrow(ToolServerNotFoundException::new);
+    }
+
+    @Transactional
+    public PersonalToolServer createServer(
+            String tenantId, String userId,
+            PersonalToolServerRequest request) {
+
+        long count = repository.countByTenantIdAndUserId(
+                tenantId, userId);
+        if (count >= MAX_SERVERS_PER_USER) {
+            throw new ToolServerLimitExceededException(
+                    count, MAX_SERVERS_PER_USER);
+        }
+
+        PersonalToolServer server = new PersonalToolServer(
+                tenantId, userId,
+                request.displayName().strip(),
+                request.protocol(),
+                request.endpoint().strip(),
+                request.authStrategy(),
+                request.authCredential(),
+                request.authHeaderName(),
+                request.enabled(),
+                request.description());
+
+        try {
+            server = repository.save(server);
+        } catch (DataIntegrityViolationException e) {
+            throw new ToolServerNameConflictException(
+                    request.displayName());
+        }
+
+        auditService.record(AuditEntry.builder(tenantId,
+                        AuditAction.PERSONAL_TOOL_SERVER_CREATED,
+                        AuditResourceType.PERSONAL_TOOL_SERVER)
+                .actorId(userId)
+                .resourceId(server.getId())
+                .build());
+
+        log.info("Personal tool server created "
+                        + "(id={}, name={}, user={}, tenant={})",
+                server.getId(), server.getDisplayName(),
+                userId, tenantId);
+        return server;
+    }
+
+    @Transactional
+    public PersonalToolServer updateServer(
+            String tenantId, String userId,
+            String serverId,
+            PersonalToolServerRequest request) {
+
+        PersonalToolServer server = repository
+                .findByIdAndTenantIdAndUserId(
+                        serverId, tenantId, userId)
+                .orElseThrow(ToolServerNotFoundException::new);
+
+        String newName = request.displayName().strip();
+        if (!server.getDisplayName().equalsIgnoreCase(newName)) {
+            boolean nameExists = repository
+                    .existsByTenantIdAndUserIdAndDisplayNameIgnoreCase(
+                            tenantId, userId, newName);
+            if (nameExists) {
+                throw new ToolServerNameConflictException(newName);
+            }
+        }
+
+        server.setDisplayName(newName);
+        server.setEndpoint(request.endpoint().strip());
+        server.setAuthStrategy(request.authStrategy());
+        server.setAuthCredential(request.authCredential());
+        server.setAuthHeaderName(request.authHeaderName());
+        server.setEnabled(request.enabled());
+        server.setDescription(request.description());
+
+        server = repository.save(server);
+
+        auditService.record(AuditEntry.builder(tenantId,
+                        AuditAction.PERSONAL_TOOL_SERVER_UPDATED,
+                        AuditResourceType.PERSONAL_TOOL_SERVER)
+                .actorId(userId)
+                .resourceId(serverId)
+                .build());
+
+        log.info("Personal tool server updated "
+                        + "(id={}, tenant={})",
+                serverId, tenantId);
+        return server;
+    }
+
+    @Transactional
+    public void deleteServer(
+            String tenantId, String userId,
+            String serverId) {
+
+        PersonalToolServer server = repository
+                .findByIdAndTenantIdAndUserId(
+                        serverId, tenantId, userId)
+                .orElseThrow(ToolServerNotFoundException::new);
+
+        repository.delete(server);
+
+        auditService.record(AuditEntry.builder(tenantId,
+                        AuditAction.PERSONAL_TOOL_SERVER_DELETED,
+                        AuditResourceType.PERSONAL_TOOL_SERVER)
+                .actorId(userId)
+                .resourceId(serverId)
+                .build());
+
+        log.info("Personal tool server deleted "
+                        + "(id={}, tenant={})",
+                serverId, tenantId);
+    }
+
+    public ConnectionVerifyResponse verifyConnection(
+            String tenantId, String userId,
+            String serverId) {
+
+        PersonalToolServer server = repository
+                .findByIdAndTenantIdAndUserId(
+                        serverId, tenantId, userId)
+                .orElseThrow(ToolServerNotFoundException::new);
+
+        ToolServerConnection conn = toConnection(server);
+        McpClient client = clientCache.createClient(conn);
+        Instant start = Instant.now();
+
+        try {
+            client.initialize()
+                    .orTimeout(properties.initTimeoutSeconds(),
+                            TimeUnit.SECONDS)
+                    .join();
+
+            List<McpJsonRpc.ToolInfo> tools = client.listTools()
+                    .orTimeout(
+                            properties.discoveryTimeoutSeconds(),
+                            TimeUnit.SECONDS)
+                    .join();
+
+            long responseTimeMs = Duration.between(start,
+                    Instant.now()).toMillis();
+
+            List<ToolSummary> summaries = tools.stream()
+                    .map(t -> new ToolSummary(
+                            t.name(), t.description()))
+                    .toList();
+
+            auditVerify(tenantId, userId, serverId);
+
+            return new ConnectionVerifyResponse(
+                    true,
+                    client.getServerName(),
+                    client.getServerVersion(),
+                    tools.size(), summaries, null,
+                    responseTimeMs);
+        } catch (Exception e) {
+            long responseTimeMs = Duration.between(start,
+                    Instant.now()).toMillis();
+
+            auditVerify(tenantId, userId, serverId);
+
+            return new ConnectionVerifyResponse(
+                    false, null, null,
+                    0, List.of(),
+                    extractMessage(e),
+                    responseTimeMs);
+        } finally {
+            client.close();
+        }
+    }
+
+    public ToolDiscoveryResponse discoverTools(
+            String tenantId, String userId,
+            String serverId) {
+
+        PersonalToolServer server = repository
+                .findByIdAndTenantIdAndUserId(
+                        serverId, tenantId, userId)
+                .orElseThrow(ToolServerNotFoundException::new);
+
+        ToolServerConnection conn = toConnection(server);
+        McpClient client = clientCache.createClient(conn);
+
+        try {
+            client.initialize()
+                    .orTimeout(properties.initTimeoutSeconds(),
+                            TimeUnit.SECONDS)
+                    .join();
+
+            List<McpJsonRpc.ToolInfo> tools = client.listTools()
+                    .orTimeout(
+                            properties.discoveryTimeoutSeconds(),
+                            TimeUnit.SECONDS)
+                    .join();
+
+            List<ToolDiscoveryResponse.DiscoveredTool> discovered =
+                    tools.stream()
+                            .map(t -> new ToolDiscoveryResponse
+                                    .DiscoveredTool(
+                                    t.name(), t.description(),
+                                    t.inputSchema() != null
+                                            ? t.inputSchema()
+                                                    .toString()
+                                            : null))
+                            .toList();
+
+            return new ToolDiscoveryResponse(
+                    serverId, client.getServerName(), discovered);
+        } finally {
+            client.close();
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public List<PersonalToolServer> listEnabledServers(
+            String tenantId, String userId) {
+        return repository
+                .findByTenantIdAndUserIdAndEnabledTrueOrderByCreatedAtAsc(
+                        tenantId, userId);
+    }
+
+    private ToolServerConnection toConnection(
+            PersonalToolServer server) {
+        ToolServerAuth auth = new ToolServerAuth(
+                server.getAuthStrategy(),
+                server.getAuthCredential(),
+                server.getAuthHeaderName());
+
+        return new ToolServerConnection(
+                server.getId(),
+                server.getDisplayName(),
+                server.getProtocol(),
+                server.getEndpoint(),
+                auth,
+                server.isEnabled(),
+                server.getDescription(),
+                WriteActionDefault.REQUIRE_CONFIRMATION,
+                List.of(),
+                server.getCreatedAt(),
+                server.getUpdatedAt(),
+                server.getUserId(),
+                HealthStatus.UNKNOWN, null);
+    }
+
+    private void auditVerify(String tenantId, String userId,
+                             String serverId) {
+        try {
+            auditService.record(AuditEntry.builder(tenantId,
+                            AuditAction.PERSONAL_TOOL_SERVER_VERIFIED,
+                            AuditResourceType.PERSONAL_TOOL_SERVER)
+                    .actorId(userId)
+                    .resourceId(serverId)
+                    .build());
+        } catch (Exception e) {
+            log.warn("Failed to audit verify for personal "
+                            + "server {}: {}",
+                    serverId, e.getMessage());
+        }
+    }
+
+    private static String extractMessage(Exception e) {
+        Throwable cause = e.getCause();
+        if (cause != null) {
+            return cause.getMessage();
+        }
+        return e.getMessage();
+    }
+}

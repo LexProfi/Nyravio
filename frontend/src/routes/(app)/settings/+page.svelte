@@ -22,6 +22,7 @@
 	import SettingsAccessibilityTab from '#lib/components/SettingsAccessibilityTab.svelte';
 	import SettingsAccountTab from '#lib/components/SettingsAccountTab.svelte';
 	import SettingsShortcutsTab from '#lib/components/SettingsShortcutsTab.svelte';
+	import SettingsToolsTab from '#lib/components/SettingsToolsTab.svelte';
 	import SettingsAdminTab from '#lib/components/SettingsAdminTab.svelte';
 
 	let activeTab = $state('profile');
@@ -37,7 +38,8 @@
 			{ id: 'display', label: 'Display' },
 			{ id: 'accessibility', label: 'Accessibility' },
 			{ id: 'account', label: 'Account' },
-			{ id: 'shortcuts', label: 'Shortcuts' }
+			{ id: 'shortcuts', label: 'Shortcuts' },
+			{ id: 'tools', label: 'Tools' }
 		];
 		if (isAdmin) {
 			base.push({ id: 'admin', label: 'Admin' });
@@ -92,6 +94,8 @@
 				<SettingsAccountTab />
 			{:else if activeTab === 'shortcuts'}
 				<SettingsShortcutsTab />
+			{:else if activeTab === 'tools'}
+				<SettingsToolsTab />
 			{:else if activeTab === 'admin' && isAdmin}
 				<SettingsAdminTab />
 			{:else}

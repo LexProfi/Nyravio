@@ -32,6 +32,7 @@
 	import { commandStore } from '#lib/palette/commands.svelte.ts';
 	import { chatSearchStore } from '#lib/chat/search.svelte.ts';
 	import { memoryStore } from '#lib/memory/store.svelte.ts';
+	import { personalToolServerStore } from '#lib/personalToolServers/store.svelte.ts';
 	import Button from '#lib/components/Button.svelte';
 	import ConversationList from '#lib/components/ConversationList.svelte';
 	import ContextSwitcher from '#lib/components/ContextSwitcher.svelte';
@@ -82,6 +83,7 @@
 		commandStore.clearOnLogout();
 		chatSearchStore.clearOnLogout();
 		memoryStore.clearOnLogout();
+		personalToolServerStore.clearOnLogout();
 		projectStore.clearOnLogout();
 		await authService.logout();
 		window.location.href = '/login';
