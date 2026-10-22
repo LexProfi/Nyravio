@@ -212,7 +212,7 @@ class ProjectIntegrationTest {
         var json = objectMapper.readTree(result.getResponse().getContentAsString());
         var content = json.get("content");
         assertThat(content.size()).isEqualTo(1);
-        assertThat(content.get(0).get("name").asText()).isEqualTo("Shared");
+        assertThat(content.get(0).get("name").stringValue()).isEqualTo("Shared");
     }
 
     @Test
@@ -229,7 +229,7 @@ class ProjectIntegrationTest {
 
         var json = objectMapper.readTree(result.getResponse().getContentAsString());
         assertThat(json.get("content").size()).isEqualTo(1);
-        assertThat(json.get("content").get(0).get("name").asText()).isEqualTo("Active");
+        assertThat(json.get("content").get(0).get("name").stringValue()).isEqualTo("Active");
     }
 
     @Test
@@ -536,7 +536,7 @@ class ProjectIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn();
         String updatedAt1 = objectMapper.readTree(
-                firstGet.getResponse().getContentAsString()).get("updatedAt").asText();
+                firstGet.getResponse().getContentAsString()).get("updatedAt").stringValue();
 
         mockMvc.perform(post("/api/projects/" + projectId + "/archive")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
@@ -548,7 +548,7 @@ class ProjectIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn();
         String updatedAt2 = objectMapper.readTree(
-                secondGet.getResponse().getContentAsString()).get("updatedAt").asText();
+                secondGet.getResponse().getContentAsString()).get("updatedAt").stringValue();
 
         assertThat(updatedAt2).isEqualTo(updatedAt1);
     }
@@ -578,7 +578,7 @@ class ProjectIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn();
         return objectMapper.readTree(
-                result.getResponse().getContentAsString()).get("accessToken").asText();
+                result.getResponse().getContentAsString()).get("accessToken").stringValue();
     }
 
     private String createProject(String token, String name) throws Exception {
@@ -589,7 +589,7 @@ class ProjectIntegrationTest {
                 .andExpect(status().isCreated())
                 .andReturn();
         return objectMapper.readTree(
-                result.getResponse().getContentAsString()).get("id").asText();
+                result.getResponse().getContentAsString()).get("id").stringValue();
     }
 
     private void addMember(String token, String projectId, String userId) throws Exception {

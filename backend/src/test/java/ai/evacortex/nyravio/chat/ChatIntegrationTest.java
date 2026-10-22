@@ -97,7 +97,7 @@ class ChatIntegrationTest {
 
         JsonNode loginBody = objectMapper.readTree(
                 loginResult.getResponse().getContentAsString());
-        accessToken = loginBody.get("accessToken").asText();
+        accessToken = loginBody.get("accessToken").stringValue();
     }
 
     @AfterEach
@@ -167,7 +167,7 @@ class ChatIntegrationTest {
                 .andReturn();
 
         String threadId = objectMapper.readTree(
-                result.getResponse().getContentAsString()).get("id").asText();
+                result.getResponse().getContentAsString()).get("id").stringValue();
 
         mockMvc.perform(post("/api/threads/" + threadId + "/archive")
                         .header("Authorization", "Bearer " + accessToken))
@@ -200,7 +200,7 @@ class ChatIntegrationTest {
                 .andReturn();
 
         String otherToken = objectMapper.readTree(
-                otherLogin.getResponse().getContentAsString()).get("accessToken").asText();
+                otherLogin.getResponse().getContentAsString()).get("accessToken").stringValue();
 
         mockMvc.perform(get("/api/threads")
                         .header("Authorization", "Bearer " + otherToken))
@@ -217,7 +217,7 @@ class ChatIntegrationTest {
                 .andExpect(status().isCreated())
                 .andReturn();
         String firstId = objectMapper.readTree(
-                first.getResponse().getContentAsString()).get("id").asText();
+                first.getResponse().getContentAsString()).get("id").stringValue();
 
         mockMvc.perform(post("/api/threads")
                         .header("Authorization", "Bearer " + accessToken)
@@ -247,7 +247,7 @@ class ChatIntegrationTest {
                 .andReturn();
 
         String threadId = objectMapper.readTree(
-                result.getResponse().getContentAsString()).get("id").asText();
+                result.getResponse().getContentAsString()).get("id").stringValue();
 
         mockMvc.perform(get("/api/threads/" + threadId)
                         .header("Authorization", "Bearer " + accessToken))
@@ -266,7 +266,7 @@ class ChatIntegrationTest {
                 .andReturn();
 
         String threadId = objectMapper.readTree(
-                result.getResponse().getContentAsString()).get("id").asText();
+                result.getResponse().getContentAsString()).get("id").stringValue();
 
         User other = new User("test-tenant", "intruder@example.com", "Intruder",
                 passwordService.hash("securePass123"), Role.USER);
@@ -281,7 +281,7 @@ class ChatIntegrationTest {
                 .andReturn();
 
         String otherToken = objectMapper.readTree(
-                otherLogin.getResponse().getContentAsString()).get("accessToken").asText();
+                otherLogin.getResponse().getContentAsString()).get("accessToken").stringValue();
 
         mockMvc.perform(get("/api/threads/" + threadId)
                         .header("Authorization", "Bearer " + otherToken))
@@ -305,7 +305,7 @@ class ChatIntegrationTest {
                 .andReturn();
 
         String threadId = objectMapper.readTree(
-                result.getResponse().getContentAsString()).get("id").asText();
+                result.getResponse().getContentAsString()).get("id").stringValue();
 
         mockMvc.perform(patch("/api/threads/" + threadId)
                         .header("Authorization", "Bearer " + accessToken)
@@ -326,7 +326,7 @@ class ChatIntegrationTest {
                 .andReturn();
 
         String threadId = objectMapper.readTree(
-                result.getResponse().getContentAsString()).get("id").asText();
+                result.getResponse().getContentAsString()).get("id").stringValue();
 
         mockMvc.perform(post("/api/threads/" + threadId + "/archive")
                         .header("Authorization", "Bearer " + accessToken))
@@ -350,7 +350,7 @@ class ChatIntegrationTest {
                 .andReturn();
 
         String archivedId = objectMapper.readTree(
-                archived.getResponse().getContentAsString()).get("id").asText();
+                archived.getResponse().getContentAsString()).get("id").stringValue();
 
         mockMvc.perform(post("/api/threads/" + archivedId + "/archive")
                         .header("Authorization", "Bearer " + accessToken))
@@ -373,7 +373,7 @@ class ChatIntegrationTest {
                 .andReturn();
 
         String threadId = objectMapper.readTree(
-                threadResult.getResponse().getContentAsString()).get("id").asText();
+                threadResult.getResponse().getContentAsString()).get("id").stringValue();
 
         mockMvc.perform(post("/api/threads/" + threadId + "/messages")
                         .header("Authorization", "Bearer " + accessToken)
@@ -400,7 +400,7 @@ class ChatIntegrationTest {
                 .andReturn();
 
         String threadId = objectMapper.readTree(
-                threadResult.getResponse().getContentAsString()).get("id").asText();
+                threadResult.getResponse().getContentAsString()).get("id").stringValue();
 
         mockMvc.perform(post("/api/threads/" + threadId + "/messages")
                         .header("Authorization", "Bearer " + accessToken)
@@ -433,7 +433,7 @@ class ChatIntegrationTest {
                 .andReturn();
 
         String threadId = objectMapper.readTree(
-                threadResult.getResponse().getContentAsString()).get("id").asText();
+                threadResult.getResponse().getContentAsString()).get("id").stringValue();
 
         mockMvc.perform(post("/api/threads/" + threadId + "/messages")
                         .header("Authorization", "Bearer " + accessToken)
@@ -466,7 +466,7 @@ class ChatIntegrationTest {
                 .andReturn();
 
         String threadId = objectMapper.readTree(
-                threadResult.getResponse().getContentAsString()).get("id").asText();
+                threadResult.getResponse().getContentAsString()).get("id").stringValue();
 
         User other = new User("test-tenant", "outsider@example.com", "Outsider",
                 passwordService.hash("securePass123"), Role.USER);
@@ -481,7 +481,7 @@ class ChatIntegrationTest {
                 .andReturn();
 
         String otherToken = objectMapper.readTree(
-                otherLogin.getResponse().getContentAsString()).get("accessToken").asText();
+                otherLogin.getResponse().getContentAsString()).get("accessToken").stringValue();
 
         mockMvc.perform(post("/api/threads/" + threadId + "/messages")
                         .header("Authorization", "Bearer " + otherToken)
@@ -500,7 +500,7 @@ class ChatIntegrationTest {
                 .andReturn();
 
         String threadId = objectMapper.readTree(
-                threadResult.getResponse().getContentAsString()).get("id").asText();
+                threadResult.getResponse().getContentAsString()).get("id").stringValue();
 
         String longContent = "x".repeat(100_001);
 
@@ -522,8 +522,8 @@ class ChatIntegrationTest {
 
         JsonNode threadBody = objectMapper.readTree(
                 threadResult.getResponse().getContentAsString());
-        String threadId = threadBody.get("id").asText();
-        String originalUpdatedAt = threadBody.get("updatedAt").asText();
+        String threadId = threadBody.get("id").stringValue();
+        String originalUpdatedAt = threadBody.get("updatedAt").stringValue();
 
         Thread.sleep(50);
 
@@ -539,7 +539,7 @@ class ChatIntegrationTest {
                 .andReturn();
 
         String newUpdatedAt = objectMapper.readTree(
-                getResult.getResponse().getContentAsString()).get("updatedAt").asText();
+                getResult.getResponse().getContentAsString()).get("updatedAt").stringValue();
 
         assertThat(newUpdatedAt).isNotEqualTo(originalUpdatedAt);
     }
@@ -554,7 +554,7 @@ class ChatIntegrationTest {
                 .andReturn();
 
         String threadId = objectMapper.readTree(
-                threadResult.getResponse().getContentAsString()).get("id").asText();
+                threadResult.getResponse().getContentAsString()).get("id").stringValue();
 
         mockMvc.perform(post("/api/threads/" + threadId + "/messages")
                         .header("Authorization", "Bearer " + accessToken)
@@ -577,7 +577,7 @@ class ChatIntegrationTest {
                 .andReturn();
 
         String threadId = objectMapper.readTree(
-                threadResult.getResponse().getContentAsString()).get("id").asText();
+                threadResult.getResponse().getContentAsString()).get("id").stringValue();
 
         User other = new User("test-tenant", "reader@example.com", "Reader",
                 passwordService.hash("securePass123"), Role.USER);
@@ -592,7 +592,7 @@ class ChatIntegrationTest {
                 .andReturn();
 
         String otherToken = objectMapper.readTree(
-                otherLogin.getResponse().getContentAsString()).get("accessToken").asText();
+                otherLogin.getResponse().getContentAsString()).get("accessToken").stringValue();
 
         mockMvc.perform(get("/api/threads/" + threadId + "/messages")
                         .header("Authorization", "Bearer " + otherToken))

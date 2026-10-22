@@ -168,7 +168,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ErrorResponse> handleMaxUploadSize(MaxUploadSizeExceededException ex,
                                                               HttpServletRequest request) {
-        return respond(HttpStatus.PAYLOAD_TOO_LARGE, "File size exceeds the maximum allowed limit",
+        return respond(HttpStatus.CONTENT_TOO_LARGE, "File size exceeds the maximum allowed limit",
                 request, null, null);
     }
 

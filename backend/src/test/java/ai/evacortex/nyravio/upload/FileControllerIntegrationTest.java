@@ -77,7 +77,7 @@ class FileControllerIntegrationTest {
 
         JsonNode loginBody = objectMapper.readTree(
                 loginResult.getResponse().getContentAsString());
-        accessToken = loginBody.get("accessToken").asText();
+        accessToken = loginBody.get("accessToken").stringValue();
     }
 
     @AfterEach
@@ -236,7 +236,7 @@ class FileControllerIntegrationTest {
                 .andReturn();
 
         String otherToken = objectMapper.readTree(
-                otherLogin.getResponse().getContentAsString()).get("accessToken").asText();
+                otherLogin.getResponse().getContentAsString()).get("accessToken").stringValue();
 
         mockMvc.perform(get("/api/files/" + fileId)
                         .header("Authorization", "Bearer " + otherToken))
@@ -270,6 +270,6 @@ class FileControllerIntegrationTest {
                 .andReturn();
 
         JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
-        return body.get("id").asText();
+        return body.get("id").stringValue();
     }
 }

@@ -28,6 +28,6 @@ public class ToolServerLimitExceededException
 
     @Override
     public HttpStatus httpStatus() {
-        return HttpStatus.UNPROCESSABLE_ENTITY;
+        return HttpStatus.UNPROCESSABLE_CONTENT;
     }
 }

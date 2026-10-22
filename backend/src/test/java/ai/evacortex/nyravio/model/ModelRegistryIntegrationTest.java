@@ -109,7 +109,7 @@ class ModelRegistryIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn();
         adminToken = objectMapper.readTree(
-                adminLogin.getResponse().getContentAsString()).get("accessToken").asText();
+                adminLogin.getResponse().getContentAsString()).get("accessToken").stringValue();
 
         MvcResult userLogin = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -119,7 +119,7 @@ class ModelRegistryIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn();
         userToken = objectMapper.readTree(
-                userLogin.getResponse().getContentAsString()).get("accessToken").asText();
+                userLogin.getResponse().getContentAsString()).get("accessToken").stringValue();
     }
 
     @AfterEach
@@ -231,7 +231,7 @@ class ModelRegistryIntegrationTest {
 
         JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
         assertThat(body.size()).isEqualTo(1);
-        assertThat(body.get(0).get("displayName").asText()).isEqualTo("Alive");
+        assertThat(body.get(0).get("displayName").stringValue()).isEqualTo("Alive");
     }
 
     @Test
@@ -414,7 +414,7 @@ class ModelRegistryIntegrationTest {
         JsonNode userBody = objectMapper.readTree(
                 userResult.getResponse().getContentAsString());
         assertThat(userBody.size()).isEqualTo(1);
-        assertThat(userBody.get(0).get("displayName").asText()).isEqualTo("Public Model");
+        assertThat(userBody.get(0).get("displayName").stringValue()).isEqualTo("Public Model");
     }
 
     @Test
@@ -426,7 +426,7 @@ class ModelRegistryIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn();
         String modelId = objectMapper.readTree(
-                adminResult.getResponse().getContentAsString()).get(0).get("id").asText();
+                adminResult.getResponse().getContentAsString()).get(0).get("id").stringValue();
 
         mockMvc.perform(get("/api/models/" + modelId)
                         .header("Authorization", "Bearer " + userToken))
@@ -442,7 +442,7 @@ class ModelRegistryIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn();
         String modelId = objectMapper.readTree(
-                adminResult.getResponse().getContentAsString()).get(0).get("id").asText();
+                adminResult.getResponse().getContentAsString()).get(0).get("id").stringValue();
 
         mockMvc.perform(get("/api/models/" + modelId)
                         .header("Authorization", "Bearer " + userToken))
@@ -466,7 +466,7 @@ class ModelRegistryIntegrationTest {
                 .andExpect(status().isCreated())
                 .andReturn();
         String modelId = objectMapper.readTree(
-                result.getResponse().getContentAsString()).get("id").asText();
+                result.getResponse().getContentAsString()).get("id").stringValue();
 
         mockMvc.perform(get("/api/models/" + modelId)
                         .header("Authorization", "Bearer " + userToken))
@@ -484,7 +484,7 @@ class ModelRegistryIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn();
         String outsiderToken = objectMapper.readTree(
-                outsiderLogin.getResponse().getContentAsString()).get("accessToken").asText();
+                outsiderLogin.getResponse().getContentAsString()).get("accessToken").stringValue();
 
         mockMvc.perform(get("/api/models/" + modelId)
                         .header("Authorization", "Bearer " + outsiderToken))
@@ -630,7 +630,7 @@ class ModelRegistryIntegrationTest {
                 .andExpect(status().isCreated())
                 .andReturn();
         return objectMapper.readTree(
-                result.getResponse().getContentAsString()).get("id").asText();
+                result.getResponse().getContentAsString()).get("id").stringValue();
     }
 
     private String createTestModelWithVisibility(String displayName, String baseModelId,
@@ -644,6 +644,6 @@ class ModelRegistryIntegrationTest {
                 .andExpect(status().isCreated())
                 .andReturn();
         return objectMapper.readTree(
-                result.getResponse().getContentAsString()).get("id").asText();
+                result.getResponse().getContentAsString()).get("id").stringValue();
     }
 }
