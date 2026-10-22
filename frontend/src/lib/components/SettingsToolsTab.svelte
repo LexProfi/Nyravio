@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { personalToolServerStore } from '#lib/personalToolServers/store.svelte.ts';
@@ -47,11 +47,14 @@
 	let deleteTargetId = $state<string | null>(null);
 	let deleteTargetName = $state('');
 
+	let togglingId = $state<string | null>(null);
+
 	let verifyingId = $state<string | null>(null);
 	let verifyResult = $state<{ serverId: string; data: ConnectionVerifyResponse } | null>(null);
 
 	let discoveringId = $state<string | null>(null);
 	let discoveryResult = $state<{ serverId: string; data: ToolDiscoveryResponse } | null>(null);
+	let discoveryError = $state<{ serverId: string; message: string } | null>(null);
 	let expandedSchemas = new SvelteSet<string>();
 
 	const canSave = $derived(formDisplayName.trim().length > 0 && formEndpoint.trim().length > 0);
@@ -76,6 +79,7 @@
 		resetForm();
 		editingId = null;
 		showForm = true;
+		focusFirstInput();
 	}
 
 	function openEdit(server: PersonalToolServerResponse) {
@@ -89,6 +93,13 @@
 		formEnabled = server.enabled;
 		formDescription = server.description ?? '';
 		showForm = true;
+		focusFirstInput();
+	}
+
+	async function focusFirstInput() {
+		await tick();
+		const input = document.getElementById('pts-name');
+		input?.focus();
 	}
 
 	function closeForm() {
@@ -154,6 +165,8 @@
 	}
 
 	async function toggleEnabled(server: PersonalToolServerResponse) {
+		if (togglingId === server.id) return;
+		togglingId = server.id;
 		try {
 			const req: PersonalToolServerRequest = {
 				displayName: server.displayName,
@@ -162,10 +175,13 @@
 				authStrategy: server.authStrategy,
 				enabled: !server.enabled
 			};
-			if (server.description) req.description = server.description;
+			if (server.authHeaderName != null) req.authHeaderName = server.authHeaderName;
+			if (server.description != null) req.description = server.description;
 			await personalToolServerStore.updateServer(server.id, req);
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Failed to update tool server');
+		} finally {
+			togglingId = null;
 		}
 	}
 
@@ -196,12 +212,16 @@
 	async function handleDiscover(server: PersonalToolServerResponse) {
 		discoveringId = server.id;
 		discoveryResult = null;
+		discoveryError = null;
 		expandedSchemas.clear();
 		try {
 			const data = await personalToolServerStore.discoverTools(server.id);
 			discoveryResult = { serverId: server.id, data };
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : 'Tool discovery failed');
+			discoveryError = {
+				serverId: server.id,
+				message: err instanceof Error ? err.message : 'Tool discovery failed'
+			};
 		} finally {
 			discoveringId = null;
 		}
@@ -212,6 +232,19 @@
 			expandedSchemas.delete(toolName);
 		} else {
 			expandedSchemas.add(toolName);
+		}
+	}
+
+	function handleFormKeydown(e: KeyboardEvent) {
+		if (e.key === 'Escape') {
+			e.preventDefault();
+			closeForm();
+		}
+	}
+
+	function handleOverlayClick(e: MouseEvent) {
+		if (e.target === e.currentTarget) {
+			closeForm();
 		}
 	}
 
@@ -290,6 +323,7 @@
 									type="checkbox"
 									checked={server.enabled}
 									onchange={() => toggleEnabled(server)}
+									disabled={togglingId === server.id}
 								/>
 								<span class="sr-only">{server.enabled ? 'Disable' : 'Enable'} {server.displayName}</span>
 							</label>
@@ -385,15 +419,28 @@
 								<button type="button" class="action-link dismiss-link" onclick={() => (discoveryResult = null)}>Dismiss</button>
 							</div>
 						{/if}
+
+						{#if discoveryError?.serverId === server.id}
+							<div class="inline-panel panel-error">
+								<div class="panel-header">
+									<span class="panel-title">Discovery failed</span>
+								</div>
+								<div class="panel-body">
+									<span class="error-text">{discoveryError.message}</span>
+								</div>
+								<button type="button" class="action-link dismiss-link" onclick={() => (discoveryError = null)}>Dismiss</button>
+							</div>
+						{/if}
 					</div>
 				{/each}
 			</div>
 		{/if}
 
 		{#if showForm}
-			<div class="form-overlay">
-				<div class="form-card" role="dialog" aria-label={editingId ? 'Edit tool server' : 'Add tool server'}>
-					<h3 class="form-title">{editingId ? 'Edit tool server' : 'Add tool server'}</h3>
+			<!-- svelte-ignore a11y_no_static_element_interactions -->
+			<div class="form-overlay" onkeydown={handleFormKeydown} onclick={handleOverlayClick}>
+				<div class="form-card" role="dialog" aria-modal="true" aria-labelledby="pts-dialog-title">
+					<h3 class="form-title" id="pts-dialog-title">{editingId ? 'Edit tool server' : 'Add tool server'}</h3>
 					<form onsubmit={(e) => { e.preventDefault(); handleSave(); }} class="form-body" novalidate>
 						<div class="form-row">
 							<label class="form-label" for="pts-name">Display name *</label>
@@ -495,7 +542,10 @@
 	}
 
 	.error-state {
-		text-align: center;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: var(--space-2);
 		padding: var(--space-4);
 		color: var(--color-feedback-error-fg);
 		font-size: var(--font-size-sm);
@@ -552,6 +602,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
+		overflow: hidden;
 	}
 
 	.server-header {
@@ -597,8 +648,11 @@
 	.toggle-label {
 		display: flex;
 		align-items: center;
+		gap: var(--space-1_5);
 		cursor: pointer;
 		flex-shrink: 0;
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
 	}
 
 	.sr-only {
@@ -649,7 +703,8 @@
 		font-size: var(--font-size-xs);
 		color: var(--color-accent);
 		cursor: pointer;
-		padding: 0;
+		padding: var(--space-1) var(--space-0_5);
+		border-radius: var(--radius-sm);
 	}
 
 	.action-link:hover {

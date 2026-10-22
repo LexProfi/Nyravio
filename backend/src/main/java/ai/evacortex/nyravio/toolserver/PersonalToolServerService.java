@@ -91,7 +91,8 @@ public class PersonalToolServerService {
                 request.authCredential(),
                 request.authHeaderName(),
                 request.enabled(),
-                request.description());
+                request.description() != null
+                        ? request.description().strip() : null);
 
         try {
             server = repository.save(server);
@@ -125,6 +126,11 @@ public class PersonalToolServerService {
                         serverId, tenantId, userId)
                 .orElseThrow(ToolServerNotFoundException::new);
 
+        if (!request.protocol().equals(server.getProtocol())) {
+            throw new IllegalArgumentException(
+                    "Protocol cannot be changed after creation");
+        }
+
         String newName = request.displayName().strip();
         if (!server.getDisplayName().equalsIgnoreCase(newName)) {
             boolean nameExists = repository
@@ -138,12 +144,24 @@ public class PersonalToolServerService {
         server.setDisplayName(newName);
         server.setEndpoint(request.endpoint().strip());
         server.setAuthStrategy(request.authStrategy());
-        server.setAuthCredential(request.authCredential());
-        server.setAuthHeaderName(request.authHeaderName());
+        if (request.authStrategy() == AuthStrategy.NONE) {
+            server.setAuthCredential(null);
+            server.setAuthHeaderName(null);
+        } else {
+            if (request.authCredential() != null) {
+                server.setAuthCredential(request.authCredential());
+            }
+            server.setAuthHeaderName(request.authHeaderName());
+        }
         server.setEnabled(request.enabled());
-        server.setDescription(request.description());
+        server.setDescription(request.description() != null
+                ? request.description().strip() : null);
 
-        server = repository.save(server);
+        try {
+            server = repository.save(server);
+        } catch (DataIntegrityViolationException e) {
+            throw new ToolServerNameConflictException(newName);
+        }
 
         auditService.record(AuditEntry.builder(tenantId,
                         AuditAction.PERSONAL_TOOL_SERVER_UPDATED,
@@ -153,8 +171,9 @@ public class PersonalToolServerService {
                 .build());
 
         log.info("Personal tool server updated "
-                        + "(id={}, tenant={})",
-                serverId, tenantId);
+                        + "(id={}, name={}, user={}, tenant={})",
+                serverId, server.getDisplayName(),
+                userId, tenantId);
         return server;
     }
 
@@ -274,8 +293,13 @@ public class PersonalToolServerService {
                                             : null))
                             .toList();
 
+            auditDiscover(tenantId, userId, serverId);
+
             return new ToolDiscoveryResponse(
                     serverId, client.getServerName(), discovered);
+        } catch (Exception e) {
+            auditDiscover(tenantId, userId, serverId);
+            throw e;
         } finally {
             client.close();
         }
@@ -323,6 +347,22 @@ public class PersonalToolServerService {
                     .build());
         } catch (Exception e) {
             log.warn("Failed to audit verify for personal "
+                            + "server {}: {}",
+                    serverId, e.getMessage());
+        }
+    }
+
+    private void auditDiscover(String tenantId, String userId,
+                               String serverId) {
+        try {
+            auditService.record(AuditEntry.builder(tenantId,
+                            AuditAction.PERSONAL_TOOL_SERVER_DISCOVERED,
+                            AuditResourceType.PERSONAL_TOOL_SERVER)
+                    .actorId(userId)
+                    .resourceId(serverId)
+                    .build());
+        } catch (Exception e) {
+            log.warn("Failed to audit discover for personal "
                             + "server {}: {}",
                     serverId, e.getMessage());
         }

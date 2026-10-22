@@ -248,4 +248,206 @@ describe('SettingsToolsTab', () => {
 		expect(toggle).toBeTruthy();
 		expect(toggle.checked).toBe(true);
 	});
+
+	it('calls createServer on add form submit', async () => {
+		mockCreateServer.mockResolvedValue(makeServer({ id: 's-new', displayName: 'New' }));
+		const Comp = (await importComponent()).default;
+		render(Comp);
+		await fireEvent.click(screen.getByText('Add your first server'));
+		const nameInput = screen.getByLabelText('Display name *') as HTMLInputElement;
+		const endpointInput = screen.getByLabelText('Endpoint *') as HTMLInputElement;
+		await fireEvent.input(nameInput, { target: { value: 'New Server' } });
+		await fireEvent.input(endpointInput, { target: { value: 'https://new.example.com' } });
+		const form = nameInput.closest('form')!;
+		await fireEvent.submit(form);
+		expect(mockCreateServer).toHaveBeenCalled();
+	});
+
+	it('calls updateServer on edit form submit', async () => {
+		mockServers = [makeServer({ id: 's1', displayName: 'Old Name', endpoint: 'https://old.com' })];
+		mockUpdateServer.mockResolvedValue(makeServer({ id: 's1', displayName: 'New Name' }));
+		const Comp = (await importComponent()).default;
+		render(Comp);
+		await fireEvent.click(screen.getByLabelText('Edit Old Name'));
+		const nameInput = screen.getByLabelText('Display name *') as HTMLInputElement;
+		await fireEvent.input(nameInput, { target: { value: 'New Name' } });
+		const form = nameInput.closest('form')!;
+		await fireEvent.submit(form);
+		expect(mockUpdateServer).toHaveBeenCalledWith('s1', expect.objectContaining({ displayName: 'New Name' }));
+	});
+
+	it('calls deleteServer on confirm', async () => {
+		mockServers = [makeServer({ id: 's1', displayName: 'Bye' })];
+		mockDeleteServer.mockResolvedValue(undefined);
+		const Comp = (await importComponent()).default;
+		render(Comp);
+		await fireEvent.click(screen.getByLabelText('Delete Bye'));
+		const confirmBtn = screen.getByText('Remove');
+		await fireEvent.click(confirmBtn);
+		expect(mockDeleteServer).toHaveBeenCalledWith('s1');
+	});
+
+	it('calls updateServer on toggle', async () => {
+		mockServers = [makeServer({ id: 's1', displayName: 'Toggler', enabled: true })];
+		mockUpdateServer.mockResolvedValue(makeServer({ id: 's1', displayName: 'Toggler', enabled: false }));
+		const Comp = (await importComponent()).default;
+		const { container } = render(Comp);
+		const toggle = container.querySelector('.toggle-label input[type="checkbox"]') as HTMLInputElement;
+		await fireEvent.change(toggle);
+		expect(mockUpdateServer).toHaveBeenCalledWith('s1', expect.objectContaining({ enabled: false }));
+	});
+
+	it('preserves authHeaderName on toggle for CUSTOM_HEADER', async () => {
+		mockServers = [makeServer({
+			id: 's1', displayName: 'CH', enabled: true,
+			authStrategy: 'CUSTOM_HEADER', authHeaderName: 'X-Key'
+		})];
+		mockUpdateServer.mockResolvedValue(makeServer({ id: 's1', displayName: 'CH', enabled: false }));
+		const Comp = (await importComponent()).default;
+		const { container } = render(Comp);
+		const toggle = container.querySelector('.toggle-label input[type="checkbox"]') as HTMLInputElement;
+		await fireEvent.change(toggle);
+		expect(mockUpdateServer).toHaveBeenCalledWith('s1', expect.objectContaining({ authHeaderName: 'X-Key' }));
+	});
+
+	it('shows verify success panel', async () => {
+		mockServers = [makeServer({ id: 's1', displayName: 'Verified' })];
+		mockVerifyServer.mockResolvedValue({
+			success: true, serverName: 'TestMCP', serverVersion: '2.0',
+			toolCount: 2, tools: [{ name: 'tool_a', description: 'Tool A' }],
+			errorMessage: null, responseTimeMs: 55
+		});
+		const Comp = (await importComponent()).default;
+		render(Comp);
+		await fireEvent.click(screen.getByLabelText('Verify Verified'));
+		expect(screen.getByText('Connection verified')).toBeTruthy();
+		expect(screen.getByText('55ms')).toBeTruthy();
+	});
+
+	it('shows verify failure panel', async () => {
+		mockServers = [makeServer({ id: 's1', displayName: 'Fail' })];
+		mockVerifyServer.mockRejectedValue(new Error('Connection refused'));
+		const Comp = (await importComponent()).default;
+		render(Comp);
+		await fireEvent.click(screen.getByLabelText('Verify Fail'));
+		expect(screen.getByText('Verification failed')).toBeTruthy();
+		expect(screen.getByText('Connection refused')).toBeTruthy();
+	});
+
+	it('shows discover results panel', async () => {
+		mockServers = [makeServer({ id: 's1', displayName: 'Disco' })];
+		mockDiscoverTools.mockResolvedValue({
+			serverId: 's1', serverName: 'Disco', tools: [
+				{ name: 'my_tool', description: 'Does stuff', inputSchema: '{"type":"object"}' }
+			]
+		});
+		const Comp = (await importComponent()).default;
+		render(Comp);
+		await fireEvent.click(screen.getByLabelText('Discover tools from Disco'));
+		expect(screen.getByText('Discovered 1 tool')).toBeTruthy();
+		expect(screen.getByText('my_tool')).toBeTruthy();
+	});
+
+	it('shows discover error panel instead of toast', async () => {
+		mockServers = [makeServer({ id: 's1', displayName: 'ErrDisco' })];
+		mockDiscoverTools.mockRejectedValue(new Error('Timeout'));
+		const Comp = (await importComponent()).default;
+		render(Comp);
+		await fireEvent.click(screen.getByLabelText('Discover tools from ErrDisco'));
+		expect(screen.getByText('Discovery failed')).toBeTruthy();
+		expect(screen.getByText('Timeout')).toBeTruthy();
+	});
+
+	it('disables save button when form is empty', async () => {
+		const Comp = (await importComponent()).default;
+		const { container } = render(Comp);
+		await fireEvent.click(screen.getByText('Add your first server'));
+		const submitBtn = container.querySelector('.form-actions button[type="submit"]') as HTMLButtonElement;
+		expect(submitBtn).toBeTruthy();
+		expect(submitBtn.disabled).toBe(true);
+	});
+
+	it('shows limit count at max servers', async () => {
+		mockServers = Array.from({ length: 10 }, (_, i) =>
+			makeServer({ id: `s${i}`, displayName: `Server ${i}` })
+		);
+		const Comp = (await importComponent()).default;
+		render(Comp);
+		expect(screen.getByText('10 / 10 servers')).toBeTruthy();
+	});
+
+	it('cancel button closes form', async () => {
+		const Comp = (await importComponent()).default;
+		render(Comp);
+		await fireEvent.click(screen.getByText('Add your first server'));
+		expect(screen.getByText('Add tool server')).toBeTruthy();
+		await fireEvent.click(screen.getByText('Cancel'));
+		expect(screen.queryByText('Add tool server')).toBeNull();
+	});
+
+	it('disables toggle checkbox during toggle', async () => {
+		let resolveUpdate: (v: PersonalToolServerResponse) => void;
+		mockUpdateServer.mockImplementation(() => new Promise((r) => { resolveUpdate = r; }));
+		mockServers = [makeServer({ id: 's1', displayName: 'Tog', enabled: true })];
+		const Comp = (await importComponent()).default;
+		const { container } = render(Comp);
+		const toggle = container.querySelector('.toggle-label input[type="checkbox"]') as HTMLInputElement;
+		await fireEvent.change(toggle);
+		expect(toggle.disabled).toBe(true);
+		resolveUpdate!(makeServer({ id: 's1', displayName: 'Tog', enabled: false }));
+	});
+
+	it('dismisses verify panel', async () => {
+		mockServers = [makeServer({ id: 's1', displayName: 'V' })];
+		mockVerifyServer.mockResolvedValue({
+			success: true, serverName: 'V', serverVersion: '1.0',
+			toolCount: 0, tools: [], errorMessage: null, responseTimeMs: 10
+		});
+		const Comp = (await importComponent()).default;
+		render(Comp);
+		await fireEvent.click(screen.getByLabelText('Verify V'));
+		expect(screen.getByText('Connection verified')).toBeTruthy();
+		await fireEvent.click(screen.getByText('Dismiss'));
+		expect(screen.queryByText('Connection verified')).toBeNull();
+	});
+
+	it('dismisses discover error panel', async () => {
+		mockServers = [makeServer({ id: 's1', displayName: 'DE' })];
+		mockDiscoverTools.mockRejectedValue(new Error('Fail'));
+		const Comp = (await importComponent()).default;
+		render(Comp);
+		await fireEvent.click(screen.getByLabelText('Discover tools from DE'));
+		expect(screen.getByText('Discovery failed')).toBeTruthy();
+		await fireEvent.click(screen.getByText('Dismiss'));
+		expect(screen.queryByText('Discovery failed')).toBeNull();
+	});
+
+	it('closes form on Escape key', async () => {
+		const Comp = (await importComponent()).default;
+		const { container } = render(Comp);
+		await fireEvent.click(screen.getByText('Add your first server'));
+		expect(screen.getByText('Add tool server')).toBeTruthy();
+		const overlay = container.querySelector('.form-overlay')!;
+		await fireEvent.keyDown(overlay, { key: 'Escape' });
+		expect(screen.queryByText('Add tool server')).toBeNull();
+	});
+
+	it('closes form on backdrop click', async () => {
+		const Comp = (await importComponent()).default;
+		const { container } = render(Comp);
+		await fireEvent.click(screen.getByText('Add your first server'));
+		expect(screen.getByText('Add tool server')).toBeTruthy();
+		const overlay = container.querySelector('.form-overlay')!;
+		await fireEvent.click(overlay);
+		expect(screen.queryByText('Add tool server')).toBeNull();
+	});
+
+	it('form dialog has aria-modal and aria-labelledby', async () => {
+		const Comp = (await importComponent()).default;
+		const { container } = render(Comp);
+		await fireEvent.click(screen.getByText('Add your first server'));
+		const dialog = container.querySelector('[role="dialog"]') as HTMLElement;
+		expect(dialog.getAttribute('aria-modal')).toBe('true');
+		expect(dialog.getAttribute('aria-labelledby')).toBe('pts-dialog-title');
+	});
 });
