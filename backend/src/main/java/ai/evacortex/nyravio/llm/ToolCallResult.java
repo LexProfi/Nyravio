@@ -28,4 +28,11 @@ public sealed interface ToolCallResult {
 
     record SideEffectAck(String toolCallId, String toolName)
             implements ToolCallResult {}
+
+    record ApprovalPending(
+            String toolCallId, String toolName,
+            String approvalId,
+            ai.evacortex.nyravio.toolserver.ApprovalRequest request,
+            java.util.concurrent.CompletableFuture<ToolCallResult> resolvedFuture)
+            implements ToolCallResult {}
 }

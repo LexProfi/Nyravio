@@ -133,35 +133,52 @@ public class ToolLoopOrchestrator {
                         null, StatusPhase.STARTED));
 
         Flux<StreamEvent> dispatchAndRecurse =
-                dispatchAllCalls(calls, context)
-                .flatMapMany(results -> {
-                    Flux<StreamEvent> resultEvents =
-                            emitToolResults(results);
+                dispatchInitialCalls(calls, context)
+                .flatMapMany(initialResults -> {
+                    Flux<StreamEvent> approvalEvents =
+                            emitApprovalRequired(initialResults);
 
-                    Flux<StreamEvent> completedStatus = Flux.just(
-                            new StreamEvent.StatusEvent(
-                                    null, "tool_execution",
-                                    "Tool execution completed",
-                                    StatusPhase.COMPLETED));
+                    Flux<StreamEvent> resolveAndContinue =
+                            resolveApprovalsAsync(initialResults)
+                            .flatMapMany(results -> {
+                                Flux<StreamEvent> resultEvents =
+                                        emitToolResults(results);
 
-                    ChatCompletionRequest followUp =
-                            buildFollowUpRequest(
-                                    request, calls, results);
+                                Flux<StreamEvent> completedStatus =
+                                        Flux.just(
+                                        new StreamEvent.StatusEvent(
+                                                null,
+                                                "tool_execution",
+                                                "Tool execution "
+                                                        + "completed",
+                                                StatusPhase
+                                                        .COMPLETED));
 
-                    Flux<StreamEvent> nextTurn =
-                            executeIteration(
-                                    followUp, route, adapter,
-                                    context, dispatchFn,
-                                    iteration + 1, deadline);
+                                ChatCompletionRequest followUp =
+                                        buildFollowUpRequest(
+                                                request, calls,
+                                                results);
 
-                    return Flux.concat(resultEvents,
-                            completedStatus, nextTurn);
+                                Flux<StreamEvent> nextTurn =
+                                        executeIteration(
+                                                followUp, route,
+                                                adapter, context,
+                                                dispatchFn,
+                                                iteration + 1,
+                                                deadline);
+
+                                return Flux.concat(resultEvents,
+                                        completedStatus, nextTurn);
+                            });
+
+                    return Flux.concat(approvalEvents,
+                            resolveAndContinue);
                 });
 
         return Flux.concat(statusEvents, dispatchAndRecurse);
     }
 
-    private Mono<List<ToolCallResult>> dispatchAllCalls(
+    private Mono<List<ToolCallResult>> dispatchInitialCalls(
             List<AccumulatedToolCall> calls,
             ToolDispatchContext context) {
 
@@ -180,6 +197,86 @@ public class ToolLoopOrchestrator {
                     .map(CompletableFuture::join)
                     .toList();
         }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private Flux<StreamEvent> emitApprovalRequired(
+            List<ToolCallResult> results) {
+        return Flux.fromIterable(results)
+                .filter(r -> r instanceof
+                        ToolCallResult.ApprovalPending)
+                .map(r -> {
+                    ToolCallResult.ApprovalPending ap =
+                            (ToolCallResult.ApprovalPending) r;
+                    return (StreamEvent) new StreamEvent
+                            .ApprovalRequired(
+                            ap.approvalId(),
+                            ap.toolName(),
+                            ap.request().toolDescription(),
+                            ap.request().arguments(),
+                            ap.request().serverDisplayName(),
+                            ap.request().personal());
+                });
+    }
+
+    private Mono<List<ToolCallResult>> resolveApprovalsAsync(
+            List<ToolCallResult> initialResults) {
+        boolean hasPending = initialResults.stream()
+                .anyMatch(r -> r instanceof
+                        ToolCallResult.ApprovalPending);
+        if (!hasPending) {
+            return Mono.just(initialResults);
+        }
+        return Mono.fromCallable(() ->
+                resolveApprovals(initialResults))
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /**
+     * Resolves any {@link ToolCallResult.ApprovalPending} entries
+     * by emitting approval-required events and blocking on the
+     * resolved futures. Non-pending results pass through unchanged.
+     */
+    private List<ToolCallResult> resolveApprovals(
+            List<ToolCallResult> results) {
+
+        boolean hasPending = results.stream()
+                .anyMatch(r -> r instanceof
+                        ToolCallResult.ApprovalPending);
+        if (!hasPending) {
+            return results;
+        }
+
+        List<ToolCallResult> resolved = new ArrayList<>(
+                results.size());
+
+        for (ToolCallResult result : results) {
+            if (result instanceof ToolCallResult.ApprovalPending ap) {
+                log.info("Awaiting approval for tool '{}' "
+                        + "(approvalId={})",
+                        ap.toolName(), ap.approvalId());
+                try {
+                    ToolCallResult finalResult =
+                            ap.resolvedFuture()
+                                    .orTimeout(
+                                            properties
+                                                    .perCallTimeoutSeconds()
+                                                    + 130,
+                                            TimeUnit.SECONDS)
+                                    .join();
+                    resolved.add(finalResult);
+                } catch (Exception e) {
+                    log.warn("Approval future failed for '{}': {}",
+                            ap.toolName(), e.getMessage());
+                    resolved.add(new ToolCallResult.Failure(
+                            ap.toolCallId(), ap.toolName(),
+                            "Tool approval timed out or failed"));
+                }
+            } else {
+                resolved.add(result);
+            }
+        }
+
+        return resolved;
     }
 
     private CompletableFuture<ToolCallResult> dispatchWithTimeout(
@@ -210,7 +307,8 @@ public class ToolLoopOrchestrator {
     private Flux<StreamEvent> emitToolResults(
             List<ToolCallResult> results) {
         return Flux.fromIterable(results)
-                .map(result -> {
+                .flatMapIterable(result -> {
+                    List<StreamEvent> events = new ArrayList<>();
                     String content = switch (result) {
                         case ToolCallResult.Success s ->
                                 s.content();
@@ -218,9 +316,12 @@ public class ToolLoopOrchestrator {
                                 "Error: " + f.errorMessage();
                         case ToolCallResult.SideEffectAck a ->
                                 "Action dispatched";
+                        case ToolCallResult.ApprovalPending ap ->
+                                "Tool approval pending";
                     };
-                    return new StreamEvent.ToolResultEvent(
-                            result.toolCallId(), content);
+                    events.add(new StreamEvent.ToolResultEvent(
+                            result.toolCallId(), content));
+                    return events;
                 });
     }
 
@@ -237,7 +338,9 @@ public class ToolLoopOrchestrator {
                 LlmRole.ASSISTANT, null, null, toolCallsJson));
 
         for (ToolCallResult result : results) {
-            if (result instanceof ToolCallResult.SideEffectAck) {
+            if (result instanceof ToolCallResult.SideEffectAck
+                    || result instanceof
+                            ToolCallResult.ApprovalPending) {
                 continue;
             }
             String content = switch (result) {
@@ -246,6 +349,8 @@ public class ToolLoopOrchestrator {
                         "Error: " + f.errorMessage();
                 case ToolCallResult.SideEffectAck a ->
                         "Action dispatched";
+                case ToolCallResult.ApprovalPending ap ->
+                        "Tool approval pending";
             };
             messages.add(new MessageEntry(
                     LlmRole.TOOL, content,

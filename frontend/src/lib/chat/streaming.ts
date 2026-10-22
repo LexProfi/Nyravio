@@ -33,6 +33,14 @@ export interface StreamCallbacks {
 	}): void;
 	onFinish(reason: string): void;
 	onError(error: Error): void;
+	onApprovalRequired?(request: {
+		approvalId: string;
+		toolName: string;
+		toolDescription: string | null;
+		arguments: string;
+		serverName: string;
+		isPersonal: boolean;
+	}): void;
 }
 
 const COMPLETION_ENDPOINT = '/api/v1/chat/completions';
@@ -53,6 +61,19 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 	if (chunk.error) {
 		callbacks.onError(new Error(chunk.error.message));
 		return false;
+	}
+
+	if (chunk.approval_required && callbacks.onApprovalRequired) {
+		const ar = chunk.approval_required;
+		callbacks.onApprovalRequired({
+			approvalId: ar.approval_id,
+			toolName: ar.tool_name,
+			toolDescription: ar.tool_description,
+			arguments: ar.arguments,
+			serverName: ar.server_name,
+			isPersonal: ar.is_personal
+		});
+		return true;
 	}
 
 	if (chunk.usage) {

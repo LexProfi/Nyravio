@@ -96,4 +96,41 @@ describe('ToolCallBlock', () => {
 		await fireEvent.click(header);
 		expect(screen.queryByText('Input')).toBeNull();
 	});
+
+	it('shows awaiting approval badge', () => {
+		render(ToolCallBlock, {
+			toolCall: makeTool({ status: 'awaiting_approval', name: 'personal::Gmail::send_email' })
+		});
+		expect(screen.getByText('Awaiting approval')).toBeTruthy();
+	});
+
+	it('auto-expands when status is awaiting_approval', () => {
+		render(ToolCallBlock, {
+			toolCall: makeTool({ status: 'awaiting_approval' })
+		});
+		expect(screen.getByText('Input')).toBeTruthy();
+	});
+
+	it('shows personal tool icon for personal:: prefixed tools', () => {
+		const { container } = render(ToolCallBlock, {
+			toolCall: makeTool({ name: 'personal::Slack::post_message' })
+		});
+		const icon = container.querySelector('.personal-icon');
+		expect(icon).toBeTruthy();
+	});
+
+	it('does not show personal tool icon for non-personal tools', () => {
+		const { container } = render(ToolCallBlock, {
+			toolCall: makeTool({ name: 'search_web' })
+		});
+		const icon = container.querySelector('.personal-icon');
+		expect(icon).toBeNull();
+	});
+
+	it('shows "Awaiting approval…" fallback when no approval prop', () => {
+		render(ToolCallBlock, {
+			toolCall: makeTool({ status: 'awaiting_approval' })
+		});
+		expect(screen.getByText('Awaiting approval…')).toBeTruthy();
+	});
 });

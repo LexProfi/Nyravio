@@ -87,6 +87,7 @@ class StreamEventTest {
                 case StreamEvent.CodeResultEvent e -> "code_result";
                 case StreamEvent.UsageReport e -> "usage";
                 case StreamEvent.FinishEvent e -> "finish";
+                case StreamEvent.ApprovalRequired e -> "approval";
             };
             assertThat(type).isNotBlank();
         }

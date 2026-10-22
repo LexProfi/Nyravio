@@ -67,3 +67,22 @@ export interface ToolDiscoveryResponse {
 	serverName: string | null;
 	tools: DiscoveredTool[];
 }
+
+export type TrustLevel = 'ASK' | 'SESSION' | 'ALWAYS';
+
+export interface ToolTrustPreference {
+	qualifiedToolName: string;
+	trustLevel: TrustLevel;
+	updatedAt: string;
+}
+
+export interface ApprovalRequest {
+	approvalId: string;
+	toolName: string;
+	toolDescription: string | null;
+	arguments: string;
+	serverName: string;
+	isPersonal: boolean;
+}
+
+export type ApprovalDecisionType = 'APPROVED' | 'REJECTED' | 'CANCELLED';

@@ -67,6 +67,9 @@ public class PersonalToolServer {
     @Column(length = 500)
     private String description;
 
+    @Column(name = "display_name_lower", length = 100)
+    private String displayNameLower;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -96,6 +99,9 @@ public class PersonalToolServer {
         this.authHeaderName = authHeaderName;
         this.enabled = enabled;
         this.description = description;
+        this.displayNameLower = displayName != null
+                ? displayName.toLowerCase(java.util.Locale.ROOT)
+                : null;
         Instant now = Instant.now();
         this.createdAt = now;
         this.updatedAt = now;
@@ -109,11 +115,19 @@ public class PersonalToolServer {
         if (updatedAt == null) {
             updatedAt = createdAt;
         }
+        syncDisplayNameLower();
     }
 
     @PreUpdate
     void onPreUpdate() {
         updatedAt = Instant.now();
+        syncDisplayNameLower();
+    }
+
+    private void syncDisplayNameLower() {
+        this.displayNameLower = displayName != null
+                ? displayName.toLowerCase(java.util.Locale.ROOT)
+                : null;
     }
 
     public String getId() { return id; }

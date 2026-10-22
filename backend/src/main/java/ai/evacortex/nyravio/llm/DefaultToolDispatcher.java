@@ -21,9 +21,16 @@ import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.tool.BuiltInToolHandler;
 import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
 import ai.evacortex.nyravio.tool.ToolExecutionType;
+import ai.evacortex.nyravio.toolserver.ApprovalDecision;
+import ai.evacortex.nyravio.toolserver.ApprovalRequest;
 import ai.evacortex.nyravio.toolserver.ExternalToolRegistry;
 import ai.evacortex.nyravio.toolserver.McpClient;
 import ai.evacortex.nyravio.toolserver.McpJsonRpc;
+import ai.evacortex.nyravio.toolserver.PersonalToolRegistry;
+import ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService;
+import ai.evacortex.nyravio.toolserver.ToolApprovalService;
+import ai.evacortex.nyravio.toolserver.ToolTrustService;
+import ai.evacortex.nyravio.toolserver.TrustLevel;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -42,16 +49,28 @@ public class DefaultToolDispatcher implements ToolDispatcher {
 
     private final BuiltInToolRegistry registry;
     private final ExternalToolRegistry externalToolRegistry;
+    private final PersonalToolRegistry personalToolRegistry;
+    private final ToolTrustService trustService;
+    private final ToolApprovalService approvalService;
+    private final PersonalToolServerConfigService configService;
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
 
     public DefaultToolDispatcher(
             BuiltInToolRegistry registry,
             ExternalToolRegistry externalToolRegistry,
+            PersonalToolRegistry personalToolRegistry,
+            ToolTrustService trustService,
+            ToolApprovalService approvalService,
+            PersonalToolServerConfigService configService,
             AuditService auditService,
             ObjectMapper objectMapper) {
         this.registry = registry;
         this.externalToolRegistry = externalToolRegistry;
+        this.personalToolRegistry = personalToolRegistry;
+        this.trustService = trustService;
+        this.approvalService = approvalService;
+        this.configService = configService;
         this.auditService = auditService;
         this.objectMapper = objectMapper;
     }
@@ -63,6 +82,12 @@ public class DefaultToolDispatcher implements ToolDispatcher {
 
         ToolNameRouter.ParsedName parsed =
                 ToolNameRouter.parse(call.name());
+
+        if (parsed.isExternal()
+                && PersonalToolRegistry.isPersonalTool(
+                        call.name())) {
+            return dispatchPersonal(call, context, parsed);
+        }
 
         if (parsed.isExternal()) {
             return dispatchExternal(call, context, parsed);
@@ -170,6 +195,201 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                             "External tool execution failed: "
                                     + ex.getMessage());
                 });
+    }
+
+    private CompletableFuture<ToolCallResult> dispatchPersonal(
+            AccumulatedToolCall call,
+            ToolDispatchContext context,
+            ToolNameRouter.ParsedName parsed) {
+
+        String personalServerName =
+                PersonalToolRegistry.extractServerName(
+                        parsed.serverPrefix());
+
+        TrustLevel effective = trustService.getEffectiveTrust(
+                context.tenantId(), context.userId(),
+                context.conversationId(),
+                call.name());
+
+        boolean needsApproval = configService
+                .isBlanketApprovalRequired()
+                || effective == TrustLevel.ASK
+                || effective == TrustLevel.SESSION;
+
+        if (effective == TrustLevel.ALWAYS
+                && !configService.isBlanketApprovalRequired()) {
+            needsApproval = false;
+        }
+
+        if (needsApproval) {
+            return dispatchPersonalWithApproval(
+                    call, context, parsed, personalServerName);
+        }
+
+        return executePersonalTool(
+                call, context, parsed, personalServerName);
+    }
+
+    private CompletableFuture<ToolCallResult>
+            dispatchPersonalWithApproval(
+                    AccumulatedToolCall call,
+                    ToolDispatchContext context,
+                    ToolNameRouter.ParsedName parsed,
+                    String personalServerName) {
+
+        ApprovalRequest approvalReq = new ApprovalRequest(
+                null,
+                context.conversationId(),
+                context.tenantId(),
+                context.userId(),
+                call.name(),
+                null,
+                call.arguments(),
+                personalServerName,
+                true);
+
+        ToolApprovalService.PendingApprovalHandle handle =
+                approvalService.requestApproval(approvalReq);
+
+        CompletableFuture<ToolCallResult> resolvedFuture =
+                handle.future().thenCompose(decision -> {
+                    if (decision == ApprovalDecision.APPROVED) {
+                        auditPersonalCall(context, call.name(),
+                                personalServerName,
+                                AuditAction.PERSONAL_TOOL_APPROVED);
+                        return executePersonalTool(
+                                call, context, parsed,
+                                personalServerName);
+                    }
+                    AuditAction action =
+                            decision == ApprovalDecision.REJECTED
+                                    ? AuditAction.PERSONAL_TOOL_REJECTED
+                                    : AuditAction.PERSONAL_TOOL_CANCELLED;
+                    auditPersonalCall(context, call.name(),
+                            personalServerName, action);
+                    String msg = decision == ApprovalDecision.REJECTED
+                            ? "Tool execution was rejected by user"
+                            : "Tool execution was cancelled";
+                    return CompletableFuture.completedFuture(
+                            new ToolCallResult.Failure(
+                                    call.toolCallId(), call.name(),
+                                    msg));
+                });
+
+        return CompletableFuture.completedFuture(
+                new ToolCallResult.ApprovalPending(
+                        call.toolCallId(), call.name(),
+                        handle.approvalId(),
+                        new ApprovalRequest(
+                                handle.approvalId(),
+                                context.conversationId(),
+                                context.tenantId(),
+                                context.userId(),
+                                call.name(),
+                                null,
+                                call.arguments(),
+                                personalServerName,
+                                true),
+                        resolvedFuture));
+    }
+
+    private CompletableFuture<ToolCallResult> executePersonalTool(
+            AccumulatedToolCall call,
+            ToolDispatchContext context,
+            ToolNameRouter.ParsedName parsed,
+            String personalServerName) {
+
+        Optional<McpClient> clientOpt =
+                personalToolRegistry.resolveClient(
+                        context.tenantId(), context.userId(),
+                        personalServerName);
+
+        if (clientOpt.isEmpty()) {
+            log.info("Personal tool '{}' on server '{}' "
+                    + "— server not available (correlationId={})",
+                    parsed.localName(), personalServerName,
+                    context.correlationId());
+            return CompletableFuture.completedFuture(
+                    new ToolCallResult.Failure(
+                            call.toolCallId(), call.name(),
+                            "Personal tool server '"
+                                    + personalServerName
+                                    + "' is not available"));
+        }
+
+        log.info("Dispatching personal tool '{}' on server '{}' "
+                + "(correlationId={})",
+                parsed.localName(), personalServerName,
+                context.correlationId());
+
+        JsonNode arguments;
+        try {
+            String args = call.arguments();
+            arguments = (args != null && !args.isBlank())
+                    ? objectMapper.readTree(args)
+                    : objectMapper.createObjectNode();
+        } catch (Exception e) {
+            return CompletableFuture.completedFuture(
+                    new ToolCallResult.Failure(
+                            call.toolCallId(), call.name(),
+                            "Invalid tool arguments: "
+                                    + e.getMessage()));
+        }
+
+        return clientOpt.get()
+                .callTool(parsed.localName(), arguments)
+                .<ToolCallResult>thenApply(mcpResult -> {
+                    auditPersonalCall(context, call.name(),
+                            personalServerName,
+                            AuditAction.PERSONAL_TOOL_EXECUTED);
+
+                    String content = mcpResult.content().stream()
+                            .map(McpJsonRpc.ToolCallContent::text)
+                            .collect(Collectors.joining("\n"));
+
+                    if (mcpResult.isError()) {
+                        return new ToolCallResult.Failure(
+                                call.toolCallId(), call.name(),
+                                content);
+                    }
+                    return new ToolCallResult.Success(
+                            call.toolCallId(), call.name(),
+                            content);
+                })
+                .exceptionally(ex -> {
+                    log.warn("Personal tool '{}' failed "
+                            + "(correlationId={}): {}",
+                            call.name(), context.correlationId(),
+                            ex.getMessage());
+                    personalToolRegistry.evict(
+                            context.tenantId(), context.userId(),
+                            personalServerName);
+                    return new ToolCallResult.Failure(
+                            call.toolCallId(), call.name(),
+                            "Personal tool execution failed: "
+                                    + ex.getMessage());
+                });
+    }
+
+    private void auditPersonalCall(ToolDispatchContext context,
+                                   String qualifiedToolName,
+                                   String serverName,
+                                   AuditAction action) {
+        try {
+            auditService.record(
+                    AuditEntry.builder(
+                                    context.tenantId(), action,
+                                    AuditResourceType.PERSONAL_TOOL_SERVER)
+                            .actorId(context.userId())
+                            .resourceId(qualifiedToolName)
+                            .details("{\"server\":\""
+                                    + escapeJson(serverName)
+                                    + "\",\"source\":\"personal\"}")
+                            .build());
+        } catch (Exception e) {
+            log.warn("Failed to audit personal tool call: {}",
+                    e.getMessage());
+        }
     }
 
     private void auditExternalCall(ToolDispatchContext context,

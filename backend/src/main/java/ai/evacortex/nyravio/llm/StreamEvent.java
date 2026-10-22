@@ -47,4 +47,9 @@ public sealed interface StreamEvent {
 
     record FinishEvent(FinishReason reason, String errorDetail)
             implements StreamEvent {}
+
+    record ApprovalRequired(String approvalId, String toolName,
+                            String toolDescription, String arguments,
+                            String serverName, boolean isPersonal)
+            implements StreamEvent {}
 }

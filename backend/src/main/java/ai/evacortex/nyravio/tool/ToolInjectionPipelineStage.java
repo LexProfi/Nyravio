@@ -19,6 +19,8 @@ import ai.evacortex.nyravio.llm.PipelineStage;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.toolserver.ExternalToolRegistry;
+import ai.evacortex.nyravio.toolserver.PersonalToolRegistry;
+import ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -40,14 +42,20 @@ public class ToolInjectionPipelineStage implements PipelineStage {
     private final ToolInjectionProperties properties;
     private final BuiltInToolRegistry registry;
     private final ExternalToolRegistry externalToolRegistry;
+    private final PersonalToolRegistry personalToolRegistry;
+    private final PersonalToolServerConfigService configService;
 
     public ToolInjectionPipelineStage(
             ToolInjectionProperties properties,
             BuiltInToolRegistry registry,
-            ExternalToolRegistry externalToolRegistry) {
+            ExternalToolRegistry externalToolRegistry,
+            PersonalToolRegistry personalToolRegistry,
+            PersonalToolServerConfigService configService) {
         this.properties = properties;
         this.registry = registry;
         this.externalToolRegistry = externalToolRegistry;
+        this.personalToolRegistry = personalToolRegistry;
+        this.configService = configService;
     }
 
     @Override
@@ -65,14 +73,17 @@ public class ToolInjectionPipelineStage implements PipelineStage {
 
         List<ToolDefinition> builtIn = registry.toolDefinitions();
         List<ToolDefinition> external = loadExternalTools(route);
+        List<ToolDefinition> personal = loadPersonalTools(
+                route, request);
         List<ToolDefinition> callerTools = request.tools();
 
-        if (builtIn.isEmpty() && external.isEmpty()) {
+        if (builtIn.isEmpty() && external.isEmpty()
+                && personal.isEmpty()) {
             return request;
         }
 
         List<ToolDefinition> merged = mergeTools(
-                builtIn, external, callerTools);
+                builtIn, external, personal, callerTools);
 
         if (merged.isEmpty()) {
             return request;
@@ -105,9 +116,35 @@ public class ToolInjectionPipelineStage implements PipelineStage {
         }
     }
 
+    private List<ToolDefinition> loadPersonalTools(
+            ProviderRoute route,
+            ChatCompletionRequest request) {
+        try {
+            if (!configService.isEnabled()) {
+                return Collections.emptyList();
+            }
+            if (request.metadata() == null
+                    || request.metadata().userId() == null) {
+                return Collections.emptyList();
+            }
+            return personalToolRegistry.getToolDefinitions(
+                    route.tenantId(),
+                    request.metadata().userId());
+        } catch (Exception e) {
+            log.warn("Failed to load personal tools "
+                    + "(tenant={}, user={}): {}",
+                    route.tenantId(),
+                    request.metadata() != null
+                            ? request.metadata().userId() : "?",
+                    e.getMessage());
+            return Collections.emptyList();
+        }
+    }
+
     private List<ToolDefinition> mergeTools(
             List<ToolDefinition> builtIn,
             List<ToolDefinition> external,
+            List<ToolDefinition> personal,
             List<ToolDefinition> caller) {
 
         Set<String> seenNames = new LinkedHashSet<>();
@@ -120,6 +157,12 @@ public class ToolInjectionPipelineStage implements PipelineStage {
         }
 
         for (ToolDefinition tool : external) {
+            if (seenNames.add(tool.name())) {
+                merged.add(tool);
+            }
+        }
+
+        for (ToolDefinition tool : personal) {
             if (seenNames.add(tool.name())) {
                 merged.add(tool);
             }

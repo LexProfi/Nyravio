@@ -54,6 +54,8 @@ public class SseEventSerializer {
                     serializeUsage(usage, completionId, model, createdAt);
             case StreamEvent.FinishEvent finish ->
                     serializeFinish(finish, completionId, model, createdAt);
+            case StreamEvent.ApprovalRequired approval ->
+                    serializeApprovalRequired(approval);
         };
     }
 
@@ -217,6 +219,21 @@ public class SseEventSerializer {
             case ERROR -> "error";
         };
         addChoice(root, deltaNode, reason);
+        return root.toString();
+    }
+
+    private String serializeApprovalRequired(
+            StreamEvent.ApprovalRequired approval) {
+        ObjectNode root = objectMapper.createObjectNode();
+        ObjectNode node = root.putObject("approval_required");
+        node.put("approval_id", approval.approvalId());
+        node.put("tool_name", approval.toolName());
+        if (approval.toolDescription() != null) {
+            node.put("tool_description", approval.toolDescription());
+        }
+        node.put("arguments", approval.arguments());
+        node.put("server_name", approval.serverName());
+        node.put("is_personal", approval.isPersonal());
         return root.toString();
     }
 

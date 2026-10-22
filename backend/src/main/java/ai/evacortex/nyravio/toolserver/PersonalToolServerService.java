@@ -35,22 +35,25 @@ public class PersonalToolServerService {
     private static final Logger log =
             LoggerFactory.getLogger(PersonalToolServerService.class);
 
-    static final int MAX_SERVERS_PER_USER = 10;
+    static final int DEFAULT_MAX_SERVERS_PER_USER = 10;
 
     private final PersonalToolServerRepository repository;
     private final McpClientCache clientCache;
     private final ToolServerProperties properties;
     private final AuditService auditService;
+    private final PersonalToolServerConfigService configService;
 
     public PersonalToolServerService(
             PersonalToolServerRepository repository,
             McpClientCache clientCache,
             ToolServerProperties properties,
-            AuditService auditService) {
+            AuditService auditService,
+            PersonalToolServerConfigService configService) {
         this.repository = repository;
         this.clientCache = clientCache;
         this.properties = properties;
         this.auditService = auditService;
+        this.configService = configService;
     }
 
     @Transactional(readOnly = true)
@@ -75,11 +78,12 @@ public class PersonalToolServerService {
             String tenantId, String userId,
             PersonalToolServerRequest request) {
 
+        int maxServers = configService.getMaxServersPerUser();
         long count = repository.countByTenantIdAndUserId(
                 tenantId, userId);
-        if (count >= MAX_SERVERS_PER_USER) {
+        if (count >= maxServers) {
             throw new ToolServerLimitExceededException(
-                    count, MAX_SERVERS_PER_USER);
+                    count, maxServers);
         }
 
         PersonalToolServer server = new PersonalToolServer(

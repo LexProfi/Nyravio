@@ -870,6 +870,10 @@ class ToolLoopOrchestratorTest {
                 new DefaultToolDispatcher(
                         new BuiltInToolRegistry(List.of()),
                         extReg,
+                        mock(ai.evacortex.nyravio.toolserver.PersonalToolRegistry.class),
+                        mock(ai.evacortex.nyravio.toolserver.ToolTrustService.class),
+                        mock(ai.evacortex.nyravio.toolserver.ToolApprovalService.class),
+                        mock(ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService.class),
                         mock(AuditService.class),
                         new tools.jackson.databind.ObjectMapper()),
                 defaultProperties());

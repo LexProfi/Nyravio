@@ -29,6 +29,8 @@ import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
 import ai.evacortex.nyravio.toolserver.ExternalToolRegistry;
+import ai.evacortex.nyravio.toolserver.PersonalToolRegistry;
+import ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -100,8 +102,13 @@ class ToolInjectionPipelineStageTest {
             ExternalToolRegistry externalToolRegistry) {
         var props = new ToolInjectionProperties(enabled);
         var registry = new BuiltInToolRegistry(handlers);
+        var personalReg = mock(PersonalToolRegistry.class);
+        when(personalReg.getToolDefinitions(any(), any()))
+                .thenReturn(Collections.emptyList());
+        var configSvc = mock(PersonalToolServerConfigService.class);
         return new ToolInjectionPipelineStage(
-                props, registry, externalToolRegistry);
+                props, registry, externalToolRegistry,
+                personalReg, configSvc);
     }
 
     @Test

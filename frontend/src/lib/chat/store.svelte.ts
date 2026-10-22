@@ -23,6 +23,8 @@ import { eventStore } from '#lib/events/store.svelte.ts';
 import { errorStore } from '#lib/errors/store.svelte.ts';
 import { projectStore } from '#lib/projects/store.svelte.ts';
 import { streamCompletion, type StreamCallbacks } from './streaming.ts';
+import { submitApprovalDecision } from '#lib/personalToolServers/approvalApi.ts';
+import type { ApprovalRequest, TrustLevel } from '#lib/personalToolServers/types.ts';
 import type { StreamingErrorInfo } from '#lib/errors/types.ts';
 import type {
 	ThreadSummary,
@@ -46,6 +48,7 @@ let lastUsage: UsageInfo | null = $state(null);
 let streamingError: StreamingErrorInfo | null = $state(null);
 let archivedThreads: ThreadSummary[] = $state([]);
 let isLoadingArchivedThreads: boolean = $state(false);
+let pendingApprovals: ApprovalRequest[] = $state([]);
 let abortController: AbortController | null = null;
 let titleUpdateSubscribed = false;
 let titleUpdateUnsubscribe: (() => void) | null = null;
@@ -208,6 +211,7 @@ async function sendMessage(
 		streamingContent = '';
 		streamingThinking = '';
 		streamingToolCalls = [];
+		pendingApprovals = [];
 		isStreaming = false;
 		abortController = null;
 		const thread = threads.find((t) => t.id === capturedThreadId);
@@ -245,6 +249,22 @@ async function sendMessage(
 						startedAt: Date.now()
 					}
 				];
+			}
+		},
+		onApprovalRequired(request) {
+			const approval: ApprovalRequest = {
+				approvalId: request.approvalId,
+				toolName: request.toolName,
+				toolDescription: request.toolDescription,
+				arguments: request.arguments,
+				serverName: request.serverName,
+				isPersonal: request.isPersonal
+			};
+			pendingApprovals = [...pendingApprovals, approval];
+			const tc = streamingToolCalls.find((t) => t.name === request.toolName);
+			if (tc) {
+				tc.status = 'awaiting_approval';
+				streamingToolCalls = [...streamingToolCalls];
 			}
 		},
 		onUsage(usage: { promptTokens: number; completionTokens: number; reasoningTokens?: number }) {
@@ -486,6 +506,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 		streamingContent = '';
 		streamingThinking = '';
 		streamingToolCalls = [];
+		pendingApprovals = [];
 		isStreaming = false;
 		abortController = null;
 	}
@@ -519,6 +540,22 @@ async function regenerateFrom(messageId: string): Promise<void> {
 						startedAt: Date.now()
 					}
 				];
+			}
+		},
+		onApprovalRequired(request) {
+			const approval: ApprovalRequest = {
+				approvalId: request.approvalId,
+				toolName: request.toolName,
+				toolDescription: request.toolDescription,
+				arguments: request.arguments,
+				serverName: request.serverName,
+				isPersonal: request.isPersonal
+			};
+			pendingApprovals = [...pendingApprovals, approval];
+			const tc = streamingToolCalls.find((t) => t.name === request.toolName);
+			if (tc) {
+				tc.status = 'awaiting_approval';
+				streamingToolCalls = [...streamingToolCalls];
 			}
 		},
 		onUsage(usage: { promptTokens: number; completionTokens: number; reasoningTokens?: number }) {
@@ -640,6 +677,7 @@ function clearOnLogout(): void {
 	lastSentThreadId = null;
 	lastSentFileIds = undefined;
 	lastRegenerateMessageId = null;
+	pendingApprovals = [];
 	messagesCache.clear();
 	streamingContent = '';
 	streamingThinking = '';
@@ -648,6 +686,54 @@ function clearOnLogout(): void {
 	isStreaming = false;
 	uploadStore.clearAll();
 	preferencesStore.clearOnLogout();
+}
+
+async function approveToolCall(approvalId: string, trustLevelGrant?: TrustLevel): Promise<void> {
+	const approval = pendingApprovals.find((a) => a.approvalId === approvalId);
+	await submitApprovalDecision(approvalId, 'APPROVED', trustLevelGrant);
+	pendingApprovals = pendingApprovals.filter((a) => a.approvalId !== approvalId);
+	const toolName = approval?.toolName;
+	if (toolName) {
+		const tc = streamingToolCalls.find((t) => t.name === toolName);
+		if (tc) {
+			tc.status = 'running';
+			streamingToolCalls = [...streamingToolCalls];
+		}
+	}
+}
+
+async function rejectToolCall(approvalId: string): Promise<void> {
+	const approval = pendingApprovals.find((a) => a.approvalId === approvalId);
+	await submitApprovalDecision(approvalId, 'REJECTED');
+	pendingApprovals = pendingApprovals.filter((a) => a.approvalId !== approvalId);
+	if (approval) {
+		const tc = streamingToolCalls.find((t) => t.name === approval.toolName);
+		if (tc) {
+			tc.status = 'failed';
+			tc.completedAt = Date.now();
+			tc.error = 'Rejected by user';
+			streamingToolCalls = [...streamingToolCalls];
+		}
+	}
+}
+
+async function cancelAllApprovals(): Promise<void> {
+	const current = [...pendingApprovals];
+	pendingApprovals = [];
+	for (const approval of current) {
+		try {
+			await submitApprovalDecision(approval.approvalId, 'CANCELLED');
+		} catch {
+			// best-effort cancellation
+		}
+		const tc = streamingToolCalls.find((t) => t.name === approval.toolName);
+		if (tc) {
+			tc.status = 'failed';
+			tc.completedAt = Date.now();
+			tc.error = 'Cancelled by user';
+		}
+	}
+	streamingToolCalls = [...streamingToolCalls];
 }
 
 export const chatStore = {
@@ -696,6 +782,9 @@ export const chatStore = {
 	get recentThreads() {
 		return recentThreads();
 	},
+	get pendingApprovals(): ApprovalRequest[] {
+		return pendingApprovals;
+	},
 	loadThreads,
 	loadMessages,
 	setActiveThread,
@@ -714,5 +803,8 @@ export const chatStore = {
 	revokeShare,
 	loadArchivedThreads,
 	unarchiveThread,
+	approveToolCall,
+	rejectToolCall,
+	cancelAllApprovals,
 	clearOnLogout
 };

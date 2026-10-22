@@ -220,6 +220,55 @@ describe('dispatchChunk', () => {
 			reasoningTokens: 25
 		});
 	});
+
+	it('dispatches approval_required event when callback is provided', () => {
+		const cb = makeCallbacks();
+		const approvals: Array<{
+			approvalId: string;
+			toolName: string;
+			toolDescription: string | null;
+			arguments: string;
+			serverName: string;
+			isPersonal: boolean;
+		}> = [];
+		cb.onApprovalRequired = (req) => approvals.push(req);
+
+		const chunk: StreamChunk = {
+			approval_required: {
+				approval_id: 'apr-123',
+				tool_name: 'personal::Gmail::send_email',
+				tool_description: 'Send email',
+				arguments: '{"to":"user@test.com"}',
+				server_name: 'Gmail',
+				is_personal: true
+			}
+		};
+		const result = dispatchChunk(chunk, cb);
+		expect(result).toBe(true);
+		expect(approvals).toHaveLength(1);
+		expect(approvals[0].approvalId).toBe('apr-123');
+		expect(approvals[0].toolName).toBe('personal::Gmail::send_email');
+		expect(approvals[0].isPersonal).toBe(true);
+	});
+
+	it('ignores approval_required when callback is not provided', () => {
+		const cb = makeCallbacks();
+		delete (cb as Partial<StreamCallbacks>).onApprovalRequired;
+
+		const chunk: StreamChunk = {
+			approval_required: {
+				approval_id: 'apr-456',
+				tool_name: 'personal::Slack::send_message',
+				tool_description: null,
+				arguments: '{}',
+				server_name: 'Slack',
+				is_personal: true
+			}
+		};
+		const result = dispatchChunk(chunk, cb);
+		expect(result).toBe(true);
+		expect(cb.errors).toHaveLength(0);
+	});
 });
 
 describe('streamCompletion', () => {

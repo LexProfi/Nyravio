@@ -29,6 +29,10 @@ import ai.evacortex.nyravio.tool.ToolExecutionType;
 import ai.evacortex.nyravio.toolserver.ExternalToolRegistry;
 import ai.evacortex.nyravio.toolserver.McpClient;
 import ai.evacortex.nyravio.toolserver.McpJsonRpc;
+import ai.evacortex.nyravio.toolserver.PersonalToolRegistry;
+import ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService;
+import ai.evacortex.nyravio.toolserver.ToolApprovalService;
+import ai.evacortex.nyravio.toolserver.ToolTrustService;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -42,6 +46,14 @@ class DefaultToolDispatcherTest {
 
     private final ExternalToolRegistry externalToolRegistry =
             mock(ExternalToolRegistry.class);
+    private final PersonalToolRegistry personalToolRegistry =
+            mock(PersonalToolRegistry.class);
+    private final ToolTrustService trustService =
+            mock(ToolTrustService.class);
+    private final ToolApprovalService approvalService =
+            mock(ToolApprovalService.class);
+    private final PersonalToolServerConfigService configService =
+            mock(PersonalToolServerConfigService.class);
     private final AuditService auditService =
             mock(AuditService.class);
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -49,6 +61,8 @@ class DefaultToolDispatcherTest {
     private final DefaultToolDispatcher dispatcher =
             new DefaultToolDispatcher(
                     EMPTY_REGISTRY, externalToolRegistry,
+                    personalToolRegistry, trustService,
+                    approvalService, configService,
                     auditService, objectMapper);
 
     private final ToolDispatchContext context =
@@ -196,6 +210,8 @@ class DefaultToolDispatcherTest {
         var registry = new BuiltInToolRegistry(List.of(handler));
         var disp = new DefaultToolDispatcher(
                 registry, externalToolRegistry,
+                personalToolRegistry, trustService,
+                approvalService, configService,
                 auditService, objectMapper);
 
         AccumulatedToolCall call = new AccumulatedToolCall(
@@ -244,6 +260,8 @@ class DefaultToolDispatcherTest {
         var registry = new BuiltInToolRegistry(List.of(handler));
         var disp = new DefaultToolDispatcher(
                 registry, externalToolRegistry,
+                personalToolRegistry, trustService,
+                approvalService, configService,
                 auditService, objectMapper);
         var call = new AccumulatedToolCall(
                 0, "c1", "test_tool", "{}");
@@ -285,6 +303,8 @@ class DefaultToolDispatcherTest {
         var registry = new BuiltInToolRegistry(List.of(handler));
         var disp = new DefaultToolDispatcher(
                 registry, externalToolRegistry,
+                personalToolRegistry, trustService,
+                approvalService, configService,
                 auditService, objectMapper);
         var call = new AccumulatedToolCall(
                 0, "c1", "unknown_tool", "{}");
@@ -511,6 +531,8 @@ class DefaultToolDispatcherTest {
         var registry = new BuiltInToolRegistry(List.of(handler));
         var disp = new DefaultToolDispatcher(
                 registry, externalToolRegistry,
+                personalToolRegistry, trustService,
+                approvalService, configService,
                 auditService, objectMapper);
 
         AccumulatedToolCall call = new AccumulatedToolCall(

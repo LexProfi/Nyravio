@@ -17,13 +17,20 @@
 	import { toast } from 'svelte-sonner';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { personalToolServerStore } from '#lib/personalToolServers/store.svelte.ts';
+	import {
+		listTrustPreferences,
+		setTrustPreference,
+		revokeAllTrust
+	} from '#lib/personalToolServers/approvalApi.ts';
 	import type {
 		PersonalToolServerResponse,
 		PersonalToolServerRequest,
 		ToolServerProtocol,
 		AuthStrategy,
 		ConnectionVerifyResponse,
-		ToolDiscoveryResponse
+		ToolDiscoveryResponse,
+		ToolTrustPreference,
+		TrustLevel
 	} from '#lib/personalToolServers/types.ts';
 	import Spinner from './Spinner.svelte';
 	import Button from './Button.svelte';
@@ -57,12 +64,70 @@
 	let discoveryError = $state<{ serverId: string; message: string } | null>(null);
 	let expandedSchemas = new SvelteSet<string>();
 
+	let trustPreferences = $state<ToolTrustPreference[]>([]);
+	let loadingTrust = $state(false);
+	let clearingTrust = $state(false);
+
 	const canSave = $derived(formDisplayName.trim().length > 0 && formEndpoint.trim().length > 0);
 	const atLimit = $derived(personalToolServerStore.servers.length >= MAX_SERVERS);
+	const hasTrustPreferences = $derived(trustPreferences.length > 0);
 
 	onMount(() => {
 		personalToolServerStore.loadServers();
+		loadTrustPreferences();
 	});
+
+	async function loadTrustPreferences() {
+		loadingTrust = true;
+		try {
+			trustPreferences = await listTrustPreferences();
+		} catch {
+			// non-fatal
+		} finally {
+			loadingTrust = false;
+		}
+	}
+
+	function getTrustForTool(serverName: string, toolName: string): TrustLevel {
+		const qualified = `personal::${serverName}::${toolName}`;
+		const pref = trustPreferences.find((p) => p.qualifiedToolName === qualified);
+		return pref?.trustLevel ?? 'ASK';
+	}
+
+	async function handleTrustChange(serverName: string, toolName: string, level: TrustLevel) {
+		const qualified = `personal::${serverName}::${toolName}`;
+		try {
+			await setTrustPreference(qualified, level);
+			const existing = trustPreferences.find((p) => p.qualifiedToolName === qualified);
+			if (existing) {
+				trustPreferences = trustPreferences.map((p) =>
+					p.qualifiedToolName === qualified
+						? { ...p, trustLevel: level, updatedAt: new Date().toISOString() }
+						: p
+				);
+			} else {
+				trustPreferences = [
+					...trustPreferences,
+					{ qualifiedToolName: qualified, trustLevel: level, updatedAt: new Date().toISOString() }
+				];
+			}
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Failed to update trust level');
+		}
+	}
+
+	async function handleClearAllTrust() {
+		clearingTrust = true;
+		try {
+			await revokeAllTrust();
+			trustPreferences = [];
+			toast.success('All trust preferences cleared');
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Failed to clear trust preferences');
+		} finally {
+			clearingTrust = false;
+		}
+	}
 
 	function resetForm() {
 		formDisplayName = '';
@@ -445,6 +510,7 @@
 								</div>
 								<div class="panel-body">
 									{#each discoveryResult.data.tools as tool (tool.name)}
+										{@const serverDisplayName = personalToolServerStore.servers.find((s) => s.id === discoveryResult!.serverId)?.displayName ?? ''}
 										<div class="discovered-tool">
 											<div class="discovered-tool-header">
 												<span class="discovered-tool-name">{tool.name}</span>
@@ -461,6 +527,18 @@
 											{#if tool.description}
 												<span class="meta-item">{tool.description}</span>
 											{/if}
+											<div class="trust-row">
+												<span class="trust-row-label">Trust:</span>
+												<select
+													class="trust-select"
+													value={getTrustForTool(serverDisplayName, tool.name)}
+													onchange={(e) => handleTrustChange(serverDisplayName, tool.name, (e.currentTarget as HTMLSelectElement).value as TrustLevel)}
+												>
+													<option value="ASK">Ask every time</option>
+													<option value="SESSION">Per conversation</option>
+													<option value="ALWAYS">Always allow</option>
+												</select>
+											</div>
 											{#if expandedSchemas.has(tool.name) && tool.inputSchema}
 												<pre class="schema-block">{formatSchema(tool.inputSchema)}</pre>
 											{/if}
@@ -492,6 +570,21 @@
 						{/if}
 					</div>
 				{/each}
+			</div>
+		{/if}
+
+		{#if hasTrustPreferences}
+			<div class="trust-section">
+				<div class="trust-section-header">
+					<span class="trust-section-title">Trust preferences</span>
+					<span class="trust-section-count">{trustPreferences.length} tool{trustPreferences.length !== 1 ? 's' : ''}</span>
+				</div>
+				<p class="trust-section-desc">
+					Tools with "Always allow" or "Per conversation" trust skip the approval prompt.
+				</p>
+				<Button variant="secondary" size="sm" onclick={handleClearAllTrust} loading={clearingTrust}>
+					Clear all trust preferences
+				</Button>
 			</div>
 		{/if}
 
@@ -1031,6 +1124,68 @@
 	.form-textarea {
 		resize: vertical;
 		min-height: 4rem;
+	}
+
+	.trust-row {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		margin-top: var(--space-0_5);
+	}
+
+	.trust-row-label {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+		flex-shrink: 0;
+	}
+
+	.trust-select {
+		font-size: var(--font-size-xs);
+		padding: var(--space-0_5) var(--space-2);
+		border: 1px solid var(--color-border-default);
+		border-radius: var(--radius-sm);
+		background: var(--color-surface-elevated);
+		color: var(--color-text-primary);
+		font-family: var(--font-sans);
+		cursor: pointer;
+	}
+
+	.trust-select:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 1px;
+	}
+
+	.trust-section {
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-md);
+		padding: var(--space-3);
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+
+	.trust-section-header {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+
+	.trust-section-title {
+		font-size: var(--font-size-sm);
+		font-weight: var(--font-weight-medium);
+		color: var(--color-text-primary);
+	}
+
+	.trust-section-count {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+	}
+
+	.trust-section-desc {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-secondary);
+		margin: 0;
+		line-height: 1.5;
 	}
 
 	.form-actions {

@@ -60,16 +60,19 @@ class ToolCallResultTest {
             case ToolCallResult.Success s -> "success";
             case ToolCallResult.Failure f -> "failure";
             case ToolCallResult.SideEffectAck a -> "side_effect";
+            case ToolCallResult.ApprovalPending ap -> "approval_pending";
         };
         String failureLabel = switch (failure) {
             case ToolCallResult.Success s -> "success";
             case ToolCallResult.Failure f -> "failure";
             case ToolCallResult.SideEffectAck a -> "side_effect";
+            case ToolCallResult.ApprovalPending ap -> "approval_pending";
         };
         String sideEffectLabel = switch (sideEffect) {
             case ToolCallResult.Success s -> "success";
             case ToolCallResult.Failure f -> "failure";
             case ToolCallResult.SideEffectAck a -> "side_effect";
+            case ToolCallResult.ApprovalPending ap -> "approval_pending";
         };
 
         assertThat(successLabel).isEqualTo("success");

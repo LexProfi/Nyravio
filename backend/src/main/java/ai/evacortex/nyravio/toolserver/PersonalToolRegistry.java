@@ -1,0 +1,281 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.toolserver;
+
+import ai.evacortex.nyravio.llm.AuthStrategy;
+import ai.evacortex.nyravio.llm.ToolDefinition;
+import ai.evacortex.nyravio.llm.ToolNameRouter;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+/**
+ * Registry for personal (per-user) tool servers. Parallels
+ * {@link ExternalToolRegistry} but scoped to individual users,
+ * with tool names qualified under the {@code "personal::"} namespace.
+ *
+ * <p>Personal tools are qualified as:
+ * {@code personal::ServerDisplayName::toolName}
+ */
+@Service
+public class PersonalToolRegistry {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(PersonalToolRegistry.class);
+
+    static final String PERSONAL_PREFIX = "personal";
+    private static final String EMPTY_JSON_OBJECT = "{}";
+
+    private final PersonalToolServerService serverService;
+    private final McpClientCache clientCache;
+    private final ToolServerProperties properties;
+
+    public PersonalToolRegistry(
+            PersonalToolServerService serverService,
+            McpClientCache clientCache,
+            ToolServerProperties properties) {
+        this.serverService = serverService;
+        this.clientCache = clientCache;
+        this.properties = properties;
+    }
+
+    /**
+     * Discovers all tools from a user's enabled personal servers
+     * and returns them with qualified names.
+     *
+     * @return tool definitions qualified as
+     *         {@code personal::ServerName::toolName}
+     */
+    public List<ToolDefinition> getToolDefinitions(
+            String tenantId, String userId) {
+
+        List<PersonalToolServer> servers;
+        try {
+            servers = serverService.listEnabledServers(
+                    tenantId, userId);
+        } catch (Exception e) {
+            log.warn("Failed to list personal tool servers "
+                    + "(tenant={}, user={}): {}",
+                    tenantId, userId, e.getMessage());
+            return Collections.emptyList();
+        }
+
+        List<ToolDefinition> allTools = new ArrayList<>();
+
+        for (PersonalToolServer server : servers) {
+            if (server.getProtocol()
+                    != ToolServerProtocol.STRUCTURED) {
+                continue;
+            }
+            if (server.getDisplayName() == null
+                    || server.getDisplayName().isBlank()) {
+                continue;
+            }
+            collectToolsFromServer(
+                    tenantId, userId, server, allTools);
+        }
+
+        return Collections.unmodifiableList(allTools);
+    }
+
+    /**
+     * Resolves an MCP client for a personal tool server by
+     * display name.
+     */
+    public Optional<McpClient> resolveClient(
+            String tenantId, String userId,
+            String personalServerName) {
+
+        Optional<PersonalToolServer> serverOpt;
+        try {
+            List<PersonalToolServer> enabled =
+                    serverService.listEnabledServers(
+                            tenantId, userId);
+            serverOpt = enabled.stream()
+                    .filter(s -> personalServerName.equals(
+                            s.getDisplayName())
+                            && s.getProtocol()
+                                    == ToolServerProtocol.STRUCTURED)
+                    .findFirst();
+        } catch (Exception e) {
+            log.warn("Failed to look up personal server '{}' "
+                    + "(tenant={}, user={}): {}",
+                    personalServerName, tenantId, userId,
+                    e.getMessage());
+            return Optional.empty();
+        }
+
+        if (serverOpt.isEmpty()) {
+            return Optional.empty();
+        }
+
+        try {
+            ToolServerConnection conn =
+                    toConnection(serverOpt.get());
+            McpClient client =
+                    clientCache.getOrCreate(tenantId, conn);
+            ensureReady(client);
+            return Optional.of(client);
+        } catch (Exception e) {
+            log.warn("Failed to resolve personal MCP client "
+                    + "for server '{}' (tenant={}, user={}): {}",
+                    personalServerName, tenantId, userId,
+                    e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Evicts the cached MCP client for a personal tool server.
+     */
+    public void evict(String tenantId, String userId,
+                      String personalServerName) {
+        try {
+            List<PersonalToolServer> servers =
+                    serverService.listEnabledServers(
+                            tenantId, userId);
+            servers.stream()
+                    .filter(s -> personalServerName.equals(
+                            s.getDisplayName()))
+                    .findFirst()
+                    .ifPresent(server ->
+                            clientCache.evict(tenantId,
+                                    toConnection(server)));
+        } catch (Exception e) {
+            log.warn("Failed to evict personal MCP client "
+                    + "for server '{}' (tenant={}, user={}): {}",
+                    personalServerName, tenantId, userId,
+                    e.getMessage());
+        }
+    }
+
+    /**
+     * Qualifies a tool name under the personal namespace.
+     * Result: {@code personal::ServerName::toolName}
+     */
+    static String qualifyPersonal(String serverDisplayName,
+                                  String toolName) {
+        return PERSONAL_PREFIX + ToolNameRouter.SEPARATOR
+                + serverDisplayName + ToolNameRouter.SEPARATOR
+                + toolName;
+    }
+
+    /**
+     * Checks if a qualified tool name belongs to the personal
+     * namespace.
+     */
+    public static boolean isPersonalTool(String qualifiedName) {
+        return qualifiedName != null
+                && qualifiedName.startsWith(
+                        PERSONAL_PREFIX + ToolNameRouter.SEPARATOR);
+    }
+
+    /**
+     * Extracts the server display name from a personal tool's
+     * qualified prefix. Given prefix {@code "personal::Gmail"},
+     * returns {@code "Gmail"}.
+     */
+    public static String extractServerName(String serverPrefix) {
+        if (serverPrefix == null) {
+            return null;
+        }
+        String prefix =
+                PERSONAL_PREFIX + ToolNameRouter.SEPARATOR;
+        if (serverPrefix.startsWith(prefix)) {
+            return serverPrefix.substring(prefix.length());
+        }
+        return serverPrefix;
+    }
+
+    private void collectToolsFromServer(
+            String tenantId, String userId,
+            PersonalToolServer server,
+            List<ToolDefinition> allTools) {
+        try {
+            ToolServerConnection conn = toConnection(server);
+            McpClient client =
+                    clientCache.getOrCreate(tenantId, conn);
+            ensureReady(client);
+
+            List<McpJsonRpc.ToolInfo> tools =
+                    client.getCachedTools();
+            for (McpJsonRpc.ToolInfo tool : tools) {
+                if (tool.name() == null
+                        || tool.name().contains(
+                                ToolNameRouter.SEPARATOR)) {
+                    log.warn("Skipping personal tool with invalid "
+                            + "name '{}' from server '{}' (user={})",
+                            tool.name(), server.getDisplayName(),
+                            userId);
+                    continue;
+                }
+
+                String qualifiedName = qualifyPersonal(
+                        server.getDisplayName(), tool.name());
+                String schema = tool.inputSchema() != null
+                        ? tool.inputSchema().toString()
+                        : EMPTY_JSON_OBJECT;
+                allTools.add(new ToolDefinition(
+                        qualifiedName, tool.description(), schema));
+            }
+        } catch (Exception e) {
+            log.warn("Failed to discover personal tools from "
+                    + "server '{}' (tenant={}, user={}): {}",
+                    server.getDisplayName(), tenantId, userId,
+                    e.getMessage());
+        }
+    }
+
+    private void ensureReady(McpClient client) {
+        if (!client.isInitialized()) {
+            client.initialize()
+                    .orTimeout(properties.initTimeoutSeconds(),
+                            TimeUnit.SECONDS)
+                    .join();
+        }
+        client.listTools()
+                .orTimeout(properties.discoveryTimeoutSeconds(),
+                        TimeUnit.SECONDS)
+                .join();
+    }
+
+    private ToolServerConnection toConnection(
+            PersonalToolServer server) {
+        ToolServerAuth auth = new ToolServerAuth(
+                server.getAuthStrategy(),
+                server.getAuthCredential(),
+                server.getAuthHeaderName());
+
+        return new ToolServerConnection(
+                server.getId(),
+                server.getDisplayName(),
+                server.getProtocol(),
+                server.getEndpoint(),
+                auth,
+                server.isEnabled(),
+                server.getDescription(),
+                WriteActionDefault.REQUIRE_CONFIRMATION,
+                List.of(),
+                server.getCreatedAt(),
+                server.getUpdatedAt(),
+                server.getUserId(),
+                HealthStatus.UNKNOWN, null);
+    }
+}

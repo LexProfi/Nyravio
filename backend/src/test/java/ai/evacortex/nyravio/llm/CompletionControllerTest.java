@@ -187,6 +187,10 @@ class CompletionControllerTest {
                 new DefaultToolDispatcher(
                         new BuiltInToolRegistry(List.of()),
                         extReg,
+                        mock(ai.evacortex.nyravio.toolserver.PersonalToolRegistry.class),
+                        mock(ai.evacortex.nyravio.toolserver.ToolTrustService.class),
+                        mock(ai.evacortex.nyravio.toolserver.ToolApprovalService.class),
+                        mock(ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService.class),
                         mock(AuditService.class),
                         new ObjectMapper()),
                 new ToolExecutionProperties(64, 10, 30, 120));

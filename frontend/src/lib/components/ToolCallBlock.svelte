@@ -14,18 +14,34 @@
  -->
 <script lang="ts">
 	import type { ToolCallInfo } from '#lib/chat/types.ts';
+	import type { ApprovalRequest, TrustLevel } from '#lib/personalToolServers/types.ts';
+	import ToolApprovalPanel from './ToolApprovalPanel.svelte';
 	import Spinner from './Spinner.svelte';
 
-	// eslint-disable-next-line @typescript-eslint/no-unused-vars
-	let { toolCall, isStreaming = false }: { toolCall: ToolCallInfo; isStreaming?: boolean } =
-		$props();
+	let {
+		toolCall,
+		isStreaming = false,
+		approval = undefined,
+		onapprove = undefined,
+		onreject = undefined,
+		oncancelall = undefined
+	}: {
+		toolCall: ToolCallInfo;
+		isStreaming?: boolean;
+		approval?: ApprovalRequest;
+		onapprove?: (approvalId: string, trustLevel?: TrustLevel) => void;
+		onreject?: (approvalId: string) => void;
+		oncancelall?: () => void;
+	} = $props();
 
 	let expanded = $state(false);
 	let now = $state(Date.now());
 
 	const detailId = $derived(`tool-detail-${toolCall.id ?? toolCall.index}`);
 	const isRunning = $derived(toolCall.status === 'running' || toolCall.status === 'pending');
+	const isAwaitingApproval = $derived(toolCall.status === 'awaiting_approval');
 	const isFailed = $derived(toolCall.status === 'failed');
+	const isPersonalTool = $derived(toolCall.name.startsWith('personal::'));
 
 	const elapsed = $derived.by(() => {
 		const start = toolCall.startedAt || now;
@@ -43,11 +59,11 @@
 	});
 
 	$effect(() => {
-		if (isFailed) expanded = true;
+		if (isFailed || isAwaitingApproval) expanded = true;
 	});
 
 	$effect(() => {
-		if (!isRunning) return;
+		if (!isRunning && !isAwaitingApproval) return;
 		const id = setInterval(() => {
 			now = Date.now();
 		}, 100);
@@ -59,7 +75,7 @@
 	}
 </script>
 
-<div class="tool-call-block" class:expanded class:failed={isFailed}>
+<div class="tool-call-block" class:expanded class:failed={isFailed} class:awaiting-approval={isAwaitingApproval}>
 	<button
 		type="button"
 		class="tool-header"
@@ -81,6 +97,23 @@
 			<polyline points="9 18 15 12 9 6" />
 		</svg>
 
+		{#if isPersonalTool}
+			<svg
+				class="personal-icon"
+				width="14"
+				height="14"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				aria-label="Personal tool"
+			>
+				<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+			</svg>
+		{/if}
+
 		<span class="tool-name">{toolCall.name}</span>
 
 		<span
@@ -88,11 +121,16 @@
 			class:running={isRunning}
 			class:completed={toolCall.status === 'completed'}
 			class:failed={isFailed}
+			class:awaiting={isAwaitingApproval}
 		>
 			{#if isRunning}
 				<Spinner size="sm" />
 			{/if}
-			{toolCall.status}
+			{#if isAwaitingApproval}
+				Awaiting approval
+			{:else}
+				{toolCall.status}
+			{/if}
 		</span>
 
 		<span class="elapsed-time">{elapsed}s</span>
@@ -125,9 +163,20 @@
 				</div>
 			{/if}
 
-			{#if !toolCall.result && !toolCall.error && isRunning}
+			{#if isAwaitingApproval && approval && onapprove && onreject && oncancelall}
+				<ToolApprovalPanel
+					{approval}
+					{onapprove}
+					{onreject}
+					{oncancelall}
+				/>
+			{:else if !toolCall.result && !toolCall.error && isRunning}
 				<div class="detail-section">
 					<span class="detail-empty">Awaiting result…</span>
+				</div>
+			{:else if isAwaitingApproval && !approval}
+				<div class="detail-section">
+					<span class="detail-empty">Awaiting approval…</span>
 				</div>
 			{/if}
 		</div>
@@ -144,6 +193,10 @@
 
 	.tool-call-block.failed {
 		border-color: var(--color-feedback-error-border);
+	}
+
+	.tool-call-block.awaiting-approval {
+		border-color: var(--color-feedback-warning-border, var(--color-border-default));
 	}
 
 	.tool-header {
@@ -222,6 +275,16 @@
 	.status-badge.failed {
 		background: var(--color-feedback-error-bg);
 		color: var(--color-feedback-error-fg);
+	}
+
+	.status-badge.awaiting {
+		background: var(--color-feedback-warning-bg);
+		color: var(--color-feedback-warning-fg);
+	}
+
+	.personal-icon {
+		flex-shrink: 0;
+		color: var(--color-accent);
 	}
 
 	.elapsed-time {

@@ -24,7 +24,7 @@ export interface ThreadSummary {
 	shareId?: string | null;
 }
 
-export type ToolCallStatus = 'pending' | 'running' | 'completed' | 'failed';
+export type ToolCallStatus = 'pending' | 'running' | 'completed' | 'failed' | 'awaiting_approval';
 
 export interface ToolCallInfo {
 	index: number;
@@ -124,6 +124,14 @@ export interface StreamChunk {
 	};
 	error?: { message: string; type: string };
 	status?: { id: string; label: string; phase: string };
+	approval_required?: {
+		approval_id: string;
+		tool_name: string;
+		tool_description: string | null;
+		arguments: string;
+		server_name: string;
+		is_personal: boolean;
+	};
 }
 
 export type { PageResponse } from '#lib/api/types.ts';
