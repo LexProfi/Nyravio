@@ -16,7 +16,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/svelte';
-import type { MemoryFact, MemoryStats } from '../types.ts';
+import type { MemoryFact, MemoryStats, TagCount, SortOption } from '../types.ts';
 
 if (typeof Element.prototype.animate === 'undefined') {
 	Element.prototype.animate = vi.fn().mockReturnValue({
@@ -24,6 +24,22 @@ if (typeof Element.prototype.animate === 'undefined') {
 		cancel: vi.fn(),
 		finished: Promise.resolve()
 	});
+}
+
+function makeFact(overrides: Partial<MemoryFact> & { id: string; content: string }): MemoryFact {
+	return {
+		category: 'general',
+		tags: [],
+		source: 'ai',
+		conversationId: null,
+		projectId: null,
+		confidence: null,
+		accessCount: 0,
+		lastAccessedAt: null,
+		createdAt: '2026-01-01T00:00:00Z',
+		updatedAt: '2026-01-01T00:00:00Z',
+		...overrides
+	};
 }
 
 let mockFacts: MemoryFact[] = [];
@@ -35,19 +51,33 @@ let mockTotalPages = 0;
 let mockCurrentPage = 0;
 let mockSearchQuery = '';
 let mockCategoryFilter = '';
+let mockSortOption: SortOption = 'createdAt,desc';
+let mockTagFilter = '';
+let mockAllTags: TagCount[] = [];
+let mockViewMode: 'list' | 'timeline' = 'list';
 const mockSelectedIds = new Set<string>();
 
 const mockLoadFacts = vi.fn();
 const mockLoadStats = vi.fn();
+const mockLoadTags = vi.fn();
 const mockCreateFact = vi.fn();
 const mockUpdateFact = vi.fn();
 const mockDeleteFact = vi.fn();
 const mockBatchDelete = vi.fn();
 const mockSetSearch = vi.fn();
 const mockSetCategory = vi.fn();
+const mockSetSort = vi.fn();
+const mockSetTagFilter = vi.fn();
+const mockSetViewMode = vi.fn();
 const mockToggleSelection = vi.fn();
 const mockSelectAll = vi.fn();
 const mockClearSelection = vi.fn();
+const mockAddTag = vi.fn();
+const mockRemoveTag = vi.fn();
+const mockBulkAddTag = vi.fn();
+const mockBulkRemoveTag = vi.fn();
+const mockExportMemories = vi.fn();
+const mockImportMemories = vi.fn();
 
 vi.mock('#lib/memory/store.svelte.ts', () => ({
 	memoryStore: {
@@ -62,19 +92,33 @@ vi.mock('#lib/memory/store.svelte.ts', () => ({
 		get pageSize() { return 20; },
 		get searchQuery() { return mockSearchQuery; },
 		get categoryFilter() { return mockCategoryFilter; },
+		get sortOption() { return mockSortOption; },
+		get tagFilter() { return mockTagFilter; },
+		get allTags() { return mockAllTags; },
+		get viewMode() { return mockViewMode; },
 		get selectedIds() { return mockSelectedIds; },
 		get hasSelection() { return mockSelectedIds.size > 0; },
 		loadFacts: mockLoadFacts,
 		loadStats: mockLoadStats,
+		loadTags: mockLoadTags,
 		createFact: mockCreateFact,
 		updateFact: mockUpdateFact,
 		deleteFact: mockDeleteFact,
 		batchDelete: mockBatchDelete,
 		setSearch: mockSetSearch,
 		setCategory: mockSetCategory,
+		setSort: mockSetSort,
+		setTagFilter: mockSetTagFilter,
+		setViewMode: mockSetViewMode,
 		toggleSelection: mockToggleSelection,
 		selectAll: mockSelectAll,
 		clearSelection: mockClearSelection,
+		addTag: mockAddTag,
+		removeTag: mockRemoveTag,
+		bulkAddTag: mockBulkAddTag,
+		bulkRemoveTag: mockBulkRemoveTag,
+		exportMemories: mockExportMemories,
+		importMemories: mockImportMemories,
 		clearOnLogout: vi.fn()
 	}
 }));
@@ -104,7 +148,6 @@ vi.mock('#lib/stores/reducedMotion.svelte.ts', () => ({
 	reducedMotionStore: { get active() { return true; } }
 }));
 
-// Dynamic import to avoid hoisting issues
 const importPage = () => import('../../../routes/(app)/memory/+page.svelte');
 
 afterEach(() => {
@@ -118,16 +161,21 @@ afterEach(() => {
 	mockCurrentPage = 0;
 	mockSearchQuery = '';
 	mockCategoryFilter = '';
+	mockSortOption = 'createdAt,desc';
+	mockTagFilter = '';
+	mockAllTags = [];
+	mockViewMode = 'list';
 	mockSelectedIds.clear();
 	vi.clearAllMocks();
 });
 
 describe('Memory Page', () => {
-	it('calls loadFacts and loadStats on mount', async () => {
+	it('calls loadFacts, loadStats and loadTags on mount', async () => {
 		const Page = (await importPage()).default;
 		render(Page);
 		expect(mockLoadFacts).toHaveBeenCalled();
 		expect(mockLoadStats).toHaveBeenCalled();
+		expect(mockLoadTags).toHaveBeenCalled();
 	});
 
 	it('shows loading spinner when isLoading is true', async () => {
@@ -153,26 +201,8 @@ describe('Memory Page', () => {
 
 	it('renders fact list', async () => {
 		mockFacts = [
-			{
-				id: 'f1',
-				content: 'I prefer dark mode',
-				category: 'preference',
-				conversationId: null,
-				projectId: null,
-				confidence: null,
-				createdAt: '2026-01-01T00:00:00Z',
-				updatedAt: '2026-01-01T00:00:00Z'
-			},
-			{
-				id: 'f2',
-				content: 'I am a senior engineer',
-				category: 'profession',
-				conversationId: null,
-				projectId: null,
-				confidence: null,
-				createdAt: '2026-01-02T00:00:00Z',
-				updatedAt: '2026-01-02T00:00:00Z'
-			}
+			makeFact({ id: 'f1', content: 'I prefer dark mode', category: 'preference' }),
+			makeFact({ id: 'f2', content: 'I am a senior engineer', category: 'profession', createdAt: '2026-01-02T00:00:00Z' })
 		];
 		mockTotalElements = 2;
 		const Page = (await importPage()).default;
@@ -182,30 +212,28 @@ describe('Memory Page', () => {
 	});
 
 	it('renders category badges on fact cards', async () => {
-		mockFacts = [
-			{
-				id: 'f1',
-				content: 'test fact',
-				category: 'technical_skill',
-				conversationId: null,
-				projectId: null,
-				confidence: null,
-				createdAt: '2026-01-01T00:00:00Z',
-				updatedAt: '2026-01-01T00:00:00Z'
-			}
-		];
+		mockFacts = [makeFact({ id: 'f1', content: 'test fact', category: 'technical_skill' })];
 		const Page = (await importPage()).default;
 		const { container } = render(Page);
 		const badge = container.querySelector('.memory-card-category');
 		expect(badge?.textContent).toBe('Technical Skill');
 	});
 
-	it('shows usage stats', async () => {
-		mockStats = { totalFacts: 42, maxFacts: 500, categoryCounts: { preference: 10, identity: 5 } };
+	it('shows usage stats with recent activity', async () => {
+		mockStats = {
+			totalFacts: 42,
+			maxFacts: 500,
+			categoryCounts: { preference: 10, identity: 5 },
+			topTags: [{ tag: 'coding', count: 5 }],
+			recentlyAdded: 3,
+			recentlyAccessed: 7
+		};
 		const Page = (await importPage()).default;
 		render(Page);
 		expect(screen.getByText('42 / 500 facts')).toBeTruthy();
 		expect(screen.getByText('8% used')).toBeTruthy();
+		expect(screen.getByText('+3 this week')).toBeTruthy();
+		expect(screen.getByText('7 accessed')).toBeTruthy();
 	});
 
 	it('opens create form when clicking Add fact', async () => {
@@ -218,18 +246,7 @@ describe('Memory Page', () => {
 	});
 
 	it('opens edit form when clicking edit button', async () => {
-		mockFacts = [
-			{
-				id: 'f1',
-				content: 'My fact content',
-				category: 'general',
-				conversationId: null,
-				projectId: null,
-				confidence: null,
-				createdAt: '2026-01-01T00:00:00Z',
-				updatedAt: '2026-01-01T00:00:00Z'
-			}
-		];
+		mockFacts = [makeFact({ id: 'f1', content: 'My fact content', tags: ['dev'] })];
 		const Page = (await importPage()).default;
 		render(Page);
 		const editBtn = screen.getByLabelText('Edit fact');
@@ -238,18 +255,7 @@ describe('Memory Page', () => {
 	});
 
 	it('shows delete confirmation dialog', async () => {
-		mockFacts = [
-			{
-				id: 'f1',
-				content: 'Deletable fact',
-				category: 'general',
-				conversationId: null,
-				projectId: null,
-				confidence: null,
-				createdAt: '2026-01-01T00:00:00Z',
-				updatedAt: '2026-01-01T00:00:00Z'
-			}
-		];
+		mockFacts = [makeFact({ id: 'f1', content: 'Deletable fact' })];
 		const Page = (await importPage()).default;
 		render(Page);
 		const forgetBtn = screen.getByLabelText('Forget fact');
@@ -258,18 +264,7 @@ describe('Memory Page', () => {
 	});
 
 	it('renders pagination when multiple pages', async () => {
-		mockFacts = [
-			{
-				id: 'f1',
-				content: 'page fact',
-				category: 'general',
-				conversationId: null,
-				projectId: null,
-				confidence: null,
-				createdAt: '2026-01-01T00:00:00Z',
-				updatedAt: '2026-01-01T00:00:00Z'
-			}
-		];
+		mockFacts = [makeFact({ id: 'f1', content: 'page fact' })];
 		mockTotalPages = 3;
 		mockCurrentPage = 1;
 		const Page = (await importPage()).default;
@@ -287,28 +282,97 @@ describe('Memory Page', () => {
 	});
 
 	it('shows project scope badge', async () => {
-		mockFacts = [
-			{
-				id: 'f1',
-				content: 'project-scoped fact',
-				category: 'general',
-				conversationId: null,
-				projectId: 'proj-123',
-				confidence: null,
-				createdAt: '2026-01-01T00:00:00Z',
-				updatedAt: '2026-01-01T00:00:00Z'
-			}
-		];
+		mockFacts = [makeFact({ id: 'f1', content: 'project-scoped fact', projectId: 'proj-123' })];
 		const Page = (await importPage()).default;
 		render(Page);
 		expect(screen.getByText('project')).toBeTruthy();
 	});
 
-	it('has category select filter', async () => {
+	it('has category and sort selects in toolbar', async () => {
 		const Page = (await importPage()).default;
 		const { container } = render(Page);
-		const select = container.querySelector('.memory-category-select') as HTMLSelectElement;
-		expect(select).toBeTruthy();
-		expect(select.querySelector('option[value=""]')?.textContent).toBe('All categories');
+		const selects = container.querySelectorAll('.memory-toolbar-select');
+		expect(selects.length).toBe(2);
+		expect(selects[0].querySelector('option[value=""]')?.textContent).toBe('All categories');
+		expect(selects[1].querySelector('option[value="createdAt,desc"]')?.textContent).toBe('Newest first');
+	});
+
+	it('shows source indicator on facts', async () => {
+		mockFacts = [
+			makeFact({ id: 'f1', content: 'AI fact', source: 'ai' }),
+			makeFact({ id: 'f2', content: 'Manual fact', source: 'manual' })
+		];
+		const Page = (await importPage()).default;
+		const { container } = render(Page);
+		const sources = container.querySelectorAll('.memory-card-source');
+		expect(sources.length).toBe(2);
+		expect(sources[0].textContent?.trim()).toBe('AI');
+		expect(sources[1].textContent?.trim()).toBe('Manual');
+	});
+
+	it('renders tag chips on facts', async () => {
+		mockFacts = [makeFact({ id: 'f1', content: 'Tagged fact', tags: ['react', 'frontend'] })];
+		const Page = (await importPage()).default;
+		const { container } = render(Page);
+		const tagChips = container.querySelectorAll('.tag-chip-sm');
+		expect(tagChips.length).toBe(2);
+	});
+
+	it('shows top tags in stats', async () => {
+		mockStats = {
+			totalFacts: 10,
+			maxFacts: 500,
+			categoryCounts: {},
+			topTags: [{ tag: 'coding', count: 5 }, { tag: 'design', count: 3 }],
+			recentlyAdded: 0,
+			recentlyAccessed: 0
+		};
+		const Page = (await importPage()).default;
+		render(Page);
+		expect(screen.getByText('coding')).toBeTruthy();
+		expect(screen.getByText('design')).toBeTruthy();
+	});
+
+	it('has view mode toggle', async () => {
+		const Page = (await importPage()).default;
+		const { container } = render(Page);
+		const toggle = container.querySelector('.memory-view-toggle');
+		expect(toggle).toBeTruthy();
+		const buttons = toggle!.querySelectorAll('button');
+		expect(buttons.length).toBe(2);
+	});
+
+	it('shows export and import buttons', async () => {
+		const Page = (await importPage()).default;
+		render(Page);
+		expect(screen.getByText('Export')).toBeTruthy();
+		expect(screen.getByText('Import')).toBeTruthy();
+	});
+
+	it('renders timeline view when viewMode is timeline', async () => {
+		mockViewMode = 'timeline';
+		mockFacts = [
+			makeFact({ id: 'f1', content: 'Timeline fact', createdAt: '2026-03-15T10:00:00Z' })
+		];
+		const Page = (await importPage()).default;
+		const { container } = render(Page);
+		expect(container.querySelector('.memory-timeline')).toBeTruthy();
+		expect(container.querySelector('.timeline-card')).toBeTruthy();
+	});
+
+	it('shows bulk tag actions in selection bar', async () => {
+		mockFacts = [makeFact({ id: 'f1', content: 'Selected fact' })];
+		mockSelectedIds.add('f1');
+		const Page = (await importPage()).default;
+		render(Page);
+		expect(screen.getByText('Add tag')).toBeTruthy();
+		expect(screen.getByText('Remove tag')).toBeTruthy();
+	});
+
+	it('shows access count on facts with usage', async () => {
+		mockFacts = [makeFact({ id: 'f1', content: 'Used fact', accessCount: 12 })];
+		const Page = (await importPage()).default;
+		render(Page);
+		expect(screen.getByText('12x used')).toBeTruthy();
 	});
 });

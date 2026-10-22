@@ -59,6 +59,18 @@ public class UserFact {
     @Column(name = "forgotten_at")
     private Instant forgottenAt;
 
+    @Column(nullable = false, columnDefinition = "TEXT")
+    private String tags;
+
+    @Column(nullable = false, length = 32)
+    private String source;
+
+    @Column(name = "last_accessed_at")
+    private Instant lastAccessedAt;
+
+    @Column(name = "access_count", nullable = false)
+    private int accessCount;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -79,6 +91,9 @@ public class UserFact {
         this.projectId = projectId;
         this.confidence = confidence;
         this.forgotten = false;
+        this.tags = "";
+        this.source = "ai";
+        this.accessCount = 0;
         Instant now = Instant.now();
         this.createdAt = now;
         this.updatedAt = now;
@@ -161,6 +176,38 @@ public class UserFact {
 
     public Instant getUpdatedAt() {
         return updatedAt;
+    }
+
+    public String getTags() {
+        return tags;
+    }
+
+    public void setTags(String tags) {
+        this.tags = tags != null ? tags : "";
+    }
+
+    public String getSource() {
+        return source;
+    }
+
+    public void setSource(String source) {
+        this.source = source != null ? source : "ai";
+    }
+
+    public Instant getLastAccessedAt() {
+        return lastAccessedAt;
+    }
+
+    public void setLastAccessedAt(Instant lastAccessedAt) {
+        this.lastAccessedAt = lastAccessedAt;
+    }
+
+    public int getAccessCount() {
+        return accessCount;
+    }
+
+    public void setAccessCount(int accessCount) {
+        this.accessCount = accessCount;
     }
 
     @Override

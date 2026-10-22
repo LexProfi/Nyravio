@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.memory;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
@@ -67,4 +68,32 @@ public interface UserFactRepository extends JpaRepository<UserFact, String> {
 
     List<UserFact> findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(
             List<String> ids, String tenantId, String userId);
+
+    @Query("SELECT f FROM UserFact f WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.forgotten = false AND f.tags LIKE CONCAT('%', :tag, '%')")
+    Page<UserFact> findByTag(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("tag") String tag,
+            Pageable pageable);
+
+    @Query("SELECT f FROM UserFact f WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.forgotten = false AND f.source = :source")
+    Page<UserFact> findBySource(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("source") String source,
+            Pageable pageable);
+
+    long countByTenantIdAndUserIdAndForgottenFalseAndCreatedAtAfter(
+            String tenantId, String userId, Instant after);
+
+    @Query("SELECT COUNT(f) FROM UserFact f WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.forgotten = false AND f.lastAccessedAt > :after")
+    long countRecentlyAccessed(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("after") Instant after);
+
+    List<UserFact> findAllByTenantIdAndUserIdAndForgottenFalse(String tenantId, String userId);
 }

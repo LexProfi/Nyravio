@@ -16,8 +16,10 @@ package ai.evacortex.nyravio.memory;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import java.util.List;
 
 public record UpdateMemoryFactRequest(
         @NotBlank @Size(max = 2000) String content,
-        String category
+        String category,
+        List<String> tags
 ) {}

@@ -14,10 +14,16 @@
  */
 package ai.evacortex.nyravio.memory;
 
+import java.util.List;
 import java.util.Map;
 
 public record MemoryStatsResponse(
         long totalFacts,
         long maxFacts,
-        Map<String, Long> categoryCounts
-) {}
+        Map<String, Long> categoryCounts,
+        List<TagCount> topTags,
+        long recentlyAdded,
+        long recentlyAccessed
+) {
+    public record TagCount(String tag, long count) {}
+}
