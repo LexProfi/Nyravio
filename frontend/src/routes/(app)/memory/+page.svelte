@@ -29,27 +29,16 @@
 	let editingFact: MemoryFact | null = $state(null);
 	let formContent = $state('');
 	let formCategory = $state('');
-	let formTags = $state('');
 	let saving = $state(false);
 	let deleteTarget: MemoryFact | null = $state(null);
 	let showBatchDeleteConfirm = $state(false);
 	let searchInput = $state('');
 	let searchTimeout: ReturnType<typeof setTimeout> | undefined;
 
-	// Tag input for individual facts
-	let tagInputFactId: string | null = $state(null);
-	let tagInputValue = $state('');
-
-	// Bulk tag dialog
-	let showBulkTagDialog = $state(false);
-	let bulkTagAction: 'add' | 'remove' = $state('add');
-	let bulkTagValue = $state('');
-
 	// Import/export
 	let showImportDialog = $state(false);
 	let importFile: File | null = $state(null);
 	let importPreview: MemoryExportEntry[] | null = $state(null);
-	let importStrategy: 'skip' | 'overwrite' | 'merge' = $state('skip');
 	let isImporting = $state(false);
 	let isExporting = $state(false);
 
@@ -62,7 +51,6 @@
 	onMount(() => {
 		memoryStore.loadFacts();
 		memoryStore.loadStats();
-		memoryStore.loadTags();
 	});
 
 	function handleSearch() {
@@ -93,7 +81,6 @@
 		editingFact = null;
 		formContent = '';
 		formCategory = '';
-		formTags = '';
 		showForm = true;
 	}
 
@@ -101,7 +88,6 @@
 		editingFact = fact;
 		formContent = fact.content;
 		formCategory = fact.category;
-		formTags = fact.tags.join(', ');
 		showForm = true;
 	}
 
@@ -110,33 +96,22 @@
 		editingFact = null;
 		formContent = '';
 		formCategory = '';
-		formTags = '';
-	}
-
-	function parseTags(input: string): string[] {
-		return input
-			.split(',')
-			.map((t) => t.trim().toLowerCase())
-			.filter((t) => t.length > 0);
 	}
 
 	async function handleSubmit() {
 		if (!formContent.trim() || saving) return;
 		saving = true;
-		const tags = parseTags(formTags);
 		try {
 			if (editingFact) {
 				await memoryStore.updateFact(editingFact.id, {
 					content: formContent.trim(),
-					category: formCategory || undefined,
-					tags
+					category: formCategory || undefined
 				});
 				toast.success('Fact updated');
 			} else {
 				await memoryStore.createFact({
 					content: formContent.trim(),
-					category: formCategory || undefined,
-					tags
+					category: formCategory || undefined
 				});
 				toast.success('Fact created');
 			}
@@ -185,51 +160,6 @@
 		showBatchDeleteConfirm = false;
 	}
 
-	// Tag operations
-	function openTagInput(factId: string) {
-		tagInputFactId = factId;
-		tagInputValue = '';
-	}
-
-	async function submitTag() {
-		if (!tagInputFactId || !tagInputValue.trim()) return;
-		try {
-			await memoryStore.addTag(tagInputFactId, tagInputValue.trim());
-			tagInputValue = '';
-			tagInputFactId = null;
-		} catch {
-			toast.error('Failed to add tag');
-		}
-	}
-
-	async function handleRemoveTag(factId: string, tag: string) {
-		try {
-			await memoryStore.removeTag(factId, tag);
-		} catch {
-			toast.error('Failed to remove tag');
-		}
-	}
-
-	function openBulkTagDialog(action: 'add' | 'remove') {
-		bulkTagAction = action;
-		bulkTagValue = '';
-		showBulkTagDialog = true;
-	}
-
-	async function handleBulkTag() {
-		if (!bulkTagValue.trim()) return;
-		try {
-			const count =
-				bulkTagAction === 'add'
-					? await memoryStore.bulkAddTag(bulkTagValue.trim())
-					: await memoryStore.bulkRemoveTag(bulkTagValue.trim());
-			toast.success(`Tag ${bulkTagAction === 'add' ? 'added to' : 'removed from'} ${count} facts`);
-		} catch {
-			toast.error(`Failed to ${bulkTagAction} tag`);
-		}
-		showBulkTagDialog = false;
-	}
-
 	// Import/export
 	async function handleExport() {
 		isExporting = true;
@@ -253,7 +183,6 @@
 	function openImportDialog() {
 		importFile = null;
 		importPreview = null;
-		importStrategy = 'skip';
 		showImportDialog = true;
 	}
 
@@ -283,7 +212,6 @@
 			const result = await memoryStore.importMemories({
 				version: data.version ?? 1,
 				tenantId: data.tenantId,
-				conflictStrategy: importStrategy,
 				facts: data.facts
 			});
 			toast.success(result.message);
@@ -305,40 +233,6 @@
 		return 'AI';
 	}
 
-	function tagColor(tag: string): string {
-		let hash = 0;
-		for (let i = 0; i < tag.length; i++) {
-			hash = tag.charCodeAt(i) + ((hash << 5) - hash);
-		}
-		const hues = [210, 150, 340, 30, 270, 180, 50, 300, 120, 0, 240, 80];
-		return `hsl(${hues[Math.abs(hash) % hues.length]}, 55%, 50%)`;
-	}
-
-	// Timeline helpers
-	function timelineGroups(factList: MemoryFact[]): { label: string; facts: MemoryFact[] }[] {
-		const groupIndex: Record<string, MemoryFact[]> = {};
-		const keys: string[] = [];
-		for (const fact of factList) {
-			const date = new Date(fact.createdAt);
-			const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
-			if (!groupIndex[key]) {
-				groupIndex[key] = [];
-				keys.push(key);
-			}
-			groupIndex[key].push(fact);
-		}
-		return keys
-			.sort((a, b) => b.localeCompare(a))
-			.map((key) => ({
-				label: new Date(groupIndex[key][0].createdAt).toLocaleDateString(undefined, {
-					year: 'numeric',
-					month: 'long'
-				}),
-				facts: groupIndex[key]
-			}));
-	}
-
-	const timeline = $derived(timelineGroups(memoryStore.facts));
 </script>
 
 <div class="memory-page">
@@ -424,25 +318,6 @@
 					{/each}
 				</div>
 			{/if}
-			{#if memoryStore.stats.topTags.length > 0}
-				<div class="memory-tag-summary">
-					{#each memoryStore.stats.topTags as tagItem (tagItem.tag)}
-						<button
-							type="button"
-							class="tag-chip"
-							class:tag-chip-active={memoryStore.tagFilter === tagItem.tag}
-							style:--tag-color={tagColor(tagItem.tag)}
-							onclick={() => {
-								memoryStore.setTagFilter(memoryStore.tagFilter === tagItem.tag ? '' : tagItem.tag);
-								memoryStore.loadFacts(0);
-							}}
-						>
-							{tagItem.tag}
-							<span class="tag-chip-count">{tagItem.count}</span>
-						</button>
-					{/each}
-				</div>
-			{/if}
 		</div>
 	{/if}
 
@@ -521,56 +396,6 @@
 			<option value="content,asc">Alphabetical</option>
 		</select>
 
-		<div class="memory-view-toggle" role="group" aria-label="View mode">
-			<button
-				type="button"
-				class="view-toggle-btn"
-				class:view-toggle-active={memoryStore.viewMode === 'list'}
-				onclick={() => memoryStore.setViewMode('list')}
-				aria-label="List view"
-			>
-				<svg
-					width="16"
-					height="16"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					aria-hidden="true"
-				>
-					<line x1="8" y1="6" x2="21" y2="6" />
-					<line x1="8" y1="12" x2="21" y2="12" />
-					<line x1="8" y1="18" x2="21" y2="18" />
-					<line x1="3" y1="6" x2="3.01" y2="6" />
-					<line x1="3" y1="12" x2="3.01" y2="12" />
-					<line x1="3" y1="18" x2="3.01" y2="18" />
-				</svg>
-			</button>
-			<button
-				type="button"
-				class="view-toggle-btn"
-				class:view-toggle-active={memoryStore.viewMode === 'timeline'}
-				onclick={() => memoryStore.setViewMode('timeline')}
-				aria-label="Timeline view"
-			>
-				<svg
-					width="16"
-					height="16"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					aria-hidden="true"
-				>
-					<circle cx="12" cy="12" r="10" />
-					<polyline points="12 6 12 12 16 14" />
-				</svg>
-			</button>
-		</div>
 	</div>
 
 	{#if memoryStore.hasSelection}
@@ -578,10 +403,6 @@
 			<span class="memory-selection-count">{memoryStore.selectedIds.size} selected</span>
 			<Button variant="ghost" size="sm" onclick={() => memoryStore.selectAll()}>Select all</Button>
 			<Button variant="ghost" size="sm" onclick={() => memoryStore.clearSelection()}>Clear</Button>
-			<Button variant="ghost" size="sm" onclick={() => openBulkTagDialog('add')}>Add tag</Button>
-			<Button variant="ghost" size="sm" onclick={() => openBulkTagDialog('remove')}
-				>Remove tag</Button
-			>
 			<Button variant="destructive" size="sm" onclick={handleBatchDelete}>Forget selected</Button>
 		</div>
 	{/if}
@@ -597,7 +418,7 @@
 		</div>
 	{:else if memoryStore.facts.length === 0}
 		<div class="memory-empty">
-			{#if memoryStore.searchQuery || memoryStore.categoryFilter || memoryStore.tagFilter}
+			{#if memoryStore.searchQuery || memoryStore.categoryFilter}
 				<p>No facts match your search</p>
 				<Button
 					variant="secondary"
@@ -606,7 +427,6 @@
 						searchInput = '';
 						memoryStore.setSearch('');
 						memoryStore.setCategory('');
-						memoryStore.setTagFilter('');
 						memoryStore.loadFacts(0);
 					}}
 				>
@@ -636,76 +456,7 @@
 				<Button variant="primary" size="sm" onclick={openCreateForm}>Add your first fact</Button>
 			{/if}
 		</div>
-	{:else if memoryStore.viewMode === 'timeline'}
-		<!-- Timeline view -->
-		<div class="memory-timeline">
-			{#each timeline as group (group.label)}
-				<div class="timeline-group">
-					<div class="timeline-group-header">
-						<div class="timeline-dot"></div>
-						<h3 class="timeline-group-label">{group.label}</h3>
-						<span class="timeline-group-count">{group.facts.length}</span>
-					</div>
-					<div class="timeline-group-facts">
-						{#each group.facts as fact (fact.id)}
-							<div class="timeline-card">
-								<div class="timeline-card-header">
-									<span
-										class="timeline-card-source"
-										class:source-ai={fact.source === 'ai'}
-										class:source-manual={fact.source === 'manual'}
-										class:source-edited={fact.source === 'user_corrected'}
-									>
-										{sourceLabel(fact.source)}
-									</span>
-									<time class="timeline-card-date" datetime={fact.createdAt}>
-										{formatTimestamp(fact.createdAt, displaySettingsStore.timestampFormat)}
-									</time>
-									{#if fact.accessCount > 0}
-										<span class="timeline-card-usage" title="{fact.accessCount} times accessed">
-											{fact.accessCount}x
-										</span>
-									{/if}
-								</div>
-								<p class="timeline-card-content">{fact.content}</p>
-								<div class="timeline-card-meta">
-									<span class="memory-card-category">{categoryLabel(fact.category)}</span>
-									{#each fact.tags as tag (tag)}
-										<span class="tag-chip-sm" style:--tag-color={tagColor(tag)}>{tag}</span>
-									{/each}
-								</div>
-							</div>
-						{/each}
-					</div>
-				</div>
-			{/each}
-		</div>
-
-		{#if memoryStore.totalPages > 1}
-			<div class="memory-pagination">
-				<Button
-					variant="ghost"
-					size="sm"
-					disabled={memoryStore.currentPage === 0}
-					onclick={() => handlePageChange(memoryStore.currentPage - 1)}
-				>
-					Previous
-				</Button>
-				<span class="memory-pagination-info">
-					Page {memoryStore.currentPage + 1} of {memoryStore.totalPages}
-				</span>
-				<Button
-					variant="ghost"
-					size="sm"
-					disabled={memoryStore.currentPage >= memoryStore.totalPages - 1}
-					onclick={() => handlePageChange(memoryStore.currentPage + 1)}
-				>
-					Next
-				</Button>
-			</div>
-		{/if}
 	{:else}
-		<!-- List view -->
 		<div class="memory-list" role="list">
 			{#each memoryStore.facts as fact (fact.id)}
 				<div
@@ -745,55 +496,6 @@
 								</span>
 							{/if}
 						</div>
-						{#if fact.tags.length > 0 || tagInputFactId === fact.id}
-							<div class="memory-card-tags">
-								{#each fact.tags as tag (tag)}
-									<span class="tag-chip-sm" style:--tag-color={tagColor(tag)}>
-										{tag}
-										<button
-											type="button"
-											class="tag-remove"
-											onclick={() => handleRemoveTag(fact.id, tag)}
-											aria-label="Remove tag {tag}">&times;</button
-										>
-									</span>
-								{/each}
-								{#if tagInputFactId === fact.id}
-									<input
-										type="text"
-										class="tag-inline-input"
-										placeholder="tag name"
-										bind:value={tagInputValue}
-										onkeydown={(e) => {
-											if (e.key === 'Enter') {
-												e.preventDefault();
-												submitTag();
-											}
-											if (e.key === 'Escape') {
-												tagInputFactId = null;
-											}
-										}}
-									/>
-								{/if}
-								{#if tagInputFactId !== fact.id && fact.tags.length < 10}
-									<button
-										type="button"
-										class="tag-add-btn"
-										onclick={() => openTagInput(fact.id)}
-										aria-label="Add tag">+</button
-									>
-								{/if}
-							</div>
-						{:else}
-							<div class="memory-card-tags">
-								<button
-									type="button"
-									class="tag-add-btn"
-									onclick={() => openTagInput(fact.id)}
-									aria-label="Add tag">+ tag</button
-								>
-							</div>
-						{/if}
 					</div>
 					<div class="memory-card-actions">
 						<button
@@ -906,18 +608,6 @@
 					{/each}
 				</select>
 			</div>
-			<div class="form-field">
-				<label for="fact-tags" class="form-label">Tags</label>
-				<input
-					id="fact-tags"
-					type="text"
-					class="form-input"
-					placeholder="tag1, tag2, tag3"
-					bind:value={formTags}
-					disabled={saving}
-				/>
-				<span class="form-hint">Comma-separated, max 10 tags</span>
-			</div>
 			<div class="form-actions">
 				<Button variant="secondary" size="sm" onclick={closeForm} disabled={saving}>Cancel</Button>
 				<Button
@@ -928,42 +618,6 @@
 					disabled={!formContent.trim()}
 				>
 					{editingFact ? 'Save changes' : 'Add fact'}
-				</Button>
-			</div>
-		</form>
-	</div>
-{/if}
-
-<!-- Bulk tag dialog -->
-{#if showBulkTagDialog}
-	<div class="form-backdrop" onclick={() => (showBulkTagDialog = false)} role="presentation"></div>
-	<div class="form-dialog" role="dialog" aria-modal="true" aria-labelledby="bulk-tag-title">
-		<h2 id="bulk-tag-title" class="form-title">
-			{bulkTagAction === 'add' ? 'Add tag to selected' : 'Remove tag from selected'}
-		</h2>
-		<form
-			onsubmit={(e) => {
-				e.preventDefault();
-				handleBulkTag();
-			}}
-			class="form-body"
-		>
-			<div class="form-field">
-				<label for="bulk-tag-input" class="form-label">Tag</label>
-				<input
-					id="bulk-tag-input"
-					type="text"
-					class="form-input"
-					placeholder="Enter tag name"
-					bind:value={bulkTagValue}
-				/>
-			</div>
-			<div class="form-actions">
-				<Button variant="secondary" size="sm" onclick={() => (showBulkTagDialog = false)}>
-					Cancel
-				</Button>
-				<Button type="submit" variant="primary" size="sm" disabled={!bulkTagValue.trim()}>
-					{bulkTagAction === 'add' ? 'Add tag' : 'Remove tag'}
 				</Button>
 			</div>
 		</form>
@@ -1006,14 +660,6 @@
 							</div>
 						{/each}
 					</div>
-				</div>
-				<div class="form-field">
-					<label for="import-strategy" class="form-label">Conflict resolution</label>
-					<select id="import-strategy" class="form-select" bind:value={importStrategy}>
-						<option value="skip">Skip duplicates (default)</option>
-						<option value="overwrite">Overwrite existing</option>
-						<option value="merge">Merge</option>
-					</select>
 				</div>
 			{/if}
 			<div class="form-actions">
@@ -1233,107 +879,6 @@
 		color: var(--color-accent-base);
 	}
 
-	.memory-tag-summary {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-1_5);
-	}
-
-	.tag-chip {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-1);
-		padding: var(--space-0_5) var(--space-2);
-		font-size: var(--font-size-xs);
-		color: var(--tag-color, var(--color-text-secondary));
-		background: color-mix(in srgb, var(--tag-color, var(--color-text-secondary)) 10%, transparent);
-		border: 1px solid
-			color-mix(in srgb, var(--tag-color, var(--color-border-subtle)) 30%, transparent);
-		border-radius: var(--radius-full);
-		cursor: pointer;
-		transition:
-			border-color var(--duration-fast) var(--ease-out),
-			background-color var(--duration-fast) var(--ease-out);
-	}
-
-	.tag-chip:hover {
-		background: color-mix(in srgb, var(--tag-color, var(--color-text-secondary)) 20%, transparent);
-	}
-
-	.tag-chip-active {
-		background: color-mix(in srgb, var(--tag-color, var(--color-text-secondary)) 25%, transparent);
-		border-color: var(--tag-color, var(--color-accent-base));
-	}
-
-	.tag-chip-count {
-		font-size: var(--font-size-xs);
-		opacity: 0.6;
-	}
-
-	.tag-chip-sm {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-0_5);
-		padding: 1px var(--space-1_5);
-		font-size: 11px;
-		color: var(--tag-color, var(--color-text-secondary));
-		background: color-mix(in srgb, var(--tag-color, var(--color-text-secondary)) 10%, transparent);
-		border-radius: var(--radius-full);
-		white-space: nowrap;
-	}
-
-	.tag-remove {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 14px;
-		height: 14px;
-		border: none;
-		background: none;
-		color: inherit;
-		opacity: 0.5;
-		cursor: pointer;
-		font-size: 12px;
-		line-height: 1;
-		padding: 0;
-	}
-
-	.tag-remove:hover {
-		opacity: 1;
-	}
-
-	.tag-add-btn {
-		display: inline-flex;
-		align-items: center;
-		padding: 1px var(--space-1_5);
-		font-size: 11px;
-		color: var(--color-text-tertiary);
-		background: none;
-		border: 1px dashed var(--color-border-subtle);
-		border-radius: var(--radius-full);
-		cursor: pointer;
-	}
-
-	.tag-add-btn:hover {
-		color: var(--color-text-secondary);
-		border-color: var(--color-border-default);
-	}
-
-	.tag-inline-input {
-		width: 80px;
-		padding: 1px var(--space-1_5);
-		font-size: 11px;
-		border: 1px solid var(--color-border-default);
-		border-radius: var(--radius-full);
-		background: var(--color-surface);
-		color: var(--color-text-primary);
-		outline: none;
-	}
-
-	.tag-inline-input:focus {
-		border-color: var(--color-border-focus);
-	}
-
 	/* Toolbar */
 	.memory-toolbar {
 		display: flex;
@@ -1407,41 +952,6 @@
 		font-size: var(--font-size-sm);
 		color: var(--color-text-primary);
 		cursor: pointer;
-	}
-
-	.memory-view-toggle {
-		display: flex;
-		border: 1px solid var(--color-border-default);
-		border-radius: var(--radius-md);
-		overflow: hidden;
-	}
-
-	.view-toggle-btn {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: var(--space-10);
-		height: var(--space-10);
-		border: none;
-		background: var(--color-surface);
-		color: var(--color-text-tertiary);
-		cursor: pointer;
-		transition:
-			color var(--duration-fast) var(--ease-out),
-			background-color var(--duration-fast) var(--ease-out);
-	}
-
-	.view-toggle-btn:not(:last-child) {
-		border-right: 1px solid var(--color-border-default);
-	}
-
-	.view-toggle-btn:hover {
-		color: var(--color-text-primary);
-	}
-
-	.view-toggle-active {
-		background: var(--color-accent-subtle-bg);
-		color: var(--color-accent-text);
 	}
 
 	/* Selection bar */
@@ -1607,13 +1117,6 @@
 		color: var(--color-text-tertiary);
 	}
 
-	.memory-card-tags {
-		display: flex;
-		align-items: center;
-		gap: var(--space-1);
-		flex-wrap: wrap;
-	}
-
 	.memory-card-actions {
 		display: flex;
 		flex-direction: column;
@@ -1655,110 +1158,6 @@
 	.memory-card-action:focus-visible {
 		outline: 2px solid var(--color-border-focus);
 		outline-offset: 1px;
-	}
-
-	/* Timeline */
-	.memory-timeline {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-6);
-		padding-left: var(--space-4);
-		border-left: 2px solid var(--color-border-subtle);
-	}
-
-	.timeline-group {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-3);
-	}
-
-	.timeline-group-header {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		margin-left: calc(-1 * var(--space-4) - 5px);
-	}
-
-	.timeline-dot {
-		width: 8px;
-		height: 8px;
-		border-radius: var(--radius-full);
-		background: var(--color-accent-base);
-		flex-shrink: 0;
-	}
-
-	.timeline-group-label {
-		font-size: var(--font-size-sm);
-		font-weight: var(--font-weight-semibold);
-		color: var(--color-text-secondary);
-		margin: 0;
-	}
-
-	.timeline-group-count {
-		font-size: var(--font-size-xs);
-		color: var(--color-text-disabled);
-	}
-
-	.timeline-group-facts {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-	}
-
-	.timeline-card {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-1_5);
-		padding: var(--space-3);
-		background: var(--color-surface);
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-md);
-		transition: border-color var(--duration-fast) var(--ease-out);
-	}
-
-	.timeline-card:hover {
-		border-color: var(--color-border-default);
-	}
-
-	.timeline-card-header {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-	}
-
-	.timeline-card-source {
-		font-size: var(--font-size-xs);
-		padding: 1px var(--space-1_5);
-		border-radius: var(--radius-sm);
-	}
-
-	.timeline-card-date {
-		font-size: var(--font-size-xs);
-		color: var(--color-text-tertiary);
-	}
-
-	.timeline-card-usage {
-		font-size: var(--font-size-xs);
-		color: var(--color-accent-text);
-		background: var(--color-accent-subtle-bg);
-		padding: 1px var(--space-1_5);
-		border-radius: var(--radius-sm);
-		margin-left: auto;
-	}
-
-	.timeline-card-content {
-		font-size: var(--font-size-sm);
-		color: var(--color-text-primary);
-		line-height: var(--leading-relaxed);
-		margin: 0;
-		word-break: break-word;
-	}
-
-	.timeline-card-meta {
-		display: flex;
-		align-items: center;
-		gap: var(--space-1_5);
-		flex-wrap: wrap;
 	}
 
 	/* Pagination */
@@ -1968,10 +1367,7 @@
 		.memory-card-action,
 		.memory-search,
 		.category-tag,
-		.tag-chip,
-		.memory-usage-fill,
-		.view-toggle-btn,
-		.timeline-card {
+		.memory-usage-fill {
 			transition: none;
 		}
 

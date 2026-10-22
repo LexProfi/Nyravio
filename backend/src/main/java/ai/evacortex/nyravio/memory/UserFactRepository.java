@@ -70,14 +70,6 @@ public interface UserFactRepository extends JpaRepository<UserFact, String> {
             List<String> ids, String tenantId, String userId);
 
     @Query("SELECT f FROM UserFact f WHERE f.tenantId = :tenantId AND f.userId = :userId "
-            + "AND f.forgotten = false AND f.tags LIKE CONCAT('%', :tag, '%')")
-    Page<UserFact> findByTag(
-            @Param("tenantId") String tenantId,
-            @Param("userId") String userId,
-            @Param("tag") String tag,
-            Pageable pageable);
-
-    @Query("SELECT f FROM UserFact f WHERE f.tenantId = :tenantId AND f.userId = :userId "
             + "AND f.forgotten = false AND f.source = :source")
     Page<UserFact> findBySource(
             @Param("tenantId") String tenantId,

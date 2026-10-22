@@ -59,9 +59,6 @@ public class UserFact {
     @Column(name = "forgotten_at")
     private Instant forgottenAt;
 
-    @Column(nullable = false, columnDefinition = "TEXT")
-    private String tags;
-
     @Column(nullable = false, length = 32)
     private String source;
 
@@ -91,7 +88,6 @@ public class UserFact {
         this.projectId = projectId;
         this.confidence = confidence;
         this.forgotten = false;
-        this.tags = "";
         this.source = "ai";
         this.accessCount = 0;
         Instant now = Instant.now();
@@ -176,14 +172,6 @@ public class UserFact {
 
     public Instant getUpdatedAt() {
         return updatedAt;
-    }
-
-    public String getTags() {
-        return tags;
-    }
-
-    public void setTags(String tags) {
-        this.tags = tags != null ? tags : "";
     }
 
     public String getSource() {

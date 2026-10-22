@@ -20,7 +20,6 @@ import type {
 	CreateMemoryFactRequest,
 	UpdateMemoryFactRequest,
 	MemoryStats,
-	TagCount,
 	MemoryExportResponse,
 	MemoryImportRequest,
 	MemoryImportResponse
@@ -62,40 +61,6 @@ export function batchForget(ids: string[]): Promise<{ forgotten: number }> {
 
 export function getStats(): Promise<MemoryStats> {
 	return api.get<MemoryStats>(`${BASE}/stats`);
-}
-
-export function getTags(): Promise<TagCount[]> {
-	return api.get<TagCount[]>(`${BASE}/tags`);
-}
-
-export function addTag(factId: string, tag: string): Promise<MemoryFact> {
-	return api.post<MemoryFact>(`${BASE}/facts/${factId}/tags`, { tag });
-}
-
-export function removeTag(factId: string, tag: string): Promise<MemoryFact> {
-	return api.delete<MemoryFact>(`${BASE}/facts/${factId}/tags/${encodeURIComponent(tag)}`);
-}
-
-export function bulkAddTag(factIds: string[], tag: string): Promise<{ updated: number }> {
-	return api.post<{ updated: number }>(`${BASE}/facts/bulk-add-tag`, { factIds, tag });
-}
-
-export function bulkRemoveTag(factIds: string[], tag: string): Promise<{ updated: number }> {
-	return api.post<{ updated: number }>(`${BASE}/facts/bulk-remove-tag`, { factIds, tag });
-}
-
-export function renameTag(
-	oldTag: string,
-	newTag: string
-): Promise<{ renamed: string; to: string; updated: number }> {
-	return api.put<{ renamed: string; to: string; updated: number }>(
-		`${BASE}/tags/${encodeURIComponent(oldTag)}`,
-		{ newTag }
-	);
-}
-
-export function deleteTag(tag: string): Promise<{ updated: number }> {
-	return api.delete<{ updated: number }>(`${BASE}/tags/${encodeURIComponent(tag)}`);
 }
 
 export function exportFacts(): Promise<MemoryExportResponse> {

@@ -19,6 +19,5 @@ import java.util.List;
 public record MemoryImportRequest(
         int version,
         String tenantId,
-        String conflictStrategy,
         List<MemoryExportEntry> facts
 ) {}

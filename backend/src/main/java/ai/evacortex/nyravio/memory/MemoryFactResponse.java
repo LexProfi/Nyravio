@@ -15,13 +15,11 @@
 package ai.evacortex.nyravio.memory;
 
 import java.time.Instant;
-import java.util.List;
 
 public record MemoryFactResponse(
         String id,
         String content,
         String category,
-        List<String> tags,
         String source,
         String conversationId,
         String projectId,
@@ -36,7 +34,6 @@ public record MemoryFactResponse(
                 fact.getId(),
                 fact.getContent(),
                 fact.getCategory(),
-                parseTags(fact.getTags()),
                 fact.getSource(),
                 fact.getConversationId(),
                 fact.getProjectId(),
@@ -45,12 +42,5 @@ public record MemoryFactResponse(
                 fact.getLastAccessedAt(),
                 fact.getCreatedAt(),
                 fact.getUpdatedAt());
-    }
-
-    private static List<String> parseTags(String raw) {
-        if (raw == null || raw.isEmpty()) {
-            return List.of();
-        }
-        return List.of(raw.split(","));
     }
 }

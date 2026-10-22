@@ -15,12 +15,10 @@
 package ai.evacortex.nyravio.memory;
 
 import java.time.Instant;
-import java.util.List;
 
 public record MemoryExportEntry(
         String content,
         String category,
-        List<String> tags,
         String source,
         String projectId,
         String conversationId,
@@ -28,13 +26,9 @@ public record MemoryExportEntry(
         Instant lastAccessedAt
 ) {
     public static MemoryExportEntry from(UserFact fact) {
-        List<String> tagList = (fact.getTags() == null || fact.getTags().isEmpty())
-                ? List.of()
-                : List.of(fact.getTags().split(","));
         return new MemoryExportEntry(
                 fact.getContent(),
                 fact.getCategory(),
-                tagList,
                 fact.getSource(),
                 fact.getProjectId(),
                 fact.getConversationId(),

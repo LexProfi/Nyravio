@@ -16,7 +16,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/svelte';
-import type { MemoryFact, MemoryStats, TagCount, SortOption } from '../types.ts';
+import type { MemoryFact, MemoryStats, SortOption } from '../types.ts';
 
 if (typeof Element.prototype.animate === 'undefined') {
 	Element.prototype.animate = vi.fn().mockReturnValue({
@@ -29,7 +29,6 @@ if (typeof Element.prototype.animate === 'undefined') {
 function makeFact(overrides: Partial<MemoryFact> & { id: string; content: string }): MemoryFact {
 	return {
 		category: 'general',
-		tags: [],
 		source: 'ai',
 		conversationId: null,
 		projectId: null,
@@ -52,14 +51,10 @@ let mockCurrentPage = 0;
 let mockSearchQuery = '';
 let mockCategoryFilter = '';
 let mockSortOption: SortOption = 'createdAt,desc';
-let mockTagFilter = '';
-let mockAllTags: TagCount[] = [];
-let mockViewMode: 'list' | 'timeline' = 'list';
 const mockSelectedIds = new Set<string>();
 
 const mockLoadFacts = vi.fn();
 const mockLoadStats = vi.fn();
-const mockLoadTags = vi.fn();
 const mockCreateFact = vi.fn();
 const mockUpdateFact = vi.fn();
 const mockDeleteFact = vi.fn();
@@ -67,15 +62,9 @@ const mockBatchDelete = vi.fn();
 const mockSetSearch = vi.fn();
 const mockSetCategory = vi.fn();
 const mockSetSort = vi.fn();
-const mockSetTagFilter = vi.fn();
-const mockSetViewMode = vi.fn();
 const mockToggleSelection = vi.fn();
 const mockSelectAll = vi.fn();
 const mockClearSelection = vi.fn();
-const mockAddTag = vi.fn();
-const mockRemoveTag = vi.fn();
-const mockBulkAddTag = vi.fn();
-const mockBulkRemoveTag = vi.fn();
 const mockExportMemories = vi.fn();
 const mockImportMemories = vi.fn();
 
@@ -117,15 +106,6 @@ vi.mock('#lib/memory/store.svelte.ts', () => ({
 		get sortOption() {
 			return mockSortOption;
 		},
-		get tagFilter() {
-			return mockTagFilter;
-		},
-		get allTags() {
-			return mockAllTags;
-		},
-		get viewMode() {
-			return mockViewMode;
-		},
 		get selectedIds() {
 			return mockSelectedIds;
 		},
@@ -134,7 +114,6 @@ vi.mock('#lib/memory/store.svelte.ts', () => ({
 		},
 		loadFacts: mockLoadFacts,
 		loadStats: mockLoadStats,
-		loadTags: mockLoadTags,
 		createFact: mockCreateFact,
 		updateFact: mockUpdateFact,
 		deleteFact: mockDeleteFact,
@@ -142,15 +121,9 @@ vi.mock('#lib/memory/store.svelte.ts', () => ({
 		setSearch: mockSetSearch,
 		setCategory: mockSetCategory,
 		setSort: mockSetSort,
-		setTagFilter: mockSetTagFilter,
-		setViewMode: mockSetViewMode,
 		toggleSelection: mockToggleSelection,
 		selectAll: mockSelectAll,
 		clearSelection: mockClearSelection,
-		addTag: mockAddTag,
-		removeTag: mockRemoveTag,
-		bulkAddTag: mockBulkAddTag,
-		bulkRemoveTag: mockBulkRemoveTag,
 		exportMemories: mockExportMemories,
 		importMemories: mockImportMemories,
 		clearOnLogout: vi.fn()
@@ -204,20 +177,16 @@ afterEach(() => {
 	mockSearchQuery = '';
 	mockCategoryFilter = '';
 	mockSortOption = 'createdAt,desc';
-	mockTagFilter = '';
-	mockAllTags = [];
-	mockViewMode = 'list';
 	mockSelectedIds.clear();
 	vi.clearAllMocks();
 });
 
 describe('Memory Page', () => {
-	it('calls loadFacts, loadStats and loadTags on mount', async () => {
+	it('calls loadFacts and loadStats on mount', async () => {
 		const Page = (await importPage()).default;
 		render(Page);
 		expect(mockLoadFacts).toHaveBeenCalled();
 		expect(mockLoadStats).toHaveBeenCalled();
-		expect(mockLoadTags).toHaveBeenCalled();
 	});
 
 	it('shows loading spinner when isLoading is true', async () => {
@@ -271,7 +240,6 @@ describe('Memory Page', () => {
 			totalFacts: 42,
 			maxFacts: 500,
 			categoryCounts: { preference: 10, identity: 5 },
-			topTags: [{ tag: 'coding', count: 5 }],
 			recentlyAdded: 3,
 			recentlyAccessed: 7
 		};
@@ -293,7 +261,7 @@ describe('Memory Page', () => {
 	});
 
 	it('opens edit form when clicking edit button', async () => {
-		mockFacts = [makeFact({ id: 'f1', content: 'My fact content', tags: ['dev'] })];
+		mockFacts = [makeFact({ id: 'f1', content: 'My fact content' })];
 		const Page = (await importPage()).default;
 		render(Page);
 		const editBtn = screen.getByLabelText('Edit fact');
@@ -359,66 +327,11 @@ describe('Memory Page', () => {
 		expect(sources[1].textContent?.trim()).toBe('Manual');
 	});
 
-	it('renders tag chips on facts', async () => {
-		mockFacts = [makeFact({ id: 'f1', content: 'Tagged fact', tags: ['react', 'frontend'] })];
-		const Page = (await importPage()).default;
-		const { container } = render(Page);
-		const tagChips = container.querySelectorAll('.tag-chip-sm');
-		expect(tagChips.length).toBe(2);
-	});
-
-	it('shows top tags in stats', async () => {
-		mockStats = {
-			totalFacts: 10,
-			maxFacts: 500,
-			categoryCounts: {},
-			topTags: [
-				{ tag: 'coding', count: 5 },
-				{ tag: 'design', count: 3 }
-			],
-			recentlyAdded: 0,
-			recentlyAccessed: 0
-		};
-		const Page = (await importPage()).default;
-		render(Page);
-		expect(screen.getByText('coding')).toBeTruthy();
-		expect(screen.getByText('design')).toBeTruthy();
-	});
-
-	it('has view mode toggle', async () => {
-		const Page = (await importPage()).default;
-		const { container } = render(Page);
-		const toggle = container.querySelector('.memory-view-toggle');
-		expect(toggle).toBeTruthy();
-		const buttons = toggle!.querySelectorAll('button');
-		expect(buttons.length).toBe(2);
-	});
-
 	it('shows export and import buttons', async () => {
 		const Page = (await importPage()).default;
 		render(Page);
 		expect(screen.getByText('Export')).toBeTruthy();
 		expect(screen.getByText('Import')).toBeTruthy();
-	});
-
-	it('renders timeline view when viewMode is timeline', async () => {
-		mockViewMode = 'timeline';
-		mockFacts = [
-			makeFact({ id: 'f1', content: 'Timeline fact', createdAt: '2026-03-15T10:00:00Z' })
-		];
-		const Page = (await importPage()).default;
-		const { container } = render(Page);
-		expect(container.querySelector('.memory-timeline')).toBeTruthy();
-		expect(container.querySelector('.timeline-card')).toBeTruthy();
-	});
-
-	it('shows bulk tag actions in selection bar', async () => {
-		mockFacts = [makeFact({ id: 'f1', content: 'Selected fact' })];
-		mockSelectedIds.add('f1');
-		const Page = (await importPage()).default;
-		render(Page);
-		expect(screen.getByText('Add tag')).toBeTruthy();
-		expect(screen.getByText('Remove tag')).toBeTruthy();
 	});
 
 	it('shows access count on facts with usage', async () => {

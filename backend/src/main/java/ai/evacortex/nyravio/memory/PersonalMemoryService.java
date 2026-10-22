@@ -21,15 +21,12 @@ import ai.evacortex.nyravio.audit.AuditService;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.stream.Collectors;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -40,8 +37,6 @@ public class PersonalMemoryService {
 
     static final int MAX_FACTS_PER_USER = 500;
     static final int MAX_CONTENT_LENGTH = 2000;
-    static final int MAX_TAGS_PER_FACT = 10;
-    static final int MAX_UNIQUE_TAGS_PER_USER = 100;
     static final int MAX_IMPORT_SIZE = 1000;
     public static final int DEFAULT_TOP_K = 10;
 
@@ -287,203 +282,6 @@ public class PersonalMemoryService {
         return fact;
     }
 
-    @Transactional
-    public UserFact updateFactWithTags(String tenantId, String userId, String factId,
-                                       String content, String category, List<String> tags) {
-        Optional<UserFact> found = repository.findByIdAndTenantIdAndUserId(factId, tenantId, userId);
-        if (found.isEmpty() || found.get().isForgotten()) {
-            return null;
-        }
-
-        if (content == null || content.isBlank()) {
-            return null;
-        }
-        if (content.length() > MAX_CONTENT_LENGTH) {
-            return null;
-        }
-
-        UserFact fact = found.get();
-        fact.setContent(content);
-        fact.setCategory(normalizeCategory(category));
-        if (tags != null) {
-            fact.setTags(normalizeTags(tags));
-        }
-        if (!"ai".equals(fact.getSource())) {
-            fact.setSource("user_corrected");
-        }
-        repository.save(fact);
-
-        auditService.record(
-                AuditEntry.builder(tenantId, AuditAction.FACT_UPDATED, AuditResourceType.USER_FACT)
-                        .actorId(userId)
-                        .resourceId(fact.getId())
-                        .build());
-
-        return fact;
-    }
-
-    @Transactional
-    public UserFact addTag(String tenantId, String userId, String factId, String tag) {
-        Optional<UserFact> found = repository.findByIdAndTenantIdAndUserId(factId, tenantId, userId);
-        if (found.isEmpty() || found.get().isForgotten()) {
-            return null;
-        }
-
-        String normalized = tag.strip().toLowerCase(Locale.ROOT);
-        if (normalized.isEmpty() || normalized.contains(",")) {
-            return null;
-        }
-
-        UserFact fact = found.get();
-        List<String> currentTags = parseTagList(fact.getTags());
-        if (currentTags.contains(normalized)) {
-            return fact;
-        }
-        if (currentTags.size() >= MAX_TAGS_PER_FACT) {
-            return null;
-        }
-
-        currentTags.add(normalized);
-        fact.setTags(String.join(",", currentTags));
-        repository.save(fact);
-        return fact;
-    }
-
-    @Transactional
-    public UserFact removeTag(String tenantId, String userId, String factId, String tag) {
-        Optional<UserFact> found = repository.findByIdAndTenantIdAndUserId(factId, tenantId, userId);
-        if (found.isEmpty() || found.get().isForgotten()) {
-            return null;
-        }
-
-        String normalized = tag.strip().toLowerCase(Locale.ROOT);
-        UserFact fact = found.get();
-        List<String> currentTags = parseTagList(fact.getTags());
-        if (!currentTags.remove(normalized)) {
-            return fact;
-        }
-        fact.setTags(String.join(",", currentTags));
-        repository.save(fact);
-        return fact;
-    }
-
-    @Transactional
-    public int bulkAddTag(String tenantId, String userId, List<String> factIds, String tag) {
-        String normalized = tag.strip().toLowerCase(Locale.ROOT);
-        if (normalized.isEmpty() || normalized.contains(",")) {
-            return 0;
-        }
-
-        List<UserFact> facts = repository.findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(
-                factIds, tenantId, userId);
-        int updated = 0;
-        for (UserFact fact : facts) {
-            List<String> tags = parseTagList(fact.getTags());
-            if (!tags.contains(normalized) && tags.size() < MAX_TAGS_PER_FACT) {
-                tags.add(normalized);
-                fact.setTags(String.join(",", tags));
-                updated++;
-            }
-        }
-        if (updated > 0) {
-            repository.saveAll(facts);
-        }
-        return updated;
-    }
-
-    @Transactional
-    public int bulkRemoveTag(String tenantId, String userId, List<String> factIds, String tag) {
-        String normalized = tag.strip().toLowerCase(Locale.ROOT);
-        if (normalized.isEmpty()) {
-            return 0;
-        }
-
-        List<UserFact> facts = repository.findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(
-                factIds, tenantId, userId);
-        int updated = 0;
-        for (UserFact fact : facts) {
-            List<String> tags = parseTagList(fact.getTags());
-            if (tags.remove(normalized)) {
-                fact.setTags(String.join(",", tags));
-                updated++;
-            }
-        }
-        if (updated > 0) {
-            repository.saveAll(facts);
-        }
-        return updated;
-    }
-
-    @Transactional
-    public int renameTag(String tenantId, String userId, String oldTag, String newTag) {
-        String normalizedOld = oldTag.strip().toLowerCase(Locale.ROOT);
-        String normalizedNew = newTag.strip().toLowerCase(Locale.ROOT);
-        if (normalizedOld.isEmpty() || normalizedNew.isEmpty()
-                || normalizedOld.contains(",") || normalizedNew.contains(",")) {
-            return 0;
-        }
-
-        List<UserFact> allFacts = repository.findAllByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
-        int updated = 0;
-        for (UserFact fact : allFacts) {
-            List<String> tags = parseTagList(fact.getTags());
-            int idx = tags.indexOf(normalizedOld);
-            if (idx >= 0) {
-                tags.set(idx, normalizedNew);
-                // Remove duplicate if new tag already existed
-                fact.setTags(String.join(",", tags.stream().distinct().toList()));
-                updated++;
-            }
-        }
-        if (updated > 0) {
-            repository.saveAll(allFacts);
-        }
-        return updated;
-    }
-
-    @Transactional
-    public int deleteTag(String tenantId, String userId, String tag) {
-        String normalized = tag.strip().toLowerCase(Locale.ROOT);
-        if (normalized.isEmpty()) {
-            return 0;
-        }
-
-        List<UserFact> allFacts = repository.findAllByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
-        int updated = 0;
-        for (UserFact fact : allFacts) {
-            List<String> tags = parseTagList(fact.getTags());
-            if (tags.remove(normalized)) {
-                fact.setTags(String.join(",", tags));
-                updated++;
-            }
-        }
-        if (updated > 0) {
-            repository.saveAll(allFacts);
-        }
-        return updated;
-    }
-
-    @Transactional(readOnly = true)
-    public List<MemoryStatsResponse.TagCount> getUserTags(String tenantId, String userId) {
-        List<UserFact> allFacts = repository.findAllByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
-        Map<String, Long> tagCounts = new HashMap<>();
-        for (UserFact fact : allFacts) {
-            for (String tag : parseTagList(fact.getTags())) {
-                tagCounts.merge(tag, 1L, Long::sum);
-            }
-        }
-        return tagCounts.entrySet().stream()
-                .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
-                .map(e -> new MemoryStatsResponse.TagCount(e.getKey(), e.getValue()))
-                .toList();
-    }
-
-    @Transactional(readOnly = true)
-    public Page<UserFact> listFactsByTag(String tenantId, String userId,
-                                          String tag, Pageable pageable) {
-        return repository.findByTag(tenantId, userId, tag, pageable);
-    }
-
     @Transactional(readOnly = true)
     public MemoryExportResponse exportFacts(String tenantId, String userId) {
         List<UserFact> allFacts = repository.findAllByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
@@ -512,7 +310,6 @@ public class PersonalMemoryService {
         }
 
         long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
-        String strategy = request.conflictStrategy() != null ? request.conflictStrategy() : "skip";
 
         int imported = 0;
         int skipped = 0;
@@ -530,15 +327,13 @@ public class PersonalMemoryService {
                 continue;
             }
 
-            if ("skip".equals(strategy)) {
-                // Check for near-duplicate by exact content match
-                boolean duplicate = repository.findAllByTenantIdAndUserIdAndForgottenFalse(tenantId, userId)
-                        .stream()
-                        .anyMatch(f -> f.getContent().equalsIgnoreCase(entry.content().strip()));
-                if (duplicate) {
-                    skipped++;
-                    continue;
-                }
+            // Skip near-duplicates by exact content match
+            boolean duplicate = repository.findAllByTenantIdAndUserIdAndForgottenFalse(tenantId, userId)
+                    .stream()
+                    .anyMatch(f -> f.getContent().equalsIgnoreCase(entry.content().strip()));
+            if (duplicate) {
+                skipped++;
+                continue;
             }
 
             UserFact fact = new UserFact(
@@ -546,9 +341,6 @@ public class PersonalMemoryService {
                     normalizeCategory(entry.category()),
                     entry.conversationId(), entry.projectId(), null);
             fact.setSource(entry.source() != null ? entry.source() : "manual");
-            if (entry.tags() != null && !entry.tags().isEmpty()) {
-                fact.setTags(normalizeTags(entry.tags()));
-            }
             repository.save(fact);
             activeCount++;
             imported++;
@@ -572,10 +364,6 @@ public class PersonalMemoryService {
             categoryCounts.put((String) row[0], (Long) row[1]);
         }
 
-        List<MemoryStatsResponse.TagCount> topTags = getUserTags(tenantId, userId).stream()
-                .limit(5)
-                .toList();
-
         Instant sevenDaysAgo = Instant.now().minus(7, ChronoUnit.DAYS);
         long recentlyAdded = repository.countByTenantIdAndUserIdAndForgottenFalseAndCreatedAtAfter(
                 tenantId, userId, sevenDaysAgo);
@@ -583,7 +371,7 @@ public class PersonalMemoryService {
 
         return new MemoryStatsResponse(
                 totalFacts, MAX_FACTS_PER_USER, categoryCounts,
-                topTags, recentlyAdded, recentlyAccessed);
+                recentlyAdded, recentlyAccessed);
     }
 
     @Transactional
@@ -663,22 +451,4 @@ public class PersonalMemoryService {
         return "general";
     }
 
-    String normalizeTags(List<String> tags) {
-        if (tags == null || tags.isEmpty()) {
-            return "";
-        }
-        return tags.stream()
-                .map(t -> t.strip().toLowerCase(Locale.ROOT))
-                .filter(t -> !t.isEmpty() && !t.contains(","))
-                .distinct()
-                .limit(MAX_TAGS_PER_FACT)
-                .collect(Collectors.joining(","));
-    }
-
-    static List<String> parseTagList(String raw) {
-        if (raw == null || raw.isEmpty()) {
-            return new ArrayList<>();
-        }
-        return new ArrayList<>(Arrays.asList(raw.split(",")));
-    }
 }

@@ -17,7 +17,6 @@ export interface MemoryFact {
 	id: string;
 	content: string;
 	category: string;
-	tags: string[];
 	source: string;
 	conversationId: string | null;
 	projectId: string | null;
@@ -32,25 +31,17 @@ export interface CreateMemoryFactRequest {
 	content: string;
 	category?: string;
 	projectId?: string;
-	tags?: string[];
 }
 
 export interface UpdateMemoryFactRequest {
 	content: string;
 	category?: string;
-	tags?: string[];
-}
-
-export interface TagCount {
-	tag: string;
-	count: number;
 }
 
 export interface MemoryStats {
 	totalFacts: number;
 	maxFacts: number;
 	categoryCounts: Record<string, number>;
-	topTags: TagCount[];
 	recentlyAdded: number;
 	recentlyAccessed: number;
 }
@@ -58,7 +49,6 @@ export interface MemoryStats {
 export interface MemoryExportEntry {
 	content: string;
 	category: string;
-	tags: string[];
 	source: string;
 	projectId: string | null;
 	conversationId: string | null;
@@ -77,7 +67,6 @@ export interface MemoryExportResponse {
 export interface MemoryImportRequest {
 	version: number;
 	tenantId?: string;
-	conflictStrategy: 'skip' | 'overwrite' | 'merge';
 	facts: MemoryExportEntry[];
 }
 
