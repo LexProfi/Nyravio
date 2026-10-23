@@ -49,7 +49,7 @@ describe('ChatComposer', () => {
 		const textarea = screen.getByLabelText('Message input');
 		await fireEvent.input(textarea, { target: { value: '  hello world  ' } });
 		await fireEvent.click(screen.getByLabelText('Send message'));
-		expect(onsend).toHaveBeenCalledWith('hello world', undefined);
+		expect(onsend).toHaveBeenCalledWith('hello world', undefined, undefined);
 	});
 
 	it('calls onsend on Enter keypress', async () => {
@@ -58,7 +58,7 @@ describe('ChatComposer', () => {
 		const textarea = screen.getByLabelText('Message input');
 		await fireEvent.input(textarea, { target: { value: 'message' } });
 		await fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
-		expect(onsend).toHaveBeenCalledWith('message', undefined);
+		expect(onsend).toHaveBeenCalledWith('message', undefined, undefined);
 	});
 
 	it('does not send on Shift+Enter', async () => {

@@ -62,7 +62,7 @@ class CompletionControllerTest {
                 null,
                 List.of(new SseCompletionRequest.SseMessage(
                         "user", "hi", null, null, null)),
-                true, null, null, null, null, null, null, null, null, null, null);
+                true, null, null, null, null, null, null, null, null, null, null, null);
 
         Flux<ServerSentEvent<String>> result = controller.complete(
                 request, requestWithClaims());
@@ -79,7 +79,7 @@ class CompletionControllerTest {
 
         SseCompletionRequest request = new SseCompletionRequest(
                 "gpt-4o", List.of(),
-                true, null, null, null, null, null, null, null, null, null, null);
+                true, null, null, null, null, null, null, null, null, null, null, null);
 
         Flux<ServerSentEvent<String>> result = controller.complete(
                 request, requestWithClaims());
@@ -201,7 +201,7 @@ class CompletionControllerTest {
                 "gpt-4o",
                 List.of(new SseCompletionRequest.SseMessage(
                         "user", "Hello", null, null, null)),
-                true, null, null, null, null, null, null, null, null, null, null);
+                true, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     private jakarta.servlet.http.HttpServletRequest requestWithClaims() {

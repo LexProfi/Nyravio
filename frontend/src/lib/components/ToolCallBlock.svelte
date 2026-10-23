@@ -20,14 +20,12 @@
 
 	let {
 		toolCall,
-		isStreaming = false,
 		approval = undefined,
 		onapprove = undefined,
 		onreject = undefined,
 		oncancelall = undefined
 	}: {
 		toolCall: ToolCallInfo;
-		isStreaming?: boolean;
 		approval?: ApprovalRequest;
 		onapprove?: (approvalId: string, trustLevel?: TrustLevel) => void;
 		onreject?: (approvalId: string) => void;

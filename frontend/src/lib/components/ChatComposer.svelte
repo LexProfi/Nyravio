@@ -16,6 +16,8 @@
 	import { uploadStore } from '#lib/upload/store.svelte.ts';
 	import { isImageType } from '#lib/upload/types.ts';
 	import { errorStore } from '#lib/errors/store.svelte.ts';
+	import { promptLibraryStore } from '#lib/promptLibrary/store.svelte.ts';
+	import type { PromptTemplate } from '#lib/promptLibrary/types.ts';
 	import AttachmentStrip from './AttachmentStrip.svelte';
 	import { toast } from 'svelte-sonner';
 
@@ -27,7 +29,7 @@
 		placeholder = 'Send a message...',
 		prefill = ''
 	}: {
-		onsend: (content: string, fileIds?: string[]) => void;
+		onsend: (content: string, fileIds?: string[], systemComponent?: string) => void;
 		onstop?: () => void;
 		isStreaming?: boolean;
 		disabled?: boolean;
@@ -40,6 +42,33 @@
 	let fileInput: HTMLInputElement | undefined = $state(undefined);
 	let composing = $state(false);
 	let sendBtnEl: HTMLButtonElement | undefined = $state(undefined);
+
+	let showSlashOverlay = $state(false);
+	let slashFilter = $state('');
+	let slashIndex = $state(0);
+	let showVariableForm = $state(false);
+	let selectedPrompt: PromptTemplate | null = $state(null);
+	let variableValues: Record<string, string> = $state({});
+	let showSystemPreview = $state(false);
+
+	const filteredPrompts = $derived(
+		showSlashOverlay
+			? promptLibraryStore.prompts.filter((p) =>
+					!slashFilter || p.title.toLowerCase().includes(slashFilter.toLowerCase())
+				).slice(0, 15)
+			: []
+	);
+
+	$effect(() => {
+		// eslint-disable-next-line @typescript-eslint/no-unused-expressions
+		slashIndex;
+		if (showSlashOverlay && filteredPrompts.length > 0) {
+			requestAnimationFrame(() => {
+				const active = document.querySelector('.slash-item-active');
+				active?.scrollIntoView({ block: 'nearest' });
+			});
+		}
+	});
 
 	$effect(() => {
 		if (prefill && textarea) {
@@ -59,13 +88,82 @@
 
 	function handleInput() {
 		resize();
+		if (value === '/') {
+			showSlashOverlay = true;
+			slashFilter = '';
+			slashIndex = 0;
+			promptLibraryStore.loadPromptsForSlash();
+		} else if (showSlashOverlay && value.startsWith('/')) {
+			slashFilter = value.slice(1);
+			slashIndex = 0;
+		} else if (showSlashOverlay && !value.startsWith('/')) {
+			showSlashOverlay = false;
+		}
 	}
 
 	function handleKeydown(event: KeyboardEvent) {
+		if (showSlashOverlay) {
+			if (event.key === 'ArrowDown') {
+				event.preventDefault();
+				slashIndex = Math.min(slashIndex + 1, filteredPrompts.length - 1);
+				return;
+			}
+			if (event.key === 'ArrowUp') {
+				event.preventDefault();
+				slashIndex = Math.max(slashIndex - 1, 0);
+				return;
+			}
+			if (event.key === 'Enter' && !event.shiftKey) {
+				event.preventDefault();
+				const selected = filteredPrompts[slashIndex];
+				if (selected) selectPrompt(selected);
+				return;
+			}
+			if (event.key === 'Escape') {
+				event.preventDefault();
+				showSlashOverlay = false;
+				return;
+			}
+		}
 		if (event.key === 'Enter' && !event.shiftKey && !composing && !event.isComposing) {
 			event.preventDefault();
 			send();
 		}
+	}
+
+	function selectPrompt(prompt: PromptTemplate) {
+		showSlashOverlay = false;
+		if (prompt.variables.length > 0) {
+			selectedPrompt = prompt;
+			variableValues = {};
+			for (const v of prompt.variables) {
+				variableValues[v.name] = v.defaultValue ?? '';
+			}
+			showVariableForm = true;
+		} else {
+			applyPrompt(prompt, {});
+		}
+	}
+
+	function applyPrompt(prompt: PromptTemplate, values: Record<string, string>) {
+		const result = promptLibraryStore.invokePrompt(prompt, values);
+		value = result.userText ?? '';
+		resize();
+		textarea?.focus();
+	}
+
+	function submitVariableForm() {
+		if (!selectedPrompt) return;
+		applyPrompt(selectedPrompt, variableValues);
+		showVariableForm = false;
+		selectedPrompt = null;
+	}
+
+	function cancelVariableForm() {
+		showVariableForm = false;
+		selectedPrompt = null;
+		promptLibraryStore.clearPendingSystemComponent();
+		value = '';
 	}
 
 	function handlePaste(event: ClipboardEvent) {
@@ -116,7 +214,8 @@
 		if (!trimmed || isStreaming || disabled || uploadStore.hasPending) return;
 
 		const fileIds = uploadStore.getReadyFileIds();
-		onsend(trimmed, fileIds.length > 0 ? fileIds : undefined);
+		const systemComponent = promptLibraryStore.consumePendingSystemComponent() ?? undefined;
+		onsend(trimmed, fileIds.length > 0 ? fileIds : undefined, systemComponent);
 		value = '';
 		uploadStore.clearAll();
 		if (textarea) {
@@ -155,6 +254,64 @@
 			onremove={(id) => uploadStore.removeFile(id)}
 			onretry={(id) => uploadStore.retryFile(id)}
 		/>
+	{/if}
+
+	{#if promptLibraryStore.pendingSystemComponent}
+		<div class="system-injection-indicator">
+			<span
+				class="system-injection-badge"
+				role="button"
+				tabindex="0"
+				onclick={() => { showSystemPreview = !showSystemPreview; }}
+				onkeydown={(e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showSystemPreview = !showSystemPreview; } }}
+				aria-label="System prompt attached"
+				aria-expanded={showSystemPreview}
+			>
+				<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+					<path d="M12 2L2 7l10 5 10-5-10-5z" /><path d="M2 17l10 5 10-5" /><path d="M2 12l10 5 10-5" />
+				</svg>
+				System prompt attached
+				<button
+					class="system-injection-remove"
+					onclick={(e: MouseEvent) => { e.stopPropagation(); promptLibraryStore.clearPendingSystemComponent(); showSystemPreview = false; }}
+					aria-label="Remove system prompt"
+				>
+					&times;
+				</button>
+			</span>
+			{#if showSystemPreview}
+				<div class="system-injection-preview">
+					<pre>{promptLibraryStore.pendingSystemComponent}</pre>
+				</div>
+			{/if}
+		</div>
+	{/if}
+
+	{#if showSlashOverlay && filteredPrompts.length > 0}
+		<div class="slash-overlay" role="listbox" aria-label="Prompt suggestions">
+			{#each filteredPrompts as prompt, i (prompt.id)}
+				<button
+					class="slash-item"
+					class:slash-item-active={i === slashIndex}
+					role="option"
+					aria-selected={i === slashIndex}
+					onclick={() => selectPrompt(prompt)}
+					onmouseenter={() => { slashIndex = i; }}
+				>
+					<span class="slash-item-title">{prompt.title}</span>
+					{#if prompt.variables.length > 0}
+						<span class="slash-item-vars">{prompt.variables.length} var{prompt.variables.length !== 1 ? 's' : ''}</span>
+					{/if}
+					<span class="slash-item-badge slash-badge-{prompt.visibility.toLowerCase()}">
+						{prompt.visibility === 'PRIVATE' ? 'Private' : prompt.visibility === 'PROJECT' ? 'Project' : 'Org'}
+					</span>
+				</button>
+			{/each}
+		</div>
+	{:else if showSlashOverlay && filteredPrompts.length === 0 && slashFilter}
+		<div class="slash-overlay slash-empty">
+			<span>No prompts match. Create one in the prompt library.</span>
+		</div>
 	{/if}
 
 	<div class="composer-row">
@@ -228,6 +385,39 @@
 		</div>
 	</div>
 </div>
+
+{#if showVariableForm && selectedPrompt}
+	<div class="variable-form-overlay" role="dialog" aria-modal="true" aria-label="Fill in prompt variables" tabindex="-1" onkeydown={(e: KeyboardEvent) => { if (e.key === 'Escape') cancelVariableForm(); }}>
+		<div class="variable-form-panel">
+			<header class="variable-form-header">
+				<h3>{selectedPrompt.title}</h3>
+				<button class="variable-form-close" onclick={cancelVariableForm} aria-label="Cancel">&times;</button>
+			</header>
+			<form class="variable-form-body" onsubmit={(e) => { e.preventDefault(); submitVariableForm(); }}>
+				{#each selectedPrompt.variables as variable (variable.name)}
+					<div class="variable-form-field">
+						<label for="var-{variable.name}">
+							{variable.label ?? variable.name.replace(/_/g, ' ')}
+						</label>
+						{#if variable.description}
+							<span class="variable-form-help">{variable.description}</span>
+						{/if}
+						<input
+							id="var-{variable.name}"
+							type="text"
+							bind:value={variableValues[variable.name]}
+							placeholder={variable.defaultValue ?? ''}
+						/>
+					</div>
+				{/each}
+				<div class="variable-form-actions">
+					<button type="button" class="variable-form-cancel" onclick={cancelVariableForm}>Cancel</button>
+					<button type="submit" class="variable-form-submit">Apply</button>
+				</div>
+			</form>
+		</div>
+	</div>
+{/if}
 
 <style>
 	.composer {
@@ -412,6 +602,273 @@
 		.send-btn:global(.shake) {
 			animation: none;
 		}
+	}
+
+	/* Slash-command overlay */
+	.slash-overlay {
+		position: relative;
+		max-height: 20rem;
+		overflow-y: auto;
+		border-bottom: 1px solid var(--color-border-default);
+		background: var(--color-surface-elevated);
+	}
+
+	.slash-empty {
+		padding: var(--space-3) var(--space-4);
+		font-size: var(--font-size-sm);
+		color: var(--color-text-disabled);
+		text-align: center;
+	}
+
+	.slash-item {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		width: 100%;
+		padding: var(--space-2) var(--space-4);
+		border: none;
+		background: transparent;
+		color: var(--color-text-primary);
+		font-size: var(--font-size-sm);
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.slash-item:hover,
+	.slash-item-active {
+		background: var(--color-surface-sunken);
+	}
+
+	.slash-item-title {
+		flex: 1;
+		font-weight: 500;
+	}
+
+	.slash-item-vars {
+		font-size: 0.6875rem;
+		color: var(--color-text-disabled);
+	}
+
+	.slash-item-badge {
+		font-size: 0.625rem;
+		font-weight: 500;
+		padding: 1px 6px;
+		border-radius: var(--radius-full);
+	}
+
+	.slash-badge-private {
+		background: var(--color-surface-sunken);
+		color: var(--color-text-secondary);
+	}
+
+	.slash-badge-project {
+		background: oklch(0.92 0.04 200);
+		color: oklch(0.35 0.08 200);
+	}
+
+	:global([data-theme='dark']) .slash-badge-project {
+		background: oklch(0.28 0.04 200);
+		color: oklch(0.78 0.06 200);
+	}
+
+	.slash-badge-tenant {
+		background: oklch(0.92 0.06 250);
+		color: oklch(0.35 0.1 250);
+	}
+
+	:global([data-theme='dark']) .slash-badge-tenant {
+		background: oklch(0.28 0.06 250);
+		color: oklch(0.78 0.08 250);
+	}
+
+	/* System injection indicator */
+	.system-injection-indicator {
+		padding: var(--space-1) var(--space-4);
+	}
+
+	.system-injection-badge {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1);
+		padding: var(--space-1) var(--space-2);
+		border: 1px solid var(--color-border-default);
+		border-radius: var(--radius-md);
+		background: var(--color-surface-elevated);
+		color: var(--color-text-secondary);
+		font-size: var(--font-size-xs);
+		cursor: pointer;
+	}
+
+	.system-injection-badge:hover {
+		background: var(--color-surface-sunken);
+	}
+
+	.system-injection-remove {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 1rem;
+		height: 1rem;
+		border: none;
+		border-radius: var(--radius-full);
+		background: transparent;
+		color: var(--color-text-disabled);
+		font-size: var(--font-size-sm);
+		cursor: pointer;
+		line-height: 1;
+	}
+
+	.system-injection-remove:hover {
+		color: var(--color-text-primary);
+	}
+
+	.system-injection-preview {
+		margin-top: var(--space-1);
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--color-border-default);
+		border-radius: var(--radius-md);
+		background: var(--color-surface-sunken);
+		max-height: 10rem;
+		overflow-y: auto;
+	}
+
+	.system-injection-preview pre {
+		margin: 0;
+		font-size: var(--font-size-xs);
+		color: var(--color-text-secondary);
+		white-space: pre-wrap;
+		word-break: break-word;
+	}
+
+	/* Variable form */
+	.variable-form-overlay {
+		position: fixed;
+		inset: 0;
+		z-index: var(--z-modal);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		background: var(--color-overlay);
+	}
+
+	.variable-form-panel {
+		width: min(28rem, calc(100vw - 2rem));
+		max-height: calc(100vh - 2rem);
+		overflow-y: auto;
+		background: var(--color-surface);
+		border-radius: var(--radius-lg);
+		border: 1px solid var(--color-border-default);
+		box-shadow: 0 20px 60px oklch(0 0 0 / 0.2);
+	}
+
+	.variable-form-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: var(--space-3) var(--space-4);
+		border-bottom: 1px solid var(--color-border-default);
+	}
+
+	.variable-form-header h3 {
+		font-size: var(--font-size-base);
+		font-weight: 600;
+		color: var(--color-text-primary);
+		margin: 0;
+	}
+
+	.variable-form-close {
+		width: 1.5rem;
+		height: 1.5rem;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		border: none;
+		background: transparent;
+		color: var(--color-text-secondary);
+		font-size: var(--font-size-lg);
+		cursor: pointer;
+		border-radius: var(--radius-sm);
+	}
+
+	.variable-form-close:hover {
+		background: var(--color-surface-elevated);
+	}
+
+	.variable-form-body {
+		padding: var(--space-4);
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+	}
+
+	.variable-form-field {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-0_5);
+	}
+
+	.variable-form-field label {
+		font-size: var(--font-size-sm);
+		font-weight: 500;
+		color: var(--color-text-secondary);
+		text-transform: capitalize;
+	}
+
+	.variable-form-help {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-disabled);
+	}
+
+	.variable-form-field input {
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--color-border-default);
+		border-radius: var(--radius-md);
+		background: var(--color-surface-elevated);
+		color: var(--color-text-primary);
+		font-size: var(--font-size-sm);
+	}
+
+	.variable-form-field input:focus {
+		outline: none;
+		border-color: var(--color-border-focus);
+		box-shadow: 0 0 0 1px var(--color-border-focus);
+	}
+
+	.variable-form-actions {
+		display: flex;
+		justify-content: flex-end;
+		gap: var(--space-2);
+		padding-top: var(--space-2);
+		border-top: 1px solid var(--color-border-default);
+	}
+
+	.variable-form-cancel,
+	.variable-form-submit {
+		padding: var(--space-2) var(--space-4);
+		border-radius: var(--radius-md);
+		font-size: var(--font-size-sm);
+		font-weight: 500;
+		cursor: pointer;
+	}
+
+	.variable-form-cancel {
+		border: 1px solid var(--color-border-default);
+		background: transparent;
+		color: var(--color-text-secondary);
+	}
+
+	.variable-form-cancel:hover {
+		background: var(--color-surface-elevated);
+	}
+
+	.variable-form-submit {
+		border: none;
+		background: var(--color-accent-base);
+		color: var(--color-text-inverse);
+	}
+
+	.variable-form-submit:hover {
+		background: var(--color-accent-hover);
 	}
 
 	@media (max-width: 767px) {

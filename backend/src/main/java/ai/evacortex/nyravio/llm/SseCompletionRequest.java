@@ -34,7 +34,8 @@ public record SseCompletionRequest(
         @JsonProperty("chat_id") String chatId,
         @JsonProperty("folder_id") String folderId,
         @JsonProperty("session_id") String sessionId,
-        @JsonProperty("file_ids") List<String> fileIds) {
+        @JsonProperty("file_ids") List<String> fileIds,
+        @JsonProperty("auxiliary_fields") Map<String, String> auxiliaryFields) {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record SseMessage(

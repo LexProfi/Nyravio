@@ -31,6 +31,9 @@ public interface ProjectMemberRepository extends JpaRepository<ProjectMember, St
 
     long countByProjectId(String projectId);
 
+    @Query("SELECT pm.projectId FROM ProjectMember pm WHERE pm.userId = :userId")
+    List<String> findProjectIdsByUserId(@Param("userId") String userId);
+
     @Modifying
     @Query("DELETE FROM ProjectMember pm WHERE pm.projectId = :projectId")
     void deleteAllByProjectId(@Param("projectId") String projectId);

@@ -95,6 +95,7 @@ export interface CompletionRequest {
 	stream: true;
 	chat_id?: string;
 	file_ids?: string[];
+	auxiliary_fields?: Record<string, string>;
 }
 
 export interface StreamDelta {

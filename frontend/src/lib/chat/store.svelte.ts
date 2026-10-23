@@ -135,7 +135,8 @@ function appendMessage(threadId: string, message: ChatMessage): void {
 async function sendMessage(
 	content: string,
 	threadId?: string,
-	fileIds?: string[]
+	fileIds?: string[],
+	systemComponent?: string
 ): Promise<string> {
 	if (isStreaming) throw new Error('A message is already being streamed');
 
@@ -164,12 +165,17 @@ async function sendMessage(
 		content: m.content
 	}));
 
+	const auxiliaryFields: Record<string, string> | undefined = systemComponent
+		? { prompt_system_component: systemComponent }
+		: undefined;
+
 	const request: CompletionRequest = {
 		model: modelStore.selectedModelId ?? undefined,
 		messages: requestMessages,
 		stream: true as const,
 		chat_id: targetThreadId,
-		file_ids: fileIds && fileIds.length > 0 ? fileIds : undefined
+		file_ids: fileIds && fileIds.length > 0 ? fileIds : undefined,
+		auxiliary_fields: auxiliaryFields
 	};
 
 	streamingContent = '';

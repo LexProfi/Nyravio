@@ -157,7 +157,8 @@ public class CompletionController {
 
         Map<String, String> auxiliaryFields = null;
         if (body.chatId() != null || body.sessionId() != null
-                || (body.fileIds() != null && !body.fileIds().isEmpty())) {
+                || (body.fileIds() != null && !body.fileIds().isEmpty())
+                || (body.auxiliaryFields() != null && !body.auxiliaryFields().isEmpty())) {
             auxiliaryFields = new HashMap<>();
             if (body.chatId() != null) {
                 auxiliaryFields.put("chat_id", body.chatId());
@@ -173,6 +174,14 @@ public class CompletionController {
                 if (!safeIds.isEmpty()) {
                     auxiliaryFields.put("file_ids",
                             String.join(",", safeIds));
+                }
+            }
+            if (body.auxiliaryFields() != null) {
+                for (var entry : body.auxiliaryFields().entrySet()) {
+                    if (entry.getKey() != null && entry.getValue() != null
+                            && !entry.getKey().isBlank()) {
+                        auxiliaryFields.putIfAbsent(entry.getKey(), entry.getValue());
+                    }
                 }
             }
         }

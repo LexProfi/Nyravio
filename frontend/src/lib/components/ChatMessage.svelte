@@ -196,7 +196,7 @@
 	{#if toolCalls.length > 0}
 		<div class="tool-calls-stack">
 			{#each toolCalls as tc (tc.index)}
-				<ToolCallBlock toolCall={tc} {isStreaming} />
+				<ToolCallBlock toolCall={tc} />
 			{/each}
 		</div>
 	{/if}

@@ -65,7 +65,6 @@
 	let expandedSchemas = new SvelteSet<string>();
 
 	let trustPreferences = $state<ToolTrustPreference[]>([]);
-	let loadingTrust = $state(false);
 	let clearingTrust = $state(false);
 
 	const canSave = $derived(formDisplayName.trim().length > 0 && formEndpoint.trim().length > 0);
@@ -78,13 +77,10 @@
 	});
 
 	async function loadTrustPreferences() {
-		loadingTrust = true;
 		try {
 			trustPreferences = await listTrustPreferences();
 		} catch {
 			// non-fatal
-		} finally {
-			loadingTrust = false;
 		}
 	}
 

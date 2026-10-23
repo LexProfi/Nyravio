@@ -33,6 +33,7 @@
 	import { chatSearchStore } from '#lib/chat/search.svelte.ts';
 	import { memoryStore } from '#lib/memory/store.svelte.ts';
 	import { personalToolServerStore } from '#lib/personalToolServers/store.svelte.ts';
+	import { promptLibraryStore } from '#lib/promptLibrary/store.svelte.ts';
 	import Button from '#lib/components/Button.svelte';
 	import ConversationList from '#lib/components/ConversationList.svelte';
 	import ContextSwitcher from '#lib/components/ContextSwitcher.svelte';
@@ -84,6 +85,7 @@
 		chatSearchStore.clearOnLogout();
 		memoryStore.clearOnLogout();
 		personalToolServerStore.clearOnLogout();
+		promptLibraryStore.clearOnLogout();
 		projectStore.clearOnLogout();
 		await authService.logout();
 		window.location.href = '/login';
@@ -101,6 +103,11 @@
 
 	function handleArchived() {
 		goto('/archived');
+		if (isOverlay) onclose();
+	}
+
+	function handlePrompts() {
+		goto('/prompts');
 		if (isOverlay) onclose();
 	}
 
@@ -238,6 +245,26 @@
 						<path d="M12 8h.01" />
 					</svg>
 					Memory
+				</button>
+				<button
+					class="sidebar-action-btn"
+					onclick={handlePrompts}
+					aria-label="Prompt library"
+				>
+					<svg
+						width="16"
+						height="16"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3" />
+					</svg>
+					Prompts
 				</button>
 				<button
 					class="sidebar-action-btn"
