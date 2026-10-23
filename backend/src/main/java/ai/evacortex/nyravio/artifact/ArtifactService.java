@@ -1,0 +1,70 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.artifact;
+
+import ai.evacortex.nyravio.audit.AuditAction;
+import ai.evacortex.nyravio.audit.AuditEntry;
+import ai.evacortex.nyravio.audit.AuditResourceType;
+import ai.evacortex.nyravio.audit.AuditService;
+import java.util.List;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class ArtifactService {
+
+    private final ArtifactRepository artifactRepository;
+    private final AuditService auditService;
+
+    public ArtifactService(ArtifactRepository artifactRepository, AuditService auditService) {
+        this.artifactRepository = artifactRepository;
+        this.auditService = auditService;
+    }
+
+    @Transactional
+    public Artifact saveArtifact(String threadId, String tenantId, String createdBy,
+                                 String messageId, String artifactId, String type,
+                                 String title, String language, String content) {
+        int existingCount = artifactRepository.countByArtifactIdAndTenantId(artifactId, tenantId);
+        Artifact artifact = new Artifact(threadId, tenantId, artifactId, type, createdBy);
+        artifact.setVersion(existingCount + 1);
+        artifact.setMessageId(messageId);
+        artifact.setTitle(title);
+        artifact.setLanguage(language);
+        artifact.setContent(content);
+        Artifact saved = artifactRepository.save(artifact);
+        auditService.record(AuditEntry.builder(tenantId, AuditAction.ARTIFACT_CREATED, AuditResourceType.ARTIFACT)
+                .resourceId(saved.getId())
+                .actorId(createdBy)
+                .details("{\"artifactId\":\"" + escapeJson(artifactId) + "\",\"type\":\"" + escapeJson(type) + "\"}")
+                .build());
+        return saved;
+    }
+
+    public List<Artifact> listByThread(String threadId, String tenantId) {
+        return artifactRepository.findLatestByThread(threadId, tenantId);
+    }
+
+    public Artifact getLatestArtifact(String artifactId, String tenantId) {
+        return artifactRepository.findTopByArtifactIdAndTenantIdOrderByVersionDesc(artifactId, tenantId)
+                .orElse(null);
+    }
+
+    private static String escapeJson(String value) {
+        if (value == null) return "";
+        return value.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
+    }
+}

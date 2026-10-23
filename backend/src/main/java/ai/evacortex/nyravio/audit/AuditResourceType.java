@@ -44,5 +44,6 @@ public enum AuditResourceType {
     MESSAGE_FEEDBACK,
     MESSAGE_VERSION,
     PERSONAL_TOOL_SERVER,
-    PROMPT
+    PROMPT,
+    ARTIFACT
 }

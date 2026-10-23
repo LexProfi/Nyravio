@@ -21,11 +21,13 @@
 	import { formatTimestamp } from '#lib/utils/time.ts';
 	import { isImageType } from '#lib/upload/types.ts';
 	import { fetchFileUrl } from '#lib/api/client.ts';
+	import type { ArtifactSummary } from '#lib/artifact/store.svelte.ts';
 	import ThinkingBlock from './ThinkingBlock.svelte';
 	import CodeBlock from './CodeBlock.svelte';
 	import ToolCallBlock from './ToolCallBlock.svelte';
 	import MessageActions from './MessageActions.svelte';
 	import MessageAttachmentCard from './MessageAttachmentCard.svelte';
+	import ArtifactReferenceCard from './artifact/ArtifactReferenceCard.svelte';
 
 	let {
 		message,
@@ -33,24 +35,28 @@
 		streamingContent = '',
 		streamingThinking = '',
 		streamingToolCalls = [],
+		artifacts = [],
 		searchQuery = '',
 		matchStartIndex = 0,
 		activeMatchIndex = -1,
 		readonly = false,
 		onregenerate,
-		onedit
+		onedit,
+		onartifactclick
 	}: {
 		message?: ChatMessageType;
 		isStreaming?: boolean;
 		streamingContent?: string;
 		streamingThinking?: string;
 		streamingToolCalls?: ToolCallInfo[];
+		artifacts?: ArtifactSummary[];
 		searchQuery?: string;
 		matchStartIndex?: number;
 		activeMatchIndex?: number;
 		readonly?: boolean;
 		onregenerate?: (messageId: string) => void;
 		onedit?: (messageId: string, content: string) => void;
+		onartifactclick?: (artifactId: string) => void;
 	} = $props();
 
 	const isUser = $derived(message?.role === 'user');
@@ -242,6 +248,17 @@
 		</div>
 	{/if}
 
+	{#if artifacts.length > 0}
+		<div class="message-artifacts">
+			{#each artifacts as artifact (artifact.artifactId)}
+				<ArtifactReferenceCard
+					artifact={{ artifactId: artifact.artifactId, type: artifact.type, title: artifact.title, version: artifact.version }}
+					onclick={() => onartifactclick?.(artifact.artifactId)}
+				/>
+			{/each}
+		</div>
+	{/if}
+
 	{#if timestamp || message?.edited}
 		<div class="message-meta">
 			{#if timestamp}
@@ -417,6 +434,13 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
+	}
+
+	.message-artifacts {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		margin-top: var(--space-3);
 	}
 
 	.message-meta {

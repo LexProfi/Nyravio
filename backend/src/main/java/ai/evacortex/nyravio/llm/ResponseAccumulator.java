@@ -14,9 +14,13 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import java.util.ArrayList;
+import java.util.List;
+
 public final class ResponseAccumulator {
 
     private final StringBuilder content = new StringBuilder();
+    private final List<AccumulatedArtifact> artifacts = new ArrayList<>();
     private StreamEvent.UsageReport usageReport;
     private StreamEvent.FinishEvent finishEvent;
 
@@ -27,11 +31,52 @@ public final class ResponseAccumulator {
                     content.append(delta.text());
                 }
             }
+            case StreamEvent.ArtifactEvent artifact ->
+                    accumulateArtifact(artifact);
             case StreamEvent.UsageReport report ->
                     this.usageReport = report;
             case StreamEvent.FinishEvent finish ->
                     this.finishEvent = finish;
             default -> {}
+        }
+    }
+
+    private void accumulateArtifact(StreamEvent.ArtifactEvent event) {
+        if (event.artifactId() == null) return;
+        int idx = -1;
+        for (int i = 0; i < artifacts.size(); i++) {
+            if (artifacts.get(i).artifactId().equals(event.artifactId())) {
+                idx = i;
+                break;
+            }
+        }
+        AccumulatedArtifact current;
+        if (idx < 0) {
+            current = new AccumulatedArtifact(
+                    event.artifactId(),
+                    event.type(),
+                    event.title(),
+                    event.language(),
+                    new StringBuilder(),
+                    null);
+            artifacts.add(current);
+            idx = artifacts.size() - 1;
+        } else {
+            current = artifacts.get(idx);
+        }
+        if (event.content() != null) {
+            current.contentBuilder().append(event.content());
+        }
+        String title = (event.title() != null && current.title() == null)
+                ? event.title() : current.title();
+        String versionId = event.versionId() != null
+                ? event.versionId() : current.versionId();
+        if (!java.util.Objects.equals(title, current.title())
+                || !java.util.Objects.equals(versionId, current.versionId())) {
+            artifacts.set(idx, new AccumulatedArtifact(
+                    current.artifactId(), current.type(), title,
+                    current.language(), current.contentBuilder(),
+                    versionId));
         }
     }
 
@@ -41,6 +86,14 @@ public final class ResponseAccumulator {
 
     public boolean hasContent() {
         return !content.isEmpty();
+    }
+
+    public List<AccumulatedArtifact> getArtifacts() {
+        return artifacts;
+    }
+
+    public boolean hasArtifacts() {
+        return !artifacts.isEmpty();
     }
 
     public StreamEvent.UsageReport getUsageReport() {
@@ -53,5 +106,19 @@ public final class ResponseAccumulator {
 
     public Integer getOutputTokens() {
         return usageReport != null ? usageReport.outputTokens() : null;
+    }
+
+    public record AccumulatedArtifact(
+            String artifactId,
+            String type,
+            String title,
+            String language,
+            StringBuilder contentBuilder,
+            String versionId) {
+
+        public String content() {
+            return contentBuilder != null && !contentBuilder.isEmpty()
+                    ? contentBuilder.toString() : null;
+        }
     }
 }

@@ -14,6 +14,8 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.artifact.ArtifactDetectionOperator;
+import ai.evacortex.nyravio.artifact.ArtifactService;
 import ai.evacortex.nyravio.chat.ChatThread;
 import ai.evacortex.nyravio.chat.MessageAttachment;
 import ai.evacortex.nyravio.chat.MessageAttachmentRepository;
@@ -21,6 +23,7 @@ import ai.evacortex.nyravio.chat.MessageRepository;
 import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.chat.MessageService;
 import ai.evacortex.nyravio.chat.ThreadService;
+import ai.evacortex.nyravio.chat.ChatMessage;
 import ai.evacortex.nyravio.task.BackgroundTaskService;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import ai.evacortex.nyravio.upload.FileUpload;
@@ -59,19 +62,25 @@ public class ChatCompletionHandler {
     private final FileUploadRepository fileUploadRepository;
     private final BackgroundTaskService backgroundTaskService;
     private final ThreadService threadService;
+    private final ArtifactService artifactService;
+    private final ArtifactDetectionOperator artifactDetector;
 
     public ChatCompletionHandler(MessageService messageService,
                                  MessageRepository messageRepository,
                                  MessageAttachmentRepository attachmentRepository,
                                  FileUploadRepository fileUploadRepository,
                                  BackgroundTaskService backgroundTaskService,
-                                 ThreadService threadService) {
+                                 ThreadService threadService,
+                                 ArtifactService artifactService,
+                                 ArtifactDetectionOperator artifactDetector) {
         this.messageService = messageService;
         this.messageRepository = messageRepository;
         this.attachmentRepository = attachmentRepository;
         this.fileUploadRepository = fileUploadRepository;
         this.backgroundTaskService = backgroundTaskService;
         this.threadService = threadService;
+        this.artifactService = artifactService;
+        this.artifactDetector = artifactDetector;
     }
 
     public Flux<StreamEvent> wrapWithPersistence(Flux<StreamEvent> events,
@@ -91,14 +100,17 @@ public class ChatCompletionHandler {
         return Flux.defer(() -> {
                     persistUserMessage(chatId, tenantId, ownerId,
                             userContent, fileIds);
-                    return events;
+                    return artifactDetector.apply(events);
                 })
                 .doOnNext(accumulator::observe)
                 .doOnComplete(() -> VIRTUAL_EXECUTOR.submit(() -> {
                     TenantContext.set(tenantId);
                     try {
-                        persistAssistantMessage(accumulator, chatId,
-                                tenantId, ownerId, modelId);
+                        String messageId = persistAssistantMessage(
+                                accumulator, chatId, tenantId,
+                                ownerId, modelId);
+                        persistArtifacts(accumulator, chatId, tenantId,
+                                ownerId, messageId);
                         triggerAutoTitleIfNeeded(chatId, tenantId,
                                 ownerId, modelId);
                     } catch (Exception e) {
@@ -156,20 +168,38 @@ public class ChatCompletionHandler {
         }
     }
 
-    private void persistAssistantMessage(ResponseAccumulator accumulator,
-                                         String chatId, String tenantId,
-                                         String ownerId, String modelId) {
-        if (!accumulator.hasContent()) {
-            return;
+    private String persistAssistantMessage(ResponseAccumulator accumulator,
+                                           String chatId, String tenantId,
+                                           String ownerId, String modelId) {
+        if (!accumulator.hasContent() && !accumulator.hasArtifacts()) {
+            return null;
         }
-        messageService.createMessage(chatId, tenantId, ownerId,
-                MessageRole.ASSISTANT, accumulator.getContent(), null,
+        ChatMessage message = messageService.createMessage(chatId, tenantId,
+                ownerId, MessageRole.ASSISTANT,
+                accumulator.getContent(), null,
                 null, null, null, accumulator.getOutputTokens(),
                 modelId,
                 accumulator.getFinishReason() != null
                         ? accumulator.getFinishReason().name()
                                 .toLowerCase(Locale.ROOT) : null,
                 null);
+        return message != null ? message.getId() : null;
+    }
+
+    private void persistArtifacts(ResponseAccumulator accumulator,
+                                  String chatId, String tenantId,
+                                  String ownerId, String messageId) {
+        if (!accumulator.hasArtifacts()) return;
+        for (var art : accumulator.getArtifacts()) {
+            try {
+                artifactService.saveArtifact(chatId, tenantId, ownerId,
+                        messageId, art.artifactId(), art.type(),
+                        art.title(), art.language(), art.content());
+            } catch (Exception e) {
+                log.warn("Failed to persist artifact (artifactId={}): {}",
+                        art.artifactId(), e.getMessage());
+            }
+        }
     }
 
     private void triggerAutoTitleIfNeeded(String chatId, String tenantId,

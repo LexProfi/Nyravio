@@ -133,6 +133,14 @@ export interface StreamChunk {
 		server_name: string;
 		is_personal: boolean;
 	};
+	artifact?: {
+		id: string;
+		type: string;
+		title?: string;
+		language?: string;
+		content_delta?: string;
+		version?: number;
+	};
 }
 
 export type { PageResponse } from '#lib/api/types.ts';

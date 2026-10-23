@@ -24,6 +24,8 @@ import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ai.evacortex.nyravio.artifact.ArtifactDetectionOperator;
+import ai.evacortex.nyravio.artifact.ArtifactService;
 import ai.evacortex.nyravio.chat.ChatMessage;
 import ai.evacortex.nyravio.chat.ChatThread;
 import ai.evacortex.nyravio.chat.MessageAttachmentRepository;
@@ -58,6 +60,7 @@ class ChatCompletionHandlerTest {
     @Mock private FileUploadRepository fileUploadRepository;
     @Mock private BackgroundTaskService backgroundTaskService;
     @Mock private ThreadService threadService;
+    @Mock private ArtifactService artifactService;
 
     private ChatCompletionHandler handler;
 
@@ -66,7 +69,8 @@ class ChatCompletionHandlerTest {
         handler = new ChatCompletionHandler(
                 messageService, messageRepository,
                 attachmentRepository, fileUploadRepository,
-                backgroundTaskService, threadService);
+                backgroundTaskService, threadService,
+                artifactService, new ArtifactDetectionOperator());
     }
 
     @Test

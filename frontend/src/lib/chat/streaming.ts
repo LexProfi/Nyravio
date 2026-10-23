@@ -41,6 +41,14 @@ export interface StreamCallbacks {
 		serverName: string;
 		isPersonal: boolean;
 	}): void;
+	onArtifact?(event: {
+		id: string;
+		type: string;
+		title: string | undefined;
+		language: string | undefined;
+		contentDelta: string | undefined;
+		version: number | undefined;
+	}): void;
 }
 
 const COMPLETION_ENDPOINT = '/api/v1/chat/completions';
@@ -72,6 +80,18 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 			arguments: ar.arguments,
 			serverName: ar.server_name,
 			isPersonal: ar.is_personal
+		});
+		return true;
+	}
+
+	if (chunk.artifact && callbacks.onArtifact) {
+		callbacks.onArtifact({
+			id: chunk.artifact.id,
+			type: chunk.artifact.type,
+			title: chunk.artifact.title,
+			language: chunk.artifact.language,
+			contentDelta: chunk.artifact.content_delta,
+			version: chunk.artifact.version
 		});
 		return true;
 	}

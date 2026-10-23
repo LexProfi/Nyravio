@@ -1,0 +1,65 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.artifact;
+
+import ai.evacortex.nyravio.chat.ThreadService;
+import ai.evacortex.nyravio.identity.TokenClaims;
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.List;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api")
+public class ArtifactController {
+
+    private final ArtifactService artifactService;
+    private final ThreadService threadService;
+
+    public ArtifactController(ArtifactService artifactService, ThreadService threadService) {
+        this.artifactService = artifactService;
+        this.threadService = threadService;
+    }
+
+    @GetMapping("/threads/{threadId}/artifacts")
+    public ResponseEntity<List<ArtifactSummaryResponse>> listArtifacts(
+            @PathVariable String threadId, HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) return ResponseEntity.status(401).build();
+        // Verify thread ownership (anti-enumeration)
+        threadService.getThread(threadId, claims.tenantId(), claims.subject());
+        List<Artifact> artifacts = artifactService.listByThread(threadId, claims.tenantId());
+        return ResponseEntity.ok(artifacts.stream().map(ArtifactSummaryResponse::from).toList());
+    }
+
+    @GetMapping("/artifacts/{artifactId}")
+    public ResponseEntity<ArtifactResponse> getArtifact(
+            @PathVariable String artifactId, HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) return ResponseEntity.status(401).build();
+        Artifact artifact = artifactService.getLatestArtifact(artifactId, claims.tenantId());
+        if (artifact == null) return ResponseEntity.notFound().build();
+        // Verify the requesting user owns the parent thread
+        threadService.getThread(artifact.getThreadId(), claims.tenantId(), claims.subject());
+        return ResponseEntity.ok(ArtifactResponse.from(artifact));
+    }
+
+    private TokenClaims requireClaims(HttpServletRequest request) {
+        return (TokenClaims) request.getAttribute("tokenClaims");
+    }
+}

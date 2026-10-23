@@ -23,6 +23,7 @@ import { eventStore } from '#lib/events/store.svelte.ts';
 import { errorStore } from '#lib/errors/store.svelte.ts';
 import { projectStore } from '#lib/projects/store.svelte.ts';
 import { streamCompletion, type StreamCallbacks } from './streaming.ts';
+import { artifactStore } from '#lib/artifact/store.svelte.ts';
 import { submitApprovalDecision } from '#lib/personalToolServers/approvalApi.ts';
 import type { ApprovalRequest, TrustLevel } from '#lib/personalToolServers/types.ts';
 import type { StreamingErrorInfo } from '#lib/errors/types.ts';
@@ -109,6 +110,7 @@ async function loadMessages(threadId: string, force = false): Promise<void> {
 async function setActiveThread(threadId: string): Promise<void> {
 	activeThreadId = threadId;
 	await loadMessages(threadId);
+	artifactStore.loadArtifacts(threadId);
 }
 
 async function createThread(projectId?: string): Promise<ThreadSummary> {
@@ -218,6 +220,7 @@ async function sendMessage(
 		streamingThinking = '';
 		streamingToolCalls = [];
 		pendingApprovals = [];
+		artifactStore.finalizeStreamingArtifacts(capturedThreadId);
 		isStreaming = false;
 		abortController = null;
 		const thread = threads.find((t) => t.id === capturedThreadId);
@@ -272,6 +275,9 @@ async function sendMessage(
 				tc.status = 'awaiting_approval';
 				streamingToolCalls = [...streamingToolCalls];
 			}
+		},
+		onArtifact(event) {
+			artifactStore.handleArtifactEvent(capturedThreadId, event);
 		},
 		onUsage(usage: { promptTokens: number; completionTokens: number; reasoningTokens?: number }) {
 			lastUsage = {
@@ -513,6 +519,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 		streamingThinking = '';
 		streamingToolCalls = [];
 		pendingApprovals = [];
+		artifactStore.finalizeStreamingArtifacts(capturedThreadId);
 		isStreaming = false;
 		abortController = null;
 	}
@@ -563,6 +570,9 @@ async function regenerateFrom(messageId: string): Promise<void> {
 				tc.status = 'awaiting_approval';
 				streamingToolCalls = [...streamingToolCalls];
 			}
+		},
+		onArtifact(event) {
+			artifactStore.handleArtifactEvent(capturedThreadId, event);
 		},
 		onUsage(usage: { promptTokens: number; completionTokens: number; reasoningTokens?: number }) {
 			lastUsage = {
@@ -692,6 +702,7 @@ function clearOnLogout(): void {
 	isStreaming = false;
 	uploadStore.clearAll();
 	preferencesStore.clearOnLogout();
+	artifactStore.clearOnLogout();
 }
 
 async function approveToolCall(approvalId: string, trustLevelGrant?: TrustLevel): Promise<void> {

@@ -34,6 +34,7 @@
 	import { memoryStore } from '#lib/memory/store.svelte.ts';
 	import { personalToolServerStore } from '#lib/personalToolServers/store.svelte.ts';
 	import { promptLibraryStore } from '#lib/promptLibrary/store.svelte.ts';
+	import { artifactStore } from '#lib/artifact/store.svelte.ts';
 	import Button from '#lib/components/Button.svelte';
 	import ConversationList from '#lib/components/ConversationList.svelte';
 	import ContextSwitcher from '#lib/components/ContextSwitcher.svelte';
@@ -86,6 +87,7 @@
 		memoryStore.clearOnLogout();
 		personalToolServerStore.clearOnLogout();
 		promptLibraryStore.clearOnLogout();
+		artifactStore.clearOnLogout();
 		projectStore.clearOnLogout();
 		await authService.logout();
 		window.location.href = '/login';

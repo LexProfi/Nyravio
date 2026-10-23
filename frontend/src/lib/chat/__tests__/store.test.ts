@@ -162,7 +162,10 @@ describe('chatStore.loadMessages', () => {
 		await chatStore.setActiveThread('t1');
 		await chatStore.setActiveThread('t1');
 
-		expect(fetchMock).toHaveBeenCalledOnce();
+		const messageFetchCalls = fetchMock.mock.calls.filter(
+			(call: unknown[]) => typeof call[0] === 'string' && call[0].includes('/messages')
+		);
+		expect(messageFetchCalls).toHaveLength(1);
 	});
 });
 

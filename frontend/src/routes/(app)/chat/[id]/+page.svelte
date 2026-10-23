@@ -23,12 +23,15 @@
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import { scrollPositionStore } from '#lib/stores/scrollPosition.svelte.ts';
 	import { shortcutStore } from '#lib/shortcuts/registry.svelte.ts';
+	import { artifactStore } from '#lib/artifact/store.svelte.ts';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
 	import ChatComposer from '#lib/components/ChatComposer.svelte';
 	import ChatSearchBar from '#lib/components/ChatSearchBar.svelte';
 	import ScrollToBottom from '#lib/components/ScrollToBottom.svelte';
 	import Spinner from '#lib/components/Spinner.svelte';
 	import StreamingError from '#lib/errors/StreamingError.svelte';
+	import ArtifactCanvas from '#lib/components/artifact/ArtifactCanvas.svelte';
+	import ArtifactDivider from '#lib/components/artifact/ArtifactDivider.svelte';
 	import { errorStore } from '#lib/errors/store.svelte.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { RateLimitError } from '#lib/api/types.ts';
@@ -49,6 +52,33 @@
 	let isDragging = $state(false);
 	let dragCounter = 0;
 	let searchTriggerElement: Element | null = null;
+
+	const canvasMode = $derived(artifactStore.canvasMode);
+	const isDesktop = $derived(breakpointStore.isExpanded || breakpointStore.isWide);
+	const canvasVisible = $derived(
+		canvasMode !== 'hidden' && !(canvasMode === 'minimized' && !isDesktop)
+	);
+	const canvasDocked = $derived(canvasMode === 'docked');
+	const canvasMaximized = $derived(canvasMode === 'maximized');
+	const useDockedLayout = $derived(
+		(canvasDocked || canvasMode === 'minimized') && isDesktop
+	);
+	const useModalCanvas = $derived(
+		canvasVisible && !canvasMaximized && !isDesktop && canvasMode !== 'minimized'
+	);
+	const useFlexRatios = $derived(canvasDocked && isDesktop);
+	const chatColumnStyle = $derived(
+		useFlexRatios ? `flex: ${1 - artifactStore.canvasWidthRatio}` : ''
+	);
+	const canvasColumnStyle = $derived(useFlexRatios ? `flex: ${artifactStore.canvasWidthRatio}` : '');
+
+	function handleCanvasRatioChange(ratio: number) {
+		artifactStore.setCanvasWidthRatio(ratio);
+	}
+
+	function handleCanvasBack() {
+		artifactStore.closeCanvas();
+	}
 
 	$effect(() => {
 		const threadId = data.threadId;
@@ -315,107 +345,223 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div
-	class="chat-page"
-	ondragenter={handleDragEnter}
-	ondragover={handleDragOver}
-	ondragleave={handleDragLeave}
-	ondrop={handleDrop}
->
-	{#if isDragging}
-		<div class="drop-overlay" aria-hidden="true">
-			<div class="drop-label">
-				<svg
-					width="24"
-					height="24"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					aria-hidden="true"
-				>
-					<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-					<polyline points="17 8 12 3 7 8" />
-					<line x1="12" y1="3" x2="12" y2="15" />
-				</svg>
-				<span>Drop files here</span>
-			</div>
+<div class="chat-page-wrapper" class:split={useDockedLayout}>
+	{#if !(useModalCanvas)}
+		<div
+			class="chat-column"
+			class:hidden-by-maximized={canvasMaximized}
+			style={chatColumnStyle}
+			ondragenter={handleDragEnter}
+			ondragover={handleDragOver}
+			ondragleave={handleDragLeave}
+			ondrop={handleDrop}
+		>
+			{#if isDragging}
+				<div class="drop-overlay" aria-hidden="true">
+					<div class="drop-label">
+						<svg
+							width="24"
+							height="24"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							aria-hidden="true"
+						>
+							<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+							<polyline points="17 8 12 3 7 8" />
+							<line x1="12" y1="3" x2="12" y2="15" />
+						</svg>
+						<span>Drop files here</span>
+					</div>
+				</div>
+			{/if}
+
+			{#if chatStore.isLoadingMessages}
+				<div class="loading-state">
+					<Spinner size="lg" />
+				</div>
+			{:else}
+				<ChatSearchBar
+					open={chatSearchStore.isOpen}
+					query={chatSearchStore.query}
+					currentIndex={chatSearchStore.currentIndex}
+					totalMatches={chatSearchStore.totalMatches}
+					onquery={handleSearchQueryDebounced}
+					onclose={handleSearchClose}
+					onnext={() => chatSearchStore.next()}
+					onprev={() => chatSearchStore.prev()}
+				/>
+				<div class="message-list" bind:this={messageContainer} role="log" aria-live="polite">
+					{#if chatStore.messages.length === 0 && !chatStore.isStreaming}
+						<div class="empty-state">Send a message to start the conversation</div>
+					{/if}
+					{#each chatStore.messages as message, msgIdx (message.id)}
+						<div in:messageTransition>
+							<ChatMessage
+								{message}
+								artifacts={artifactStore.getArtifactsForMessage(message.id)}
+								onregenerate={handleRegenerate}
+								onedit={handleEdit}
+								onartifactclick={(artifactId) => artifactStore.setActiveArtifact(artifactId)}
+								searchQuery={chatSearchStore.query}
+								matchStartIndex={chatSearchStore.getMessageMatchStart(msgIdx)}
+								activeMatchIndex={chatSearchStore.currentIndex}
+							/>
+						</div>
+					{/each}
+					{#if chatStore.isStreaming}
+						<div in:messageTransition>
+							<ChatMessage
+								isStreaming={true}
+								streamingContent={chatStore.streamingContent}
+								streamingThinking={chatStore.streamingThinking}
+								streamingToolCalls={chatStore.streamingToolCalls}
+							/>
+						</div>
+					{/if}
+					{#if chatStore.streamingError}
+						<div class="streaming-error-container" in:messageTransition>
+							<StreamingError
+								error={chatStore.streamingError}
+								onretry={handleStreamingRetry}
+								onkeeppartial={chatStore.streamingError.phase === 'mid-stream'
+									? handleKeepPartial
+									: undefined}
+							/>
+						</div>
+					{/if}
+					<div class="scroll-sentinel" bind:this={scrollSentinel}></div>
+				</div>
+
+				<ScrollToBottom visible={!isAtBottom} {unreadCount} onclick={handleScrollToBottom} />
+			{/if}
+
+			<ChatComposer
+				onsend={handleSend}
+				onstop={handleStop}
+				isStreaming={chatStore.isStreaming}
+				disabled={chatStore.isLoadingMessages}
+				prefill={editContent}
+			/>
 		</div>
 	{/if}
 
-	{#if chatStore.isLoadingMessages}
-		<div class="loading-state">
-			<Spinner size="lg" />
-		</div>
-	{:else}
-		<ChatSearchBar
-			open={chatSearchStore.isOpen}
-			query={chatSearchStore.query}
-			currentIndex={chatSearchStore.currentIndex}
-			totalMatches={chatSearchStore.totalMatches}
-			onquery={handleSearchQueryDebounced}
-			onclose={handleSearchClose}
-			onnext={() => chatSearchStore.next()}
-			onprev={() => chatSearchStore.prev()}
+	{#if useDockedLayout && canvasMode !== 'minimized'}
+		<ArtifactDivider
+			ratio={1 - artifactStore.canvasWidthRatio}
+			onratiochange={(r) => handleCanvasRatioChange(1 - r)}
 		/>
-		<div class="message-list" bind:this={messageContainer} role="log" aria-live="polite">
-			{#if chatStore.messages.length === 0 && !chatStore.isStreaming}
-				<div class="empty-state">Send a message to start the conversation</div>
-			{/if}
-			{#each chatStore.messages as message, msgIdx (message.id)}
-				<div in:messageTransition>
-					<ChatMessage
-						{message}
-						onregenerate={handleRegenerate}
-						onedit={handleEdit}
-						searchQuery={chatSearchStore.query}
-						matchStartIndex={chatSearchStore.getMessageMatchStart(msgIdx)}
-						activeMatchIndex={chatSearchStore.currentIndex}
-					/>
-				</div>
-			{/each}
-			{#if chatStore.isStreaming}
-				<div in:messageTransition>
-					<ChatMessage
-						isStreaming={true}
-						streamingContent={chatStore.streamingContent}
-						streamingThinking={chatStore.streamingThinking}
-						streamingToolCalls={chatStore.streamingToolCalls}
-					/>
-				</div>
-			{/if}
-			{#if chatStore.streamingError}
-				<div class="streaming-error-container" in:messageTransition>
-					<StreamingError
-						error={chatStore.streamingError}
-						onretry={handleStreamingRetry}
-						onkeeppartial={chatStore.streamingError.phase === 'mid-stream'
-							? handleKeepPartial
-							: undefined}
-					/>
-				</div>
-			{/if}
-			<div class="scroll-sentinel" bind:this={scrollSentinel}></div>
-		</div>
-
-		<ScrollToBottom visible={!isAtBottom} {unreadCount} onclick={handleScrollToBottom} />
 	{/if}
 
-	<ChatComposer
-		onsend={handleSend}
-		onstop={handleStop}
-		isStreaming={chatStore.isStreaming}
-		disabled={chatStore.isLoadingMessages}
-		prefill={editContent}
-	/>
+	{#if canvasVisible}
+		{#if useModalCanvas}
+			<div class="canvas-modal">
+				<div class="canvas-modal-header">
+					<button
+						type="button"
+						class="canvas-back-btn"
+						onclick={handleCanvasBack}
+						aria-label="Back to chat"
+					>
+						<svg
+							width="20"
+							height="20"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							aria-hidden="true"
+						>
+							<polyline points="15 18 9 12 15 6" />
+						</svg>
+						Back
+					</button>
+				</div>
+				<ArtifactCanvas threadId={data.threadId} />
+			</div>
+		{:else}
+			<div class="canvas-column" style={canvasColumnStyle}>
+				<ArtifactCanvas threadId={data.threadId} />
+			</div>
+		{/if}
+	{/if}
 </div>
 
 <style>
-	.chat-page {
+	.chat-page-wrapper {
 		display: flex;
 		flex-direction: column;
 		height: 100%;
 		position: relative;
+	}
+
+	.chat-page-wrapper.split {
+		flex-direction: row;
+	}
+
+	.chat-column {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+		position: relative;
+		min-width: 320px;
+		flex: 1;
+	}
+
+	.chat-column.hidden-by-maximized {
+		display: none;
+	}
+
+	.canvas-column {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+		min-width: 280px;
+		position: relative;
+	}
+
+	.canvas-modal {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+		width: 100%;
+	}
+
+	.canvas-modal-header {
+		display: flex;
+		align-items: center;
+		padding: var(--space-2) var(--space-3);
+		border-bottom: 1px solid var(--color-border-subtle);
+		flex-shrink: 0;
+	}
+
+	.canvas-back-btn {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+		border: none;
+		background: none;
+		color: var(--color-text-secondary);
+		font-size: var(--font-size-sm);
+		cursor: pointer;
+		padding: var(--space-1) var(--space-2);
+		border-radius: var(--radius-md);
+		transition:
+			background-color var(--duration-fast) var(--ease-out),
+			color var(--duration-fast) var(--ease-out);
+	}
+
+	.canvas-back-btn:hover {
+		background: var(--color-state-hover-bg);
+		color: var(--color-text-primary);
+	}
+
+	.canvas-back-btn:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
 	}
 
 	.drop-overlay {
