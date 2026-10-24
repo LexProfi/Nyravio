@@ -23,13 +23,17 @@ import type {
 	ToolServerResponse,
 	ConnectionVerifyResponse,
 	ToolDiscoveryResponse,
-	HealthCheckResponse
+	HealthCheckResponse,
+	AdminModelResponse,
+	AdminCreateModelRequest,
+	AdminUpdateModelRequest
 } from './types.ts';
 
 const FEDERATION_BASE = '/api/admin/federation/providers';
 const USERS_BASE = '/api/admin/users';
 const TELEMETRY_BASE = '/api/admin/context-engine/telemetry';
 const TOOL_SERVERS_BASE = '/api/admin/tool-servers';
+const MODELS_BASE = '/api/models';
 
 export const adminApi = {
 	listFederationProviders(): Promise<FederationProviderResponse[]> {
@@ -109,5 +113,29 @@ export const adminApi = {
 
 	checkToolServerHealth(id: string): Promise<HealthCheckResponse> {
 		return api.post<HealthCheckResponse>(`${TOOL_SERVERS_BASE}/${encodeURIComponent(id)}/health`);
+	},
+
+	listModels(): Promise<AdminModelResponse[]> {
+		return api.get<AdminModelResponse[]>(MODELS_BASE);
+	},
+
+	createModel(req: AdminCreateModelRequest): Promise<AdminModelResponse> {
+		return api.post<AdminModelResponse>(MODELS_BASE, req);
+	},
+
+	updateModel(id: string, req: AdminUpdateModelRequest): Promise<AdminModelResponse> {
+		return api.patch<AdminModelResponse>(`${MODELS_BASE}/${encodeURIComponent(id)}`, req);
+	},
+
+	deleteModel(id: string): Promise<void> {
+		return api.post<void>(`${MODELS_BASE}/${encodeURIComponent(id)}/delete`);
+	},
+
+	restoreModel(id: string): Promise<AdminModelResponse> {
+		return api.post<AdminModelResponse>(`${MODELS_BASE}/${encodeURIComponent(id)}/restore`);
+	},
+
+	setDefaultModel(id: string): Promise<AdminModelResponse> {
+		return api.post<AdminModelResponse>(`${MODELS_BASE}/${encodeURIComponent(id)}/default`);
 	}
 };

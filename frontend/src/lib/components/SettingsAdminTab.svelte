@@ -14,12 +14,13 @@
  -->
 <script lang="ts">
 	import { SvelteSet } from 'svelte/reactivity';
+	import ModelManagement from './admin/ModelManagement.svelte';
 	import FederationProviders from './admin/FederationProviders.svelte';
 	import UserManagement from './admin/UserManagement.svelte';
 	import ToolServers from './admin/ToolServers.svelte';
 	import ContextEngineTelemetry from './admin/ContextEngineTelemetry.svelte';
 
-	let expandedSections = new SvelteSet(['federation']);
+	let expandedSections = new SvelteSet(['models']);
 
 	function toggleSection(id: string) {
 		if (expandedSections.has(id)) {
@@ -46,6 +47,40 @@
 			<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
 		</svg>
 		<span>These settings affect all users on this instance.</span>
+	</div>
+
+	<div class="admin-section">
+		<button
+			type="button"
+			class="section-header"
+			onclick={() => toggleSection('models')}
+			aria-expanded={expandedSections.has('models')}
+		>
+			<div class="section-header-text">
+				<h3 class="section-title">Model Management</h3>
+				<p class="section-desc">Register, configure, and manage available AI models</p>
+			</div>
+			<svg
+				width="16"
+				height="16"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				class="chevron"
+				class:expanded={expandedSections.has('models')}
+				aria-hidden="true"
+			>
+				<polyline points="6 9 12 15 18 9" />
+			</svg>
+		</button>
+		{#if expandedSections.has('models')}
+			<div class="section-body">
+				<ModelManagement />
+			</div>
+		{/if}
 	</div>
 
 	<div class="admin-section">

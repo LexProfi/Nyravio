@@ -178,3 +178,102 @@ export interface HealthCheckResponse {
 	responseTimeMs: number;
 	errorMessage: string | null;
 }
+
+// --- Model Management ---
+
+export type ModelVisibility = 'PRIVATE' | 'GROUP_RESTRICTED' | 'TENANT_WIDE' | 'OPERATOR_ONLY';
+export type ModelOrigin = 'DISCOVERED' | 'MANUAL' | 'CLONED' | 'IMPORTED';
+export type ModelCapability =
+	| 'TEXT_INPUT'
+	| 'TEXT_OUTPUT'
+	| 'STREAMING'
+	| 'VISION_INPUT'
+	| 'AUDIO_INPUT'
+	| 'AUDIO_OUTPUT'
+	| 'FUNCTION_CALLING'
+	| 'PARALLEL_FUNCTION_CALLING'
+	| 'STRUCTURED_OUTPUT_JSON'
+	| 'STRUCTURED_OUTPUT_SCHEMA'
+	| 'REASONING_TRACE'
+	| 'LONG_CONTEXT'
+	| 'WEB_SEARCH'
+	| 'CODE_INTERPRETER'
+	| 'IMAGE_GENERATION';
+
+export interface AdminModelResponse {
+	id: string;
+	ownerId: string;
+	displayName: string;
+	shortDescription: string | null;
+	longDescription: string | null;
+	baseModelId: string;
+	providerConnectionId: string | null;
+	customSystemPrompt: string | null;
+	parameterOverrides: string | null;
+	capabilities: string | null;
+	contextWindow: number | null;
+	maxOutputTokens: number | null;
+	visibility: ModelVisibility;
+	accessGroupIds: string | null;
+	defaultModel: boolean;
+	pinned: boolean;
+	displayOrder: number;
+	tags: string | null;
+	pricingInputPerM: number | null;
+	pricingOutputPerM: number | null;
+	costTier: string | null;
+	iconBadge: string | null;
+	locked: boolean;
+	deleted: boolean;
+	deletedAt: string | null;
+	origin: ModelOrigin;
+	metadata: string | null;
+	createdAt: string;
+	updatedAt: string;
+	updatedBy: string | null;
+}
+
+export interface AdminCreateModelRequest {
+	displayName: string;
+	baseModelId: string;
+	shortDescription?: string;
+	longDescription?: string;
+	providerConnectionId?: string;
+	customSystemPrompt?: string;
+	parameterOverrides?: string;
+	capabilities?: string;
+	contextWindow?: number;
+	maxOutputTokens?: number;
+	visibility?: ModelVisibility;
+	accessGroupIds?: string;
+	tags?: string;
+	pricingInputPerM?: number;
+	pricingOutputPerM?: number;
+	costTier?: string;
+	iconBadge?: string;
+	metadata?: string;
+}
+
+export interface AdminUpdateModelRequest {
+	displayName?: string;
+	baseModelId?: string;
+	shortDescription?: string;
+	longDescription?: string;
+	providerConnectionId?: string;
+	customSystemPrompt?: string;
+	parameterOverrides?: string;
+	capabilities?: string;
+	contextWindow?: number;
+	maxOutputTokens?: number;
+	visibility?: ModelVisibility;
+	accessGroupIds?: string;
+	pinned?: boolean;
+	displayOrder?: number;
+	tags?: string;
+	pricingInputPerM?: number;
+	pricingOutputPerM?: number;
+	costTier?: string;
+	iconBadge?: string;
+	locked?: boolean;
+	metadata?: string;
+}
