@@ -94,6 +94,7 @@ describe('shortcutStore', () => {
 		const contexts = store.getPopulatedContexts();
 		expect(contexts).toContain('global');
 		expect(contexts).toContain('chat');
+		expect(contexts).toContain('canvas');
 	});
 
 	it('registerAction and executeAction work together', async () => {
@@ -154,5 +155,113 @@ describe('shortcutStore', () => {
 		expect(store.contextLabels.chat).toBe('Chat');
 		expect(store.contextLabels.sidebar).toBe('Sidebar');
 		expect(store.contextLabels.canvas).toBe('Canvas');
+	});
+
+	describe('supplementary contexts', () => {
+		it('getActiveShortcuts excludes canvas shortcuts by default', async () => {
+			const store = await loadStore();
+			store.setActiveContext('chat');
+			const active = store.getActiveShortcuts();
+			const canvasShortcuts = active.filter((s) => s.context === 'canvas');
+			expect(canvasShortcuts.length).toBe(0);
+		});
+
+		it('addSupplementaryContext makes that context active alongside primary', async () => {
+			const store = await loadStore();
+			store.setActiveContext('chat');
+			store.addSupplementaryContext('canvas');
+			const active = store.getActiveShortcuts();
+			const canvasShortcuts = active.filter((s) => s.context === 'canvas');
+			expect(canvasShortcuts.length).toBeGreaterThan(0);
+			const chatShortcuts = active.filter((s) => s.context === 'chat');
+			expect(chatShortcuts.length).toBeGreaterThan(0);
+		});
+
+		it('removeSupplementaryContext stops including that context', async () => {
+			const store = await loadStore();
+			store.setActiveContext('chat');
+			store.addSupplementaryContext('canvas');
+			store.removeSupplementaryContext('canvas');
+			const active = store.getActiveShortcuts();
+			const canvasShortcuts = active.filter((s) => s.context === 'canvas');
+			expect(canvasShortcuts.length).toBe(0);
+		});
+
+		it('multiple supplementary contexts can be active simultaneously', async () => {
+			const store = await loadStore();
+			store.setActiveContext('global');
+			store.addSupplementaryContext('chat');
+			store.addSupplementaryContext('canvas');
+			const active = store.getActiveShortcuts();
+			const chatShortcuts = active.filter((s) => s.context === 'chat');
+			const canvasShortcuts = active.filter((s) => s.context === 'canvas');
+			expect(chatShortcuts.length).toBeGreaterThan(0);
+			expect(canvasShortcuts.length).toBeGreaterThan(0);
+		});
+
+		it('clearOnLogout clears supplementary contexts', async () => {
+			const store = await loadStore();
+			store.setActiveContext('chat');
+			store.addSupplementaryContext('canvas');
+			store.clearOnLogout();
+			store.setActiveContext('chat');
+			const active = store.getActiveShortcuts();
+			const canvasShortcuts = active.filter((s) => s.context === 'canvas');
+			expect(canvasShortcuts.length).toBe(0);
+		});
+
+		it('adding the same supplementary context twice is idempotent', async () => {
+			const store = await loadStore();
+			store.setActiveContext('chat');
+			store.addSupplementaryContext('canvas');
+			store.addSupplementaryContext('canvas');
+			const active = store.getActiveShortcuts();
+			const canvasShortcuts = active.filter((s) => s.context === 'canvas');
+			expect(canvasShortcuts.length).toBe(5);
+		});
+
+		it('removing a non-existent supplementary context is a no-op', async () => {
+			const store = await loadStore();
+			store.removeSupplementaryContext('canvas');
+			const active = store.getActiveShortcuts();
+			expect(active.length).toBeGreaterThan(0);
+		});
+	});
+
+	describe('canvas shortcuts', () => {
+		it('has correct canvas shortcut definitions', async () => {
+			const store = await loadStore();
+			const canvasShortcuts = store.getShortcutsByContext('canvas');
+			expect(canvasShortcuts.length).toBe(5);
+			const ids = canvasShortcuts.map((s) => s.id);
+			expect(ids).toContain('next-artifact');
+			expect(ids).toContain('previous-artifact');
+			expect(ids).toContain('copy-artifact');
+			expect(ids).toContain('download-artifact');
+			expect(ids).toContain('toggle-canvas-fullscreen');
+		});
+
+		it('toggle-canvas is a global shortcut', async () => {
+			const store = await loadStore();
+			const binding = store.getBinding('toggle-canvas');
+			expect(binding).toBeDefined();
+			expect(binding!.key).toBe('a');
+			expect(binding!.modifiers).toContain('primary');
+			expect(binding!.modifiers).toContain('shift');
+			const def = store.shortcuts.find((s) => s.id === 'toggle-canvas');
+			expect(def!.context).toBe('global');
+		});
+
+		it('canvas shortcuts become active when canvas is supplementary context', async () => {
+			const store = await loadStore();
+			store.setActiveContext('chat');
+			store.addSupplementaryContext('canvas');
+			const active = store.getActiveShortcuts();
+			expect(active.find((s) => s.id === 'next-artifact')).toBeDefined();
+			expect(active.find((s) => s.id === 'previous-artifact')).toBeDefined();
+			expect(active.find((s) => s.id === 'copy-artifact')).toBeDefined();
+			expect(active.find((s) => s.id === 'download-artifact')).toBeDefined();
+			expect(active.find((s) => s.id === 'toggle-canvas-fullscreen')).toBeDefined();
+		});
 	});
 });

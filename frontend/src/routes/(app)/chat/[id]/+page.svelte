@@ -24,6 +24,7 @@
 	import { scrollPositionStore } from '#lib/stores/scrollPosition.svelte.ts';
 	import { shortcutStore } from '#lib/shortcuts/registry.svelte.ts';
 	import { artifactStore } from '#lib/artifact/store.svelte.ts';
+	import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
 	import ChatComposer from '#lib/components/ChatComposer.svelte';
 	import ChatSearchBar from '#lib/components/ChatSearchBar.svelte';
@@ -111,8 +112,25 @@
 		});
 	});
 
+	$effect(() => {
+		const prefill = composerBridge.pendingPrefill;
+		if (prefill) {
+			editContent = composerBridge.consume() ?? '';
+			editMessageId = '';
+		}
+	});
+
+	$effect(() => {
+		if (canvasVisible) {
+			shortcutStore.addSupplementaryContext('canvas');
+		} else {
+			shortcutStore.removeSupplementaryContext('canvas');
+		}
+	});
+
 	onMount(() => {
 		shortcutStore.setActiveContext('chat');
+		shortcutStore.registerAction('toggle-canvas', () => artifactStore.toggleCanvas());
 		shortcutStore.registerAction('stop-generation', handleStop);
 		shortcutStore.registerAction('regenerate-response', () => {
 			const messages = chatStore.messages;
@@ -138,6 +156,8 @@
 
 		return () => {
 			shortcutStore.setActiveContext('global');
+			shortcutStore.removeSupplementaryContext('canvas');
+			shortcutStore.unregisterAction('toggle-canvas');
 			shortcutStore.unregisterAction('stop-generation');
 			shortcutStore.unregisterAction('regenerate-response');
 			shortcutStore.unregisterAction('focus-chat-input');

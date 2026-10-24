@@ -35,6 +35,7 @@
 	import { personalToolServerStore } from '#lib/personalToolServers/store.svelte.ts';
 	import { promptLibraryStore } from '#lib/promptLibrary/store.svelte.ts';
 	import { artifactStore } from '#lib/artifact/store.svelte.ts';
+	import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
 	import Button from '#lib/components/Button.svelte';
 	import ConversationList from '#lib/components/ConversationList.svelte';
 	import ContextSwitcher from '#lib/components/ContextSwitcher.svelte';
@@ -88,6 +89,7 @@
 		personalToolServerStore.clearOnLogout();
 		promptLibraryStore.clearOnLogout();
 		artifactStore.clearOnLogout();
+		composerBridge.clearOnLogout();
 		projectStore.clearOnLogout();
 		await authService.logout();
 		window.location.href = '/login';

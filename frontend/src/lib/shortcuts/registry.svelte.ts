@@ -79,6 +79,48 @@ const DEFAULT_SHORTCUTS: readonly ShortcutDefinition[] = [
 		context: 'chat',
 		defaultBinding: { key: 'r', modifiers: ['primary', 'shift'] },
 		rebindable: true
+	},
+	{
+		id: 'toggle-canvas',
+		label: 'Toggle artifact canvas',
+		context: 'global',
+		defaultBinding: { key: 'a', modifiers: ['primary', 'shift'] },
+		rebindable: true
+	},
+	{
+		id: 'next-artifact',
+		label: 'Next artifact',
+		context: 'canvas',
+		defaultBinding: { key: ']', modifiers: ['primary'] },
+		rebindable: true
+	},
+	{
+		id: 'previous-artifact',
+		label: 'Previous artifact',
+		context: 'canvas',
+		defaultBinding: { key: '[', modifiers: ['primary'] },
+		rebindable: true
+	},
+	{
+		id: 'copy-artifact',
+		label: 'Copy artifact content',
+		context: 'canvas',
+		defaultBinding: { key: 'c', modifiers: ['primary', 'shift'] },
+		rebindable: true
+	},
+	{
+		id: 'download-artifact',
+		label: 'Download artifact',
+		context: 'canvas',
+		defaultBinding: { key: 'd', modifiers: ['primary', 'shift'] },
+		rebindable: true
+	},
+	{
+		id: 'toggle-canvas-fullscreen',
+		label: 'Toggle canvas fullscreen',
+		context: 'canvas',
+		defaultBinding: { key: 'f', modifiers: ['primary', 'shift'] },
+		rebindable: true
 	}
 ];
 
@@ -90,6 +132,7 @@ const CONTEXT_LABELS: Record<ShortcutContext, string> = {
 };
 
 let activeContext: ShortcutContext = $state('global');
+const supplementaryContexts = new SvelteSet<ShortcutContext>();
 const actionHandlers = new SvelteMap<string, () => void>();
 
 export const shortcutStore = {
@@ -114,8 +157,21 @@ export const shortcutStore = {
 		return def?.defaultBinding;
 	},
 
+	addSupplementaryContext(ctx: ShortcutContext): void {
+		supplementaryContexts.add(ctx);
+	},
+
+	removeSupplementaryContext(ctx: ShortcutContext): void {
+		supplementaryContexts.delete(ctx);
+	},
+
 	getActiveShortcuts(): readonly ShortcutDefinition[] {
-		return DEFAULT_SHORTCUTS.filter((s) => s.context === 'global' || s.context === activeContext);
+		return DEFAULT_SHORTCUTS.filter(
+			(s) =>
+				s.context === 'global' ||
+				s.context === activeContext ||
+				supplementaryContexts.has(s.context)
+		);
 	},
 
 	getShortcutsByContext(ctx: ShortcutContext): readonly ShortcutDefinition[] {
@@ -147,6 +203,7 @@ export const shortcutStore = {
 
 	clearOnLogout(): void {
 		actionHandlers.clear();
+		supplementaryContexts.clear();
 		activeContext = 'global';
 	}
 };

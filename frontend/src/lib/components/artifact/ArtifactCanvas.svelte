@@ -13,8 +13,11 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { artifactStore } from '#lib/artifact/store.svelte.ts';
 	import type { ArtifactSummary, StreamingArtifact } from '#lib/artifact/store.svelte.ts';
+	import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
+	import { shortcutStore } from '#lib/shortcuts/registry.svelte.ts';
 	import ArtifactTabBar from './ArtifactTabBar.svelte';
 	import CodeArtifactRenderer from './CodeArtifactRenderer.svelte';
 	import MarkdownArtifactRenderer from './MarkdownArtifactRenderer.svelte';
@@ -187,6 +190,118 @@
 	function handleClearVersionSelection() {
 		artifactStore.clearSelectedVersion();
 	}
+
+	const canSendToChat = $derived(activeEntry != null && !isStreaming);
+
+	function getArtifactTypeLabel(type: string | null): string {
+		if (!type) return 'artifact';
+		const labels: Record<string, string> = {
+			code: 'code',
+			document: 'document',
+			formatted_document: 'document',
+			rich_document: 'document',
+			data_table: 'data table',
+			image: 'image',
+			diagram: 'diagram',
+			chart: 'chart',
+			spreadsheet: 'spreadsheet',
+			interactive_component: 'component',
+			vector_graphic: 'graphic'
+		};
+		return labels[type] ?? 'artifact';
+	}
+
+	function handleSendToChat() {
+		if (!activeEntry) return;
+		const title = activeEntry.title ?? 'Untitled artifact';
+		const version = 'version' in activeEntry ? activeEntry.version : 1;
+		composerBridge.prefill(`[${title} v${version}] `);
+	}
+
+	function handleAskToModify() {
+		if (!activeEntry) return;
+		const title = activeEntry.title ?? 'Untitled artifact';
+		composerBridge.prefill(`Please modify this artifact: ${title}\n\n`);
+	}
+
+	function handleExplain() {
+		if (!activeEntry) return;
+		const title = activeEntry.title ?? 'Untitled artifact';
+		const typeLabel = getArtifactTypeLabel(activeType);
+		composerBridge.prefill(`Explain this ${typeLabel}: ${title}\n\n`);
+	}
+
+	function handleContinue() {
+		if (!activeEntry) return;
+		const title = activeEntry.title ?? 'Untitled artifact';
+		composerBridge.prefill(`Continue working on: ${title}\n\n`);
+	}
+
+	function handleCopyContent() {
+		if (!displayContent) return;
+		navigator.clipboard.writeText(displayContent);
+	}
+
+	function handleDownloadContent() {
+		if (!displayContent || !activeEntry) return;
+		const title = activeEntry.title ?? 'artifact';
+		const safeTitle = title.replace(/[^a-zA-Z0-9_-]/g, '_');
+		const extensionMap: Record<string, string> = {
+			code: '.txt',
+			document: '.md',
+			formatted_document: '.md',
+			rich_document: '.md',
+			data_table: '.json',
+			diagram: '.mmd',
+			image: '.png',
+			chart: '.json',
+			spreadsheet: '.csv',
+			interactive_component: '.html',
+			vector_graphic: '.svg'
+		};
+		const ext = activeType ? extensionMap[activeType] ?? '.txt' : '.txt';
+		const blob = new Blob([displayContent], { type: 'text/plain;charset=utf-8' });
+		const url = URL.createObjectURL(blob);
+		const a = document.createElement('a');
+		a.href = url;
+		a.download = `${safeTitle}${ext}`;
+		document.body.appendChild(a);
+		a.click();
+		document.body.removeChild(a);
+		URL.revokeObjectURL(url);
+	}
+
+	function handleNextArtifact() {
+		if (allArtifacts.length < 2) return;
+		const currentId = artifactStore.activeArtifactId;
+		const idx = allArtifacts.findIndex((a) => a.artifactId === currentId);
+		const nextIdx = (idx + 1) % allArtifacts.length;
+		artifactStore.setActiveArtifact(allArtifacts[nextIdx].artifactId);
+	}
+
+	function handlePreviousArtifact() {
+		if (allArtifacts.length < 2) return;
+		const currentId = artifactStore.activeArtifactId;
+		const idx = allArtifacts.findIndex((a) => a.artifactId === currentId);
+		const prevIdx = (idx - 1 + allArtifacts.length) % allArtifacts.length;
+		artifactStore.setActiveArtifact(allArtifacts[prevIdx].artifactId);
+	}
+
+	onMount(() => {
+		shortcutStore.registerAction('next-artifact', handleNextArtifact);
+		shortcutStore.registerAction('previous-artifact', handlePreviousArtifact);
+		shortcutStore.registerAction('copy-artifact', handleCopyContent);
+		shortcutStore.registerAction('download-artifact', handleDownloadContent);
+		shortcutStore.registerAction('toggle-canvas-fullscreen', handleMaximize);
+
+		return () => {
+			shortcutStore.unregisterAction('next-artifact');
+			shortcutStore.unregisterAction('previous-artifact');
+			shortcutStore.unregisterAction('copy-artifact');
+			shortcutStore.unregisterAction('download-artifact');
+			shortcutStore.unregisterAction('toggle-canvas-fullscreen');
+		};
+	});
 </script>
 
 <div
@@ -436,6 +551,60 @@
 				</button>
 			</div>
 		</div>
+
+		{#if canSendToChat}
+			<div class="canvas-actions" role="toolbar" aria-label="Artifact actions">
+				<button
+					type="button"
+					class="action-btn"
+					onclick={handleSendToChat}
+					title="Send to chat"
+				>
+					<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<line x1="22" y1="2" x2="11" y2="13" />
+						<polygon points="22 2 15 22 11 13 2 9 22 2" />
+					</svg>
+					<span>Send to chat</span>
+				</button>
+				<button
+					type="button"
+					class="action-btn"
+					onclick={handleAskToModify}
+					title="Ask to modify"
+				>
+					<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+						<path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+					</svg>
+					<span>Modify</span>
+				</button>
+				<button
+					type="button"
+					class="action-btn"
+					onclick={handleExplain}
+					title="Explain"
+				>
+					<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<circle cx="12" cy="12" r="10" />
+						<path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+						<line x1="12" y1="17" x2="12.01" y2="17" />
+					</svg>
+					<span>Explain</span>
+				</button>
+				<button
+					type="button"
+					class="action-btn"
+					onclick={handleContinue}
+					title="Continue"
+				>
+					<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<polyline points="13 17 18 12 13 7" />
+						<polyline points="6 17 11 12 6 7" />
+					</svg>
+					<span>Continue</span>
+				</button>
+			</div>
+		{/if}
 
 		{#if tabItems.length > 1}
 			<ArtifactTabBar
@@ -811,6 +980,51 @@
 		50% {
 			opacity: 0;
 		}
+	}
+
+	/* Canvas actions toolbar */
+	.canvas-actions {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+		padding: var(--space-1_5) var(--space-3);
+		border-bottom: 1px solid var(--color-border-subtle);
+		overflow-x: auto;
+		scrollbar-width: none;
+		flex-shrink: 0;
+	}
+
+	.canvas-actions::-webkit-scrollbar {
+		display: none;
+	}
+
+	.action-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1_5);
+		padding: var(--space-1) var(--space-2);
+		border: 1px solid var(--color-border-subtle);
+		background: var(--color-surface);
+		color: var(--color-text-secondary);
+		cursor: pointer;
+		border-radius: var(--radius-md);
+		font-size: var(--font-size-xs);
+		white-space: nowrap;
+		transition:
+			border-color var(--duration-fast) var(--ease-out),
+			background-color var(--duration-fast) var(--ease-out),
+			color var(--duration-fast) var(--ease-out);
+	}
+
+	.action-btn:hover {
+		border-color: var(--color-border-default);
+		background: var(--color-state-hover-bg);
+		color: var(--color-text-primary);
+	}
+
+	.action-btn:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -1px;
 	}
 
 	/* Canvas footer */

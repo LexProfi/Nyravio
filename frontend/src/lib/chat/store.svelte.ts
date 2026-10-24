@@ -24,6 +24,7 @@ import { errorStore } from '#lib/errors/store.svelte.ts';
 import { projectStore } from '#lib/projects/store.svelte.ts';
 import { streamCompletion, type StreamCallbacks } from './streaming.ts';
 import { artifactStore } from '#lib/artifact/store.svelte.ts';
+import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
 import { submitApprovalDecision } from '#lib/personalToolServers/approvalApi.ts';
 import type { ApprovalRequest, TrustLevel } from '#lib/personalToolServers/types.ts';
 import type { StreamingErrorInfo } from '#lib/errors/types.ts';
@@ -167,9 +168,13 @@ async function sendMessage(
 		content: m.content
 	}));
 
-	const auxiliaryFields: Record<string, string> | undefined = systemComponent
-		? { prompt_system_component: systemComponent }
-		: undefined;
+	const auxiliaryFields: Record<string, string> = {};
+	if (systemComponent) {
+		auxiliaryFields.prompt_system_component = systemComponent;
+	}
+	if (artifactStore.canvasMode !== 'hidden' && artifactStore.activeArtifactId) {
+		auxiliaryFields.active_artifact_id = artifactStore.activeArtifactId;
+	}
 
 	const request: CompletionRequest = {
 		model: modelStore.selectedModelId ?? undefined,
@@ -177,7 +182,7 @@ async function sendMessage(
 		stream: true as const,
 		chat_id: targetThreadId,
 		file_ids: fileIds && fileIds.length > 0 ? fileIds : undefined,
-		auxiliary_fields: auxiliaryFields
+		auxiliary_fields: Object.keys(auxiliaryFields).length > 0 ? auxiliaryFields : undefined
 	};
 
 	streamingContent = '';
@@ -703,6 +708,7 @@ function clearOnLogout(): void {
 	uploadStore.clearAll();
 	preferencesStore.clearOnLogout();
 	artifactStore.clearOnLogout();
+	composerBridge.clearOnLogout();
 }
 
 async function approveToolCall(approvalId: string, trustLevelGrant?: TrustLevel): Promise<void> {
