@@ -31,4 +31,8 @@ public interface ArtifactRepository extends JpaRepository<Artifact, String> {
             + "WHERE a2.artifactId = a.artifactId AND a2.tenantId = a.tenantId) "
             + "ORDER BY a.createdAt ASC")
     List<Artifact> findLatestByThread(@Param("threadId") String threadId, @Param("tenantId") String tenantId);
+
+    List<Artifact> findAllByArtifactIdAndTenantIdOrderByVersionDesc(String artifactId, String tenantId);
+
+    Optional<Artifact> findByArtifactIdAndTenantIdAndVersion(String artifactId, String tenantId, int version);
 }

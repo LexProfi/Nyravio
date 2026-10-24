@@ -18,6 +18,7 @@
 	import ArtifactTabBar from './ArtifactTabBar.svelte';
 	import CodeArtifactRenderer from './CodeArtifactRenderer.svelte';
 	import MarkdownArtifactRenderer from './MarkdownArtifactRenderer.svelte';
+	import VersionHistoryPanel from './VersionHistoryPanel.svelte';
 
 	let { threadId }: { threadId: string | null } = $props();
 
@@ -117,6 +118,33 @@
 	const isMinimized = $derived(canvasMode === 'minimized');
 	const isMaximized = $derived(canvasMode === 'maximized');
 
+	// Version history state
+	const versionPanelOpen = $derived(artifactStore.versionPanelOpen);
+	const selectedVersion = $derived(artifactStore.selectedVersion);
+	const activeArtifactIdForVersions = $derived(artifactStore.activeArtifactId);
+	const versions = $derived(
+		activeArtifactIdForVersions
+			? artifactStore.getVersions(activeArtifactIdForVersions)
+			: []
+	);
+	const currentVersion = $derived(
+		activeEntry && 'version' in activeEntry ? activeEntry.version : 1
+	);
+
+	// Override displayContent when viewing a historical version — purely derived from store cache
+	const versionContent = $derived.by(() => {
+		const ver = selectedVersion;
+		const artId = activeArtifactIdForVersions;
+		if (ver === null || !artId) return null;
+		return artifactStore.getVersionContent(artId, ver);
+	});
+
+	const effectiveContent = $derived(selectedVersion !== null ? (versionContent ?? '') : displayContent);
+	const isViewingHistory = $derived(selectedVersion !== null);
+	const showVersionBtn = $derived(
+		activeEntry && !('isComplete' in activeEntry) && currentVersion > 1
+	);
+
 	function handleTabSelect(artifactId: string) {
 		artifactStore.setActiveArtifact(artifactId);
 	}
@@ -139,6 +167,19 @@
 
 	function handleMinimizedItemClick(artifactId: string) {
 		artifactStore.setActiveArtifact(artifactId);
+	}
+
+	function handleToggleVersionPanel() {
+		artifactStore.toggleVersionPanel();
+	}
+
+	function handleSelectVersion(version: number) {
+		if (!activeArtifactIdForVersions) return;
+		artifactStore.selectVersion(activeArtifactIdForVersions, version);
+	}
+
+	function handleClearVersionSelection() {
+		artifactStore.clearSelectedVersion();
 	}
 </script>
 
@@ -234,8 +275,40 @@
 	{:else}
 		<!-- Full canvas: header + tabs + content -->
 		<div class="canvas-header">
-			<span class="header-title">{activeTitle ?? 'Artifacts'}</span>
+			<div class="header-title-area">
+				<span class="header-title">{activeTitle ?? 'Artifacts'}</span>
+				{#if isViewingHistory}
+					<span class="version-viewing-badge">v{selectedVersion}</span>
+				{:else if currentVersion > 1}
+					<span class="version-badge">v{currentVersion}</span>
+				{/if}
+			</div>
 			<div class="header-actions">
+				{#if showVersionBtn}
+					<button
+						type="button"
+						class="header-btn"
+						class:active={versionPanelOpen}
+						onclick={handleToggleVersionPanel}
+						aria-label={versionPanelOpen ? 'Close version history' : 'Open version history'}
+						title="Version history"
+					>
+						<svg
+							width="16"
+							height="16"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							aria-hidden="true"
+						>
+							<circle cx="12" cy="12" r="10" />
+							<polyline points="12 6 12 12 16 14" />
+						</svg>
+					</button>
+				{/if}
 				<button
 					type="button"
 					class="header-btn"
@@ -333,62 +406,81 @@
 			/>
 		{/if}
 
-		<div class="canvas-content">
-			{#if activeEntry}
-				{#if loadError}
-					<div class="empty-canvas">
-						<span>Failed to load artifact content.</span>
-					</div>
-				{:else if loadedContent === null && !isStreaming}
-					<!-- Loading state: show shimmer skeleton -->
-					<div class="loading-skeleton" aria-label="Loading artifact" aria-busy="true">
-						<div class="streaming-shimmer" style="width: 80%"></div>
-						<div class="streaming-shimmer" style="width: 60%"></div>
-						<div class="streaming-shimmer" style="width: 70%"></div>
-						<div class="streaming-shimmer" style="width: 50%"></div>
-					</div>
-				{:else if isCode}
-					<CodeArtifactRenderer
-						code={displayContent}
-						language={activeLanguage}
-						{isStreaming}
-					/>
-				{:else if isMarkdown}
-					<MarkdownArtifactRenderer content={displayContent} {isStreaming} />
-				{:else}
-					<!-- Fallback renderer for unsupported types -->
-					<div class="fallback-renderer">
-						<div class="fallback-header">
-							<span class="fallback-type-label">{activeType ?? 'artifact'}</span>
+		<div class="canvas-body" class:with-version-panel={versionPanelOpen}>
+			<div class="canvas-content">
+				{#if activeEntry}
+					{#if loadError && !isViewingHistory}
+						<div class="empty-canvas">
+							<span>Failed to load artifact content.</span>
 						</div>
-						<pre class="fallback-content">{displayContent}{#if isStreaming}<span
-									class="streaming-cursor"
-									aria-hidden="true"
-								></span>{/if}</pre>
+					{:else if isViewingHistory && versionContent === null}
+						<div class="loading-skeleton" aria-label="Loading version" aria-busy="true">
+							<div class="streaming-shimmer" style="width: 80%"></div>
+							<div class="streaming-shimmer" style="width: 60%"></div>
+							<div class="streaming-shimmer" style="width: 70%"></div>
+						</div>
+					{:else if loadedContent === null && !isStreaming && !isViewingHistory}
+						<div class="loading-skeleton" aria-label="Loading artifact" aria-busy="true">
+							<div class="streaming-shimmer" style="width: 80%"></div>
+							<div class="streaming-shimmer" style="width: 60%"></div>
+							<div class="streaming-shimmer" style="width: 70%"></div>
+							<div class="streaming-shimmer" style="width: 50%"></div>
+						</div>
+					{:else if isCode}
+						<CodeArtifactRenderer
+							code={effectiveContent}
+							language={activeLanguage}
+							isStreaming={isViewingHistory ? false : isStreaming}
+						/>
+					{:else if isMarkdown}
+						<MarkdownArtifactRenderer
+							content={effectiveContent}
+							isStreaming={isViewingHistory ? false : isStreaming}
+						/>
+					{:else}
+						<div class="fallback-renderer">
+							<div class="fallback-header">
+								<span class="fallback-type-label">{activeType ?? 'artifact'}</span>
+							</div>
+							<pre class="fallback-content">{effectiveContent}{#if isStreaming && !isViewingHistory}<span
+										class="streaming-cursor"
+										aria-hidden="true"
+									></span>{/if}</pre>
+						</div>
+					{/if}
+				{:else}
+					<div class="empty-canvas">
+						<div class="empty-inner">
+							<svg
+								width="32"
+								height="32"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="1.5"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								aria-hidden="true"
+								class="empty-icon"
+							>
+								<path
+									d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"
+								/>
+							</svg>
+							<span>No artifacts yet</span>
+						</div>
 					</div>
 				{/if}
-			{:else}
-				<div class="empty-canvas">
-					<div class="empty-inner">
-						<svg
-							width="32"
-							height="32"
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="currentColor"
-							stroke-width="1.5"
-							stroke-linecap="round"
-							stroke-linejoin="round"
-							aria-hidden="true"
-							class="empty-icon"
-						>
-							<path
-								d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"
-							/>
-						</svg>
-						<span>No artifacts yet</span>
-					</div>
-				</div>
+			</div>
+
+			{#if versionPanelOpen}
+				<VersionHistoryPanel
+					{versions}
+					{currentVersion}
+					{selectedVersion}
+					onselect={handleSelectVersion}
+					onclearselection={handleClearVersionSelection}
+				/>
 			{/if}
 		</div>
 
@@ -433,6 +525,14 @@
 		flex-shrink: 0;
 	}
 
+	.header-title-area {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		flex: 1;
+		min-width: 0;
+	}
+
 	.header-title {
 		font-size: var(--font-size-sm);
 		font-weight: var(--font-weight-semibold);
@@ -440,8 +540,28 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		flex: 1;
 		min-width: 0;
+	}
+
+	.version-badge {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+		background: var(--color-surface-sunken);
+		padding: 0 var(--space-1_5);
+		border-radius: var(--radius-full);
+		flex-shrink: 0;
+		line-height: 1.6;
+	}
+
+	.version-viewing-badge {
+		font-size: var(--font-size-xs);
+		color: var(--color-feedback-warning-fg);
+		background: var(--color-feedback-warning-bg);
+		border: 1px solid var(--color-feedback-warning-border);
+		padding: 0 var(--space-1_5);
+		border-radius: var(--radius-full);
+		flex-shrink: 0;
+		line-height: 1.6;
 	}
 
 	.header-actions {
@@ -472,9 +592,20 @@
 		color: var(--color-text-primary);
 	}
 
+	.header-btn.active {
+		background: var(--color-accent-subtle-bg);
+		color: var(--color-accent-base);
+	}
+
 	.header-btn:focus-visible {
 		outline: 2px solid var(--color-border-focus);
 		outline-offset: -2px;
+	}
+
+	.canvas-body {
+		flex: 1;
+		display: flex;
+		overflow: hidden;
 	}
 
 	.canvas-content {

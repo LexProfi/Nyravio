@@ -14,6 +14,7 @@
  -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import { highlightCode } from '#lib/highlight/service.ts';
 
 	let {
 		code,
@@ -27,8 +28,33 @@
 
 	let copied = $state(false);
 	let copyTimeout: ReturnType<typeof setTimeout> | null = null;
+	let highlightedHtml = $state<string | null>(null);
 
 	const lines = $derived(code.split('\n'));
+
+	$effect(() => {
+		const currentCode = code;
+		const currentLang = language;
+		const streaming = isStreaming;
+		let cancelled = false;
+
+		if (streaming || !currentLang) {
+			highlightedHtml = null;
+			return;
+		}
+
+		highlightCode(currentCode, currentLang)
+			.then((html) => {
+				if (!cancelled) highlightedHtml = html;
+			})
+			.catch(() => {
+				if (!cancelled) highlightedHtml = null;
+			});
+
+		return () => {
+			cancelled = true;
+		};
+	});
 
 	onDestroy(() => {
 		if (copyTimeout) clearTimeout(copyTimeout);
@@ -95,9 +121,14 @@
 					<span>{i + 1}</span>
 				{/each}
 			</div>
-			<pre><code>{code}{#if isStreaming}<span
-						class="streaming-cursor"
-						aria-hidden="true"></span>{/if}</code></pre>
+			{#if highlightedHtml}
+				<!-- eslint-disable-next-line svelte/no-at-html-tags -- XSS-safe: shiki generates only span tags with style attributes from code tokens -->
+				<pre class="syntax-hl"><code>{@html highlightedHtml}</code></pre>
+			{:else}
+				<pre><code>{code}{#if isStreaming}<span
+								class="streaming-cursor"
+								aria-hidden="true"></span>{/if}</code></pre>
+			{/if}
 		</div>
 	</div>
 </div>
@@ -165,6 +196,7 @@
 		white-space: pre;
 		tab-size: 4;
 		line-height: var(--line-height-relaxed);
+		background: transparent;
 	}
 
 	code {

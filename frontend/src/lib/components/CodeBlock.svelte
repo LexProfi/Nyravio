@@ -14,7 +14,9 @@
  -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	import { highlightCode } from '#lib/chat/highlight.ts';
+	import { highlightCode as searchHighlightCode } from '#lib/chat/highlight.ts';
+	import { highlightHtmlText } from '#lib/chat/highlight.ts';
+	import { highlightCode as syntaxHighlight } from '#lib/highlight/service.ts';
 
 	let {
 		code,
@@ -30,9 +32,42 @@
 		activeMatchIndex?: number;
 	} = $props();
 
-	const highlighted = $derived(
-		searchQuery ? highlightCode(code, searchQuery, matchStartIndex, activeMatchIndex) : null
+	let highlightedHtml = $state<string | null>(null);
+
+	$effect(() => {
+		const currentCode = code;
+		const currentLang = language;
+		let cancelled = false;
+
+		if (!currentLang) {
+			highlightedHtml = null;
+			return;
+		}
+
+		syntaxHighlight(currentCode, currentLang)
+			.then((html) => {
+				if (!cancelled) highlightedHtml = html;
+			})
+			.catch(() => {
+				if (!cancelled) highlightedHtml = null;
+			});
+
+		return () => {
+			cancelled = true;
+		};
+	});
+
+	const searchHighlighted = $derived(
+		searchQuery
+			? searchHighlightCode(code, searchQuery, matchStartIndex, activeMatchIndex)
+			: null
 	);
+
+	const searchOverShiki = $derived.by(() => {
+		if (!searchQuery || !highlightedHtml) return null;
+		const result = highlightHtmlText(highlightedHtml, searchQuery, matchStartIndex, activeMatchIndex);
+		return result.matchCount > 0 ? result : null;
+	});
 
 	let copied = $state(false);
 	let expanded = $state(false);
@@ -104,13 +139,22 @@
 				{/each}
 			</div>
 		{/if}
-		<pre><code
-				>{#if highlighted}{#each highlighted.segments as seg, si (si)}{#if seg.isMatch}<mark
+		<!-- eslint-disable svelte/no-at-html-tags -- XSS-safe: shiki generates only span tags with style attributes from code tokens; search marks are generated from escaped text -->
+		{#if searchQuery && searchOverShiki}
+			<pre class="syntax-hl"><code>{@html searchOverShiki.html}</code></pre>
+		{:else if searchQuery && searchHighlighted}
+			<pre><code
+					>{#each searchHighlighted.segments as seg, si (si)}{#if seg.isMatch}<mark
 								class="code-search-match"
 								class:code-search-match-active={seg.isActive}
 								data-match-global={seg.globalIndex}>{seg.text}</mark
-							>{:else}{seg.text}{/if}{/each}{:else}{code}{/if}</code
-			></pre>
+							>{:else}{seg.text}{/if}{/each}</code
+				></pre>
+		{:else if highlightedHtml}
+			<pre class="syntax-hl"><code>{@html highlightedHtml}</code></pre>
+		{:else}
+			<pre><code>{code}</code></pre>
+		{/if}
 	</div>
 	{#if isLong}
 		<button
@@ -209,6 +253,7 @@
 		padding: var(--space-3);
 		flex: 1;
 		min-width: 0;
+		background: transparent;
 	}
 
 	code {
@@ -248,6 +293,18 @@
 	}
 
 	.code-search-match-active {
+		background: var(--color-search-match-active-bg);
+		color: var(--color-search-match-active-fg);
+	}
+
+	/* Search marks injected via {@html} from highlightHtmlText over shiki output */
+	.code-body :global(.chat-search-match) {
+		background: var(--color-search-match-bg);
+		border-radius: var(--radius-sm);
+		color: inherit;
+	}
+
+	.code-body :global(.chat-search-match-active) {
 		background: var(--color-search-match-active-bg);
 		color: var(--color-search-match-active-fg);
 	}

@@ -59,6 +59,31 @@ public class ArtifactController {
         return ResponseEntity.ok(ArtifactResponse.from(artifact));
     }
 
+    @GetMapping("/artifacts/{artifactId}/versions")
+    public ResponseEntity<List<ArtifactVersionSummary>> listVersions(
+            @PathVariable String artifactId, HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) return ResponseEntity.status(401).build();
+        Artifact latest = artifactService.getLatestArtifact(artifactId, claims.tenantId());
+        if (latest == null) return ResponseEntity.notFound().build();
+        threadService.getThread(latest.getThreadId(), claims.tenantId(), claims.subject());
+        List<Artifact> versions = artifactService.listVersions(artifactId, claims.tenantId());
+        return ResponseEntity.ok(versions.stream().map(ArtifactVersionSummary::from).toList());
+    }
+
+    @GetMapping("/artifacts/{artifactId}/versions/{version}")
+    public ResponseEntity<ArtifactResponse> getArtifactVersion(
+            @PathVariable String artifactId, @PathVariable int version,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) return ResponseEntity.status(401).build();
+        if (version < 1) return ResponseEntity.badRequest().build();
+        Artifact artifact = artifactService.getArtifactVersion(artifactId, claims.tenantId(), version);
+        if (artifact == null) return ResponseEntity.notFound().build();
+        threadService.getThread(artifact.getThreadId(), claims.tenantId(), claims.subject());
+        return ResponseEntity.ok(ArtifactResponse.from(artifact));
+    }
+
     private TokenClaims requireClaims(HttpServletRequest request) {
         return (TokenClaims) request.getAttribute("tokenClaims");
     }

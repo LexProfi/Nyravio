@@ -61,4 +61,13 @@ export interface ArtifactStreamEvent {
 	version: number | undefined;
 }
 
+export interface ArtifactVersionSummary {
+	id: string;
+	artifactId: string;
+	version: number;
+	title: string | null;
+	createdBy: string;
+	createdAt: string;
+}
+
 export type CanvasMode = 'hidden' | 'docked' | 'maximized' | 'minimized';

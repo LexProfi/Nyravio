@@ -53,12 +53,25 @@ public class ArtifactService {
         return saved;
     }
 
+    @Transactional(readOnly = true)
     public List<Artifact> listByThread(String threadId, String tenantId) {
         return artifactRepository.findLatestByThread(threadId, tenantId);
     }
 
+    @Transactional(readOnly = true)
     public Artifact getLatestArtifact(String artifactId, String tenantId) {
         return artifactRepository.findTopByArtifactIdAndTenantIdOrderByVersionDesc(artifactId, tenantId)
+                .orElse(null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Artifact> listVersions(String artifactId, String tenantId) {
+        return artifactRepository.findAllByArtifactIdAndTenantIdOrderByVersionDesc(artifactId, tenantId);
+    }
+
+    @Transactional(readOnly = true)
+    public Artifact getArtifactVersion(String artifactId, String tenantId, int version) {
+        return artifactRepository.findByArtifactIdAndTenantIdAndVersion(artifactId, tenantId, version)
                 .orElse(null);
     }
 

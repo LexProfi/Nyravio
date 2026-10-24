@@ -14,24 +14,41 @@
  */
 
 import { SvelteMap } from 'svelte/reactivity';
-import { fetchThreadArtifacts, fetchArtifact } from './api.ts';
+import {
+	fetchThreadArtifacts,
+	fetchArtifact,
+	fetchArtifactVersions,
+	fetchArtifactVersion
+} from './api.ts';
 import type {
 	ArtifactSummary,
 	ArtifactFull,
 	ArtifactType,
 	StreamingArtifact,
 	ArtifactStreamEvent,
+	ArtifactVersionSummary,
 	CanvasMode
 } from './types.ts';
 
 // Re-export types for consumers
-export type { ArtifactSummary, ArtifactFull, StreamingArtifact, ArtifactStreamEvent, CanvasMode };
+export type {
+	ArtifactSummary,
+	ArtifactFull,
+	StreamingArtifact,
+	ArtifactStreamEvent,
+	ArtifactVersionSummary,
+	CanvasMode
+};
 
 // Module-level reactive state
 const artifacts: SvelteMap<string, ArtifactSummary[]> = new SvelteMap();
 const streamingArtifacts: SvelteMap<string, StreamingArtifact> = new SvelteMap();
 const artifactContents: SvelteMap<string, string> = new SvelteMap();
+const versionLists: SvelteMap<string, ArtifactVersionSummary[]> = new SvelteMap();
+const versionContents: SvelteMap<string, string> = new SvelteMap();
 let activeArtifactId: string | null = $state(null);
+let selectedVersion: number | null = $state(null);
+let versionPanelOpen: boolean = $state(false);
 let canvasMode: CanvasMode = $state('hidden');
 let canvasWidthRatio: number = $state(loadRatio());
 
@@ -87,7 +104,9 @@ function handleArtifactEvent(threadId: string, event: ArtifactStreamEvent): void
 		if (canvasMode === 'hidden') {
 			canvasMode = 'docked';
 		}
-		// Set as active
+		// Set as active, clearing any stale version-history state
+		selectedVersion = null;
+		versionPanelOpen = false;
 		activeArtifactId = event.id;
 	}
 }
@@ -129,6 +148,8 @@ function finalizeStreamingArtifacts(threadId: string): void {
 
 function setActiveArtifact(artifactId: string): void {
 	activeArtifactId = artifactId;
+	selectedVersion = null;
+	versionPanelOpen = false;
 	if (canvasMode === 'hidden' || canvasMode === 'minimized') {
 		canvasMode = 'docked';
 	}
@@ -141,6 +162,8 @@ function openCanvas(): void {
 function closeCanvas(): void {
 	canvasMode = 'hidden';
 	activeArtifactId = null;
+	selectedVersion = null;
+	versionPanelOpen = false;
 }
 
 function maximizeCanvas(): void {
@@ -208,11 +231,58 @@ function getActiveArtifactContent(): string | null {
 	return artifactContents.get(activeArtifactId) ?? null;
 }
 
+async function loadVersions(artifactId: string): Promise<void> {
+	try {
+		const result = await fetchArtifactVersions(artifactId);
+		versionLists.set(artifactId, result);
+	} catch {
+		// Supplementary data, silently fail
+	}
+}
+
+async function selectVersion(artifactId: string, version: number): Promise<void> {
+	selectedVersion = version;
+	const key = `${artifactId}@${version}`;
+	if (versionContents.has(key)) return;
+	try {
+		const full = await fetchArtifactVersion(artifactId, version);
+		versionContents.set(key, full.content);
+	} catch {
+		// Silently fail, UI shows loading state
+	}
+}
+
+function clearSelectedVersion(): void {
+	selectedVersion = null;
+}
+
+function toggleVersionPanel(): void {
+	versionPanelOpen = !versionPanelOpen;
+	if (versionPanelOpen && activeArtifactId) {
+		loadVersions(activeArtifactId);
+	}
+	if (!versionPanelOpen) {
+		selectedVersion = null;
+	}
+}
+
+function getVersions(artifactId: string): ArtifactVersionSummary[] {
+	return versionLists.get(artifactId) ?? [];
+}
+
+function getVersionContent(artifactId: string, version: number): string | null {
+	return versionContents.get(`${artifactId}@${version}`) ?? null;
+}
+
 function clearOnLogout(): void {
 	artifacts.clear();
 	streamingArtifacts.clear();
 	artifactContents.clear();
+	versionLists.clear();
+	versionContents.clear();
 	activeArtifactId = null;
+	selectedVersion = null;
+	versionPanelOpen = false;
 	canvasMode = 'hidden';
 }
 
@@ -225,6 +295,12 @@ export const artifactStore = {
 	},
 	get canvasWidthRatio() {
 		return canvasWidthRatio;
+	},
+	get selectedVersion() {
+		return selectedVersion;
+	},
+	get versionPanelOpen() {
+		return versionPanelOpen;
 	},
 	get hasArtifacts() {
 		if (streamingArtifacts.size > 0) return true;
@@ -247,5 +323,11 @@ export const artifactStore = {
 	getArtifactsForMessage,
 	getCurrentThreadArtifacts,
 	getActiveArtifactContent,
+	loadVersions,
+	selectVersion,
+	clearSelectedVersion,
+	toggleVersionPanel,
+	getVersions,
+	getVersionContent,
 	clearOnLogout
 };
