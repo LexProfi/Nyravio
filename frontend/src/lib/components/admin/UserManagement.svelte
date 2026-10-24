@@ -13,183 +13,686 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
-	import type { AdminCustomInstructionsResponse } from '#lib/admin/types.ts';
+	import type {
+		UserAdminResponse,
+		UserAdminPage,
+		UpdateUserAdminRequest,
+		UserRole,
+		AdminCustomInstructionsResponse
+	} from '#lib/admin/types.ts';
+	import Spinner from '../Spinner.svelte';
 	import Button from '../Button.svelte';
+	import ConfirmDialog from '../ConfirmDialog.svelte';
 
-	let userId = $state('');
-	let unlocking = $state(false);
+	const ROLE_LABELS: Record<UserRole, string> = {
+		USER: 'User',
+		ADMIN: 'Admin',
+		SYSTEM_ADMIN: 'System Admin'
+	};
 
-	let instructionsUserId = $state('');
-	let instructionsLoading = $state(false);
+	const PAGE_SIZE = 50;
+
+	let page = $state<UserAdminPage | null>(null);
+	let loading = $state(true);
+	let error = $state('');
+	let currentPage = $state(0);
+
+	let searchQuery = $state('');
+
+	const filteredUsers = $derived(
+		page
+			? page.content.filter((u) => {
+					if (!searchQuery.trim()) return true;
+					const q = searchQuery.toLowerCase();
+					return (
+						u.email.toLowerCase().includes(q) ||
+						u.displayName.toLowerCase().includes(q) ||
+						u.role.toLowerCase().includes(q) ||
+						u.id.toLowerCase().includes(q)
+					);
+				})
+			: []
+	);
+
+	let showForm = $state(false);
+	let editingUser = $state<UserAdminResponse | null>(null);
+	let formDisplayName = $state('');
+	let formRole = $state<UserRole>('USER');
+	let saving = $state(false);
+
+	let disableTargetId = $state<string | null>(null);
+	let disableTargetName = $state('');
+
+	let instructionsUserId = $state<string | null>(null);
 	let instructionsResult = $state<AdminCustomInstructionsResponse | null>(null);
+	let instructionsLoading = $state(false);
 
-	async function handleUnlock() {
-		const trimmed = userId.trim();
-		if (!trimmed || unlocking) return;
-		unlocking = true;
+	const canSave = $derived(formDisplayName.trim().length > 0);
+
+	onMount(() => {
+		loadUsers(0);
+	});
+
+	async function loadUsers(pageNum: number) {
+		loading = true;
+		error = '';
 		try {
-			await adminApi.unlockUser(trimmed);
-			toast.success(`User ${trimmed} has been unlocked`);
-			userId = '';
+			page = await adminApi.listUsers({ page: pageNum, size: PAGE_SIZE });
+			currentPage = pageNum;
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : 'Failed to unlock user');
+			error = err instanceof Error ? err.message : 'Failed to load users';
 		} finally {
-			unlocking = false;
+			loading = false;
 		}
 	}
 
-	async function handleViewInstructions() {
-		const trimmed = instructionsUserId.trim();
-		if (!trimmed || instructionsLoading) return;
-		instructionsLoading = true;
-		instructionsResult = null;
+	function openEdit(user: UserAdminResponse) {
+		editingUser = user;
+		formDisplayName = user.displayName;
+		formRole = user.role;
+		showForm = true;
+	}
+
+	function closeForm() {
+		showForm = false;
+		editingUser = null;
+	}
+
+	async function handleSave() {
+		if (!canSave || saving || !editingUser) return;
+		saving = true;
 		try {
-			instructionsResult = await adminApi.getUserCustomInstructions(trimmed);
+			const req: UpdateUserAdminRequest = {};
+			if (formDisplayName.trim() !== editingUser.displayName) {
+				req.displayName = formDisplayName.trim();
+			}
+			if (formRole !== editingUser.role) {
+				req.role = formRole;
+			}
+			const updated = await adminApi.updateUser(editingUser.id, req);
+			if (page) {
+				page = {
+					...page,
+					content: page.content.map((u) => (u.id === updated.id ? updated : u))
+				};
+			}
+			toast.success('User updated');
+			closeForm();
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : 'Failed to load instructions');
+			toast.error(err instanceof Error ? err.message : 'Failed to update user');
+		} finally {
+			saving = false;
+		}
+	}
+
+	function confirmDisable(user: UserAdminResponse) {
+		disableTargetId = user.id;
+		disableTargetName = `${user.displayName} (${user.email})`;
+	}
+
+	async function handleDisable() {
+		if (!disableTargetId) return;
+		const id = disableTargetId;
+		disableTargetId = null;
+		try {
+			await adminApi.disableUser(id);
+			if (page) {
+				page = {
+					...page,
+					content: page.content.map((u) => (u.id === id ? { ...u, enabled: false } : u))
+				};
+			}
+			toast.success('User disabled');
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Failed to disable user');
+		}
+	}
+
+	async function handleEnable(user: UserAdminResponse) {
+		try {
+			await adminApi.enableUser(user.id);
+			if (page) {
+				page = {
+					...page,
+					content: page.content.map((u) => (u.id === user.id ? { ...u, enabled: true } : u))
+				};
+			}
+			toast.success('User enabled');
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Failed to enable user');
+		}
+	}
+
+	async function handleUnlock(user: UserAdminResponse) {
+		try {
+			await adminApi.unlockUser(user.id);
+			if (page) {
+				page = {
+					...page,
+					content: page.content.map((u) =>
+						u.id === user.id ? { ...u, locked: false, lockedUntil: null } : u
+					)
+				};
+			}
+			toast.success('User unlocked');
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Failed to unlock user');
+		}
+	}
+
+	async function handleViewInstructions(user: UserAdminResponse) {
+		instructionsUserId = user.id;
+		instructionsResult = null;
+		instructionsLoading = true;
+		try {
+			instructionsResult = await adminApi.getUserCustomInstructions(user.id);
+		} catch {
+			instructionsResult = { userId: user.id, customInstructions: null };
 		} finally {
 			instructionsLoading = false;
 		}
 	}
+
+	function formatDate(iso: string | null): string {
+		if (!iso) return '—';
+		const d = new Date(iso);
+		return d.toLocaleDateString(undefined, {
+			year: 'numeric',
+			month: 'short',
+			day: 'numeric'
+		});
+	}
+
+	function formatDateTime(iso: string | null): string {
+		if (!iso) return '—';
+		const d = new Date(iso);
+		return d.toLocaleString(undefined, {
+			year: 'numeric',
+			month: 'short',
+			day: 'numeric',
+			hour: '2-digit',
+			minute: '2-digit'
+		});
+	}
+
+	function roleClass(role: UserRole): string {
+		if (role === 'SYSTEM_ADMIN') return 'badge-system-admin';
+		if (role === 'ADMIN') return 'badge-admin';
+		return 'badge-user';
+	}
 </script>
 
-<div class="user-section">
-	<div class="subsection">
-		<h4 class="subsection-title">Unlock user account</h4>
-		<p class="subsection-desc">
-			Unlock a user account that has been locked due to failed login attempts.
-		</p>
-		<form
-			onsubmit={(e) => {
-				e.preventDefault();
-				handleUnlock();
-			}}
-			class="inline-form"
-			novalidate
-		>
-			<input
-				type="text"
-				class="user-input"
-				bind:value={userId}
-				placeholder="User ID"
-				aria-label="User ID to unlock"
-			/>
-			<Button
-				variant="primary"
-				size="sm"
-				type="submit"
-				disabled={userId.trim().length === 0}
-				loading={unlocking}
-			>
-				Unlock
-			</Button>
-		</form>
-	</div>
+<div class="users-section">
+	{#if loading && !page}
+		<div class="loading-state"><Spinner size="md" /></div>
+	{:else if error}
+		<div class="error-state">
+			<p>{error}</p>
+			<Button variant="secondary" size="sm" onclick={() => loadUsers(currentPage)}>Retry</Button>
+		</div>
+	{:else if page}
+		<div class="section-toolbar">
+			<div class="toolbar-left">
+				<span class="user-count"
+					>{page.totalElements} user{page.totalElements !== 1 ? 's' : ''}</span
+				>
+				<input
+					type="search"
+					class="search-input"
+					bind:value={searchQuery}
+					placeholder="Search by name, email, role\u2026"
+					aria-label="Search users"
+				/>
+			</div>
+		</div>
 
-	<div class="subsection">
-		<h4 class="subsection-title">View user instructions</h4>
-		<p class="subsection-desc">View custom AI instructions set by a specific user.</p>
-		<form
-			onsubmit={(e) => {
-				e.preventDefault();
-				handleViewInstructions();
-			}}
-			class="inline-form"
-			novalidate
-		>
-			<input
-				type="text"
-				class="user-input"
-				bind:value={instructionsUserId}
-				placeholder="User ID"
-				aria-label="User ID to view instructions"
-			/>
-			<Button
-				variant="secondary"
-				size="sm"
-				type="submit"
-				disabled={instructionsUserId.trim().length === 0}
-				loading={instructionsLoading}
-			>
-				View
-			</Button>
-		</form>
-		{#if instructionsResult}
-			<div class="instructions-result">
-				<span class="instructions-label">Instructions for {instructionsResult.userId}:</span>
-				{#if instructionsResult.customInstructions}
-					<pre class="instructions-text">{instructionsResult.customInstructions}</pre>
-				{:else}
-					<p class="instructions-empty">No custom instructions set.</p>
-				{/if}
+		{#if filteredUsers.length === 0}
+			<p class="empty-text">
+				{searchQuery.trim() ? 'No users match your search.' : 'No users found.'}
+			</p>
+		{:else}
+			<div class="user-table-wrapper">
+				<table class="user-table">
+					<thead>
+						<tr>
+							<th>User</th>
+							<th>Role</th>
+							<th>Status</th>
+							<th>MFA</th>
+							<th>Last active</th>
+							<th>Created</th>
+							<th class="actions-col">Actions</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each filteredUsers as user (user.id)}
+							<tr class:row-disabled={!user.enabled}>
+								<td class="user-cell">
+									<span class="user-name">{user.displayName}</span>
+									<span class="user-email">{user.email}</span>
+								</td>
+								<td>
+									<span class="role-badge {roleClass(user.role)}">{ROLE_LABELS[user.role]}</span>
+								</td>
+								<td>
+									{#if !user.enabled}
+										<span class="status-badge status-disabled">Disabled</span>
+									{:else if user.locked}
+										<span class="status-badge status-locked">Locked</span>
+									{:else}
+										<span class="status-badge status-active">Active</span>
+									{/if}
+								</td>
+								<td>
+									<span class="mfa-indicator" class:mfa-on={user.mfaEnabled}>
+										{user.mfaEnabled ? 'On' : 'Off'}
+									</span>
+								</td>
+								<td class="date-cell">{formatDateTime(user.lastActive)}</td>
+								<td class="date-cell">{formatDate(user.createdAt)}</td>
+								<td class="actions-cell">
+									<button type="button" class="action-link" onclick={() => openEdit(user)}
+										>Edit</button
+									>
+									{#if user.enabled}
+										<button
+											type="button"
+											class="action-link destructive"
+											onclick={() => confirmDisable(user)}>Disable</button
+										>
+									{:else}
+										<button type="button" class="action-link" onclick={() => handleEnable(user)}
+											>Enable</button
+										>
+									{/if}
+									{#if user.locked}
+										<button type="button" class="action-link" onclick={() => handleUnlock(user)}
+											>Unlock</button
+										>
+									{/if}
+									<button
+										type="button"
+										class="action-link"
+										onclick={() => handleViewInstructions(user)}>Instructions</button
+									>
+								</td>
+							</tr>
+							{#if instructionsUserId === user.id}
+								<tr>
+									<td colspan="7" class="instructions-row">
+										{#if instructionsLoading}
+											<Spinner size="sm" />
+										{:else if instructionsResult}
+											<div class="instructions-panel">
+												<div class="instructions-header">
+													<span class="instructions-label">Custom instructions</span>
+													<button
+														type="button"
+														class="action-link"
+														onclick={() => (instructionsUserId = null)}>Close</button
+													>
+												</div>
+												{#if instructionsResult.customInstructions}
+													<pre
+														class="instructions-text">{instructionsResult.customInstructions}</pre>
+												{:else}
+													<p class="instructions-empty">No custom instructions set.</p>
+												{/if}
+											</div>
+										{/if}
+									</td>
+								</tr>
+							{/if}
+						{/each}
+					</tbody>
+				</table>
+			</div>
+
+			{#if page.totalPages > 1}
+				<div class="pagination">
+					<Button
+						variant="secondary"
+						size="sm"
+						disabled={currentPage === 0}
+						onclick={() => loadUsers(currentPage - 1)}
+					>
+						Previous
+					</Button>
+					<span class="page-info">Page {currentPage + 1} of {page.totalPages}</span>
+					<Button
+						variant="secondary"
+						size="sm"
+						disabled={currentPage >= page.totalPages - 1}
+						onclick={() => loadUsers(currentPage + 1)}
+					>
+						Next
+					</Button>
+				</div>
+			{/if}
+		{/if}
+
+		{#if showForm && editingUser}
+			<div class="form-overlay">
+				<div class="form-card">
+					<h3 class="form-title">Edit user</h3>
+					<form
+						onsubmit={(e) => {
+							e.preventDefault();
+							handleSave();
+						}}
+						class="form-body"
+						novalidate
+					>
+						<div class="form-row">
+							<label class="form-label">Email</label>
+							<span class="form-value">{editingUser.email}</span>
+						</div>
+						<div class="form-row">
+							<label class="form-label" for="u-name">Display name</label>
+							<input
+								id="u-name"
+								type="text"
+								class="form-input"
+								bind:value={formDisplayName}
+								required
+							/>
+						</div>
+						<div class="form-row">
+							<label class="form-label" for="u-role">Role</label>
+							<select id="u-role" class="form-input" bind:value={formRole}>
+								<option value="USER">User</option>
+								<option value="ADMIN">Admin</option>
+								<option value="SYSTEM_ADMIN">System Admin</option>
+							</select>
+							{#if formRole !== editingUser.role}
+								<span class="form-hint-warning"
+									>Changing role will revoke all active sessions for this user.</span
+								>
+							{/if}
+						</div>
+						<div class="form-row">
+							<label class="form-label">Status</label>
+							<span class="form-value">
+								{editingUser.enabled ? 'Active' : 'Disabled'}
+								{#if editingUser.locked}
+									&middot; Locked until {formatDateTime(editingUser.lockedUntil)}
+								{/if}
+							</span>
+						</div>
+						<div class="form-row">
+							<label class="form-label">MFA</label>
+							<span class="form-value">{editingUser.mfaEnabled ? 'Enabled' : 'Not enrolled'}</span>
+						</div>
+						<div class="form-row">
+							<label class="form-label">Created</label>
+							<span class="form-value">{formatDateTime(editingUser.createdAt)}</span>
+						</div>
+						<div class="form-actions">
+							<Button variant="secondary" size="sm" onclick={closeForm}>Cancel</Button>
+							<Button
+								variant="primary"
+								size="sm"
+								type="submit"
+								disabled={!canSave}
+								loading={saving}
+							>
+								Save changes
+							</Button>
+						</div>
+					</form>
+				</div>
 			</div>
 		{/if}
-	</div>
+	{/if}
 </div>
 
+<ConfirmDialog
+	open={disableTargetId !== null}
+	title="Disable user"
+	message="Are you sure you want to disable {disableTargetName}? All active sessions will be revoked."
+	confirmLabel="Disable"
+	variant="destructive"
+	onconfirm={handleDisable}
+	oncancel={() => (disableTargetId = null)}
+/>
+
 <style>
-	.user-section {
+	.users-section {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-6);
+		gap: var(--space-4);
 	}
 
-	.subsection {
+	.loading-state {
 		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
+		justify-content: center;
+		padding: var(--space-6) 0;
 	}
 
-	.subsection-title {
+	.error-state {
+		text-align: center;
+		padding: var(--space-4);
+		color: var(--color-feedback-error-fg);
 		font-size: var(--font-size-sm);
-		font-weight: var(--font-weight-medium);
-		color: var(--color-text-primary);
-		margin: 0;
 	}
 
-	.subsection-desc {
-		font-size: var(--font-size-xs);
-		color: var(--color-text-tertiary);
-		margin: 0;
-		line-height: var(--leading-relaxed);
-	}
-
-	.inline-form {
+	.section-toolbar {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
-		margin-top: var(--space-1);
+		justify-content: space-between;
 	}
 
-	.user-input {
-		flex: 1;
-		max-width: 300px;
-		padding: var(--space-2) var(--space-3);
+	.toolbar-left {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+	}
+
+	.user-count {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+		white-space: nowrap;
+	}
+
+	.search-input {
+		padding: var(--space-1_5) var(--space-3);
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-md);
 		background: var(--color-surface-elevated);
 		color: var(--color-text-primary);
 		font-family: var(--font-sans);
-		font-size: var(--font-size-sm);
+		font-size: var(--font-size-xs);
+		width: 220px;
 	}
 
-	.user-input::placeholder {
+	.search-input::placeholder {
 		color: var(--color-text-disabled);
 	}
 
-	.user-input:focus {
+	.search-input:focus {
 		outline: none;
 		border-color: var(--color-border-focus);
 		box-shadow: 0 0 0 1px var(--color-border-focus);
 	}
 
-	.instructions-result {
-		margin-top: var(--space-2);
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-md);
-		padding: var(--space-3);
+	.empty-text {
+		font-size: var(--font-size-sm);
+		color: var(--color-text-tertiary);
+		text-align: center;
+		padding: var(--space-6) 0;
+		margin: 0;
+	}
+
+	/* --- Table --- */
+
+	.user-table-wrapper {
+		overflow-x: auto;
+	}
+
+	.user-table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: var(--font-size-xs);
+	}
+
+	.user-table th {
+		text-align: left;
+		padding: var(--space-2) var(--space-2_5);
+		font-weight: var(--font-weight-medium);
+		color: var(--color-text-tertiary);
+		border-bottom: 1px solid var(--color-border-subtle);
+		white-space: nowrap;
+	}
+
+	.user-table td {
+		padding: var(--space-2_5) var(--space-2_5);
+		border-bottom: 1px solid var(--color-border-subtle);
+		vertical-align: middle;
+	}
+
+	.user-table tbody tr:hover {
+		background: var(--color-state-hover-bg);
+	}
+
+	.row-disabled {
+		opacity: 0.6;
+	}
+
+	.user-cell {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-0_5);
+	}
+
+	.user-name {
+		font-weight: var(--font-weight-medium);
+		color: var(--color-text-primary);
+	}
+
+	.user-email {
+		color: var(--color-text-tertiary);
+		font-size: var(--font-size-xs);
+	}
+
+	.role-badge {
+		display: inline-block;
+		padding: var(--space-0_5) var(--space-1_5);
+		border-radius: var(--radius-full);
+		font-size: var(--font-size-xs);
+		font-weight: var(--font-weight-medium);
+		line-height: 1;
+		white-space: nowrap;
+	}
+
+	.badge-system-admin {
+		background: var(--color-feedback-warning-bg);
+		color: var(--color-feedback-warning-fg);
+	}
+
+	.badge-admin {
+		background: var(--color-accent-subtle-bg);
+		color: var(--color-accent);
+	}
+
+	.badge-user {
+		background: var(--color-surface-sunken);
+		color: var(--color-text-secondary);
+	}
+
+	.status-badge {
+		display: inline-block;
+		padding: var(--space-0_5) var(--space-1_5);
+		border-radius: var(--radius-full);
+		font-size: var(--font-size-xs);
+		font-weight: var(--font-weight-medium);
+		line-height: 1;
+		white-space: nowrap;
+	}
+
+	.status-active {
+		background: var(--color-feedback-success-bg);
+		color: var(--color-feedback-success-fg);
+	}
+
+	.status-disabled {
+		background: var(--color-surface-sunken);
+		color: var(--color-text-disabled);
+	}
+
+	.status-locked {
+		background: var(--color-feedback-error-bg);
+		color: var(--color-feedback-error-fg);
+	}
+
+	.mfa-indicator {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-disabled);
+	}
+
+	.mfa-on {
+		color: var(--color-feedback-success-fg);
+	}
+
+	.date-cell {
+		white-space: nowrap;
+		color: var(--color-text-tertiary);
+	}
+
+	.actions-col {
+		text-align: right;
+	}
+
+	.actions-cell {
+		display: flex;
+		gap: var(--space-2_5);
+		justify-content: flex-end;
+		flex-wrap: wrap;
+	}
+
+	.action-link {
+		border: none;
+		background: none;
+		font-family: var(--font-sans);
+		font-size: var(--font-size-xs);
+		color: var(--color-accent);
+		cursor: pointer;
+		padding: 0;
+		white-space: nowrap;
+	}
+
+	.action-link:hover {
+		text-decoration: underline;
+	}
+
+	.action-link:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 2px;
+	}
+
+	.action-link.destructive {
+		color: var(--color-interactive-destructive);
+	}
+
+	/* --- Instructions inline row --- */
+
+	.instructions-row {
+		background: var(--color-surface-sunken);
+		padding: var(--space-3) !important;
+	}
+
+	.instructions-panel {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+
+	.instructions-header {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
 	}
 
 	.instructions-label {
@@ -199,19 +702,119 @@
 	}
 
 	.instructions-text {
-		margin: var(--space-2) 0 0;
+		margin: 0;
 		font-family: var(--font-sans);
 		font-size: var(--font-size-sm);
 		color: var(--color-text-primary);
 		white-space: pre-wrap;
 		word-break: break-word;
 		line-height: var(--leading-relaxed);
+		max-height: 200px;
+		overflow-y: auto;
 	}
 
 	.instructions-empty {
-		margin: var(--space-2) 0 0;
+		margin: 0;
 		font-size: var(--font-size-sm);
 		color: var(--color-text-tertiary);
 		font-style: italic;
+	}
+
+	/* --- Pagination --- */
+
+	.pagination {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: var(--space-3);
+		padding-top: var(--space-2);
+	}
+
+	.page-info {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+	}
+
+	/* --- Form overlay --- */
+
+	.form-overlay {
+		position: fixed;
+		inset: 0;
+		z-index: var(--z-modal);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		background: var(--color-overlay);
+		padding: var(--space-4);
+	}
+
+	.form-card {
+		background: var(--color-surface);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-lg);
+		padding: var(--space-5);
+		width: 100%;
+		max-width: 440px;
+		max-height: 85vh;
+		overflow-y: auto;
+		box-shadow: var(--shadow-lg);
+	}
+
+	.form-title {
+		font-size: var(--font-size-base);
+		font-weight: var(--font-weight-semibold);
+		color: var(--color-text-primary);
+		margin: 0 0 var(--space-4);
+	}
+
+	.form-body {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+	}
+
+	.form-row {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+
+	.form-label {
+		font-size: var(--font-size-xs);
+		font-weight: var(--font-weight-medium);
+		color: var(--color-text-secondary);
+	}
+
+	.form-value {
+		font-size: var(--font-size-sm);
+		color: var(--color-text-primary);
+	}
+
+	.form-input {
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--color-border-default);
+		border-radius: var(--radius-md);
+		background: var(--color-surface-elevated);
+		color: var(--color-text-primary);
+		font-family: var(--font-sans);
+		font-size: var(--font-size-sm);
+	}
+
+	.form-input:focus {
+		outline: none;
+		border-color: var(--color-border-focus);
+		box-shadow: 0 0 0 1px var(--color-border-focus);
+	}
+
+	.form-hint-warning {
+		font-size: var(--font-size-xs);
+		color: var(--color-feedback-warning-fg);
+	}
+
+	.form-actions {
+		display: flex;
+		justify-content: flex-end;
+		gap: var(--space-2);
+		padding-top: var(--space-2);
 	}
 </style>

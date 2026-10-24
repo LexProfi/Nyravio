@@ -107,6 +107,37 @@ export interface AdminCustomInstructionsResponse {
 	customInstructions: string | null;
 }
 
+// --- User Admin ---
+
+export type UserRole = 'USER' | 'ADMIN' | 'SYSTEM_ADMIN';
+
+export interface UserAdminResponse {
+	id: string;
+	email: string;
+	displayName: string;
+	role: UserRole;
+	enabled: boolean;
+	mfaEnabled: boolean;
+	locked: boolean;
+	lockedUntil: string | null;
+	lastActive: string | null;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface UserAdminPage {
+	content: UserAdminResponse[];
+	totalElements: number;
+	totalPages: number;
+	size: number;
+	number: number;
+}
+
+export interface UpdateUserAdminRequest {
+	displayName?: string;
+	role?: UserRole;
+}
+
 export type ToolServerProtocol = 'STRUCTURED' | 'DECLARATIVE';
 export type AuthStrategy = 'BEARER_TOKEN' | 'CUSTOM_HEADER' | 'CLOUD_KEY_VERSIONED' | 'NONE';
 export type WriteActionDefault = 'REQUIRE_CONFIRMATION' | 'ALLOW' | 'DENY';

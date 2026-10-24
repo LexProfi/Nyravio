@@ -29,7 +29,10 @@ import type {
 	AdminUpdateModelRequest,
 	ProviderConnectionRequest,
 	ProviderConnectionResponse,
-	ConnectionTestResult
+	ConnectionTestResult,
+	UserAdminResponse,
+	UserAdminPage,
+	UpdateUserAdminRequest
 } from './types.ts';
 
 const FEDERATION_BASE = '/api/admin/federation/providers';
@@ -61,6 +64,30 @@ export const adminApi = {
 
 	deleteFederationProvider(id: string): Promise<void> {
 		return api.delete<void>(`${FEDERATION_BASE}/${encodeURIComponent(id)}`);
+	},
+
+	listUsers(params?: { page?: number; size?: number }): Promise<UserAdminPage> {
+		const searchParams = new URLSearchParams();
+		if (params?.page !== undefined) searchParams.set('page', String(params.page));
+		if (params?.size !== undefined) searchParams.set('size', String(params.size));
+		const query = searchParams.toString();
+		return api.get<UserAdminPage>(`${USERS_BASE}${query ? `?${query}` : ''}`);
+	},
+
+	getUser(userId: string): Promise<UserAdminResponse> {
+		return api.get<UserAdminResponse>(`${USERS_BASE}/${encodeURIComponent(userId)}`);
+	},
+
+	updateUser(userId: string, req: UpdateUserAdminRequest): Promise<UserAdminResponse> {
+		return api.patch<UserAdminResponse>(`${USERS_BASE}/${encodeURIComponent(userId)}`, req);
+	},
+
+	disableUser(userId: string): Promise<void> {
+		return api.post<void>(`${USERS_BASE}/${encodeURIComponent(userId)}/disable`);
+	},
+
+	enableUser(userId: string): Promise<void> {
+		return api.post<void>(`${USERS_BASE}/${encodeURIComponent(userId)}/enable`);
 	},
 
 	unlockUser(userId: string): Promise<void> {
