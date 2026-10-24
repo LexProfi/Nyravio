@@ -32,7 +32,9 @@ import type {
 	ConnectionTestResult,
 	UserAdminResponse,
 	UserAdminPage,
-	UpdateUserAdminRequest
+	UpdateUserAdminRequest,
+	AdminConfigEntry,
+	AdminConfigWriteRequest
 } from './types.ts';
 
 const FEDERATION_BASE = '/api/admin/federation/providers';
@@ -41,6 +43,7 @@ const TELEMETRY_BASE = '/api/admin/context-engine/telemetry';
 const TOOL_SERVERS_BASE = '/api/admin/tool-servers';
 const MODELS_BASE = '/api/models';
 const LLM_PROVIDERS_BASE = '/api/admin/llm-providers';
+const CONFIG_BASE = '/api/admin/config';
 
 export const adminApi = {
 	listFederationProviders(): Promise<FederationProviderResponse[]> {
@@ -191,5 +194,20 @@ export const adminApi = {
 
 	testLlmProvider(index: number): Promise<ConnectionTestResult> {
 		return api.post<ConnectionTestResult>(`${LLM_PROVIDERS_BASE}/${index}/test`);
+	},
+
+	getConfig<T = unknown>(key: string): Promise<AdminConfigEntry<T>> {
+		return api.get<AdminConfigEntry<T>>(`${CONFIG_BASE}/${encodeURIComponent(key)}`);
+	},
+
+	writeConfig<T = unknown>(
+		key: string,
+		req: AdminConfigWriteRequest<T>
+	): Promise<AdminConfigEntry<T>> {
+		return api.put<AdminConfigEntry<T>>(`${CONFIG_BASE}/${encodeURIComponent(key)}`, req);
+	},
+
+	deleteConfig(key: string): Promise<void> {
+		return api.delete<void>(`${CONFIG_BASE}/${encodeURIComponent(key)}`);
 	}
 };

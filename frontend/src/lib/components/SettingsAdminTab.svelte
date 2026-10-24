@@ -20,6 +20,9 @@
 	import UserManagement from './admin/UserManagement.svelte';
 	import ToolServers from './admin/ToolServers.svelte';
 	import ContextEngineTelemetry from './admin/ContextEngineTelemetry.svelte';
+	import BackgroundTasksConfig from './admin/BackgroundTasksConfig.svelte';
+	import PersonalMemoryConfig from './admin/PersonalMemoryConfig.svelte';
+	import PersonalToolServersConfig from './admin/PersonalToolServersConfig.svelte';
 
 	let expandedSections = new SvelteSet(['models']);
 
@@ -216,6 +219,110 @@
 		{#if expandedSections.has('toolservers')}
 			<div class="section-body">
 				<ToolServers />
+			</div>
+		{/if}
+	</div>
+
+	<div class="admin-section">
+		<button
+			type="button"
+			class="section-header"
+			onclick={() => toggleSection('background-tasks')}
+			aria-expanded={expandedSections.has('background-tasks')}
+		>
+			<div class="section-header-text">
+				<h3 class="section-title">Background Tasks</h3>
+				<p class="section-desc">Configure auto-titling, task models, and generation parameters</p>
+			</div>
+			<svg
+				width="16"
+				height="16"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				class="chevron"
+				class:expanded={expandedSections.has('background-tasks')}
+				aria-hidden="true"
+			>
+				<polyline points="6 9 12 15 18 9" />
+			</svg>
+		</button>
+		{#if expandedSections.has('background-tasks')}
+			<div class="section-body">
+				<BackgroundTasksConfig />
+			</div>
+		{/if}
+	</div>
+
+	<div class="admin-section">
+		<button
+			type="button"
+			class="section-header"
+			onclick={() => toggleSection('personal-memory')}
+			aria-expanded={expandedSections.has('personal-memory')}
+		>
+			<div class="section-header-text">
+				<h3 class="section-title">Personal Memory</h3>
+				<p class="section-desc">Manage memory extraction, injection, and retrieval settings</p>
+			</div>
+			<svg
+				width="16"
+				height="16"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				class="chevron"
+				class:expanded={expandedSections.has('personal-memory')}
+				aria-hidden="true"
+			>
+				<polyline points="6 9 12 15 18 9" />
+			</svg>
+		</button>
+		{#if expandedSections.has('personal-memory')}
+			<div class="section-body">
+				<PersonalMemoryConfig />
+			</div>
+		{/if}
+	</div>
+
+	<div class="admin-section">
+		<button
+			type="button"
+			class="section-header"
+			onclick={() => toggleSection('personal-tool-servers')}
+			aria-expanded={expandedSections.has('personal-tool-servers')}
+		>
+			<div class="section-header-text">
+				<h3 class="section-title">Personal Tool Servers</h3>
+				<p class="section-desc">
+					Control user-managed MCP server access, trust, and audit visibility
+				</p>
+			</div>
+			<svg
+				width="16"
+				height="16"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				class="chevron"
+				class:expanded={expandedSections.has('personal-tool-servers')}
+				aria-hidden="true"
+			>
+				<polyline points="6 9 12 15 18 9" />
+			</svg>
+		</button>
+		{#if expandedSections.has('personal-tool-servers')}
+			<div class="section-body">
+				<PersonalToolServersConfig />
 			</div>
 		{/if}
 	</div>

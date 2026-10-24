@@ -327,6 +327,49 @@ export interface ConnectionTestResult {
 	error: string | null;
 }
 
+// --- Admin Config ---
+
+export interface AdminConfigEntry<T = unknown> {
+	configKey: string;
+	value: T;
+	description: string | null;
+	updatedBy: string | null;
+	updatedAt: string | null;
+}
+
+export interface AdminConfigWriteRequest<T = unknown> {
+	value: T;
+	description?: string;
+}
+
+export interface BackgroundTasksConfig {
+	autoTitlingEnabled?: boolean;
+	localTaskModel?: string;
+	externalTaskModel?: string;
+	titleGenerationPrompt?: string;
+	syncTimeoutSeconds?: number;
+	titleMaxOutputTokens?: number;
+}
+
+export interface PersonalMemoryConfig {
+	memoryModuleEnabled?: boolean;
+	autoInjectionEnabled?: boolean;
+	toolExposureEnabled?: boolean;
+	maxFactsPerUser?: number;
+	topKRetrieval?: number;
+	minRelevanceScore?: number;
+	perConversationMemoryExtractionDefault?: boolean;
+}
+
+export interface PersonalToolServersConfig {
+	enabled?: boolean;
+	maxServersPerUser?: number;
+	blanketApprovalRequired?: boolean;
+	trustLevelsEnabled?: boolean;
+	adminAuditVisible?: boolean;
+	complianceVisible?: boolean;
+}
+
 export interface AdminUpdateModelRequest {
 	displayName?: string;
 	baseModelId?: string;
