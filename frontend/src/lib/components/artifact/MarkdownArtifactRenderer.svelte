@@ -18,15 +18,20 @@
 
 	let {
 		content,
-		isStreaming
+		isStreaming,
+		type = 'document'
 	}: {
 		content: string;
 		isStreaming: boolean;
+		type?: string;
 	} = $props();
 
 	let copied = $state(false);
 	let copyTimeout: ReturnType<typeof setTimeout> | null = null;
+	let showSource = $state(false);
 
+	const isFormatted = $derived(type === 'formatted_document');
+	const label = $derived(isFormatted ? 'Formatted Document' : 'Document');
 	const rendered = $derived(renderMarkdown(content));
 
 	onDestroy(() => {
@@ -41,58 +46,144 @@
 			copied = false;
 		}, 2000);
 	}
+
+	function downloadMarkdown() {
+		const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
+		const url = URL.createObjectURL(blob);
+		const a = document.createElement('a');
+		a.href = url;
+		a.download = 'document.md';
+		a.click();
+		URL.revokeObjectURL(url);
+	}
 </script>
 
 <div class="markdown-renderer">
 	<div class="markdown-header">
-		<span class="doc-label">Document</span>
-		<button
-			type="button"
-			class="copy-btn"
-			onclick={copyContent}
-			aria-label={copied ? 'Copied' : 'Copy content'}
-		>
-			{#if copied}
-				<svg
-					width="13"
-					height="13"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					aria-hidden="true"
+		<span class="doc-label">{label}</span>
+		<div class="header-actions">
+			{#if isFormatted}
+				<button
+					type="button"
+					class="header-action-btn"
+					onclick={() => (showSource = !showSource)}
+					aria-label={showSource ? 'Show preview' : 'View source'}
 				>
-					<polyline points="20 6 9 17 4 12" />
-				</svg>
-				Copied
-			{:else}
-				<svg
-					width="13"
-					height="13"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					aria-hidden="true"
+					{#if showSource}
+						<svg
+							width="13"
+							height="13"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							aria-hidden="true"
+						>
+							<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+							<circle cx="12" cy="12" r="3" />
+						</svg>
+						Preview
+					{:else}
+						<svg
+							width="13"
+							height="13"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							aria-hidden="true"
+						>
+							<polyline points="16 18 22 12 16 6" />
+							<polyline points="8 6 2 12 8 18" />
+						</svg>
+						Source
+					{/if}
+				</button>
+				<button
+					type="button"
+					class="header-action-btn"
+					onclick={downloadMarkdown}
+					aria-label="Download as markdown"
 				>
-					<rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-					<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-				</svg>
-				Copy
+					<svg
+						width="13"
+						height="13"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+						<polyline points="7 10 12 15 17 10" />
+						<line x1="12" y1="15" x2="12" y2="3" />
+					</svg>
+					Download
+				</button>
 			{/if}
-		</button>
+			<button
+				type="button"
+				class="header-action-btn"
+				onclick={copyContent}
+				aria-label={copied ? 'Copied' : 'Copy content'}
+			>
+				{#if copied}
+					<svg
+						width="13"
+						height="13"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<polyline points="20 6 9 17 4 12" />
+					</svg>
+					Copied
+				{:else}
+					<svg
+						width="13"
+						height="13"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+						<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+					</svg>
+					Copy
+				{/if}
+			</button>
+		</div>
 	</div>
-	<div class="markdown-content">
-		<!-- eslint-disable-next-line svelte/no-at-html-tags -->
-		{@html rendered.html}{#if isStreaming}<span
-				class="streaming-cursor"
-				aria-hidden="true"
-				aria-live="off"></span>{/if}
-	</div>
+	{#if showSource && isFormatted}
+		<div class="source-content">
+			<pre class="source-pre"><code>{content}</code>{#if isStreaming}<span
+						class="streaming-cursor"
+						aria-hidden="true"
+						aria-live="off"></span>{/if}</pre>
+		</div>
+	{:else}
+		<div class="markdown-content">
+			<!-- eslint-disable-next-line svelte/no-at-html-tags -->
+			{@html rendered.html}{#if isStreaming}<span
+					class="streaming-cursor"
+					aria-hidden="true"
+					aria-live="off"></span>{/if}
+		</div>
+	{/if}
 </div>
 
 <style>
@@ -119,7 +210,13 @@
 		color: var(--color-text-tertiary);
 	}
 
-	.copy-btn {
+	.header-actions {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+	}
+
+	.header-action-btn {
 		display: flex;
 		align-items: center;
 		gap: var(--space-1);
@@ -136,14 +233,30 @@
 			color var(--duration-fast) var(--ease-out);
 	}
 
-	.copy-btn:hover {
+	.header-action-btn:hover {
 		background: var(--color-state-hover-bg);
 		color: var(--color-text-primary);
 	}
 
-	.copy-btn:focus-visible {
+	.header-action-btn:focus-visible {
 		outline: 2px solid var(--color-border-focus);
 		outline-offset: 2px;
+	}
+
+	.source-content {
+		flex: 1;
+		overflow: auto;
+	}
+
+	.source-pre {
+		margin: 0;
+		padding: var(--space-4);
+		font-family: var(--font-mono);
+		font-size: var(--font-size-sm);
+		line-height: var(--line-height-relaxed);
+		color: var(--color-text-primary);
+		white-space: pre-wrap;
+		word-break: break-word;
 	}
 
 	.markdown-content {
@@ -205,6 +318,29 @@
 
 	.markdown-content :global(li) {
 		margin-bottom: var(--space-1);
+	}
+
+	.markdown-content :global(table) {
+		width: 100%;
+		border-collapse: collapse;
+		margin: var(--space-3) 0;
+		font-size: var(--font-size-sm);
+	}
+
+	.markdown-content :global(th),
+	.markdown-content :global(td) {
+		border: 1px solid var(--color-border-subtle);
+		padding: var(--space-1_5) var(--space-2);
+	}
+
+	.markdown-content :global(th) {
+		background: var(--color-surface-sunken);
+		font-weight: var(--font-weight-semibold);
+		text-align: left;
+	}
+
+	.markdown-content :global(tr:hover) {
+		background: var(--color-state-hover-bg);
 	}
 
 	.markdown-content :global(hr) {

@@ -1,0 +1,102 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const mockInitialize = vi.fn();
+const mockRender = vi.fn();
+
+vi.mock('mermaid', () => ({
+	default: {
+		initialize: mockInitialize,
+		render: mockRender
+	}
+}));
+
+import { renderDiagram, updateMermaidTheme } from '../diagram-service';
+
+beforeEach(() => {
+	mockInitialize.mockClear();
+	mockRender.mockClear();
+});
+
+describe('renderDiagram', () => {
+	it('returns SVG on successful render', async () => {
+		mockRender.mockResolvedValue({ svg: '<svg>diagram</svg>' });
+		const result = await renderDiagram('graph TD; A-->B');
+		expect(result.svg).toBe('<svg>diagram</svg>');
+		expect(result.error).toBeNull();
+	});
+
+	it('returns error on render failure', async () => {
+		mockRender.mockRejectedValue(new Error('Parse error'));
+		const result = await renderDiagram('invalid mermaid');
+		expect(result.svg).toBeNull();
+		expect(result.error).toBe('Parse error');
+	});
+
+	it('initializes mermaid with strict security on first load', async () => {
+		// initialize is called once (singleton) on the very first renderDiagram in this module.
+		// Since module state persists, we check it was called at least once across the suite.
+		mockRender.mockResolvedValue({ svg: '<svg></svg>' });
+		await renderDiagram('graph TD; A-->B');
+		// The first test in this suite triggers getMermaid() which calls initialize.
+		// By now it has been called at least once (possibly cleared by beforeEach, but the singleton
+		// was already resolved). Verify via updateMermaidTheme which always re-calls initialize.
+		mockInitialize.mockClear();
+		await updateMermaidTheme(false);
+		expect(mockInitialize).toHaveBeenCalledWith(
+			expect.objectContaining({
+				startOnLoad: false,
+				securityLevel: 'strict'
+			})
+		);
+	});
+
+	it('uses provided ID for render call', async () => {
+		mockRender.mockResolvedValue({ svg: '<svg></svg>' });
+		await renderDiagram('graph TD; A-->B', 'custom-id');
+		expect(mockRender).toHaveBeenCalledWith('custom-id', 'graph TD; A-->B');
+	});
+
+	it('generates unique ID when not provided', async () => {
+		mockRender.mockResolvedValue({ svg: '<svg></svg>' });
+		await renderDiagram('graph TD; A-->B');
+		const firstCall = mockRender.mock.calls[0][0] as string;
+		expect(firstCall).toMatch(/^mermaid-\d+$/);
+	});
+});
+
+describe('updateMermaidTheme', () => {
+	it('re-initializes with dark theme', async () => {
+		mockRender.mockResolvedValue({ svg: '<svg></svg>' });
+		await renderDiagram('graph TD; A-->B');
+		mockInitialize.mockClear();
+		await updateMermaidTheme(true);
+		expect(mockInitialize).toHaveBeenCalledWith(
+			expect.objectContaining({ theme: 'dark' })
+		);
+	});
+
+	it('re-initializes with default theme for light', async () => {
+		mockRender.mockResolvedValue({ svg: '<svg></svg>' });
+		await renderDiagram('graph TD; A-->B');
+		mockInitialize.mockClear();
+		await updateMermaidTheme(false);
+		expect(mockInitialize).toHaveBeenCalledWith(
+			expect.objectContaining({ theme: 'default' })
+		);
+	});
+});

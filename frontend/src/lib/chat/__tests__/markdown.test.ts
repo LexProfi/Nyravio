@@ -313,3 +313,72 @@ describe('empty and edge cases', () => {
 		expect(html).toContain('<blockquote>');
 	});
 });
+
+describe('tables', () => {
+	it('renders a basic GFM table', () => {
+		const md = '| Name | Age |\n| --- | --- |\n| Alice | 30 |\n| Bob | 25 |';
+		const { html } = renderMarkdown(md);
+		expect(html).toContain('<table>');
+		expect(html).toContain('<th>Name</th>');
+		expect(html).toContain('<th>Age</th>');
+		expect(html).toContain('<td>Alice</td>');
+		expect(html).toContain('<td>30</td>');
+		expect(html).toContain('<td>Bob</td>');
+		expect(html).toContain('<td>25</td>');
+	});
+
+	it('handles alignment markers', () => {
+		const md = '| Left | Center | Right |\n| :--- | :---: | ---: |\n| a | b | c |';
+		const { html } = renderMarkdown(md);
+		expect(html).toContain('<th>Left</th>');
+		expect(html).toContain('<th style="text-align: center">Center</th>');
+		expect(html).toContain('<th style="text-align: right">Right</th>');
+		expect(html).toContain('<td>a</td>');
+		expect(html).toContain('<td style="text-align: center">b</td>');
+		expect(html).toContain('<td style="text-align: right">c</td>');
+	});
+
+	it('supports inline formatting in cells', () => {
+		const md = '| Col |\n| --- |\n| **bold** and *italic* |';
+		const { html } = renderMarkdown(md);
+		expect(html).toContain('<strong>bold</strong>');
+		expect(html).toContain('<em>italic</em>');
+	});
+
+	it('escapes HTML in table cells', () => {
+		const md = '| Col |\n| --- |\n| <script>alert("xss")</script> |';
+		const { html } = renderMarkdown(md);
+		expect(html).not.toContain('<script>');
+		expect(html).toContain('&lt;script&gt;');
+	});
+
+	it('handles table without leading/trailing pipes', () => {
+		const md = 'A | B\n--- | ---\n1 | 2';
+		const { html } = renderMarkdown(md);
+		expect(html).toContain('<th>A</th>');
+		expect(html).toContain('<td>1</td>');
+	});
+
+	it('handles table followed by paragraph', () => {
+		const md = '| A |\n| --- |\n| 1 |\n\nSome text after.';
+		const { html } = renderMarkdown(md);
+		expect(html).toContain('<table>');
+		expect(html).toContain('<p>Some text after.</p>');
+	});
+
+	it('handles missing cells in body row', () => {
+		const md = '| A | B | C |\n| --- | --- | --- |\n| 1 |';
+		const { html } = renderMarkdown(md);
+		expect(html).toContain('<td>1</td>');
+		// Missing cells should render as empty
+		const tdCount = (html.match(/<td/g) || []).length;
+		expect(tdCount).toBe(3);
+	});
+
+	it('handles single-column table', () => {
+		const md = '| Col |\n| --- |\n| value |';
+		const { html } = renderMarkdown(md);
+		expect(html).toContain('<th>Col</th>');
+		expect(html).toContain('<td>value</td>');
+	});
+});

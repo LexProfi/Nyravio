@@ -149,6 +149,18 @@ export function renderMarkdown(source: string): ParseResult {
 			continue;
 		}
 
+		// GFM tables: detect header | separator | body rows
+		if (
+			isTableHeaderLine(line) &&
+			i + 1 < lines.length &&
+			isTableSeparatorLine(lines[i + 1])
+		) {
+			const tableResult = parseTable(lines, i);
+			htmlParts.push(tableResult.html);
+			i = tableResult.nextIndex;
+			continue;
+		}
+
 		const ulMatch = line.match(/^(\s*)[*-]\s+(.*)$/);
 		if (ulMatch) {
 			const listResult = parseList(lines, i, false, codeBlocks.length);
@@ -243,4 +255,84 @@ function parseList(
 
 	const html = `<${tag}>${items.map((item) => `<li>${item}</li>`).join('')}</${tag}>`;
 	return { html, codeBlocks, nextIndex: i };
+}
+
+function splitTableCells(line: string): string[] {
+	const trimmed = line.trim();
+	const inner = trimmed.startsWith('|') ? trimmed.slice(1) : trimmed;
+	const withoutTrailing = inner.endsWith('|') ? inner.slice(0, -1) : inner;
+	return withoutTrailing.split('|').map((cell) => cell.trim());
+}
+
+function isTableHeaderLine(line: string): boolean {
+	const trimmed = line.trim();
+	if (!trimmed.includes('|')) return false;
+	const cells = splitTableCells(trimmed);
+	return cells.length >= 1 && cells.some((c) => c.length > 0);
+}
+
+function isTableSeparatorLine(line: string): boolean {
+	const trimmed = line.trim();
+	if (!trimmed.includes('|')) return false;
+	const cells = splitTableCells(trimmed);
+	return cells.length >= 1 && cells.every((c) => /^:?-{1,}:?$/.test(c));
+}
+
+type TableAlignment = 'left' | 'center' | 'right';
+
+function parseAlignments(separatorLine: string): TableAlignment[] {
+	const cells = splitTableCells(separatorLine);
+	return cells.map((cell) => {
+		const left = cell.startsWith(':');
+		const right = cell.endsWith(':');
+		if (left && right) return 'center';
+		if (right) return 'right';
+		return 'left';
+	});
+}
+
+interface TableParseResult {
+	html: string;
+	nextIndex: number;
+}
+
+function parseTable(lines: string[], startIndex: number): TableParseResult {
+	const headers = splitTableCells(lines[startIndex]);
+	const alignments = parseAlignments(lines[startIndex + 1]);
+	const bodyRows: string[][] = [];
+
+	let i = startIndex + 2;
+	while (i < lines.length) {
+		const line = lines[i].trim();
+		if (!line.includes('|')) break;
+		bodyRows.push(splitTableCells(line));
+		i++;
+	}
+
+	const alignAttr = (colIdx: number): string => {
+		const align = alignments[colIdx];
+		if (!align || align === 'left') return '';
+		return ` style="text-align: ${align}"`;
+	};
+
+	const thead = `<thead><tr>${headers
+		.map((h, idx) => `<th${alignAttr(idx)}>${renderInline(h)}</th>`)
+		.join('')}</tr></thead>`;
+
+	const tbody =
+		bodyRows.length > 0
+			? `<tbody>${bodyRows
+					.map(
+						(row) =>
+							`<tr>${headers
+								.map((_, idx) => {
+									const cell = idx < row.length ? row[idx] : '';
+									return `<td${alignAttr(idx)}>${renderInline(cell)}</td>`;
+								})
+								.join('')}</tr>`
+					)
+					.join('')}</tbody>`
+			: '';
+
+	return { html: `<table>${thead}${tbody}</table>`, nextIndex: i };
 }
