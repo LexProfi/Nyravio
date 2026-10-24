@@ -55,6 +55,16 @@ public class AdminConfigService {
     }
 
     /**
+     * Returns the raw {@link AdminConfigEntry} for a config key in the
+     * current tenant, or empty if the key does not exist.
+     */
+    @Transactional(readOnly = true)
+    public Optional<AdminConfigEntry> readEntry(String configKey) {
+        String tenantId = TenantContext.require();
+        return repository.findByTenantIdAndConfigKey(tenantId, configKey);
+    }
+
+    /**
      * Returns all configuration entries for the current tenant.
      */
     @Transactional(readOnly = true)
@@ -70,6 +80,17 @@ public class AdminConfigService {
      */
     @Transactional
     public AdminConfigEntry write(String configKey, JsonNode incomingValue, String updatedBy) {
+        return write(configKey, incomingValue, null, updatedBy);
+    }
+
+    /**
+     * Deep-merges the incoming JSON value into the existing entry (or creates
+     * a new one), optionally updating the description. A {@code null}
+     * description leaves the existing description unchanged.
+     */
+    @Transactional
+    public AdminConfigEntry write(String configKey, JsonNode incomingValue,
+                                  String description, String updatedBy) {
         String tenantId = TenantContext.require();
         AdminConfigEntry entry = repository.findByTenantIdAndConfigKey(tenantId, configKey)
                 .orElseGet(() -> new AdminConfigEntry(tenantId, configKey));
@@ -78,6 +99,9 @@ public class AdminConfigService {
         JsonNode merged = deepMerge(existingValue, incomingValue);
 
         entry.setConfigValue(objectMapper.writeValueAsString(merged));
+        if (description != null) {
+            entry.setDescription(description);
+        }
         entry.setUpdatedBy(updatedBy);
         entry.setUpdatedAt(Instant.now());
         return repository.save(entry);
@@ -127,7 +151,7 @@ public class AdminConfigService {
         return merged;
     }
 
-    private JsonNode parseJson(String json) {
+    JsonNode parseJson(String json) {
         if (json == null || json.isBlank()) {
             return objectMapper.createObjectNode();
         }
