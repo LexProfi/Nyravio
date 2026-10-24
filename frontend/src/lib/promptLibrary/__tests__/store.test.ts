@@ -117,10 +117,7 @@ describe('promptLibraryStore.extractVariableNames', () => {
 
 	it('deduplicates case-insensitively', async () => {
 		const { promptLibraryStore } = await import('../store.svelte');
-		const names = promptLibraryStore.extractVariableNames(
-			'{{Name}} says',
-			'Hello {{name}}'
-		);
+		const names = promptLibraryStore.extractVariableNames('{{Name}} says', 'Hello {{name}}');
 		expect(names).toEqual(['Name']);
 	});
 
@@ -146,28 +143,24 @@ describe('promptLibraryStore.extractVariableNames', () => {
 describe('promptLibraryStore.substituteVariables', () => {
 	it('replaces matched variables', async () => {
 		const { promptLibraryStore } = await import('../store.svelte');
-		const result = promptLibraryStore.substituteVariables(
-			'Hello {{name}}, welcome to {{place}}',
-			{ name: 'Alice', place: 'Wonderland' }
-		);
+		const result = promptLibraryStore.substituteVariables('Hello {{name}}, welcome to {{place}}', {
+			name: 'Alice',
+			place: 'Wonderland'
+		});
 		expect(result).toBe('Hello Alice, welcome to Wonderland');
 	});
 
 	it('case-insensitive matching', async () => {
 		const { promptLibraryStore } = await import('../store.svelte');
-		const result = promptLibraryStore.substituteVariables(
-			'Hello {{Name}}',
-			{ name: 'Bob' }
-		);
+		const result = promptLibraryStore.substituteVariables('Hello {{Name}}', { name: 'Bob' });
 		expect(result).toBe('Hello Bob');
 	});
 
 	it('keeps unmatched placeholders', async () => {
 		const { promptLibraryStore } = await import('../store.svelte');
-		const result = promptLibraryStore.substituteVariables(
-			'Hello {{name}} in {{city}}',
-			{ name: 'Eve' }
-		);
+		const result = promptLibraryStore.substituteVariables('Hello {{name}} in {{city}}', {
+			name: 'Eve'
+		});
 		expect(result).toBe('Hello Eve in {{city}}');
 	});
 });
@@ -361,9 +354,7 @@ describe('promptLibraryStore.clearOnLogout', () => {
 		await promptLibraryStore.loadPrompts();
 		promptLibraryStore.setSearch('test');
 		promptLibraryStore.setCategoryFilter('cat');
-		promptLibraryStore.invokePrompt(
-			makePrompt({ systemComponent: 'sys' })
-		);
+		promptLibraryStore.invokePrompt(makePrompt({ systemComponent: 'sys' }));
 
 		promptLibraryStore.clearOnLogout();
 

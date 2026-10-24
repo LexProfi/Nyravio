@@ -45,10 +45,7 @@ export interface DiagramRenderResult {
 
 const RENDER_TIMEOUT_MS = 5000;
 
-export async function renderDiagram(
-	source: string,
-	id?: string
-): Promise<DiagramRenderResult> {
+export async function renderDiagram(source: string, id?: string): Promise<DiagramRenderResult> {
 	const renderId = id ?? `mermaid-${++renderCounter}`;
 	try {
 		const mermaid = await getMermaid();

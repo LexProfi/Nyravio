@@ -132,24 +132,37 @@
 						</button>
 					{/if}
 				</span>
-				<pre
-					class="args-block"
-					class:collapsed={argsLong && !argsExpanded}>{formattedArgs}</pre>
+				<pre class="args-block" class:collapsed={argsLong && !argsExpanded}>{formattedArgs}</pre>
 			</div>
 		{/if}
 	</div>
 
 	<div class="trust-selector" role="radiogroup" aria-label="Trust level">
 		<label class="trust-option">
-			<input type="radio" name="trust-{approval.approvalId}" value="ASK" bind:group={selectedTrust} />
+			<input
+				type="radio"
+				name="trust-{approval.approvalId}"
+				value="ASK"
+				bind:group={selectedTrust}
+			/>
 			<span class="trust-label">This time only</span>
 		</label>
 		<label class="trust-option">
-			<input type="radio" name="trust-{approval.approvalId}" value="SESSION" bind:group={selectedTrust} />
+			<input
+				type="radio"
+				name="trust-{approval.approvalId}"
+				value="SESSION"
+				bind:group={selectedTrust}
+			/>
 			<span class="trust-label">This conversation</span>
 		</label>
 		<label class="trust-option">
-			<input type="radio" name="trust-{approval.approvalId}" value="ALWAYS" bind:group={selectedTrust} />
+			<input
+				type="radio"
+				name="trust-{approval.approvalId}"
+				value="ALWAYS"
+				bind:group={selectedTrust}
+			/>
 			<span class="trust-label">Always allow</span>
 		</label>
 	</div>

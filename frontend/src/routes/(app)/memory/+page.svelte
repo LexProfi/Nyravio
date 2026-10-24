@@ -232,7 +232,6 @@
 		if (source === 'user_corrected') return 'Edited';
 		return 'AI';
 	}
-
 </script>
 
 <div class="memory-page">
@@ -395,7 +394,6 @@
 			<option value="updatedAt,desc">Recently updated</option>
 			<option value="content,asc">Alphabetical</option>
 		</select>
-
 	</div>
 
 	{#if memoryStore.hasSelection}

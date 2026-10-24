@@ -252,7 +252,12 @@
 		<div class="message-artifacts">
 			{#each artifacts as artifact (artifact.artifactId)}
 				<ArtifactReferenceCard
-					artifact={{ artifactId: artifact.artifactId, type: artifact.type, title: artifact.title, version: artifact.version }}
+					artifact={{
+						artifactId: artifact.artifactId,
+						type: artifact.type,
+						title: artifact.title,
+						version: artifact.version
+					}}
 					onclick={() => onartifactclick?.(artifact.artifactId)}
 				/>
 			{/each}

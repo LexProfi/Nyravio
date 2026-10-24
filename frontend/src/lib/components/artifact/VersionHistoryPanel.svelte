@@ -51,11 +51,7 @@
 	</div>
 
 	{#if selectedVersion !== null}
-		<button
-			type="button"
-			class="restore-latest-btn"
-			onclick={onclearselection}
-		>
+		<button type="button" class="restore-latest-btn" onclick={onclearselection}>
 			<svg
 				width="14"
 				height="14"
@@ -76,9 +72,10 @@
 
 	<div class="version-list" role="group" aria-label="Versions">
 		{#each versions as version (version.version)}
-			{@const isActive = selectedVersion !== null
-				? version.version === selectedVersion
-				: version.version === currentVersion}
+			{@const isActive =
+				selectedVersion !== null
+					? version.version === selectedVersion
+					: version.version === currentVersion}
 			{@const isCurrent = version.version === currentVersion}
 			<button
 				type="button"

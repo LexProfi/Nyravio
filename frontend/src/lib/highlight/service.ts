@@ -66,10 +66,7 @@ function extractInnerHtml(html: string): string {
  * Returns the inner HTML content (without <pre>/<code> wrapper) ready for {@html} rendering.
  * Returns null if the language is not supported.
  */
-export async function highlightCode(
-	code: string,
-	language: string | null
-): Promise<string | null> {
+export async function highlightCode(code: string, language: string | null): Promise<string | null> {
 	if (!language) return null;
 
 	const lang = language.toLowerCase();

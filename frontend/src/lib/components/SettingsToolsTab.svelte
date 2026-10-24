@@ -506,7 +506,10 @@
 								</div>
 								<div class="panel-body">
 									{#each discoveryResult.data.tools as tool (tool.name)}
-										{@const serverDisplayName = personalToolServerStore.servers.find((s) => s.id === discoveryResult!.serverId)?.displayName ?? ''}
+										{@const serverDisplayName =
+											personalToolServerStore.servers.find(
+												(s) => s.id === discoveryResult!.serverId
+											)?.displayName ?? ''}
 										<div class="discovered-tool">
 											<div class="discovered-tool-header">
 												<span class="discovered-tool-name">{tool.name}</span>
@@ -528,7 +531,12 @@
 												<select
 													class="trust-select"
 													value={getTrustForTool(serverDisplayName, tool.name)}
-													onchange={(e) => handleTrustChange(serverDisplayName, tool.name, (e.currentTarget as HTMLSelectElement).value as TrustLevel)}
+													onchange={(e) =>
+														handleTrustChange(
+															serverDisplayName,
+															tool.name,
+															(e.currentTarget as HTMLSelectElement).value as TrustLevel
+														)}
 												>
 													<option value="ASK">Ask every time</option>
 													<option value="SESSION">Per conversation</option>
@@ -573,7 +581,9 @@
 			<div class="trust-section">
 				<div class="trust-section-header">
 					<span class="trust-section-title">Trust preferences</span>
-					<span class="trust-section-count">{trustPreferences.length} tool{trustPreferences.length !== 1 ? 's' : ''}</span>
+					<span class="trust-section-count"
+						>{trustPreferences.length} tool{trustPreferences.length !== 1 ? 's' : ''}</span
+					>
 				</div>
 				<p class="trust-section-desc">
 					Tools with "Always allow" or "Per conversation" trust skip the approval prompt.

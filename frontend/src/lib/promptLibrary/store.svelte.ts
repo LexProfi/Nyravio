@@ -13,11 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type {
-	PromptTemplate,
-	CreatePromptRequest,
-	UpdatePromptRequest
-} from './types.ts';
+import type { PromptTemplate, CreatePromptRequest, UpdatePromptRequest } from './types.ts';
 import * as promptApi from './api.ts';
 
 let prompts: PromptTemplate[] = $state([]);
@@ -53,10 +49,7 @@ function extractVariableNames(systemComponent?: string, userComponent?: string):
 	return names;
 }
 
-function substituteVariables(
-	text: string,
-	values: Record<string, string>
-): string {
+function substituteVariables(text: string, values: Record<string, string>): string {
 	return text.replace(VARIABLE_PATTERN, (_match, name: string) => {
 		const lower = name.toLowerCase();
 		for (const [key, val] of Object.entries(values)) {
@@ -210,18 +203,42 @@ function clearOnLogout() {
 }
 
 export const promptLibraryStore = {
-	get prompts(): PromptTemplate[] { return prompts; },
-	get categories(): string[] { return categories; },
-	get featured(): PromptTemplate[] { return featured; },
-	get isLoading(): boolean { return isLoading; },
-	get error(): string | null { return error; },
-	get totalElements(): number { return totalElements; },
-	get totalPages(): number { return totalPages; },
-	get currentPage(): number { return currentPage; },
-	get pageSize(): number { return pageSize; },
-	get searchQuery(): string { return searchQuery; },
-	get categoryFilter(): string { return categoryFilter; },
-	get pendingSystemComponent(): string | null { return pendingSystemComponent; },
+	get prompts(): PromptTemplate[] {
+		return prompts;
+	},
+	get categories(): string[] {
+		return categories;
+	},
+	get featured(): PromptTemplate[] {
+		return featured;
+	},
+	get isLoading(): boolean {
+		return isLoading;
+	},
+	get error(): string | null {
+		return error;
+	},
+	get totalElements(): number {
+		return totalElements;
+	},
+	get totalPages(): number {
+		return totalPages;
+	},
+	get currentPage(): number {
+		return currentPage;
+	},
+	get pageSize(): number {
+		return pageSize;
+	},
+	get searchQuery(): string {
+		return searchQuery;
+	},
+	get categoryFilter(): string {
+		return categoryFilter;
+	},
+	get pendingSystemComponent(): string | null {
+		return pendingSystemComponent;
+	},
 	loadPrompts,
 	loadPromptsForSlash,
 	loadCategories,

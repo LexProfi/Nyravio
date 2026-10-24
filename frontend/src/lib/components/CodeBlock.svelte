@@ -58,14 +58,17 @@
 	});
 
 	const searchHighlighted = $derived(
-		searchQuery
-			? searchHighlightCode(code, searchQuery, matchStartIndex, activeMatchIndex)
-			: null
+		searchQuery ? searchHighlightCode(code, searchQuery, matchStartIndex, activeMatchIndex) : null
 	);
 
 	const searchOverShiki = $derived.by(() => {
 		if (!searchQuery || !highlightedHtml) return null;
-		const result = highlightHtmlText(highlightedHtml, searchQuery, matchStartIndex, activeMatchIndex);
+		const result = highlightHtmlText(
+			highlightedHtml,
+			searchQuery,
+			matchStartIndex,
+			activeMatchIndex
+		);
 		return result.matchCount > 0 ? result : null;
 	});
 

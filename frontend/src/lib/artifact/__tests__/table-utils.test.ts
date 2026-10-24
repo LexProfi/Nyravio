@@ -69,10 +69,7 @@ describe('parseTableContent', () => {
 	});
 
 	it('handles missing fields in objects (extra keys from first object)', () => {
-		const input = JSON.stringify([
-			{ a: '1', b: '2', c: '3' },
-			{ a: '4' }
-		]);
+		const input = JSON.stringify([{ a: '1', b: '2', c: '3' }, { a: '4' }]);
 		const result = parseTableContent(input);
 		expect(result.columns).toEqual(['a', 'b', 'c']);
 		expect(result.rows[1]).toEqual(['4', '', '']);
@@ -152,7 +149,11 @@ describe('sortRows', () => {
 	});
 
 	it('handles empty values gracefully', () => {
-		const withEmpty = [['', '5'], ['A', ''], ['B', '10']];
+		const withEmpty = [
+			['', '5'],
+			['A', ''],
+			['B', '10']
+		];
 		const result = sortRows(withEmpty, 0, 'asc');
 		expect(result[0][0]).toBe('');
 	});
@@ -239,7 +240,13 @@ describe('paginateRows', () => {
 
 describe('exportAsCsv', () => {
 	it('produces valid CSV', () => {
-		const csv = exportAsCsv(['Name', 'City'], [['Alice', 'New York'], ['Bob', 'LA']]);
+		const csv = exportAsCsv(
+			['Name', 'City'],
+			[
+				['Alice', 'New York'],
+				['Bob', 'LA']
+			]
+		);
 		const lines = csv.split('\n');
 		expect(lines[0]).toBe('Name,City');
 		expect(lines[1]).toBe('Alice,New York');
@@ -284,7 +291,13 @@ describe('exportAsJson', () => {
 
 describe('exportAsTabSeparated', () => {
 	it('produces TSV', () => {
-		const tsv = exportAsTabSeparated(['A', 'B'], [['1', '2'], ['3', '4']]);
+		const tsv = exportAsTabSeparated(
+			['A', 'B'],
+			[
+				['1', '2'],
+				['3', '4']
+			]
+		);
 		const lines = tsv.split('\n');
 		expect(lines[0]).toBe('A\tB');
 		expect(lines[1]).toBe('1\t2');

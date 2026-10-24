@@ -97,11 +97,7 @@ export function filterRows(rows: string[][], query: string): string[][] {
 	return rows.filter((row) => row.some((cell) => cell.toLowerCase().includes(lower)));
 }
 
-export function paginateRows(
-	rows: string[][],
-	page: number,
-	pageSize: number
-): PaginationResult {
+export function paginateRows(rows: string[][], page: number, pageSize: number): PaginationResult {
 	const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
 	const safePage = Math.min(Math.max(0, page), totalPages - 1);
 	const start = safePage * pageSize;
@@ -118,7 +114,9 @@ function escapeCsvField(value: string): string {
 
 export function exportAsCsv(columns: string[], rows: string[][]): string {
 	const header = columns.map(escapeCsvField).join(',');
-	const body = rows.map((row) => columns.map((_, i) => escapeCsvField(i < row.length ? row[i] : '')).join(',')).join('\n');
+	const body = rows
+		.map((row) => columns.map((_, i) => escapeCsvField(i < row.length ? row[i] : '')).join(','))
+		.join('\n');
 	return header + '\n' + body;
 }
 

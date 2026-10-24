@@ -50,9 +50,7 @@
 		const names = extractedVars;
 		const prev = untrack(() => formVariables);
 		formVariables = names.map((name) => {
-			const existing = prev.find(
-				(v) => v.name.toLowerCase() === name.toLowerCase()
-			);
+			const existing = prev.find((v) => v.name.toLowerCase() === name.toLowerCase());
 			return existing ?? { name, label: null, description: null, defaultValue: null };
 		});
 	});
@@ -177,17 +175,23 @@
 
 	function visibilityLabel(v: PromptVisibility): string {
 		switch (v) {
-			case 'PRIVATE': return 'Private';
-			case 'PROJECT': return 'Project';
-			case 'TENANT': return 'Organization';
+			case 'PRIVATE':
+				return 'Private';
+			case 'PROJECT':
+				return 'Project';
+			case 'TENANT':
+				return 'Organization';
 		}
 	}
 
 	function visibilityClass(v: PromptVisibility): string {
 		switch (v) {
-			case 'PRIVATE': return 'badge-private';
-			case 'PROJECT': return 'badge-project';
-			case 'TENANT': return 'badge-tenant';
+			case 'PRIVATE':
+				return 'badge-private';
+			case 'PROJECT':
+				return 'badge-project';
+			case 'TENANT':
+				return 'badge-tenant';
 		}
 	}
 </script>
@@ -196,9 +200,7 @@
 	<header class="prompts-header">
 		<div class="prompts-header-top">
 			<h1>Prompt Library</h1>
-			<Button variant="primary" size="sm" onclick={openCreateForm}>
-				New prompt
-			</Button>
+			<Button variant="primary" size="sm" onclick={openCreateForm}>New prompt</Button>
 		</div>
 
 		<div class="prompts-filters">
@@ -239,20 +241,22 @@
 		<div class="prompts-empty">
 			{#if promptLibraryStore.searchQuery || promptLibraryStore.categoryFilter}
 				<p>No prompts match your filters.</p>
-				<Button variant="secondary" size="sm" onclick={() => {
-					searchInput = '';
-					categorySelectValue = '';
-					promptLibraryStore.setSearch('');
-					promptLibraryStore.setCategoryFilter('');
-					promptLibraryStore.loadPrompts(0);
-				}}>
+				<Button
+					variant="secondary"
+					size="sm"
+					onclick={() => {
+						searchInput = '';
+						categorySelectValue = '';
+						promptLibraryStore.setSearch('');
+						promptLibraryStore.setCategoryFilter('');
+						promptLibraryStore.loadPrompts(0);
+					}}
+				>
 					Clear filters
 				</Button>
 			{:else}
 				<p>No prompts yet. Create your first prompt to get started.</p>
-				<Button variant="primary" size="sm" onclick={openCreateForm}>
-					Create prompt
-				</Button>
+				<Button variant="primary" size="sm" onclick={openCreateForm}>Create prompt</Button>
 			{/if}
 		</div>
 	{:else}
@@ -318,7 +322,9 @@
 							</button>
 							<button
 								class="prompt-action-btn prompt-action-danger"
-								onclick={() => { deleteTarget = prompt; }}
+								onclick={() => {
+									deleteTarget = prompt;
+								}}
 								aria-label="Delete prompt"
 							>
 								Delete
@@ -354,7 +360,14 @@
 </div>
 
 {#if showEditor}
-	<div class="editor-overlay" role="dialog" aria-modal="true" aria-label="Prompt editor" tabindex="-1" onkeydown={handleEditorKeydown}>
+	<div
+		class="editor-overlay"
+		role="dialog"
+		aria-modal="true"
+		aria-label="Prompt editor"
+		tabindex="-1"
+		onkeydown={handleEditorKeydown}
+	>
 		<div class="editor-panel">
 			<header class="editor-header">
 				<h2>{editingPrompt ? 'Edit Prompt' : 'New Prompt'}</h2>
@@ -363,7 +376,13 @@
 				</button>
 			</header>
 
-			<form class="editor-form" onsubmit={(e) => { e.preventDefault(); handleSubmit(); }}>
+			<form
+				class="editor-form"
+				onsubmit={(e) => {
+					e.preventDefault();
+					handleSubmit();
+				}}
+			>
 				<div class="editor-field">
 					<label for="prompt-title">Title</label>
 					<input
@@ -382,8 +401,7 @@
 						id="prompt-description"
 						bind:value={formDescription}
 						placeholder="What this prompt does and when to use it"
-						rows={2}
-					></textarea>
+						rows={2}></textarea>
 				</div>
 
 				<div class="editor-field">
@@ -418,8 +436,7 @@
 						id="prompt-system"
 						bind:value={formSystemComponent}
 						placeholder="Instructions injected as a system message"
-						rows={4}
-					></textarea>
+						rows={4}></textarea>
 				</div>
 
 				<div class="editor-field">
@@ -428,8 +445,7 @@
 						id="prompt-user"
 						bind:value={formUserComponent}
 						placeholder="Text inserted into the message input"
-						rows={4}
-					></textarea>
+						rows={4}></textarea>
 				</div>
 
 				{#if formVariables.length > 0}
@@ -466,9 +482,7 @@
 				{/if}
 
 				<div class="editor-actions">
-					<Button variant="secondary" size="sm" onclick={closeEditor} type="button">
-						Cancel
-					</Button>
+					<Button variant="secondary" size="sm" onclick={closeEditor} type="button">Cancel</Button>
 					<Button variant="primary" size="sm" type="submit" loading={saving}>
 						{editingPrompt ? 'Save changes' : 'Create prompt'}
 					</Button>
@@ -485,7 +499,9 @@
 	confirmLabel="Delete"
 	variant="destructive"
 	onconfirm={handleDelete}
-	oncancel={() => { deleteTarget = null; }}
+	oncancel={() => {
+		deleteTarget = null;
+	}}
 />
 
 <style>
@@ -714,7 +730,9 @@
 		color: var(--color-text-secondary);
 		font-size: var(--font-size-xs);
 		cursor: pointer;
-		transition: color 0.15s ease, background 0.15s ease;
+		transition:
+			color 0.15s ease,
+			background 0.15s ease;
 	}
 
 	.prompt-action-btn:hover {

@@ -97,7 +97,10 @@ describe('DataTableRenderer', () => {
 	});
 
 	it('sorts rows when column header is clicked', async () => {
-		const { container } = render(DataTableRenderer, { content: validObjectData, isStreaming: false });
+		const { container } = render(DataTableRenderer, {
+			content: validObjectData,
+			isStreaming: false
+		});
 		const sortBtn = screen.getByLabelText('Sort by name');
 		await fireEvent.click(sortBtn);
 		const cells = container.querySelectorAll('tbody td:first-child');
@@ -111,7 +114,10 @@ describe('DataTableRenderer', () => {
 	});
 
 	it('filters rows when search query is entered', async () => {
-		const { container } = render(DataTableRenderer, { content: validObjectData, isStreaming: false });
+		const { container } = render(DataTableRenderer, {
+			content: validObjectData,
+			isStreaming: false
+		});
 		const input = screen.getByPlaceholderText('Filter rows...');
 		await fireEvent.input(input, { target: { value: 'Alice' } });
 		const rows = container.querySelectorAll('tbody tr');
@@ -136,7 +142,8 @@ describe('DataTableRenderer', () => {
 		const copyBtn = screen.getByLabelText('Copy table');
 		await fireEvent.click(copyBtn);
 		expect(navigator.clipboard.writeText).toHaveBeenCalled();
-		const callArg = (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
+		const callArg = (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mock
+			.calls[0][0] as string;
 		expect(callArg).toContain('name\tage\tcity');
 	});
 

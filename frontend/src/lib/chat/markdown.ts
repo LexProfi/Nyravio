@@ -150,11 +150,7 @@ export function renderMarkdown(source: string): ParseResult {
 		}
 
 		// GFM tables: detect header | separator | body rows
-		if (
-			isTableHeaderLine(line) &&
-			i + 1 < lines.length &&
-			isTableSeparatorLine(lines[i + 1])
-		) {
+		if (isTableHeaderLine(line) && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1])) {
 			const tableResult = parseTable(lines, i);
 			htmlParts.push(tableResult.html);
 			i = tableResult.nextIndex;

@@ -61,9 +61,7 @@
 	);
 	const canvasDocked = $derived(canvasMode === 'docked');
 	const canvasMaximized = $derived(canvasMode === 'maximized');
-	const useDockedLayout = $derived(
-		(canvasDocked || canvasMode === 'minimized') && isDesktop
-	);
+	const useDockedLayout = $derived((canvasDocked || canvasMode === 'minimized') && isDesktop);
 	const useModalCanvas = $derived(
 		canvasVisible && !canvasMaximized && !isDesktop && canvasMode !== 'minimized'
 	);
@@ -71,7 +69,9 @@
 	const chatColumnStyle = $derived(
 		useFlexRatios ? `flex: ${1 - artifactStore.canvasWidthRatio}` : ''
 	);
-	const canvasColumnStyle = $derived(useFlexRatios ? `flex: ${artifactStore.canvasWidthRatio}` : '');
+	const canvasColumnStyle = $derived(
+		useFlexRatios ? `flex: ${artifactStore.canvasWidthRatio}` : ''
+	);
 
 	function handleCanvasRatioChange(ratio: number) {
 		artifactStore.setCanvasWidthRatio(ratio);
@@ -366,7 +366,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="chat-page-wrapper" class:split={useDockedLayout}>
-	{#if !(useModalCanvas)}
+	{#if !useModalCanvas}
 		<div
 			class="chat-column"
 			class:hidden-by-maximized={canvasMaximized}

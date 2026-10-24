@@ -51,9 +51,7 @@
 		}
 	});
 
-	const filtered = $derived(
-		parsed.data ? filterRows(parsed.data.rows, searchQuery) : []
-	);
+	const filtered = $derived(parsed.data ? filterRows(parsed.data.rows, searchQuery) : []);
 
 	const sorted = $derived(
 		sortColumn !== null ? sortRows(filtered, sortColumn, sortDirection) : filtered
@@ -181,10 +179,7 @@
 					</button>
 					{#if showExportMenu}
 						<!-- svelte-ignore a11y_no_static_element_interactions -->
-						<div
-							class="export-menu"
-							onmousedown={(e) => e.stopPropagation()}
-						>
+						<div class="export-menu" onmousedown={(e) => e.stopPropagation()}>
 							<button type="button" class="export-menu-item" onclick={downloadCsv}>
 								Download CSV
 							</button>
@@ -278,11 +273,33 @@
 									<span class="col-name">{col}</span>
 									<span class="sort-indicator" aria-hidden="true">
 										{#if sortColumn === colIdx && sortDirection === 'asc'}
-											<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15" /></svg>
+											<svg
+												width="10"
+												height="10"
+												viewBox="0 0 24 24"
+												fill="none"
+												stroke="currentColor"
+												stroke-width="2.5"><polyline points="18 15 12 9 6 15" /></svg
+											>
 										{:else if sortColumn === colIdx && sortDirection === 'desc'}
-											<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9" /></svg>
+											<svg
+												width="10"
+												height="10"
+												viewBox="0 0 24 24"
+												fill="none"
+												stroke="currentColor"
+												stroke-width="2.5"><polyline points="6 9 12 15 18 9" /></svg
+											>
 										{:else}
-											<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" opacity="0.3"><polyline points="18 15 12 9 6 15" /></svg>
+											<svg
+												width="10"
+												height="10"
+												viewBox="0 0 24 24"
+												fill="none"
+												stroke="currentColor"
+												stroke-width="2"
+												opacity="0.3"><polyline points="18 15 12 9 6 15" /></svg
+											>
 										{/if}
 									</span>
 								</button>
@@ -327,7 +344,17 @@
 						disabled={currentPage === 0}
 						aria-label="First page"
 					>
-						<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="11 17 6 12 11 7" /><polyline points="18 17 13 12 18 7" /></svg>
+						<svg
+							width="12"
+							height="12"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							><polyline points="11 17 6 12 11 7" /><polyline points="18 17 13 12 18 7" /></svg
+						>
 					</button>
 					<button
 						type="button"
@@ -336,7 +363,16 @@
 						disabled={currentPage === 0}
 						aria-label="Previous page"
 					>
-						<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6" /></svg>
+						<svg
+							width="12"
+							height="12"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"><polyline points="15 18 9 12 15 6" /></svg
+						>
 					</button>
 					<span class="page-label">
 						{currentPage + 1} / {paginated.totalPages}
@@ -348,7 +384,16 @@
 						disabled={currentPage >= paginated.totalPages - 1}
 						aria-label="Next page"
 					>
-						<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6" /></svg>
+						<svg
+							width="12"
+							height="12"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"><polyline points="9 18 15 12 9 6" /></svg
+						>
 					</button>
 					<button
 						type="button"
@@ -357,7 +402,17 @@
 						disabled={currentPage >= paginated.totalPages - 1}
 						aria-label="Last page"
 					>
-						<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="13 17 18 12 13 7" /><polyline points="6 17 11 12 6 7" /></svg>
+						<svg
+							width="12"
+							height="12"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							><polyline points="13 17 18 12 13 7" /><polyline points="6 17 11 12 6 7" /></svg
+						>
 					</button>
 				</div>
 			</div>

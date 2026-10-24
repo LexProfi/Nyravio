@@ -125,9 +125,10 @@
 				<!-- eslint-disable-next-line svelte/no-at-html-tags -- XSS-safe: shiki generates only span tags with style attributes from code tokens -->
 				<pre class="syntax-hl"><code>{@html highlightedHtml}</code></pre>
 			{:else}
-				<pre><code>{code}{#if isStreaming}<span
-								class="streaming-cursor"
-								aria-hidden="true"></span>{/if}</code></pre>
+				<pre><code
+						>{code}{#if isStreaming}<span class="streaming-cursor" aria-hidden="true"
+							></span>{/if}</code
+					></pre>
 			{/if}
 		</div>
 	</div>

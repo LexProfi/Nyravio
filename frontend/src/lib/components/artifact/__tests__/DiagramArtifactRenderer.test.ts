@@ -75,7 +75,10 @@ describe('DiagramArtifactRenderer', () => {
 	});
 
 	it('renders SVG when not streaming and render succeeds', async () => {
-		mockRenderDiagram.mockResolvedValue({ svg: '<svg data-testid="rendered">ok</svg>', error: null });
+		mockRenderDiagram.mockResolvedValue({
+			svg: '<svg data-testid="rendered">ok</svg>',
+			error: null
+		});
 		const { container } = render(DiagramArtifactRenderer, {
 			content: 'graph TD; A-->B',
 			isStreaming: false

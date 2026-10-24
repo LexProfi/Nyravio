@@ -73,7 +73,12 @@
 	}
 </script>
 
-<div class="tool-call-block" class:expanded class:failed={isFailed} class:awaiting-approval={isAwaitingApproval}>
+<div
+	class="tool-call-block"
+	class:expanded
+	class:failed={isFailed}
+	class:awaiting-approval={isAwaitingApproval}
+>
 	<button
 		type="button"
 		class="tool-header"
@@ -162,12 +167,7 @@
 			{/if}
 
 			{#if isAwaitingApproval && approval && onapprove && onreject && oncancelall}
-				<ToolApprovalPanel
-					{approval}
-					{onapprove}
-					{onreject}
-					{oncancelall}
-				/>
+				<ToolApprovalPanel {approval} {onapprove} {onreject} {oncancelall} />
 			{:else if !toolCall.result && !toolCall.error && isRunning}
 				<div class="detail-section">
 					<span class="detail-empty">Awaiting result…</span>

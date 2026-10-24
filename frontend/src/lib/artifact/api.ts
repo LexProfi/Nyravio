@@ -24,9 +24,7 @@ export async function fetchArtifact(artifactId: string): Promise<ArtifactFull> {
 	return api.get<ArtifactFull>(`/api/artifacts/${artifactId}`);
 }
 
-export async function fetchArtifactVersions(
-	artifactId: string
-): Promise<ArtifactVersionSummary[]> {
+export async function fetchArtifactVersions(artifactId: string): Promise<ArtifactVersionSummary[]> {
 	return api.get<ArtifactVersionSummary[]>(`/api/artifacts/${artifactId}/versions`);
 }
 

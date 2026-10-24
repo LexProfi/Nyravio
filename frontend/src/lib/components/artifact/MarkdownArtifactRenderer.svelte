@@ -181,7 +181,8 @@
 			{@html rendered.html}{#if isStreaming}<span
 					class="streaming-cursor"
 					aria-hidden="true"
-					aria-live="off"></span>{/if}
+					aria-live="off"
+				></span>{/if}
 		</div>
 	{/if}
 </div>

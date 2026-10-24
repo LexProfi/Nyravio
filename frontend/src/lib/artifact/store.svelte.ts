@@ -212,7 +212,9 @@ function getArtifactsForMessage(messageId: string): ArtifactSummary[] {
 	return [];
 }
 
-function getCurrentThreadArtifacts(threadId: string | null): (ArtifactSummary | StreamingArtifact)[] {
+function getCurrentThreadArtifacts(
+	threadId: string | null
+): (ArtifactSummary | StreamingArtifact)[] {
 	if (!threadId) return [];
 	const persisted = artifacts.get(threadId) ?? [];
 	const streaming: StreamingArtifact[] = [];

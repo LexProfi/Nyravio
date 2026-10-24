@@ -15,11 +15,7 @@
 
 import { api } from '#lib/api/client.ts';
 import type { PageResponse } from '#lib/api/types.ts';
-import type {
-	PromptTemplate,
-	CreatePromptRequest,
-	UpdatePromptRequest
-} from './types.ts';
+import type { PromptTemplate, CreatePromptRequest, UpdatePromptRequest } from './types.ts';
 
 const BASE = '/api/prompts';
 

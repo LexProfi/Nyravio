@@ -69,10 +69,15 @@
 
 	const sizeEstimate = $derived.by(() => {
 		const trimmed = content.trim();
-		if (!trimmed.startsWith('data:') && !/^[A-Za-z0-9+/\n\r]+=*$/.test(trimmed.replace(/\s/g, ''))) {
+		if (
+			!trimmed.startsWith('data:') &&
+			!/^[A-Za-z0-9+/\n\r]+=*$/.test(trimmed.replace(/\s/g, ''))
+		) {
 			return '';
 		}
-		const b64 = trimmed.startsWith('data:') ? trimmed.split(',')[1] ?? '' : trimmed.replace(/\s/g, '');
+		const b64 = trimmed.startsWith('data:')
+			? (trimmed.split(',')[1] ?? '')
+			: trimmed.replace(/\s/g, '');
 		const bytes = Math.ceil((b64.length * 3) / 4);
 		if (bytes < 1024) return `${bytes} B`;
 		if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -308,7 +313,9 @@
 				onload={onImageLoad}
 				onerror={onImageError}
 				onclick={openLightbox}
-				onkeydown={(e) => { if (e.key === 'Enter') openLightbox(); }}
+				onkeydown={(e) => {
+					if (e.key === 'Enter') openLightbox();
+				}}
 				tabindex="0"
 				role="button"
 				aria-label="Open in lightbox"
@@ -350,18 +357,62 @@
 		</div>
 		<div class="lightbox-controls">
 			<button type="button" class="lightbox-btn" onclick={zoomOut} aria-label="Zoom out">
-				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12" /></svg>
+				<svg
+					width="16"
+					height="16"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12" /></svg
+				>
 			</button>
 			<span class="zoom-label">{zoomPercent}</span>
 			<button type="button" class="lightbox-btn" onclick={zoomIn} aria-label="Zoom in">
-				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+				<svg
+					width="16"
+					height="16"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg
+				>
 			</button>
 			<button type="button" class="lightbox-btn" onclick={resetZoom} aria-label="Reset zoom">
-				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg>
+				<svg
+					width="16"
+					height="16"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg
+				>
 			</button>
 			<div class="lightbox-separator"></div>
-			<button type="button" class="lightbox-btn" onclick={closeLightbox} aria-label="Close lightbox">
-				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+			<button
+				type="button"
+				class="lightbox-btn"
+				onclick={closeLightbox}
+				aria-label="Close lightbox"
+			>
+				<svg
+					width="16"
+					height="16"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg
+				>
 			</button>
 		</div>
 	</div>

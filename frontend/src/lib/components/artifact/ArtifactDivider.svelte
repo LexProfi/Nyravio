@@ -13,10 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	let {
-		ratio,
-		onratiochange
-	}: { ratio: number; onratiochange: (r: number) => void } = $props();
+	let { ratio, onratiochange }: { ratio: number; onratiochange: (r: number) => void } = $props();
 
 	let dragging = $state(false);
 	let containerWidth = 0;

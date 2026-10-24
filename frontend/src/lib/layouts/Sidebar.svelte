@@ -250,11 +250,7 @@
 					</svg>
 					Memory
 				</button>
-				<button
-					class="sidebar-action-btn"
-					onclick={handlePrompts}
-					aria-label="Prompt library"
-				>
+				<button class="sidebar-action-btn" onclick={handlePrompts} aria-label="Prompt library">
 					<svg
 						width="16"
 						height="16"

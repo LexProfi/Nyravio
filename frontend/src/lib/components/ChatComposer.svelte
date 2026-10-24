@@ -53,9 +53,9 @@
 
 	const filteredPrompts = $derived(
 		showSlashOverlay
-			? promptLibraryStore.prompts.filter((p) =>
-					!slashFilter || p.title.toLowerCase().includes(slashFilter.toLowerCase())
-				).slice(0, 15)
+			? promptLibraryStore.prompts
+					.filter((p) => !slashFilter || p.title.toLowerCase().includes(slashFilter.toLowerCase()))
+					.slice(0, 15)
 			: []
 	);
 
@@ -262,18 +262,39 @@
 				class="system-injection-badge"
 				role="button"
 				tabindex="0"
-				onclick={() => { showSystemPreview = !showSystemPreview; }}
-				onkeydown={(e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showSystemPreview = !showSystemPreview; } }}
+				onclick={() => {
+					showSystemPreview = !showSystemPreview;
+				}}
+				onkeydown={(e: KeyboardEvent) => {
+					if (e.key === 'Enter' || e.key === ' ') {
+						e.preventDefault();
+						showSystemPreview = !showSystemPreview;
+					}
+				}}
 				aria-label="System prompt attached"
 				aria-expanded={showSystemPreview}
 			>
-				<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-					<path d="M12 2L2 7l10 5 10-5-10-5z" /><path d="M2 17l10 5 10-5" /><path d="M2 12l10 5 10-5" />
+				<svg
+					width="14"
+					height="14"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					aria-hidden="true"
+				>
+					<path d="M12 2L2 7l10 5 10-5-10-5z" /><path d="M2 17l10 5 10-5" /><path
+						d="M2 12l10 5 10-5"
+					/>
 				</svg>
 				System prompt attached
 				<button
 					class="system-injection-remove"
-					onclick={(e: MouseEvent) => { e.stopPropagation(); promptLibraryStore.clearPendingSystemComponent(); showSystemPreview = false; }}
+					onclick={(e: MouseEvent) => {
+						e.stopPropagation();
+						promptLibraryStore.clearPendingSystemComponent();
+						showSystemPreview = false;
+					}}
 					aria-label="Remove system prompt"
 				>
 					&times;
@@ -296,14 +317,22 @@
 					role="option"
 					aria-selected={i === slashIndex}
 					onclick={() => selectPrompt(prompt)}
-					onmouseenter={() => { slashIndex = i; }}
+					onmouseenter={() => {
+						slashIndex = i;
+					}}
 				>
 					<span class="slash-item-title">{prompt.title}</span>
 					{#if prompt.variables.length > 0}
-						<span class="slash-item-vars">{prompt.variables.length} var{prompt.variables.length !== 1 ? 's' : ''}</span>
+						<span class="slash-item-vars"
+							>{prompt.variables.length} var{prompt.variables.length !== 1 ? 's' : ''}</span
+						>
 					{/if}
 					<span class="slash-item-badge slash-badge-{prompt.visibility.toLowerCase()}">
-						{prompt.visibility === 'PRIVATE' ? 'Private' : prompt.visibility === 'PROJECT' ? 'Project' : 'Org'}
+						{prompt.visibility === 'PRIVATE'
+							? 'Private'
+							: prompt.visibility === 'PROJECT'
+								? 'Project'
+								: 'Org'}
 					</span>
 				</button>
 			{/each}
@@ -387,13 +416,30 @@
 </div>
 
 {#if showVariableForm && selectedPrompt}
-	<div class="variable-form-overlay" role="dialog" aria-modal="true" aria-label="Fill in prompt variables" tabindex="-1" onkeydown={(e: KeyboardEvent) => { if (e.key === 'Escape') cancelVariableForm(); }}>
+	<div
+		class="variable-form-overlay"
+		role="dialog"
+		aria-modal="true"
+		aria-label="Fill in prompt variables"
+		tabindex="-1"
+		onkeydown={(e: KeyboardEvent) => {
+			if (e.key === 'Escape') cancelVariableForm();
+		}}
+	>
 		<div class="variable-form-panel">
 			<header class="variable-form-header">
 				<h3>{selectedPrompt.title}</h3>
-				<button class="variable-form-close" onclick={cancelVariableForm} aria-label="Cancel">&times;</button>
+				<button class="variable-form-close" onclick={cancelVariableForm} aria-label="Cancel"
+					>&times;</button
+				>
 			</header>
-			<form class="variable-form-body" onsubmit={(e) => { e.preventDefault(); submitVariableForm(); }}>
+			<form
+				class="variable-form-body"
+				onsubmit={(e) => {
+					e.preventDefault();
+					submitVariableForm();
+				}}
+			>
 				{#each selectedPrompt.variables as variable (variable.name)}
 					<div class="variable-form-field">
 						<label for="var-{variable.name}">
@@ -411,7 +457,9 @@
 					</div>
 				{/each}
 				<div class="variable-form-actions">
-					<button type="button" class="variable-form-cancel" onclick={cancelVariableForm}>Cancel</button>
+					<button type="button" class="variable-form-cancel" onclick={cancelVariableForm}
+						>Cancel</button
+					>
 					<button type="submit" class="variable-form-submit">Apply</button>
 				</div>
 			</form>

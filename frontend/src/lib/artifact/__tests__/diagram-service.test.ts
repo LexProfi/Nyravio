@@ -85,9 +85,7 @@ describe('updateMermaidTheme', () => {
 		await renderDiagram('graph TD; A-->B');
 		mockInitialize.mockClear();
 		await updateMermaidTheme(true);
-		expect(mockInitialize).toHaveBeenCalledWith(
-			expect.objectContaining({ theme: 'dark' })
-		);
+		expect(mockInitialize).toHaveBeenCalledWith(expect.objectContaining({ theme: 'dark' }));
 	});
 
 	it('re-initializes with default theme for light', async () => {
@@ -95,8 +93,6 @@ describe('updateMermaidTheme', () => {
 		await renderDiagram('graph TD; A-->B');
 		mockInitialize.mockClear();
 		await updateMermaidTheme(false);
-		expect(mockInitialize).toHaveBeenCalledWith(
-			expect.objectContaining({ theme: 'default' })
-		);
+		expect(mockInitialize).toHaveBeenCalledWith(expect.objectContaining({ theme: 'default' }));
 	});
 });

@@ -132,9 +132,7 @@
 	const selectedVersion = $derived(artifactStore.selectedVersion);
 	const activeArtifactIdForVersions = $derived(artifactStore.activeArtifactId);
 	const versions = $derived(
-		activeArtifactIdForVersions
-			? artifactStore.getVersions(activeArtifactIdForVersions)
-			: []
+		activeArtifactIdForVersions ? artifactStore.getVersions(activeArtifactIdForVersions) : []
 	);
 	const currentVersion = $derived(
 		activeEntry && 'version' in activeEntry ? activeEntry.version : 1
@@ -148,7 +146,9 @@
 		return artifactStore.getVersionContent(artId, ver);
 	});
 
-	const effectiveContent = $derived(selectedVersion !== null ? (versionContent ?? '') : displayContent);
+	const effectiveContent = $derived(
+		selectedVersion !== null ? (versionContent ?? '') : displayContent
+	);
 	const isViewingHistory = $derived(selectedVersion !== null);
 	const showVersionBtn = $derived(
 		activeEntry && !('isComplete' in activeEntry) && currentVersion > 1
@@ -259,7 +259,7 @@
 			interactive_component: '.html',
 			vector_graphic: '.svg'
 		};
-		const ext = activeType ? extensionMap[activeType] ?? '.txt' : '.txt';
+		const ext = activeType ? (extensionMap[activeType] ?? '.txt') : '.txt';
 		const blob = new Blob([displayContent], { type: 'text/plain;charset=utf-8' });
 		const url = URL.createObjectURL(blob);
 		const a = document.createElement('a');
@@ -304,11 +304,7 @@
 	});
 </script>
 
-<div
-	class="canvas-panel"
-	class:maximized={isMaximized}
-	class:minimized={isMinimized}
->
+<div class="canvas-panel" class:maximized={isMaximized} class:minimized={isMinimized}>
 	{#if isMinimized}
 		<!-- Minimized strip: just icons -->
 		<div class="minimized-strip">
@@ -554,50 +550,70 @@
 
 		{#if canSendToChat}
 			<div class="canvas-actions" role="toolbar" aria-label="Artifact actions">
-				<button
-					type="button"
-					class="action-btn"
-					onclick={handleSendToChat}
-					title="Send to chat"
-				>
-					<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+				<button type="button" class="action-btn" onclick={handleSendToChat} title="Send to chat">
+					<svg
+						width="14"
+						height="14"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
 						<line x1="22" y1="2" x2="11" y2="13" />
 						<polygon points="22 2 15 22 11 13 2 9 22 2" />
 					</svg>
 					<span>Send to chat</span>
 				</button>
-				<button
-					type="button"
-					class="action-btn"
-					onclick={handleAskToModify}
-					title="Ask to modify"
-				>
-					<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+				<button type="button" class="action-btn" onclick={handleAskToModify} title="Ask to modify">
+					<svg
+						width="14"
+						height="14"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
 						<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
 						<path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
 					</svg>
 					<span>Modify</span>
 				</button>
-				<button
-					type="button"
-					class="action-btn"
-					onclick={handleExplain}
-					title="Explain"
-				>
-					<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+				<button type="button" class="action-btn" onclick={handleExplain} title="Explain">
+					<svg
+						width="14"
+						height="14"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
 						<circle cx="12" cy="12" r="10" />
 						<path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
 						<line x1="12" y1="17" x2="12.01" y2="17" />
 					</svg>
 					<span>Explain</span>
 				</button>
-				<button
-					type="button"
-					class="action-btn"
-					onclick={handleContinue}
-					title="Continue"
-				>
-					<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+				<button type="button" class="action-btn" onclick={handleContinue} title="Continue">
+					<svg
+						width="14"
+						height="14"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
 						<polyline points="13 17 18 12 13 7" />
 						<polyline points="6 17 11 12 6 7" />
 					</svg>
@@ -666,10 +682,10 @@
 							<div class="fallback-header">
 								<span class="fallback-type-label">{activeType ?? 'artifact'}</span>
 							</div>
-							<pre class="fallback-content">{effectiveContent}{#if isStreaming && !isViewingHistory}<span
+							<pre
+								class="fallback-content">{effectiveContent}{#if isStreaming && !isViewingHistory}<span
 										class="streaming-cursor"
-										aria-hidden="true"
-									></span>{/if}</pre>
+										aria-hidden="true"></span>{/if}</pre>
 						</div>
 					{/if}
 				{:else}
