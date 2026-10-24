@@ -26,7 +26,10 @@ import type {
 	HealthCheckResponse,
 	AdminModelResponse,
 	AdminCreateModelRequest,
-	AdminUpdateModelRequest
+	AdminUpdateModelRequest,
+	ProviderConnectionRequest,
+	ProviderConnectionResponse,
+	ConnectionTestResult
 } from './types.ts';
 
 const FEDERATION_BASE = '/api/admin/federation/providers';
@@ -34,6 +37,7 @@ const USERS_BASE = '/api/admin/users';
 const TELEMETRY_BASE = '/api/admin/context-engine/telemetry';
 const TOOL_SERVERS_BASE = '/api/admin/tool-servers';
 const MODELS_BASE = '/api/models';
+const LLM_PROVIDERS_BASE = '/api/admin/llm-providers';
 
 export const adminApi = {
 	listFederationProviders(): Promise<FederationProviderResponse[]> {
@@ -137,5 +141,28 @@ export const adminApi = {
 
 	setDefaultModel(id: string): Promise<AdminModelResponse> {
 		return api.post<AdminModelResponse>(`${MODELS_BASE}/${encodeURIComponent(id)}/default`);
+	},
+
+	listLlmProviders(): Promise<ProviderConnectionResponse[]> {
+		return api.get<ProviderConnectionResponse[]>(LLM_PROVIDERS_BASE);
+	},
+
+	createLlmProvider(req: ProviderConnectionRequest): Promise<ProviderConnectionResponse> {
+		return api.post<ProviderConnectionResponse>(LLM_PROVIDERS_BASE, req);
+	},
+
+	updateLlmProvider(
+		index: number,
+		req: ProviderConnectionRequest
+	): Promise<ProviderConnectionResponse> {
+		return api.put<ProviderConnectionResponse>(`${LLM_PROVIDERS_BASE}/${index}`, req);
+	},
+
+	deleteLlmProvider(index: number): Promise<void> {
+		return api.delete<void>(`${LLM_PROVIDERS_BASE}/${index}`);
+	},
+
+	testLlmProvider(index: number): Promise<ConnectionTestResult> {
+		return api.post<ConnectionTestResult>(`${LLM_PROVIDERS_BASE}/${index}/test`);
 	}
 };

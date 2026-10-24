@@ -1,0 +1,1004 @@
+<!--
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ -->
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
+	import { adminApi } from '#lib/admin/api.ts';
+	import type {
+		ProviderConnectionResponse,
+		ProviderConnectionRequest,
+		ConnectionTestResult,
+		LlmProviderType,
+		AuthStrategy,
+		ConnectionTimeouts
+	} from '#lib/admin/types.ts';
+	import { SvelteSet } from 'svelte/reactivity';
+	import Spinner from '../Spinner.svelte';
+	import Button from '../Button.svelte';
+	import ConfirmDialog from '../ConfirmDialog.svelte';
+
+	const PROVIDER_LABELS: Record<LlmProviderType, string> = {
+		OPENAI_COMPATIBLE: 'OpenAI Compatible',
+		ANTHROPIC: 'Anthropic',
+		GOOGLE: 'Google',
+		LOCAL: 'Local'
+	};
+
+	const AUTH_LABELS: Record<AuthStrategy, string> = {
+		BEARER_TOKEN: 'Bearer token',
+		CUSTOM_HEADER: 'Custom header',
+		CLOUD_KEY_VERSIONED: 'Cloud key (versioned)',
+		NONE: 'None'
+	};
+
+	const BASE_URL_HINTS: Record<LlmProviderType, string> = {
+		OPENAI_COMPATIBLE: 'https://api.openai.com/v1',
+		ANTHROPIC: 'https://api.anthropic.com',
+		GOOGLE: 'https://generativelanguage.googleapis.com',
+		LOCAL: 'http://localhost:11434'
+	};
+
+	let providers = $state<ProviderConnectionResponse[]>([]);
+	let loading = $state(true);
+	let error = $state('');
+
+	let showForm = $state(false);
+	let editingIndex = $state<number | null>(null);
+	let saving = $state(false);
+
+	let formProviderType = $state<LlmProviderType>('OPENAI_COMPATIBLE');
+	let formBaseUrl = $state('');
+	let formCredential = $state('');
+	let formAuthStrategy = $state<AuthStrategy>('BEARER_TOKEN');
+	let formEnabled = $state(true);
+	let formAllowedModels = $state('');
+	let formTags = $state('');
+	let formCustomHeaders = $state('');
+	let formConnectSeconds = $state('');
+	let formReadSeconds = $state('');
+	let formStreamSeconds = $state('');
+
+	let expandedGroups = new SvelteSet<string>();
+
+	let deleteTargetIndex = $state<number | null>(null);
+	let deleteTargetName = $state('');
+
+	let testingIndex = $state<number | null>(null);
+	let testResult = $state<{ index: number; data: ConnectionTestResult } | null>(null);
+
+	const canSave = $derived(formBaseUrl.trim().length > 0);
+
+	const baseUrlPlaceholder = $derived(
+		BASE_URL_HINTS[formProviderType] ?? 'https://api.example.com'
+	);
+
+	onMount(() => {
+		loadProviders();
+	});
+
+	async function loadProviders() {
+		loading = true;
+		error = '';
+		try {
+			providers = await adminApi.listLlmProviders();
+		} catch (err) {
+			error = err instanceof Error ? err.message : 'Failed to load providers';
+		} finally {
+			loading = false;
+		}
+	}
+
+	function resetForm() {
+		formProviderType = 'OPENAI_COMPATIBLE';
+		formBaseUrl = '';
+		formCredential = '';
+		formAuthStrategy = 'BEARER_TOKEN';
+		formEnabled = true;
+		formAllowedModels = '';
+		formTags = '';
+		formCustomHeaders = '';
+		formConnectSeconds = '';
+		formReadSeconds = '';
+		formStreamSeconds = '';
+	}
+
+	function openAdd() {
+		resetForm();
+		editingIndex = null;
+		expandedGroups.clear();
+		showForm = true;
+	}
+
+	function openEdit(provider: ProviderConnectionResponse) {
+		editingIndex = provider.connectionIndex;
+		formProviderType = provider.providerType;
+		formBaseUrl = provider.baseUrl;
+		formCredential = '';
+		formAuthStrategy = provider.authStrategy;
+		formEnabled = provider.enabled;
+		formAllowedModels = provider.allowedModels?.join(', ') ?? '';
+		formTags = provider.tags?.join(', ') ?? '';
+		formCustomHeaders = provider.customHeaders
+			? JSON.stringify(provider.customHeaders, null, 2)
+			: '';
+		formConnectSeconds =
+			provider.timeouts?.connectSeconds != null ? String(provider.timeouts.connectSeconds) : '';
+		formReadSeconds =
+			provider.timeouts?.readSeconds != null ? String(provider.timeouts.readSeconds) : '';
+		formStreamSeconds =
+			provider.timeouts?.streamSeconds != null ? String(provider.timeouts.streamSeconds) : '';
+
+		expandedGroups.clear();
+		if (provider.customHeaders || provider.timeouts) expandedGroups.add('advanced');
+
+		showForm = true;
+	}
+
+	function closeForm() {
+		showForm = false;
+		editingIndex = null;
+	}
+
+	function parseCommaList(val: string): string[] | undefined {
+		const items = val
+			.split(',')
+			.map((s) => s.trim())
+			.filter(Boolean);
+		return items.length > 0 ? items : undefined;
+	}
+
+	function parseHeaders(val: string): Record<string, string> | undefined {
+		if (!val.trim()) return undefined;
+		try {
+			const parsed = JSON.parse(val.trim());
+			if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+				return parsed as Record<string, string>;
+			}
+		} catch {
+			// ignore parse errors
+		}
+		return undefined;
+	}
+
+	function buildTimeouts(): ConnectionTimeouts | undefined {
+		const c = parseFloat(formConnectSeconds);
+		const r = parseFloat(formReadSeconds);
+		const s = parseFloat(formStreamSeconds);
+		if (isNaN(c) && isNaN(r) && isNaN(s)) return undefined;
+		return {
+			connectSeconds: isNaN(c) ? null : c,
+			readSeconds: isNaN(r) ? null : r,
+			streamSeconds: isNaN(s) ? null : s
+		};
+	}
+
+	function buildRequest(): ProviderConnectionRequest {
+		const req: ProviderConnectionRequest = {
+			providerType: formProviderType,
+			baseUrl: formBaseUrl.trim(),
+			authStrategy: formAuthStrategy,
+			enabled: formEnabled
+		};
+		if (formCredential) req.credential = formCredential;
+		req.allowedModels = parseCommaList(formAllowedModels);
+		req.tags = parseCommaList(formTags);
+		req.customHeaders = parseHeaders(formCustomHeaders);
+		req.timeouts = buildTimeouts();
+		return req;
+	}
+
+	async function handleSave() {
+		if (!canSave || saving) return;
+		saving = true;
+		try {
+			const req = buildRequest();
+			if (editingIndex != null) {
+				const updated = await adminApi.updateLlmProvider(editingIndex, req);
+				providers = providers.map((p) => (p.connectionIndex === editingIndex ? updated : p));
+				toast.success('Provider updated');
+			} else {
+				const created = await adminApi.createLlmProvider(req);
+				providers = [...providers, created];
+				toast.success('Provider created');
+			}
+			closeForm();
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Failed to save provider');
+		} finally {
+			saving = false;
+		}
+	}
+
+	function confirmDelete(provider: ProviderConnectionResponse) {
+		deleteTargetIndex = provider.connectionIndex;
+		deleteTargetName = `${PROVIDER_LABELS[provider.providerType]} (${provider.baseUrl})`;
+	}
+
+	async function handleDelete() {
+		if (deleteTargetIndex == null) return;
+		const index = deleteTargetIndex;
+		deleteTargetIndex = null;
+		try {
+			await adminApi.deleteLlmProvider(index);
+			providers = providers.filter((p) => p.connectionIndex !== index);
+			toast.success('Provider deleted');
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Failed to delete provider');
+		}
+	}
+
+	async function toggleEnabled(provider: ProviderConnectionResponse) {
+		try {
+			const req: ProviderConnectionRequest = {
+				providerType: provider.providerType,
+				baseUrl: provider.baseUrl,
+				authStrategy: provider.authStrategy,
+				enabled: !provider.enabled
+			};
+			if (provider.allowedModels) req.allowedModels = provider.allowedModels;
+			if (provider.tags) req.tags = provider.tags;
+			if (provider.customHeaders) req.customHeaders = provider.customHeaders;
+			if (provider.timeouts) req.timeouts = provider.timeouts;
+			const updated = await adminApi.updateLlmProvider(provider.connectionIndex, req);
+			providers = providers.map((p) =>
+				p.connectionIndex === provider.connectionIndex ? updated : p
+			);
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Failed to update provider');
+		}
+	}
+
+	async function handleTest(provider: ProviderConnectionResponse) {
+		testingIndex = provider.connectionIndex;
+		testResult = null;
+		try {
+			const data = await adminApi.testLlmProvider(provider.connectionIndex);
+			testResult = { index: provider.connectionIndex, data };
+		} catch (err) {
+			testResult = {
+				index: provider.connectionIndex,
+				data: {
+					success: false,
+					statusCode: 0,
+					responseTimeMs: 0,
+					error: err instanceof Error ? err.message : 'Connection test failed'
+				}
+			};
+		} finally {
+			testingIndex = null;
+		}
+	}
+
+	function toggleGroup(group: string) {
+		if (expandedGroups.has(group)) {
+			expandedGroups.delete(group);
+		} else {
+			expandedGroups.add(group);
+		}
+	}
+</script>
+
+<div class="providers-section">
+	{#if loading}
+		<div class="loading-state"><Spinner size="md" /></div>
+	{:else if error}
+		<div class="error-state">
+			<p>{error}</p>
+			<Button variant="secondary" size="sm" onclick={loadProviders}>Retry</Button>
+		</div>
+	{:else}
+		<div class="section-toolbar">
+			<span class="provider-count"
+				>{providers.length} provider{providers.length !== 1 ? 's' : ''}</span
+			>
+			<Button variant="primary" size="sm" onclick={openAdd}>Add provider</Button>
+		</div>
+
+		{#if providers.length === 0}
+			<p class="empty-text">No LLM providers configured yet.</p>
+		{:else}
+			<div class="provider-list">
+				{#each providers as provider (provider.connectionIndex)}
+					<div class="provider-card">
+						<div class="provider-header">
+							<div class="provider-info">
+								<span class="provider-type">{PROVIDER_LABELS[provider.providerType]}</span>
+								<span class="provider-url">{provider.baseUrl}</span>
+							</div>
+							<label class="toggle-label">
+								<input
+									type="checkbox"
+									checked={provider.enabled}
+									onchange={() => toggleEnabled(provider)}
+								/>
+								<span class="toggle-text">{provider.enabled ? 'Enabled' : 'Disabled'}</span>
+							</label>
+						</div>
+						<div class="provider-meta">
+							<span class="meta-item">Auth: {AUTH_LABELS[provider.authStrategy]}</span>
+							{#if provider.credentialHint}
+								<span class="meta-item credential-hint">{provider.credentialHint}</span>
+							{/if}
+							{#if provider.timeouts}
+								<span class="meta-item"
+									>Timeouts: {provider.timeouts.connectSeconds ?? '—'}s / {provider.timeouts
+										.readSeconds ?? '—'}s / {provider.timeouts.streamSeconds ?? '—'}s</span
+								>
+							{/if}
+						</div>
+						{#if provider.allowedModels && provider.allowedModels.length > 0}
+							<div class="model-pills">
+								{#each provider.allowedModels as model (model)}
+									<span class="model-pill">{model}</span>
+								{/each}
+							</div>
+						{/if}
+						{#if provider.tags && provider.tags.length > 0}
+							<div class="tag-pills">
+								{#each provider.tags as tag (tag)}
+									<span class="tag-pill">{tag}</span>
+								{/each}
+							</div>
+						{/if}
+						<div class="provider-actions">
+							<button type="button" class="action-link" onclick={() => openEdit(provider)}
+								>Edit</button
+							>
+							<button
+								type="button"
+								class="action-link"
+								onclick={() => handleTest(provider)}
+								disabled={testingIndex === provider.connectionIndex}
+							>
+								{testingIndex === provider.connectionIndex ? 'Testing\u2026' : 'Test connection'}
+							</button>
+							<button
+								type="button"
+								class="action-link destructive"
+								onclick={() => confirmDelete(provider)}>Delete</button
+							>
+						</div>
+
+						{#if testingIndex === provider.connectionIndex}
+							<div class="inline-panel"><Spinner size="sm" /></div>
+						{/if}
+
+						{#if testResult?.index === provider.connectionIndex}
+							<div
+								class="inline-panel"
+								class:panel-success={testResult.data.success}
+								class:panel-error={!testResult.data.success}
+							>
+								{#if testResult.data.success}
+									<div class="panel-header">
+										<span class="panel-title">Connection successful</span>
+										<span class="panel-detail"
+											>HTTP {testResult.data.statusCode} &middot; {testResult.data
+												.responseTimeMs}ms</span
+										>
+									</div>
+								{:else}
+									<div class="panel-header">
+										<span class="panel-title">Connection failed</span>
+										{#if testResult.data.responseTimeMs > 0}
+											<span class="panel-detail">{testResult.data.responseTimeMs}ms</span>
+										{/if}
+									</div>
+									<div class="panel-body">
+										<span class="error-text">{testResult.data.error}</span>
+									</div>
+								{/if}
+								<button
+									type="button"
+									class="action-link dismiss-link"
+									onclick={() => (testResult = null)}>Dismiss</button
+								>
+							</div>
+						{/if}
+					</div>
+				{/each}
+			</div>
+		{/if}
+
+		{#if showForm}
+			<div class="form-overlay">
+				<div class="form-card">
+					<h3 class="form-title">
+						{editingIndex != null ? 'Edit provider' : 'Add provider'}
+					</h3>
+					<form
+						onsubmit={(e) => {
+							e.preventDefault();
+							handleSave();
+						}}
+						class="form-body"
+						novalidate
+					>
+						<div class="form-row">
+							<label class="form-label" for="p-type">Provider type *</label>
+							<select id="p-type" class="form-input" bind:value={formProviderType}>
+								<option value="OPENAI_COMPATIBLE">OpenAI Compatible</option>
+								<option value="ANTHROPIC">Anthropic</option>
+								<option value="GOOGLE">Google</option>
+								<option value="LOCAL">Local</option>
+							</select>
+						</div>
+						<div class="form-row">
+							<label class="form-label" for="p-url">Base URL *</label>
+							<input
+								id="p-url"
+								type="url"
+								class="form-input"
+								bind:value={formBaseUrl}
+								placeholder={baseUrlPlaceholder}
+								required
+							/>
+						</div>
+						<div class="form-row">
+							<label class="form-label" for="p-auth">Auth strategy</label>
+							<select id="p-auth" class="form-input" bind:value={formAuthStrategy}>
+								<option value="BEARER_TOKEN">Bearer token</option>
+								<option value="CUSTOM_HEADER">Custom header (X-Api-Key)</option>
+								<option value="CLOUD_KEY_VERSIONED">Cloud key (versioned)</option>
+								<option value="NONE">None</option>
+							</select>
+						</div>
+						{#if formAuthStrategy !== 'NONE'}
+							<div class="form-row">
+								<label class="form-label" for="p-credential">Credential</label>
+								<input
+									id="p-credential"
+									type="password"
+									class="form-input"
+									bind:value={formCredential}
+									placeholder={editingIndex != null ? '(unchanged if empty)' : 'sk-...'}
+								/>
+							</div>
+						{/if}
+						<div class="form-row form-row-check">
+							<label class="form-label">
+								<input type="checkbox" bind:checked={formEnabled} />
+								Enabled
+							</label>
+						</div>
+						<div class="form-row">
+							<label class="form-label" for="p-models">Allowed models</label>
+							<input
+								id="p-models"
+								type="text"
+								class="form-input form-input-mono"
+								bind:value={formAllowedModels}
+								placeholder="gpt-4o, gpt-4o-mini, o1"
+							/>
+							<span class="form-hint">Comma-separated model identifiers</span>
+						</div>
+
+						<!-- Advanced -->
+						<div class="form-group">
+							<button
+								type="button"
+								class="form-group-toggle"
+								onclick={() => toggleGroup('advanced')}
+								aria-expanded={expandedGroups.has('advanced')}
+							>
+								<span class="form-group-label">Advanced</span>
+								<svg
+									width="12"
+									height="12"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="2"
+									stroke-linecap="round"
+									stroke-linejoin="round"
+									class="form-chevron"
+									class:expanded={expandedGroups.has('advanced')}
+									aria-hidden="true"
+								>
+									<polyline points="6 9 12 15 18 9" />
+								</svg>
+							</button>
+							{#if expandedGroups.has('advanced')}
+								<div class="form-group-fields">
+									<div class="form-row">
+										<label class="form-label" for="p-tags">Tags</label>
+										<input
+											id="p-tags"
+											type="text"
+											class="form-input"
+											bind:value={formTags}
+											placeholder="production, primary"
+										/>
+										<span class="form-hint">Comma-separated labels</span>
+									</div>
+									<div class="form-row">
+										<label class="form-label" for="p-headers">Custom headers</label>
+										<textarea
+											id="p-headers"
+											class="form-textarea form-textarea-mono"
+											bind:value={formCustomHeaders}
+											rows={3}
+											placeholder={'{"X-Custom": "value"}'}></textarea>
+										<span class="form-hint">JSON object of header key-value pairs</span>
+									</div>
+									<div class="form-row-triple">
+										<div class="form-row">
+											<label class="form-label" for="p-timeout-c">Connect (s)</label>
+											<input
+												id="p-timeout-c"
+												type="text"
+												inputmode="numeric"
+												class="form-input"
+												bind:value={formConnectSeconds}
+												placeholder="10"
+											/>
+										</div>
+										<div class="form-row">
+											<label class="form-label" for="p-timeout-r">Read (s)</label>
+											<input
+												id="p-timeout-r"
+												type="text"
+												inputmode="numeric"
+												class="form-input"
+												bind:value={formReadSeconds}
+												placeholder="30"
+											/>
+										</div>
+										<div class="form-row">
+											<label class="form-label" for="p-timeout-s">Stream (s)</label>
+											<input
+												id="p-timeout-s"
+												type="text"
+												inputmode="numeric"
+												class="form-input"
+												bind:value={formStreamSeconds}
+												placeholder="120"
+											/>
+										</div>
+									</div>
+								</div>
+							{/if}
+						</div>
+
+						<div class="form-actions">
+							<Button variant="secondary" size="sm" onclick={closeForm}>Cancel</Button>
+							<Button
+								variant="primary"
+								size="sm"
+								type="submit"
+								disabled={!canSave}
+								loading={saving}
+							>
+								{editingIndex != null ? 'Save changes' : 'Create'}
+							</Button>
+						</div>
+					</form>
+				</div>
+			</div>
+		{/if}
+	{/if}
+</div>
+
+<ConfirmDialog
+	open={deleteTargetIndex !== null}
+	title="Delete provider"
+	message="Are you sure you want to delete {deleteTargetName}? This action cannot be undone."
+	confirmLabel="Delete"
+	variant="destructive"
+	onconfirm={handleDelete}
+	oncancel={() => (deleteTargetIndex = null)}
+/>
+
+<style>
+	.providers-section {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-4);
+	}
+
+	.loading-state {
+		display: flex;
+		justify-content: center;
+		padding: var(--space-6) 0;
+	}
+
+	.error-state {
+		text-align: center;
+		padding: var(--space-4);
+		color: var(--color-feedback-error-fg);
+		font-size: var(--font-size-sm);
+	}
+
+	.section-toolbar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+
+	.provider-count {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+	}
+
+	.empty-text {
+		font-size: var(--font-size-sm);
+		color: var(--color-text-tertiary);
+		text-align: center;
+		padding: var(--space-6) 0;
+		margin: 0;
+	}
+
+	.provider-list {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+	}
+
+	.provider-card {
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-md);
+		padding: var(--space-3);
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+
+	.provider-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+
+	.provider-info {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-width: 0;
+	}
+
+	.provider-type {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+		background: var(--color-surface-sunken);
+		padding: var(--space-0_5) var(--space-2);
+		border-radius: var(--radius-sm);
+		white-space: nowrap;
+		flex-shrink: 0;
+	}
+
+	.provider-url {
+		font-size: var(--font-size-sm);
+		font-weight: var(--font-weight-medium);
+		color: var(--color-text-primary);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.toggle-label {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1_5);
+		font-size: var(--font-size-xs);
+		color: var(--color-text-secondary);
+		cursor: pointer;
+		flex-shrink: 0;
+	}
+
+	.provider-meta {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-3);
+	}
+
+	.meta-item {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+	}
+
+	.credential-hint {
+		font-family: var(--font-mono);
+	}
+
+	.model-pills,
+	.tag-pills {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-1);
+	}
+
+	.model-pill {
+		font-size: var(--font-size-xs);
+		font-family: var(--font-mono);
+		padding: 0 var(--space-1_5);
+		border-radius: var(--radius-full);
+		background: var(--color-accent-subtle-bg);
+		color: var(--color-accent);
+		line-height: 1.6;
+	}
+
+	.tag-pill {
+		font-size: var(--font-size-xs);
+		padding: 0 var(--space-1_5);
+		border-radius: var(--radius-full);
+		background: var(--color-surface-sunken);
+		color: var(--color-text-secondary);
+		line-height: 1.6;
+	}
+
+	.provider-actions {
+		display: flex;
+		gap: var(--space-3);
+		padding-top: var(--space-1);
+	}
+
+	.action-link {
+		border: none;
+		background: none;
+		font-family: var(--font-sans);
+		font-size: var(--font-size-xs);
+		color: var(--color-accent);
+		cursor: pointer;
+		padding: 0;
+	}
+
+	.action-link:hover {
+		text-decoration: underline;
+	}
+
+	.action-link:disabled {
+		color: var(--color-text-disabled);
+		cursor: default;
+		text-decoration: none;
+	}
+
+	.action-link.destructive {
+		color: var(--color-interactive-destructive);
+	}
+
+	.action-link:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 2px;
+	}
+
+	/* --- Inline panels --- */
+
+	.inline-panel {
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-md);
+		padding: var(--space-3);
+		margin-top: var(--space-1);
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+
+	.panel-success {
+		border-color: var(--color-feedback-success-fg);
+	}
+
+	.panel-error {
+		border-color: var(--color-feedback-error-fg);
+	}
+
+	.panel-header {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+
+	.panel-title {
+		font-size: var(--font-size-xs);
+		font-weight: var(--font-weight-medium);
+		color: var(--color-text-primary);
+	}
+
+	.panel-detail {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+	}
+
+	.panel-body {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+
+	.error-text {
+		font-size: var(--font-size-xs);
+		color: var(--color-feedback-error-fg);
+	}
+
+	.dismiss-link {
+		align-self: flex-end;
+	}
+
+	/* --- Form --- */
+
+	.form-overlay {
+		position: fixed;
+		inset: 0;
+		z-index: var(--z-modal);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		background: var(--color-overlay);
+		padding: var(--space-4);
+	}
+
+	.form-card {
+		background: var(--color-surface);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-lg);
+		padding: var(--space-5);
+		width: 100%;
+		max-width: 520px;
+		max-height: 85vh;
+		overflow-y: auto;
+		box-shadow: var(--shadow-lg);
+	}
+
+	.form-title {
+		font-size: var(--font-size-base);
+		font-weight: var(--font-weight-semibold);
+		color: var(--color-text-primary);
+		margin: 0 0 var(--space-4);
+	}
+
+	.form-body {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+	}
+
+	.form-row {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+
+	.form-row-check {
+		flex-direction: row;
+		align-items: center;
+		gap: var(--space-2);
+	}
+
+	.form-row-check .form-label {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+
+	.form-row-triple {
+		display: grid;
+		grid-template-columns: 1fr 1fr 1fr;
+		gap: var(--space-3);
+	}
+
+	.form-label {
+		font-size: var(--font-size-xs);
+		font-weight: var(--font-weight-medium);
+		color: var(--color-text-secondary);
+	}
+
+	.form-input,
+	.form-textarea {
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--color-border-default);
+		border-radius: var(--radius-md);
+		background: var(--color-surface-elevated);
+		color: var(--color-text-primary);
+		font-family: var(--font-sans);
+		font-size: var(--font-size-sm);
+	}
+
+	.form-input:focus,
+	.form-textarea:focus {
+		outline: none;
+		border-color: var(--color-border-focus);
+		box-shadow: 0 0 0 1px var(--color-border-focus);
+	}
+
+	.form-input::placeholder,
+	.form-textarea::placeholder {
+		color: var(--color-text-disabled);
+	}
+
+	.form-input-mono,
+	.form-textarea-mono {
+		font-family: var(--font-mono);
+	}
+
+	.form-textarea {
+		resize: vertical;
+		min-height: 4rem;
+	}
+
+	.form-hint {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-disabled);
+	}
+
+	.form-actions {
+		display: flex;
+		justify-content: flex-end;
+		gap: var(--space-2);
+		padding-top: var(--space-2);
+	}
+
+	/* --- Collapsible form groups --- */
+
+	.form-group {
+		border-top: 1px solid var(--color-border-subtle);
+		padding-top: var(--space-2);
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+	}
+
+	.form-group-toggle {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		width: 100%;
+		border: none;
+		background: none;
+		cursor: pointer;
+		padding: var(--space-0_5) 0;
+		text-align: left;
+	}
+
+	.form-group-toggle:hover .form-group-label {
+		color: var(--color-text-secondary);
+	}
+
+	.form-group-toggle:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 2px;
+		border-radius: var(--radius-sm);
+	}
+
+	.form-group-label {
+		font-size: var(--font-size-xs);
+		font-weight: var(--font-weight-semibold);
+		color: var(--color-text-tertiary);
+		text-transform: uppercase;
+		letter-spacing: 0.05em;
+		transition: color var(--duration-fast) var(--ease-out);
+	}
+
+	.form-chevron {
+		color: var(--color-text-tertiary);
+		transition: transform var(--duration-fast) var(--ease-out);
+		flex-shrink: 0;
+	}
+
+	.form-chevron.expanded {
+		transform: rotate(180deg);
+	}
+
+	.form-group-fields {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.form-chevron,
+		.form-group-label {
+			transition: none;
+		}
+	}
+</style>

@@ -254,6 +254,48 @@ export interface AdminCreateModelRequest {
 	metadata?: string;
 }
 
+// --- LLM Providers ---
+
+export type LlmProviderType = 'OPENAI_COMPATIBLE' | 'ANTHROPIC' | 'GOOGLE' | 'LOCAL';
+
+export interface ConnectionTimeouts {
+	connectSeconds: number | null;
+	readSeconds: number | null;
+	streamSeconds: number | null;
+}
+
+export interface ProviderConnectionRequest {
+	providerType: LlmProviderType;
+	baseUrl: string;
+	credential?: string;
+	authStrategy: AuthStrategy;
+	enabled: boolean;
+	allowedModels?: string[];
+	tags?: string[];
+	customHeaders?: Record<string, string>;
+	timeouts?: ConnectionTimeouts;
+}
+
+export interface ProviderConnectionResponse {
+	providerType: LlmProviderType;
+	connectionIndex: number;
+	baseUrl: string;
+	credentialHint: string | null;
+	authStrategy: AuthStrategy;
+	enabled: boolean;
+	allowedModels: string[] | null;
+	tags: string[] | null;
+	customHeaders: Record<string, string> | null;
+	timeouts: ConnectionTimeouts | null;
+}
+
+export interface ConnectionTestResult {
+	success: boolean;
+	statusCode: number;
+	responseTimeMs: number;
+	error: string | null;
+}
+
 export interface AdminUpdateModelRequest {
 	displayName?: string;
 	baseModelId?: string;
