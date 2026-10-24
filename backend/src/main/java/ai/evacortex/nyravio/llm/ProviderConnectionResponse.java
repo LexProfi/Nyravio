@@ -1,0 +1,61 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.llm;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Outbound projection of a {@link ProviderConnection} with the credential
+ * redacted to the last 4 characters (or fully masked for short credentials).
+ */
+public record ProviderConnectionResponse(
+        ProviderType providerType,
+        int connectionIndex,
+        String baseUrl,
+        String credentialHint,
+        AuthStrategy authStrategy,
+        boolean enabled,
+        List<String> allowedModels,
+        List<String> tags,
+        Map<String, String> customHeaders,
+        ConnectionTimeouts timeouts
+) {
+
+    public static ProviderConnectionResponse from(ProviderConnection conn) {
+        return new ProviderConnectionResponse(
+                conn.providerType(),
+                conn.connectionIndex(),
+                conn.baseUrl(),
+                redactCredential(conn.credential()),
+                conn.authStrategy(),
+                conn.enabled(),
+                conn.allowedModels(),
+                conn.tags(),
+                conn.customHeaders(),
+                conn.timeouts()
+        );
+    }
+
+    private static String redactCredential(String credential) {
+        if (credential == null || credential.isBlank()) {
+            return null;
+        }
+        if (credential.length() <= 4) {
+            return "****";
+        }
+        return "****" + credential.substring(credential.length() - 4);
+    }
+}
