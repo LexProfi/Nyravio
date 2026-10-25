@@ -14,7 +14,12 @@
  */
 
 import { api } from '#lib/api/client.ts';
-import type { ArtifactSummary, ArtifactFull, ArtifactVersionSummary } from './types.ts';
+import type {
+	ArtifactSummary,
+	ArtifactFull,
+	ArtifactVersionSummary,
+	ArtifactVersionCreateResponse
+} from './types.ts';
 
 export async function fetchThreadArtifacts(threadId: string): Promise<ArtifactSummary[]> {
 	return api.get<ArtifactSummary[]>(`/api/threads/${threadId}/artifacts`);
@@ -33,4 +38,13 @@ export async function fetchArtifactVersion(
 	version: number
 ): Promise<ArtifactFull> {
 	return api.get<ArtifactFull>(`/api/artifacts/${artifactId}/versions/${version}`);
+}
+
+export async function createArtifactVersion(
+	artifactId: string,
+	content: string
+): Promise<ArtifactVersionCreateResponse> {
+	return api.post<ArtifactVersionCreateResponse>(`/api/artifacts/${artifactId}/versions`, {
+		content
+	});
 }

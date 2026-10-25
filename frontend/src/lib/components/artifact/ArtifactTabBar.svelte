@@ -16,10 +16,12 @@
 	let {
 		artifacts,
 		activeId,
+		dirtyId = null,
 		onselect
 	}: {
 		artifacts: Array<{ artifactId: string; type: string; title: string | null }>;
 		activeId: string | null;
+		dirtyId?: string | null;
 		onselect: (artifactId: string) => void;
 	} = $props();
 
@@ -220,6 +222,9 @@
 				{/if}
 			</span>
 			<span class="tab-title">{artifact.title ?? 'Untitled'}</span>
+			{#if artifact.artifactId === dirtyId}
+				<span class="dirty-dot" aria-label="Unsaved changes" title="Unsaved changes"></span>
+			{/if}
 		</button>
 	{/each}
 </div>
@@ -282,5 +287,13 @@
 		max-width: 10rem;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+
+	.dirty-dot {
+		width: 6px;
+		height: 6px;
+		border-radius: var(--radius-full);
+		background: var(--color-feedback-warning-fg);
+		flex-shrink: 0;
 	}
 </style>

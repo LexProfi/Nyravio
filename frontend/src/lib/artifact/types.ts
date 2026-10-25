@@ -70,4 +70,10 @@ export interface ArtifactVersionSummary {
 	createdAt: string;
 }
 
+export interface ArtifactVersionCreateResponse {
+	version: number;
+	artifactId: string;
+	createdAt: string;
+}
+
 export type CanvasMode = 'hidden' | 'docked' | 'maximized' | 'minimized';

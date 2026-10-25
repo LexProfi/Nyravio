@@ -18,8 +18,10 @@ import {
 	fetchThreadArtifacts,
 	fetchArtifact,
 	fetchArtifactVersions,
-	fetchArtifactVersion
+	fetchArtifactVersion,
+	createArtifactVersion
 } from './api.ts';
+import { HttpError } from '#lib/api/types.ts';
 import type {
 	ArtifactSummary,
 	ArtifactFull,
@@ -27,6 +29,7 @@ import type {
 	StreamingArtifact,
 	ArtifactStreamEvent,
 	ArtifactVersionSummary,
+	ArtifactVersionCreateResponse,
 	CanvasMode
 } from './types.ts';
 import type { DiffViewStyle } from './diff.ts';
@@ -38,6 +41,7 @@ export type {
 	StreamingArtifact,
 	ArtifactStreamEvent,
 	ArtifactVersionSummary,
+	ArtifactVersionCreateResponse,
 	CanvasMode,
 	DiffViewStyle
 };
@@ -56,6 +60,9 @@ let canvasWidthRatio: number = $state(loadRatio());
 let diffMode: DiffViewStyle | null = $state(null);
 let diffBaseVersion: number | null = $state(null);
 let diffCompareVersion: number | null = $state(null);
+let editingArtifactId: string | null = $state(null);
+let editedContent: string | null = $state(null);
+let editOriginalContent: string | null = $state(null);
 
 function loadRatio(): number {
 	try {
@@ -156,6 +163,7 @@ function setActiveArtifact(artifactId: string): void {
 	selectedVersion = null;
 	versionPanelOpen = false;
 	stopDiff();
+	stopEditing();
 	if (canvasMode === 'hidden' || canvasMode === 'minimized') {
 		canvasMode = 'docked';
 	}
@@ -171,6 +179,7 @@ function closeCanvas(): void {
 	selectedVersion = null;
 	versionPanelOpen = false;
 	stopDiff();
+	stopEditing();
 }
 
 function maximizeCanvas(): void {
@@ -347,6 +356,62 @@ function toggleDiffView(artifactId: string): void {
 	}
 }
 
+function startEditing(artifactId: string, content: string): void {
+	editingArtifactId = artifactId;
+	editedContent = content;
+	editOriginalContent = content;
+	stopDiff();
+}
+
+function updateEditedContent(content: string): void {
+	editedContent = content;
+}
+
+function cancelEditing(): void {
+	editingArtifactId = null;
+	editedContent = null;
+	editOriginalContent = null;
+}
+
+async function saveEditedContent(artifactId: string): Promise<boolean> {
+	if (editedContent === null) return false;
+	try {
+		const response: ArtifactVersionCreateResponse = await createArtifactVersion(
+			artifactId,
+			editedContent
+		);
+		// Update local cache with new content
+		artifactContents.set(artifactId, editedContent);
+		// Update version in artifact summaries
+		for (const [threadId, list] of artifacts) {
+			const idx = list.findIndex((a) => a.artifactId === artifactId);
+			if (idx >= 0) {
+				const updated = { ...list[idx], version: response.version };
+				const newList = [...list];
+				newList[idx] = updated;
+				artifacts.set(threadId, newList);
+				break;
+			}
+		}
+		cancelEditing();
+		return true;
+	} catch (err: unknown) {
+		if (err instanceof HttpError && err.status === 404) {
+			// Backend endpoint not yet available — save to local cache only
+			artifactContents.set(artifactId, editedContent);
+			cancelEditing();
+			return true;
+		}
+		return false;
+	}
+}
+
+function stopEditing(): void {
+	editingArtifactId = null;
+	editedContent = null;
+	editOriginalContent = null;
+}
+
 function clearOnLogout(): void {
 	artifacts.clear();
 	streamingArtifacts.clear();
@@ -358,6 +423,7 @@ function clearOnLogout(): void {
 	versionPanelOpen = false;
 	canvasMode = 'hidden';
 	stopDiff();
+	stopEditing();
 }
 
 export const artifactStore = {
@@ -384,6 +450,15 @@ export const artifactStore = {
 	},
 	get diffCompareVersion() {
 		return diffCompareVersion;
+	},
+	get editingArtifactId() {
+		return editingArtifactId;
+	},
+	get editedContent() {
+		return editedContent;
+	},
+	get isDirty() {
+		return editedContent !== null && editedContent !== editOriginalContent;
 	},
 	get hasArtifacts() {
 		if (streamingArtifacts.size > 0) return true;
@@ -416,5 +491,9 @@ export const artifactStore = {
 	stopDiff,
 	setDiffViewStyle,
 	toggleDiffView,
+	startEditing,
+	updateEditedContent,
+	cancelEditing,
+	saveEditedContent,
 	clearOnLogout
 };

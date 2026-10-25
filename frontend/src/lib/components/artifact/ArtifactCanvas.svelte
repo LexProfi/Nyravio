@@ -204,6 +204,11 @@
 	const diffBaseVer = $derived(artifactStore.diffBaseVersion);
 	const diffCompareVer = $derived(artifactStore.diffCompareVersion);
 
+	// Edit state
+	const isEditingActive = $derived(artifactStore.editingArtifactId !== null);
+	const editIsDirty = $derived(artifactStore.isDirty);
+	const editingArtifactId = $derived(artifactStore.editingArtifactId);
+
 	const diffOldContent = $derived.by(() => {
 		const ver = diffBaseVer;
 		const artId = activeArtifactIdForVersions;
@@ -259,7 +264,13 @@
 		activeEntry && !('isComplete' in activeEntry) && currentVersion > 1
 	);
 
+	function confirmDiscardIfDirty(): boolean {
+		if (!editIsDirty) return true;
+		return window.confirm('Discard unsaved changes?');
+	}
+
 	function handleTabSelect(artifactId: string) {
+		if (!confirmDiscardIfDirty()) return;
 		artifactStore.setActiveArtifact(artifactId);
 	}
 
@@ -276,6 +287,7 @@
 	}
 
 	function handleClose() {
+		if (!confirmDiscardIfDirty()) return;
 		artifactStore.closeCanvas();
 	}
 
@@ -307,6 +319,37 @@
 
 	function handleDiffClose() {
 		artifactStore.stopDiff();
+	}
+
+	function handleStartEdit() {
+		if (!activeEntry || isStreaming) return;
+		const content = displayContent;
+		artifactStore.startEditing(activeEntry.artifactId, content);
+	}
+
+	function handleEditContentChange(content: string) {
+		artifactStore.updateEditedContent(content);
+	}
+
+	let saving = $state(false);
+
+	async function handleSave() {
+		if (!editingArtifactId || saving) return;
+		saving = true;
+		const success = await artifactStore.saveEditedContent(editingArtifactId);
+		saving = false;
+		if (success) {
+			// Refresh displayed content from cache
+			loadedContent = artifactStore.getActiveArtifactContent();
+		}
+	}
+
+	function handleCancelEdit() {
+		if (editIsDirty) {
+			const confirmed = window.confirm('Discard unsaved changes?');
+			if (!confirmed) return;
+		}
+		artifactStore.cancelEditing();
 	}
 
 	const canSendToChat = $derived(activeEntry != null && !isStreaming);
@@ -636,13 +679,34 @@
 		<div class="canvas-header">
 			<div class="header-title-area">
 				<span class="header-title">{activeTitle ?? 'Artifacts'}</span>
-				{#if isViewingHistory}
+				{#if isEditingActive && editIsDirty}
+					<span class="dirty-badge">Edited</span>
+				{:else if isViewingHistory}
 					<span class="version-viewing-badge">v{selectedVersion}</span>
 				{:else if currentVersion > 1}
 					<span class="version-badge">v{currentVersion}</span>
 				{/if}
 			</div>
 			<div class="header-actions">
+				{#if isEditingActive}
+					<button
+						type="button"
+						class="edit-action-btn cancel-btn"
+						onclick={handleCancelEdit}
+						aria-label="Cancel editing"
+					>
+						Cancel
+					</button>
+					<button
+						type="button"
+						class="edit-action-btn save-btn"
+						onclick={handleSave}
+						disabled={saving || !editIsDirty}
+						aria-label="Save changes"
+					>
+						{#if saving}Saving...{:else}Save{/if}
+					</button>
+				{/if}
 				{#if showVersionBtn}
 					<button
 						type="button"
@@ -835,6 +899,7 @@
 			<ArtifactTabBar
 				artifacts={tabItems}
 				activeId={artifactStore.activeArtifactId}
+				dirtyId={editIsDirty ? editingArtifactId : null}
 				onselect={handleTabSelect}
 			/>
 		{/if}
@@ -874,6 +939,9 @@
 							code={effectiveContent}
 							language={activeLanguage}
 							isStreaming={isViewingHistory ? false : isStreaming}
+							isEditing={isEditingActive && activeEntry?.artifactId === editingArtifactId}
+							onstartedit={handleStartEdit}
+							oncontentchange={handleEditContentChange}
 						/>
 					{:else if isMarkdown}
 						<MarkdownArtifactRenderer
@@ -1071,6 +1139,17 @@
 		line-height: 1.6;
 	}
 
+	.dirty-badge {
+		font-size: var(--font-size-xs);
+		color: var(--color-feedback-warning-fg);
+		background: var(--color-feedback-warning-bg);
+		border: 1px solid var(--color-feedback-warning-border);
+		padding: 0 var(--space-1_5);
+		border-radius: var(--radius-full);
+		flex-shrink: 0;
+		line-height: 1.6;
+	}
+
 	.version-viewing-badge {
 		font-size: var(--font-size-xs);
 		color: var(--color-feedback-warning-fg);
@@ -1087,6 +1166,52 @@
 		align-items: center;
 		gap: var(--space-1);
 		flex-shrink: 0;
+	}
+
+	.edit-action-btn {
+		display: flex;
+		align-items: center;
+		padding: var(--space-1) var(--space-2_5);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-md);
+		font-size: var(--font-size-xs);
+		font-family: var(--font-sans);
+		cursor: pointer;
+		transition:
+			background-color var(--duration-fast) var(--ease-out),
+			color var(--duration-fast) var(--ease-out),
+			border-color var(--duration-fast) var(--ease-out);
+	}
+
+	.edit-action-btn:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -1px;
+	}
+
+	.cancel-btn {
+		background: var(--color-surface);
+		color: var(--color-text-secondary);
+	}
+
+	.cancel-btn:hover {
+		background: var(--color-state-hover-bg);
+		color: var(--color-text-primary);
+	}
+
+	.save-btn {
+		background: var(--color-accent-base);
+		color: var(--color-text-on-accent);
+		border-color: var(--color-accent-base);
+	}
+
+	.save-btn:hover:not(:disabled) {
+		background: var(--color-accent-hover);
+		border-color: var(--color-accent-hover);
+	}
+
+	.save-btn:disabled {
+		opacity: 0.5;
+		cursor: not-allowed;
 	}
 
 	.header-btn {
