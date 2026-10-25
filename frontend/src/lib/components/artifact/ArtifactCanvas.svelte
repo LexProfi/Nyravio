@@ -27,6 +27,7 @@
 	import VectorGraphicRenderer from './VectorGraphicRenderer.svelte';
 	import ChartArtifactRenderer from './ChartArtifactRenderer.svelte';
 	import InteractiveComponentRenderer from './InteractiveComponentRenderer.svelte';
+	import SpreadsheetRenderer from './SpreadsheetRenderer.svelte';
 	import VersionHistoryPanel from './VersionHistoryPanel.svelte';
 
 	const MAX_DISPLAY_SIZE = 512_000;
@@ -170,6 +171,7 @@
 	const isVectorGraphic = $derived(activeType === 'vector_graphic');
 	const isChart = $derived(activeType === 'chart');
 	const isInteractiveComponent = $derived(activeType === 'interactive_component');
+	const isSpreadsheet = $derived(activeType === 'spreadsheet');
 
 	// Tab bar data
 	const tabItems = $derived(
@@ -855,6 +857,11 @@
 						/>
 					{:else if isInteractiveComponent}
 						<InteractiveComponentRenderer
+							content={effectiveContent}
+							isStreaming={isViewingHistory ? false : isStreaming}
+						/>
+					{:else if isSpreadsheet}
+						<SpreadsheetRenderer
 							content={effectiveContent}
 							isStreaming={isViewingHistory ? false : isStreaming}
 						/>
