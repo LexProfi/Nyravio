@@ -14,14 +14,28 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { parseCapabilities, filterModels, sortModels, type ModelInfo } from '../types.ts';
+import {
+	parseCapabilities,
+	filterModels,
+	sortModels,
+	sortModelsAlphabetical,
+	filterByCapabilities,
+	getPrimaryCapability,
+	groupModelsByCapability,
+	formatContextWindow,
+	highlightSearchMatch,
+	type ModelInfo,
+	type UserFacingCapability
+} from '../types.ts';
 
 function makeModel(overrides: Partial<ModelInfo> = {}): ModelInfo {
 	return {
 		id: 'model-1',
 		displayName: 'GPT-4o',
 		shortDescription: 'Fast multimodal model',
+		longDescription: null,
 		baseModelId: 'gpt-4o',
+		providerConnectionId: null,
 		capabilities: '',
 		contextWindow: 128000,
 		maxOutputTokens: 16384,
@@ -175,5 +189,206 @@ describe('sortModels', () => {
 		];
 		const sorted = sortModels(models);
 		expect(sorted.map((m) => m.id)).toEqual(['3', '2', '1']);
+	});
+
+	it('user-pinned models sort above backend-pinned', () => {
+		const userPinned = new Set(['3']);
+		const models = [
+			makeModel({ id: '1', pinned: false, displayOrder: 0 }),
+			makeModel({ id: '2', pinned: true, displayOrder: 1 }),
+			makeModel({ id: '3', pinned: false, displayOrder: 2 })
+		];
+		const sorted = sortModels(models, userPinned);
+		expect(sorted[0].id).toBe('3');
+		expect(sorted[1].id).toBe('2');
+	});
+
+	it('user-pinned + backend-pinned both above unpinned', () => {
+		const userPinned = new Set(['1']);
+		const models = [
+			makeModel({ id: '1', pinned: false, displayOrder: 2 }),
+			makeModel({ id: '2', pinned: true, displayOrder: 1 }),
+			makeModel({ id: '3', pinned: false, displayOrder: 0 })
+		];
+		const sorted = sortModels(models, userPinned);
+		expect(sorted[0].id).toBe('1');
+		expect(sorted[1].id).toBe('2');
+		expect(sorted[2].id).toBe('3');
+	});
+});
+
+describe('sortModelsAlphabetical', () => {
+	it('sorts by displayName alphabetically', () => {
+		const models = [
+			makeModel({ id: '1', displayName: 'Gemini Pro' }),
+			makeModel({ id: '2', displayName: 'Claude Sonnet' }),
+			makeModel({ id: '3', displayName: 'GPT-4o' })
+		];
+		const sorted = sortModelsAlphabetical(models);
+		expect(sorted.map((m) => m.id)).toEqual(['2', '1', '3']);
+	});
+
+	it('does not mutate original', () => {
+		const models = [
+			makeModel({ id: '1', displayName: 'Z' }),
+			makeModel({ id: '2', displayName: 'A' })
+		];
+		sortModelsAlphabetical(models);
+		expect(models[0].id).toBe('1');
+	});
+});
+
+describe('filterByCapabilities', () => {
+	const models = [
+		makeModel({ id: '1', capabilities: 'VISION_INPUT,FUNCTION_CALLING' }),
+		makeModel({ id: '2', capabilities: 'FUNCTION_CALLING,WEB_SEARCH' }),
+		makeModel({ id: '3', capabilities: 'REASONING_TRACE' }),
+		makeModel({ id: '4', capabilities: '' })
+	];
+
+	it('returns all models when no filters active', () => {
+		expect(filterByCapabilities(models, new Set())).toHaveLength(4);
+	});
+
+	it('filters by single capability', () => {
+		const result = filterByCapabilities(models, new Set<UserFacingCapability>(['Vision']));
+		expect(result).toHaveLength(1);
+		expect(result[0].id).toBe('1');
+	});
+
+	it('AND logic for multiple filters', () => {
+		const result = filterByCapabilities(models, new Set<UserFacingCapability>(['Tools', 'Web']));
+		expect(result).toHaveLength(1);
+		expect(result[0].id).toBe('2');
+	});
+
+	it('returns empty when no model matches all filters', () => {
+		const result = filterByCapabilities(
+			models,
+			new Set<UserFacingCapability>(['Vision', 'Reasoning'])
+		);
+		expect(result).toHaveLength(0);
+	});
+});
+
+describe('getPrimaryCapability', () => {
+	it('returns null for model with no capabilities', () => {
+		const model = makeModel({ capabilities: '' });
+		expect(getPrimaryCapability(model)).toBeNull();
+	});
+
+	it('returns the single capability', () => {
+		const model = makeModel({ capabilities: 'VISION_INPUT' });
+		expect(getPrimaryCapability(model)).toBe('Vision');
+	});
+
+	it('returns highest-ranked capability', () => {
+		const model = makeModel({ capabilities: 'FUNCTION_CALLING,REASONING_TRACE,WEB_SEARCH' });
+		expect(getPrimaryCapability(model)).toBe('Reasoning');
+	});
+
+	it('Vision outranks Code and Tools', () => {
+		const model = makeModel({ capabilities: 'CODE_INTERPRETER,VISION_INPUT,FUNCTION_CALLING' });
+		expect(getPrimaryCapability(model)).toBe('Vision');
+	});
+});
+
+describe('groupModelsByCapability', () => {
+	it('groups models by primary capability', () => {
+		const models = [
+			makeModel({ id: '1', capabilities: 'REASONING_TRACE' }),
+			makeModel({ id: '2', capabilities: 'VISION_INPUT' }),
+			makeModel({ id: '3', capabilities: 'REASONING_TRACE,FUNCTION_CALLING' })
+		];
+		const groups = groupModelsByCapability(models);
+		expect(groups[0].label).toBe('Reasoning');
+		expect(groups[0].models).toHaveLength(2);
+		expect(groups[1].label).toBe('Vision');
+		expect(groups[1].models).toHaveLength(1);
+	});
+
+	it('puts models without capabilities in Other', () => {
+		const models = [
+			makeModel({ id: '1', capabilities: '' }),
+			makeModel({ id: '2', capabilities: 'VISION_INPUT' })
+		];
+		const groups = groupModelsByCapability(models);
+		const otherGroup = groups.find((g) => g.label === 'Other');
+		expect(otherGroup).toBeDefined();
+		expect(otherGroup!.models).toHaveLength(1);
+		expect(otherGroup!.models[0].id).toBe('1');
+	});
+
+	it('sorts groups by capability prominence, Other last', () => {
+		const models = [
+			makeModel({ id: '1', capabilities: 'WEB_SEARCH' }),
+			makeModel({ id: '2', capabilities: 'REASONING_TRACE' }),
+			makeModel({ id: '3', capabilities: '' })
+		];
+		const groups = groupModelsByCapability(models);
+		expect(groups.map((g) => g.label)).toEqual(['Reasoning', 'Web', 'Other']);
+	});
+});
+
+describe('formatContextWindow', () => {
+	it('returns empty for null', () => {
+		expect(formatContextWindow(null)).toBe('');
+	});
+
+	it('returns empty for 0', () => {
+		expect(formatContextWindow(0)).toBe('');
+	});
+
+	it('returns empty for negative', () => {
+		expect(formatContextWindow(-100)).toBe('');
+	});
+
+	it('formats millions', () => {
+		expect(formatContextWindow(1_000_000)).toBe('1M tokens');
+	});
+
+	it('formats fractional millions', () => {
+		expect(formatContextWindow(2_500_000)).toBe('2.5M tokens');
+	});
+
+	it('formats thousands', () => {
+		expect(formatContextWindow(128_000)).toBe('128K tokens');
+	});
+
+	it('formats fractional thousands', () => {
+		expect(formatContextWindow(32_500)).toBe('32.5K tokens');
+	});
+
+	it('formats sub-thousand values', () => {
+		expect(formatContextWindow(512)).toBe('512 tokens');
+	});
+});
+
+describe('highlightSearchMatch', () => {
+	it('returns null for empty query', () => {
+		expect(highlightSearchMatch('GPT-4o', '')).toBeNull();
+	});
+
+	it('returns null for whitespace query', () => {
+		expect(highlightSearchMatch('GPT-4o', '   ')).toBeNull();
+	});
+
+	it('returns null for no match', () => {
+		expect(highlightSearchMatch('GPT-4o', 'claude')).toBeNull();
+	});
+
+	it('splits on case-insensitive match', () => {
+		const result = highlightSearchMatch('GPT-4o Mini', 'gpt');
+		expect(result).toEqual({ before: '', match: 'GPT', after: '-4o Mini' });
+	});
+
+	it('handles mid-string match', () => {
+		const result = highlightSearchMatch('Claude Sonnet', 'son');
+		expect(result).toEqual({ before: 'Claude ', match: 'Son', after: 'net' });
+	});
+
+	it('handles full-string match', () => {
+		const result = highlightSearchMatch('GPT', 'gpt');
+		expect(result).toEqual({ before: '', match: 'GPT', after: '' });
 	});
 });

@@ -16,11 +16,22 @@
 	import { onDestroy } from 'svelte';
 	import { fade, fly } from 'svelte/transition';
 	import { modelStore } from '#lib/model/store.svelte.ts';
-	import { filterModels, sortModels } from '#lib/model/types.ts';
+	import { SvelteSet } from 'svelte/reactivity';
+	import type { UserFacingCapability, GroupingMode, ModelInfo } from '#lib/model/types.ts';
+	import {
+		filterModels,
+		sortModels,
+		sortModelsAlphabetical,
+		filterByCapabilities,
+		groupModelsByCapability,
+		CAPABILITY_FILTER_LIST
+	} from '#lib/model/types.ts';
 	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import Spinner from './Spinner.svelte';
 	import ModelPickerItem from './ModelPickerItem.svelte';
+	import ModelDetailView from './ModelDetailView.svelte';
+	import CapabilityBadge from './CapabilityBadge.svelte';
 
 	let open = $state(false);
 	let search = $state('');
@@ -28,10 +39,47 @@
 	let searchInput: HTMLInputElement | undefined = $state(undefined);
 	let triggerRef: HTMLButtonElement | undefined = $state(undefined);
 	let dropdownRef: HTMLDivElement | undefined = $state(undefined);
+	let activeFilters: Set<UserFacingCapability> = new SvelteSet();
+	let detailModelId: string | null = $state(null);
 
 	const isMobile = $derived(breakpointStore.isCompact);
-	const sorted = $derived(sortModels(modelStore.models));
-	const filtered = $derived(filterModels(sorted, search));
+	const groupingMode = $derived(modelStore.groupingMode);
+	const pinnedIds = $derived(modelStore.pinnedModelIds);
+
+	const favoriteModels: ModelInfo[] = $derived.by(() => {
+		if (pinnedIds.size === 0) return [];
+		return modelStore.models.filter((m) => pinnedIds.has(m.id));
+	});
+
+	const mainModels: ModelInfo[] = $derived.by(() => {
+		const searched = filterModels(modelStore.models, search);
+		const capFiltered = filterByCapabilities(searched, activeFilters);
+		return capFiltered;
+	});
+
+	const sortedMainModels: ModelInfo[] = $derived.by(() => {
+		if (groupingMode === 'alphabetical') return sortModelsAlphabetical(mainModels);
+		return sortModels(mainModels, pinnedIds);
+	});
+
+	const groupedModels = $derived.by(() => {
+		if (groupingMode !== 'capability') return null;
+		return groupModelsByCapability(mainModels);
+	});
+
+	const flatList: ModelInfo[] = $derived.by(() => {
+		if (groupingMode === 'capability' && groupedModels) {
+			return groupedModels.flatMap((g) => g.models);
+		}
+		return sortedMainModels;
+	});
+
+	const detailModel: ModelInfo | null = $derived.by(() => {
+		if (!detailModelId) return null;
+		return modelStore.models.find((m) => m.id === detailModelId) ?? null;
+	});
+
+	const hasActiveFilters = $derived(activeFilters.size > 0 || search.length > 0);
 
 	const reducedMotion = $derived(reducedMotionStore.active);
 
@@ -42,6 +90,8 @@
 			open = true;
 			search = '';
 			focusedIndex = -1;
+			activeFilters.clear();
+			detailModelId = null;
 			requestAnimationFrame(() => searchInput?.focus());
 		}
 	}
@@ -50,6 +100,8 @@
 		open = false;
 		search = '';
 		focusedIndex = -1;
+		activeFilters.clear();
+		detailModelId = null;
 		triggerRef?.focus();
 	}
 
@@ -58,22 +110,60 @@
 		close();
 	}
 
+	function toggleFilter(cap: UserFacingCapability) {
+		if (activeFilters.has(cap)) {
+			activeFilters.delete(cap);
+		} else {
+			activeFilters.add(cap);
+		}
+	}
+
+	function clearAllFilters() {
+		activeFilters.clear();
+		search = '';
+	}
+
+	function handleTogglePin(id: string) {
+		modelStore.togglePin(id);
+	}
+
+	function handleShowDetail(id: string) {
+		detailModelId = id;
+	}
+
+	function handleDetailBack() {
+		detailModelId = null;
+		requestAnimationFrame(() => searchInput?.focus());
+	}
+
+	function handleDetailSelect(id: string) {
+		selectModel(id);
+	}
+
+	function setGrouping(mode: GroupingMode) {
+		modelStore.setGroupingMode(mode);
+	}
+
 	$effect(() => {
 		void search;
+		void activeFilters;
 		if (open) {
 			focusedIndex = -1;
 		}
 	});
 
 	$effect(() => {
-		if (focusedIndex >= 0 && filtered.length > 0) {
-			const el = document.getElementById(`model-option-${filtered[focusedIndex].id}`);
-			el?.scrollIntoView?.({ block: 'nearest' });
+		if (focusedIndex >= 0 && flatList.length > 0) {
+			const model = flatList[focusedIndex];
+			if (model) {
+				const el = document.getElementById(`model-option-${model.id}`);
+				el?.scrollIntoView?.({ block: 'nearest' });
+			}
 		}
 	});
 
 	function handleKeydown(e: KeyboardEvent) {
-		if (!open) return;
+		if (!open || detailModelId) return;
 
 		switch (e.key) {
 			case 'Escape':
@@ -82,26 +172,26 @@
 				break;
 			case 'ArrowDown':
 				e.preventDefault();
-				if (filtered.length === 0) return;
-				focusedIndex = (focusedIndex + 1) % filtered.length;
+				if (flatList.length === 0) return;
+				focusedIndex = (focusedIndex + 1) % flatList.length;
 				break;
 			case 'ArrowUp':
 				e.preventDefault();
-				if (filtered.length === 0) return;
-				focusedIndex = focusedIndex <= 0 ? filtered.length - 1 : focusedIndex - 1;
+				if (flatList.length === 0) return;
+				focusedIndex = focusedIndex <= 0 ? flatList.length - 1 : focusedIndex - 1;
 				break;
 			case 'Home':
 				e.preventDefault();
-				if (filtered.length > 0) focusedIndex = 0;
+				if (flatList.length > 0) focusedIndex = 0;
 				break;
 			case 'End':
 				e.preventDefault();
-				if (filtered.length > 0) focusedIndex = filtered.length - 1;
+				if (flatList.length > 0) focusedIndex = flatList.length - 1;
 				break;
 			case 'Enter':
 				e.preventDefault();
-				if (focusedIndex >= 0 && focusedIndex < filtered.length) {
-					selectModel(filtered[focusedIndex].id);
+				if (focusedIndex >= 0 && focusedIndex < flatList.length) {
+					selectModel(flatList[focusedIndex].id);
 				}
 				break;
 		}
@@ -165,8 +255,8 @@
 
 	const activeModelId = $derived(modelStore.selectedModelId ?? modelStore.defaultModel?.id ?? null);
 	const focusedOptionId = $derived(
-		focusedIndex >= 0 && focusedIndex < filtered.length
-			? `model-option-${filtered[focusedIndex].id}`
+		focusedIndex >= 0 && focusedIndex < flatList.length
+			? `model-option-${flatList[focusedIndex].id}`
 			: undefined
 	);
 </script>
@@ -216,58 +306,148 @@
 				onkeydown={handleSheetKeydown}
 				transition:fly={{ y: 300, duration: reducedMotion ? 0 : 200 }}
 			>
-				<div class="sheet-header">
-					<span class="sheet-title">Select model</span>
-					<button type="button" class="sheet-close" onclick={close} aria-label="Close">
-						<svg
-							width="20"
-							height="20"
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="currentColor"
-							stroke-width="2"
-							stroke-linecap="round"
-							stroke-linejoin="round"
-							aria-hidden="true"
-						>
-							<line x1="18" y1="6" x2="6" y2="18" />
-							<line x1="6" y1="6" x2="18" y2="18" />
-						</svg>
-					</button>
-				</div>
-				<div class="picker-search">
-					<input
-						bind:this={searchInput}
-						bind:value={search}
-						type="text"
-						placeholder="Search models..."
-						aria-label="Search models"
+				{#if detailModel}
+					<ModelDetailView
+						model={detailModel}
+						onback={handleDetailBack}
+						onselect={handleDetailSelect}
 					/>
-				</div>
-				<div
-					class="picker-list"
-					role="listbox"
-					tabindex="-1"
-					aria-label="Available models"
-					aria-activedescendant={focusedOptionId}
-				>
-					{#if modelStore.isLoading}
-						<div class="picker-loading">
-							<Spinner size="md" />
+				{:else}
+					<div class="sheet-header">
+						<span class="sheet-title">Select model</span>
+						<button type="button" class="sheet-close" onclick={close} aria-label="Close">
+							<svg
+								width="20"
+								height="20"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								aria-hidden="true"
+							>
+								<line x1="18" y1="6" x2="6" y2="18" />
+								<line x1="6" y1="6" x2="18" y2="18" />
+							</svg>
+						</button>
+					</div>
+					<div class="picker-search">
+						<input
+							bind:this={searchInput}
+							bind:value={search}
+							type="text"
+							placeholder="Search models..."
+							aria-label="Search models"
+						/>
+					</div>
+					<div class="filter-row">
+						<div class="filter-buttons" role="group" aria-label="Capability filters">
+							{#each CAPABILITY_FILTER_LIST as cap (cap)}
+								<button
+									type="button"
+									class="filter-btn"
+									class:active={activeFilters.has(cap)}
+									aria-pressed={activeFilters.has(cap)}
+									onclick={() => toggleFilter(cap)}
+								>
+									<CapabilityBadge capability={cap} compact />
+								</button>
+							{/each}
 						</div>
-					{:else if filtered.length === 0}
-						<div class="picker-empty" role="status" aria-live="polite">No models found</div>
-					{:else}
-						{#each filtered as model, i (model.id)}
-							<ModelPickerItem
-								{model}
-								active={model.id === activeModelId}
-								focused={i === focusedIndex}
-								onselect={() => selectModel(model.id)}
-							/>
-						{/each}
-					{/if}
-				</div>
+						{#if hasActiveFilters}
+							<button type="button" class="clear-filters-btn" onclick={clearAllFilters}>
+								Clear all
+							</button>
+						{/if}
+					</div>
+					<div class="grouping-row">
+						<button
+							type="button"
+							class="grouping-btn"
+							class:active={groupingMode === 'flat'}
+							onclick={() => setGrouping('flat')}>All</button
+						>
+						<button
+							type="button"
+							class="grouping-btn"
+							class:active={groupingMode === 'alphabetical'}
+							onclick={() => setGrouping('alphabetical')}>A–Z</button
+						>
+						<button
+							type="button"
+							class="grouping-btn"
+							class:active={groupingMode === 'capability'}
+							onclick={() => setGrouping('capability')}>By Capability</button
+						>
+					</div>
+					<div
+						class="picker-list"
+						role="listbox"
+						tabindex="-1"
+						aria-label="Available models"
+						aria-activedescendant={focusedOptionId}
+					>
+						{#if modelStore.isLoading}
+							<div class="picker-loading">
+								<Spinner size="md" />
+							</div>
+						{:else}
+							{#if favoriteModels.length > 0}
+								<div class="section-header">Favorites</div>
+								{#each favoriteModels as model (model.id)}
+									<ModelPickerItem
+										{model}
+										active={model.id === activeModelId}
+										focused={false}
+										userPinned={pinnedIds.has(model.id)}
+										highlightQuery={search}
+										onselect={() => selectModel(model.id)}
+										ontogglepin={handleTogglePin}
+										ondetail={handleShowDetail}
+									/>
+								{/each}
+								<div class="section-divider"></div>
+							{/if}
+							{#if groupingMode === 'capability' && groupedModels}
+								{#each groupedModels as group (group.label)}
+									{#if group.models.length > 0}
+										<div class="section-header">{group.label}</div>
+										{#each group.models as model (model.id)}
+											<ModelPickerItem
+												{model}
+												active={model.id === activeModelId}
+												focused={flatList.indexOf(model) === focusedIndex}
+												userPinned={pinnedIds.has(model.id)}
+												highlightQuery={search}
+												onselect={() => selectModel(model.id)}
+												ontogglepin={handleTogglePin}
+												ondetail={handleShowDetail}
+											/>
+										{/each}
+									{/if}
+								{/each}
+							{:else if flatList.length === 0}
+								<div class="picker-empty" role="status" aria-live="polite">
+									No models match your search
+								</div>
+							{:else}
+								{#each flatList as model, i (model.id)}
+									<ModelPickerItem
+										{model}
+										active={model.id === activeModelId}
+										focused={i === focusedIndex}
+										userPinned={pinnedIds.has(model.id)}
+										highlightQuery={search}
+										onselect={() => selectModel(model.id)}
+										ontogglepin={handleTogglePin}
+										ondetail={handleShowDetail}
+									/>
+								{/each}
+							{/if}
+						{/if}
+					</div>
+				{/if}
 			</div>
 		{:else}
 			<div
@@ -279,39 +459,129 @@
 				bind:this={dropdownRef}
 				onkeydown={handleSheetKeydown}
 			>
-				<div class="picker-search">
-					<input
-						bind:this={searchInput}
-						bind:value={search}
-						type="text"
-						placeholder="Search models..."
-						aria-label="Search models"
+				{#if detailModel}
+					<ModelDetailView
+						model={detailModel}
+						onback={handleDetailBack}
+						onselect={handleDetailSelect}
 					/>
-				</div>
-				<div
-					class="picker-list"
-					role="listbox"
-					tabindex="-1"
-					aria-label="Available models"
-					aria-activedescendant={focusedOptionId}
-				>
-					{#if modelStore.isLoading}
-						<div class="picker-loading">
-							<Spinner size="md" />
+				{:else}
+					<div class="picker-search">
+						<input
+							bind:this={searchInput}
+							bind:value={search}
+							type="text"
+							placeholder="Search models..."
+							aria-label="Search models"
+						/>
+					</div>
+					<div class="filter-row">
+						<div class="filter-buttons" role="group" aria-label="Capability filters">
+							{#each CAPABILITY_FILTER_LIST as cap (cap)}
+								<button
+									type="button"
+									class="filter-btn"
+									class:active={activeFilters.has(cap)}
+									aria-pressed={activeFilters.has(cap)}
+									onclick={() => toggleFilter(cap)}
+								>
+									<CapabilityBadge capability={cap} compact />
+								</button>
+							{/each}
 						</div>
-					{:else if filtered.length === 0}
-						<div class="picker-empty" role="status" aria-live="polite">No models found</div>
-					{:else}
-						{#each filtered as model, i (model.id)}
-							<ModelPickerItem
-								{model}
-								active={model.id === activeModelId}
-								focused={i === focusedIndex}
-								onselect={() => selectModel(model.id)}
-							/>
-						{/each}
-					{/if}
-				</div>
+						{#if hasActiveFilters}
+							<button type="button" class="clear-filters-btn" onclick={clearAllFilters}>
+								Clear all
+							</button>
+						{/if}
+					</div>
+					<div class="grouping-row">
+						<button
+							type="button"
+							class="grouping-btn"
+							class:active={groupingMode === 'flat'}
+							onclick={() => setGrouping('flat')}>All</button
+						>
+						<button
+							type="button"
+							class="grouping-btn"
+							class:active={groupingMode === 'alphabetical'}
+							onclick={() => setGrouping('alphabetical')}>A–Z</button
+						>
+						<button
+							type="button"
+							class="grouping-btn"
+							class:active={groupingMode === 'capability'}
+							onclick={() => setGrouping('capability')}>By Capability</button
+						>
+					</div>
+					<div
+						class="picker-list"
+						role="listbox"
+						tabindex="-1"
+						aria-label="Available models"
+						aria-activedescendant={focusedOptionId}
+					>
+						{#if modelStore.isLoading}
+							<div class="picker-loading">
+								<Spinner size="md" />
+							</div>
+						{:else}
+							{#if favoriteModels.length > 0}
+								<div class="section-header">Favorites</div>
+								{#each favoriteModels as model (model.id)}
+									<ModelPickerItem
+										{model}
+										active={model.id === activeModelId}
+										focused={false}
+										userPinned={pinnedIds.has(model.id)}
+										highlightQuery={search}
+										onselect={() => selectModel(model.id)}
+										ontogglepin={handleTogglePin}
+										ondetail={handleShowDetail}
+									/>
+								{/each}
+								<div class="section-divider"></div>
+							{/if}
+							{#if groupingMode === 'capability' && groupedModels}
+								{#each groupedModels as group (group.label)}
+									{#if group.models.length > 0}
+										<div class="section-header">{group.label}</div>
+										{#each group.models as model (model.id)}
+											<ModelPickerItem
+												{model}
+												active={model.id === activeModelId}
+												focused={flatList.indexOf(model) === focusedIndex}
+												userPinned={pinnedIds.has(model.id)}
+												highlightQuery={search}
+												onselect={() => selectModel(model.id)}
+												ontogglepin={handleTogglePin}
+												ondetail={handleShowDetail}
+											/>
+										{/each}
+									{/if}
+								{/each}
+							{:else if flatList.length === 0}
+								<div class="picker-empty" role="status" aria-live="polite">
+									No models match your search
+								</div>
+							{:else}
+								{#each flatList as model, i (model.id)}
+									<ModelPickerItem
+										{model}
+										active={model.id === activeModelId}
+										focused={i === focusedIndex}
+										userPinned={pinnedIds.has(model.id)}
+										highlightQuery={search}
+										onselect={() => selectModel(model.id)}
+										ontogglepin={handleTogglePin}
+										ondetail={handleShowDetail}
+									/>
+								{/each}
+							{/if}
+						{/if}
+					</div>
+				{/if}
 			</div>
 		{/if}
 	{/if}
@@ -475,6 +745,126 @@
 		box-shadow: 0 0 0 1px var(--color-border-focus);
 	}
 
+	.filter-row {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: 0 var(--space-3) var(--space-2);
+		flex-shrink: 0;
+	}
+
+	.filter-buttons {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-1);
+		flex: 1;
+		min-width: 0;
+	}
+
+	.filter-btn {
+		display: inline-flex;
+		align-items: center;
+		padding: var(--space-1) var(--space-1_5);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-md);
+		background: transparent;
+		cursor: pointer;
+		transition:
+			background-color var(--duration-fast) var(--ease-out),
+			border-color var(--duration-fast) var(--ease-out);
+	}
+
+	.filter-btn:hover {
+		background: var(--color-state-hover-bg);
+	}
+
+	.filter-btn.active {
+		background: var(--color-accent-subtle-bg);
+		border-color: var(--color-accent-base);
+	}
+
+	.filter-btn:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
+	}
+
+	.clear-filters-btn {
+		flex-shrink: 0;
+		padding: 0;
+		border: none;
+		background: none;
+		font-family: var(--font-sans);
+		font-size: var(--font-size-xs);
+		color: var(--color-accent);
+		cursor: pointer;
+		white-space: nowrap;
+	}
+
+	.clear-filters-btn:hover {
+		text-decoration: underline;
+	}
+
+	.clear-filters-btn:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 2px;
+	}
+
+	.grouping-row {
+		display: flex;
+		gap: var(--space-0_5);
+		padding: 0 var(--space-3) var(--space-2);
+		flex-shrink: 0;
+	}
+
+	.grouping-btn {
+		flex: 1;
+		padding: var(--space-1) var(--space-2);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-md);
+		background: transparent;
+		font-family: var(--font-sans);
+		font-size: var(--font-size-xs);
+		color: var(--color-text-secondary);
+		cursor: pointer;
+		text-align: center;
+		transition:
+			background-color var(--duration-fast) var(--ease-out),
+			border-color var(--duration-fast) var(--ease-out),
+			color var(--duration-fast) var(--ease-out);
+	}
+
+	.grouping-btn:hover {
+		background: var(--color-state-hover-bg);
+	}
+
+	.grouping-btn.active {
+		background: var(--color-accent-subtle-bg);
+		border-color: var(--color-accent-base);
+		color: var(--color-accent);
+		font-weight: var(--font-weight-medium);
+	}
+
+	.grouping-btn:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
+	}
+
+	.section-header {
+		padding: var(--space-2) var(--space-3) var(--space-1);
+		font-size: var(--font-size-xs);
+		font-weight: var(--font-weight-medium);
+		color: var(--color-text-tertiary);
+		text-transform: uppercase;
+		letter-spacing: var(--letter-spacing-wide);
+		user-select: none;
+	}
+
+	.section-divider {
+		height: 1px;
+		background: var(--color-border-subtle);
+		margin: var(--space-1) var(--space-3);
+	}
+
 	.picker-list {
 		flex: 1;
 		overflow-y: auto;
@@ -501,7 +891,9 @@
 		}
 
 		.picker-trigger,
-		.sheet-close {
+		.sheet-close,
+		.filter-btn,
+		.grouping-btn {
 			transition: none;
 		}
 	}

@@ -26,7 +26,9 @@ vi.mock('#lib/model/store.svelte.ts', () => {
 			id: 'gpt-4o',
 			displayName: 'GPT-4o',
 			shortDescription: 'Fast multimodal',
+			longDescription: null,
 			baseModelId: 'gpt-4o',
+			providerConnectionId: null,
 			capabilities: 'VISION_INPUT',
 			contextWindow: 128000,
 			maxOutputTokens: 16384,
@@ -40,7 +42,9 @@ vi.mock('#lib/model/store.svelte.ts', () => {
 			id: 'claude-sonnet',
 			displayName: 'Claude Sonnet',
 			shortDescription: 'Balanced',
+			longDescription: null,
 			baseModelId: 'claude-3-5-sonnet',
+			providerConnectionId: null,
 			capabilities: 'REASONING_TRACE',
 			contextWindow: 200000,
 			maxOutputTokens: 8192,
@@ -54,7 +58,9 @@ vi.mock('#lib/model/store.svelte.ts', () => {
 			id: 'gemini-pro',
 			displayName: 'Gemini Pro',
 			shortDescription: 'Google model',
+			longDescription: null,
 			baseModelId: 'gemini-pro',
+			providerConnectionId: null,
 			capabilities: '',
 			contextWindow: 100000,
 			maxOutputTokens: 8192,
@@ -65,6 +71,9 @@ vi.mock('#lib/model/store.svelte.ts', () => {
 			displayOrder: 2
 		}
 	];
+
+	const _pinnedModelIds = new Set<string>();
+	let _groupingMode = 'flat';
 
 	return {
 		modelStore: {
@@ -96,17 +105,37 @@ vi.mock('#lib/model/store.svelte.ts', () => {
 				if (def) return def.displayName;
 				return 'Select model';
 			},
+			get pinnedModelIds() {
+				return _pinnedModelIds;
+			},
+			get groupingMode() {
+				return _groupingMode;
+			},
 			selectModel: vi.fn((id: string) => {
 				_selectedModelId = id;
 			}),
 			clearSelection: vi.fn(() => {
 				_selectedModelId = null;
 			}),
+			togglePin: vi.fn((id: string) => {
+				if (_pinnedModelIds.has(id)) {
+					_pinnedModelIds.delete(id);
+					return false;
+				}
+				_pinnedModelIds.add(id);
+				return true;
+			}),
+			isPinned: vi.fn((id: string) => _pinnedModelIds.has(id)),
+			setGroupingMode: vi.fn((mode: string) => {
+				_groupingMode = mode;
+			}),
 			loadModels: vi.fn(),
 			clearOnLogout: vi.fn(),
 			_resetTestState() {
 				_selectedModelId = null;
 				_isLoading = false;
+				_pinnedModelIds.clear();
+				_groupingMode = 'flat';
 			}
 		}
 	};
@@ -165,18 +194,18 @@ describe('ModelPicker', () => {
 		await fireEvent.click(screen.getByLabelText('Select model'));
 		const searchInput = screen.getByPlaceholderText('Search models...');
 		await fireEvent.input(searchInput, { target: { value: 'claude' } });
-		expect(screen.getByText('Claude Sonnet')).toBeTruthy();
 		const options = screen.getAllByRole('option');
 		expect(options).toHaveLength(1);
+		expect(options[0].textContent).toContain('Claude Sonnet');
 		expect(screen.queryByText('Gemini Pro')).toBeNull();
 	});
 
-	it('shows "No models found" for unmatched search', async () => {
+	it('shows "No models match your search" for unmatched search', async () => {
 		render(ModelPicker);
 		await fireEvent.click(screen.getByLabelText('Select model'));
 		const searchInput = screen.getByPlaceholderText('Search models...');
 		await fireEvent.input(searchInput, { target: { value: 'llama' } });
-		expect(screen.getByText('No models found')).toBeTruthy();
+		expect(screen.getByText('No models match your search')).toBeTruthy();
 	});
 
 	it('closes on Escape key', async () => {
@@ -280,7 +309,7 @@ describe('ModelPicker', () => {
 
 		await fireEvent.keyDown(window, { key: 'ArrowDown' });
 		await fireEvent.keyDown(window, { key: 'ArrowUp' });
-		expect(screen.getByText('No models found')).toBeTruthy();
+		expect(screen.getByText('No models match your search')).toBeTruthy();
 	});
 
 	it('shows aria-live empty state', async () => {
@@ -288,7 +317,7 @@ describe('ModelPicker', () => {
 		await fireEvent.click(screen.getByLabelText('Select model'));
 		const searchInput = screen.getByPlaceholderText('Search models...');
 		await fireEvent.input(searchInput, { target: { value: 'nonexistent' } });
-		const empty = screen.getByText('No models found');
+		const empty = screen.getByText('No models match your search');
 		expect(empty.getAttribute('role')).toBe('status');
 		expect(empty.getAttribute('aria-live')).toBe('polite');
 	});

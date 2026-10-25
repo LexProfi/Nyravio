@@ -13,23 +13,66 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import type { ModelInfo } from '#lib/model/types.ts';
-	import { parseCapabilities } from '#lib/model/types.ts';
+	import type { ModelInfo, HighlightMatch } from '#lib/model/types.ts';
+	import {
+		parseCapabilities,
+		formatContextWindow,
+		highlightSearchMatch
+	} from '#lib/model/types.ts';
 	import CapabilityBadge from './CapabilityBadge.svelte';
 
 	let {
 		model,
 		active = false,
 		focused = false,
-		onselect
+		userPinned = false,
+		highlightQuery = '',
+		onselect,
+		ontogglepin,
+		ondetail
 	}: {
 		model: ModelInfo;
 		active?: boolean;
 		focused?: boolean;
+		userPinned?: boolean;
+		highlightQuery?: string;
 		onselect: () => void;
+		ontogglepin?: (id: string) => void;
+		ondetail?: (id: string) => void;
 	} = $props();
 
 	const capabilities = $derived(parseCapabilities(model.capabilities));
+	const contextLabel = $derived(formatContextWindow(model.contextWindow));
+	const highlight: HighlightMatch | null = $derived(
+		highlightSearchMatch(model.displayName, highlightQuery)
+	);
+	const isPinned = $derived(userPinned || model.pinned);
+
+	function handlePinClick(e: MouseEvent) {
+		e.stopPropagation();
+		ontogglepin?.(model.id);
+	}
+
+	function handleDetailClick(e: MouseEvent) {
+		e.stopPropagation();
+		ondetail?.(model.id);
+	}
+
+	function handlePinKeydown(e: KeyboardEvent) {
+		if (e.key === 'Enter' || e.key === ' ') {
+			e.stopPropagation();
+			e.preventDefault();
+			ontogglepin?.(model.id);
+		}
+	}
+
+	function handleDetailKeydown(e: KeyboardEvent) {
+		if (e.key === 'Enter' || e.key === ' ') {
+			e.stopPropagation();
+			e.preventDefault();
+			ondetail?.(model.id);
+		}
+	}
 </script>
 
 <button
@@ -43,15 +86,47 @@
 	onclick={onselect}
 >
 	<div class="item-header">
-		<span class="item-name">{model.displayName}</span>
+		<span class="item-name">
+			{#if highlight}
+				{highlight.before}<mark class="search-highlight">{highlight.match}</mark>{highlight.after}
+			{:else}
+				{model.displayName}
+			{/if}
+		</span>
 		<span class="item-indicators">
-			{#if model.pinned}
+			{#if ontogglepin}
+				<span
+					class="pin-toggle"
+					class:pinned={isPinned}
+					role="button"
+					tabindex={0}
+					aria-label={isPinned ? 'Unpin model' : 'Pin model'}
+					onclick={handlePinClick}
+					onkeydown={handlePinKeydown}
+				>
+					<svg
+						width="14"
+						height="14"
+						viewBox="0 0 24 24"
+						fill={isPinned ? 'currentColor' : 'none'}
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<polygon
+							points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
+						/>
+					</svg>
+				</span>
+			{:else if isPinned}
 				<svg
 					class="pin-icon"
 					width="12"
 					height="12"
 					viewBox="0 0 24 24"
-					fill="none"
+					fill="currentColor"
 					stroke="currentColor"
 					stroke-width="2"
 					stroke-linecap="round"
@@ -59,23 +134,60 @@
 					role="img"
 					aria-label="Pinned"
 				>
-					<line x1="12" y1="17" x2="12" y2="22" />
-					<path
-						d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24z"
+					<polygon
+						points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
 					/>
 				</svg>
+			{/if}
+			{#if ondetail}
+				<span
+					class="info-btn"
+					role="button"
+					tabindex={0}
+					aria-label="Model details"
+					onclick={handleDetailClick}
+					onkeydown={handleDetailKeydown}
+				>
+					<svg
+						width="14"
+						height="14"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<circle cx="12" cy="12" r="10" />
+						<line x1="12" y1="16" x2="12" y2="12" />
+						<line x1="12" y1="8" x2="12.01" y2="8" />
+					</svg>
+				</span>
 			{/if}
 			{#if model.defaultModel}
 				<span class="default-label">Default</span>
 			{/if}
 		</span>
 	</div>
-	{#if model.shortDescription}
-		<p class="item-desc">{model.shortDescription}</p>
-	{/if}
+	<div class="item-meta">
+		{#if model.shortDescription}
+			<p class="item-desc">{model.shortDescription}</p>
+		{/if}
+		{#if contextLabel || model.costTier}
+			<span class="item-meta-row">
+				{#if contextLabel}
+					<span class="context-label">{contextLabel}</span>
+				{/if}
+				{#if model.costTier}
+					<span class="cost-tier-badge">{model.costTier}</span>
+				{/if}
+			</span>
+		{/if}
+	</div>
 	{#if capabilities.length > 0}
 		<div class="item-badges">
-			{#each capabilities as cap (cap)}
+			{#each capabilities.slice(0, 5) as cap (cap)}
 				<CapabilityBadge capability={cap} compact />
 			{/each}
 		</div>
@@ -133,6 +245,13 @@
 		white-space: nowrap;
 	}
 
+	.search-highlight {
+		background: var(--color-accent-subtle-bg);
+		color: inherit;
+		border-radius: 2px;
+		padding: 0 1px;
+	}
+
 	.item-indicators {
 		display: flex;
 		align-items: center;
@@ -140,14 +259,68 @@
 		flex-shrink: 0;
 	}
 
+	.pin-toggle {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 24px;
+		height: 24px;
+		border-radius: var(--radius-sm);
+		color: var(--color-text-disabled);
+		cursor: pointer;
+		transition:
+			color var(--duration-fast) var(--ease-out),
+			transform var(--duration-normal) var(--ease-out);
+	}
+
+	.pin-toggle:hover {
+		color: var(--color-text-secondary);
+	}
+
+	.pin-toggle.pinned {
+		color: var(--color-accent);
+	}
+
+	.pin-toggle:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
+	}
+
 	.pin-icon {
-		color: var(--color-text-tertiary);
+		color: var(--color-accent);
+	}
+
+	.info-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 24px;
+		height: 24px;
+		border-radius: var(--radius-sm);
+		color: var(--color-text-disabled);
+		cursor: pointer;
+		transition: color var(--duration-fast) var(--ease-out);
+	}
+
+	.info-btn:hover {
+		color: var(--color-text-secondary);
+	}
+
+	.info-btn:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
 	}
 
 	.default-label {
 		font-size: var(--font-size-xs);
 		color: var(--color-accent);
 		font-weight: var(--font-weight-medium);
+	}
+
+	.item-meta {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-0_5);
 	}
 
 	.item-desc {
@@ -164,6 +337,26 @@
 		opacity: 0.7;
 	}
 
+	.item-meta-row {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+
+	.context-label {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-disabled);
+	}
+
+	.cost-tier-badge {
+		font-size: 10px;
+		color: var(--color-text-secondary);
+		padding: 1px var(--space-1);
+		background: var(--color-surface-sunken);
+		border-radius: var(--radius-full);
+		font-weight: var(--font-weight-medium);
+	}
+
 	.item-badges {
 		display: flex;
 		flex-wrap: wrap;
@@ -172,7 +365,8 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.picker-item {
+		.picker-item,
+		.pin-toggle {
 			transition: none;
 		}
 	}
