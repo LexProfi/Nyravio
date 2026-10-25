@@ -28,6 +28,7 @@
 	import ChartArtifactRenderer from './ChartArtifactRenderer.svelte';
 	import InteractiveComponentRenderer from './InteractiveComponentRenderer.svelte';
 	import SpreadsheetRenderer from './SpreadsheetRenderer.svelte';
+	import DiffViewer from './DiffViewer.svelte';
 	import VersionHistoryPanel from './VersionHistoryPanel.svelte';
 
 	const MAX_DISPLAY_SIZE = 512_000;
@@ -197,6 +198,28 @@
 		activeEntry && 'version' in activeEntry ? activeEntry.version : 1
 	);
 
+	// Diff state
+	const isDiffActive = $derived(artifactStore.diffMode !== null);
+	const diffViewStyle = $derived(artifactStore.diffMode ?? 'side-by-side');
+	const diffBaseVer = $derived(artifactStore.diffBaseVersion);
+	const diffCompareVer = $derived(artifactStore.diffCompareVersion);
+
+	const diffOldContent = $derived.by(() => {
+		const ver = diffBaseVer;
+		const artId = activeArtifactIdForVersions;
+		if (ver === null || !artId) return null;
+		return artifactStore.getVersionContent(artId, ver);
+	});
+
+	const diffNewContent = $derived.by(() => {
+		const ver = diffCompareVer;
+		const artId = activeArtifactIdForVersions;
+		if (ver === null || !artId) return null;
+		// If compare version is the current version, use the live content
+		if (ver === currentVersion) return displayContent || null;
+		return artifactStore.getVersionContent(artId, ver);
+	});
+
 	// Override displayContent when viewing a historical version — purely derived from store cache
 	const versionContent = $derived.by(() => {
 		const ver = selectedVersion;
@@ -271,6 +294,19 @@
 
 	function handleClearVersionSelection() {
 		artifactStore.clearSelectedVersion();
+	}
+
+	function handleCompare(baseVersion: number, compareVersion: number) {
+		if (!activeArtifactIdForVersions) return;
+		artifactStore.startDiff(activeArtifactIdForVersions, baseVersion, compareVersion);
+	}
+
+	function handleDiffChangeStyle(style: import('#lib/artifact/diff.ts').DiffViewStyle) {
+		artifactStore.setDiffViewStyle(style);
+	}
+
+	function handleDiffClose() {
+		artifactStore.stopDiff();
 	}
 
 	const canSendToChat = $derived(activeEntry != null && !isStreaming);
@@ -395,6 +431,10 @@
 		shortcutStore.registerAction('copy-artifact', handleCopyContent);
 		shortcutStore.registerAction('download-artifact', handleDownloadContent);
 		shortcutStore.registerAction('toggle-canvas-fullscreen', handleMaximize);
+		shortcutStore.registerAction('toggle-diff-view', () => {
+			if (!activeArtifactIdForVersions) return;
+			artifactStore.toggleDiffView(activeArtifactIdForVersions);
+		});
 
 		return () => {
 			shortcutStore.unregisterAction('next-artifact');
@@ -402,6 +442,7 @@
 			shortcutStore.unregisterAction('copy-artifact');
 			shortcutStore.unregisterAction('download-artifact');
 			shortcutStore.unregisterAction('toggle-canvas-fullscreen');
+			shortcutStore.unregisterAction('toggle-diff-view');
 		};
 	});
 </script>
@@ -800,7 +841,17 @@
 
 		<div class="canvas-body" class:with-version-panel={versionPanelOpen}>
 			<div class="canvas-content">
-				{#if activeEntry}
+				{#if isDiffActive && diffBaseVer !== null && diffCompareVer !== null}
+					<DiffViewer
+						oldContent={diffOldContent}
+						newContent={diffNewContent}
+						oldVersion={diffBaseVer}
+						newVersion={diffCompareVer}
+						viewStyle={diffViewStyle}
+						onchangestyle={handleDiffChangeStyle}
+						onclose={handleDiffClose}
+					/>
+				{:else if activeEntry}
 					{#if loadError && !isViewingHistory}
 						<div class="empty-canvas">
 							<span>Failed to load artifact content.</span>
@@ -946,6 +997,7 @@
 					{selectedVersion}
 					onselect={handleSelectVersion}
 					onclearselection={handleClearVersionSelection}
+					oncompare={handleCompare}
 				/>
 			{/if}
 		</div>

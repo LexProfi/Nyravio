@@ -217,7 +217,7 @@ describe('shortcutStore', () => {
 			store.addSupplementaryContext('canvas');
 			const active = store.getActiveShortcuts();
 			const canvasShortcuts = active.filter((s) => s.context === 'canvas');
-			expect(canvasShortcuts.length).toBe(5);
+			expect(canvasShortcuts.length).toBe(6);
 		});
 
 		it('removing a non-existent supplementary context is a no-op', async () => {
@@ -232,13 +232,14 @@ describe('shortcutStore', () => {
 		it('has correct canvas shortcut definitions', async () => {
 			const store = await loadStore();
 			const canvasShortcuts = store.getShortcutsByContext('canvas');
-			expect(canvasShortcuts.length).toBe(5);
+			expect(canvasShortcuts.length).toBe(6);
 			const ids = canvasShortcuts.map((s) => s.id);
 			expect(ids).toContain('next-artifact');
 			expect(ids).toContain('previous-artifact');
 			expect(ids).toContain('copy-artifact');
 			expect(ids).toContain('download-artifact');
 			expect(ids).toContain('toggle-canvas-fullscreen');
+			expect(ids).toContain('toggle-diff-view');
 		});
 
 		it('toggle-canvas is a global shortcut', async () => {

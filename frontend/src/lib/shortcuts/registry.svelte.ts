@@ -121,6 +121,13 @@ const DEFAULT_SHORTCUTS: readonly ShortcutDefinition[] = [
 		context: 'canvas',
 		defaultBinding: { key: 'f', modifiers: ['primary', 'shift'] },
 		rebindable: true
+	},
+	{
+		id: 'toggle-diff-view',
+		label: 'Toggle diff view',
+		context: 'canvas',
+		defaultBinding: { key: 'd', modifiers: ['primary', 'alt'] },
+		rebindable: true
 	}
 ];
 

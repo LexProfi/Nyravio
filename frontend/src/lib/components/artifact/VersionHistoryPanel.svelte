@@ -20,13 +20,15 @@
 		currentVersion,
 		selectedVersion,
 		onselect,
-		onclearselection
+		onclearselection,
+		oncompare
 	}: {
 		versions: ArtifactVersionSummary[];
 		currentVersion: number;
 		selectedVersion: number | null;
 		onselect: (version: number) => void;
 		onclearselection: () => void;
+		oncompare: (baseVersion: number, compareVersion: number) => void;
 	} = $props();
 
 	function formatDate(dateStr: string): string {
@@ -49,6 +51,32 @@
 		<span class="panel-title">Version History</span>
 		<span class="version-count" aria-live="polite" aria-atomic="true">{versions.length}</span>
 	</div>
+
+	{#if selectedVersion !== null && selectedVersion !== currentVersion}
+		<button
+			type="button"
+			class="compare-btn"
+			onclick={() => oncompare(selectedVersion!, currentVersion)}
+			aria-label="Compare with current"
+		>
+			<svg
+				width="14"
+				height="14"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				aria-hidden="true"
+			>
+				<line x1="18" y1="20" x2="18" y2="10" />
+				<line x1="12" y1="20" x2="12" y2="4" />
+				<line x1="6" y1="20" x2="6" y2="14" />
+			</svg>
+			Compare with current
+		</button>
+	{/if}
 
 	{#if selectedVersion !== null}
 		<button type="button" class="restore-latest-btn" onclick={onclearselection}>
@@ -148,6 +176,31 @@
 		padding: 0 var(--space-1_5);
 		border-radius: var(--radius-full);
 		line-height: 1.6;
+	}
+
+	.compare-btn {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1_5);
+		padding: var(--space-1_5) var(--space-3);
+		border: none;
+		border-bottom: 1px solid var(--color-border-subtle);
+		background: var(--color-feedback-success-bg);
+		color: var(--color-feedback-success-fg);
+		font-size: var(--font-size-xs);
+		font-family: var(--font-sans);
+		cursor: pointer;
+		flex-shrink: 0;
+		transition: background-color var(--duration-fast) var(--ease-out);
+	}
+
+	.compare-btn:hover {
+		background: var(--color-state-hover-bg);
+	}
+
+	.compare-btn:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
 	}
 
 	.restore-latest-btn {

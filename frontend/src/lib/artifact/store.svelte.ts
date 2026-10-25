@@ -29,6 +29,7 @@ import type {
 	ArtifactVersionSummary,
 	CanvasMode
 } from './types.ts';
+import type { DiffViewStyle } from './diff.ts';
 
 // Re-export types for consumers
 export type {
@@ -37,7 +38,8 @@ export type {
 	StreamingArtifact,
 	ArtifactStreamEvent,
 	ArtifactVersionSummary,
-	CanvasMode
+	CanvasMode,
+	DiffViewStyle
 };
 
 // Module-level reactive state
@@ -51,6 +53,9 @@ let selectedVersion: number | null = $state(null);
 let versionPanelOpen: boolean = $state(false);
 let canvasMode: CanvasMode = $state('hidden');
 let canvasWidthRatio: number = $state(loadRatio());
+let diffMode: DiffViewStyle | null = $state(null);
+let diffBaseVersion: number | null = $state(null);
+let diffCompareVersion: number | null = $state(null);
 
 function loadRatio(): number {
 	try {
@@ -150,6 +155,7 @@ function setActiveArtifact(artifactId: string): void {
 	activeArtifactId = artifactId;
 	selectedVersion = null;
 	versionPanelOpen = false;
+	stopDiff();
 	if (canvasMode === 'hidden' || canvasMode === 'minimized') {
 		canvasMode = 'docked';
 	}
@@ -164,6 +170,7 @@ function closeCanvas(): void {
 	activeArtifactId = null;
 	selectedVersion = null;
 	versionPanelOpen = false;
+	stopDiff();
 }
 
 function maximizeCanvas(): void {
@@ -276,6 +283,70 @@ function getVersionContent(artifactId: string, version: number): string | null {
 	return versionContents.get(`${artifactId}@${version}`) ?? null;
 }
 
+async function startDiff(
+	artifactId: string,
+	baseVersion: number,
+	compareVersion: number
+): Promise<void> {
+	diffBaseVersion = baseVersion;
+	diffCompareVersion = compareVersion;
+	diffMode = 'side-by-side';
+	// Ensure both version contents are loaded
+	const baseKey = `${artifactId}@${baseVersion}`;
+	const compareKey = `${artifactId}@${compareVersion}`;
+	const loads: Promise<void>[] = [];
+	if (!versionContents.has(baseKey)) {
+		loads.push(
+			fetchArtifactVersion(artifactId, baseVersion).then((full) => {
+				versionContents.set(baseKey, full.content);
+			})
+		);
+	}
+	if (!versionContents.has(compareKey)) {
+		loads.push(
+			fetchArtifactVersion(artifactId, compareVersion).then((full) => {
+				versionContents.set(compareKey, full.content);
+			})
+		);
+	}
+	if (loads.length > 0) {
+		try {
+			await Promise.all(loads);
+		} catch {
+			// Content loading failed — diff viewer will handle missing content
+		}
+	}
+}
+
+function stopDiff(): void {
+	diffMode = null;
+	diffBaseVersion = null;
+	diffCompareVersion = null;
+}
+
+function setDiffViewStyle(style: DiffViewStyle): void {
+	diffMode = style;
+}
+
+function toggleDiffView(artifactId: string): void {
+	if (diffMode !== null) {
+		stopDiff();
+		return;
+	}
+	// Find current version from the artifact summary
+	let currentVer = 1;
+	for (const [, list] of artifacts) {
+		const match = list.find((a) => a.artifactId === artifactId);
+		if (match) {
+			currentVer = match.version;
+			break;
+		}
+	}
+	if (currentVer > 1) {
+		startDiff(artifactId, currentVer - 1, currentVer);
+	}
+}
+
 function clearOnLogout(): void {
 	artifacts.clear();
 	streamingArtifacts.clear();
@@ -286,6 +357,7 @@ function clearOnLogout(): void {
 	selectedVersion = null;
 	versionPanelOpen = false;
 	canvasMode = 'hidden';
+	stopDiff();
 }
 
 export const artifactStore = {
@@ -303,6 +375,15 @@ export const artifactStore = {
 	},
 	get versionPanelOpen() {
 		return versionPanelOpen;
+	},
+	get diffMode() {
+		return diffMode;
+	},
+	get diffBaseVersion() {
+		return diffBaseVersion;
+	},
+	get diffCompareVersion() {
+		return diffCompareVersion;
 	},
 	get hasArtifacts() {
 		if (streamingArtifacts.size > 0) return true;
@@ -331,5 +412,9 @@ export const artifactStore = {
 	toggleVersionPanel,
 	getVersions,
 	getVersionContent,
+	startDiff,
+	stopDiff,
+	setDiffViewStyle,
+	toggleDiffView,
 	clearOnLogout
 };
