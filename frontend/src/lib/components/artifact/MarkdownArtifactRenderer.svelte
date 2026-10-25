@@ -14,8 +14,13 @@
  -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import type { Editor } from '@tiptap/core';
 	import { renderMarkdown } from '#lib/chat/markdown.ts';
 	import { themeStore } from '#lib/theme/store.svelte.ts';
+	import { getHeadings, countWords, type TiptapHeading } from '#lib/artifact/tiptap-service.ts';
+	import RichDocumentEditor from './RichDocumentEditor.svelte';
+	import RichDocumentToolbar from './RichDocumentToolbar.svelte';
+	import TableOfContents from './TableOfContents.svelte';
 
 	let {
 		content,
@@ -37,8 +42,11 @@
 	let copyTimeout: ReturnType<typeof setTimeout> | null = null;
 	let showSource = $state(false);
 
+	const isRichDocument = $derived(type === 'rich_document');
 	const isFormatted = $derived(type === 'formatted_document');
-	const label = $derived(isFormatted ? 'Formatted Document' : 'Document');
+	const label = $derived(
+		isRichDocument ? 'Rich Document' : isFormatted ? 'Formatted Document' : 'Document'
+	);
 	const rendered = $derived(renderMarkdown(content));
 	const isDark = $derived(themeStore.resolved === 'dark');
 	const canEdit = $derived(!isStreaming && onstartedit !== undefined);
@@ -56,6 +64,59 @@
 
 	const editPreviewRendered = $derived(isEditing ? renderMarkdown(localEditContent) : null);
 
+	// Rich document: Tiptap editor instance and toolbar visibility
+	let tiptapEditor: Editor | null = $state(null);
+	let toolbarVisible = $state(false);
+	let blurTimeout: ReturnType<typeof setTimeout> | null = null;
+
+	const TOC_WORD_THRESHOLD = 3000;
+
+	const headings: TiptapHeading[] = $derived.by(() => {
+		if (!isRichDocument || !tiptapEditor) return [];
+		// Re-derive when content changes (content is reactive)
+		void content;
+		return getHeadings(tiptapEditor);
+	});
+
+	const showToc = $derived(
+		isRichDocument && headings.length > 0 && countWords(content) >= TOC_WORD_THRESHOLD
+	);
+
+	function handleEditorInstance(ed: Editor | null) {
+		tiptapEditor = ed;
+	}
+
+	function handleRichFocus() {
+		if (blurTimeout) {
+			clearTimeout(blurTimeout);
+			blurTimeout = null;
+		}
+		toolbarVisible = true;
+	}
+
+	function handleRichBlur() {
+		// Delay to prevent flicker when focus moves between editor and toolbar
+		blurTimeout = setTimeout(() => {
+			toolbarVisible = false;
+		}, 150);
+	}
+
+	function handleRichChange(newContent: string) {
+		localEditContent = newContent;
+		oncontentchange?.(newContent);
+	}
+
+	function handleTocNavigate(pos: number) {
+		if (!tiptapEditor) return;
+		tiptapEditor.commands.focus();
+		const resolvedPos = tiptapEditor.state.doc.resolve(pos);
+		const node = resolvedPos.nodeAfter;
+		if (node) {
+			const el = tiptapEditor.view.nodeDOM(pos) as HTMLElement | null;
+			el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+		}
+	}
+
 	function handleEditChange(newContent: string) {
 		localEditContent = newContent;
 		oncontentchange?.(newContent);
@@ -63,6 +124,7 @@
 
 	onDestroy(() => {
 		if (copyTimeout) clearTimeout(copyTimeout);
+		if (blurTimeout) clearTimeout(blurTimeout);
 	});
 
 	function copyContent() {
@@ -89,7 +151,7 @@
 	<div class="markdown-header">
 		<span class="doc-label">{label}</span>
 		<div class="header-actions">
-			{#if isFormatted}
+			{#if isFormatted || isRichDocument}
 				<button
 					type="button"
 					class="header-action-btn"
@@ -220,7 +282,50 @@
 			</button>
 		</div>
 	</div>
-	{#if isEditing}
+	{#if isRichDocument}
+		{#if showSource}
+			{#if isEditing}
+				{#await import('./CodeEditor.svelte')}
+					<div class="editor-loading-fallback" aria-label="Loading editor" aria-busy="true">
+						<div class="shimmer" style="width: 80%"></div>
+						<div class="shimmer" style="width: 60%"></div>
+						<div class="shimmer" style="width: 70%"></div>
+					</div>
+				{:then CodeEditorModule}
+					<CodeEditorModule.default
+						code={content}
+						language="markdown"
+						dark={isDark}
+						wordWrap={true}
+						onchange={handleEditChange}
+					/>
+				{/await}
+			{:else}
+				<div class="source-content">
+					<pre class="source-pre"><code>{content}</code>{#if isStreaming}<span
+								class="streaming-cursor"
+								aria-hidden="true"
+								aria-live="off"></span>{/if}</pre>
+				</div>
+			{/if}
+		{:else}
+			{#if isEditing}
+				<RichDocumentToolbar editor={tiptapEditor} visible={toolbarVisible} />
+			{/if}
+			<div class="rich-doc-body">
+				<TableOfContents {headings} visible={showToc} onnavigate={handleTocNavigate} />
+				<RichDocumentEditor
+					content={isEditing ? localEditContent : content}
+					editable={isEditing}
+					{isStreaming}
+					onchange={handleRichChange}
+					onfocus={handleRichFocus}
+					onblur={handleRichBlur}
+					oneditor={handleEditorInstance}
+				/>
+			</div>
+		{/if}
+	{:else if isEditing}
 		{#if isFormatted && !showSource}
 			<div class="markdown-content">
 				<!-- eslint-disable-next-line svelte/no-at-html-tags -->
@@ -267,6 +372,13 @@
 		display: flex;
 		flex-direction: column;
 		height: 100%;
+		overflow: hidden;
+	}
+
+	.rich-doc-body {
+		display: flex;
+		flex: 1;
+		min-height: 0;
 		overflow: hidden;
 	}
 

@@ -38,8 +38,15 @@ export interface ArtifactSummary {
 	createdAt: string;
 }
 
+export interface ArtifactFile {
+	path: string;
+	contentType: string | null;
+	content: string;
+}
+
 export interface ArtifactFull extends ArtifactSummary {
 	content: string;
+	files?: ArtifactFile[];
 }
 
 export interface StreamingArtifact {
