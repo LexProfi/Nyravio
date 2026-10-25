@@ -48,6 +48,7 @@
 	let formEnabled = $state(true);
 	let formDescription = $state('');
 	let formWriteActionDefault = $state<WriteActionDefault>('REQUIRE_CONFIRMATION');
+	let formAccessGroups = $state('');
 
 	let deleteTargetId = $state<string | null>(null);
 	let deleteTargetName = $state('');
@@ -89,6 +90,7 @@
 		formEnabled = true;
 		formDescription = '';
 		formWriteActionDefault = 'REQUIRE_CONFIRMATION';
+		formAccessGroups = '';
 	}
 
 	function openAdd() {
@@ -108,6 +110,7 @@
 		formEnabled = server.enabled;
 		formDescription = server.description ?? '';
 		formWriteActionDefault = server.writeActionDefault;
+		formAccessGroups = server.accessGroups.join(', ');
 		showForm = true;
 	}
 
@@ -133,6 +136,13 @@
 		}
 		if (formDescription.trim()) {
 			req.description = formDescription.trim();
+		}
+		const groups = formAccessGroups
+			.split(',')
+			.map((g) => g.trim())
+			.filter(Boolean);
+		if (groups.length > 0) {
+			req.accessGroups = groups;
 		}
 		return req;
 	}
@@ -187,6 +197,9 @@
 				enabled: !server.enabled,
 				writeActionDefault: server.writeActionDefault
 			};
+			if (server.authHeaderName) req.authHeaderName = server.authHeaderName;
+			if (server.description) req.description = server.description;
+			if (server.accessGroups.length > 0) req.accessGroups = server.accessGroups;
 			const updated = await adminApi.updateToolServer(server.id, req);
 			servers = servers.map((s) => (s.id === server.id ? updated : s));
 		} catch (err) {
@@ -227,7 +240,6 @@
 			discoveryResult = { serverId: server.id, data };
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Tool discovery failed');
-			discoveringId = null;
 		} finally {
 			discoveringId = null;
 		}
@@ -242,6 +254,17 @@
 					? { ...s, healthStatus: health.status, lastHealthCheck: health.lastChecked }
 					: s
 			);
+			if (health.status === 'HEALTHY') {
+				toast.success(`${server.displayName}: healthy (${health.responseTimeMs}ms)`);
+			} else if (health.status === 'DEGRADED') {
+				toast.warning(
+					`${server.displayName}: degraded${health.errorMessage ? ` — ${health.errorMessage}` : ''}`
+				);
+			} else if (health.status === 'UNREACHABLE') {
+				toast.error(
+					`${server.displayName}: unreachable${health.errorMessage ? ` — ${health.errorMessage}` : ''}`
+				);
+			}
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Health check failed');
 		} finally {
@@ -325,10 +348,18 @@
 								<span class="meta-item">{server.description}</span>
 							{/if}
 							<span class="meta-item"
-								>Auth: {server.authStrategy} · Write: {server.writeActionDefault
-									.replace(/_/g, ' ')
-									.toLowerCase()}</span
+								>Auth: {server.authStrategy}{server.authCredentialRedacted
+									? ` (${server.authCredentialRedacted})`
+									: ''} · Write: {server.writeActionDefault.replace(/_/g, ' ').toLowerCase()}</span
 							>
+							{#if server.accessGroups.length > 0}
+								<span class="meta-item">Groups: {server.accessGroups.join(', ')}</span>
+							{/if}
+							{#if server.lastHealthCheck}
+								<span class="meta-item"
+									>Last check: {new Date(server.lastHealthCheck).toLocaleString()}</span
+								>
+							{/if}
 						</div>
 						<div class="server-actions">
 							<button type="button" class="action-link" onclick={() => openEdit(server)}
@@ -554,6 +585,17 @@
 								<option value="DENY">Deny</option>
 							</select>
 						</div>
+						<div class="form-row">
+							<label class="form-label" for="ts-access-groups">Access groups</label>
+							<input
+								id="ts-access-groups"
+								type="text"
+								class="form-input"
+								bind:value={formAccessGroups}
+								placeholder="group1, group2"
+							/>
+							<span class="form-hint">Comma-separated group IDs that can access this server</span>
+						</div>
 
 						<div class="form-actions">
 							<Button variant="secondary" size="sm" onclick={closeForm}>Cancel</Button>
@@ -678,6 +720,10 @@
 		font-size: var(--font-size-xs);
 		color: var(--color-text-secondary);
 		cursor: pointer;
+	}
+
+	.toggle-text {
+		font-weight: var(--font-weight-medium);
 	}
 
 	.server-meta {
@@ -913,6 +959,12 @@
 	.form-textarea {
 		resize: vertical;
 		min-height: 4rem;
+	}
+
+	.form-hint {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+		line-height: 1.4;
 	}
 
 	.form-actions {

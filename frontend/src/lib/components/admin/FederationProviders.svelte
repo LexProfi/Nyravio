@@ -189,8 +189,19 @@
 			const req: FederationProviderRequest = {
 				providerName: provider.providerName,
 				protocol: provider.protocol,
-				enabled: !provider.enabled
+				enabled: !provider.enabled,
+				jitProvisioning: provider.jitProvisioning
 			};
+			if (provider.issuerUrl) req.issuerUrl = provider.issuerUrl;
+			if (provider.clientId) req.clientId = provider.clientId;
+			if (provider.scopes) req.scopes = provider.scopes;
+			if (provider.idpEntityId) req.idpEntityId = provider.idpEntityId;
+			if (provider.idpSsoUrl) req.idpSsoUrl = provider.idpSsoUrl;
+			if (provider.spEntityId) req.spEntityId = provider.spEntityId;
+			if (provider.emailAttribute) req.emailAttribute = provider.emailAttribute;
+			if (provider.displayNameAttribute) req.displayNameAttribute = provider.displayNameAttribute;
+			if (provider.roleAttribute) req.roleAttribute = provider.roleAttribute;
+			if (provider.defaultRole) req.defaultRole = provider.defaultRole;
 			const updated = await adminApi.updateFederationProvider(provider.id, req);
 			providers = providers.map((p) => (p.id === provider.id ? updated : p));
 		} catch (err) {
