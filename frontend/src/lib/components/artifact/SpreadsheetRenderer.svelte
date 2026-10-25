@@ -26,10 +26,16 @@
 
 	let {
 		content,
-		isStreaming
+		isStreaming,
+		isEditing = false,
+		onstartedit,
+		oncontentchange
 	}: {
 		content: string;
 		isStreaming: boolean;
+		isEditing?: boolean;
+		onstartedit?: () => void;
+		oncontentchange?: (content: string) => void;
 	} = $props();
 
 	let sortColumn = $state<number | null>(null);
@@ -42,6 +48,15 @@
 
 	let editingCell = $state<{ row: number; col: number } | null>(null);
 	let editValue = $state('');
+
+	let wasEditingLast = false;
+
+	$effect(() => {
+		if (!isEditing && wasEditingLast) {
+			modified = false;
+		}
+		wasEditingLast = isEditing;
+	});
 
 	let columns = $state<string[]>([]);
 	let rows = $state<string[][]>([]);
@@ -134,6 +149,17 @@
 		editValue = displayRows[rowIndex]?.[colIndex] ?? '';
 	}
 
+	function serializeContent() {
+		const data = rows.map((row) => {
+			const obj: Record<string, string> = {};
+			columns.forEach((col, i) => {
+				obj[col] = row[i] ?? '';
+			});
+			return obj;
+		});
+		return JSON.stringify(data, null, 2);
+	}
+
 	function commitEdit() {
 		if (!editingCell) return;
 		const origRowIndex = rows.indexOf(displayRows[editingCell.row]);
@@ -145,6 +171,8 @@
 				rows[origRowIndex] = newRow;
 				rows = [...rows];
 				modified = true;
+				onstartedit?.();
+				oncontentchange?.(serializeContent());
 			}
 		}
 		editingCell = null;
@@ -178,6 +206,8 @@
 		const newRow = columns.map(() => '');
 		rows = [...rows, newRow];
 		modified = true;
+		onstartedit?.();
+		oncontentchange?.(serializeContent());
 	}
 
 	function addColumn() {
@@ -185,6 +215,8 @@
 		columns = [...columns, name];
 		rows = rows.map((r) => [...r, '']);
 		modified = true;
+		onstartedit?.();
+		oncontentchange?.(serializeContent());
 	}
 
 	function isNumeric(val: string): boolean {

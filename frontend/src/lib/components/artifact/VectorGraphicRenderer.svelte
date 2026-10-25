@@ -14,13 +14,20 @@
  -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import { themeStore } from '#lib/theme/store.svelte.ts';
 
 	let {
 		content,
-		isStreaming
+		isStreaming,
+		isEditing = false,
+		onstartedit,
+		oncontentchange
 	}: {
 		content: string;
 		isStreaming: boolean;
+		isEditing?: boolean;
+		onstartedit?: () => void;
+		oncontentchange?: (content: string) => void;
 	} = $props();
 
 	let showSource = $state(false);
@@ -39,6 +46,8 @@
 	const zoomPercent = $derived(`${Math.round(zoom * 100)}%`);
 
 	const hasSvg = $derived(content.trim().length > 0);
+	const isDark = $derived(themeStore.resolved === 'dark');
+	const canEdit = $derived(!isStreaming && onstartedit !== undefined);
 
 	const sanitizedSvg = $derived.by(() => {
 		const raw = content.trim();
@@ -280,6 +289,31 @@
 				</svg>
 				PNG
 			</button>
+			{#if canEdit && !isEditing}
+				<button
+					type="button"
+					class="header-action-btn edit-btn"
+					onclick={onstartedit}
+					aria-label="Edit"
+					title="Edit"
+				>
+					<svg
+						width="13"
+						height="13"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+						<path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+					</svg>
+					Edit
+				</button>
+			{/if}
 			<button
 				type="button"
 				class="header-action-btn"
@@ -322,7 +356,22 @@
 		</div>
 	</div>
 
-	{#if showSource}
+	{#if isEditing}
+		{#await import('./CodeEditor.svelte')}
+			<div class="editor-loading-fallback" aria-label="Loading editor" aria-busy="true">
+				<div class="shimmer-line" style="width: 80%"></div>
+				<div class="shimmer-line" style="width: 60%"></div>
+				<div class="shimmer-line" style="width: 70%"></div>
+			</div>
+		{:then CodeEditorModule}
+			<CodeEditorModule.default
+				code={content}
+				language="xml"
+				dark={isDark}
+				onchange={oncontentchange}
+			/>
+		{/await}
+	{:else if showSource}
 		<div class="source-content">
 			<pre class="source-pre"><code
 					>{content}{#if isStreaming}<span class="streaming-cursor" aria-hidden="true"
@@ -522,6 +571,36 @@
 		background: var(--color-accent-base);
 		vertical-align: text-bottom;
 		animation: blink 1s step-end infinite;
+	}
+
+	.edit-btn {
+		color: var(--color-accent-text);
+	}
+
+	.edit-btn:hover {
+		background: var(--color-accent-subtle-bg);
+		color: var(--color-accent-base);
+	}
+
+	.editor-loading-fallback {
+		display: flex;
+		flex-direction: column;
+		padding: var(--space-4);
+		gap: var(--space-3);
+		flex: 1;
+	}
+
+	.shimmer-line {
+		height: var(--space-4);
+		background: linear-gradient(
+			90deg,
+			var(--color-surface-sunken) 25%,
+			var(--color-surface-elevated) 50%,
+			var(--color-surface-sunken) 75%
+		);
+		background-size: 200% 100%;
+		animation: shimmer 1.5s ease-in-out infinite;
+		border-radius: var(--radius-sm);
 	}
 
 	@keyframes shimmer {

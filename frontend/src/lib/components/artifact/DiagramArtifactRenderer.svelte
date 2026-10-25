@@ -19,10 +19,16 @@
 
 	let {
 		content,
-		isStreaming
+		isStreaming,
+		isEditing = false,
+		onstartedit,
+		oncontentchange
 	}: {
 		content: string;
 		isStreaming: boolean;
+		isEditing?: boolean;
+		onstartedit?: () => void;
+		oncontentchange?: (content: string) => void;
 	} = $props();
 
 	let svgHtml = $state<string | null>(null);
@@ -42,9 +48,44 @@
 	let panOriginY = 0;
 
 	const zoomPercent = $derived(`${Math.round(zoom * 100)}%`);
+	const isDark = $derived(themeStore.resolved === 'dark');
+	const canEdit = $derived(!isStreaming && onstartedit !== undefined);
+
+	let editBuffer = $state('');
+	let debouncedSource = $state('');
+	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+	let wasEditingLast = false;
 
 	$effect(() => {
-		const source = content;
+		const editing = isEditing;
+		if (editing && !wasEditingLast) {
+			editBuffer = content;
+			debouncedSource = content;
+		}
+		wasEditingLast = editing;
+	});
+
+	$effect(() => {
+		if (!isEditing) return;
+		const buf = editBuffer;
+		if (debounceTimer) clearTimeout(debounceTimer);
+		debounceTimer = setTimeout(() => {
+			debouncedSource = buf;
+		}, 400);
+		return () => {
+			if (debounceTimer) clearTimeout(debounceTimer);
+		};
+	});
+
+	const renderSource = $derived(isEditing ? debouncedSource : content);
+
+	function handleEditChange(newContent: string) {
+		editBuffer = newContent;
+		oncontentchange?.(newContent);
+	}
+
+	$effect(() => {
+		const source = renderSource;
 		const streaming = isStreaming;
 		let cancelled = false;
 
@@ -80,6 +121,7 @@
 
 	onDestroy(() => {
 		if (copyTimeout) clearTimeout(copyTimeout);
+		if (debounceTimer) clearTimeout(debounceTimer);
 	});
 
 	function copySource() {
@@ -307,6 +349,31 @@
 					PNG
 				</button>
 			{/if}
+			{#if canEdit && !isEditing}
+				<button
+					type="button"
+					class="header-action-btn edit-btn"
+					onclick={onstartedit}
+					aria-label="Edit"
+					title="Edit"
+				>
+					<svg
+						width="13"
+						height="13"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+						<path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+					</svg>
+					Edit
+				</button>
+			{/if}
 			<button
 				type="button"
 				class="header-action-btn"
@@ -349,7 +416,79 @@
 		</div>
 	</div>
 
-	{#if showSource}
+	{#if isEditing}
+		<div class="edit-split-view">
+			<div class="edit-panel">
+				{#await import('./CodeEditor.svelte')}
+					<div class="editor-loading-fallback" aria-label="Loading editor" aria-busy="true">
+						<div class="shimmer-line" style="width: 80%"></div>
+						<div class="shimmer-line" style="width: 60%"></div>
+						<div class="shimmer-line" style="width: 70%"></div>
+					</div>
+				{:then CodeEditorModule}
+					<CodeEditorModule.default
+						code={content}
+						language="markdown"
+						dark={isDark}
+						onchange={handleEditChange}
+					/>
+				{/await}
+			</div>
+			<div class="preview-panel">
+				{#if rendering}
+					<div class="loading-container">
+						<div class="shimmer-block" aria-label="Rendering diagram..."></div>
+					</div>
+				{:else if renderError}
+					<div class="error-container">
+						<div class="error-message">
+							<svg
+								width="14"
+								height="14"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								aria-hidden="true"
+							>
+								<circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line
+									x1="12"
+									y1="16"
+									x2="12.01"
+									y2="16"
+								/>
+							</svg>
+							<span>Diagram render failed: {renderError}</span>
+						</div>
+					</div>
+				{:else if svgHtml}
+					<!-- svelte-ignore a11y_no_static_element_interactions -->
+					<div
+						class="diagram-viewport"
+						onwheel={handleWheel}
+						onpointerdown={handlePointerDown}
+						onpointermove={handlePointerMove}
+						onpointerup={handlePointerUp}
+						onpointercancel={handlePointerUp}
+					>
+						<div
+							class="diagram-svg-wrapper"
+							style="transform: translate({panX}px, {panY}px) scale({zoom})"
+						>
+							<!-- eslint-disable-next-line svelte/no-at-html-tags -- XSS-safe: mermaid securityLevel:'strict' sanitizes output -->
+							{@html svgHtml}
+						</div>
+					</div>
+				{:else}
+					<div class="empty-container">
+						<p>No diagram content</p>
+					</div>
+				{/if}
+			</div>
+		</div>
+	{:else if showSource}
 		<div class="source-content">
 			<pre class="source-pre"><code>{content}</code></pre>
 		</div>
@@ -594,6 +733,55 @@
 		background: var(--color-accent-base);
 		vertical-align: text-bottom;
 		animation: blink 1s step-end infinite;
+	}
+
+	.edit-btn {
+		color: var(--color-accent-text);
+	}
+
+	.edit-btn:hover {
+		background: var(--color-accent-subtle-bg);
+		color: var(--color-accent-base);
+	}
+
+	.edit-split-view {
+		display: flex;
+		flex: 1;
+		overflow: hidden;
+	}
+
+	.edit-panel {
+		flex: 1;
+		overflow: hidden;
+		border-right: 1px solid var(--color-border-subtle);
+	}
+
+	.preview-panel {
+		flex: 1;
+		overflow: hidden;
+		display: flex;
+		flex-direction: column;
+	}
+
+	.editor-loading-fallback {
+		display: flex;
+		flex-direction: column;
+		padding: var(--space-4);
+		gap: var(--space-3);
+		flex: 1;
+	}
+
+	.shimmer-line {
+		height: var(--space-4);
+		background: linear-gradient(
+			90deg,
+			var(--color-surface-sunken) 25%,
+			var(--color-surface-elevated) 50%,
+			var(--color-surface-sunken) 75%
+		);
+		background-size: 200% 100%;
+		animation: shimmer 1.5s ease-in-out infinite;
+		border-radius: var(--radius-sm);
 	}
 
 	@keyframes shimmer {

@@ -322,7 +322,7 @@
 	}
 
 	function handleStartEdit() {
-		if (!activeEntry || isStreaming) return;
+		if (!activeEntry || isStreaming || isViewingHistory) return;
 		const content = displayContent;
 		artifactStore.startEditing(activeEntry.artifactId, content);
 	}
@@ -948,6 +948,9 @@
 							content={effectiveContent}
 							isStreaming={isViewingHistory ? false : isStreaming}
 							type={activeType ?? 'document'}
+							isEditing={isEditingActive && activeEntry?.artifactId === editingArtifactId}
+							onstartedit={handleStartEdit}
+							oncontentchange={handleEditContentChange}
 						/>
 					{:else if isDataTable}
 						<DataTableRenderer
@@ -963,26 +966,41 @@
 						<DiagramArtifactRenderer
 							content={effectiveContent}
 							isStreaming={isViewingHistory ? false : isStreaming}
+							isEditing={isEditingActive && activeEntry?.artifactId === editingArtifactId}
+							onstartedit={handleStartEdit}
+							oncontentchange={handleEditContentChange}
 						/>
 					{:else if isVectorGraphic}
 						<VectorGraphicRenderer
 							content={effectiveContent}
 							isStreaming={isViewingHistory ? false : isStreaming}
+							isEditing={isEditingActive && activeEntry?.artifactId === editingArtifactId}
+							onstartedit={handleStartEdit}
+							oncontentchange={handleEditContentChange}
 						/>
 					{:else if isChart}
 						<ChartArtifactRenderer
 							content={effectiveContent}
 							isStreaming={isViewingHistory ? false : isStreaming}
+							isEditing={isEditingActive && activeEntry?.artifactId === editingArtifactId}
+							onstartedit={handleStartEdit}
+							oncontentchange={handleEditContentChange}
 						/>
 					{:else if isInteractiveComponent}
 						<InteractiveComponentRenderer
 							content={effectiveContent}
 							isStreaming={isViewingHistory ? false : isStreaming}
+							isEditing={isEditingActive && activeEntry?.artifactId === editingArtifactId}
+							onstartedit={handleStartEdit}
+							oncontentchange={handleEditContentChange}
 						/>
 					{:else if isSpreadsheet}
 						<SpreadsheetRenderer
 							content={effectiveContent}
 							isStreaming={isViewingHistory ? false : isStreaming}
+							isEditing={isEditingActive && activeEntry?.artifactId === editingArtifactId}
+							onstartedit={handleStartEdit}
+							oncontentchange={handleEditContentChange}
 						/>
 					{:else}
 						<div class="fallback-renderer">

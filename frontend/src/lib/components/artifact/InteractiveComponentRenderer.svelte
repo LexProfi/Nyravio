@@ -18,10 +18,16 @@
 
 	let {
 		content,
-		isStreaming
+		isStreaming,
+		isEditing = false,
+		onstartedit,
+		oncontentchange
 	}: {
 		content: string;
 		isStreaming: boolean;
+		isEditing?: boolean;
+		onstartedit?: () => void;
+		oncontentchange?: (content: string) => void;
 	} = $props();
 
 	let showSource = $state(false);
@@ -33,11 +39,48 @@
 
 	const hasContent = $derived(content.trim().length > 0);
 	const canPreview = $derived(hasContent && !isStreaming);
+	const isDark = $derived(themeStore.resolved === 'dark');
+	const canEdit = $derived(!isStreaming && onstartedit !== undefined);
+
+	let editBuffer = $state('');
+	let debouncedContent = $state('');
+	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+	let wasEditingLast = false;
+
+	$effect(() => {
+		const editing = isEditing;
+		if (editing && !wasEditingLast) {
+			editBuffer = content;
+			debouncedContent = content;
+		}
+		wasEditingLast = editing;
+	});
+
+	$effect(() => {
+		if (!isEditing) return;
+		const buf = editBuffer;
+		if (debounceTimer) clearTimeout(debounceTimer);
+		debounceTimer = setTimeout(() => {
+			debouncedContent = buf;
+		}, 400);
+		return () => {
+			if (debounceTimer) clearTimeout(debounceTimer);
+		};
+	});
+
+	function handleEditChange(newContent: string) {
+		editBuffer = newContent;
+		oncontentchange?.(newContent);
+	}
 
 	const sandboxDoc = $derived.by(() => {
-		if (!canPreview || showSource) return '';
+		if (!canPreview || showSource) {
+			if (!isEditing) return '';
+			const dark = themeStore.resolved === 'dark';
+			return buildSandboxHtml(debouncedContent, dark);
+		}
 		const dark = themeStore.resolved === 'dark';
-		return buildSandboxHtml(content, dark);
+		return buildSandboxHtml(isEditing ? debouncedContent : content, dark);
 	});
 
 	function buildSandboxHtml(source: string, dark: boolean): string {
@@ -136,6 +179,7 @@
 	onDestroy(() => {
 		if (copyTimeout) clearTimeout(copyTimeout);
 		if (crashTimer) clearTimeout(crashTimer);
+		if (debounceTimer) clearTimeout(debounceTimer);
 	});
 
 	function copySource() {
@@ -228,6 +272,31 @@
 					HTML
 				</button>
 			{/if}
+			{#if canEdit && !isEditing}
+				<button
+					type="button"
+					class="header-action-btn edit-btn"
+					onclick={onstartedit}
+					aria-label="Edit"
+					title="Edit"
+				>
+					<svg
+						width="13"
+						height="13"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+						<path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+					</svg>
+					Edit
+				</button>
+			{/if}
 			<button
 				type="button"
 				class="header-action-btn"
@@ -270,7 +339,43 @@
 		</div>
 	</div>
 
-	{#if showSource}
+	{#if isEditing}
+		<div class="edit-split-view">
+			<div class="edit-panel">
+				{#await import('./CodeEditor.svelte')}
+					<div class="editor-loading-fallback" aria-label="Loading editor" aria-busy="true">
+						<div class="shimmer-line" style="width: 80%"></div>
+						<div class="shimmer-line" style="width: 60%"></div>
+						<div class="shimmer-line" style="width: 70%"></div>
+					</div>
+				{:then CodeEditorModule}
+					<CodeEditorModule.default
+						code={content}
+						language="html"
+						dark={isDark}
+						onchange={handleEditChange}
+					/>
+				{/await}
+			</div>
+			<div class="preview-panel">
+				<div class="preview-container">
+					{#if !iframeLoaded}
+						<div class="loading-overlay">
+							<div class="shimmer-block" aria-label="Loading component..."></div>
+						</div>
+					{/if}
+					<iframe
+						class="sandbox-frame"
+						class:loaded={iframeLoaded}
+						srcdoc={sandboxDoc}
+						sandbox="allow-scripts"
+						title="Interactive component preview"
+						referrerpolicy="no-referrer"
+					></iframe>
+				</div>
+			</div>
+		</div>
+	{:else if showSource}
 		<div class="source-content">
 			<pre class="source-pre"><code
 					>{content}{#if isStreaming}<span class="streaming-cursor" aria-hidden="true"
@@ -533,6 +638,59 @@
 		background: var(--color-accent-base);
 		vertical-align: text-bottom;
 		animation: blink 1s step-end infinite;
+	}
+
+	.edit-btn {
+		color: var(--color-accent-text);
+	}
+
+	.edit-btn:hover {
+		background: var(--color-accent-subtle-bg);
+		color: var(--color-accent-base);
+	}
+
+	.edit-split-view {
+		display: flex;
+		flex: 1;
+		overflow: hidden;
+	}
+
+	.edit-panel {
+		flex: 1;
+		overflow: hidden;
+		border-right: 1px solid var(--color-border-subtle);
+	}
+
+	.preview-panel {
+		flex: 1;
+		overflow: hidden;
+		display: flex;
+		flex-direction: column;
+	}
+
+	.preview-panel .preview-container {
+		flex: 1;
+	}
+
+	.editor-loading-fallback {
+		display: flex;
+		flex-direction: column;
+		padding: var(--space-4);
+		gap: var(--space-3);
+		flex: 1;
+	}
+
+	.shimmer-line {
+		height: var(--space-4);
+		background: linear-gradient(
+			90deg,
+			var(--color-surface-sunken) 25%,
+			var(--color-surface-elevated) 50%,
+			var(--color-surface-sunken) 75%
+		);
+		background-size: 200% 100%;
+		animation: shimmer 1.5s ease-in-out infinite;
+		border-radius: var(--radius-sm);
 	}
 
 	@keyframes shimmer {
