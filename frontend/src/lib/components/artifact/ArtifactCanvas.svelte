@@ -24,7 +24,59 @@
 	import DataTableRenderer from './DataTableRenderer.svelte';
 	import ImageArtifactRenderer from './ImageArtifactRenderer.svelte';
 	import DiagramArtifactRenderer from './DiagramArtifactRenderer.svelte';
+	import VectorGraphicRenderer from './VectorGraphicRenderer.svelte';
 	import VersionHistoryPanel from './VersionHistoryPanel.svelte';
+
+	const MAX_DISPLAY_SIZE = 512_000;
+	const LANGUAGE_EXTENSIONS: Record<string, string> = {
+		javascript: '.js',
+		typescript: '.ts',
+		python: '.py',
+		java: '.java',
+		kotlin: '.kt',
+		go: '.go',
+		rust: '.rs',
+		c: '.c',
+		cpp: '.cpp',
+		csharp: '.cs',
+		swift: '.swift',
+		ruby: '.rb',
+		php: '.php',
+		html: '.html',
+		css: '.css',
+		scss: '.scss',
+		less: '.less',
+		json: '.json',
+		yaml: '.yaml',
+		yml: '.yml',
+		xml: '.xml',
+		sql: '.sql',
+		bash: '.sh',
+		shell: '.sh',
+		sh: '.sh',
+		zsh: '.zsh',
+		powershell: '.ps1',
+		dockerfile: '.dockerfile',
+		markdown: '.md',
+		toml: '.toml',
+		lua: '.lua',
+		perl: '.pl',
+		r: '.r',
+		scala: '.scala',
+		haskell: '.hs',
+		elixir: '.ex',
+		clojure: '.clj',
+		dart: '.dart',
+		vue: '.vue',
+		svelte: '.svelte',
+		jsx: '.jsx',
+		tsx: '.tsx',
+		graphql: '.graphql',
+		proto: '.proto',
+		terraform: '.tf',
+		groovy: '.groovy',
+		makefile: 'Makefile'
+	};
 
 	let { threadId }: { threadId: string | null } = $props();
 
@@ -113,6 +165,7 @@
 	const isDataTable = $derived(activeType === 'data_table');
 	const isImage = $derived(activeType === 'image');
 	const isDiagram = $derived(activeType === 'diagram');
+	const isVectorGraphic = $derived(activeType === 'vector_graphic');
 
 	// Tab bar data
 	const tabItems = $derived(
@@ -146,8 +199,31 @@
 		return artifactStore.getVersionContent(artId, ver);
 	});
 
-	const effectiveContent = $derived(
+	const isInterrupted = $derived.by(() => {
+		if (!activeEntry) return false;
+		if (!('isComplete' in activeEntry)) return false;
+		return !activeEntry.isComplete && !isStreaming;
+	});
+
+	const rawEffectiveContent = $derived(
 		selectedVersion !== null ? (versionContent ?? '') : displayContent
+	);
+	const isTruncated = $derived(rawEffectiveContent.length > MAX_DISPLAY_SIZE);
+	let showFullContent = $state(false);
+
+	$effect(() => {
+		// Reset full content display when switching artifacts
+		void activeArtifactIdForVersions;
+		showFullContent = false;
+	});
+
+	const effectiveContent = $derived(
+		isTruncated && !showFullContent
+			? rawEffectiveContent.slice(
+					0,
+					rawEffectiveContent.lastIndexOf('\n', MAX_DISPLAY_SIZE) + 1 || MAX_DISPLAY_SIZE
+				)
+			: rawEffectiveContent
 	);
 	const isViewingHistory = $derived(selectedVersion !== null);
 	const showVersionBtn = $derived(
@@ -242,10 +318,11 @@
 		navigator.clipboard.writeText(displayContent);
 	}
 
-	function handleDownloadContent() {
-		if (!displayContent || !activeEntry) return;
-		const title = activeEntry.title ?? 'artifact';
-		const safeTitle = title.replace(/[^a-zA-Z0-9_-]/g, '_');
+	function resolveDownloadExtension(): string {
+		if (activeType === 'code' && activeLanguage) {
+			const langKey = activeLanguage.toLowerCase();
+			return LANGUAGE_EXTENSIONS[langKey] ?? `.${langKey}`;
+		}
 		const extensionMap: Record<string, string> = {
 			code: '.txt',
 			document: '.md',
@@ -259,8 +336,27 @@
 			interactive_component: '.html',
 			vector_graphic: '.svg'
 		};
-		const ext = activeType ? (extensionMap[activeType] ?? '.txt') : '.txt';
-		const blob = new Blob([displayContent], { type: 'text/plain;charset=utf-8' });
+		return activeType ? (extensionMap[activeType] ?? '.txt') : '.txt';
+	}
+
+	function resolveMimeType(): string {
+		const mimeMap: Record<string, string> = {
+			vector_graphic: 'image/svg+xml;charset=utf-8',
+			interactive_component: 'text/html;charset=utf-8',
+			image: 'image/png'
+		};
+		return activeType
+			? (mimeMap[activeType] ?? 'text/plain;charset=utf-8')
+			: 'text/plain;charset=utf-8';
+	}
+
+	function handleDownloadContent() {
+		if (!rawEffectiveContent || !activeEntry) return;
+		const title = activeEntry.title ?? 'artifact';
+		const safeTitle = title.replace(/[^a-zA-Z0-9_-]/g, '_');
+		const ext = resolveDownloadExtension();
+		const mime = resolveMimeType();
+		const blob = new Blob([rawEffectiveContent], { type: mime });
 		const url = URL.createObjectURL(blob);
 		const a = document.createElement('a');
 		a.href = url;
@@ -401,6 +497,72 @@
 							<line x1="18" y1="7" x2="18" y2="12" />
 							<line x1="6" y1="12" x2="18" y2="12" />
 							<line x1="12" y1="12" x2="12" y2="17" />
+						</svg>
+					{:else if artifact.type === 'vector_graphic'}
+						<svg
+							width="16"
+							height="16"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							aria-hidden="true"
+						>
+							<polygon points="12 2 2 7 12 12 22 7 12 2" />
+							<polyline points="2 17 12 22 22 17" />
+							<polyline points="2 12 12 17 22 12" />
+						</svg>
+					{:else if artifact.type === 'chart'}
+						<svg
+							width="16"
+							height="16"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							aria-hidden="true"
+						>
+							<line x1="18" y1="20" x2="18" y2="10" />
+							<line x1="12" y1="20" x2="12" y2="4" />
+							<line x1="6" y1="20" x2="6" y2="14" />
+						</svg>
+					{:else if artifact.type === 'spreadsheet'}
+						<svg
+							width="16"
+							height="16"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							aria-hidden="true"
+						>
+							<rect x="3" y="3" width="18" height="18" rx="2" />
+							<line x1="3" y1="9" x2="21" y2="9" />
+							<line x1="3" y1="15" x2="21" y2="15" />
+							<line x1="9" y1="3" x2="9" y2="21" />
+							<line x1="15" y1="3" x2="15" y2="21" />
+						</svg>
+					{:else if artifact.type === 'interactive_component'}
+						<svg
+							width="16"
+							height="16"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							aria-hidden="true"
+						>
+							<rect x="2" y="3" width="20" height="14" rx="2" />
+							<line x1="8" y1="21" x2="16" y2="21" />
+							<line x1="12" y1="17" x2="12" y2="21" />
 						</svg>
 					{:else}
 						<svg
@@ -677,15 +839,58 @@
 							content={effectiveContent}
 							isStreaming={isViewingHistory ? false : isStreaming}
 						/>
+					{:else if isVectorGraphic}
+						<VectorGraphicRenderer
+							content={effectiveContent}
+							isStreaming={isViewingHistory ? false : isStreaming}
+						/>
 					{:else}
 						<div class="fallback-renderer">
 							<div class="fallback-header">
 								<span class="fallback-type-label">{activeType ?? 'artifact'}</span>
+								<span class="fallback-notice">Unknown artifact type — displaying raw content</span>
 							</div>
 							<pre
 								class="fallback-content">{effectiveContent}{#if isStreaming && !isViewingHistory}<span
 										class="streaming-cursor"
 										aria-hidden="true"></span>{/if}</pre>
+						</div>
+					{/if}
+
+					{#if isTruncated && !showFullContent}
+						<div class="truncation-notice">
+							<span
+								>Content truncated — {(rawEffectiveContent.length / 1024).toFixed(0)} KB total, showing
+								first {(MAX_DISPLAY_SIZE / 1024).toFixed(0)} KB.</span
+							>
+							<button
+								type="button"
+								class="truncation-expand-btn"
+								onclick={() => (showFullContent = true)}
+							>
+								Show full content
+							</button>
+						</div>
+					{/if}
+
+					{#if isInterrupted && !isViewingHistory}
+						<div class="interruption-notice" role="status">
+							<svg
+								width="14"
+								height="14"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								aria-hidden="true"
+							>
+								<circle cx="12" cy="12" r="10" />
+								<line x1="12" y1="8" x2="12" y2="12" />
+								<line x1="12" y1="16" x2="12.01" y2="16" />
+							</svg>
+							<span>Generation interrupted — partial content displayed</span>
 						</div>
 					{/if}
 				{:else}
@@ -965,6 +1170,12 @@
 		text-transform: lowercase;
 	}
 
+	.fallback-notice {
+		font-size: var(--font-size-xs);
+		color: var(--color-feedback-warning-fg);
+		font-weight: var(--font-weight-normal);
+	}
+
 	.fallback-content {
 		flex: 1;
 		overflow: auto;
@@ -1041,6 +1252,52 @@
 	.action-btn:focus-visible {
 		outline: 2px solid var(--color-border-focus);
 		outline-offset: -1px;
+	}
+
+	/* Content truncation notice */
+	.truncation-notice {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-2) var(--space-3);
+		background: var(--color-feedback-warning-bg);
+		border-top: 1px solid var(--color-feedback-warning-border);
+		font-size: var(--font-size-xs);
+		color: var(--color-feedback-warning-fg);
+		flex-shrink: 0;
+	}
+
+	.truncation-expand-btn {
+		border: none;
+		background: none;
+		color: var(--color-accent-text);
+		font-size: var(--font-size-xs);
+		cursor: pointer;
+		text-decoration: underline;
+		padding: 0;
+		font-family: var(--font-sans);
+	}
+
+	.truncation-expand-btn:hover {
+		color: var(--color-accent-base);
+	}
+
+	.truncation-expand-btn:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 2px;
+	}
+
+	/* Streaming interruption notice */
+	.interruption-notice {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-2) var(--space-3);
+		background: var(--color-feedback-warning-bg);
+		border-top: 1px solid var(--color-feedback-warning-border);
+		font-size: var(--font-size-xs);
+		color: var(--color-feedback-warning-fg);
+		flex-shrink: 0;
 	}
 
 	/* Canvas footer */

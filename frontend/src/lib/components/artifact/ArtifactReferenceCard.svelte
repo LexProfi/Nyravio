@@ -105,6 +105,68 @@
 				<line x1="6" y1="12" x2="18" y2="12" />
 				<line x1="12" y1="12" x2="12" y2="17" />
 			</svg>
+		{:else if artifact.type === 'vector_graphic'}
+			<svg
+				width="14"
+				height="14"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+			>
+				<polygon points="12 2 2 7 12 12 22 7 12 2" />
+				<polyline points="2 17 12 22 22 17" />
+				<polyline points="2 12 12 17 22 12" />
+			</svg>
+		{:else if artifact.type === 'chart'}
+			<svg
+				width="14"
+				height="14"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+			>
+				<line x1="18" y1="20" x2="18" y2="10" />
+				<line x1="12" y1="20" x2="12" y2="4" />
+				<line x1="6" y1="20" x2="6" y2="14" />
+			</svg>
+		{:else if artifact.type === 'spreadsheet'}
+			<svg
+				width="14"
+				height="14"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+			>
+				<rect x="3" y="3" width="18" height="18" rx="2" />
+				<line x1="3" y1="9" x2="21" y2="9" />
+				<line x1="3" y1="15" x2="21" y2="15" />
+				<line x1="9" y1="3" x2="9" y2="21" />
+				<line x1="15" y1="3" x2="15" y2="21" />
+			</svg>
+		{:else if artifact.type === 'interactive_component'}
+			<svg
+				width="14"
+				height="14"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+			>
+				<rect x="2" y="3" width="20" height="14" rx="2" />
+				<line x1="8" y1="21" x2="16" y2="21" />
+				<line x1="12" y1="17" x2="12" y2="21" />
+			</svg>
 		{:else}
 			<svg
 				width="14"
@@ -174,5 +236,13 @@
 		padding: var(--space-0_5) var(--space-1_5);
 		background: var(--color-surface-sunken);
 		border-radius: var(--radius-full);
+	}
+
+	@media (max-width: 767px) {
+		.artifact-ref-card {
+			display: flex;
+			width: 100%;
+			min-height: 44px;
+		}
 	}
 </style>
