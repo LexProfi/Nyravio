@@ -1,0 +1,556 @@
+<!--
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ -->
+<script lang="ts">
+	import { onDestroy } from 'svelte';
+	import { themeStore } from '#lib/theme/store.svelte.ts';
+
+	let {
+		content,
+		isStreaming
+	}: {
+		content: string;
+		isStreaming: boolean;
+	} = $props();
+
+	let showSource = $state(false);
+	let copied = $state(false);
+	let copyTimeout: ReturnType<typeof setTimeout> | null = null;
+	let iframeLoaded = $state(false);
+	let iframeCrashed = $state(false);
+	let crashMessage = $state<string | null>(null);
+
+	const hasContent = $derived(content.trim().length > 0);
+	const canPreview = $derived(hasContent && !isStreaming);
+
+	const sandboxDoc = $derived.by(() => {
+		if (!canPreview || showSource) return '';
+		const dark = themeStore.resolved === 'dark';
+		return buildSandboxHtml(content, dark);
+	});
+
+	function buildSandboxHtml(source: string, dark: boolean): string {
+		const theme = dark ? 'dark' : 'light';
+		const bgColor = dark ? '#1a1a2e' : '#ffffff';
+		const textColor = dark ? '#e0e0e0' : '#1a1a2e';
+
+		const isFullHtml = /^\s*<!doctype\s|^\s*<html[\s>]/i.test(source);
+
+		const closeScript = '<' + '/script>';
+
+		if (isFullHtml) {
+			const themeScript =
+				`<script>` +
+				`document.documentElement.setAttribute('data-theme','${theme}');` +
+				`document.documentElement.style.colorScheme='${theme}';` +
+				`try{window.parent.postMessage({type:'nyravio:rendered'},'*')}catch(e){}` +
+				`window.addEventListener('message',function(e){` +
+				`if(e.data&&e.data.type==='nyravio:theme'){` +
+				`document.documentElement.setAttribute('data-theme',e.data.theme);` +
+				`document.documentElement.style.colorScheme=e.data.theme;}});` +
+				closeScript;
+			return source.replace(/<head([^>]*)>/i, `<head$1>${themeScript}`);
+		}
+
+		return (
+			`<!DOCTYPE html>` +
+			`<html data-theme="${theme}" style="color-scheme:${theme}">` +
+			`<head><meta charset="utf-8">` +
+			`<meta name="viewport" content="width=device-width,initial-scale=1">` +
+			`<style>*,*::before,*::after{box-sizing:border-box}` +
+			`html,body{margin:0;padding:0;min-height:100vh;` +
+			`font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;` +
+			`background:${bgColor};color:${textColor}}</style></head><body>` +
+			source +
+			`<script>` +
+			`try{window.parent.postMessage({type:'nyravio:rendered'},'*')}catch(e){}` +
+			`window.addEventListener('message',function(e){` +
+			`if(e.data&&e.data.type==='nyravio:theme'){` +
+			`document.documentElement.setAttribute('data-theme',e.data.theme);` +
+			`document.documentElement.style.colorScheme=e.data.theme;` +
+			`var bg=e.data.theme==='dark'?'#1a1a2e':'#ffffff';` +
+			`var fg=e.data.theme==='dark'?'#e0e0e0':'#1a1a2e';` +
+			`document.body.style.background=bg;document.body.style.color=fg;}});` +
+			closeScript +
+			`</body></html>`
+		);
+	}
+
+	function handleMessage(e: MessageEvent) {
+		if (!e.data || typeof e.data !== 'object') return;
+
+		if (e.data.type === 'nyravio:rendered') {
+			iframeLoaded = true;
+			iframeCrashed = false;
+		} else if (e.data.type === 'nyravio:copy' && typeof e.data.text === 'string') {
+			navigator.clipboard.writeText(e.data.text).catch(() => {});
+		}
+	}
+
+	$effect(() => {
+		if (!canPreview || showSource) return;
+		window.addEventListener('message', handleMessage);
+		return () => window.removeEventListener('message', handleMessage);
+	});
+
+	$effect(() => {
+		if (!canPreview || showSource) {
+			iframeLoaded = false;
+			iframeCrashed = false;
+			crashMessage = null;
+		}
+	});
+
+	let crashTimer: ReturnType<typeof setTimeout> | null = null;
+
+	$effect(() => {
+		if (!canPreview || showSource || iframeLoaded) {
+			if (crashTimer) clearTimeout(crashTimer);
+			return;
+		}
+
+		crashTimer = setTimeout(() => {
+			if (!iframeLoaded && canPreview && !showSource) {
+				iframeCrashed = true;
+				crashMessage =
+					'The interactive component stopped responding. View the source below or download it to run externally.';
+			}
+		}, 5000);
+
+		return () => {
+			if (crashTimer) clearTimeout(crashTimer);
+		};
+	});
+
+	onDestroy(() => {
+		if (copyTimeout) clearTimeout(copyTimeout);
+		if (crashTimer) clearTimeout(crashTimer);
+	});
+
+	function copySource() {
+		navigator.clipboard.writeText(content).catch(() => {});
+		copied = true;
+		if (copyTimeout) clearTimeout(copyTimeout);
+		copyTimeout = setTimeout(() => {
+			copied = false;
+		}, 2000);
+	}
+
+	function downloadHtml() {
+		const blob = new Blob([content], { type: 'text/html;charset=utf-8' });
+		const url = URL.createObjectURL(blob);
+		const a = document.createElement('a');
+		a.href = url;
+		a.download = 'component.html';
+		a.click();
+		URL.revokeObjectURL(url);
+	}
+</script>
+
+<div class="ic-renderer">
+	<div class="ic-header">
+		<span class="ic-label">Interactive Component</span>
+		<div class="header-actions">
+			<button
+				type="button"
+				class="header-action-btn"
+				onclick={() => (showSource = !showSource)}
+				aria-label={showSource ? 'Show preview' : 'View source'}
+			>
+				{#if showSource}
+					<svg
+						width="13"
+						height="13"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<rect x="2" y="3" width="20" height="14" rx="2" />
+						<line x1="8" y1="21" x2="16" y2="21" />
+						<line x1="12" y1="17" x2="12" y2="21" />
+					</svg>
+					Preview
+				{:else}
+					<svg
+						width="13"
+						height="13"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<polyline points="16 18 22 12 16 6" />
+						<polyline points="8 6 2 12 8 18" />
+					</svg>
+					Source
+				{/if}
+			</button>
+			{#if hasContent}
+				<button
+					type="button"
+					class="header-action-btn"
+					onclick={downloadHtml}
+					aria-label="Download HTML"
+				>
+					<svg
+						width="13"
+						height="13"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+						<polyline points="7 10 12 15 17 10" />
+						<line x1="12" y1="15" x2="12" y2="3" />
+					</svg>
+					HTML
+				</button>
+			{/if}
+			<button
+				type="button"
+				class="header-action-btn"
+				onclick={copySource}
+				aria-label={copied ? 'Copied' : 'Copy source'}
+			>
+				{#if copied}
+					<svg
+						width="13"
+						height="13"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<polyline points="20 6 9 17 4 12" />
+					</svg>
+					Copied
+				{:else}
+					<svg
+						width="13"
+						height="13"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+						<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+					</svg>
+					Copy
+				{/if}
+			</button>
+		</div>
+	</div>
+
+	{#if showSource}
+		<div class="source-content">
+			<pre class="source-pre"><code
+					>{content}{#if isStreaming}<span class="streaming-cursor" aria-hidden="true"
+						></span>{/if}</code
+				></pre>
+		</div>
+	{:else if isStreaming}
+		<div class="streaming-container">
+			<div class="source-content">
+				<pre class="source-pre"><code
+						>{content}<span class="streaming-cursor" aria-hidden="true"></span></code
+					></pre>
+			</div>
+			<div class="streaming-indicator" aria-live="polite">Generating...</div>
+		</div>
+	{:else if iframeCrashed}
+		<div class="crash-container">
+			<div class="crash-message">
+				<svg
+					width="14"
+					height="14"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<circle cx="12" cy="12" r="10" />
+					<line x1="12" y1="8" x2="12" y2="12" />
+					<line x1="12" y1="16" x2="12.01" y2="16" />
+				</svg>
+				<span>{crashMessage}</span>
+			</div>
+			<pre class="crash-source"><code>{content}</code></pre>
+		</div>
+	{:else if canPreview}
+		<div class="preview-container">
+			{#if !iframeLoaded}
+				<div class="loading-overlay">
+					<div class="shimmer-block" aria-label="Loading component..."></div>
+				</div>
+			{/if}
+			<iframe
+				class="sandbox-frame"
+				class:loaded={iframeLoaded}
+				srcdoc={sandboxDoc}
+				sandbox="allow-scripts"
+				title="Interactive component preview"
+				referrerpolicy="no-referrer"
+			></iframe>
+		</div>
+	{:else}
+		<div class="empty-container">
+			<p>No interactive component content</p>
+		</div>
+	{/if}
+</div>
+
+<style>
+	.ic-renderer {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+		overflow: hidden;
+	}
+
+	.ic-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: var(--space-2) var(--space-3);
+		border-bottom: 1px solid var(--color-border-subtle);
+		font-size: var(--font-size-xs);
+		color: var(--color-text-secondary);
+		font-weight: var(--font-weight-medium);
+		flex-shrink: 0;
+		gap: var(--space-2);
+	}
+
+	.ic-label {
+		color: var(--color-text-tertiary);
+		flex-shrink: 0;
+	}
+
+	.header-actions {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+		flex-wrap: wrap;
+	}
+
+	.header-action-btn {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+		padding: var(--space-1) var(--space-2);
+		border: none;
+		background: none;
+		color: var(--color-text-secondary);
+		cursor: pointer;
+		font-size: var(--font-size-xs);
+		border-radius: var(--radius-sm);
+		font-family: var(--font-sans);
+		transition:
+			background-color var(--duration-fast) var(--ease-out),
+			color var(--duration-fast) var(--ease-out);
+	}
+
+	.header-action-btn:hover {
+		background: var(--color-state-hover-bg);
+		color: var(--color-text-primary);
+	}
+
+	.header-action-btn:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 2px;
+	}
+
+	.source-content {
+		flex: 1;
+		overflow: auto;
+	}
+
+	.source-pre {
+		margin: 0;
+		padding: var(--space-4);
+		font-family: var(--font-mono);
+		font-size: var(--font-size-sm);
+		line-height: var(--line-height-relaxed);
+		color: var(--color-text-primary);
+		white-space: pre-wrap;
+		word-break: break-word;
+	}
+
+	.streaming-container {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+		position: relative;
+	}
+
+	.streaming-container .source-content {
+		flex: 1;
+		overflow: auto;
+	}
+
+	.streaming-indicator {
+		position: absolute;
+		bottom: var(--space-3);
+		right: var(--space-3);
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+		background: var(--color-surface-elevated);
+		padding: var(--space-1) var(--space-2);
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--color-border-subtle);
+	}
+
+	.preview-container {
+		flex: 1;
+		position: relative;
+		overflow: hidden;
+	}
+
+	.sandbox-frame {
+		width: 100%;
+		height: 100%;
+		border: none;
+		background: var(--color-surface-bg);
+		opacity: 0;
+		transition: opacity var(--duration-fast) var(--ease-out);
+	}
+
+	.sandbox-frame.loaded {
+		opacity: 1;
+	}
+
+	.loading-overlay {
+		position: absolute;
+		inset: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		background: var(--color-surface-bg);
+		z-index: 1;
+	}
+
+	.shimmer-block {
+		width: 60%;
+		max-width: 400px;
+		height: 200px;
+		border-radius: var(--radius-md);
+		background: linear-gradient(
+			90deg,
+			var(--color-surface-sunken) 25%,
+			var(--color-surface-elevated) 50%,
+			var(--color-surface-sunken) 75%
+		);
+		background-size: 200% 100%;
+		animation: shimmer 1.5s ease-in-out infinite;
+	}
+
+	.crash-container {
+		flex: 1;
+		overflow: auto;
+		padding: var(--space-4);
+	}
+
+	.crash-message {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--space-2);
+		padding: var(--space-2) var(--space-3);
+		background: var(--color-warning-subtle-bg);
+		color: var(--color-warning-text);
+		border-radius: var(--radius-md);
+		font-size: var(--font-size-sm);
+		margin-bottom: var(--space-3);
+		line-height: var(--line-height-normal);
+	}
+
+	.crash-message svg {
+		flex-shrink: 0;
+		margin-top: 2px;
+	}
+
+	.crash-source {
+		margin: 0;
+		padding: var(--space-3);
+		font-family: var(--font-mono);
+		font-size: var(--font-size-sm);
+		line-height: var(--line-height-relaxed);
+		color: var(--color-text-secondary);
+		white-space: pre-wrap;
+		word-break: break-word;
+		background: var(--color-surface-sunken);
+		border-radius: var(--radius-md);
+	}
+
+	.empty-container {
+		flex: 1;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		color: var(--color-text-tertiary);
+		font-size: var(--font-size-sm);
+	}
+
+	.empty-container p {
+		margin: 0;
+	}
+
+	.streaming-cursor {
+		display: inline-block;
+		width: 2px;
+		height: 1em;
+		background: var(--color-accent-base);
+		vertical-align: text-bottom;
+		animation: blink 1s step-end infinite;
+	}
+
+	@keyframes shimmer {
+		0% {
+			background-position: 200% 0;
+		}
+		100% {
+			background-position: -200% 0;
+		}
+	}
+
+	@keyframes blink {
+		0%,
+		100% {
+			opacity: 1;
+		}
+		50% {
+			opacity: 0;
+		}
+	}
+</style>
