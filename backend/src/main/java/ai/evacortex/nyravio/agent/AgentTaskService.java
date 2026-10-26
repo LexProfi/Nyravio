@@ -25,6 +25,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -263,6 +266,19 @@ public class AgentTaskService {
     @Transactional(readOnly = true)
     public List<AgentTask> getTasksByThread(String threadId, String tenantId) {
         return taskRepository.findByThreadIdAndTenantIdOrderByCreatedAtDesc(threadId, tenantId);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<AgentTask> listTasks(String tenantId, String ownerId, Pageable pageable) {
+        return taskRepository.findByTenantIdAndOwnerIdOrderByCreatedAtDesc(
+                tenantId, ownerId, pageable);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<AgentTask> listTasks(String tenantId, String ownerId,
+                                     TaskState state, Pageable pageable) {
+        return taskRepository.findByTenantIdAndOwnerIdAndStateOrderByCreatedAtDesc(
+                tenantId, ownerId, state, pageable);
     }
 
     @Transactional(readOnly = true)

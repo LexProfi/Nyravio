@@ -23,7 +23,13 @@ vi.mock('#lib/api/client.ts', () => ({
 }));
 
 import { api } from '#lib/api/client.ts';
-import { getAgentTask, getAgentTaskSteps, cancelAgentTask, getActiveTasks } from '../api.ts';
+import {
+	listAgentTasks,
+	getAgentTask,
+	getAgentTaskSteps,
+	cancelAgentTask,
+	getActiveTasks
+} from '../api.ts';
 
 const mockGet = api.get as ReturnType<typeof vi.fn>;
 const mockPost = api.post as ReturnType<typeof vi.fn>;
@@ -33,6 +39,25 @@ beforeEach(() => {
 });
 
 describe('agent api', () => {
+	it('listAgentTasks calls correct endpoint with no params', async () => {
+		const page = { content: [], totalElements: 0, totalPages: 0, number: 0, size: 20 };
+		mockGet.mockResolvedValue(page);
+
+		const result = await listAgentTasks({});
+
+		expect(mockGet).toHaveBeenCalledWith('/api/agent-tasks');
+		expect(result).toBe(page);
+	});
+
+	it('listAgentTasks builds query string from params', async () => {
+		const page = { content: [], totalElements: 0, totalPages: 0, number: 0, size: 20 };
+		mockGet.mockResolvedValue(page);
+
+		await listAgentTasks({ page: 1, size: 10, state: 'COMPLETED' });
+
+		expect(mockGet).toHaveBeenCalledWith('/api/agent-tasks?page=1&size=10&state=COMPLETED');
+	});
+
 	it('getAgentTask calls correct endpoint', async () => {
 		const task = { id: 'task-1', state: 'RUNNING' };
 		mockGet.mockResolvedValue(task);

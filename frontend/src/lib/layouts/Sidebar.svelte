@@ -40,6 +40,7 @@
 	import ConversationList from '#lib/components/ConversationList.svelte';
 	import ContextSwitcher from '#lib/components/ContextSwitcher.svelte';
 	import { projectStore } from '#lib/projects/store.svelte.ts';
+	import { agentTaskStore } from '#lib/agent/store.svelte.ts';
 
 	interface Props {
 		open: boolean;
@@ -91,6 +92,7 @@
 		artifactStore.clearOnLogout();
 		composerBridge.clearOnLogout();
 		projectStore.clearOnLogout();
+		agentTaskStore.clearOnLogout();
 		await authService.logout();
 		window.location.href = '/login';
 	}
@@ -112,6 +114,11 @@
 
 	function handlePrompts() {
 		goto('/prompts');
+		if (isOverlay) onclose();
+	}
+
+	function handleTasks() {
+		goto('/tasks');
 		if (isOverlay) onclose();
 	}
 
@@ -265,6 +272,23 @@
 						<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3" />
 					</svg>
 					Prompts
+				</button>
+				<button class="sidebar-action-btn" onclick={handleTasks} aria-label="Agent tasks">
+					<svg
+						width="16"
+						height="16"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<rect x="3" y="3" width="18" height="18" rx="2" />
+						<path d="M9 12l2 2 4-4" />
+					</svg>
+					Tasks
 				</button>
 				<button
 					class="sidebar-action-btn"

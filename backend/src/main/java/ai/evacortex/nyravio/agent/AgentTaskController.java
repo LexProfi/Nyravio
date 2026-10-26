@@ -18,12 +18,15 @@ import ai.evacortex.nyravio.identity.TokenClaims;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -34,6 +37,36 @@ public class AgentTaskController {
 
     public AgentTaskController(AgentTaskService taskService) {
         this.taskService = taskService;
+    }
+
+    @GetMapping
+    public ResponseEntity<Page<AgentTaskResponse>> listTasks(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String state,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) return ResponseEntity.status(401).build();
+
+        int clampedSize = Math.min(Math.max(size, 1), 100);
+        PageRequest pageable = PageRequest.of(page, clampedSize);
+
+        Page<AgentTask> tasks;
+        if (state != null && !state.isBlank()) {
+            TaskState taskState;
+            try {
+                taskState = TaskState.valueOf(state.toUpperCase());
+            } catch (IllegalArgumentException e) {
+                return ResponseEntity.badRequest().build();
+            }
+            tasks = taskService.listTasks(
+                    claims.tenantId(), claims.subject(), taskState, pageable);
+        } else {
+            tasks = taskService.listTasks(
+                    claims.tenantId(), claims.subject(), pageable);
+        }
+
+        return ResponseEntity.ok(tasks.map(AgentTaskResponse::from));
     }
 
     @GetMapping("/{taskId}")

@@ -14,7 +14,21 @@
  */
 
 import { api } from '#lib/api/client.ts';
+import type { PageResponse } from '#lib/api/types.ts';
 import type { AgentTaskInfo, AgentTaskStepInfo } from './types.ts';
+
+export async function listAgentTasks(params: {
+	page?: number;
+	size?: number;
+	state?: string;
+}): Promise<PageResponse<AgentTaskInfo>> {
+	const query = new URLSearchParams();
+	if (params.page != null) query.set('page', String(params.page));
+	if (params.size != null) query.set('size', String(params.size));
+	if (params.state) query.set('state', params.state);
+	const qs = query.toString();
+	return api.get<PageResponse<AgentTaskInfo>>(`/api/agent-tasks${qs ? `?${qs}` : ''}`);
+}
 
 export async function getAgentTask(taskId: string): Promise<AgentTaskInfo> {
 	return api.get<AgentTaskInfo>(`/api/agent-tasks/${taskId}`);

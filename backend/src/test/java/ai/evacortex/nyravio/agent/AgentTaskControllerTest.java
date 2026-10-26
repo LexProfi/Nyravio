@@ -33,6 +33,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
@@ -54,6 +57,75 @@ class AgentTaskControllerTest {
         controller = new AgentTaskController(taskService);
         claims = new TokenClaims(USER, TENANT, Role.USER, TokenType.ACCESS, "jti-1",
                 Instant.now().plusSeconds(3600));
+    }
+
+    // ---- GET (list) ----
+
+    @Test
+    void listTasksReturnsPagedResult() {
+        when(httpRequest.getAttribute("tokenClaims")).thenReturn(claims);
+        AgentTask task = newTask();
+        Page<AgentTask> page = new PageImpl<>(List.of(task), PageRequest.of(0, 20), 1);
+        when(taskService.listTasks(eq(TENANT), eq(USER), any(PageRequest.class)))
+                .thenReturn(page);
+
+        ResponseEntity<Page<AgentTaskResponse>> response =
+                controller.listTasks(0, 20, null, httpRequest);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getTotalElements()).isEqualTo(1);
+        assertThat(response.getBody().getContent()).hasSize(1);
+        assertThat(response.getBody().getContent().get(0).id()).isEqualTo(task.getId());
+    }
+
+    @Test
+    void listTasksFiltersByState() {
+        when(httpRequest.getAttribute("tokenClaims")).thenReturn(claims);
+        AgentTask task = newTask();
+        Page<AgentTask> page = new PageImpl<>(List.of(task), PageRequest.of(0, 20), 1);
+        when(taskService.listTasks(eq(TENANT), eq(USER), eq(TaskState.QUEUED),
+                any(PageRequest.class))).thenReturn(page);
+
+        ResponseEntity<Page<AgentTaskResponse>> response =
+                controller.listTasks(0, 20, "QUEUED", httpRequest);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getContent()).hasSize(1);
+    }
+
+    @Test
+    void listTasksReturns401WhenNoClaims() {
+        when(httpRequest.getAttribute("tokenClaims")).thenReturn(null);
+
+        ResponseEntity<Page<AgentTaskResponse>> response =
+                controller.listTasks(0, 20, null, httpRequest);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void listTasksReturnsBadRequestForInvalidState() {
+        when(httpRequest.getAttribute("tokenClaims")).thenReturn(claims);
+
+        ResponseEntity<Page<AgentTaskResponse>> response =
+                controller.listTasks(0, 20, "INVALID", httpRequest);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void listTasksClampsSizeToMax() {
+        when(httpRequest.getAttribute("tokenClaims")).thenReturn(claims);
+        Page<AgentTask> page = new PageImpl<>(List.of(), PageRequest.of(0, 100), 0);
+        when(taskService.listTasks(eq(TENANT), eq(USER), eq(PageRequest.of(0, 100))))
+                .thenReturn(page);
+
+        ResponseEntity<Page<AgentTaskResponse>> response =
+                controller.listTasks(0, 500, null, httpRequest);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
     // ---- GET /{taskId} ----
