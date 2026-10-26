@@ -31,6 +31,7 @@
 	import ScrollToBottom from '#lib/components/ScrollToBottom.svelte';
 	import Spinner from '#lib/components/Spinner.svelte';
 	import StreamingError from '#lib/errors/StreamingError.svelte';
+	import AgentTaskProgress from '#lib/components/AgentTaskProgress.svelte';
 	import ArtifactCanvas from '#lib/components/artifact/ArtifactCanvas.svelte';
 	import ArtifactDivider from '#lib/components/artifact/ArtifactDivider.svelte';
 	import { errorStore } from '#lib/errors/store.svelte.ts';
@@ -437,6 +438,16 @@
 								streamingContent={chatStore.streamingContent}
 								streamingThinking={chatStore.streamingThinking}
 								streamingToolCalls={chatStore.streamingToolCalls}
+							/>
+						</div>
+					{/if}
+					{#if chatStore.activeTaskId && chatStore.activeTaskState}
+						<div in:messageTransition>
+							<AgentTaskProgress
+								taskId={chatStore.activeTaskId}
+								taskState={chatStore.activeTaskState}
+								steps={chatStore.taskSteps}
+								oncancel={chatStore.cancelAgentTask}
 							/>
 						</div>
 					{/if}

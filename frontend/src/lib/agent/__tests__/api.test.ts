@@ -1,0 +1,73 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('#lib/api/client.ts', () => ({
+	api: {
+		get: vi.fn(),
+		post: vi.fn()
+	}
+}));
+
+import { api } from '#lib/api/client.ts';
+import { getAgentTask, getAgentTaskSteps, cancelAgentTask, getActiveTasks } from '../api.ts';
+
+const mockGet = api.get as ReturnType<typeof vi.fn>;
+const mockPost = api.post as ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+	vi.clearAllMocks();
+});
+
+describe('agent api', () => {
+	it('getAgentTask calls correct endpoint', async () => {
+		const task = { id: 'task-1', state: 'RUNNING' };
+		mockGet.mockResolvedValue(task);
+
+		const result = await getAgentTask('task-1');
+
+		expect(mockGet).toHaveBeenCalledWith('/api/agent-tasks/task-1');
+		expect(result).toBe(task);
+	});
+
+	it('getAgentTaskSteps calls correct endpoint', async () => {
+		const steps = [{ id: 'step-1', stepNumber: 1 }];
+		mockGet.mockResolvedValue(steps);
+
+		const result = await getAgentTaskSteps('task-1');
+
+		expect(mockGet).toHaveBeenCalledWith('/api/agent-tasks/task-1/steps');
+		expect(result).toBe(steps);
+	});
+
+	it('cancelAgentTask calls correct endpoint', async () => {
+		mockPost.mockResolvedValue(undefined);
+
+		await cancelAgentTask('task-1');
+
+		expect(mockPost).toHaveBeenCalledWith('/api/agent-tasks/task-1/cancel');
+	});
+
+	it('getActiveTasks calls correct endpoint', async () => {
+		const tasks = [{ id: 'task-1' }];
+		mockGet.mockResolvedValue(tasks);
+
+		const result = await getActiveTasks();
+
+		expect(mockGet).toHaveBeenCalledWith('/api/agent-tasks/active');
+		expect(result).toBe(tasks);
+	});
+});

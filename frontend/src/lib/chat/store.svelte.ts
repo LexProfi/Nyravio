@@ -26,6 +26,7 @@ import { streamCompletion, type StreamCallbacks } from './streaming.ts';
 import { artifactStore } from '#lib/artifact/store.svelte.ts';
 import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
 import { submitApprovalDecision } from '#lib/personalToolServers/approvalApi.ts';
+import { cancelAgentTask as cancelAgentTaskApi } from '#lib/agent/api.ts';
 import type { ApprovalRequest, TrustLevel } from '#lib/personalToolServers/types.ts';
 import type { StreamingErrorInfo } from '#lib/errors/types.ts';
 import type {
@@ -817,6 +818,17 @@ async function cancelAllApprovals(): Promise<void> {
 	streamingToolCalls = [...streamingToolCalls];
 }
 
+async function cancelAgentTask(): Promise<void> {
+	const taskId = activeTaskId;
+	if (!taskId) return;
+	try {
+		await cancelAgentTaskApi(taskId);
+		activeTaskState = 'cancelled';
+	} catch {
+		// best-effort — task may have already completed
+	}
+}
+
 export const chatStore = {
 	get threads() {
 		return threads;
@@ -896,5 +908,6 @@ export const chatStore = {
 	approveToolCall,
 	rejectToolCall,
 	cancelAllApprovals,
+	cancelAgentTask,
 	clearOnLogout
 };
