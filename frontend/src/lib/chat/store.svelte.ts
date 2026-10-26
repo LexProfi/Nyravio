@@ -59,6 +59,8 @@ let taskSteps: TaskStepInfo[] = $state([]);
 let abortController: AbortController | null = null;
 let titleUpdateSubscribed = false;
 let titleUpdateUnsubscribe: (() => void) | null = null;
+let taskEventUnsubscribes: (() => void)[] = [];
+let taskEventsSubscribed = false;
 let lastSentContent: string | null = null;
 let lastSentThreadId: string | null = null;
 let lastSentFileIds: string[] | undefined = undefined;
@@ -76,6 +78,58 @@ function activeMessages(): ChatMessage[] {
 	return messagesCache.get(activeThreadId) ?? [];
 }
 
+const TERMINAL_TASK_STATES = new Set(['completed', 'failed', 'cancelled']);
+
+function subscribeToTaskEvents(): void {
+	if (taskEventsSubscribed) return;
+	taskEventsSubscribed = true;
+
+	taskEventUnsubscribes.push(
+		eventStore.subscribe('agent.task.started', (event) => {
+			const p = event.payload as { taskId: string; state: string; mode?: string };
+			activeTaskId = p.taskId;
+			activeTaskState = p.state;
+			taskSteps = [];
+		})
+	);
+
+	taskEventUnsubscribes.push(
+		eventStore.subscribe('agent.task.step', (event) => {
+			const p = event.payload as {
+				taskId: string;
+				step: number;
+				type: string;
+				status: string;
+				label?: string;
+				durationMs?: number;
+			};
+			if (p.taskId !== activeTaskId) return;
+			taskSteps = [
+				...taskSteps,
+				{
+					taskId: p.taskId,
+					step: p.step,
+					type: p.type,
+					status: p.status,
+					label: p.label,
+					durationMs: p.durationMs
+				}
+			];
+		})
+	);
+
+	taskEventUnsubscribes.push(
+		eventStore.subscribe('agent.task.state_changed', (event) => {
+			const p = event.payload as { taskId: string; state: string; reason?: string };
+			if (p.taskId !== activeTaskId) return;
+			activeTaskState = p.state;
+			if (TERMINAL_TASK_STATES.has(p.state)) {
+				// Keep task visible briefly — UI will clear on next interaction
+			}
+		})
+	);
+}
+
 async function loadThreads(): Promise<void> {
 	if (!titleUpdateSubscribed) {
 		titleUpdateSubscribed = true;
@@ -84,6 +138,7 @@ async function loadThreads(): Promise<void> {
 			threads = threads.map((t) => (t.id === threadId ? { ...t, title } : t));
 		});
 	}
+	subscribeToTaskEvents();
 	if (isLoadingThreads) return;
 	isLoadingThreads = true;
 	try {
@@ -230,9 +285,11 @@ async function sendMessage(
 		streamingThinking = '';
 		streamingToolCalls = [];
 		pendingApprovals = [];
-		activeTaskId = null;
-		activeTaskState = null;
-		taskSteps = [];
+		if (!activeTaskState || TERMINAL_TASK_STATES.has(activeTaskState)) {
+			activeTaskId = null;
+			activeTaskState = null;
+			taskSteps = [];
+		}
 		artifactStore.finalizeStreamingArtifacts(capturedThreadId);
 		isStreaming = false;
 		abortController = null;
@@ -556,9 +613,11 @@ async function regenerateFrom(messageId: string): Promise<void> {
 		streamingThinking = '';
 		streamingToolCalls = [];
 		pendingApprovals = [];
-		activeTaskId = null;
-		activeTaskState = null;
-		taskSteps = [];
+		if (!activeTaskState || TERMINAL_TASK_STATES.has(activeTaskState)) {
+			activeTaskId = null;
+			activeTaskState = null;
+			taskSteps = [];
+		}
 		artifactStore.finalizeStreamingArtifacts(capturedThreadId);
 		isStreaming = false;
 		abortController = null;
@@ -749,6 +808,14 @@ function clearOnLogout(): void {
 		titleUpdateUnsubscribe = null;
 	}
 	titleUpdateSubscribed = false;
+	for (const unsub of taskEventUnsubscribes) {
+		unsub();
+	}
+	taskEventUnsubscribes = [];
+	taskEventsSubscribed = false;
+	activeTaskId = null;
+	activeTaskState = null;
+	taskSteps = [];
 	threads = [];
 	archivedThreads = [];
 	activeThreadId = null;

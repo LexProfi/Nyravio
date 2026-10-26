@@ -15,6 +15,7 @@
 <script lang="ts">
 	import ModelPicker from '#lib/components/ModelPicker.svelte';
 	import ContextUsageIndicator from '#lib/components/ContextUsageIndicator.svelte';
+	import ActiveTaskIndicator from '#lib/components/ActiveTaskIndicator.svelte';
 	import ConnectionIndicator from '#lib/notifications/ConnectionIndicator.svelte';
 	import NotificationBell from '#lib/notifications/NotificationBell.svelte';
 	import { goto } from '$app/navigation';
@@ -118,6 +119,13 @@
 	<ModelPicker />
 
 	<ContextUsageIndicator usage={chatStore.lastUsage} {contextWindow} />
+
+	{#if chatStore.activeTaskId && chatStore.activeTaskState}
+		<ActiveTaskIndicator
+			taskState={chatStore.activeTaskState}
+			stepCount={chatStore.taskSteps.length}
+		/>
+	{/if}
 
 	<div class="header-spacer"></div>
 

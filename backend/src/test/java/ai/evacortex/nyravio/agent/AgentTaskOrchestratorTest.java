@@ -95,7 +95,7 @@ class AgentTaskOrchestratorTest {
                 .thenAnswer(inv -> inv.getArgument(0));
         lenient().when(taskService.failTask(any(AgentTask.class), anyString()))
                 .thenAnswer(inv -> inv.getArgument(0));
-        lenient().when(taskService.recordStep(any(AgentTaskStep.class)))
+        lenient().when(taskService.recordStep(any(AgentTaskStep.class), anyString()))
                 .thenAnswer(inv -> inv.getArgument(0));
         return task;
     }
@@ -152,7 +152,7 @@ class AgentTaskOrchestratorTest {
                 .expectNextCount(4)
                 .verifyComplete();
 
-        verify(taskService).recordStep(any(AgentTaskStep.class));
+        verify(taskService).recordStep(any(AgentTaskStep.class), anyString());
     }
 
     @Test

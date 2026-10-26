@@ -26,6 +26,7 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.event.EventPublisher;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -49,12 +50,13 @@ class AgentTaskServiceTest {
     @Mock private AgentTaskRepository taskRepository;
     @Mock private AgentTaskStepRepository stepRepository;
     @Mock private AuditService auditService;
+    @Mock private EventPublisher eventPublisher;
 
     private AgentTaskService service;
 
     @BeforeEach
     void setUp() {
-        service = new AgentTaskService(taskRepository, stepRepository, auditService);
+        service = new AgentTaskService(taskRepository, stepRepository, auditService, eventPublisher);
     }
 
     // ---- createTask ----

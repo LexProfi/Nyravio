@@ -71,6 +71,52 @@ describe('mapEventToNotification', () => {
 		expect(mapEventToNotification(makeEvent('system.shutting_down'))).toBeNull();
 	});
 
+	it('maps agent.task.state_changed COMPLETED', () => {
+		const event = makeEvent('agent.task.state_changed', {
+			taskId: 'task-1',
+			state: 'COMPLETED'
+		});
+		const result = mapEventToNotification(event);
+		expect(result).not.toBeNull();
+		expect(result!.severity).toBe('info');
+		expect(result!.title).toBe('Agent task completed');
+		expect(result!.description).toBeUndefined();
+	});
+
+	it('maps agent.task.state_changed FAILED with reason', () => {
+		const event = makeEvent('agent.task.state_changed', {
+			taskId: 'task-1',
+			state: 'FAILED',
+			reason: 'Provider timeout'
+		});
+		const result = mapEventToNotification(event);
+		expect(result).not.toBeNull();
+		expect(result!.title).toBe('Agent task failed');
+		expect(result!.description).toBe('Provider timeout');
+	});
+
+	it('maps agent.task.state_changed CANCELLED', () => {
+		const event = makeEvent('agent.task.state_changed', {
+			taskId: 'task-1',
+			state: 'CANCELLED',
+			reason: 'User requested'
+		});
+		const result = mapEventToNotification(event);
+		expect(result).not.toBeNull();
+		expect(result!.title).toBe('Agent task cancelled');
+		expect(result!.description).toBe('User requested');
+	});
+
+	it('maps agent.task.state_changed unknown state', () => {
+		const event = makeEvent('agent.task.state_changed', {
+			taskId: 'task-1',
+			state: 'RUNNING'
+		});
+		const result = mapEventToNotification(event);
+		expect(result).not.toBeNull();
+		expect(result!.title).toBe('Agent task updated');
+	});
+
 	it('returns null for unknown event types', () => {
 		expect(mapEventToNotification(makeEvent('some.unknown.event'))).toBeNull();
 	});

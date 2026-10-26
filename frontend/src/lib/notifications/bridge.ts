@@ -41,6 +41,26 @@ const EVENT_MAPPINGS: Record<string, EventMapping> = {
 		description: (p) => (typeof p.filename === 'string' ? p.filename : undefined),
 		actionHref: () => undefined,
 		actionLabel: () => undefined
+	},
+	'agent.task.state_changed': {
+		severity: 'info',
+		toast: true,
+		title: (p) => {
+			const state = typeof p.state === 'string' ? p.state : '';
+			switch (state) {
+				case 'COMPLETED':
+					return 'Agent task completed';
+				case 'FAILED':
+					return 'Agent task failed';
+				case 'CANCELLED':
+					return 'Agent task cancelled';
+				default:
+					return 'Agent task updated';
+			}
+		},
+		description: (p) => (typeof p.reason === 'string' ? p.reason : undefined),
+		actionHref: () => undefined,
+		actionLabel: () => undefined
 	}
 };
 

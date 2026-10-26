@@ -18,8 +18,12 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.event.EventPublisher;
+import ai.evacortex.nyravio.event.EventTarget;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -46,13 +50,16 @@ public class AgentTaskService {
     private final AgentTaskRepository taskRepository;
     private final AgentTaskStepRepository stepRepository;
     private final AuditService auditService;
+    private final EventPublisher eventPublisher;
 
     public AgentTaskService(AgentTaskRepository taskRepository,
                             AgentTaskStepRepository stepRepository,
-                            AuditService auditService) {
+                            AuditService auditService,
+                            EventPublisher eventPublisher) {
         this.taskRepository = taskRepository;
         this.stepRepository = stepRepository;
         this.auditService = auditService;
+        this.eventPublisher = eventPublisher;
     }
 
     // ---- Task lifecycle ----
@@ -102,6 +109,7 @@ public class AgentTaskService {
         task.setStartedAt(Instant.now());
         AgentTask saved = taskRepository.save(task);
 
+        publishTaskEvent(saved, "agent.task.started");
         log.info("Agent task started (id={})", saved.getId());
         return saved;
     }
@@ -120,6 +128,7 @@ public class AgentTaskService {
                         + ",\"tool_calls\":" + task.getTotalToolCalls() + "}")
                 .build());
 
+        publishTaskEvent(saved, "agent.task.state_changed");
         log.info("Agent task completed (id={}, iterations={}, tool_calls={})",
                 saved.getId(), saved.getIterationCount(), saved.getTotalToolCalls());
         return saved;
@@ -139,6 +148,7 @@ public class AgentTaskService {
                 .details("{\"error\":\"" + escapeJson(truncate(errorDetail, 200)) + "\"}")
                 .build());
 
+        publishTaskEvent(saved, "agent.task.state_changed");
         log.warn("Agent task failed (id={}, error={})", saved.getId(),
                 truncate(errorDetail, 100));
         return saved;
@@ -158,6 +168,7 @@ public class AgentTaskService {
                 .details("{\"reason\":\"" + escapeJson(truncate(reason, 200)) + "\"}")
                 .build());
 
+        publishTaskEvent(saved, "agent.task.state_changed");
         log.info("Agent task cancelled (id={}, reason={})", saved.getId(),
                 truncate(reason, 100));
         return saved;
@@ -189,6 +200,8 @@ public class AgentTaskService {
                     .details("{\"reason\":\"" + escapeJson(truncate(reason, 200)) + "\"}")
                     .build());
 
+            publishStateChangeEvent(tenantId, ownerId, taskId,
+                    TaskState.CANCELLED.name(), reason);
             log.info("Agent task cancelled via API (id={}, reason={})", taskId,
                     truncate(reason, 100));
         }
@@ -213,6 +226,11 @@ public class AgentTaskService {
 
     @Transactional
     public AgentTaskStep recordStep(AgentTaskStep step) {
+        return recordStep(step, null);
+    }
+
+    @Transactional
+    public AgentTaskStep recordStep(AgentTaskStep step, String ownerId) {
         AgentTaskStep saved = stepRepository.save(step);
 
         auditService.record(AuditEntry.builder(step.getTenantId(),
@@ -222,6 +240,9 @@ public class AgentTaskService {
                         + ",\"type\":\"" + step.getStepType() + "\"}")
                 .build());
 
+        if (ownerId != null) {
+            publishStepEvent(saved, ownerId);
+        }
         return saved;
     }
 
@@ -253,6 +274,72 @@ public class AgentTaskService {
     @Transactional(readOnly = true)
     public List<AgentTaskStep> getSteps(String taskId, String tenantId) {
         return stepRepository.findByTaskIdAndTenantIdOrderByStepNumberAsc(taskId, tenantId);
+    }
+
+    // ---- Event publishing ----
+
+    private void publishTaskEvent(AgentTask task, String eventType) {
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("taskId", task.getId());
+            payload.put("state", task.getState().name());
+            payload.put("threadId", task.getThreadId());
+            if (task.getExecutionMode() != null) {
+                payload.put("mode", task.getExecutionMode().name());
+            }
+            if (task.getErrorDetail() != null) {
+                payload.put("error", truncate(task.getErrorDetail(), 200));
+            }
+            if (task.getCancellationReason() != null) {
+                payload.put("reason", truncate(task.getCancellationReason(), 200));
+            }
+            if (task.getIterationCount() > 0) {
+                payload.put("iterations", task.getIterationCount());
+            }
+            if (task.getTotalToolCalls() > 0) {
+                payload.put("totalToolCalls", task.getTotalToolCalls());
+            }
+            eventPublisher.publish(task.getTenantId(), eventType, payload,
+                    EventTarget.forUser(task.getOwnerId()));
+        } catch (Exception e) {
+            log.warn("Failed to publish agent task event: {}", e.getMessage());
+        }
+    }
+
+    private void publishStateChangeEvent(String tenantId, String ownerId,
+                                          String taskId, String state, String reason) {
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("taskId", taskId);
+            payload.put("state", state);
+            if (reason != null) {
+                payload.put("reason", truncate(reason, 200));
+            }
+            eventPublisher.publish(tenantId, "agent.task.state_changed", payload,
+                    EventTarget.forUser(ownerId));
+        } catch (Exception e) {
+            log.warn("Failed to publish agent task state change event: {}", e.getMessage());
+        }
+    }
+
+    private void publishStepEvent(AgentTaskStep step, String ownerId) {
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("taskId", step.getTaskId());
+            payload.put("step", step.getStepNumber());
+            payload.put("type", step.getStepType().name());
+            payload.put("status", step.getStatus().name());
+            if (step.getToolName() != null) {
+                payload.put("label", step.getToolName());
+            }
+            if (step.getDurationMs() != null) {
+                payload.put("durationMs", step.getDurationMs());
+            }
+            eventPublisher.publish(step.getTenantId(), "agent.task.step", payload,
+                    EventTarget.forUser(ownerId));
+        } catch (Exception e) {
+            log.warn("Failed to publish agent task step event: {}", e.getMessage());
+        }
     }
 
     // ---- Helpers ----

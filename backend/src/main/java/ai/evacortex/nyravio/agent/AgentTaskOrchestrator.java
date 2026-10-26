@@ -156,7 +156,7 @@ public class AgentTaskOrchestrator {
         step.markCompleted();
 
         try {
-            taskService.recordStep(step);
+            taskService.recordStep(step, task.getOwnerId());
         } catch (Exception e) {
             log.warn("Failed to record step {} for task {}: {}",
                     stepNum, task.getId(), e.getMessage());
