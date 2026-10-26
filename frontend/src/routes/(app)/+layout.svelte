@@ -22,6 +22,7 @@
 	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
+	import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
 	import { eventStore } from '#lib/events/store.svelte.ts';
 	import { notificationStore } from '#lib/notifications/store.svelte.ts';
 	import { mapEventToNotification, shouldShowToast } from '#lib/notifications/bridge.ts';
@@ -142,6 +143,11 @@
 			onboardingStore.detectFirstRun();
 		});
 		modelStore.loadModels();
+		preferencesStore.load().then(() => {
+			if (preferencesStore.loaded) {
+				modelStore.syncFromPreferences(preferencesStore.preferences);
+			}
+		});
 		projectStore.loadProjects();
 		eventStore.connect();
 		heartbeatService.start();

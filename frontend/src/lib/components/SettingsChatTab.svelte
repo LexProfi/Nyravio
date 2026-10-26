@@ -20,6 +20,7 @@
 		type Formality,
 		type CodeStyle
 	} from '#lib/stores/preferences.svelte.ts';
+	import { modelStore } from '#lib/model/store.svelte.ts';
 	import Spinner from './Spinner.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 
@@ -82,6 +83,17 @@
 	function handleLanguageInput(e: Event) {
 		const value = (e.target as HTMLInputElement).value;
 		scheduleUpdate({ preferredResponseLanguage: value || null });
+	}
+
+	function handleAutoRoutingChange(e: Event) {
+		const checked = (e.target as HTMLInputElement).checked;
+		modelStore.setAutoRouting(checked);
+		preferencesStore.update({ autoRoutingEnabled: checked });
+	}
+
+	function handleClearDefault() {
+		modelStore.clearPersonalDefault();
+		preferencesStore.update({ personalDefaultModelId: null });
 	}
 
 	function handleReset() {
@@ -149,6 +161,37 @@
 				{/if}
 			</div>
 		{/if}
+
+		<fieldset class="settings-section">
+			<legend class="section-label">Model selection</legend>
+			<p class="section-description">Control how models are selected for new conversations.</p>
+			<label class="toggle-row">
+				<input
+					type="checkbox"
+					class="toggle-input"
+					checked={modelStore.autoRoutingEnabled}
+					onchange={handleAutoRoutingChange}
+				/>
+				<span class="toggle-switch"></span>
+				<span class="toggle-content">
+					<span class="toggle-label">Auto-routing</span>
+					<span class="toggle-desc">Let the system pick the best model for each request</span>
+				</span>
+			</label>
+			{#if !modelStore.autoRoutingEnabled}
+				<div class="default-model-row">
+					<span class="default-model-label">Personal default</span>
+					{#if modelStore.personalDefaultModel}
+						<span class="default-model-name">{modelStore.personalDefaultModel.displayName}</span>
+						<button type="button" class="clear-default-btn" onclick={handleClearDefault}>
+							Clear
+						</button>
+					{:else}
+						<span class="default-model-none">None — using tenant default</span>
+					{/if}
+				</div>
+			{/if}
+		</fieldset>
 
 		<fieldset class="settings-section">
 			<legend class="section-label">Custom instructions</legend>
@@ -475,6 +518,131 @@
 		outline: none;
 		border-color: var(--color-border-focus);
 		box-shadow: 0 0 0 1px var(--color-border-focus);
+	}
+
+	.toggle-row {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--space-3);
+		padding: var(--space-2_5) var(--space-3);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-md);
+		cursor: pointer;
+		transition:
+			border-color var(--duration-fast) var(--ease-out),
+			background-color var(--duration-fast) var(--ease-out);
+	}
+
+	.toggle-row:hover {
+		border-color: var(--color-border-default);
+		background: var(--color-state-hover-bg);
+	}
+
+	.toggle-input {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		margin: -1px;
+		overflow: hidden;
+		clip: rect(0, 0, 0, 0);
+		white-space: nowrap;
+		border: 0;
+	}
+
+	.toggle-switch {
+		flex-shrink: 0;
+		position: relative;
+		width: 36px;
+		height: 20px;
+		border-radius: var(--radius-full);
+		background: var(--color-border-default);
+		margin-top: var(--space-0_5);
+		transition: background-color var(--duration-fast) var(--ease-out);
+	}
+
+	.toggle-switch::after {
+		content: '';
+		position: absolute;
+		top: 2px;
+		left: 2px;
+		width: 16px;
+		height: 16px;
+		border-radius: var(--radius-full);
+		background: white;
+		transition: transform var(--duration-fast) var(--ease-out);
+	}
+
+	.toggle-input:checked + .toggle-switch {
+		background: var(--color-accent-base);
+	}
+
+	.toggle-input:checked + .toggle-switch::after {
+		transform: translateX(16px);
+	}
+
+	.toggle-row:has(.toggle-input:focus-visible) {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 2px;
+	}
+
+	.toggle-content {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-0_5);
+	}
+
+	.toggle-label {
+		font-size: var(--font-size-sm);
+		font-weight: var(--font-weight-medium);
+		color: var(--color-text-primary);
+	}
+
+	.toggle-desc {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+	}
+
+	.default-model-row {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-2) var(--space-3);
+		font-size: var(--font-size-sm);
+	}
+
+	.default-model-label {
+		color: var(--color-text-tertiary);
+		flex-shrink: 0;
+	}
+
+	.default-model-name {
+		color: var(--color-text-primary);
+		font-weight: var(--font-weight-medium);
+	}
+
+	.default-model-none {
+		color: var(--color-text-disabled);
+		font-style: italic;
+	}
+
+	.clear-default-btn {
+		border: none;
+		background: none;
+		font-family: var(--font-sans);
+		font-size: var(--font-size-xs);
+		color: var(--color-interactive-destructive);
+		cursor: pointer;
+		padding: var(--space-0_5) var(--space-1);
+	}
+
+	.clear-default-btn:hover {
+		text-decoration: underline;
+	}
+
+	.clear-default-btn:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 2px;
 	}
 
 	.reset-section {

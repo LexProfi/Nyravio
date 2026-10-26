@@ -177,7 +177,7 @@ async function sendMessage(
 	}
 
 	const request: CompletionRequest = {
-		model: modelStore.selectedModelId ?? undefined,
+		model: modelStore.resolveEffectiveModel(),
 		messages: requestMessages,
 		stream: true as const,
 		chat_id: targetThreadId,
@@ -237,6 +237,9 @@ async function sendMessage(
 	const callbacks: StreamCallbacks = {
 		onContent(text: string) {
 			streamingContent += text;
+		},
+		onModelResolved(modelId: string) {
+			modelStore.setAutoResolvedModel(modelId);
 		},
 		onThinking(text: string) {
 			streamingThinking += text;
@@ -481,7 +484,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	if (requestMessages.length === 0) throw new Error('No messages to regenerate from');
 
 	const request: CompletionRequest = {
-		model: modelStore.selectedModelId ?? undefined,
+		model: modelStore.resolveEffectiveModel(),
 		messages: requestMessages,
 		stream: true as const,
 		chat_id: threadId
@@ -532,6 +535,9 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	const callbacks: StreamCallbacks = {
 		onContent(text: string) {
 			streamingContent += text;
+		},
+		onModelResolved(modelId: string) {
+			modelStore.setAutoResolvedModel(modelId);
 		},
 		onThinking(text: string) {
 			streamingThinking += text;

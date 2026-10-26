@@ -26,19 +26,23 @@
 		active = false,
 		focused = false,
 		userPinned = false,
+		isPersonalDefault = false,
 		highlightQuery = '',
 		onselect,
 		ontogglepin,
-		ondetail
+		ondetail,
+		onsetdefault
 	}: {
 		model: ModelInfo;
 		active?: boolean;
 		focused?: boolean;
 		userPinned?: boolean;
+		isPersonalDefault?: boolean;
 		highlightQuery?: string;
 		onselect: () => void;
 		ontogglepin?: (id: string) => void;
 		ondetail?: (id: string) => void;
+		onsetdefault?: (id: string) => void;
 	} = $props();
 
 	const capabilities = $derived(parseCapabilities(model.capabilities));
@@ -71,6 +75,19 @@
 			e.stopPropagation();
 			e.preventDefault();
 			ondetail?.(model.id);
+		}
+	}
+
+	function handleSetDefaultClick(e: MouseEvent) {
+		e.stopPropagation();
+		onsetdefault?.(model.id);
+	}
+
+	function handleSetDefaultKeydown(e: KeyboardEvent) {
+		if (e.key === 'Enter' || e.key === ' ') {
+			e.stopPropagation();
+			e.preventDefault();
+			onsetdefault?.(model.id);
 		}
 	}
 </script>
@@ -162,6 +179,33 @@
 						<circle cx="12" cy="12" r="10" />
 						<line x1="12" y1="16" x2="12" y2="12" />
 						<line x1="12" y1="8" x2="12.01" y2="8" />
+					</svg>
+				</span>
+			{/if}
+			{#if isPersonalDefault}
+				<span class="personal-default-label">Your default</span>
+			{:else if onsetdefault}
+				<span
+					class="set-default-btn"
+					role="button"
+					tabindex={0}
+					aria-label="Set as default model"
+					onclick={handleSetDefaultClick}
+					onkeydown={handleSetDefaultKeydown}
+				>
+					<svg
+						width="14"
+						height="14"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+						<polyline points="22 4 12 14.01 9 11.01" />
 					</svg>
 				</span>
 			{/if}
@@ -315,6 +359,42 @@
 		font-size: var(--font-size-xs);
 		color: var(--color-accent);
 		font-weight: var(--font-weight-medium);
+	}
+
+	.personal-default-label {
+		font-size: var(--font-size-xs);
+		color: var(--color-success);
+		font-weight: var(--font-weight-medium);
+	}
+
+	.set-default-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 24px;
+		height: 24px;
+		border-radius: var(--radius-sm);
+		color: var(--color-text-disabled);
+		cursor: pointer;
+		opacity: 0;
+		transition:
+			color var(--duration-fast) var(--ease-out),
+			opacity var(--duration-fast) var(--ease-out);
+	}
+
+	.picker-item:hover .set-default-btn,
+	.picker-item.focused .set-default-btn {
+		opacity: 1;
+	}
+
+	.set-default-btn:hover {
+		color: var(--color-success);
+	}
+
+	.set-default-btn:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
+		opacity: 1;
 	}
 
 	.item-meta {

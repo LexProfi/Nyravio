@@ -49,6 +49,7 @@ export interface StreamCallbacks {
 		contentDelta: string | undefined;
 		version: number | undefined;
 	}): void;
+	onModelResolved?(modelId: string): void;
 }
 
 const COMPLETION_ENDPOINT = '/api/v1/chat/completions';
@@ -69,6 +70,10 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 	if (chunk.error) {
 		callbacks.onError(new Error(chunk.error.message));
 		return false;
+	}
+
+	if (chunk.model && callbacks.onModelResolved) {
+		callbacks.onModelResolved(chunk.model);
 	}
 
 	if (chunk.approval_required && callbacks.onApprovalRequired) {

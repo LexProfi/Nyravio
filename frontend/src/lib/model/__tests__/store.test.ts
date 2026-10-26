@@ -25,7 +25,27 @@ vi.mock('#lib/api/client.ts', () => ({
 	}
 }));
 
+vi.mock('#lib/notifications/store.svelte.ts', () => ({
+	notificationStore: {
+		add: vi.fn(),
+		get notifications() {
+			return [];
+		},
+		get visible() {
+			return [];
+		},
+		get unreadCount() {
+			return 0;
+		},
+		markRead: vi.fn(),
+		markAllRead: vi.fn(),
+		dismiss: vi.fn(),
+		clearOnLogout: vi.fn()
+	}
+}));
+
 const { api } = await import('#lib/api/client.ts');
+const { notificationStore } = await import('#lib/notifications/store.svelte.ts');
 const { modelStore } = await import('../store.svelte.ts');
 
 const mockModels = [
@@ -189,13 +209,267 @@ describe('modelStore', () => {
 			expect(modelStore.displayLabel).toBe('Claude Sonnet');
 		});
 
-		it('displayLabel returns default model name when no selection', () => {
+		it('displayLabel returns "Auto" when auto mode with no resolution', () => {
+			modelStore.enableAutoMode();
+			expect(modelStore.displayLabel).toBe('Auto');
+		});
+
+		it('displayLabel returns resolved model name in auto mode', () => {
+			modelStore.enableAutoMode();
+			modelStore.setAutoResolvedModel('claude-sonnet');
+			expect(modelStore.displayLabel).toBe('Claude Sonnet');
+		});
+
+		it('displayLabel returns personal default when manual mode', () => {
+			modelStore.setAutoRouting(false);
+			modelStore.setPersonalDefault('claude-sonnet');
+			expect(modelStore.displayLabel).toBe('Claude Sonnet');
+		});
+
+		it('displayLabel returns default model name when no selection and no personal default', () => {
+			modelStore.setAutoRouting(false);
 			expect(modelStore.displayLabel).toBe('GPT-4o');
 		});
 
-		it('displayLabel returns "Select model" when no models loaded', () => {
+		it('displayLabel returns "Auto" when no models loaded (auto mode default)', () => {
 			modelStore.clearOnLogout();
+			expect(modelStore.displayLabel).toBe('Auto');
+		});
+
+		it('displayLabel returns "Select model" when no models and manual mode', () => {
+			modelStore.clearOnLogout();
+			modelStore.setAutoRouting(false);
 			expect(modelStore.displayLabel).toBe('Select model');
+		});
+	});
+
+	describe('auto-routing', () => {
+		beforeEach(async () => {
+			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			await modelStore.loadModels();
+		});
+
+		it('defaults to auto-routing enabled', () => {
+			expect(modelStore.autoRoutingEnabled).toBe(true);
+		});
+
+		it('isAutoMode is true when auto-routing enabled and no selection', () => {
+			expect(modelStore.isAutoMode).toBe(true);
+		});
+
+		it('isAutoMode is false when a model is explicitly selected', () => {
+			modelStore.selectModel('claude-sonnet');
+			expect(modelStore.isAutoMode).toBe(false);
+		});
+
+		it('isAutoMode is false when auto-routing disabled', () => {
+			modelStore.setAutoRouting(false);
+			expect(modelStore.isAutoMode).toBe(false);
+		});
+
+		it('setAutoRouting(false) disables auto mode', () => {
+			modelStore.setAutoRouting(false);
+			expect(modelStore.autoRoutingEnabled).toBe(false);
+		});
+
+		it('setAutoRouting(true) clears autoResolvedModelId', () => {
+			modelStore.setAutoResolvedModel('gpt-4o');
+			modelStore.setAutoRouting(true);
+			expect(modelStore.autoResolvedModelId).toBeNull();
+		});
+
+		it('enableAutoMode sets auto-routing and clears selection', () => {
+			modelStore.selectModel('claude-sonnet');
+			modelStore.setAutoRouting(false);
+			modelStore.enableAutoMode();
+			expect(modelStore.autoRoutingEnabled).toBe(true);
+			expect(modelStore.selectedModelId).toBeNull();
+		});
+
+		it('setAutoResolvedModel stores resolved model id', () => {
+			modelStore.setAutoResolvedModel('gpt-4o');
+			expect(modelStore.autoResolvedModelId).toBe('gpt-4o');
+		});
+	});
+
+	describe('personal default model', () => {
+		beforeEach(async () => {
+			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			await modelStore.loadModels();
+		});
+
+		it('defaults to null', () => {
+			expect(modelStore.personalDefaultModelId).toBeNull();
+		});
+
+		it('setPersonalDefault stores the model id', () => {
+			modelStore.setPersonalDefault('claude-sonnet');
+			expect(modelStore.personalDefaultModelId).toBe('claude-sonnet');
+		});
+
+		it('clearPersonalDefault resets to null', () => {
+			modelStore.setPersonalDefault('claude-sonnet');
+			modelStore.clearPersonalDefault();
+			expect(modelStore.personalDefaultModelId).toBeNull();
+		});
+
+		it('personalDefaultModel returns ModelInfo for valid id', () => {
+			modelStore.setPersonalDefault('claude-sonnet');
+			expect(modelStore.personalDefaultModel?.id).toBe('claude-sonnet');
+		});
+
+		it('personalDefaultModel returns null for invalid id', () => {
+			modelStore.setPersonalDefault('nonexistent');
+			expect(modelStore.personalDefaultModel).toBeNull();
+		});
+
+		it('personalDefaultModel returns null when not set', () => {
+			expect(modelStore.personalDefaultModel).toBeNull();
+		});
+	});
+
+	describe('resolveEffectiveModel', () => {
+		beforeEach(async () => {
+			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			await modelStore.loadModels();
+		});
+
+		it('returns undefined in auto mode', () => {
+			expect(modelStore.resolveEffectiveModel()).toBeUndefined();
+		});
+
+		it('returns selected model when manually selected', () => {
+			modelStore.setAutoRouting(false);
+			modelStore.selectModel('claude-sonnet');
+			expect(modelStore.resolveEffectiveModel()).toBe('claude-sonnet');
+		});
+
+		it('falls back to personal default when no selection', () => {
+			modelStore.setAutoRouting(false);
+			modelStore.setPersonalDefault('claude-sonnet');
+			expect(modelStore.resolveEffectiveModel()).toBe('claude-sonnet');
+		});
+
+		it('falls back to tenant default when no personal default', () => {
+			modelStore.setAutoRouting(false);
+			expect(modelStore.resolveEffectiveModel()).toBe('gpt-4o');
+		});
+
+		it('falls back to first model when no defaults', async () => {
+			modelStore.clearOnLogout();
+			const noDefault = mockModels.map((m) => ({ ...m, defaultModel: false }));
+			vi.mocked(api.get).mockResolvedValueOnce(noDefault);
+			await modelStore.loadModels();
+			modelStore.setAutoRouting(false);
+			expect(modelStore.resolveEffectiveModel()).toBe('gpt-4o');
+		});
+
+		it('returns undefined when no models and manual mode', () => {
+			modelStore.clearOnLogout();
+			modelStore.setAutoRouting(false);
+			expect(modelStore.resolveEffectiveModel()).toBeUndefined();
+		});
+
+		it('skips stale personal default in fallback chain', () => {
+			modelStore.setAutoRouting(false);
+			modelStore.setPersonalDefault('nonexistent');
+			expect(modelStore.resolveEffectiveModel()).toBe('gpt-4o');
+		});
+	});
+
+	describe('syncFromPreferences', () => {
+		beforeEach(async () => {
+			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			await modelStore.loadModels();
+		});
+
+		it('syncs autoRoutingEnabled from preferences', () => {
+			modelStore.syncFromPreferences({
+				autoRoutingEnabled: false,
+				personalDefaultModelId: null,
+				customInstructions: null,
+				verbosity: null,
+				formality: null,
+				codeStyle: null,
+				preferredResponseLanguage: null,
+				maxCustomInstructionsLength: 2000
+			});
+			expect(modelStore.autoRoutingEnabled).toBe(false);
+		});
+
+		it('syncs personalDefaultModelId from preferences', () => {
+			modelStore.syncFromPreferences({
+				autoRoutingEnabled: null,
+				personalDefaultModelId: 'claude-sonnet',
+				customInstructions: null,
+				verbosity: null,
+				formality: null,
+				codeStyle: null,
+				preferredResponseLanguage: null,
+				maxCustomInstructionsLength: 2000
+			});
+			expect(modelStore.personalDefaultModelId).toBe('claude-sonnet');
+		});
+
+		it('does not change autoRouting when preferences value is null', () => {
+			modelStore.setAutoRouting(false);
+			modelStore.syncFromPreferences({
+				autoRoutingEnabled: null,
+				personalDefaultModelId: null,
+				customInstructions: null,
+				verbosity: null,
+				formality: null,
+				codeStyle: null,
+				preferredResponseLanguage: null,
+				maxCustomInstructionsLength: 2000
+			});
+			expect(modelStore.autoRoutingEnabled).toBe(false);
+		});
+	});
+
+	describe('stale personal default detection', () => {
+		it('fires notification for stale personal default', async () => {
+			modelStore.clearOnLogout();
+			modelStore.setPersonalDefault('removed-model');
+			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			await modelStore.loadModels();
+			expect(notificationStore.add).toHaveBeenCalledWith(
+				expect.objectContaining({
+					severity: 'warning',
+					title: 'Default model unavailable'
+				})
+			);
+		});
+
+		it('does not fire notification when personal default exists', async () => {
+			modelStore.clearOnLogout();
+			modelStore.setPersonalDefault('gpt-4o');
+			vi.mocked(notificationStore.add).mockClear();
+			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			await modelStore.loadModels();
+			expect(notificationStore.add).not.toHaveBeenCalled();
+		});
+
+		it('does not fire notification when no personal default set', async () => {
+			modelStore.clearOnLogout();
+			vi.mocked(notificationStore.add).mockClear();
+			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			await modelStore.loadModels();
+			expect(notificationStore.add).not.toHaveBeenCalled();
+		});
+	});
+
+	describe('clearOnLogout with model preferences', () => {
+		it('resets auto-routing state', async () => {
+			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			await modelStore.loadModels();
+			modelStore.setAutoRouting(false);
+			modelStore.setPersonalDefault('gpt-4o');
+			modelStore.setAutoResolvedModel('claude-sonnet');
+			modelStore.clearOnLogout();
+			expect(modelStore.autoRoutingEnabled).toBe(true);
+			expect(modelStore.personalDefaultModelId).toBeNull();
+			expect(modelStore.autoResolvedModelId).toBeNull();
 		});
 	});
 });

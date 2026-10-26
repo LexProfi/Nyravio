@@ -97,7 +97,8 @@ class UserPreferencesServiceTest {
             UserPreferences result = service.updatePreferences(
                     TENANT, USER_ID,
                     "Be concise", Verbosity.CONCISE, null, null, null,
-                    true, true, false, false, false);
+                    null, null,
+                    true, true, false, false, false, false, false);
 
             assertThat(result.getCustomInstructions()).isEqualTo("Be concise");
             assertThat(result.getVerbosity()).isEqualTo(Verbosity.CONCISE);
@@ -116,7 +117,8 @@ class UserPreferencesServiceTest {
             UserPreferences result = service.updatePreferences(
                     TENANT, USER_ID,
                     null, null, Formality.FORMAL, null, null,
-                    false, false, true, false, false);
+                    null, null,
+                    false, false, true, false, false, false, false);
 
             assertThat(result.getCustomInstructions()).isEqualTo("Original instructions");
             assertThat(result.getVerbosity()).isEqualTo(Verbosity.DETAILED);
@@ -133,7 +135,8 @@ class UserPreferencesServiceTest {
             UserPreferences result = service.updatePreferences(
                     TENANT, USER_ID,
                     null, null, null, null, null,
-                    true, false, false, false, false);
+                    null, null,
+                    true, false, false, false, false, false, false);
 
             assertThat(result.getCustomInstructions()).isNull();
         }
@@ -145,7 +148,8 @@ class UserPreferencesServiceTest {
             assertThatThrownBy(() -> service.updatePreferences(
                     TENANT, USER_ID,
                     tooLong, null, null, null, null,
-                    true, false, false, false, false))
+                    null, null,
+                    true, false, false, false, false, false, false))
                     .isInstanceOf(CustomInstructionsTooLongException.class);
 
             verify(repository, never()).save(any());
@@ -160,7 +164,8 @@ class UserPreferencesServiceTest {
             UserPreferences result = service.updatePreferences(
                     TENANT, USER_ID,
                     exact, null, null, null, null,
-                    true, false, false, false, false);
+                    null, null,
+                    true, false, false, false, false, false, false);
 
             assertThat(result.getCustomInstructions()).hasSize(2000);
         }
@@ -170,7 +175,8 @@ class UserPreferencesServiceTest {
             assertThatThrownBy(() -> service.updatePreferences(
                     TENANT, USER_ID,
                     null, null, null, null, "not a valid tag!!!",
-                    false, false, false, false, true))
+                    null, null,
+                    false, false, false, false, true, false, false))
                     .isInstanceOf(InvalidLanguageTagException.class);
 
             verify(repository, never()).save(any());
@@ -184,7 +190,8 @@ class UserPreferencesServiceTest {
             UserPreferences result = service.updatePreferences(
                     TENANT, USER_ID,
                     null, null, null, null, "ru",
-                    false, false, false, false, true);
+                    null, null,
+                    false, false, false, false, true, false, false);
 
             assertThat(result.getPreferredResponseLanguage()).isEqualTo("ru");
         }
@@ -197,7 +204,8 @@ class UserPreferencesServiceTest {
             UserPreferences result = service.updatePreferences(
                     TENANT, USER_ID,
                     null, null, null, null, "en-GB",
-                    false, false, false, false, true);
+                    null, null,
+                    false, false, false, false, true, false, false);
 
             assertThat(result.getPreferredResponseLanguage()).isEqualTo("en-GB");
         }
@@ -211,13 +219,117 @@ class UserPreferencesServiceTest {
                     TENANT, USER_ID,
                     "My instructions", Verbosity.DETAILED, Formality.FORMAL,
                     CodeStyle.MINIMAL, "ja",
-                    true, true, true, true, true);
+                    null, null,
+                    true, true, true, true, true, false, false);
 
             assertThat(result.getCustomInstructions()).isEqualTo("My instructions");
             assertThat(result.getVerbosity()).isEqualTo(Verbosity.DETAILED);
             assertThat(result.getFormality()).isEqualTo(Formality.FORMAL);
             assertThat(result.getCodeStyle()).isEqualTo(CodeStyle.MINIMAL);
             assertThat(result.getPreferredResponseLanguage()).isEqualTo("ja");
+        }
+
+        @Test
+        void setsAutoRoutingEnabled() {
+            when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
+            when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserPreferences result = service.updatePreferences(
+                    TENANT, USER_ID,
+                    null, null, null, null, null,
+                    true, null,
+                    false, false, false, false, false, true, false);
+
+            assertThat(result.getAutoRoutingEnabled()).isTrue();
+            assertThat(result.getPersonalDefaultModelId()).isNull();
+        }
+
+        @Test
+        void setsPersonalDefaultModelId() {
+            when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
+            when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserPreferences result = service.updatePreferences(
+                    TENANT, USER_ID,
+                    null, null, null, null, null,
+                    null, "gpt-4o",
+                    false, false, false, false, false, false, true);
+
+            assertThat(result.getPersonalDefaultModelId()).isEqualTo("gpt-4o");
+            assertThat(result.getAutoRoutingEnabled()).isNull();
+        }
+
+        @Test
+        void setsBothAutoRoutingAndPersonalDefault() {
+            when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
+            when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserPreferences result = service.updatePreferences(
+                    TENANT, USER_ID,
+                    null, null, null, null, null,
+                    false, "claude-sonnet",
+                    false, false, false, false, false, true, true);
+
+            assertThat(result.getAutoRoutingEnabled()).isFalse();
+            assertThat(result.getPersonalDefaultModelId()).isEqualTo("claude-sonnet");
+        }
+
+        @Test
+        void clearsPersonalDefaultModelId() {
+            UserPreferences existing = makePrefs();
+            existing.setPersonalDefaultModelId("old-model");
+            existing.setAutoRoutingEnabled(false);
+            when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.of(existing));
+            when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserPreferences result = service.updatePreferences(
+                    TENANT, USER_ID,
+                    null, null, null, null, null,
+                    null, null,
+                    false, false, false, false, false, false, true);
+
+            assertThat(result.getPersonalDefaultModelId()).isNull();
+            assertThat(result.getAutoRoutingEnabled()).isFalse();
+        }
+
+        @Test
+        void preservesAutoRoutingWhenNotProvided() {
+            UserPreferences existing = makePrefs();
+            existing.setAutoRoutingEnabled(true);
+            existing.setPersonalDefaultModelId("kept-model");
+            when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.of(existing));
+            when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserPreferences result = service.updatePreferences(
+                    TENANT, USER_ID,
+                    "new instructions", null, null, null, null,
+                    null, null,
+                    true, false, false, false, false, false, false);
+
+            assertThat(result.getCustomInstructions()).isEqualTo("new instructions");
+            assertThat(result.getAutoRoutingEnabled()).isTrue();
+            assertThat(result.getPersonalDefaultModelId()).isEqualTo("kept-model");
+        }
+
+        @Test
+        void setsAllFieldsIncludingModelPreferences() {
+            when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
+            when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserPreferences result = service.updatePreferences(
+                    TENANT, USER_ID,
+                    "Full config", Verbosity.DETAILED, Formality.FORMAL,
+                    CodeStyle.VERBOSE, "en",
+                    false, "gpt-4o",
+                    true, true, true, true, true, true, true);
+
+            assertThat(result.getCustomInstructions()).isEqualTo("Full config");
+            assertThat(result.getVerbosity()).isEqualTo(Verbosity.DETAILED);
+            assertThat(result.getFormality()).isEqualTo(Formality.FORMAL);
+            assertThat(result.getCodeStyle()).isEqualTo(CodeStyle.VERBOSE);
+            assertThat(result.getPreferredResponseLanguage()).isEqualTo("en");
+            assertThat(result.getAutoRoutingEnabled()).isFalse();
+            assertThat(result.getPersonalDefaultModelId()).isEqualTo("gpt-4o");
         }
 
         @Test
@@ -228,7 +340,8 @@ class UserPreferencesServiceTest {
             service.updatePreferences(
                     TENANT, USER_ID,
                     "test", null, null, null, null,
-                    true, false, false, false, false);
+                    null, null,
+                    true, false, false, false, false, false, false);
 
             ArgumentCaptor<AuditEntry> captor = ArgumentCaptor.forClass(AuditEntry.class);
             verify(auditService).record(captor.capture());
@@ -449,7 +562,8 @@ class UserPreferencesServiceTest {
             assertThatThrownBy(() -> service.updatePreferences(
                     TENANT, USER_ID,
                     tooLong, null, null, null, null,
-                    true, false, false, false, false))
+                    null, null,
+                    true, false, false, false, false, false, false))
                     .isInstanceOf(CustomInstructionsTooLongException.class);
         }
     }
@@ -587,6 +701,27 @@ class UserPreferencesServiceTest {
             UserPreferences prefs = makePrefs();
             prefs.setPreferredResponseLanguage("ru");
             assertThat(prefs.isEmpty()).isFalse();
+        }
+
+        @Test
+        void isNotEmptyWithAutoRouting() {
+            UserPreferences prefs = makePrefs();
+            prefs.setAutoRoutingEnabled(true);
+            assertThat(prefs.isEmpty()).isFalse();
+        }
+
+        @Test
+        void isNotEmptyWithPersonalDefaultModelId() {
+            UserPreferences prefs = makePrefs();
+            prefs.setPersonalDefaultModelId("gpt-4o");
+            assertThat(prefs.isEmpty()).isFalse();
+        }
+
+        @Test
+        void isEmptyWithBlankPersonalDefaultModelId() {
+            UserPreferences prefs = makePrefs();
+            prefs.setPersonalDefaultModelId("   ");
+            assertThat(prefs.isEmpty()).isTrue();
         }
 
         @Test

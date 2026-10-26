@@ -69,11 +69,15 @@ public class UserPreferencesService {
                                              Formality formality,
                                              CodeStyle codeStyle,
                                              String preferredResponseLanguage,
+                                             Boolean autoRoutingEnabled,
+                                             String personalDefaultModelId,
                                              boolean customInstructionsProvided,
                                              boolean verbosityProvided,
                                              boolean formalityProvided,
                                              boolean codeStyleProvided,
-                                             boolean languageProvided) {
+                                             boolean languageProvided,
+                                             boolean autoRoutingProvided,
+                                             boolean personalDefaultProvided) {
         int maxLength = resolveMaxCustomInstructionsLength(tenantId);
         if (customInstructionsProvided && customInstructions != null
                 && customInstructions.length() > maxLength) {
@@ -103,6 +107,12 @@ public class UserPreferencesService {
         }
         if (languageProvided) {
             prefs.setPreferredResponseLanguage(preferredResponseLanguage);
+        }
+        if (autoRoutingProvided) {
+            prefs.setAutoRoutingEnabled(autoRoutingEnabled);
+        }
+        if (personalDefaultProvided) {
+            prefs.setPersonalDefaultModelId(personalDefaultModelId);
         }
 
         UserPreferences saved = repository.save(prefs);

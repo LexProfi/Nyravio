@@ -22,6 +22,8 @@ public record UserPreferencesResponse(
         String formality,
         String codeStyle,
         String preferredResponseLanguage,
+        Boolean autoRoutingEnabled,
+        String personalDefaultModelId,
         int maxCustomInstructionsLength,
         Instant updatedAt
 ) {
@@ -33,11 +35,13 @@ public record UserPreferencesResponse(
                 prefs.getFormality() != null ? prefs.getFormality().name() : null,
                 prefs.getCodeStyle() != null ? prefs.getCodeStyle().name() : null,
                 prefs.getPreferredResponseLanguage(),
+                prefs.getAutoRoutingEnabled(),
+                prefs.getPersonalDefaultModelId(),
                 maxLength,
                 prefs.getUpdatedAt());
     }
 
     public static UserPreferencesResponse empty(int maxLength) {
-        return new UserPreferencesResponse(null, null, null, null, null, maxLength, null);
+        return new UserPreferencesResponse(null, null, null, null, null, null, null, maxLength, null);
     }
 }

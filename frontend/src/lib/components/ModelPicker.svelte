@@ -35,7 +35,7 @@
 
 	let open = $state(false);
 	let search = $state('');
-	let focusedIndex = $state(-1);
+	let focusedIndex = $state(-2);
 	let searchInput: HTMLInputElement | undefined = $state(undefined);
 	let triggerRef: HTMLButtonElement | undefined = $state(undefined);
 	let dropdownRef: HTMLDivElement | undefined = $state(undefined);
@@ -89,7 +89,7 @@
 		} else {
 			open = true;
 			search = '';
-			focusedIndex = -1;
+			focusedIndex = NO_FOCUS;
 			activeFilters.clear();
 			detailModelId = null;
 			requestAnimationFrame(() => searchInput?.focus());
@@ -99,7 +99,7 @@
 	function close() {
 		open = false;
 		search = '';
-		focusedIndex = -1;
+		focusedIndex = NO_FOCUS;
 		activeFilters.clear();
 		detailModelId = null;
 		triggerRef?.focus();
@@ -108,6 +108,16 @@
 	function selectModel(id: string) {
 		modelStore.selectModel(id);
 		close();
+	}
+
+	function handleSelectAuto() {
+		modelStore.enableAutoMode();
+		close();
+	}
+
+	function handleSetDefault(id: string) {
+		modelStore.setPersonalDefault(id);
+		modelStore.setAutoRouting(false);
 	}
 
 	function toggleFilter(cap: UserFacingCapability) {
@@ -148,12 +158,15 @@
 		void search;
 		void activeFilters;
 		if (open) {
-			focusedIndex = -1;
+			focusedIndex = NO_FOCUS;
 		}
 	});
 
 	$effect(() => {
-		if (focusedIndex >= 0 && flatList.length > 0) {
+		if (focusedIndex === AUTO_FOCUS) {
+			const el = document.getElementById('model-option-auto');
+			el?.scrollIntoView?.({ block: 'nearest' });
+		} else if (focusedIndex >= 0 && flatList.length > 0) {
 			const model = flatList[focusedIndex];
 			if (model) {
 				const el = document.getElementById(`model-option-${model.id}`);
@@ -161,6 +174,9 @@
 			}
 		}
 	});
+
+	const AUTO_FOCUS = -1;
+	const NO_FOCUS = -2;
 
 	function handleKeydown(e: KeyboardEvent) {
 		if (!open || detailModelId) return;
@@ -170,27 +186,41 @@
 				e.preventDefault();
 				close();
 				break;
-			case 'ArrowDown':
+			case 'ArrowDown': {
 				e.preventDefault();
-				if (flatList.length === 0) return;
-				focusedIndex = (focusedIndex + 1) % flatList.length;
+				if (focusedIndex === NO_FOCUS) {
+					focusedIndex = AUTO_FOCUS;
+				} else if (focusedIndex === AUTO_FOCUS) {
+					focusedIndex = flatList.length > 0 ? 0 : AUTO_FOCUS;
+				} else {
+					focusedIndex = focusedIndex + 1 < flatList.length ? focusedIndex + 1 : AUTO_FOCUS;
+				}
 				break;
-			case 'ArrowUp':
+			}
+			case 'ArrowUp': {
 				e.preventDefault();
-				if (flatList.length === 0) return;
-				focusedIndex = focusedIndex <= 0 ? flatList.length - 1 : focusedIndex - 1;
+				if (focusedIndex === NO_FOCUS || focusedIndex === AUTO_FOCUS) {
+					focusedIndex = flatList.length > 0 ? flatList.length - 1 : AUTO_FOCUS;
+				} else if (focusedIndex === 0) {
+					focusedIndex = AUTO_FOCUS;
+				} else {
+					focusedIndex = focusedIndex - 1;
+				}
 				break;
+			}
 			case 'Home':
 				e.preventDefault();
-				if (flatList.length > 0) focusedIndex = 0;
+				focusedIndex = AUTO_FOCUS;
 				break;
 			case 'End':
 				e.preventDefault();
-				if (flatList.length > 0) focusedIndex = flatList.length - 1;
+				focusedIndex = flatList.length > 0 ? flatList.length - 1 : AUTO_FOCUS;
 				break;
 			case 'Enter':
 				e.preventDefault();
-				if (focusedIndex >= 0 && focusedIndex < flatList.length) {
+				if (focusedIndex === AUTO_FOCUS) {
+					handleSelectAuto();
+				} else if (focusedIndex >= 0 && focusedIndex < flatList.length) {
 					selectModel(flatList[focusedIndex].id);
 				}
 				break;
@@ -253,12 +283,23 @@
 		document.body.style.overflow = '';
 	});
 
-	const activeModelId = $derived(modelStore.selectedModelId ?? modelStore.defaultModel?.id ?? null);
-	const focusedOptionId = $derived(
-		focusedIndex >= 0 && focusedIndex < flatList.length
-			? `model-option-${flatList[focusedIndex].id}`
-			: undefined
-	);
+	const isAutoMode = $derived(modelStore.isAutoMode);
+	const activeModelId = $derived.by(() => {
+		if (isAutoMode) return null;
+		return (
+			modelStore.selectedModelId ??
+			modelStore.personalDefaultModelId ??
+			modelStore.defaultModel?.id ??
+			null
+		);
+	});
+	const focusedOptionId = $derived.by(() => {
+		if (focusedIndex === AUTO_FOCUS) return 'model-option-auto';
+		if (focusedIndex >= 0 && focusedIndex < flatList.length) {
+			return `model-option-${flatList[focusedIndex].id}`;
+		}
+		return undefined;
+	});
 </script>
 
 <svelte:window onkeydown={handleKeydown} />
@@ -274,6 +315,9 @@
 		aria-label="Select model"
 	>
 		<span class="trigger-label">{modelStore.displayLabel}</span>
+		{#if isAutoMode && modelStore.autoResolvedModelId}
+			<span class="auto-badge">Auto</span>
+		{/if}
 		<svg
 			class="trigger-chevron"
 			class:open
@@ -311,6 +355,8 @@
 						model={detailModel}
 						onback={handleDetailBack}
 						onselect={handleDetailSelect}
+						onsetdefault={handleSetDefault}
+						isPersonalDefault={detailModel.id === modelStore.personalDefaultModelId}
 					/>
 				{:else}
 					<div class="sheet-header">
@@ -393,6 +439,40 @@
 								<Spinner size="md" />
 							</div>
 						{:else}
+							<button
+								type="button"
+								class="picker-item auto-entry"
+								class:active={isAutoMode}
+								class:focused={focusedIndex === AUTO_FOCUS}
+								id="model-option-auto"
+								role="option"
+								aria-selected={isAutoMode}
+								onclick={handleSelectAuto}
+							>
+								<div class="item-header">
+									<svg
+										class="auto-icon"
+										width="16"
+										height="16"
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="2"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path
+											d="M12 3l1.912 5.813a2 2 0 001.272 1.272L21 12l-5.816 1.915a2 2 0 00-1.272 1.272L12 21l-1.912-5.813a2 2 0 00-1.272-1.272L3 12l5.816-1.915a2 2 0 001.272-1.272L12 3z"
+										/>
+									</svg>
+									<span class="item-name">Use auto</span>
+								</div>
+								<div class="item-meta">
+									<p class="item-desc">Let the system choose the best model for each request</p>
+								</div>
+							</button>
+							<div class="section-divider"></div>
 							{#if favoriteModels.length > 0}
 								<div class="section-header">Favorites</div>
 								{#each favoriteModels as model (model.id)}
@@ -405,6 +485,8 @@
 										onselect={() => selectModel(model.id)}
 										ontogglepin={handleTogglePin}
 										ondetail={handleShowDetail}
+										onsetdefault={handleSetDefault}
+										isPersonalDefault={model.id === modelStore.personalDefaultModelId}
 									/>
 								{/each}
 								<div class="section-divider"></div>
@@ -423,6 +505,8 @@
 												onselect={() => selectModel(model.id)}
 												ontogglepin={handleTogglePin}
 												ondetail={handleShowDetail}
+												onsetdefault={handleSetDefault}
+												isPersonalDefault={model.id === modelStore.personalDefaultModelId}
 											/>
 										{/each}
 									{/if}
@@ -442,6 +526,8 @@
 										onselect={() => selectModel(model.id)}
 										ontogglepin={handleTogglePin}
 										ondetail={handleShowDetail}
+										onsetdefault={handleSetDefault}
+										isPersonalDefault={model.id === modelStore.personalDefaultModelId}
 									/>
 								{/each}
 							{/if}
@@ -464,6 +550,8 @@
 						model={detailModel}
 						onback={handleDetailBack}
 						onselect={handleDetailSelect}
+						onsetdefault={handleSetDefault}
+						isPersonalDefault={detailModel.id === modelStore.personalDefaultModelId}
 					/>
 				{:else}
 					<div class="picker-search">
@@ -527,6 +615,40 @@
 								<Spinner size="md" />
 							</div>
 						{:else}
+							<button
+								type="button"
+								class="picker-item auto-entry"
+								class:active={isAutoMode}
+								class:focused={focusedIndex === AUTO_FOCUS}
+								id="model-option-auto"
+								role="option"
+								aria-selected={isAutoMode}
+								onclick={handleSelectAuto}
+							>
+								<div class="item-header">
+									<svg
+										class="auto-icon"
+										width="16"
+										height="16"
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="2"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path
+											d="M12 3l1.912 5.813a2 2 0 001.272 1.272L21 12l-5.816 1.915a2 2 0 00-1.272 1.272L12 21l-1.912-5.813a2 2 0 00-1.272-1.272L3 12l5.816-1.915a2 2 0 001.272-1.272L12 3z"
+										/>
+									</svg>
+									<span class="item-name">Use auto</span>
+								</div>
+								<div class="item-meta">
+									<p class="item-desc">Let the system choose the best model for each request</p>
+								</div>
+							</button>
+							<div class="section-divider"></div>
 							{#if favoriteModels.length > 0}
 								<div class="section-header">Favorites</div>
 								{#each favoriteModels as model (model.id)}
@@ -539,6 +661,8 @@
 										onselect={() => selectModel(model.id)}
 										ontogglepin={handleTogglePin}
 										ondetail={handleShowDetail}
+										onsetdefault={handleSetDefault}
+										isPersonalDefault={model.id === modelStore.personalDefaultModelId}
 									/>
 								{/each}
 								<div class="section-divider"></div>
@@ -557,6 +681,8 @@
 												onselect={() => selectModel(model.id)}
 												ontogglepin={handleTogglePin}
 												ondetail={handleShowDetail}
+												onsetdefault={handleSetDefault}
+												isPersonalDefault={model.id === modelStore.personalDefaultModelId}
 											/>
 										{/each}
 									{/if}
@@ -576,6 +702,8 @@
 										onselect={() => selectModel(model.id)}
 										ontogglepin={handleTogglePin}
 										ondetail={handleShowDetail}
+										onsetdefault={handleSetDefault}
+										isPersonalDefault={model.id === modelStore.personalDefaultModelId}
 									/>
 								{/each}
 							{/if}
@@ -627,6 +755,18 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+
+	.auto-badge {
+		flex-shrink: 0;
+		font-size: 10px;
+		font-weight: var(--font-weight-semibold);
+		color: var(--color-accent);
+		padding: 1px var(--space-1_5);
+		background: var(--color-accent-subtle-bg);
+		border-radius: var(--radius-full);
+		letter-spacing: var(--letter-spacing-wide);
+		text-transform: uppercase;
 	}
 
 	.trigger-chevron {
@@ -883,6 +1023,70 @@
 		padding: var(--space-6);
 		color: var(--color-text-tertiary);
 		font-size: var(--font-size-sm);
+	}
+
+	.auto-entry {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+		width: 100%;
+		padding: var(--space-2_5) var(--space-3);
+		min-height: var(--space-11);
+		border: none;
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: var(--color-text-primary);
+		font-family: var(--font-sans);
+		font-size: var(--font-size-sm);
+		text-align: left;
+		cursor: pointer;
+		transition: background-color var(--duration-fast) var(--ease-out);
+	}
+
+	.auto-entry:hover,
+	.auto-entry.focused {
+		background: var(--color-state-hover-bg);
+	}
+
+	.auto-entry.active {
+		background: var(--color-accent-subtle-bg);
+		color: var(--color-accent);
+	}
+
+	.auto-entry:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
+	}
+
+	.auto-entry .item-header {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+
+	.auto-entry .item-name {
+		font-weight: var(--font-weight-medium);
+	}
+
+	.auto-entry .item-meta {
+		display: flex;
+		flex-direction: column;
+	}
+
+	.auto-entry .item-desc {
+		margin: 0;
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+	}
+
+	.auto-entry.active .item-desc {
+		color: var(--color-accent);
+		opacity: 0.7;
+	}
+
+	.auto-icon {
+		flex-shrink: 0;
+		color: var(--color-accent);
 	}
 
 	@media (prefers-reduced-motion: reduce) {

@@ -58,6 +58,12 @@ public class UserPreferences {
     @Column(name = "preferred_response_language", length = 64)
     private String preferredResponseLanguage;
 
+    @Column(name = "auto_routing_enabled")
+    private Boolean autoRoutingEnabled;
+
+    @Column(name = "personal_default_model_id", length = 255)
+    private String personalDefaultModelId;
+
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
@@ -110,6 +116,14 @@ public class UserPreferences {
         this.preferredResponseLanguage = preferredResponseLanguage;
     }
 
+    public Boolean getAutoRoutingEnabled() { return autoRoutingEnabled; }
+
+    public void setAutoRoutingEnabled(Boolean autoRoutingEnabled) { this.autoRoutingEnabled = autoRoutingEnabled; }
+
+    public String getPersonalDefaultModelId() { return personalDefaultModelId; }
+
+    public void setPersonalDefaultModelId(String personalDefaultModelId) { this.personalDefaultModelId = personalDefaultModelId; }
+
     public Instant getUpdatedAt() { return updatedAt; }
 
     public boolean isEmpty() {
@@ -117,7 +131,9 @@ public class UserPreferences {
                 && verbosity == null
                 && formality == null
                 && codeStyle == null
-                && (preferredResponseLanguage == null || preferredResponseLanguage.isBlank());
+                && (preferredResponseLanguage == null || preferredResponseLanguage.isBlank())
+                && autoRoutingEnabled == null
+                && (personalDefaultModelId == null || personalDefaultModelId.isBlank());
     }
 
     @Override

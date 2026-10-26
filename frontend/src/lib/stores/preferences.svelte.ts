@@ -25,6 +25,8 @@ export interface UserPreferences {
 	formality: Formality | null;
 	codeStyle: CodeStyle | null;
 	preferredResponseLanguage: string | null;
+	autoRoutingEnabled: boolean | null;
+	personalDefaultModelId: string | null;
 	maxCustomInstructionsLength: number;
 }
 
@@ -34,6 +36,8 @@ interface PreferencesResponse {
 	formality: Formality | null;
 	codeStyle: CodeStyle | null;
 	preferredResponseLanguage: string | null;
+	autoRoutingEnabled: boolean | null;
+	personalDefaultModelId: string | null;
 	maxCustomInstructionsLength: number;
 }
 
@@ -43,6 +47,8 @@ const DEFAULT_PREFERENCES: UserPreferences = {
 	formality: null,
 	codeStyle: null,
 	preferredResponseLanguage: null,
+	autoRoutingEnabled: null,
+	personalDefaultModelId: null,
 	maxCustomInstructionsLength: 2000
 };
 
@@ -64,6 +70,8 @@ async function load(): Promise<void> {
 			formality: response.formality,
 			codeStyle: response.codeStyle,
 			preferredResponseLanguage: response.preferredResponseLanguage,
+			autoRoutingEnabled: response.autoRoutingEnabled ?? null,
+			personalDefaultModelId: response.personalDefaultModelId ?? null,
 			maxCustomInstructionsLength: response.maxCustomInstructionsLength
 		};
 		loaded = true;
@@ -89,6 +97,8 @@ async function update(
 			formality: response.formality,
 			codeStyle: response.codeStyle,
 			preferredResponseLanguage: response.preferredResponseLanguage,
+			autoRoutingEnabled: response.autoRoutingEnabled ?? null,
+			personalDefaultModelId: response.personalDefaultModelId ?? null,
 			maxCustomInstructionsLength: response.maxCustomInstructionsLength
 		};
 		lastSavedAt = Date.now();

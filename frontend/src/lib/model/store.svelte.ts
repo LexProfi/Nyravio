@@ -15,10 +15,15 @@
 
 import { SvelteSet } from 'svelte/reactivity';
 import { api } from '#lib/api/client.ts';
+import { notificationStore } from '#lib/notifications/store.svelte.ts';
+import type { UserPreferences } from '#lib/stores/preferences.svelte.ts';
 import type { ModelInfo, GroupingMode } from './types.ts';
 
 const PINNED_KEY = 'nyravio:pinned-models';
 const GROUPING_KEY = 'nyravio:model-grouping';
+const AUTO_ROUTING_KEY = 'nyravio:auto-routing';
+const PERSONAL_DEFAULT_KEY = 'nyravio:personal-default-model';
+const STALE_DEFAULT_NOTIFIED_KEY = 'nyravio:stale-default-notified';
 const MAX_PINS = 5;
 
 interface ModelResponse {
@@ -60,11 +65,24 @@ function loadGroupingMode(): GroupingMode {
 	return 'flat';
 }
 
+function loadAutoRouting(): boolean {
+	const raw = localStorage.getItem(AUTO_ROUTING_KEY);
+	if (raw === 'false') return false;
+	return true; // default: auto-routing on
+}
+
+function loadPersonalDefault(): string | null {
+	return localStorage.getItem(PERSONAL_DEFAULT_KEY) || null;
+}
+
 let models: ModelInfo[] = $state([]);
 let selectedModelId: string | null = $state(null);
 let isLoading: boolean = $state(false);
 let pinnedModelIds: Set<string> = $state(loadPinnedIds());
 let groupingMode: GroupingMode = $state(loadGroupingMode());
+let autoRoutingEnabled: boolean = $state(loadAutoRouting());
+let personalDefaultModelId: string | null = $state(loadPersonalDefault());
+let autoResolvedModelId: string | null = $state(null);
 
 function toModelInfo(r: ModelResponse): ModelInfo {
 	return {
@@ -104,6 +122,22 @@ async function loadModels(): Promise<void> {
 			pinnedModelIds = new SvelteSet(pinnedModelIds);
 			savePinnedIds(pinnedModelIds);
 		}
+		// Stale personal default detection
+		if (personalDefaultModelId && !validIds.has(personalDefaultModelId)) {
+			const alreadyNotified = localStorage.getItem(STALE_DEFAULT_NOTIFIED_KEY);
+			if (alreadyNotified !== personalDefaultModelId) {
+				localStorage.setItem(STALE_DEFAULT_NOTIFIED_KEY, personalDefaultModelId);
+				notificationStore.add({
+					id: `stale-default-${Date.now()}`,
+					severity: 'warning',
+					title: 'Default model unavailable',
+					description: `Your personal default model is no longer available. Auto-routing will be used instead.`,
+					read: false,
+					dismissed: false,
+					createdAt: new Date().toISOString()
+				});
+			}
+		}
 	} catch {
 		// model loading failure is non-fatal
 	} finally {
@@ -119,6 +153,66 @@ function selectModel(id: string): void {
 
 function clearSelection(): void {
 	selectedModelId = null;
+}
+
+function resolveEffectiveModel(): string | undefined {
+	if (autoRoutingEnabled) return undefined;
+	if (selectedModelId && models.some((m) => m.id === selectedModelId)) return selectedModelId;
+	if (personalDefaultModelId && models.some((m) => m.id === personalDefaultModelId)) {
+		return personalDefaultModelId;
+	}
+	const tenantDefault = getDefaultModel();
+	if (tenantDefault) return tenantDefault.id;
+	return models.length > 0 ? models[0].id : undefined;
+}
+
+function setAutoRouting(enabled: boolean): void {
+	autoRoutingEnabled = enabled;
+	localStorage.setItem(AUTO_ROUTING_KEY, String(enabled));
+	if (enabled) {
+		autoResolvedModelId = null;
+	}
+}
+
+function setPersonalDefault(id: string): void {
+	personalDefaultModelId = id;
+	localStorage.setItem(PERSONAL_DEFAULT_KEY, id);
+	localStorage.removeItem(STALE_DEFAULT_NOTIFIED_KEY);
+}
+
+function clearPersonalDefault(): void {
+	personalDefaultModelId = null;
+	localStorage.removeItem(PERSONAL_DEFAULT_KEY);
+	localStorage.removeItem(STALE_DEFAULT_NOTIFIED_KEY);
+}
+
+function enableAutoMode(): void {
+	setAutoRouting(true);
+	selectedModelId = null;
+}
+
+function setAutoResolvedModel(id: string): void {
+	autoResolvedModelId = id;
+}
+
+function syncFromPreferences(prefs: UserPreferences): void {
+	if (prefs.autoRoutingEnabled !== null) {
+		autoRoutingEnabled = prefs.autoRoutingEnabled;
+		localStorage.setItem(AUTO_ROUTING_KEY, String(prefs.autoRoutingEnabled));
+	}
+	if (prefs.personalDefaultModelId !== undefined) {
+		personalDefaultModelId = prefs.personalDefaultModelId;
+		if (prefs.personalDefaultModelId) {
+			localStorage.setItem(PERSONAL_DEFAULT_KEY, prefs.personalDefaultModelId);
+		} else {
+			localStorage.removeItem(PERSONAL_DEFAULT_KEY);
+		}
+	}
+}
+
+function getPersonalDefaultModel(): ModelInfo | null {
+	if (!personalDefaultModelId) return null;
+	return models.find((m) => m.id === personalDefaultModelId) ?? null;
 }
 
 function togglePin(id: string): boolean {
@@ -155,6 +249,12 @@ function clearOnLogout(): void {
 	localStorage.removeItem(PINNED_KEY);
 	groupingMode = 'flat';
 	localStorage.removeItem(GROUPING_KEY);
+	autoRoutingEnabled = true;
+	localStorage.removeItem(AUTO_ROUTING_KEY);
+	personalDefaultModelId = null;
+	localStorage.removeItem(PERSONAL_DEFAULT_KEY);
+	localStorage.removeItem(STALE_DEFAULT_NOTIFIED_KEY);
+	autoResolvedModelId = null;
 }
 
 function getSelectedModel(): ModelInfo | null {
@@ -167,8 +267,17 @@ function getDefaultModel(): ModelInfo | null {
 }
 
 function getDisplayLabel(): string {
+	if (autoRoutingEnabled && !selectedModelId) {
+		if (autoResolvedModelId) {
+			const resolved = models.find((m) => m.id === autoResolvedModelId);
+			if (resolved) return resolved.displayName;
+		}
+		return 'Auto';
+	}
 	const selected = getSelectedModel();
 	if (selected) return selected.displayName;
+	const personalDefault = getPersonalDefaultModel();
+	if (personalDefault) return personalDefault.displayName;
 	const def = getDefaultModel();
 	if (def) return def.displayName;
 	return 'Select model';
@@ -199,9 +308,31 @@ export const modelStore = {
 	get groupingMode() {
 		return groupingMode;
 	},
+	get autoRoutingEnabled() {
+		return autoRoutingEnabled;
+	},
+	get personalDefaultModelId() {
+		return personalDefaultModelId;
+	},
+	get isAutoMode() {
+		return autoRoutingEnabled && !selectedModelId;
+	},
+	get autoResolvedModelId() {
+		return autoResolvedModelId;
+	},
+	get personalDefaultModel() {
+		return getPersonalDefaultModel();
+	},
 	loadModels,
 	selectModel,
 	clearSelection,
+	resolveEffectiveModel,
+	setAutoRouting,
+	setPersonalDefault,
+	clearPersonalDefault,
+	enableAutoMode,
+	setAutoResolvedModel,
+	syncFromPreferences,
 	togglePin,
 	isPinned,
 	setGroupingMode,

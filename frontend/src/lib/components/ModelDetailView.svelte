@@ -20,11 +20,15 @@
 	let {
 		model,
 		onback,
-		onselect
+		onselect,
+		onsetdefault,
+		isPersonalDefault = false
 	}: {
 		model: ModelInfo;
 		onback: () => void;
 		onselect: (id: string) => void;
+		onsetdefault?: (id: string) => void;
+		isPersonalDefault?: boolean;
 	} = $props();
 
 	const capabilities = $derived(parseCapabilities(model.capabilities));
@@ -102,6 +106,20 @@
 			<div class="detail-row">
 				<span class="row-label">Status</span>
 				<span class="row-value default-indicator">Default model</span>
+			</div>
+		{/if}
+
+		{#if isPersonalDefault}
+			<div class="detail-row">
+				<span class="row-label">Personal default</span>
+				<span class="row-value personal-default-indicator">Your default model</span>
+			</div>
+		{:else if onsetdefault}
+			<div class="detail-row">
+				<span class="row-label">Personal default</span>
+				<button type="button" class="set-default-link" onclick={() => onsetdefault?.(model.id)}>
+					Set as default
+				</button>
 			</div>
 		{/if}
 	</div>
@@ -226,6 +244,30 @@
 
 	.default-indicator {
 		color: var(--color-accent);
+	}
+
+	.personal-default-indicator {
+		color: var(--color-success);
+	}
+
+	.set-default-link {
+		padding: 0;
+		border: none;
+		background: none;
+		font-family: var(--font-sans);
+		font-size: var(--font-size-sm);
+		color: var(--color-accent);
+		cursor: pointer;
+		font-weight: var(--font-weight-medium);
+	}
+
+	.set-default-link:hover {
+		text-decoration: underline;
+	}
+
+	.set-default-link:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 2px;
 	}
 
 	.detail-footer {

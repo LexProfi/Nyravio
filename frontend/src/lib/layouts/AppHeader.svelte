@@ -28,9 +28,15 @@
 
 	let { ontogglesidebar }: Props = $props();
 
-	const contextWindow = $derived(
-		(modelStore.selectedModel ?? modelStore.defaultModel)?.contextWindow ?? null
-	);
+	const contextWindow = $derived.by(() => {
+		if (modelStore.selectedModel) return modelStore.selectedModel.contextWindow;
+		if (modelStore.isAutoMode && modelStore.autoResolvedModelId) {
+			const resolved = modelStore.models.find((m) => m.id === modelStore.autoResolvedModelId);
+			if (resolved) return resolved.contextWindow;
+		}
+		if (modelStore.personalDefaultModel) return modelStore.personalDefaultModel.contextWindow;
+		return modelStore.defaultModel?.contextWindow ?? null;
+	});
 
 	const projectContext = $derived(
 		projectStore.activeContext.type === 'project' ? projectStore.activeContext : null

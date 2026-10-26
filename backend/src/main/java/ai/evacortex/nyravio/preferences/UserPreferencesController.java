@@ -67,17 +67,23 @@ public class UserPreferencesController {
         boolean formalityProvided = body.has("formality");
         boolean codeStyleProvided = body.has("codeStyle");
         boolean languageProvided = body.has("preferredResponseLanguage");
+        boolean autoRoutingProvided = body.has("autoRoutingEnabled");
+        boolean personalDefaultProvided = body.has("personalDefaultModelId");
 
         String customInstructions = ciProvided ? nodeToString(body.get("customInstructions")) : null;
         Verbosity verbosity = verbosityProvided ? parseEnum(Verbosity.class, body.get("verbosity")) : null;
         Formality formality = formalityProvided ? parseEnum(Formality.class, body.get("formality")) : null;
         CodeStyle codeStyle = codeStyleProvided ? parseEnum(CodeStyle.class, body.get("codeStyle")) : null;
         String language = languageProvided ? nodeToString(body.get("preferredResponseLanguage")) : null;
+        Boolean autoRoutingEnabled = autoRoutingProvided ? nodeToBoolean(body.get("autoRoutingEnabled")) : null;
+        String personalDefaultModelId = personalDefaultProvided ? nodeToString(body.get("personalDefaultModelId")) : null;
 
         UserPreferences saved = preferencesService.updatePreferences(
                 claims.tenantId(), claims.subject(),
                 customInstructions, verbosity, formality, codeStyle, language,
-                ciProvided, verbosityProvided, formalityProvided, codeStyleProvided, languageProvided);
+                autoRoutingEnabled, personalDefaultModelId,
+                ciProvided, verbosityProvided, formalityProvided, codeStyleProvided, languageProvided,
+                autoRoutingProvided, personalDefaultProvided);
 
         int maxLength = preferencesService.resolveMaxCustomInstructionsLength(claims.tenantId());
         return ResponseEntity.ok(UserPreferencesResponse.from(saved, maxLength));
@@ -102,6 +108,16 @@ public class UserPreferencesController {
             return null;
         }
         return node.isString() ? node.asString() : node.toString();
+    }
+
+    private static Boolean nodeToBoolean(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (node.isBoolean()) {
+            return node.booleanValue();
+        }
+        return Boolean.valueOf(node.toString().strip());
     }
 
     private static <E extends Enum<E>> E parseEnum(Class<E> enumType, JsonNode node) {

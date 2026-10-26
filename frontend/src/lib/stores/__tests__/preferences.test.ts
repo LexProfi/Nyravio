@@ -65,6 +65,8 @@ const MOCK_PREFS = {
 	formality: 'NEUTRAL' as const,
 	codeStyle: 'STANDARD' as const,
 	preferredResponseLanguage: 'en',
+	autoRoutingEnabled: true,
+	personalDefaultModelId: null,
 	maxCustomInstructionsLength: 2000
 };
 
@@ -188,5 +190,65 @@ describe('preferencesStore', () => {
 		const p2 = preferencesStore.load();
 		await Promise.all([p1, p2]);
 		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
+	it('loads autoRoutingEnabled from API', async () => {
+		fetchMock.mockResolvedValue(mockFetchJson({ ...MOCK_PREFS, autoRoutingEnabled: false }));
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+		expect(preferencesStore.preferences.autoRoutingEnabled).toBe(false);
+	});
+
+	it('loads personalDefaultModelId from API', async () => {
+		fetchMock.mockResolvedValue(mockFetchJson({ ...MOCK_PREFS, personalDefaultModelId: 'gpt-4o' }));
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+		expect(preferencesStore.preferences.personalDefaultModelId).toBe('gpt-4o');
+	});
+
+	it('defaults new fields to null', async () => {
+		const { preferencesStore } = await import('../preferences.svelte');
+		expect(preferencesStore.preferences.autoRoutingEnabled).toBeNull();
+		expect(preferencesStore.preferences.personalDefaultModelId).toBeNull();
+	});
+
+	it('handles null autoRoutingEnabled from API as null', async () => {
+		fetchMock.mockResolvedValue(mockFetchJson({ ...MOCK_PREFS, autoRoutingEnabled: null }));
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+		expect(preferencesStore.preferences.autoRoutingEnabled).toBeNull();
+	});
+
+	it('updates autoRoutingEnabled via API', async () => {
+		fetchMock.mockResolvedValueOnce(mockFetchJson(MOCK_PREFS));
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+
+		const updated = { ...MOCK_PREFS, autoRoutingEnabled: false };
+		fetchMock.mockResolvedValueOnce(mockFetchJson(updated));
+		await preferencesStore.update({ autoRoutingEnabled: false });
+		expect(preferencesStore.preferences.autoRoutingEnabled).toBe(false);
+	});
+
+	it('updates personalDefaultModelId via API', async () => {
+		fetchMock.mockResolvedValueOnce(mockFetchJson(MOCK_PREFS));
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+
+		const updated = { ...MOCK_PREFS, personalDefaultModelId: 'claude-sonnet' };
+		fetchMock.mockResolvedValueOnce(mockFetchJson(updated));
+		await preferencesStore.update({ personalDefaultModelId: 'claude-sonnet' });
+		expect(preferencesStore.preferences.personalDefaultModelId).toBe('claude-sonnet');
+	});
+
+	it('resets new fields on clearOnLogout', async () => {
+		fetchMock.mockResolvedValueOnce(
+			mockFetchJson({ ...MOCK_PREFS, autoRoutingEnabled: false, personalDefaultModelId: 'x' })
+		);
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+		preferencesStore.clearOnLogout();
+		expect(preferencesStore.preferences.autoRoutingEnabled).toBeNull();
+		expect(preferencesStore.preferences.personalDefaultModelId).toBeNull();
 	});
 });

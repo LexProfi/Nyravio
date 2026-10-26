@@ -251,6 +251,42 @@ describe('dispatchChunk', () => {
 		expect(approvals[0].isPersonal).toBe(true);
 	});
 
+	it('dispatches onModelResolved when chunk.model is present', () => {
+		const cb = makeCallbacks();
+		const resolvedModels: string[] = [];
+		cb.onModelResolved = (modelId: string) => resolvedModels.push(modelId);
+
+		const chunk: StreamChunk = {
+			model: 'gpt-4o',
+			choices: [{ delta: { content: 'Hi' }, index: 0 }]
+		};
+		dispatchChunk(chunk, cb);
+		expect(resolvedModels).toEqual(['gpt-4o']);
+		expect(cb.contentParts).toEqual(['Hi']);
+	});
+
+	it('does not call onModelResolved when model is absent', () => {
+		const cb = makeCallbacks();
+		const resolvedModels: string[] = [];
+		cb.onModelResolved = (modelId: string) => resolvedModels.push(modelId);
+
+		const chunk: StreamChunk = {
+			choices: [{ delta: { content: 'Hi' }, index: 0 }]
+		};
+		dispatchChunk(chunk, cb);
+		expect(resolvedModels).toEqual([]);
+	});
+
+	it('skips onModelResolved when callback is not provided', () => {
+		const cb = makeCallbacks();
+		const chunk: StreamChunk = {
+			model: 'claude-sonnet',
+			choices: [{ delta: { content: 'Hi' }, index: 0 }]
+		};
+		expect(() => dispatchChunk(chunk, cb)).not.toThrow();
+		expect(cb.contentParts).toEqual(['Hi']);
+	});
+
 	it('ignores approval_required when callback is not provided', () => {
 		const cb = makeCallbacks();
 		delete (cb as Partial<StreamCallbacks>).onApprovalRequired;
