@@ -25,6 +25,7 @@ import { HttpError } from '#lib/api/types.ts';
 import type {
 	ArtifactSummary,
 	ArtifactFull,
+	ArtifactFile,
 	ArtifactType,
 	StreamingArtifact,
 	ArtifactStreamEvent,
@@ -38,6 +39,7 @@ import type { DiffViewStyle } from './diff.ts';
 export type {
 	ArtifactSummary,
 	ArtifactFull,
+	ArtifactFile,
 	StreamingArtifact,
 	ArtifactStreamEvent,
 	ArtifactVersionSummary,
@@ -50,6 +52,7 @@ export type {
 const artifacts: SvelteMap<string, ArtifactSummary[]> = new SvelteMap();
 const streamingArtifacts: SvelteMap<string, StreamingArtifact> = new SvelteMap();
 const artifactContents: SvelteMap<string, string> = new SvelteMap();
+const artifactFiles: SvelteMap<string, ArtifactFile[]> = new SvelteMap();
 const versionLists: SvelteMap<string, ArtifactVersionSummary[]> = new SvelteMap();
 const versionContents: SvelteMap<string, string> = new SvelteMap();
 let activeArtifactId: string | null = $state(null);
@@ -213,10 +216,18 @@ async function loadArtifactContent(artifactId: string): Promise<string | null> {
 	try {
 		const full = await fetchArtifact(artifactId);
 		artifactContents.set(artifactId, full.content);
+		if (full.files && full.files.length > 0) {
+			artifactFiles.set(artifactId, full.files);
+		}
 		return full.content;
 	} catch {
 		return null;
 	}
+}
+
+function getActiveArtifactFiles(): ArtifactFile[] | null {
+	if (!activeArtifactId) return null;
+	return artifactFiles.get(activeArtifactId) ?? null;
 }
 
 function getArtifactsForMessage(messageId: string): ArtifactSummary[] {
@@ -416,6 +427,7 @@ function clearOnLogout(): void {
 	artifacts.clear();
 	streamingArtifacts.clear();
 	artifactContents.clear();
+	artifactFiles.clear();
 	versionLists.clear();
 	versionContents.clear();
 	activeArtifactId = null;
@@ -478,6 +490,7 @@ export const artifactStore = {
 	toggleCanvas,
 	setCanvasWidthRatio,
 	loadArtifactContent,
+	getActiveArtifactFiles,
 	getArtifactsForMessage,
 	getCurrentThreadArtifacts,
 	getActiveArtifactContent,

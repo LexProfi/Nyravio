@@ -28,6 +28,7 @@
 	import ChartArtifactRenderer from './ChartArtifactRenderer.svelte';
 	import InteractiveComponentRenderer from './InteractiveComponentRenderer.svelte';
 	import SpreadsheetRenderer from './SpreadsheetRenderer.svelte';
+	import MultiFileRenderer from './MultiFileRenderer.svelte';
 	import DiffViewer from './DiffViewer.svelte';
 	import VersionHistoryPanel from './VersionHistoryPanel.svelte';
 
@@ -173,6 +174,10 @@
 	const isChart = $derived(activeType === 'chart');
 	const isInteractiveComponent = $derived(activeType === 'interactive_component');
 	const isSpreadsheet = $derived(activeType === 'spreadsheet');
+
+	// Multi-file detection
+	const activeFiles = $derived(artifactStore.getActiveArtifactFiles());
+	const isMultiFile = $derived((activeFiles?.length ?? 0) > 0);
 
 	// Tab bar data
 	const tabItems = $derived(
@@ -934,6 +939,11 @@
 							<div class="streaming-shimmer" style="width: 70%"></div>
 							<div class="streaming-shimmer" style="width: 50%"></div>
 						</div>
+					{:else if isMultiFile && activeFiles}
+						<MultiFileRenderer
+							files={activeFiles}
+							isStreaming={isViewingHistory ? false : isStreaming}
+						/>
 					{:else if isCode}
 						<CodeArtifactRenderer
 							code={effectiveContent}
