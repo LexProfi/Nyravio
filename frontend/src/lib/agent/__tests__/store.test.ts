@@ -103,16 +103,28 @@ describe('agentTaskStore', () => {
 		expect(agentTaskStore.selectedTaskSteps).toEqual(steps);
 	});
 
-	it('cancelTask updates selectedTask state', async () => {
+	it('cancelTask updates selectedTask state when cancelled', async () => {
 		const task = { id: 'task-1', state: 'RUNNING' };
 		mockGetTask.mockResolvedValue(task);
 		await agentTaskStore.loadTask('task-1');
 
-		mockCancelTask.mockResolvedValue(undefined);
+		mockCancelTask.mockResolvedValue({ cancelled: true });
 		const result = await agentTaskStore.cancelTask('task-1');
 
 		expect(result).toBe(true);
 		expect(agentTaskStore.selectedTask?.state).toBe('CANCELLED');
+	});
+
+	it('cancelTask does not update state when already terminal', async () => {
+		const task = { id: 'task-1', state: 'COMPLETED' };
+		mockGetTask.mockResolvedValue(task);
+		await agentTaskStore.loadTask('task-1');
+
+		mockCancelTask.mockResolvedValue({ cancelled: false });
+		const result = await agentTaskStore.cancelTask('task-1');
+
+		expect(result).toBe(false);
+		expect(agentTaskStore.selectedTask?.state).toBe('COMPLETED');
 	});
 
 	it('cancelTask returns false on error', async () => {

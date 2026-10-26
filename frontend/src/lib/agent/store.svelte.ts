@@ -75,11 +75,11 @@ async function loadTaskSteps(taskId: string) {
 
 async function cancelTask(taskId: string): Promise<boolean> {
 	try {
-		await agentApi.cancelAgentTask(taskId);
-		if (selectedTask && selectedTask.id === taskId) {
+		const result = await agentApi.cancelAgentTask(taskId);
+		if (result.cancelled && selectedTask && selectedTask.id === taskId) {
 			selectedTask = { ...selectedTask, state: 'CANCELLED' as TaskState };
 		}
-		return true;
+		return result.cancelled;
 	} catch {
 		error = 'Failed to cancel task.';
 		return false;

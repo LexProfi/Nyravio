@@ -14,7 +14,7 @@
  -->
 <script lang="ts">
 	import type { AgentTaskStepInfo } from '#lib/agent/types.ts';
-	import { stepTypeLabel, stepTypeIcon } from '#lib/agent/types.ts';
+	import { stepTypeLabel, stepTypeIcon, stepStatusLabel } from '#lib/agent/types.ts';
 	import Spinner from './Spinner.svelte';
 
 	let { step }: { step: AgentTaskStepInfo } = $props();
@@ -122,7 +122,7 @@
 			{#if isRunning}
 				<Spinner size="sm" />
 			{/if}
-			{step.status}
+			{stepStatusLabel(step.status)}
 		</span>
 
 		{#if durationDisplay}
@@ -256,7 +256,6 @@
 		font-size: var(--font-size-xs);
 		font-weight: var(--font-weight-medium);
 		white-space: nowrap;
-		text-transform: capitalize;
 		background: var(--color-surface-elevated);
 		color: var(--color-text-tertiary);
 	}

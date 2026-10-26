@@ -116,6 +116,19 @@ class AgentTaskControllerTest {
     }
 
     @Test
+    void listTasksClampsNegativePageToZero() {
+        when(httpRequest.getAttribute("tokenClaims")).thenReturn(claims);
+        Page<AgentTask> page = new PageImpl<>(List.of(), PageRequest.of(0, 20), 0);
+        when(taskService.listTasks(eq(TENANT), eq(USER), eq(PageRequest.of(0, 20))))
+                .thenReturn(page);
+
+        ResponseEntity<Page<AgentTaskResponse>> response =
+                controller.listTasks(-5, 20, null, httpRequest);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
     void listTasksClampsSizeToMax() {
         when(httpRequest.getAttribute("tokenClaims")).thenReturn(claims);
         Page<AgentTask> page = new PageImpl<>(List.of(), PageRequest.of(0, 100), 0);

@@ -18,7 +18,11 @@ import java.time.Instant;
 
 public record AgentTaskResponse(
         String id,
+        String tenantId,
+        String ownerId,
         String threadId,
+        String parentMessageId,
+        String modelId,
         String state,
         String executionMode,
         int iterationCount,
@@ -30,12 +34,17 @@ public record AgentTaskResponse(
         String errorDetail,
         Instant startedAt,
         Instant completedAt,
-        Instant createdAt
+        Instant createdAt,
+        Instant updatedAt
 ) {
     public static AgentTaskResponse from(AgentTask task) {
         return new AgentTaskResponse(
                 task.getId(),
+                task.getTenantId(),
+                task.getOwnerId(),
                 task.getThreadId(),
+                task.getParentMessageId(),
+                task.getModelId(),
                 task.getState().name(),
                 task.getExecutionMode().name(),
                 task.getIterationCount(),
@@ -47,6 +56,7 @@ public record AgentTaskResponse(
                 task.getErrorDetail(),
                 task.getStartedAt(),
                 task.getCompletedAt(),
-                task.getCreatedAt());
+                task.getCreatedAt(),
+                task.getUpdatedAt());
     }
 }

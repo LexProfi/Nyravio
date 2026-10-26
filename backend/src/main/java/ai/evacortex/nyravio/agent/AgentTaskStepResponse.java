@@ -18,6 +18,7 @@ import java.time.Instant;
 
 public record AgentTaskStepResponse(
         String id,
+        String taskId,
         int stepNumber,
         String stepType,
         String status,
@@ -30,11 +31,13 @@ public record AgentTaskStepResponse(
         Integer inputTokens,
         Integer outputTokens,
         Instant startedAt,
-        Instant completedAt
+        Instant completedAt,
+        Instant createdAt
 ) {
     public static AgentTaskStepResponse from(AgentTaskStep step) {
         return new AgentTaskStepResponse(
                 step.getId(),
+                step.getTaskId(),
                 step.getStepNumber(),
                 step.getStepType().name(),
                 step.getStatus().name(),
@@ -47,6 +50,7 @@ public record AgentTaskStepResponse(
                 step.getInputTokens(),
                 step.getOutputTokens(),
                 step.getStartedAt(),
-                step.getCompletedAt());
+                step.getCompletedAt(),
+                step.getCreatedAt());
     }
 }

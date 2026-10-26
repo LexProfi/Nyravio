@@ -38,8 +38,8 @@ export async function getAgentTaskSteps(taskId: string): Promise<AgentTaskStepIn
 	return api.get<AgentTaskStepInfo[]>(`/api/agent-tasks/${taskId}/steps`);
 }
 
-export async function cancelAgentTask(taskId: string): Promise<void> {
-	await api.post<void>(`/api/agent-tasks/${taskId}/cancel`);
+export async function cancelAgentTask(taskId: string): Promise<{ cancelled: boolean }> {
+	return api.post<{ cancelled: boolean }>(`/api/agent-tasks/${taskId}/cancel`);
 }
 
 export async function getActiveTasks(): Promise<AgentTaskInfo[]> {

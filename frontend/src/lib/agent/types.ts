@@ -104,6 +104,17 @@ export function stepTypeLabel(type: TaskStepType): string {
 	}
 }
 
+export function stepStatusLabel(status: TaskStepStatus): string {
+	switch (status) {
+		case 'STARTED':
+			return 'Running';
+		case 'COMPLETED':
+			return 'Done';
+		case 'FAILED':
+			return 'Failed';
+	}
+}
+
 export function stepTypeIcon(type: TaskStepType): string {
 	switch (type) {
 		case 'THINKING':

@@ -48,8 +48,9 @@ public class AgentTaskController {
         TokenClaims claims = requireClaims(request);
         if (claims == null) return ResponseEntity.status(401).build();
 
+        int clampedPage = Math.max(page, 0);
         int clampedSize = Math.min(Math.max(size, 1), 100);
-        PageRequest pageable = PageRequest.of(page, clampedSize);
+        PageRequest pageable = PageRequest.of(clampedPage, clampedSize);
 
         Page<AgentTask> tasks;
         if (state != null && !state.isBlank()) {

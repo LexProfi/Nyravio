@@ -61,9 +61,9 @@ describe('TaskDetailStepItem', () => {
 		expect(screen.getByText('Thinking')).toBeTruthy();
 	});
 
-	it('renders status text', () => {
+	it('renders status label', () => {
 		render(TaskDetailStepItem, { step: makeStep({ status: 'COMPLETED' }) });
-		expect(screen.getByText('COMPLETED')).toBeTruthy();
+		expect(screen.getByText('Done')).toBeTruthy();
 	});
 
 	it('renders duration in milliseconds for short durations', () => {

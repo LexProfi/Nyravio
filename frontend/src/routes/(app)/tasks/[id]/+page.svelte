@@ -13,7 +13,6 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import { agentTaskStore } from '#lib/agent/store.svelte.ts';
@@ -33,13 +32,15 @@
 
 	let cancelling = $state(false);
 
-	onMount(() => {
-		agentTaskStore.loadTask(taskId);
-		agentTaskStore.loadTaskSteps(taskId);
+	$effect(() => {
+		const id = taskId;
+		agentTaskStore.loadTask(id);
+		agentTaskStore.loadTaskSteps(id);
 	});
 
 	$effect(() => {
 		if (!task) return;
+		if (task.id !== taskId) return;
 		if (!isActiveState(task.state)) return;
 		const cleanup = agentTaskStore.subscribeToTaskEvents(task.id);
 		return cleanup;

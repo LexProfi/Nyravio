@@ -78,12 +78,13 @@ describe('agent api', () => {
 		expect(result).toBe(steps);
 	});
 
-	it('cancelAgentTask calls correct endpoint', async () => {
-		mockPost.mockResolvedValue(undefined);
+	it('cancelAgentTask calls correct endpoint and returns result', async () => {
+		mockPost.mockResolvedValue({ cancelled: true });
 
-		await cancelAgentTask('task-1');
+		const result = await cancelAgentTask('task-1');
 
 		expect(mockPost).toHaveBeenCalledWith('/api/agent-tasks/task-1/cancel');
+		expect(result).toEqual({ cancelled: true });
 	});
 
 	it('getActiveTasks calls correct endpoint', async () => {
