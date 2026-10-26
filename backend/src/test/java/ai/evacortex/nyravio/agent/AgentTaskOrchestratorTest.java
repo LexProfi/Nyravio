@@ -1,0 +1,238 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.agent;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import ai.evacortex.nyravio.llm.ChatCompletionRequest;
+import ai.evacortex.nyravio.llm.FinishReason;
+import ai.evacortex.nyravio.llm.LlmAdapter;
+import ai.evacortex.nyravio.llm.LlmRole;
+import ai.evacortex.nyravio.llm.MessageEntry;
+import ai.evacortex.nyravio.llm.ProviderRoute;
+import ai.evacortex.nyravio.llm.StreamEvent;
+import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import ai.evacortex.nyravio.llm.ToolLoopOrchestrator;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import reactor.core.publisher.Flux;
+import reactor.test.StepVerifier;
+
+@ExtendWith(MockitoExtension.class)
+class AgentTaskOrchestratorTest {
+
+    private static final String TENANT = "tenant-1";
+    private static final String USER = "user-1";
+    private static final String THREAD = "thread-1";
+
+    @Mock private ToolLoopOrchestrator toolLoopOrchestrator;
+    @Mock private AgentTaskService taskService;
+    @Mock private AgentOrchestrationConfig config;
+
+    private AgentTaskOrchestrator orchestrator;
+    private ToolDispatchContext context;
+    private ChatCompletionRequest request;
+    private LlmAdapter adapter;
+    private ProviderRoute route;
+    private ToolLoopOrchestrator.DispatchFunction dispatchFn;
+
+    @BeforeEach
+    void setUp() {
+        orchestrator = new AgentTaskOrchestrator(
+                toolLoopOrchestrator, taskService, config);
+
+        context = new ToolDispatchContext(TENANT, USER, null, "corr-1", THREAD);
+        request = new ChatCompletionRequest(
+                "gpt-4o",
+                List.of(new MessageEntry(LlmRole.USER, "Hello", null, null)),
+                true, null, null, null, null, null, null, null,
+                Map.of("chat_id", THREAD));
+        adapter = mock(LlmAdapter.class);
+        route = mock(ProviderRoute.class);
+        dispatchFn = mock(ToolLoopOrchestrator.DispatchFunction.class);
+
+        when(config.getMaxIterations()).thenReturn(25);
+        when(config.getWallClockSeconds()).thenReturn(300L);
+        when(config.getMaxToolCalls()).thenReturn(50);
+    }
+
+    private AgentTask stubTask() {
+        AgentTask task = new AgentTask(TENANT, USER, THREAD, null, "gpt-4o",
+                TaskExecutionMode.INLINE, 25, 300L, 50);
+        when(taskService.createTask(anyString(), anyString(), anyString(),
+                any(), anyString(), any(TaskExecutionMode.class),
+                anyInt(), anyLong(), anyInt()))
+                .thenReturn(task);
+        when(taskService.startTask(any(AgentTask.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(taskService.completeTask(any(AgentTask.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(taskService.failTask(any(AgentTask.class), anyString()))
+                .thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(taskService.recordStep(any(AgentTaskStep.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        return task;
+    }
+
+    @Test
+    void emitsTaskStartedThenInnerStreamThenTaskStateChange() {
+        AgentTask task = stubTask();
+
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
+                .thenReturn(Flux.just(
+                        new StreamEvent.ContentDelta("Hello"),
+                        new StreamEvent.FinishEvent(FinishReason.STOP, null)));
+
+        StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
+                .assertNext(event -> {
+                    assertThat(event).isInstanceOf(StreamEvent.TaskStarted.class);
+                    StreamEvent.TaskStarted ts = (StreamEvent.TaskStarted) event;
+                    assertThat(ts.taskId()).isEqualTo(task.getId());
+                    assertThat(ts.state()).isEqualTo("running");
+                    assertThat(ts.mode()).isEqualTo("inline");
+                })
+                .assertNext(event ->
+                        assertThat(event).isInstanceOf(StreamEvent.ContentDelta.class))
+                .assertNext(event ->
+                        assertThat(event).isInstanceOf(StreamEvent.FinishEvent.class))
+                .assertNext(event -> {
+                    assertThat(event).isInstanceOf(StreamEvent.TaskStateChange.class);
+                    StreamEvent.TaskStateChange tsc = (StreamEvent.TaskStateChange) event;
+                    assertThat(tsc.taskId()).isEqualTo(task.getId());
+                    assertThat(tsc.state()).isEqualTo("completed");
+                    assertThat(tsc.reason()).isEqualTo("natural_completion");
+                    assertThat(tsc.totalSteps()).isNotNull();
+                    assertThat(tsc.totalDurationMs()).isNotNull();
+                })
+                .verifyComplete();
+
+        verify(taskService).createTask(eq(TENANT), eq(USER), eq(THREAD),
+                any(), eq("gpt-4o"), eq(TaskExecutionMode.INLINE),
+                eq(25), eq(300L), eq(50));
+        verify(taskService).startTask(any());
+        verify(taskService).completeTask(any());
+    }
+
+    @Test
+    void noToolCallsPassthroughRecordsContentStep() {
+        stubTask();
+
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
+                .thenReturn(Flux.just(
+                        new StreamEvent.ContentDelta("Hi"),
+                        new StreamEvent.FinishEvent(FinishReason.STOP, null)));
+
+        StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
+                .expectNextCount(4)
+                .verifyComplete();
+
+        verify(taskService).recordStep(any(AgentTaskStep.class));
+    }
+
+    @Test
+    void handlesToolCallEventsAndRecordsSteps() {
+        stubTask();
+
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
+                .thenReturn(Flux.just(
+                        new StreamEvent.ToolCallDelta(0, "tc-1", "search", "{\"q\":\"test\"}"),
+                        new StreamEvent.ToolResultEvent("tc-1", "Found 5 results"),
+                        new StreamEvent.ContentDelta("Based on the search..."),
+                        new StreamEvent.FinishEvent(FinishReason.STOP, null)));
+
+        StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
+                .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.TaskStarted.class))
+                .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.ToolCallDelta.class))
+                .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.ToolResultEvent.class))
+                .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.ContentDelta.class))
+                .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.FinishEvent.class))
+                .assertNext(e -> {
+                    assertThat(e).isInstanceOf(StreamEvent.TaskStateChange.class);
+                    StreamEvent.TaskStateChange tsc = (StreamEvent.TaskStateChange) e;
+                    assertThat(tsc.state()).isEqualTo("completed");
+                })
+                .verifyComplete();
+
+        verify(taskService).incrementToolCalls(any(), eq(1));
+    }
+
+    @Test
+    void handlesProviderError() {
+        AgentTask task = stubTask();
+
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
+                .thenReturn(Flux.error(new RuntimeException("Provider crashed")));
+
+        StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
+                .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.TaskStarted.class))
+                .assertNext(e -> {
+                    assertThat(e).isInstanceOf(StreamEvent.TaskStateChange.class);
+                    StreamEvent.TaskStateChange tsc = (StreamEvent.TaskStateChange) e;
+                    assertThat(tsc.state()).isEqualTo("failed");
+                    assertThat(tsc.reason()).isEqualTo("Provider crashed");
+                })
+                .verifyComplete();
+
+        verify(taskService).failTask(eq(task), eq("Provider crashed"));
+    }
+
+    @Test
+    void emptyInnerStreamStillCompletesTask() {
+        stubTask();
+
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
+                .thenReturn(Flux.empty());
+
+        StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
+                .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.TaskStarted.class))
+                .assertNext(e -> {
+                    assertThat(e).isInstanceOf(StreamEvent.TaskStateChange.class);
+                    StreamEvent.TaskStateChange tsc = (StreamEvent.TaskStateChange) e;
+                    assertThat(tsc.state()).isEqualTo("completed");
+                })
+                .verifyComplete();
+
+        verify(taskService).completeTask(any());
+    }
+
+    @Test
+    void thinkingEventsAreRecordedAsSteps() {
+        stubTask();
+
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
+                .thenReturn(Flux.just(
+                        new StreamEvent.ThinkingDelta("Let me think..."),
+                        new StreamEvent.ContentDelta("Answer"),
+                        new StreamEvent.FinishEvent(FinishReason.STOP, null)));
+
+        StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
+                .expectNextCount(5)
+                .verifyComplete();
+    }
+}

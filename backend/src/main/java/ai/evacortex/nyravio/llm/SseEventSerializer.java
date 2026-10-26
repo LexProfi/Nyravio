@@ -56,6 +56,12 @@ public class SseEventSerializer {
                     serializeFinish(finish, completionId, model, createdAt);
             case StreamEvent.ApprovalRequired approval ->
                     serializeApprovalRequired(approval);
+            case StreamEvent.TaskStarted taskStarted ->
+                    serializeTaskStarted(taskStarted);
+            case StreamEvent.TaskStep taskStep ->
+                    serializeTaskStep(taskStep);
+            case StreamEvent.TaskStateChange taskStateChange ->
+                    serializeTaskStateChange(taskStateChange);
         };
     }
 
@@ -234,6 +240,50 @@ public class SseEventSerializer {
         node.put("arguments", approval.arguments());
         node.put("server_name", approval.serverName());
         node.put("is_personal", approval.isPersonal());
+        return root.toString();
+    }
+
+    private String serializeTaskStarted(StreamEvent.TaskStarted event) {
+        ObjectNode root = objectMapper.createObjectNode();
+        ObjectNode task = root.putObject("task");
+        task.put("id", event.taskId());
+        task.put("state", event.state());
+        if (event.mode() != null) {
+            task.put("mode", event.mode());
+        }
+        return root.toString();
+    }
+
+    private String serializeTaskStep(StreamEvent.TaskStep event) {
+        ObjectNode root = objectMapper.createObjectNode();
+        ObjectNode step = root.putObject("task_step");
+        step.put("task_id", event.taskId());
+        step.put("step", event.step());
+        step.put("type", event.type());
+        step.put("status", event.status());
+        if (event.label() != null) {
+            step.put("label", event.label());
+        }
+        if (event.durationMs() != null) {
+            step.put("duration_ms", event.durationMs());
+        }
+        return root.toString();
+    }
+
+    private String serializeTaskStateChange(StreamEvent.TaskStateChange event) {
+        ObjectNode root = objectMapper.createObjectNode();
+        ObjectNode task = root.putObject("task");
+        task.put("id", event.taskId());
+        task.put("state", event.state());
+        if (event.reason() != null) {
+            task.put("reason", event.reason());
+        }
+        if (event.totalSteps() != null) {
+            task.put("total_steps", event.totalSteps());
+        }
+        if (event.totalDurationMs() != null) {
+            task.put("total_duration_ms", event.totalDurationMs());
+        }
         return root.toString();
     }
 

@@ -245,4 +245,116 @@ class SseEventSerializerTest {
         assertThat(node.get("tool_result").get("content").asString())
                 .isEqualTo("result text");
     }
+
+    @Test
+    void serializesApprovalRequired() throws Exception {
+        StreamEvent event = new StreamEvent.ApprovalRequired(
+                "apr-1", "run_sql", "Execute SQL query", "{\"query\":\"SELECT 1\"}",
+                "db-server", true);
+        String json = serializer.serialize(event, COMPLETION_ID, MODEL, CREATED_AT);
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.get("approval_required").get("approval_id").asString())
+                .isEqualTo("apr-1");
+        assertThat(node.get("approval_required").get("tool_name").asString())
+                .isEqualTo("run_sql");
+        assertThat(node.get("approval_required").get("tool_description").asString())
+                .isEqualTo("Execute SQL query");
+        assertThat(node.get("approval_required").get("arguments").asString())
+                .isEqualTo("{\"query\":\"SELECT 1\"}");
+        assertThat(node.get("approval_required").get("server_name").asString())
+                .isEqualTo("db-server");
+        assertThat(node.get("approval_required").get("is_personal").asBoolean())
+                .isTrue();
+    }
+
+    // ---- Task events ----
+
+    @Test
+    void serializesTaskStarted() throws Exception {
+        StreamEvent event = new StreamEvent.TaskStarted("task-1", "running", "inline");
+        String json = serializer.serialize(event, COMPLETION_ID, MODEL, CREATED_AT);
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.get("task").get("id").asString()).isEqualTo("task-1");
+        assertThat(node.get("task").get("state").asString()).isEqualTo("running");
+        assertThat(node.get("task").get("mode").asString()).isEqualTo("inline");
+    }
+
+    @Test
+    void serializesTaskStartedWithoutMode() throws Exception {
+        StreamEvent event = new StreamEvent.TaskStarted("task-2", "running", null);
+        String json = serializer.serialize(event, COMPLETION_ID, MODEL, CREATED_AT);
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.get("task").get("id").asString()).isEqualTo("task-2");
+        assertThat(node.get("task").get("state").asString()).isEqualTo("running");
+        assertThat(node.get("task").has("mode")).isFalse();
+    }
+
+    @Test
+    void serializesTaskStep() throws Exception {
+        StreamEvent event = new StreamEvent.TaskStep(
+                "task-1", 3, "tool_call", "started", "search_knowledge", null);
+        String json = serializer.serialize(event, COMPLETION_ID, MODEL, CREATED_AT);
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.get("task_step").get("task_id").asString()).isEqualTo("task-1");
+        assertThat(node.get("task_step").get("step").asInt()).isEqualTo(3);
+        assertThat(node.get("task_step").get("type").asString()).isEqualTo("tool_call");
+        assertThat(node.get("task_step").get("status").asString()).isEqualTo("started");
+        assertThat(node.get("task_step").get("label").asString()).isEqualTo("search_knowledge");
+        assertThat(node.get("task_step").has("duration_ms")).isFalse();
+    }
+
+    @Test
+    void serializesTaskStepWithDuration() throws Exception {
+        StreamEvent event = new StreamEvent.TaskStep(
+                "task-1", 4, "tool_result", "completed", "search_knowledge", 1500L);
+        String json = serializer.serialize(event, COMPLETION_ID, MODEL, CREATED_AT);
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.get("task_step").get("step").asInt()).isEqualTo(4);
+        assertThat(node.get("task_step").get("status").asString()).isEqualTo("completed");
+        assertThat(node.get("task_step").get("duration_ms").asLong()).isEqualTo(1500L);
+    }
+
+    @Test
+    void serializesTaskStepWithoutLabel() throws Exception {
+        StreamEvent event = new StreamEvent.TaskStep(
+                "task-1", 1, "thinking", "completed", null, 200L);
+        String json = serializer.serialize(event, COMPLETION_ID, MODEL, CREATED_AT);
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.get("task_step").has("label")).isFalse();
+        assertThat(node.get("task_step").get("duration_ms").asLong()).isEqualTo(200L);
+    }
+
+    @Test
+    void serializesTaskStateChangeCompleted() throws Exception {
+        StreamEvent event = new StreamEvent.TaskStateChange(
+                "task-1", "completed", "natural_completion", 14, 45000L);
+        String json = serializer.serialize(event, COMPLETION_ID, MODEL, CREATED_AT);
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.get("task").get("id").asString()).isEqualTo("task-1");
+        assertThat(node.get("task").get("state").asString()).isEqualTo("completed");
+        assertThat(node.get("task").get("reason").asString()).isEqualTo("natural_completion");
+        assertThat(node.get("task").get("total_steps").asInt()).isEqualTo(14);
+        assertThat(node.get("task").get("total_duration_ms").asLong()).isEqualTo(45000L);
+    }
+
+    @Test
+    void serializesTaskStateChangeCancelledMinimal() throws Exception {
+        StreamEvent event = new StreamEvent.TaskStateChange(
+                "task-2", "cancelled", "user_request", null, null);
+        String json = serializer.serialize(event, COMPLETION_ID, MODEL, CREATED_AT);
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.get("task").get("id").asString()).isEqualTo("task-2");
+        assertThat(node.get("task").get("state").asString()).isEqualTo("cancelled");
+        assertThat(node.get("task").get("reason").asString()).isEqualTo("user_request");
+        assertThat(node.get("task").has("total_steps")).isFalse();
+        assertThat(node.get("task").has("total_duration_ms")).isFalse();
+    }
 }

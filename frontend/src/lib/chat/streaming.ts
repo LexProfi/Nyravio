@@ -50,6 +50,22 @@ export interface StreamCallbacks {
 		version: number | undefined;
 	}): void;
 	onModelResolved?(modelId: string): void;
+	onTaskStarted?(event: { taskId: string; state: string; mode?: string }): void;
+	onTaskStep?(event: {
+		taskId: string;
+		step: number;
+		type: string;
+		status: string;
+		label?: string;
+		durationMs?: number;
+	}): void;
+	onTaskStateChange?(event: {
+		taskId: string;
+		state: string;
+		reason?: string;
+		totalSteps?: number;
+		totalDurationMs?: number;
+	}): void;
 }
 
 const COMPLETION_ENDPOINT = '/api/v1/chat/completions';
@@ -85,6 +101,47 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 			arguments: ar.arguments,
 			serverName: ar.server_name,
 			isPersonal: ar.is_personal
+		});
+		return true;
+	}
+
+	if (
+		chunk.task &&
+		callbacks.onTaskStarted &&
+		chunk.task.state === 'running' &&
+		!chunk.task.reason
+	) {
+		callbacks.onTaskStarted({
+			taskId: chunk.task.id,
+			state: chunk.task.state,
+			mode: chunk.task.mode
+		});
+		return true;
+	}
+
+	if (
+		chunk.task &&
+		callbacks.onTaskStateChange &&
+		(chunk.task.reason || chunk.task.state !== 'running')
+	) {
+		callbacks.onTaskStateChange({
+			taskId: chunk.task.id,
+			state: chunk.task.state,
+			reason: chunk.task.reason,
+			totalSteps: chunk.task.total_steps,
+			totalDurationMs: chunk.task.total_duration_ms
+		});
+		return true;
+	}
+
+	if (chunk.task_step && callbacks.onTaskStep) {
+		callbacks.onTaskStep({
+			taskId: chunk.task_step.task_id,
+			step: chunk.task_step.step,
+			type: chunk.task_step.type,
+			status: chunk.task_step.status,
+			label: chunk.task_step.label,
+			durationMs: chunk.task_step.duration_ms
 		});
 		return true;
 	}

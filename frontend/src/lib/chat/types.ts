@@ -98,6 +98,15 @@ export interface CompletionRequest {
 	auxiliary_fields?: Record<string, string>;
 }
 
+export interface TaskStepInfo {
+	taskId: string;
+	step: number;
+	type: string;
+	status: string;
+	label?: string;
+	durationMs?: number;
+}
+
 export interface StreamDelta {
 	content?: string;
 	reasoning_content?: string;
@@ -140,6 +149,22 @@ export interface StreamChunk {
 		language?: string;
 		content_delta?: string;
 		version?: number;
+	};
+	task?: {
+		id: string;
+		state: string;
+		mode?: string;
+		reason?: string;
+		total_steps?: number;
+		total_duration_ms?: number;
+	};
+	task_step?: {
+		task_id: string;
+		step: number;
+		type: string;
+		status: string;
+		label?: string;
+		duration_ms?: number;
 	};
 }
 

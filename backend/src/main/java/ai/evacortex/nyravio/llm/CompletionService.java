@@ -14,6 +14,8 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.agent.AgentOrchestrationConfig;
+import ai.evacortex.nyravio.agent.AgentTaskOrchestrator;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.io.IOException;
 import java.io.InputStream;
@@ -48,6 +50,8 @@ public class CompletionService {
     private final ProviderAuthenticator authenticator;
     private final PromptPipeline pipeline;
     private final ToolLoopOrchestrator orchestrator;
+    private final AgentTaskOrchestrator agentOrchestrator;
+    private final AgentOrchestrationConfig agentConfig;
     private final HttpClient httpClient;
 
     @Autowired
@@ -56,7 +60,9 @@ public class CompletionService {
                              List<LlmAdapter> adapterList,
                              ProviderAuthenticator authenticator,
                              PromptPipeline pipeline,
-                             ToolLoopOrchestrator orchestrator) {
+                             ToolLoopOrchestrator orchestrator,
+                             AgentTaskOrchestrator agentOrchestrator,
+                             AgentOrchestrationConfig agentConfig) {
         this.catalogueService = catalogueService;
         this.router = router;
         this.adapters = adapterList != null
@@ -66,6 +72,8 @@ public class CompletionService {
         this.authenticator = authenticator;
         this.pipeline = pipeline;
         this.orchestrator = orchestrator;
+        this.agentOrchestrator = agentOrchestrator;
+        this.agentConfig = agentConfig;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
                 .build();
@@ -79,6 +87,8 @@ public class CompletionService {
                       ProviderAuthenticator authenticator,
                       PromptPipeline pipeline,
                       ToolLoopOrchestrator orchestrator,
+                      AgentTaskOrchestrator agentOrchestrator,
+                      AgentOrchestrationConfig agentConfig,
                       HttpClient httpClient) {
         this.catalogueService = catalogueService;
         this.router = router;
@@ -89,6 +99,8 @@ public class CompletionService {
         this.authenticator = authenticator;
         this.pipeline = pipeline;
         this.orchestrator = orchestrator;
+        this.agentOrchestrator = agentOrchestrator;
+        this.agentConfig = agentConfig;
         this.httpClient = httpClient;
         log.info("CompletionService initialized with {} adapter(s): {}",
                 adapters.size(), adapters.keySet());
@@ -118,9 +130,14 @@ public class CompletionService {
 
         ToolDispatchContext toolContext =
                 buildToolContext(route, prepared);
-        Flux<StreamEvent> raw = orchestrator.execute(
-                prepared, route, adapter, toolContext,
-                this::dispatch);
+
+        boolean agentMode = isAgentMode(request) && agentConfig.isEnabled();
+
+        Flux<StreamEvent> raw = agentMode
+                ? agentOrchestrator.execute(
+                        prepared, route, adapter, toolContext, this::dispatch)
+                : orchestrator.execute(
+                        prepared, route, adapter, toolContext, this::dispatch);
 
         return pipeline.wrapStream(raw);
     }
@@ -182,6 +199,12 @@ public class CompletionService {
                         "Model provider is currently unavailable"));
             }
         }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private static boolean isAgentMode(ChatCompletionRequest request) {
+        return request.auxiliaryFields() != null
+                && "true".equalsIgnoreCase(
+                        request.auxiliaryFields().get("agent_mode"));
     }
 
     private ToolDispatchContext buildToolContext(

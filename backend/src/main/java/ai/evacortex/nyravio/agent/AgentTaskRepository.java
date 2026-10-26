@@ -1,0 +1,47 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.agent;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+public interface AgentTaskRepository extends JpaRepository<AgentTask, String> {
+
+    Optional<AgentTask> findByIdAndTenantId(String id, String tenantId);
+
+    Optional<AgentTask> findByIdAndTenantIdAndOwnerId(String id, String tenantId, String ownerId);
+
+    List<AgentTask> findByThreadIdAndTenantIdOrderByCreatedAtDesc(String threadId, String tenantId);
+
+    List<AgentTask> findByTenantIdAndOwnerIdAndStateIn(
+            String tenantId, String ownerId, Collection<TaskState> states);
+
+    /**
+     * Atomic state transition: updates the task state only if the current
+     * state matches {@code expectedState}. Returns the number of rows
+     * affected (0 = race condition or invalid transition, 1 = success).
+     */
+    @Modifying
+    @Query("UPDATE AgentTask t SET t.state = :newState, t.updatedAt = CURRENT_TIMESTAMP "
+            + "WHERE t.id = :taskId AND t.state = :expectedState")
+    int transitionState(@Param("taskId") String taskId,
+                        @Param("expectedState") TaskState expectedState,
+                        @Param("newState") TaskState newState);
+}

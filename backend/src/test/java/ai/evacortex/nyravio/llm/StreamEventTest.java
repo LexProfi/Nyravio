@@ -72,7 +72,10 @@ class StreamEventTest {
                         "class Main {}", "v1"),
                 new StreamEvent.CodeResultEvent("output", "", 0, List.of()),
                 new StreamEvent.UsageReport(10, 5, null, null, null),
-                new StreamEvent.FinishEvent(FinishReason.STOP, null)
+                new StreamEvent.FinishEvent(FinishReason.STOP, null),
+                new StreamEvent.TaskStarted("t1", "running", "inline"),
+                new StreamEvent.TaskStep("t1", 1, "tool_call", "started", "search", null),
+                new StreamEvent.TaskStateChange("t1", "completed", "natural", 5, 10000L)
         );
 
         for (StreamEvent event : events) {
@@ -88,6 +91,9 @@ class StreamEventTest {
                 case StreamEvent.UsageReport e -> "usage";
                 case StreamEvent.FinishEvent e -> "finish";
                 case StreamEvent.ApprovalRequired e -> "approval";
+                case StreamEvent.TaskStarted e -> "task_started";
+                case StreamEvent.TaskStep e -> "task_step";
+                case StreamEvent.TaskStateChange e -> "task_state_change";
             };
             assertThat(type).isNotBlank();
         }

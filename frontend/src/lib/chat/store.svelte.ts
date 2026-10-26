@@ -34,7 +34,8 @@ import type {
 	CompletionRequest,
 	PageResponse,
 	ToolCallInfo,
-	UsageInfo
+	UsageInfo,
+	TaskStepInfo
 } from './types.ts';
 
 let threads: ThreadSummary[] = $state([]);
@@ -51,6 +52,9 @@ let streamingError: StreamingErrorInfo | null = $state(null);
 let archivedThreads: ThreadSummary[] = $state([]);
 let isLoadingArchivedThreads: boolean = $state(false);
 let pendingApprovals: ApprovalRequest[] = $state([]);
+let activeTaskId: string | null = $state(null);
+let activeTaskState: string | null = $state(null);
+let taskSteps: TaskStepInfo[] = $state([]);
 let abortController: AbortController | null = null;
 let titleUpdateSubscribed = false;
 let titleUpdateUnsubscribe: (() => void) | null = null;
@@ -225,6 +229,9 @@ async function sendMessage(
 		streamingThinking = '';
 		streamingToolCalls = [];
 		pendingApprovals = [];
+		activeTaskId = null;
+		activeTaskState = null;
+		taskSteps = [];
 		artifactStore.finalizeStreamingArtifacts(capturedThreadId);
 		isStreaming = false;
 		abortController = null;
@@ -286,6 +293,27 @@ async function sendMessage(
 		},
 		onArtifact(event) {
 			artifactStore.handleArtifactEvent(capturedThreadId, event);
+		},
+		onTaskStarted(event) {
+			activeTaskId = event.taskId;
+			activeTaskState = event.state;
+			taskSteps = [];
+		},
+		onTaskStep(event) {
+			taskSteps = [
+				...taskSteps,
+				{
+					taskId: event.taskId,
+					step: event.step,
+					type: event.type,
+					status: event.status,
+					label: event.label,
+					durationMs: event.durationMs
+				}
+			];
+		},
+		onTaskStateChange(event) {
+			activeTaskState = event.state;
 		},
 		onUsage(usage: { promptTokens: number; completionTokens: number; reasoningTokens?: number }) {
 			lastUsage = {
@@ -527,6 +555,9 @@ async function regenerateFrom(messageId: string): Promise<void> {
 		streamingThinking = '';
 		streamingToolCalls = [];
 		pendingApprovals = [];
+		activeTaskId = null;
+		activeTaskState = null;
+		taskSteps = [];
 		artifactStore.finalizeStreamingArtifacts(capturedThreadId);
 		isStreaming = false;
 		abortController = null;
@@ -584,6 +615,27 @@ async function regenerateFrom(messageId: string): Promise<void> {
 		},
 		onArtifact(event) {
 			artifactStore.handleArtifactEvent(capturedThreadId, event);
+		},
+		onTaskStarted(event) {
+			activeTaskId = event.taskId;
+			activeTaskState = event.state;
+			taskSteps = [];
+		},
+		onTaskStep(event) {
+			taskSteps = [
+				...taskSteps,
+				{
+					taskId: event.taskId,
+					step: event.step,
+					type: event.type,
+					status: event.status,
+					label: event.label,
+					durationMs: event.durationMs
+				}
+			];
+		},
+		onTaskStateChange(event) {
+			activeTaskState = event.state;
 		},
 		onUsage(usage: { promptTokens: number; completionTokens: number; reasoningTokens?: number }) {
 			lastUsage = {
@@ -813,6 +865,15 @@ export const chatStore = {
 	},
 	get pendingApprovals(): ApprovalRequest[] {
 		return pendingApprovals;
+	},
+	get activeTaskId(): string | null {
+		return activeTaskId;
+	},
+	get activeTaskState(): string | null {
+		return activeTaskState;
+	},
+	get taskSteps(): TaskStepInfo[] {
+		return taskSteps;
 	},
 	loadThreads,
 	loadMessages,

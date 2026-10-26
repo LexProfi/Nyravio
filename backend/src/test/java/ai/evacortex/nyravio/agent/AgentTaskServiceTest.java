@@ -1,0 +1,366 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.agent;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import ai.evacortex.nyravio.audit.AuditAction;
+import ai.evacortex.nyravio.audit.AuditEntry;
+import ai.evacortex.nyravio.audit.AuditResourceType;
+import ai.evacortex.nyravio.audit.AuditService;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+@ExtendWith(MockitoExtension.class)
+class AgentTaskServiceTest {
+
+    private static final String TENANT = "tenant-1";
+    private static final String OWNER = "user-1";
+    private static final String THREAD = "thread-1";
+    private static final String MSG = "msg-1";
+    private static final String MODEL = "gpt-4o";
+
+    @Mock private AgentTaskRepository taskRepository;
+    @Mock private AgentTaskStepRepository stepRepository;
+    @Mock private AuditService auditService;
+
+    private AgentTaskService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new AgentTaskService(taskRepository, stepRepository, auditService);
+    }
+
+    // ---- createTask ----
+
+    @Test
+    void createTaskPersistsAndAudits() {
+        when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AgentTask result = service.createTask(TENANT, OWNER, THREAD, MSG, MODEL,
+                TaskExecutionMode.INLINE, 25, 300L, 50);
+
+        assertThat(result.getTenantId()).isEqualTo(TENANT);
+        assertThat(result.getOwnerId()).isEqualTo(OWNER);
+        assertThat(result.getState()).isEqualTo(TaskState.QUEUED);
+
+        verify(taskRepository).save(any(AgentTask.class));
+
+        ArgumentCaptor<AuditEntry> captor = ArgumentCaptor.forClass(AuditEntry.class);
+        verify(auditService).record(captor.capture());
+        AuditEntry audit = captor.getValue();
+        assertThat(audit.getAction()).isEqualTo(AuditAction.AGENT_TASK_CREATED);
+        assertThat(audit.getResourceType()).isEqualTo(AuditResourceType.AGENT_TASK);
+        assertThat(audit.getResourceId()).isEqualTo(result.getId());
+    }
+
+    // ---- startTask ----
+
+    @Test
+    void startTaskSetsRunningAndTimestamp() {
+        AgentTask task = newTask();
+        when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AgentTask result = service.startTask(task);
+
+        assertThat(result.getState()).isEqualTo(TaskState.RUNNING);
+        assertThat(result.getStartedAt()).isNotNull();
+        verify(taskRepository).save(task);
+    }
+
+    // ---- completeTask ----
+
+    @Test
+    void completeTaskSetsCompletedAndAudits() {
+        AgentTask task = newTask();
+        task.setState(TaskState.RUNNING);
+        task.setIterationCount(5);
+        task.setTotalToolCalls(12);
+        when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AgentTask result = service.completeTask(task);
+
+        assertThat(result.getState()).isEqualTo(TaskState.COMPLETED);
+        assertThat(result.getCompletedAt()).isNotNull();
+
+        ArgumentCaptor<AuditEntry> captor = ArgumentCaptor.forClass(AuditEntry.class);
+        verify(auditService).record(captor.capture());
+        AuditEntry audit = captor.getValue();
+        assertThat(audit.getAction()).isEqualTo(AuditAction.AGENT_TASK_COMPLETED);
+        assertThat(audit.getDetails()).contains("\"iterations\":5");
+        assertThat(audit.getDetails()).contains("\"tool_calls\":12");
+    }
+
+    // ---- failTask ----
+
+    @Test
+    void failTaskSetsErrorAndAudits() {
+        AgentTask task = newTask();
+        task.setState(TaskState.RUNNING);
+        when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AgentTask result = service.failTask(task, "Provider timeout");
+
+        assertThat(result.getState()).isEqualTo(TaskState.FAILED);
+        assertThat(result.getErrorDetail()).isEqualTo("Provider timeout");
+        assertThat(result.getCompletedAt()).isNotNull();
+
+        ArgumentCaptor<AuditEntry> captor = ArgumentCaptor.forClass(AuditEntry.class);
+        verify(auditService).record(captor.capture());
+        assertThat(captor.getValue().getAction()).isEqualTo(AuditAction.AGENT_TASK_FAILED);
+    }
+
+    // ---- cancelTask ----
+
+    @Test
+    void cancelTaskSetsReasonAndAudits() {
+        AgentTask task = newTask();
+        task.setState(TaskState.RUNNING);
+        when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AgentTask result = service.cancelTask(task, "User requested");
+
+        assertThat(result.getState()).isEqualTo(TaskState.CANCELLED);
+        assertThat(result.getCancellationReason()).isEqualTo("User requested");
+        assertThat(result.getCompletedAt()).isNotNull();
+
+        ArgumentCaptor<AuditEntry> captor = ArgumentCaptor.forClass(AuditEntry.class);
+        verify(auditService).record(captor.capture());
+        assertThat(captor.getValue().getAction()).isEqualTo(AuditAction.AGENT_TASK_CANCELLED);
+    }
+
+    // ---- tryCancelTask ----
+
+    @Test
+    void tryCancelTaskSucceedsForActiveTask() {
+        AgentTask task = newTask();
+        task.setState(TaskState.RUNNING);
+        when(taskRepository.findByIdAndTenantIdAndOwnerId(task.getId(), TENANT, OWNER))
+                .thenReturn(Optional.of(task));
+        when(taskRepository.transitionState(task.getId(), TaskState.RUNNING, TaskState.CANCELLED))
+                .thenReturn(1);
+        when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        boolean result = service.tryCancelTask(task.getId(), TENANT, OWNER, "Cancelled");
+
+        assertThat(result).isTrue();
+        verify(auditService).record(any(AuditEntry.class));
+    }
+
+    @Test
+    void tryCancelTaskReturnsFalseForTerminalTask() {
+        AgentTask task = newTask();
+        task.setState(TaskState.COMPLETED);
+        when(taskRepository.findByIdAndTenantIdAndOwnerId(task.getId(), TENANT, OWNER))
+                .thenReturn(Optional.of(task));
+
+        boolean result = service.tryCancelTask(task.getId(), TENANT, OWNER, "Cancelled");
+
+        assertThat(result).isFalse();
+        verify(auditService, never()).record(any(AuditEntry.class));
+    }
+
+    @Test
+    void tryCancelTaskThrowsWhenNotFound() {
+        when(taskRepository.findByIdAndTenantIdAndOwnerId("bad-id", TENANT, OWNER))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.tryCancelTask("bad-id", TENANT, OWNER, "Cancel"))
+                .isInstanceOf(AgentTaskNotFoundException.class);
+    }
+
+    @Test
+    void tryCancelTaskReturnsFalseOnRaceCondition() {
+        AgentTask task = newTask();
+        task.setState(TaskState.RUNNING);
+        when(taskRepository.findByIdAndTenantIdAndOwnerId(task.getId(), TENANT, OWNER))
+                .thenReturn(Optional.of(task));
+        when(taskRepository.transitionState(task.getId(), TaskState.RUNNING, TaskState.CANCELLED))
+                .thenReturn(0);
+
+        boolean result = service.tryCancelTask(task.getId(), TENANT, OWNER, "Cancelled");
+
+        assertThat(result).isFalse();
+        verify(auditService, never()).record(any(AuditEntry.class));
+    }
+
+    // ---- transitionState ----
+
+    @Test
+    void transitionStateReturnsTrueOnSuccess() {
+        when(taskRepository.transitionState("task-1", TaskState.QUEUED, TaskState.RUNNING))
+                .thenReturn(1);
+
+        assertThat(service.transitionState("task-1", TaskState.QUEUED, TaskState.RUNNING))
+                .isTrue();
+    }
+
+    @Test
+    void transitionStateReturnsFalseOnMismatch() {
+        when(taskRepository.transitionState("task-1", TaskState.QUEUED, TaskState.RUNNING))
+                .thenReturn(0);
+
+        assertThat(service.transitionState("task-1", TaskState.QUEUED, TaskState.RUNNING))
+                .isFalse();
+    }
+
+    // ---- Counter updates ----
+
+    @Test
+    void incrementIterationCount() {
+        AgentTask task = newTask();
+        assertThat(task.getIterationCount()).isZero();
+        when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.incrementIterationCount(task);
+
+        assertThat(task.getIterationCount()).isEqualTo(1);
+        verify(taskRepository).save(task);
+    }
+
+    @Test
+    void incrementToolCalls() {
+        AgentTask task = newTask();
+        assertThat(task.getTotalToolCalls()).isZero();
+        when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.incrementToolCalls(task, 3);
+
+        assertThat(task.getTotalToolCalls()).isEqualTo(3);
+        verify(taskRepository).save(task);
+    }
+
+    // ---- Step recording ----
+
+    @Test
+    void recordStepPersistsAndAudits() {
+        AgentTaskStep step = new AgentTaskStep("task-1", TENANT, 1,
+                TaskStepType.TOOL_CALL, TaskStepStatus.STARTED);
+        when(stepRepository.save(any(AgentTaskStep.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AgentTaskStep result = service.recordStep(step);
+
+        assertThat(result.getId()).isNotNull();
+        verify(stepRepository).save(step);
+
+        ArgumentCaptor<AuditEntry> captor = ArgumentCaptor.forClass(AuditEntry.class);
+        verify(auditService).record(captor.capture());
+        AuditEntry audit = captor.getValue();
+        assertThat(audit.getAction()).isEqualTo(AuditAction.AGENT_TASK_STEP_EXECUTED);
+        assertThat(audit.getResourceId()).isEqualTo("task-1");
+    }
+
+    // ---- Queries ----
+
+    @Test
+    void getTaskReturnsWhenFound() {
+        AgentTask task = newTask();
+        when(taskRepository.findByIdAndTenantId(task.getId(), TENANT))
+                .thenReturn(Optional.of(task));
+
+        AgentTask result = service.getTask(task.getId(), TENANT);
+        assertThat(result).isSameAs(task);
+    }
+
+    @Test
+    void getTaskThrowsWhenNotFound() {
+        when(taskRepository.findByIdAndTenantId("bad-id", TENANT))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.getTask("bad-id", TENANT))
+                .isInstanceOf(AgentTaskNotFoundException.class)
+                .hasMessageContaining("bad-id");
+    }
+
+    @Test
+    void getTaskForOwnerReturnsWhenFound() {
+        AgentTask task = newTask();
+        when(taskRepository.findByIdAndTenantIdAndOwnerId(task.getId(), TENANT, OWNER))
+                .thenReturn(Optional.of(task));
+
+        AgentTask result = service.getTaskForOwner(task.getId(), TENANT, OWNER);
+        assertThat(result).isSameAs(task);
+    }
+
+    @Test
+    void getTaskForOwnerThrowsWhenNotFound() {
+        when(taskRepository.findByIdAndTenantIdAndOwnerId("bad-id", TENANT, OWNER))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.getTaskForOwner("bad-id", TENANT, OWNER))
+                .isInstanceOf(AgentTaskNotFoundException.class);
+    }
+
+    @Test
+    void getTasksByThreadDelegates() {
+        AgentTask task = newTask();
+        when(taskRepository.findByThreadIdAndTenantIdOrderByCreatedAtDesc(THREAD, TENANT))
+                .thenReturn(List.of(task));
+
+        List<AgentTask> result = service.getTasksByThread(THREAD, TENANT);
+        assertThat(result).containsExactly(task);
+    }
+
+    @Test
+    void getActiveTasksDelegates() {
+        AgentTask task = newTask();
+        when(taskRepository.findByTenantIdAndOwnerIdAndStateIn(
+                eq(TENANT), eq(OWNER), any()))
+                .thenReturn(List.of(task));
+
+        List<AgentTask> result = service.getActiveTasks(TENANT, OWNER);
+        assertThat(result).containsExactly(task);
+    }
+
+    @Test
+    void getStepsDelegates() {
+        AgentTaskStep step = new AgentTaskStep("task-1", TENANT, 1,
+                TaskStepType.CONTENT, TaskStepStatus.COMPLETED);
+        when(stepRepository.findByTaskIdAndTenantIdOrderByStepNumberAsc("task-1", TENANT))
+                .thenReturn(List.of(step));
+
+        List<AgentTaskStep> result = service.getSteps("task-1", TENANT);
+        assertThat(result).containsExactly(step);
+    }
+
+    // ---- AgentTaskNotFoundException ----
+
+    @Test
+    void notFoundExceptionReturns404() {
+        AgentTaskNotFoundException ex = new AgentTaskNotFoundException("task-42");
+        assertThat(ex.httpStatus()).isEqualTo(org.springframework.http.HttpStatus.NOT_FOUND);
+        assertThat(ex.getMessage()).contains("task-42");
+    }
+
+    // ---- helpers ----
+
+    private static AgentTask newTask() {
+        return new AgentTask(TENANT, OWNER, THREAD, MSG, MODEL,
+                TaskExecutionMode.INLINE, 25, 300L, 50);
+    }
+}

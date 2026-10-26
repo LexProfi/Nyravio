@@ -52,4 +52,15 @@ public sealed interface StreamEvent {
                             String toolDescription, String arguments,
                             String serverName, boolean isPersonal)
             implements StreamEvent {}
+
+    record TaskStarted(String taskId, String state, String mode)
+            implements StreamEvent {}
+
+    record TaskStep(String taskId, int step, String type, String status,
+                    String label, Long durationMs)
+            implements StreamEvent {}
+
+    record TaskStateChange(String taskId, String state, String reason,
+                           Integer totalSteps, Long totalDurationMs)
+            implements StreamEvent {}
 }
