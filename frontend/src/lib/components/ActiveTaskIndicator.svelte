@@ -154,18 +154,23 @@
 		min-width: var(--space-4);
 		height: var(--space-4);
 		border-radius: var(--radius-full);
-		background: currentColor;
-		color: var(--color-surface);
 		font-size: var(--font-size-xs);
 		font-weight: var(--font-weight-bold);
 		font-variant-numeric: tabular-nums;
 		line-height: 1;
-		-webkit-text-fill-color: var(--color-surface);
+		background: var(--color-text-tertiary);
+		color: var(--color-surface);
 	}
 
-	@media (prefers-reduced-motion: reduce) {
-		.active-task-indicator {
-			transition: none;
-		}
+	.active .indicator-steps {
+		background: var(--color-feedback-info-fg);
+	}
+
+	.completed .indicator-steps {
+		background: var(--color-feedback-success-fg);
+	}
+
+	.failed .indicator-steps {
+		background: var(--color-feedback-error-fg);
 	}
 </style>

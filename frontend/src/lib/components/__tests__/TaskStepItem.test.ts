@@ -15,7 +15,7 @@
 
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/svelte';
+import { render, screen, cleanup } from '@testing-library/svelte';
 import TaskStepItem from '../TaskStepItem.svelte';
 import type { TaskStepInfo } from '#lib/chat/types.ts';
 
@@ -71,23 +71,11 @@ describe('TaskStepItem', () => {
 		expect(screen.queryByText(/ms|s$/)).toBeNull();
 	});
 
-	it('has a clickable header button', () => {
-		render(TaskStepItem, { step: makeStep() });
-		const btn = screen.getByRole('button');
-		expect(btn).toBeTruthy();
-		expect(btn.getAttribute('aria-expanded')).toBe('false');
-	});
-
-	it('toggles aria-expanded on click', async () => {
-		render(TaskStepItem, { step: makeStep() });
-		const btn = screen.getByRole('button');
-		expect(btn.getAttribute('aria-expanded')).toBe('false');
-
-		await fireEvent.click(btn);
-		expect(btn.getAttribute('aria-expanded')).toBe('true');
-
-		await fireEvent.click(btn);
-		expect(btn.getAttribute('aria-expanded')).toBe('false');
+	it('renders step header as non-interactive element', () => {
+		const { container } = render(TaskStepItem, { step: makeStep() });
+		const header = container.querySelector('.step-header');
+		expect(header).toBeTruthy();
+		expect(header?.tagName).toBe('DIV');
 	});
 
 	it('applies running class for started status', () => {

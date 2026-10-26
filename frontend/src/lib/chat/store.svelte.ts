@@ -88,7 +88,7 @@ function subscribeToTaskEvents(): void {
 		eventStore.subscribe('agent.task.started', (event) => {
 			const p = event.payload as { taskId: string; state: string; mode?: string };
 			activeTaskId = p.taskId;
-			activeTaskState = p.state;
+			activeTaskState = p.state.toLowerCase();
 			taskSteps = [];
 		})
 	);
@@ -109,8 +109,8 @@ function subscribeToTaskEvents(): void {
 				{
 					taskId: p.taskId,
 					step: p.step,
-					type: p.type,
-					status: p.status,
+					type: p.type.toLowerCase(),
+					status: p.status.toLowerCase(),
 					label: p.label,
 					durationMs: p.durationMs
 				}
@@ -122,8 +122,9 @@ function subscribeToTaskEvents(): void {
 		eventStore.subscribe('agent.task.state_changed', (event) => {
 			const p = event.payload as { taskId: string; state: string; reason?: string };
 			if (p.taskId !== activeTaskId) return;
-			activeTaskState = p.state;
-			if (TERMINAL_TASK_STATES.has(p.state)) {
+			const normalizedState = p.state.toLowerCase();
+			activeTaskState = normalizedState;
+			if (TERMINAL_TASK_STATES.has(normalizedState)) {
 				// Keep task visible briefly — UI will clear on next interaction
 			}
 		})

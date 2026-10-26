@@ -18,9 +18,6 @@
 
 	let { step }: { step: TaskStepInfo } = $props();
 
-	let expanded = $state(false);
-	const detailId = $derived(`task-step-detail-${step.taskId}-${step.step}`);
-
 	const isRunning = $derived(step.status === 'started' || step.status === 'in_progress');
 	const isFailed = $derived(step.status === 'failed');
 	const isCompleted = $derived(step.status === 'completed');
@@ -49,20 +46,10 @@
 		if (step.durationMs < 1000) return `${step.durationMs}ms`;
 		return `${(step.durationMs / 1000).toFixed(1)}s`;
 	});
-
-	function toggle() {
-		expanded = !expanded;
-	}
 </script>
 
 <div class="step-item" class:failed={isFailed} class:running={isRunning}>
-	<button
-		type="button"
-		class="step-header"
-		onclick={toggle}
-		aria-expanded={expanded}
-		aria-controls={expanded ? detailId : undefined}
-	>
+	<div class="step-header">
 		<span class="step-number">#{step.step}</span>
 
 		<svg
@@ -120,7 +107,7 @@
 		{#if durationDisplay}
 			<span class="step-duration">{durationDisplay}</span>
 		{/if}
-	</button>
+	</div>
 </div>
 
 <style>
@@ -143,27 +130,9 @@
 		gap: var(--space-2);
 		width: 100%;
 		padding: var(--space-1_5) var(--space-3);
-		border: none;
-		background: none;
-		cursor: pointer;
-		font-family: var(--font-sans);
 		font-size: var(--font-size-sm);
 		color: var(--color-text-secondary);
-		text-align: left;
 		min-height: var(--space-8);
-		transition:
-			background-color var(--duration-fast) var(--ease-out),
-			color var(--duration-fast) var(--ease-out);
-	}
-
-	.step-header:hover {
-		background: var(--color-state-hover-bg);
-		color: var(--color-text-primary);
-	}
-
-	.step-header:focus-visible {
-		outline: 2px solid var(--color-border-focus);
-		outline-offset: -2px;
 	}
 
 	.step-number {
@@ -221,11 +190,5 @@
 		color: var(--color-text-tertiary);
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.step-header {
-			transition: none;
-		}
 	}
 </style>
