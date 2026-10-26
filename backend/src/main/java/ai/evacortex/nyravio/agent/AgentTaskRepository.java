@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.agent;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -39,9 +40,10 @@ public interface AgentTaskRepository extends JpaRepository<AgentTask, String> {
      * affected (0 = race condition or invalid transition, 1 = success).
      */
     @Modifying
-    @Query("UPDATE AgentTask t SET t.state = :newState, t.updatedAt = CURRENT_TIMESTAMP "
+    @Query("UPDATE AgentTask t SET t.state = :newState, t.updatedAt = :now "
             + "WHERE t.id = :taskId AND t.state = :expectedState")
     int transitionState(@Param("taskId") String taskId,
                         @Param("expectedState") TaskState expectedState,
-                        @Param("newState") TaskState newState);
+                        @Param("newState") TaskState newState,
+                        @Param("now") Instant now);
 }

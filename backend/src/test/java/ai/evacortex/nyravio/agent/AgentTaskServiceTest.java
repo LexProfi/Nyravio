@@ -26,6 +26,7 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -162,7 +163,7 @@ class AgentTaskServiceTest {
         task.setState(TaskState.RUNNING);
         when(taskRepository.findByIdAndTenantIdAndOwnerId(task.getId(), TENANT, OWNER))
                 .thenReturn(Optional.of(task));
-        when(taskRepository.transitionState(task.getId(), TaskState.RUNNING, TaskState.CANCELLED))
+        when(taskRepository.transitionState(eq(task.getId()), eq(TaskState.RUNNING), eq(TaskState.CANCELLED), any(Instant.class)))
                 .thenReturn(1);
         when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -200,7 +201,7 @@ class AgentTaskServiceTest {
         task.setState(TaskState.RUNNING);
         when(taskRepository.findByIdAndTenantIdAndOwnerId(task.getId(), TENANT, OWNER))
                 .thenReturn(Optional.of(task));
-        when(taskRepository.transitionState(task.getId(), TaskState.RUNNING, TaskState.CANCELLED))
+        when(taskRepository.transitionState(eq(task.getId()), eq(TaskState.RUNNING), eq(TaskState.CANCELLED), any(Instant.class)))
                 .thenReturn(0);
 
         boolean result = service.tryCancelTask(task.getId(), TENANT, OWNER, "Cancelled");
@@ -213,7 +214,7 @@ class AgentTaskServiceTest {
 
     @Test
     void transitionStateReturnsTrueOnSuccess() {
-        when(taskRepository.transitionState("task-1", TaskState.QUEUED, TaskState.RUNNING))
+        when(taskRepository.transitionState(eq("task-1"), eq(TaskState.QUEUED), eq(TaskState.RUNNING), any(Instant.class)))
                 .thenReturn(1);
 
         assertThat(service.transitionState("task-1", TaskState.QUEUED, TaskState.RUNNING))
@@ -222,7 +223,7 @@ class AgentTaskServiceTest {
 
     @Test
     void transitionStateReturnsFalseOnMismatch() {
-        when(taskRepository.transitionState("task-1", TaskState.QUEUED, TaskState.RUNNING))
+        when(taskRepository.transitionState(eq("task-1"), eq(TaskState.QUEUED), eq(TaskState.RUNNING), any(Instant.class)))
                 .thenReturn(0);
 
         assertThat(service.transitionState("task-1", TaskState.QUEUED, TaskState.RUNNING))

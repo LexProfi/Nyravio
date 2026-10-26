@@ -86,7 +86,7 @@ public class AgentTaskService {
      */
     @Transactional
     public boolean transitionState(String taskId, TaskState expected, TaskState next) {
-        int rows = taskRepository.transitionState(taskId, expected, next);
+        int rows = taskRepository.transitionState(taskId, expected, next, Instant.now());
         if (rows == 0) {
             log.warn("State transition failed: task={}, expected={}, target={}",
                     taskId, expected, next);
