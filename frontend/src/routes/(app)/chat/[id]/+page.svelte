@@ -203,6 +203,20 @@
 		}
 	});
 
+	let previousApprovalCount = 0;
+	$effect(() => {
+		const count = chatStore.pendingApprovals.length;
+		if (count > previousApprovalCount && messageContainer) {
+			requestAnimationFrame(() => {
+				messageContainer?.scrollTo({
+					top: messageContainer.scrollHeight,
+					behavior: reducedMotionStore.active ? 'instant' : 'smooth'
+				});
+			});
+		}
+		previousApprovalCount = count;
+	});
+
 	function scrollToBottom() {
 		if (messageContainer) {
 			messageContainer.scrollTo({ top: messageContainer.scrollHeight, behavior: 'instant' });
@@ -438,6 +452,10 @@
 								streamingContent={chatStore.streamingContent}
 								streamingThinking={chatStore.streamingThinking}
 								streamingToolCalls={chatStore.streamingToolCalls}
+								pendingApprovals={chatStore.pendingApprovals}
+								onapprove={chatStore.approveToolCall}
+								onreject={chatStore.rejectToolCall}
+								oncancelall={chatStore.cancelAllApprovals}
 							/>
 						</div>
 					{/if}
@@ -464,6 +482,14 @@
 					{/if}
 					<div class="scroll-sentinel" bind:this={scrollSentinel}></div>
 				</div>
+
+				{#if chatStore.pendingApprovals.length > 0}
+					<div class="sr-only" role="status" aria-live="polite" aria-atomic="true">
+						{chatStore.pendingApprovals.length} tool{chatStore.pendingApprovals.length !== 1
+							? 's'
+							: ''} awaiting approval
+					</div>
+				{/if}
 
 				<ScrollToBottom visible={!isAtBottom} {unreadCount} onclick={handleScrollToBottom} />
 			{/if}
@@ -652,5 +678,17 @@
 		max-width: 768px;
 		margin: 0 auto;
 		padding: 0 var(--space-4);
+	}
+
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		margin: -1px;
+		overflow: hidden;
+		clip: rect(0, 0, 0, 0);
+		white-space: nowrap;
+		border: 0;
 	}
 </style>

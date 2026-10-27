@@ -15,9 +15,10 @@
 
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/svelte';
+import { render, screen, fireEvent } from '@testing-library/svelte';
 import ChatMessage from '../ChatMessage.svelte';
 import type { ChatMessage as ChatMessageType } from '#lib/chat/types.ts';
+import type { ApprovalRequest } from '#lib/personalToolServers/types.ts';
 
 beforeEach(() => {
 	Object.assign(navigator, {
@@ -162,5 +163,133 @@ describe('ChatMessage', () => {
 			streamingContent: 'still typing'
 		});
 		expect(container.querySelector('.message-actions')).toBeNull();
+	});
+
+	describe('tool approval wiring', () => {
+		const approvalFixture: ApprovalRequest = {
+			approvalId: 'apr-1',
+			toolName: 'personal::Gmail::send_email',
+			toolDescription: 'Send an email via Gmail',
+			arguments: '{"to":"user@example.com"}',
+			serverName: 'Gmail',
+			isPersonal: true
+		};
+
+		it('renders ToolApprovalPanel when approval matches tool call', () => {
+			render(ChatMessage, {
+				isStreaming: true,
+				streamingContent: '',
+				streamingToolCalls: [
+					{
+						index: 0,
+						id: 'tc-0',
+						name: 'personal::Gmail::send_email',
+						arguments: '{"to":"user@example.com"}',
+						status: 'awaiting_approval',
+						startedAt: Date.now()
+					}
+				],
+				pendingApprovals: [approvalFixture],
+				onapprove: vi.fn(),
+				onreject: vi.fn(),
+				oncancelall: vi.fn()
+			});
+			expect(screen.getByText('Approval required')).toBeTruthy();
+		});
+
+		it('shows fallback when no approval matches tool call', () => {
+			render(ChatMessage, {
+				isStreaming: true,
+				streamingContent: '',
+				streamingToolCalls: [
+					{
+						index: 0,
+						id: 'tc-0',
+						name: 'other_tool',
+						arguments: '{}',
+						status: 'awaiting_approval',
+						startedAt: Date.now()
+					}
+				],
+				pendingApprovals: [approvalFixture],
+				onapprove: vi.fn(),
+				onreject: vi.fn(),
+				oncancelall: vi.fn()
+			});
+			expect(screen.queryByText('Approval required')).toBeNull();
+			expect(screen.getByText('Awaiting approval…')).toBeTruthy();
+		});
+
+		it('calls onapprove callback when Approve is clicked', async () => {
+			const onapprove = vi.fn();
+			render(ChatMessage, {
+				isStreaming: true,
+				streamingContent: '',
+				streamingToolCalls: [
+					{
+						index: 0,
+						id: 'tc-0',
+						name: 'personal::Gmail::send_email',
+						arguments: '{"to":"user@example.com"}',
+						status: 'awaiting_approval',
+						startedAt: Date.now()
+					}
+				],
+				pendingApprovals: [approvalFixture],
+				onapprove,
+				onreject: vi.fn(),
+				oncancelall: vi.fn()
+			});
+			await fireEvent.click(screen.getByText('Approve'));
+			expect(onapprove).toHaveBeenCalledWith('apr-1', undefined);
+		});
+
+		it('calls onreject callback when Reject is clicked', async () => {
+			const onreject = vi.fn();
+			render(ChatMessage, {
+				isStreaming: true,
+				streamingContent: '',
+				streamingToolCalls: [
+					{
+						index: 0,
+						id: 'tc-0',
+						name: 'personal::Gmail::send_email',
+						arguments: '{"to":"user@example.com"}',
+						status: 'awaiting_approval',
+						startedAt: Date.now()
+					}
+				],
+				pendingApprovals: [approvalFixture],
+				onapprove: vi.fn(),
+				onreject,
+				oncancelall: vi.fn()
+			});
+			await fireEvent.click(screen.getByText('Reject'));
+			expect(onreject).toHaveBeenCalledWith('apr-1');
+		});
+
+		it('calls oncancelall callback when Cancel all is clicked', async () => {
+			const oncancelall = vi.fn();
+			render(ChatMessage, {
+				isStreaming: true,
+				streamingContent: '',
+				streamingToolCalls: [
+					{
+						index: 0,
+						id: 'tc-0',
+						name: 'personal::Gmail::send_email',
+						arguments: '{"to":"user@example.com"}',
+						status: 'awaiting_approval',
+						startedAt: Date.now()
+					}
+				],
+				pendingApprovals: [approvalFixture],
+				onapprove: vi.fn(),
+				onreject: vi.fn(),
+				oncancelall
+			});
+			await fireEvent.click(screen.getByText('Cancel all'));
+			expect(oncancelall).toHaveBeenCalledOnce();
+		});
 	});
 });

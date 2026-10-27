@@ -14,6 +14,7 @@
  -->
 <script lang="ts">
 	import type { ChatMessage as ChatMessageType, ToolCallInfo } from '#lib/chat/types.ts';
+	import type { ApprovalRequest, TrustLevel } from '#lib/personalToolServers/types.ts';
 	import { renderMarkdown } from '#lib/chat/markdown.ts';
 	import { highlightHtmlText, countTextMatches, MIN_QUERY_LENGTH } from '#lib/chat/highlight.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
@@ -40,9 +41,13 @@
 		matchStartIndex = 0,
 		activeMatchIndex = -1,
 		readonly = false,
+		pendingApprovals = [],
 		onregenerate,
 		onedit,
-		onartifactclick
+		onartifactclick,
+		onapprove,
+		onreject,
+		oncancelall
 	}: {
 		message?: ChatMessageType;
 		isStreaming?: boolean;
@@ -54,9 +59,13 @@
 		matchStartIndex?: number;
 		activeMatchIndex?: number;
 		readonly?: boolean;
+		pendingApprovals?: ApprovalRequest[];
 		onregenerate?: (messageId: string) => void;
 		onedit?: (messageId: string, content: string) => void;
 		onartifactclick?: (artifactId: string) => void;
+		onapprove?: (approvalId: string, trustLevel?: TrustLevel) => void;
+		onreject?: (approvalId: string) => void;
+		oncancelall?: () => void;
 	} = $props();
 
 	const isUser = $derived(message?.role === 'user');
@@ -202,7 +211,13 @@
 	{#if toolCalls.length > 0}
 		<div class="tool-calls-stack">
 			{#each toolCalls as tc (tc.index)}
-				<ToolCallBlock toolCall={tc} />
+				<ToolCallBlock
+					toolCall={tc}
+					approval={pendingApprovals.find((a) => a.toolName === tc.name)}
+					{onapprove}
+					{onreject}
+					{oncancelall}
+				/>
 			{/each}
 		</div>
 	{/if}
