@@ -37,24 +37,44 @@
 	let textareaRef: HTMLTextAreaElement | undefined = $state(undefined);
 	let value = $state('');
 	let saving = $state(false);
+	let previouslyFocused: HTMLElement | null = $state(null);
 
 	const charCount = $derived(value.length);
 	const isDirty = $derived(value !== (thread?.systemPromptOverride ?? ''));
 
 	$effect(() => {
 		if (open && thread) {
+			previouslyFocused = document.activeElement as HTMLElement | null;
 			value = thread.systemPromptOverride ?? '';
+			document.body.style.overflow = 'hidden';
 			requestAnimationFrame(() => {
 				textareaRef?.focus();
 			});
 		}
+		return () => {
+			document.body.style.overflow = '';
+		};
 	});
+
+	function closeDialog() {
+		onclose();
+		previouslyFocused?.focus();
+	}
 
 	$effect(() => {
 		if (!open) return;
 		function handleKeydown(e: KeyboardEvent) {
 			if (e.key === 'Escape') {
-				onclose();
+				if (isDirty && !saving) {
+					const leave = confirm('You have unsaved changes. Discard them?');
+					if (!leave) return;
+				}
+				closeDialog();
+				return;
+			}
+			if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+				e.preventDefault();
+				handleSave();
 				return;
 			}
 			if (e.key === 'Tab' && dialogRef) {
@@ -84,7 +104,7 @@
 			const prompt = value.trim() || null;
 			await chatStore.updateThreadSystemPrompt(thread.id, prompt);
 			toast.success(prompt ? 'System instructions saved' : 'System instructions cleared');
-			onclose();
+			closeDialog();
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Failed to save system instructions');
 		} finally {
@@ -97,7 +117,11 @@
 	}
 
 	function handleBackdropClick() {
-		onclose();
+		if (isDirty && !saving) {
+			const leave = confirm('You have unsaved changes. Discard them?');
+			if (!leave) return;
+		}
+		closeDialog();
 	}
 </script>
 
@@ -113,11 +137,12 @@
 		role="dialog"
 		aria-modal="true"
 		aria-labelledby="si-dialog-title"
+		aria-describedby="si-dialog-desc"
 		bind:this={dialogRef}
 		transition:fly={{ y: 8, duration: transitionDuration }}
 	>
 		<h2 id="si-dialog-title" class="si-title">System instructions</h2>
-		<p class="si-desc">
+		<p id="si-dialog-desc" class="si-desc">
 			Custom instructions for this conversation. These override all other prompt sources.
 		</p>
 
@@ -142,12 +167,14 @@
 				Clear
 			</Button>
 			<div class="si-actions-right">
-				<Button variant="secondary" size="sm" onclick={onclose} disabled={saving}>Cancel</Button>
+				<Button variant="secondary" size="sm" onclick={handleBackdropClick} disabled={saving}
+					>Cancel</Button
+				>
 				<Button
 					variant="primary"
 					size="sm"
 					onclick={handleSave}
-					disabled={!isDirty}
+					disabled={!isDirty || saving}
 					loading={saving}
 				>
 					Save
@@ -173,6 +200,8 @@
 		transform: translate(-50%, -50%);
 		width: calc(100% - var(--space-8));
 		max-width: 520px;
+		max-height: calc(100vh - var(--space-8));
+		overflow-y: auto;
 		background: var(--color-surface-elevated);
 		border-radius: var(--radius-lg);
 		box-shadow: var(--shadow-lg);
@@ -192,7 +221,7 @@
 
 	.si-desc {
 		font-size: var(--font-size-sm);
-		color: var(--color-text-tertiary);
+		color: var(--color-text-secondary);
 		margin: 0;
 		line-height: 1.4;
 	}

@@ -56,8 +56,8 @@ public class ProjectService {
     public Project createProject(String tenantId, String ownerId, String name,
                                  String description, String systemPrompt) {
         var project = new Project(tenantId, ownerId, name, description);
-        if (systemPrompt != null && !systemPrompt.isBlank()) {
-            project.setSystemPrompt(systemPrompt);
+        if (systemPrompt != null) {
+            project.setSystemPrompt(systemPrompt.isBlank() ? null : systemPrompt);
         }
         projectRepository.save(project);
         log.info("Project created: id={}, tenant={}", project.getId(), tenantId);

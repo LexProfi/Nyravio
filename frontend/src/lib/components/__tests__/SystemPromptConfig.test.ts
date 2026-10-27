@@ -105,4 +105,27 @@ describe('SystemPromptConfig', () => {
 			expect(screen.getByText('0 / 32,768')).toBeTruthy();
 		});
 	});
+
+	it('error state has alert role', async () => {
+		vi.mocked(adminApi.getConfig).mockRejectedValue(new Error('Server error'));
+		render(SystemPromptConfig);
+		await waitFor(() => {
+			expect(screen.getByRole('alert')).toBeTruthy();
+		});
+	});
+
+	it('textarea has aria-describedby for hint', async () => {
+		vi.mocked(adminApi.getConfig).mockResolvedValue({
+			configKey: 'llm.system-prompt',
+			value: { threadOverrideMode: 'replace' },
+			description: null,
+			updatedBy: null,
+			updatedAt: null
+		});
+		render(SystemPromptConfig);
+		await waitFor(() => {
+			const textarea = screen.getByLabelText('Default system instructions');
+			expect(textarea.getAttribute('aria-describedby')).toBe('sp-default-prompt-hint');
+		});
+	});
 });

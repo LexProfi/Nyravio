@@ -117,6 +117,33 @@ class ProjectServiceTest {
             assertThat(entry.getResourceType()).isEqualTo(AuditResourceType.PROJECT);
             assertThat(entry.getDetails()).contains("Audit");
         }
+
+        @Test
+        void systemPromptSetWhenProvided() {
+            when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            Project result = service.createProject(TENANT, OWNER, "SP", null, "Be concise.");
+
+            assertThat(result.getSystemPrompt()).isEqualTo("Be concise.");
+        }
+
+        @Test
+        void blankSystemPromptNormalizedToNull() {
+            when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            Project result = service.createProject(TENANT, OWNER, "SP", null, "   ");
+
+            assertThat(result.getSystemPrompt()).isNull();
+        }
+
+        @Test
+        void nullSystemPromptRemainsNull() {
+            when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            Project result = service.createProject(TENANT, OWNER, "SP", null, null);
+
+            assertThat(result.getSystemPrompt()).isNull();
+        }
     }
 
     @Nested
@@ -298,6 +325,61 @@ class ProjectServiceTest {
                     null, null, "{\"model\":\"gpt-4\"}", null);
 
             assertThat(result.getSettings()).isEqualTo("{\"model\":\"gpt-4\"}");
+        }
+
+        @Test
+        void systemPromptSetWhenProvided() {
+            Project project = makeProject("SP");
+            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+                    .thenReturn(Optional.of(project));
+            when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            Project result = service.updateProject(project.getId(), TENANT, OWNER,
+                    null, null, null, "Focus on billing.");
+
+            assertThat(result.getSystemPrompt()).isEqualTo("Focus on billing.");
+        }
+
+        @Test
+        void blankSystemPromptNormalizedToNull() {
+            Project project = makeProject("SP");
+            project.setSystemPrompt("Old prompt");
+            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+                    .thenReturn(Optional.of(project));
+            when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            Project result = service.updateProject(project.getId(), TENANT, OWNER,
+                    null, null, null, "   ");
+
+            assertThat(result.getSystemPrompt()).isNull();
+        }
+
+        @Test
+        void emptySystemPromptClearsExisting() {
+            Project project = makeProject("SP");
+            project.setSystemPrompt("Old prompt");
+            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+                    .thenReturn(Optional.of(project));
+            when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            Project result = service.updateProject(project.getId(), TENANT, OWNER,
+                    null, null, null, "");
+
+            assertThat(result.getSystemPrompt()).isNull();
+        }
+
+        @Test
+        void nullSystemPromptPreservesExisting() {
+            Project project = makeProject("SP");
+            project.setSystemPrompt("Keep this");
+            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+                    .thenReturn(Optional.of(project));
+            when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            Project result = service.updateProject(project.getId(), TENANT, OWNER,
+                    null, null, null, null);
+
+            assertThat(result.getSystemPrompt()).isEqualTo("Keep this");
         }
     }
 

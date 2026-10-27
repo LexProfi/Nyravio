@@ -86,5 +86,41 @@ describe('SystemInstructionsDialog', () => {
 		const dialog = screen.getByRole('dialog');
 		expect(dialog.getAttribute('aria-modal')).toBe('true');
 		expect(dialog.getAttribute('aria-labelledby')).toBe('si-dialog-title');
+		expect(dialog.getAttribute('aria-describedby')).toBe('si-dialog-desc');
+	});
+
+	it('calls updateThreadSystemPrompt on save', async () => {
+		const { chatStore } = await import('#lib/chat/store.svelte.ts');
+		const onclose = vi.fn();
+		render(SystemInstructionsDialog, { thread: baseThread, open: true, onclose });
+		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+		await fireEvent.input(textarea, { target: { value: 'New prompt' } });
+		await fireEvent.click(screen.getByText('Save'));
+		expect(chatStore.updateThreadSystemPrompt).toHaveBeenCalledWith('t1', 'New prompt');
+		expect(onclose).toHaveBeenCalledOnce();
+	});
+
+	it('sends null when saving empty text', async () => {
+		const { chatStore } = await import('#lib/chat/store.svelte.ts');
+		const thread = { ...baseThread, systemPromptOverride: 'Old' };
+		render(SystemInstructionsDialog, { thread, open: true, onclose: vi.fn() });
+		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+		await fireEvent.input(textarea, { target: { value: '' } });
+		await fireEvent.click(screen.getByText('Save'));
+		expect(chatStore.updateThreadSystemPrompt).toHaveBeenCalledWith('t1', null);
+	});
+
+	it('save button disabled when not dirty', () => {
+		render(SystemInstructionsDialog, { thread: baseThread, open: true, onclose: vi.fn() });
+		const saveBtn = screen.getByText('Save').closest('button')!;
+		expect(saveBtn.disabled).toBe(true);
+	});
+
+	it('clears textarea when Clear is clicked', async () => {
+		const thread = { ...baseThread, systemPromptOverride: 'Some text' };
+		render(SystemInstructionsDialog, { thread, open: true, onclose: vi.fn() });
+		await fireEvent.click(screen.getByText('Clear'));
+		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+		expect(textarea.value).toBe('');
 	});
 });

@@ -29,7 +29,8 @@ const baseThread = {
 	updatedAt: '2026-01-01T01:00:00Z',
 	pinned: false,
 	archived: false,
-	projectId: null
+	projectId: null,
+	systemPromptOverride: null
 };
 
 const baseProps = {

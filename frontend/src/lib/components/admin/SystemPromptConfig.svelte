@@ -71,7 +71,8 @@
 	}
 
 	function resetToDefaults() {
-		applyValues(DEFAULTS);
+		defaultPrompt = '';
+		overrideMode = 'replace';
 	}
 
 	async function handleSave() {
@@ -99,7 +100,7 @@
 	{#if loading}
 		<div class="loading-state"><Spinner size="md" /></div>
 	{:else if loadError}
-		<div class="error-state">
+		<div class="error-state" role="alert">
 			<p class="error-text">{loadError}</p>
 			<Button variant="secondary" size="sm" onclick={loadConfig}>Retry</Button>
 		</div>
@@ -116,9 +117,10 @@
 						rows="6"
 						maxlength={MAX_CHARS}
 						placeholder="Custom system instructions applied to all conversations in this tenant..."
+						aria-describedby="sp-default-prompt-hint"
 						bind:value={defaultPrompt}></textarea>
 					<div class="form-row-meta">
-						<p class="form-hint">
+						<p id="sp-default-prompt-hint" class="form-hint">
 							Applied as priority 2 in the system prompt cascade, after the platform base prompt.
 							Leave empty to use only the platform default.
 						</p>
@@ -136,20 +138,32 @@
 					<fieldset class="mode-fieldset">
 						<legend class="form-label">Override mode</legend>
 						<label class="radio-option">
-							<input type="radio" name="override-mode" value="replace" bind:group={overrideMode} />
+							<input
+								type="radio"
+								name="override-mode"
+								value="replace"
+								bind:group={overrideMode}
+								aria-describedby="mode-replace-desc"
+							/>
 							<div class="radio-content">
 								<span class="radio-label">Replace</span>
-								<span class="radio-desc">
+								<span id="mode-replace-desc" class="radio-desc">
 									Thread instructions replace all other sources (tenant, model, project). Only the
 									platform base prompt is preserved.
 								</span>
 							</div>
 						</label>
 						<label class="radio-option">
-							<input type="radio" name="override-mode" value="append" bind:group={overrideMode} />
+							<input
+								type="radio"
+								name="override-mode"
+								value="append"
+								bind:group={overrideMode}
+								aria-describedby="mode-append-desc"
+							/>
 							<div class="radio-content">
 								<span class="radio-label">Append</span>
-								<span class="radio-desc">
+								<span id="mode-append-desc" class="radio-desc">
 									Thread instructions are added after all other cascade sources. All sources remain
 									active.
 								</span>
@@ -167,7 +181,7 @@
 					variant="primary"
 					size="sm"
 					onclick={handleSave}
-					disabled={!isDirty}
+					disabled={!isDirty || saving}
 					loading={saving}
 				>
 					Save changes
@@ -269,6 +283,7 @@
 		color: var(--color-text-primary);
 		font-family: var(--font-mono);
 		font-size: var(--font-size-xs);
+		line-height: 1.5;
 		resize: vertical;
 		min-height: 7rem;
 	}

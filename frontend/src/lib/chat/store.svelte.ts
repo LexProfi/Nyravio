@@ -548,13 +548,15 @@ async function updateThreadSystemPrompt(
 	threadId: string,
 	systemPromptOverride: string | null
 ): Promise<void> {
-	const previous = threads.map((t) => (t.id === threadId ? { ...t } : t));
+	const previousOverride = threads.find((t) => t.id === threadId)?.systemPromptOverride;
 	threads = threads.map((t) => (t.id === threadId ? { ...t, systemPromptOverride } : t));
 	try {
 		await api.patch<ThreadSummary>(`/api/threads/${threadId}`, { systemPromptOverride });
-	} catch {
-		threads = previous;
-		throw new Error('Failed to update system instructions');
+	} catch (err) {
+		threads = threads.map((t) =>
+			t.id === threadId ? { ...t, systemPromptOverride: previousOverride } : t
+		);
+		throw new Error('Failed to update system instructions', { cause: err });
 	}
 }
 

@@ -38,6 +38,7 @@
 	let editDescription = $state('');
 	let editSystemPrompt = $state('');
 	let isSaving = $state(false);
+	const SYSTEM_PROMPT_MAX_CHARS = 32768;
 
 	const project = $derived(projectStore.projects.find((p) => p.id === data.projectId));
 	const isOwner = $derived(authService.user?.id === project?.ownerId);
@@ -195,17 +196,20 @@
 									id="edit-system-prompt"
 									class="textarea-field textarea-mono"
 									bind:value={editSystemPrompt}
-									maxlength={32768}
+									maxlength={SYSTEM_PROMPT_MAX_CHARS}
 									rows={5}
 									placeholder="Custom system instructions for conversations in this project..."
-								></textarea>
+									aria-describedby="edit-system-prompt-hint"></textarea>
 								<div class="field-meta">
-									<p class="field-hint">
+									<p id="edit-system-prompt-hint" class="field-hint">
 										Applied to all conversations within this project as part of the system prompt
 										cascade.
 									</p>
-									<span class="char-count" class:near-limit={editSystemPrompt.length > 29000}>
-										{editSystemPrompt.length.toLocaleString()} / 32,768
+									<span
+										class="char-count"
+										class:near-limit={editSystemPrompt.length > SYSTEM_PROMPT_MAX_CHARS * 0.9}
+									>
+										{editSystemPrompt.length.toLocaleString()} / {SYSTEM_PROMPT_MAX_CHARS.toLocaleString()}
 									</span>
 								</div>
 							</div>
@@ -336,6 +340,10 @@
 		font-size: var(--font-size-sm);
 		line-height: var(--leading-relaxed);
 		resize: vertical;
+	}
+
+	.textarea-field::placeholder {
+		color: var(--color-text-disabled);
 	}
 
 	.textarea-field:focus {

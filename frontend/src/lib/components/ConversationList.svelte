@@ -40,9 +40,12 @@
 	let editingThreadId: string | null = $state(null);
 	let deleteThread: ThreadSummary | null = $state(null);
 	let shareDialogThread: ThreadSummary | null = $state(null);
-	let instructionsThread: ThreadSummary | null = $state(null);
+	let instructionsThreadId: string | null = $state(null);
 
 	const allThreads = $derived(chatStore.threads);
+	const instructionsThread = $derived(
+		instructionsThreadId ? (allThreads.find((t) => t.id === instructionsThreadId) ?? null) : null
+	);
 
 	const contextThreads = $derived.by(() => {
 		if (projectId === null) {
@@ -99,7 +102,7 @@
 
 	function handleSystemInstructions() {
 		if (menuThread) {
-			instructionsThread = menuThread;
+			instructionsThreadId = menuThread.id;
 		}
 	}
 
@@ -276,8 +279,8 @@
 
 <SystemInstructionsDialog
 	thread={instructionsThread}
-	open={instructionsThread !== null}
-	onclose={() => (instructionsThread = null)}
+	open={instructionsThreadId !== null}
+	onclose={() => (instructionsThreadId = null)}
 />
 
 <style>
