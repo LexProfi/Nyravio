@@ -54,10 +54,7 @@ class ToolBudgetEnforcementStageTest {
     }
 
     private static int estimateToolTokens(ToolDefinition t) {
-        return TokenEstimator.estimate(t.name())
-                + TokenEstimator.estimate(t.description())
-                + TokenEstimator.estimate(t.parametersSchema())
-                + TokenEstimator.TOOL_OVERHEAD;
+        return TokenEstimator.estimateToolDefinition(t);
     }
 
     private static ChatCompletionRequest requestWithTools(
@@ -77,9 +74,10 @@ class ToolBudgetEnforcementStageTest {
     }
 
     @Test
-    void priorityAfterToolInjectionBeforeReasoning() {
+    void priorityAfterContextEngineBeforeReasoning() {
         var stage = new ToolBudgetEnforcementStage(disabledProps());
-        assertThat(stage.priority()).isGreaterThan(10);
+        assertThat(stage.priority())
+                .isGreaterThan(ContextEnginePipelineStage.PRIORITY);
         assertThat(stage.priority()).isLessThan(15);
     }
 

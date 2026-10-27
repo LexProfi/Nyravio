@@ -55,6 +55,13 @@ public final class TokenEstimator {
         return total;
     }
 
+    public static int estimateToolDefinition(ToolDefinition tool) {
+        return estimate(tool.name())
+                + estimate(tool.description())
+                + estimate(tool.parametersSchema())
+                + TOOL_OVERHEAD;
+    }
+
     public static int estimateToolDefinitions(
             List<ToolDefinition> tools) {
         if (tools == null || tools.isEmpty()) {
@@ -62,10 +69,7 @@ public final class TokenEstimator {
         }
         int total = 0;
         for (ToolDefinition tool : tools) {
-            total += estimate(tool.name())
-                    + estimate(tool.description())
-                    + estimate(tool.parametersSchema())
-                    + TOOL_OVERHEAD;
+            total += estimateToolDefinition(tool);
         }
         return total;
     }

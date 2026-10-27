@@ -29,10 +29,7 @@ class ToolBudgetEnforcerTest {
     }
 
     private static int estimateToolTokens(ToolDefinition tool) {
-        return TokenEstimator.estimate(tool.name())
-                + TokenEstimator.estimate(tool.description())
-                + TokenEstimator.estimate(tool.parametersSchema())
-                + TokenEstimator.TOOL_OVERHEAD;
+        return TokenEstimator.estimateToolDefinition(tool);
     }
 
     @Test
@@ -254,5 +251,32 @@ class ToolBudgetEnforcerTest {
 
         assertThat(result.includedTools()).hasSize(10);
         assertThat(result.excludedToolNames()).hasSize(40);
+    }
+
+    @Test
+    void negativeBudgetExcludesAll() {
+        var tools = List.of(
+                tool("search", "Search", "{}"));
+
+        var result = ToolBudgetEnforcer.enforce(tools, -1);
+
+        assertThat(result.includedTools()).isEmpty();
+        assertThat(result.excludedToolNames())
+                .containsExactly("search");
+        assertThat(result.totalTokens()).isZero();
+    }
+
+    @Test
+    void allToolsFitWithinBudgetReportsTotalTokens() {
+        var tools = List.of(
+                tool("search", "Search items", "{}"),
+                tool("read", "Read file", "{}"));
+        int expected =
+                TokenEstimator.estimateToolDefinitions(tools);
+
+        var result = ToolBudgetEnforcer.enforce(
+                tools, expected + 100);
+
+        assertThat(result.totalTokens()).isEqualTo(expected);
     }
 }

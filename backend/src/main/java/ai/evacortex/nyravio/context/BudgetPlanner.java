@@ -48,8 +48,8 @@ public class BudgetPlanner {
                            int toolDescriptionTokens,
                            int totalContextBudget,
                            int reservedOutputBudget) {
-        int effectiveBudget = totalContextBudget
-                - reservedOutputBudget;
+        int effectiveBudget = Math.max(0,
+                totalContextBudget - reservedOutputBudget);
         int availableForClasses = effectiveBudget
                 - nonDroppableCost - toolDescriptionTokens;
 

@@ -25,7 +25,7 @@ class ContextEnginePropertiesTest {
         var props = new ContextEngineProperties(
                 true, 64000, 2048, 10, 3,
                 0.60, 0.80, 0.90,
-                0.4, 0.4, 0.3, 1500, false, 2000,
+                0.4, 0.4, 0.3, 1500, false, 3500,
                 100, 1800);
 
         assertThat(props.enabled()).isTrue();
@@ -41,6 +41,7 @@ class ContextEnginePropertiesTest {
         assertThat(props.minimumDurableMemoryScore()).isEqualTo(0.3);
         assertThat(props.defaultImageTokenEstimate()).isEqualTo(1500);
         assertThat(props.cacheAwareOrderingEnabled()).isFalse();
+        assertThat(props.toolDescriptionBudget()).isEqualTo(3500);
         assertThat(props.telemetryMaxRecords()).isEqualTo(100);
         assertThat(props.telemetryMaxAgeSeconds()).isEqualTo(1800);
     }

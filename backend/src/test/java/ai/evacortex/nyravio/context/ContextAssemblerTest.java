@@ -1350,7 +1350,9 @@ class ContextAssemblerTest {
                 "test-tenant", "owner", "GPT-4", "test-model");
         model.setContextWindow(8_000);
 
-        ModelRepository repo = stubRepo(Optional.of(model));
+        ModelRepository repo = stubRepoStrict(
+                "test-tenant", "test-model",
+                Optional.of(model));
         var buffer = new TelemetryRingBuffer(200, 3_600_000L);
         var asm = new ContextAssembler(
                 p, new BudgetPlanner(p), buffer,
@@ -1369,6 +1371,45 @@ class ContextAssemblerTest {
                         .DEFAULT_RESERVED_OUTPUT_BUDGET);
     }
 
+    @Test
+    void telemetryConversationIdNullWhenAuxiliaryFieldsNull() {
+        var p = props(128_000);
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = assembler(p, buffer);
+
+        var messages = List.of(
+                system("Sys"), user("Hello"));
+        var request = new ChatCompletionRequest(
+                "test-model", messages, false, null, null,
+                List.of(), null, null, null,
+                new RequestMetadata("u", "p", "c"),
+                null);
+
+        asm.assemble(request, route());
+
+        AssemblyTelemetryRecord record =
+                buffer.recent(1).getFirst();
+        assertThat(record.conversationId()).isNull();
+    }
+
+    @Test
+    void resolveContextBudgetCapsAtGlobalWhenEqual() {
+        var p = props(32_000);
+        var model = new RegisteredModel(
+                "test-tenant", "owner", "GPT-4", "gpt-4");
+        model.setContextWindow(32_000);
+
+        ModelRepository repo = stubRepo(Optional.of(model));
+        var asm = new ContextAssembler(
+                p, new BudgetPlanner(p),
+                new TelemetryRingBuffer(200, 3_600_000L),
+                List.of(), repo);
+
+        int budget = asm.resolveContextBudget(
+                "test-tenant", "gpt-4");
+        assertThat(budget).isEqualTo(32_000);
+    }
+
     // ── Stub helpers ──────────────────────────────────
 
     private static ModelRepository stubRepo(
@@ -1377,6 +1418,18 @@ class ContextAssemblerTest {
         when(repo
                 .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
                         anyString(), anyString()))
+                .thenReturn(result);
+        return repo;
+    }
+
+    private static ModelRepository stubRepoStrict(
+            String tenantId, String baseModelId,
+            Optional<RegisteredModel> result) {
+        ModelRepository repo = mock(ModelRepository.class);
+        when(repo
+                .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
+                        org.mockito.Mockito.eq(tenantId),
+                        org.mockito.Mockito.eq(baseModelId)))
                 .thenReturn(result);
         return repo;
     }

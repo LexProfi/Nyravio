@@ -446,5 +446,37 @@ class BudgetPlannerTest {
                 .isEqualTo(fourArg.totalAvailableTokens());
         assertThat(twoArg.nonDroppableCost())
                 .isEqualTo(fourArg.nonDroppableCost());
+        assertThat(twoArg.allocations())
+                .isEqualTo(fourArg.allocations());
+    }
+
+    @Test
+    void fourArgPlanNegativeEffectiveBudgetClampedToZero() {
+        var planner = new BudgetPlanner(defaultProps());
+        BudgetPlan plan = planner.plan(0, 0,
+                1000, 5000);
+
+        assertThat(plan.totalAvailableTokens()).isZero();
+        assertThat(plan.pressureMode())
+                .isEqualTo(PressureMode.EMERGENCY);
+    }
+
+    @Test
+    void fourArgPlanReservedExceedsTotalGivesEmergency() {
+        var planner = new BudgetPlanner(defaultProps());
+        BudgetPlan plan = planner.plan(100, 50,
+                2000, 10_000);
+
+        assertThat(plan.totalAvailableTokens()).isZero();
+        assertThat(plan.pressureMode())
+                .isEqualTo(PressureMode.EMERGENCY);
+
+        for (ClassBudget cb : plan.allocations()) {
+            if (cb.contentClass() == ContentClass.RECENT_RAW_HISTORY) {
+                assertThat(cb.allocatedTokens()).isZero();
+            } else if (cb.contentClass().droppable()) {
+                assertThat(cb.allocatedTokens()).isZero();
+            }
+        }
     }
 }

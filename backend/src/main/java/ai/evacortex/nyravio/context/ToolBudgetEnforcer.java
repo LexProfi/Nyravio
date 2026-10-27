@@ -16,7 +16,6 @@ package ai.evacortex.nyravio.context;
 
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 public final class ToolBudgetEnforcer {
@@ -43,10 +42,8 @@ public final class ToolBudgetEnforcer {
         int runningTokens = 0;
 
         for (ToolDefinition tool : tools) {
-            int toolTokens = TokenEstimator.estimate(tool.name())
-                    + TokenEstimator.estimate(tool.description())
-                    + TokenEstimator.estimate(tool.parametersSchema())
-                    + TokenEstimator.TOOL_OVERHEAD;
+            int toolTokens =
+                    TokenEstimator.estimateToolDefinition(tool);
 
             if (runningTokens + toolTokens <= budgetTokens) {
                 included.add(tool);
@@ -57,8 +54,8 @@ public final class ToolBudgetEnforcer {
         }
 
         return new EnforcementResult(
-                Collections.unmodifiableList(included),
-                Collections.unmodifiableList(excluded),
+                List.copyOf(included),
+                List.copyOf(excluded),
                 runningTokens);
     }
 
