@@ -66,13 +66,19 @@ public class ThreadController {
     public ResponseEntity<Page<ThreadResponse>> list(
             Pageable pageable,
             @RequestParam(required = false, defaultValue = "false") boolean archived,
+            @RequestParam(required = false) String projectId,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         Page<ThreadResponse> page;
-        if (archived) {
+        if (projectId != null && !projectId.isBlank()) {
+            page = threadService
+                    .listProjectThreads(claims.tenantId(), claims.subject(),
+                            projectId, pageable)
+                    .map(ThreadResponse::from);
+        } else if (archived) {
             page = threadService
                     .listArchivedThreads(claims.tenantId(), claims.subject(), pageable)
                     .map(ThreadResponse::from);

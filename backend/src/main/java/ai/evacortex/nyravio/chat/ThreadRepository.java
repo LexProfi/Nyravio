@@ -28,6 +28,9 @@ public interface ThreadRepository extends JpaRepository<ChatThread, String> {
     Page<ChatThread> findAllByTenantIdAndOwnerIdAndArchivedFalseOrderByUpdatedAtDesc(
             String tenantId, String ownerId, Pageable pageable);
 
+    Page<ChatThread> findAllByProjectIdAndTenantIdAndOwnerIdAndArchivedFalseOrderByUpdatedAtDesc(
+            String projectId, String tenantId, String ownerId, Pageable pageable);
+
     Page<ChatThread> findAllByTenantIdAndOwnerIdAndArchivedTrueOrderByUpdatedAtDesc(
             String tenantId, String ownerId, Pageable pageable);
 

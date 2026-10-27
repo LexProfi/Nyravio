@@ -18,11 +18,13 @@
 	import { toast } from 'svelte-sonner';
 	import { projectStore } from '#lib/projects/store.svelte.ts';
 	import { authService } from '#lib/auth/service.svelte.ts';
+	import { groupByDate, formatRelativeShort } from '#lib/chat/dateGroups.ts';
 	import SettingsTabs from '#lib/components/SettingsTabs.svelte';
 	import ProjectHeader from '#lib/components/ProjectHeader.svelte';
 	import MemberList from '#lib/components/MemberList.svelte';
 	import AddMemberDialog from '#lib/components/AddMemberDialog.svelte';
 	import DeleteProjectDialog from '#lib/components/DeleteProjectDialog.svelte';
+	import ConversationListSkeleton from '#lib/components/ConversationListSkeleton.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import Button from '#lib/components/Button.svelte';
 	import Input from '#lib/components/Input.svelte';
@@ -44,6 +46,9 @@
 	const isOwner = $derived(authService.user?.id === project?.ownerId);
 	const members = $derived(projectStore.getMembers(data.projectId));
 
+	const projectThreads = $derived(projectStore.projectThreads);
+	const dateGroups = $derived(groupByDate(projectThreads));
+
 	const tabs = [
 		{ id: 'conversations', label: 'Conversations' },
 		{ id: 'members', label: 'Members' },
@@ -62,6 +67,7 @@
 			editSystemPrompt = project.systemPrompt ?? '';
 		}
 		projectStore.loadMembers(data.projectId);
+		projectStore.loadProjectThreads(data.projectId);
 	});
 
 	$effect(() => {
@@ -74,6 +80,14 @@
 
 	function handleBack() {
 		projectStore.setContext({ type: 'personal' });
+		goto('/');
+	}
+
+	function navigateToThread(threadId: string) {
+		goto(`/chat/${threadId}`);
+	}
+
+	function startNewConversation() {
 		goto('/');
 	}
 
@@ -153,12 +167,55 @@
 		<div class="tab-content">
 			{#if activeTab === 'conversations'}
 				<div id="tabpanel-conversations" role="tabpanel" aria-labelledby="tab-conversations">
-					<EmptyState
-						heading="No conversations yet"
-						description="Start a conversation while this project is selected to see it here."
-						actionLabel="New conversation"
-						onaction={() => goto('/')}
-					/>
+					{#if projectStore.isLoadingProjectThreads}
+						<ConversationListSkeleton />
+					{:else if projectThreads.length === 0}
+						<EmptyState
+							heading="No conversations yet"
+							description="Start a conversation while this project is selected to see it here."
+							actionLabel="New conversation"
+							onaction={startNewConversation}
+						/>
+					{:else}
+						<div class="project-conversations">
+							<div class="conversations-header">
+								<span class="conversations-count">
+									{projectThreads.length} conversation{projectThreads.length !== 1 ? 's' : ''}
+								</span>
+								<Button variant="primary" size="sm" onclick={startNewConversation}>
+									New conversation
+								</Button>
+							</div>
+
+							{#each dateGroups as group (group.label)}
+								<div class="conversation-group">
+									<div class="group-label">{group.label}</div>
+									<div class="group-threads" role="list">
+										{#each group.threads as thread (thread.id)}
+											<div role="listitem">
+												<button
+													type="button"
+													class="thread-row"
+													onclick={() => navigateToThread(thread.id)}
+												>
+													<span class="thread-title">
+														{thread.title || 'New conversation'}
+													</span>
+													<time
+														class="thread-time"
+														datetime={thread.updatedAt}
+														title={new Date(thread.updatedAt).toLocaleString()}
+													>
+														{formatRelativeShort(thread.updatedAt)}
+													</time>
+												</button>
+											</div>
+										{/each}
+									</div>
+								</div>
+							{/each}
+						</div>
+					{/if}
 				</div>
 			{:else if activeTab === 'members'}
 				<div id="tabpanel-members" role="tabpanel" aria-labelledby="tab-members">
@@ -308,6 +365,94 @@
 
 	.tab-content {
 		min-height: 200px;
+	}
+
+	.project-conversations {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-4);
+	}
+
+	.conversations-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding-bottom: var(--space-3);
+		border-bottom: 1px solid var(--color-border-subtle);
+	}
+
+	.conversations-count {
+		font-size: var(--font-size-sm);
+		color: var(--color-text-secondary);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.conversation-group {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+
+	.group-label {
+		font-size: var(--font-size-xs);
+		font-weight: var(--font-weight-semibold);
+		color: var(--color-text-tertiary);
+		text-transform: uppercase;
+		letter-spacing: var(--tracking-wider);
+		padding: var(--space-1) 0;
+	}
+
+	.group-threads {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-0_5);
+	}
+
+	.thread-row {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		width: 100%;
+		padding: var(--space-2_5) var(--space-3);
+		border: none;
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: var(--color-text-primary);
+		font-family: var(--font-sans);
+		font-size: var(--font-size-sm);
+		text-align: left;
+		cursor: pointer;
+		transition: background-color var(--duration-fast) var(--ease-out);
+	}
+
+	.thread-row:hover {
+		background: var(--color-state-hover-bg);
+	}
+
+	.thread-row:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
+	}
+
+	.thread-title {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.thread-time {
+		flex-shrink: 0;
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+		font-variant-numeric: tabular-nums;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.thread-row {
+			transition: none;
+		}
 	}
 
 	.settings-form {

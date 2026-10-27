@@ -608,6 +608,78 @@ class ChatIntegrationTest {
     }
 
     @Test
+    void listThreadsFilteredByProjectId() throws Exception {
+        mockMvc.perform(post("/api/threads")
+                        .header("Authorization", "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Project Thread\",\"projectId\":\"proj-1\"}"))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post("/api/threads")
+                        .header("Authorization", "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Personal Thread\"}"))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post("/api/threads")
+                        .header("Authorization", "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Other Project Thread\",\"projectId\":\"proj-2\"}"))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(get("/api/threads")
+                        .header("Authorization", "Bearer " + accessToken)
+                        .param("projectId", "proj-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].title").value("Project Thread"))
+                .andExpect(jsonPath("$.content[0].projectId").value("proj-1"));
+
+        mockMvc.perform(get("/api/threads")
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(3));
+    }
+
+    @Test
+    void listThreadsFilteredByProjectIdExcludesArchived() throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/threads")
+                        .header("Authorization", "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Archived Project Thread\",\"projectId\":\"proj-a\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        String threadId = objectMapper.readTree(
+                result.getResponse().getContentAsString()).get("id").stringValue();
+
+        mockMvc.perform(post("/api/threads/" + threadId + "/archive")
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/threads")
+                        .header("Authorization", "Bearer " + accessToken)
+                        .param("projectId", "proj-a"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(0));
+    }
+
+    @Test
+    void listThreadsFilteredByNonexistentProjectReturnsEmpty() throws Exception {
+        mockMvc.perform(post("/api/threads")
+                        .header("Authorization", "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Some Thread\"}"))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(get("/api/threads")
+                        .header("Authorization", "Bearer " + accessToken)
+                        .param("projectId", "nonexistent-project"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(0));
+    }
+
+    @Test
     void createThreadWritesAuditEntry() throws Exception {
         mockMvc.perform(post("/api/threads")
                         .header("Authorization", "Bearer " + accessToken)

@@ -16,6 +16,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { api } from '#lib/api/client.ts';
 import type { PageResponse } from '#lib/api/types.ts';
+import type { ThreadSummary } from '#lib/chat/types.ts';
 import type {
 	ProjectSummary,
 	ProjectMember,
@@ -30,6 +31,9 @@ let projects: ProjectSummary[] = $state([]);
 let isLoadingProjects: boolean = $state(false);
 let isCreating: boolean = $state(false);
 let isLoadingMembers: boolean = $state(false);
+let projectThreads: ThreadSummary[] = $state([]);
+let isLoadingProjectThreads: boolean = $state(false);
+let projectThreadsId: string | null = $state(null);
 let activeContext: WorkspaceContext = $state(loadContextFromStorage());
 const membersCache: SvelteMap<string, ProjectMember[]> = new SvelteMap();
 
@@ -120,6 +124,29 @@ async function deleteProject(id: string): Promise<void> {
 	}
 }
 
+async function loadProjectThreads(projectId: string): Promise<void> {
+	if (isLoadingProjectThreads && projectThreadsId === projectId) return;
+	if (projectThreadsId !== projectId) {
+		projectThreads = [];
+	}
+	projectThreadsId = projectId;
+	isLoadingProjectThreads = true;
+	try {
+		const response = await api.get<PageResponse<ThreadSummary>>(
+			`/api/threads?projectId=${encodeURIComponent(projectId)}&page=0&size=50&sort=updatedAt,desc`
+		);
+		if (projectThreadsId === projectId) {
+			projectThreads = response.content;
+		}
+	} catch {
+		// non-fatal
+	} finally {
+		if (projectThreadsId === projectId) {
+			isLoadingProjectThreads = false;
+		}
+	}
+}
+
 async function loadMembers(projectId: string): Promise<void> {
 	isLoadingMembers = true;
 	try {
@@ -166,6 +193,9 @@ function getMembers(projectId: string): ProjectMember[] {
 function clearOnLogout(): void {
 	projects = [];
 	membersCache.clear();
+	projectThreads = [];
+	isLoadingProjectThreads = false;
+	projectThreadsId = null;
 	activeContext = { type: 'personal' };
 	isLoadingProjects = false;
 	isCreating = false;
@@ -196,7 +226,14 @@ export const projectStore = {
 	get isLoadingMembers() {
 		return isLoadingMembers;
 	},
+	get projectThreads() {
+		return projectThreads;
+	},
+	get isLoadingProjectThreads() {
+		return isLoadingProjectThreads;
+	},
 	loadProjects,
+	loadProjectThreads,
 	createProject,
 	updateProject,
 	archiveProject,

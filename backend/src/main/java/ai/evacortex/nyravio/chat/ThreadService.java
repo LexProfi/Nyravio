@@ -79,6 +79,15 @@ public class ThreadService {
     }
 
     @Transactional(readOnly = true)
+    public Page<ChatThread> listProjectThreads(String tenantId, String ownerId,
+                                                String projectId, Pageable pageable) {
+        Pageable capped = capPageSize(pageable, MAX_PAGE_SIZE, DEFAULT_PAGE_SIZE);
+        return threadRepository
+                .findAllByProjectIdAndTenantIdAndOwnerIdAndArchivedFalseOrderByUpdatedAtDesc(
+                        projectId, tenantId, ownerId, capped);
+    }
+
+    @Transactional(readOnly = true)
     public ChatThread getThread(String threadId, String tenantId, String ownerId) {
         return threadRepository.findByIdAndTenantIdAndOwnerId(threadId, tenantId, ownerId)
                 .orElseThrow(ThreadNotFoundException::new);
