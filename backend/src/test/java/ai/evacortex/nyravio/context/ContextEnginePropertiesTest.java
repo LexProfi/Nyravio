@@ -25,7 +25,7 @@ class ContextEnginePropertiesTest {
         var props = new ContextEngineProperties(
                 true, 64000, 2048, 10, 3,
                 0.60, 0.80, 0.90,
-                0.4, 0.4, 0.3, 1500, false,
+                0.4, 0.4, 0.3, 1500, false, 2000,
                 100, 1800);
 
         assertThat(props.enabled()).isTrue();
@@ -50,7 +50,7 @@ class ContextEnginePropertiesTest {
         var props = new ContextEngineProperties(
                 false, 0, 0, 0, 0,
                 0.0, 0.0, 0.0,
-                -1.0, -1.0, -1.0, 0, true,
+                -1.0, -1.0, -1.0, 0, true, 0,
                 0, 0);
 
         assertThat(props.totalContextBudget())
@@ -86,7 +86,7 @@ class ContextEnginePropertiesTest {
         var props = new ContextEngineProperties(
                 false, -1, -1, -1, -1,
                 -0.5, -0.5, -0.5,
-                -0.5, -0.5, -0.5, -1, true,
+                -0.5, -0.5, -0.5, -1, true, -1,
                 -1, -1);
 
         assertThat(props.totalContextBudget())
@@ -102,7 +102,7 @@ class ContextEnginePropertiesTest {
         var props = new ContextEngineProperties(
                 false, 128000, 4096, 20, 5,
                 1.0, 1.5, 2.0,
-                1.5, 1.5, 1.5, 2000, true,
+                1.5, 1.5, 1.5, 2000, true, 2000,
                 200, 3600);
 
         assertThat(props.softCompressionThreshold())
@@ -142,7 +142,7 @@ class ContextEnginePropertiesTest {
         var props = new ContextEngineProperties(
                 true, 0, 2048, 0, 3,
                 0.0, 0.80, 0.0,
-                0.0, 0.0, 0.0, 0, true,
+                0.0, 0.0, 0.0, 0, true, 0,
                 0, 1800);
 
         assertThat(props.totalContextBudget())
@@ -160,7 +160,7 @@ class ContextEnginePropertiesTest {
         var props = new ContextEngineProperties(
                 false, 0, 0, 0, 0,
                 0.0, 0.0, 0.0,
-                0.0, 0.0, 0.0, 0, true,
+                0.0, 0.0, 0.0, 0, true, 0,
                 0, 0);
         assertThat(props.enabled()).isFalse();
     }
@@ -170,7 +170,7 @@ class ContextEnginePropertiesTest {
         var props = new ContextEngineProperties(
                 true, 128000, 4096, 20, 5,
                 0.90, 0.70, 0.95,
-                0.3, 0.3, 0.2, 2000, true,
+                0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
 
         assertThat(props.softCompressionThreshold())
@@ -186,7 +186,7 @@ class ContextEnginePropertiesTest {
         var props = new ContextEngineProperties(
                 true, 128000, 4096, 20, 5,
                 0.80, 0.80, 0.95,
-                0.3, 0.3, 0.2, 2000, true,
+                0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
 
         assertThat(props.softCompressionThreshold())
@@ -202,7 +202,7 @@ class ContextEnginePropertiesTest {
         var props = new ContextEngineProperties(
                 false, 128000, 4096, 20, 5,
                 0.70, 0.85, 0.95,
-                0.0, 0.0, 0.0, 2000, true,
+                0.0, 0.0, 0.0, 2000, true, 2000,
                 200, 3600);
 
         assertThat(props.minimumChatSnippetScore())
@@ -211,5 +211,48 @@ class ContextEnginePropertiesTest {
                 .isEqualTo(ContextEngineProperties.DEFAULT_MIN_KNOWLEDGE_SCORE);
         assertThat(props.minimumDurableMemoryScore())
                 .isEqualTo(ContextEngineProperties.DEFAULT_MIN_DURABLE_MEMORY_SCORE);
+    }
+
+    @Test
+    void toolDescriptionBudgetCustomValuePreserved() {
+        var props = new ContextEngineProperties(
+                true, 128000, 4096, 20, 5,
+                0.70, 0.85, 0.95,
+                0.3, 0.3, 0.2, 2000, true, 5000,
+                200, 3600);
+
+        assertThat(props.toolDescriptionBudget()).isEqualTo(5000);
+    }
+
+    @Test
+    void toolDescriptionBudgetZeroGetsDefault() {
+        var props = new ContextEngineProperties(
+                true, 128000, 4096, 20, 5,
+                0.70, 0.85, 0.95,
+                0.3, 0.3, 0.2, 2000, true, 0,
+                200, 3600);
+
+        assertThat(props.toolDescriptionBudget())
+                .isEqualTo(ContextEngineProperties
+                        .DEFAULT_TOOL_DESCRIPTION_BUDGET);
+    }
+
+    @Test
+    void toolDescriptionBudgetNegativeGetsDefault() {
+        var props = new ContextEngineProperties(
+                true, 128000, 4096, 20, 5,
+                0.70, 0.85, 0.95,
+                0.3, 0.3, 0.2, 2000, true, -1,
+                200, 3600);
+
+        assertThat(props.toolDescriptionBudget())
+                .isEqualTo(ContextEngineProperties
+                        .DEFAULT_TOOL_DESCRIPTION_BUDGET);
+    }
+
+    @Test
+    void toolDescriptionBudgetDefaultConstant() {
+        assertThat(ContextEngineProperties
+                .DEFAULT_TOOL_DESCRIPTION_BUDGET).isEqualTo(2000);
     }
 }

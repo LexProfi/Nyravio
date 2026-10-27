@@ -39,8 +39,17 @@ public class BudgetPlanner {
 
     public BudgetPlan plan(int nonDroppableCost,
                            int toolDescriptionTokens) {
-        int effectiveBudget = properties.totalContextBudget()
-                - properties.reservedOutputBudget();
+        return plan(nonDroppableCost, toolDescriptionTokens,
+                properties.totalContextBudget(),
+                properties.reservedOutputBudget());
+    }
+
+    public BudgetPlan plan(int nonDroppableCost,
+                           int toolDescriptionTokens,
+                           int totalContextBudget,
+                           int reservedOutputBudget) {
+        int effectiveBudget = totalContextBudget
+                - reservedOutputBudget;
         int availableForClasses = effectiveBudget
                 - nonDroppableCost - toolDescriptionTokens;
 

@@ -36,7 +36,7 @@ class BudgetPlannerTest {
                 ContextEngineProperties.DEFAULT_MIN_KNOWLEDGE_SCORE,
                 ContextEngineProperties.DEFAULT_MIN_DURABLE_MEMORY_SCORE,
                 ContextEngineProperties.DEFAULT_IMAGE_TOKEN_ESTIMATE,
-                true,
+                true, 2000,
                 ContextEngineProperties.DEFAULT_TELEMETRY_MAX_RECORDS,
                 ContextEngineProperties.DEFAULT_TELEMETRY_MAX_AGE_SECONDS);
     }
@@ -54,7 +54,7 @@ class BudgetPlannerTest {
                 ContextEngineProperties.DEFAULT_MIN_KNOWLEDGE_SCORE,
                 ContextEngineProperties.DEFAULT_MIN_DURABLE_MEMORY_SCORE,
                 ContextEngineProperties.DEFAULT_IMAGE_TOKEN_ESTIMATE,
-                true,
+                true, 2000,
                 ContextEngineProperties.DEFAULT_TELEMETRY_MAX_RECORDS,
                 ContextEngineProperties.DEFAULT_TELEMETRY_MAX_AGE_SECONDS);
     }
@@ -384,5 +384,67 @@ class BudgetPlannerTest {
                 assertThat(cb.allocatedTokens()).isZero();
             }
         }
+    }
+
+    // ── 4-arg plan() with explicit budget ─────────────
+
+    @Test
+    void fourArgPlanUsesExplicitBudget() {
+        var planner = new BudgetPlanner(defaultProps());
+        BudgetPlan plan = planner.plan(500, 200,
+                128_000, 4096);
+
+        assertThat(plan.totalAvailableTokens())
+                .isEqualTo(128_000 - 4096);
+        assertThat(plan.pressureMode())
+                .isEqualTo(PressureMode.NORMAL);
+    }
+
+    @Test
+    void fourArgPlanOverridesPropertiesBudget() {
+        var planner = new BudgetPlanner(defaultProps());
+        BudgetPlan plan = planner.plan(500, 200,
+                8_000, 2000);
+
+        assertThat(plan.totalAvailableTokens())
+                .isEqualTo(8_000 - 2000);
+    }
+
+    @Test
+    void fourArgPlanSmallBudgetTriggersEmergency() {
+        var planner = new BudgetPlanner(defaultProps());
+        BudgetPlan plan = planner.plan(500, 200,
+                5_000, 4096);
+
+        assertThat(plan.pressureMode())
+                .isEqualTo(PressureMode.EMERGENCY);
+    }
+
+    @Test
+    void fourArgPlanTightBudgetTriggersCompression() {
+        var planner = new BudgetPlanner(defaultProps());
+        int available = (int) (TOTAL_DROPPABLE_DEMAND / 0.78);
+        int totalBudget = available + 500 + 200 + 4096;
+        BudgetPlan plan = planner.plan(500, 200,
+                totalBudget, 4096);
+
+        assertThat(plan.pressureMode())
+                .isEqualTo(PressureMode.SOFT_COMPRESSION);
+    }
+
+    @Test
+    void twoArgPlanDelegatesToFourArg() {
+        var planner = new BudgetPlanner(defaultProps());
+        BudgetPlan twoArg = planner.plan(500, 200);
+        BudgetPlan fourArg = planner.plan(500, 200,
+                ContextEngineProperties.DEFAULT_TOTAL_CONTEXT_BUDGET,
+                ContextEngineProperties.DEFAULT_RESERVED_OUTPUT_BUDGET);
+
+        assertThat(twoArg.pressureMode())
+                .isEqualTo(fourArg.pressureMode());
+        assertThat(twoArg.totalAvailableTokens())
+                .isEqualTo(fourArg.totalAvailableTokens());
+        assertThat(twoArg.nonDroppableCost())
+                .isEqualTo(fourArg.nonDroppableCost());
     }
 }

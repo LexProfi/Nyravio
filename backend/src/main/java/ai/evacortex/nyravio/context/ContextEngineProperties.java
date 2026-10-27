@@ -31,6 +31,7 @@ public record ContextEngineProperties(
         double minimumDurableMemoryScore,
         int defaultImageTokenEstimate,
         boolean cacheAwareOrderingEnabled,
+        int toolDescriptionBudget,
         int telemetryMaxRecords,
         long telemetryMaxAgeSeconds
 ) {
@@ -46,6 +47,7 @@ public record ContextEngineProperties(
     static final double DEFAULT_MIN_KNOWLEDGE_SCORE = 0.3;
     static final double DEFAULT_MIN_DURABLE_MEMORY_SCORE = 0.2;
     static final int DEFAULT_IMAGE_TOKEN_ESTIMATE = 2000;
+    static final int DEFAULT_TOOL_DESCRIPTION_BUDGET = 2000;
     static final int DEFAULT_TELEMETRY_MAX_RECORDS = 200;
     static final long DEFAULT_TELEMETRY_MAX_AGE_SECONDS = 3600;
 
@@ -94,6 +96,9 @@ public record ContextEngineProperties(
         }
         if (defaultImageTokenEstimate <= 0) {
             defaultImageTokenEstimate = DEFAULT_IMAGE_TOKEN_ESTIMATE;
+        }
+        if (toolDescriptionBudget <= 0) {
+            toolDescriptionBudget = DEFAULT_TOOL_DESCRIPTION_BUDGET;
         }
         if (telemetryMaxRecords <= 0) {
             telemetryMaxRecords = DEFAULT_TELEMETRY_MAX_RECORDS;

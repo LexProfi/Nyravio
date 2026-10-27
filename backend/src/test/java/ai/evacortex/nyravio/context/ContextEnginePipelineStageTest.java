@@ -34,7 +34,7 @@ class ContextEnginePipelineStageTest {
         return new ContextEngineProperties(
                 false, 128_000, 4096, 20, 5,
                 0.70, 0.85, 0.95,
-                0.3, 0.3, 0.2, 2000, true,
+                0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
     }
 
@@ -42,7 +42,7 @@ class ContextEnginePipelineStageTest {
         return new ContextEngineProperties(
                 true, 128_000, 4096, 20, 5,
                 0.70, 0.85, 0.95,
-                0.3, 0.3, 0.2, 2000, true,
+                0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
     }
 
@@ -51,7 +51,7 @@ class ContextEnginePipelineStageTest {
         return new ContextEngineProperties(
                 true, totalBudget, 4096, 20, 5,
                 0.70, 0.85, 0.95,
-                0.3, 0.3, 0.2, 2000, true,
+                0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
     }
 
@@ -60,7 +60,7 @@ class ContextEnginePipelineStageTest {
         var planner = new BudgetPlanner(props);
         var buffer = new TelemetryRingBuffer(200, 3_600_000L);
         var assembler = new ContextAssembler(
-                props, planner, buffer, List.of());
+                props, planner, buffer, List.of(), null);
         return new ContextEnginePipelineStage(props, assembler);
     }
 
@@ -141,7 +141,8 @@ class ContextEnginePipelineStageTest {
         var props = disabledProps();
         var buffer = new TelemetryRingBuffer(200, 3_600_000L);
         var assembler = new ContextAssembler(
-                props, new BudgetPlanner(props), buffer, List.of());
+                props, new BudgetPlanner(props), buffer,
+                List.of(), null);
         var stg = new ContextEnginePipelineStage(props, assembler);
 
         stg.preDispatch(simpleRequest(), ROUTE);
@@ -154,7 +155,8 @@ class ContextEnginePipelineStageTest {
         var props = enabledProps();
         var buffer = new TelemetryRingBuffer(200, 3_600_000L);
         var assembler = new ContextAssembler(
-                props, new BudgetPlanner(props), buffer, List.of());
+                props, new BudgetPlanner(props), buffer,
+                List.of(), null);
         var stg = new ContextEnginePipelineStage(props, assembler);
 
         stg.preDispatch(simpleRequest(), ROUTE);

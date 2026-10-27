@@ -19,16 +19,23 @@ import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.RequestMetadata;
+import ai.evacortex.nyravio.model.ModelRepository;
+import ai.evacortex.nyravio.model.RegisteredModel;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 @Service
 public class ContextAssembler {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(ContextAssembler.class);
 
     static final String HARD_COMPRESSION_NOTE =
             "Note: significant context reduction applied."
@@ -45,17 +52,20 @@ public class ContextAssembler {
     private final BudgetPlanner planner;
     private final TelemetryRingBuffer telemetryBuffer;
     private final List<ContentProvider> providers;
+    private final ModelRepository modelRepository;
 
     public ContextAssembler(
             ContextEngineProperties properties,
             BudgetPlanner planner,
             TelemetryRingBuffer telemetryBuffer,
-            List<ContentProvider> providers) {
+            List<ContentProvider> providers,
+            ModelRepository modelRepository) {
         this.properties = properties;
         this.planner = planner;
         this.telemetryBuffer = telemetryBuffer;
         this.providers = providers != null
                 ? List.copyOf(providers) : List.of();
+        this.modelRepository = modelRepository;
     }
 
     public ChatCompletionRequest assemble(
@@ -84,8 +94,10 @@ public class ContextAssembler {
         int toolDescriptionTokens =
                 TokenEstimator.estimateToolDefinitions(request.tools());
 
-        BudgetPlan plan =
-                planner.plan(nonDroppableCost, toolDescriptionTokens);
+        BudgetPlan plan = planner.plan(
+                nonDroppableCost, toolDescriptionTokens,
+                context.contextWindow(),
+                context.reservedOutputTokens());
 
         List<ContentBlock> blocks =
                 buildBlocks(classified, plan, context);
@@ -125,15 +137,43 @@ public class ContextAssembler {
         String chatId = request.auxiliaryFields() != null
                 ? request.auxiliaryFields().get("chat_id") : null;
 
+        int effectiveContextBudget = resolveContextBudget(
+                route.tenantId(), request.modelIdentifier());
+
         return new AssemblyContext(
                 route.tenantId(),
                 userId,
                 projectId,
                 route.correlationId(),
                 request.modelIdentifier(),
-                properties.totalContextBudget(),
+                effectiveContextBudget,
                 properties.reservedOutputBudget(),
                 chatId);
+    }
+
+    int resolveContextBudget(String tenantId,
+                             String modelIdentifier) {
+        int globalBudget = properties.totalContextBudget();
+
+        if (modelRepository == null
+                || tenantId == null
+                || modelIdentifier == null) {
+            return globalBudget;
+        }
+
+        try {
+            return modelRepository
+                    .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
+                            tenantId, modelIdentifier)
+                    .map(RegisteredModel::getContextWindow)
+                    .filter(cw -> cw != null && cw > 0)
+                    .map(cw -> Math.min(cw, globalBudget))
+                    .orElse(globalBudget);
+        } catch (Exception e) {
+            log.debug("Failed to resolve model context window"
+                    + " for {}: {}", modelIdentifier, e.getMessage());
+            return globalBudget;
+        }
     }
 
     Map<ContentClass, List<MessageEntry>> classifyMessages(
@@ -600,7 +640,7 @@ public class ContextAssembler {
 
         var record = new AssemblyTelemetryRecord(
                 context.correlationId(),
-                null,
+                context.chatId(),
                 normalizeModelId(context.modelIdentifier()),
                 totalPromptTokens,
                 context.reservedOutputTokens(),

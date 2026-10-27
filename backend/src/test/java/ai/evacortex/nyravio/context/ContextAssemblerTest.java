@@ -15,6 +15,9 @@
 package ai.evacortex.nyravio.context;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
@@ -22,9 +25,12 @@ import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.llm.ToolDefinition;
+import ai.evacortex.nyravio.model.ModelRepository;
+import ai.evacortex.nyravio.model.RegisteredModel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class ContextAssemblerTest {
@@ -63,7 +69,7 @@ class ContextAssemblerTest {
         return new ContextEngineProperties(
                 true, totalBudget, 4096, 20, 5,
                 0.70, 0.85, 0.95,
-                0.3, 0.3, 0.2, 2000, true,
+                0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
     }
 
@@ -72,7 +78,7 @@ class ContextAssemblerTest {
         return new ContextEngineProperties(
                 true, totalBudget, 4096, turnLimit, chainLimit,
                 0.70, 0.85, 0.95,
-                0.3, 0.3, 0.2, 2000, true,
+                0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
     }
 
@@ -82,7 +88,8 @@ class ContextAssemblerTest {
                 p,
                 new BudgetPlanner(p),
                 new TelemetryRingBuffer(200, 3_600_000L),
-                List.of());
+                List.of(),
+                null);
     }
 
     private static ContextAssembler assembler(
@@ -92,7 +99,8 @@ class ContextAssemblerTest {
                 p,
                 new BudgetPlanner(p),
                 buffer,
-                List.of());
+                List.of(),
+                null);
     }
 
     private static ProviderRoute route() {
@@ -271,7 +279,7 @@ class ContextAssemblerTest {
         var p = new ContextEngineProperties(
                 true, 25_000, 4096, 20, 5,
                 0.70, 0.85, 0.95,
-                0.3, 0.3, 0.2, 2000, true,
+                0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
         var asm = assembler(p);
         var msgs = List.of(system("Sys"), user("Q"));
@@ -289,7 +297,7 @@ class ContextAssemblerTest {
         var p = new ContextEngineProperties(
                 true, 22_000, 4096, 20, 5,
                 0.70, 0.85, 0.95,
-                0.3, 0.3, 0.2, 2000, true,
+                0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
         var asm = assembler(p);
         var msgs = List.of(system("Sys"), user("Q"));
@@ -307,7 +315,7 @@ class ContextAssemblerTest {
         var p = new ContextEngineProperties(
                 true, 20_200, 4096, 20, 5,
                 0.70, 0.85, 0.95,
-                0.3, 0.3, 0.2, 2000, true,
+                0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
         var asm = assembler(p);
         var msgs = List.of(
@@ -332,7 +340,7 @@ class ContextAssemblerTest {
         var p = new ContextEngineProperties(
                 true, 20_200, 4096, 20, 5,
                 0.70, 0.85, 0.95,
-                0.3, 0.3, 0.2, 2000, true,
+                0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
         var asm = assembler(p);
         var msgs = List.of(
@@ -477,7 +485,7 @@ class ContextAssemblerTest {
         var p = new ContextEngineProperties(
                 true, 20_200, 4096, 20, 5,
                 0.70, 0.85, 0.95,
-                0.3, 0.3, 0.2, 2000, true,
+                0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
         var asm = assembler(p);
         var msgs = List.of(
@@ -517,7 +525,7 @@ class ContextAssemblerTest {
         var p = new ContextEngineProperties(
                 true, 22_000, 4096, 20, 5,
                 0.70, 0.85, 0.95,
-                0.3, 0.3, 0.2, 2000, true,
+                0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
         var asm = assembler(p);
         var msgs = List.of(system("Sys"), user("Q"));
@@ -691,7 +699,7 @@ class ContextAssemblerTest {
         var p = new ContextEngineProperties(
                 true, 22_000, 4096, 20, 5,
                 0.70, 0.85, 0.95,
-                0.3, 0.3, 0.2, 2000, true,
+                0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
         var asm = assembler(p);
         var msgs = List.of(system("Sys"), user("Q"));
@@ -931,7 +939,7 @@ class ContextAssemblerTest {
         var buffer = new TelemetryRingBuffer(200, 3_600_000L);
         var asm = new ContextAssembler(
                 p, new BudgetPlanner(p), buffer,
-                List.of(failingProvider));
+                List.of(failingProvider), null);
         var msgs = List.of(system("Sys"), user("Q"));
 
         ChatCompletionRequest result =
@@ -970,7 +978,7 @@ class ContextAssemblerTest {
         var asm = new ContextAssembler(
                 p, new BudgetPlanner(p),
                 new TelemetryRingBuffer(200, 3_600_000L),
-                List.of(capturingProvider));
+                List.of(capturingProvider), null);
         var msgs = List.of(system("Sys"), user("Q"));
 
         asm.assemble(request(msgs), route());
@@ -1050,7 +1058,7 @@ class ContextAssemblerTest {
         var p = new ContextEngineProperties(
                 true, 20_200, 4096, 2, 5,
                 0.70, 0.85, 0.95,
-                0.3, 0.3, 0.2, 2000, true,
+                0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
         var buffer = new TelemetryRingBuffer(200, 3_600_000L);
         var asm = assembler(p, buffer);
@@ -1127,5 +1135,258 @@ class ContextAssemblerTest {
         assertThat(result.messages())
                 .extracting(MessageEntry::content)
                 .contains(substantive);
+    }
+
+    // ── Model-aware budget resolution ──────────────────
+
+    @Test
+    void resolveContextBudgetUsesModelContextWindow() {
+        var p = props(128_000);
+        var model = new RegisteredModel(
+                "test-tenant", "owner", "GPT-4", "gpt-4");
+        model.setContextWindow(32_000);
+
+        ModelRepository repo = stubRepo(Optional.of(model));
+        var asm = new ContextAssembler(
+                p, new BudgetPlanner(p),
+                new TelemetryRingBuffer(200, 3_600_000L),
+                List.of(), repo);
+
+        int budget = asm.resolveContextBudget(
+                "test-tenant", "gpt-4");
+        assertThat(budget).isEqualTo(32_000);
+    }
+
+    @Test
+    void resolveContextBudgetCapsAtGlobalBudget() {
+        var p = props(16_000);
+        var model = new RegisteredModel(
+                "test-tenant", "owner", "GPT-4", "gpt-4");
+        model.setContextWindow(128_000);
+
+        ModelRepository repo = stubRepo(Optional.of(model));
+        var asm = new ContextAssembler(
+                p, new BudgetPlanner(p),
+                new TelemetryRingBuffer(200, 3_600_000L),
+                List.of(), repo);
+
+        int budget = asm.resolveContextBudget(
+                "test-tenant", "gpt-4");
+        assertThat(budget).isEqualTo(16_000);
+    }
+
+    @Test
+    void resolveContextBudgetFallsBackWhenModelNotFound() {
+        var p = props(128_000);
+        ModelRepository repo = stubRepo(Optional.empty());
+        var asm = new ContextAssembler(
+                p, new BudgetPlanner(p),
+                new TelemetryRingBuffer(200, 3_600_000L),
+                List.of(), repo);
+
+        int budget = asm.resolveContextBudget(
+                "test-tenant", "unknown-model");
+        assertThat(budget).isEqualTo(128_000);
+    }
+
+    @Test
+    void resolveContextBudgetFallsBackWhenNullContextWindow() {
+        var p = props(128_000);
+        var model = new RegisteredModel(
+                "test-tenant", "owner", "GPT-4", "gpt-4");
+        model.setContextWindow(null);
+
+        ModelRepository repo = stubRepo(Optional.of(model));
+        var asm = new ContextAssembler(
+                p, new BudgetPlanner(p),
+                new TelemetryRingBuffer(200, 3_600_000L),
+                List.of(), repo);
+
+        int budget = asm.resolveContextBudget(
+                "test-tenant", "gpt-4");
+        assertThat(budget).isEqualTo(128_000);
+    }
+
+    @Test
+    void resolveContextBudgetFallsBackWhenZeroContextWindow() {
+        var p = props(128_000);
+        var model = new RegisteredModel(
+                "test-tenant", "owner", "GPT-4", "gpt-4");
+        model.setContextWindow(0);
+
+        ModelRepository repo = stubRepo(Optional.of(model));
+        var asm = new ContextAssembler(
+                p, new BudgetPlanner(p),
+                new TelemetryRingBuffer(200, 3_600_000L),
+                List.of(), repo);
+
+        int budget = asm.resolveContextBudget(
+                "test-tenant", "gpt-4");
+        assertThat(budget).isEqualTo(128_000);
+    }
+
+    @Test
+    void resolveContextBudgetFallsBackWhenNegativeContextWindow() {
+        var p = props(128_000);
+        var model = new RegisteredModel(
+                "test-tenant", "owner", "GPT-4", "gpt-4");
+        model.setContextWindow(-1);
+
+        ModelRepository repo = stubRepo(Optional.of(model));
+        var asm = new ContextAssembler(
+                p, new BudgetPlanner(p),
+                new TelemetryRingBuffer(200, 3_600_000L),
+                List.of(), repo);
+
+        int budget = asm.resolveContextBudget(
+                "test-tenant", "gpt-4");
+        assertThat(budget).isEqualTo(128_000);
+    }
+
+    @Test
+    void resolveContextBudgetFallsBackWhenNullModelRepository() {
+        var p = props(128_000);
+        var asm = new ContextAssembler(
+                p, new BudgetPlanner(p),
+                new TelemetryRingBuffer(200, 3_600_000L),
+                List.of(), null);
+
+        int budget = asm.resolveContextBudget(
+                "test-tenant", "gpt-4");
+        assertThat(budget).isEqualTo(128_000);
+    }
+
+    @Test
+    void resolveContextBudgetFallsBackWhenNullTenantId() {
+        var p = props(128_000);
+        ModelRepository repo = stubRepo(Optional.empty());
+        var asm = new ContextAssembler(
+                p, new BudgetPlanner(p),
+                new TelemetryRingBuffer(200, 3_600_000L),
+                List.of(), repo);
+
+        int budget = asm.resolveContextBudget(null, "gpt-4");
+        assertThat(budget).isEqualTo(128_000);
+    }
+
+    @Test
+    void resolveContextBudgetFallsBackWhenNullModelId() {
+        var p = props(128_000);
+        ModelRepository repo = stubRepo(Optional.empty());
+        var asm = new ContextAssembler(
+                p, new BudgetPlanner(p),
+                new TelemetryRingBuffer(200, 3_600_000L),
+                List.of(), repo);
+
+        int budget = asm.resolveContextBudget(
+                "test-tenant", null);
+        assertThat(budget).isEqualTo(128_000);
+    }
+
+    @Test
+    void resolveContextBudgetFallsBackOnRepositoryException() {
+        var p = props(128_000);
+        ModelRepository repo = throwingRepo();
+        var asm = new ContextAssembler(
+                p, new BudgetPlanner(p),
+                new TelemetryRingBuffer(200, 3_600_000L),
+                List.of(), repo);
+
+        int budget = asm.resolveContextBudget(
+                "test-tenant", "gpt-4");
+        assertThat(budget).isEqualTo(128_000);
+    }
+
+    // ── Telemetry conversationId ───────────────────────
+
+    @Test
+    void telemetryRecordsConversationId() {
+        var p = props(128_000);
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = assembler(p, buffer);
+
+        var messages = List.of(
+                system("Sys"), user("Hello"));
+        var request = new ChatCompletionRequest(
+                "test-model", messages, false, null, null,
+                List.of(), null, null, null,
+                new RequestMetadata("u", "p", "c"),
+                Map.of("chat_id", "chat-42"));
+
+        asm.assemble(request, route());
+
+        AssemblyTelemetryRecord record =
+                buffer.recent(1).getFirst();
+        assertThat(record.conversationId()).isEqualTo("chat-42");
+    }
+
+    @Test
+    void telemetryConversationIdNullWhenNoChatId() {
+        var p = props(128_000);
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = assembler(p, buffer);
+
+        var messages = List.of(
+                system("Sys"), user("Hello"));
+        var request = new ChatCompletionRequest(
+                "test-model", messages, false, null, null,
+                List.of(), null, null, null,
+                new RequestMetadata("u", "p", "c"),
+                Map.of());
+
+        asm.assemble(request, route());
+
+        AssemblyTelemetryRecord record =
+                buffer.recent(1).getFirst();
+        assertThat(record.conversationId()).isNull();
+    }
+
+    // ── Model-aware budget E2E ────────────────────────
+
+    @Test
+    void assembleUsesModelContextWindowForBudgetPlanning() {
+        var p = props(128_000);
+        var model = new RegisteredModel(
+                "test-tenant", "owner", "GPT-4", "test-model");
+        model.setContextWindow(8_000);
+
+        ModelRepository repo = stubRepo(Optional.of(model));
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = new ContextAssembler(
+                p, new BudgetPlanner(p), buffer,
+                List.of(), repo);
+
+        var messages = List.of(
+                system("Sys"), user("Hello"));
+        var request = request(messages);
+        asm.assemble(request, route());
+
+        AssemblyTelemetryRecord record =
+                buffer.recent(1).getFirst();
+        assertThat(record.totalAvailableBudget())
+                .isEqualTo(8_000
+                        - ContextEngineProperties
+                        .DEFAULT_RESERVED_OUTPUT_BUDGET);
+    }
+
+    // ── Stub helpers ──────────────────────────────────
+
+    private static ModelRepository stubRepo(
+            Optional<RegisteredModel> result) {
+        ModelRepository repo = mock(ModelRepository.class);
+        when(repo
+                .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
+                        anyString(), anyString()))
+                .thenReturn(result);
+        return repo;
+    }
+
+    private static ModelRepository throwingRepo() {
+        ModelRepository repo = mock(ModelRepository.class);
+        when(repo
+                .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
+                        anyString(), anyString()))
+                .thenThrow(new RuntimeException("DB error"));
+        return repo;
     }
 }
