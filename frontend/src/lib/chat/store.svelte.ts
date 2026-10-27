@@ -56,9 +56,11 @@ let pendingApprovals: ApprovalRequest[] = $state([]);
 let activeTaskId: string | null = $state(null);
 let activeTaskState: string | null = $state(null);
 let taskSteps: TaskStepInfo[] = $state([]);
+let followUpSuggestions: string[] = $state([]);
 let abortController: AbortController | null = null;
 let titleUpdateSubscribed = false;
 let titleUpdateUnsubscribe: (() => void) | null = null;
+let suggestionsUnsubscribe: (() => void) | null = null;
 let taskEventUnsubscribes: (() => void)[] = [];
 let taskEventsSubscribed = false;
 let lastSentContent: string | null = null;
@@ -138,6 +140,15 @@ async function loadThreads(): Promise<void> {
 			const { threadId, title } = event.payload as { threadId: string; title: string };
 			threads = threads.map((t) => (t.id === threadId ? { ...t, title } : t));
 		});
+		suggestionsUnsubscribe = eventStore.subscribe('thread.suggestions_generated', (event) => {
+			const { threadId, suggestions } = event.payload as {
+				threadId: string;
+				suggestions: string[];
+			};
+			if (threadId === activeThreadId) {
+				followUpSuggestions = suggestions;
+			}
+		});
 	}
 	subscribeToTaskEvents();
 	if (isLoadingThreads) return;
@@ -171,6 +182,7 @@ async function loadMessages(threadId: string, force = false): Promise<void> {
 
 async function setActiveThread(threadId: string): Promise<void> {
 	activeThreadId = threadId;
+	followUpSuggestions = [];
 	await loadMessages(threadId);
 	artifactStore.loadArtifacts(threadId);
 }
@@ -203,6 +215,7 @@ async function sendMessage(
 	systemComponent?: string
 ): Promise<string> {
 	if (isStreaming) throw new Error('A message is already being streamed');
+	followUpSuggestions = [];
 
 	let targetThreadId = threadId ?? activeThreadId;
 
@@ -472,6 +485,7 @@ function stopStreaming(): void {
 	if (abortController) {
 		abortController.abort();
 	}
+	followUpSuggestions = [];
 }
 
 async function renameThread(threadId: string, title: string): Promise<void> {
@@ -572,6 +586,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	if (isStreaming) throw new Error('A message is already being streamed');
 	const threadId = activeThreadId;
 	if (!threadId) throw new Error('No active thread');
+	followUpSuggestions = [];
 
 	const messages = messagesCache.get(threadId) ?? [];
 	const targetIdx = messages.findIndex((m) => m.id === messageId);
@@ -824,6 +839,10 @@ function clearOnLogout(): void {
 		titleUpdateUnsubscribe();
 		titleUpdateUnsubscribe = null;
 	}
+	if (suggestionsUnsubscribe) {
+		suggestionsUnsubscribe();
+		suggestionsUnsubscribe = null;
+	}
 	titleUpdateSubscribed = false;
 	for (const unsub of taskEventUnsubscribes) {
 		unsub();
@@ -841,6 +860,7 @@ function clearOnLogout(): void {
 	lastSentThreadId = null;
 	lastSentFileIds = undefined;
 	lastRegenerateMessageId = null;
+	followUpSuggestions = [];
 	pendingApprovals = [];
 	messagesCache.clear();
 	streamingContent = '';
@@ -971,6 +991,9 @@ export const chatStore = {
 	get taskSteps(): TaskStepInfo[] {
 		return taskSteps;
 	},
+	get followUpSuggestions(): string[] {
+		return followUpSuggestions;
+	},
 	loadThreads,
 	loadMessages,
 	setActiveThread,
@@ -994,5 +1017,8 @@ export const chatStore = {
 	rejectToolCall,
 	cancelAllApprovals,
 	cancelAgentTask,
+	dismissSuggestions() {
+		followUpSuggestions = [];
+	},
 	clearOnLogout
 };

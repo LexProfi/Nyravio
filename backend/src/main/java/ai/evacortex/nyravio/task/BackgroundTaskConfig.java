@@ -16,6 +16,8 @@ package ai.evacortex.nyravio.task;
 
 import ai.evacortex.nyravio.admin.AdminConfigService;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -25,14 +27,22 @@ public record BackgroundTaskConfig(
         String externalTaskModel,
         String titleGenerationPrompt,
         int syncTimeoutSeconds,
-        int titleMaxOutputTokens
+        int titleMaxOutputTokens,
+        boolean followUpSuggestionsEnabled,
+        String followUpGenerationPrompt,
+        int followUpSuggestionMaxOutputTokens
 ) {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(BackgroundTaskConfig.class);
 
     static final String CONFIG_KEY = "background-tasks";
 
     static final boolean DEFAULT_AUTO_TITLING_ENABLED = true;
+    static final boolean DEFAULT_FOLLOW_UP_ENABLED = true;
     static final int DEFAULT_SYNC_TIMEOUT_SECONDS = 5;
     static final int DEFAULT_TITLE_MAX_TOKENS = 100;
+    static final int DEFAULT_FOLLOW_UP_MAX_TOKENS = 200;
 
     static final String DEFAULT_TITLE_PROMPT = """
             You generate short conversation titles.
@@ -47,12 +57,29 @@ public record BackgroundTaskConfig(
             - Use the same language as the conversation
             - Capture the main topic, not a summary""";
 
+    static final String DEFAULT_FOLLOW_UP_PROMPT = """
+            You suggest follow-up questions for a conversation.
+
+            Rules:
+            - Output valid JSON: {"questions": ["Question one?", "Question two?"]}
+            - Produce 1 to 3 questions
+            - Each question must be under 10 words
+            - Questions should be natural follow-ups the user might ask next
+            - Use the same language as the conversation
+            - Do not repeat what was already discussed
+            - Do not ask meta questions about the conversation itself""";
+
     static final String FIELD_AUTO_TITLING_ENABLED = "autoTitlingEnabled";
     static final String FIELD_LOCAL_TASK_MODEL = "localTaskModel";
     static final String FIELD_EXTERNAL_TASK_MODEL = "externalTaskModel";
     static final String FIELD_TITLE_GENERATION_PROMPT = "titleGenerationPrompt";
     static final String FIELD_SYNC_TIMEOUT_SECONDS = "syncTimeoutSeconds";
     static final String FIELD_TITLE_MAX_OUTPUT_TOKENS = "titleMaxOutputTokens";
+    static final String FIELD_FOLLOW_UP_ENABLED = "followUpSuggestionsEnabled";
+    static final String FIELD_FOLLOW_UP_GENERATION_PROMPT =
+            "followUpGenerationPrompt";
+    static final String FIELD_FOLLOW_UP_MAX_OUTPUT_TOKENS =
+            "followUpSuggestionMaxOutputTokens";
 
     static BackgroundTaskConfig resolve(AdminConfigService adminConfigService,
                                         ObjectMapper objectMapper) {
@@ -72,8 +99,16 @@ public record BackgroundTaskConfig(
                     intOr(config, FIELD_SYNC_TIMEOUT_SECONDS,
                             DEFAULT_SYNC_TIMEOUT_SECONDS),
                     intOr(config, FIELD_TITLE_MAX_OUTPUT_TOKENS,
-                            DEFAULT_TITLE_MAX_TOKENS));
+                            DEFAULT_TITLE_MAX_TOKENS),
+                    booleanOr(config, FIELD_FOLLOW_UP_ENABLED,
+                            DEFAULT_FOLLOW_UP_ENABLED),
+                    textOr(config, FIELD_FOLLOW_UP_GENERATION_PROMPT,
+                            DEFAULT_FOLLOW_UP_PROMPT),
+                    intOr(config, FIELD_FOLLOW_UP_MAX_OUTPUT_TOKENS,
+                            DEFAULT_FOLLOW_UP_MAX_TOKENS));
         } catch (Exception e) {
+            log.warn("Failed to resolve background task config, "
+                    + "using defaults: {}", e.getMessage());
             return defaults();
         }
     }
@@ -85,7 +120,10 @@ public record BackgroundTaskConfig(
                 null,
                 DEFAULT_TITLE_PROMPT,
                 DEFAULT_SYNC_TIMEOUT_SECONDS,
-                DEFAULT_TITLE_MAX_TOKENS);
+                DEFAULT_TITLE_MAX_TOKENS,
+                DEFAULT_FOLLOW_UP_ENABLED,
+                DEFAULT_FOLLOW_UP_PROMPT,
+                DEFAULT_FOLLOW_UP_MAX_TOKENS);
     }
 
     private static boolean booleanOr(JsonNode node, String field,

@@ -173,6 +173,42 @@ class BackgroundTaskConfigTest {
     }
 
     @Test
+    void defaultsFollowUpFieldsWhenAbsent() {
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.empty());
+
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        assertThat(config.followUpSuggestionsEnabled())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_FOLLOW_UP_ENABLED);
+        assertThat(config.followUpGenerationPrompt())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_FOLLOW_UP_PROMPT);
+        assertThat(config.followUpSuggestionMaxOutputTokens())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_FOLLOW_UP_MAX_TOKENS);
+    }
+
+    @Test
+    void resolvesFollowUpFieldsFromAdminConfig() {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put(BackgroundTaskConfig.FIELD_FOLLOW_UP_ENABLED, false);
+        node.put(BackgroundTaskConfig.FIELD_FOLLOW_UP_GENERATION_PROMPT,
+                "Custom follow-up prompt");
+        node.put(BackgroundTaskConfig.FIELD_FOLLOW_UP_MAX_OUTPUT_TOKENS, 300);
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(node));
+
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        assertThat(config.followUpSuggestionsEnabled()).isFalse();
+        assertThat(config.followUpGenerationPrompt())
+                .isEqualTo("Custom follow-up prompt");
+        assertThat(config.followUpSuggestionMaxOutputTokens())
+                .isEqualTo(300);
+    }
+
+    @Test
     void wrongTypedValuesKeepDefaults() {
         ObjectNode node = objectMapper.createObjectNode();
         node.put(BackgroundTaskConfig.FIELD_AUTO_TITLING_ENABLED, "not-a-boolean");

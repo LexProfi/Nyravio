@@ -26,6 +26,8 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
 
     Page<ChatMessage> findAllByThreadIdOrderByCreatedAtAsc(String threadId, Pageable pageable);
 
+    Page<ChatMessage> findAllByThreadIdOrderByCreatedAtDesc(String threadId, Pageable pageable);
+
     long countByThreadIdAndTenantId(String threadId, String tenantId);
 
     void deleteAllByThreadId(String threadId);

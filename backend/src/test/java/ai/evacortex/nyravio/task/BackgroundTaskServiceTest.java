@@ -302,7 +302,8 @@ class BackgroundTaskServiceTest {
     void resolveModelLocalPreferred() {
         BackgroundTaskConfig config = new BackgroundTaskConfig(
                 true, "local-model", "external-model",
-                "prompt", 5, 100);
+                "prompt", 5, 100,
+                true, "follow-up prompt", 200);
 
         assertThat(BackgroundTaskService.resolveModel(config, "chat-model"))
                 .isEqualTo("local-model");
@@ -312,7 +313,8 @@ class BackgroundTaskServiceTest {
     void resolveModelExternalWhenNoLocal() {
         BackgroundTaskConfig config = new BackgroundTaskConfig(
                 true, null, "external-model",
-                "prompt", 5, 100);
+                "prompt", 5, 100,
+                true, "follow-up prompt", 200);
 
         assertThat(BackgroundTaskService.resolveModel(config, "chat-model"))
                 .isEqualTo("external-model");
@@ -321,7 +323,8 @@ class BackgroundTaskServiceTest {
     @Test
     void resolveModelFallsToChatModel() {
         BackgroundTaskConfig config = new BackgroundTaskConfig(
-                true, null, null, "prompt", 5, 100);
+                true, null, null, "prompt", 5, 100,
+                true, "follow-up prompt", 200);
 
         assertThat(BackgroundTaskService.resolveModel(config, "chat-model"))
                 .isEqualTo("chat-model");
@@ -330,7 +333,8 @@ class BackgroundTaskServiceTest {
     @Test
     void resolveModelNullWhenNoneConfigured() {
         BackgroundTaskConfig config = new BackgroundTaskConfig(
-                true, null, null, "prompt", 5, 100);
+                true, null, null, "prompt", 5, 100,
+                true, "follow-up prompt", 200);
 
         assertThat(BackgroundTaskService.resolveModel(config, null)).isNull();
     }
@@ -454,6 +458,164 @@ class BackgroundTaskServiceTest {
                 any(), any(), any(), any());
     }
 
+    @Test
+    void followUpReturnsQuestions() {
+        setupDefaultConfig();
+        setupMessagesDesc(
+                userMessage("What is Docker?"),
+                assistantMessage("Docker is a containerization platform."));
+        setupLlmResponse(
+                "{\"questions\": [\"How do I install Docker?\", "
+                        + "\"What are Docker images?\"]}");
+
+        List<String> result = service.generateFollowUpSuggestions(
+                THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
+
+        assertThat(result).containsExactly(
+                "How do I install Docker?",
+                "What are Docker images?");
+    }
+
+    @Test
+    void followUpDisabledReturnsEmpty() {
+        ObjectNode config = objectMapper.createObjectNode();
+        config.put(BackgroundTaskConfig.FIELD_FOLLOW_UP_ENABLED, false);
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(config));
+
+        List<String> result = service.generateFollowUpSuggestions(
+                THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
+
+        assertThat(result).isEmpty();
+        verify(messageRepository, never())
+                .findAllByThreadIdOrderByCreatedAtDesc(any(), any());
+    }
+
+    @Test
+    void followUpMalformedJsonReturnsEmpty() {
+        setupDefaultConfig();
+        setupMessagesDesc(userMessage("Hello"));
+        setupLlmResponse("not valid json");
+
+        List<String> result = service.generateFollowUpSuggestions(
+                THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
+
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    void followUpNoMessagesReturnsEmpty() {
+        setupDefaultConfig();
+        when(messageRepository.findAllByThreadIdOrderByCreatedAtDesc(
+                eq(THREAD_ID), any(Pageable.class)))
+                .thenReturn(Page.empty());
+
+        List<String> result = service.generateFollowUpSuggestions(
+                THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
+
+        assertThat(result).isEmpty();
+        verify(completionService, never()).complete(any());
+    }
+
+    @Test
+    void followUpLlmErrorReturnsEmpty() {
+        setupDefaultConfig();
+        setupMessagesDesc(
+                userMessage("What is Docker?"),
+                assistantMessage("Docker is a containerization platform."));
+        when(completionService.complete(any()))
+                .thenReturn(Flux.error(
+                        new RuntimeException("Provider unavailable")));
+
+        List<String> result = service.generateFollowUpSuggestions(
+                THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
+
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    void followUpNullModelReturnsEmpty() {
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.empty());
+        setupMessagesDesc(userMessage("Hello"));
+
+        List<String> result = service.generateFollowUpSuggestions(
+                THREAD_ID, TENANT_ID, OWNER_ID, null);
+
+        assertThat(result).isEmpty();
+        verify(completionService, never()).complete(any());
+    }
+
+    @Test
+    void followUpUsesFollowUpPromptNotTitlePrompt() {
+        setupDefaultConfig();
+        setupMessagesDesc(userMessage("Test content"));
+        setupLlmResponse("{\"questions\": [\"Q?\"]}");
+
+        service.generateFollowUpSuggestions(
+                THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
+
+        ArgumentCaptor<ChatCompletionRequest> captor =
+                ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(completionService).complete(captor.capture());
+
+        ChatCompletionRequest req = captor.getValue();
+        assertThat(req.messages().get(0).content())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_FOLLOW_UP_PROMPT);
+        assertThat(req.maxOutputTokens())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_FOLLOW_UP_MAX_TOKENS);
+    }
+
+    @Test
+    void buildContentForFollowUpIncludesRoleLabels() {
+        List<ChatMessage> messages = List.of(
+                userMessage("How does Docker work?"),
+                assistantMessage("Docker uses containers."));
+
+        String content = BackgroundTaskService
+                .buildContentForFollowUp(messages);
+
+        assertThat(content)
+                .contains("User: How does Docker work?")
+                .contains("Assistant: Docker uses containers.");
+    }
+
+    @Test
+    void buildContentForFollowUpSkipsToolAndSystemMessages() {
+        ChatMessage tool = new ChatMessage(
+                THREAD_ID, TENANT_ID,
+                MessageRole.TOOL, "Tool output", "text/plain");
+        ChatMessage system = new ChatMessage(
+                THREAD_ID, TENANT_ID,
+                MessageRole.SYSTEM, "System prompt", "text/plain");
+
+        String result = BackgroundTaskService
+                .buildContentForFollowUp(List.of(
+                        userMessage("Question"),
+                        tool,
+                        system,
+                        assistantMessage("Answer")));
+
+        assertThat(result)
+                .isEqualTo("User: Question\n\nAssistant: Answer");
+    }
+
+    @Test
+    void buildContentForFollowUpSkipsBlankMessages() {
+        ChatMessage nullContent = new ChatMessage(
+                THREAD_ID, TENANT_ID,
+                MessageRole.USER, null, "text/plain");
+        ChatMessage blankContent = new ChatMessage(
+                THREAD_ID, TENANT_ID,
+                MessageRole.ASSISTANT, "   ", "text/plain");
+
+        String result = BackgroundTaskService
+                .buildContentForFollowUp(List.of(
+                        nullContent, blankContent));
+
+        assertThat(result).isNull();
+    }
+
     private void setupDefaultConfig() {
         when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
                 .thenReturn(Optional.empty());
@@ -464,6 +626,15 @@ class BackgroundTaskServiceTest {
         when(messageRepository.findAllByThreadIdOrderByCreatedAtAsc(
                 eq(THREAD_ID), any(Pageable.class)))
                 .thenReturn(page);
+    }
+
+    private void setupMessagesDesc(ChatMessage... msgs) {
+        List<ChatMessage> reversed = new java.util.ArrayList<>(List.of(msgs));
+        java.util.Collections.reverse(reversed);
+        Page<ChatMessage> descPage = new PageImpl<>(reversed);
+        when(messageRepository.findAllByThreadIdOrderByCreatedAtDesc(
+                eq(THREAD_ID), any(Pageable.class)))
+                .thenReturn(descPage);
     }
 
     private void setupLlmResponse(String text) {

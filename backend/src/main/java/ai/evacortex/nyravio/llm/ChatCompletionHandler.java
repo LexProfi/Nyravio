@@ -24,6 +24,8 @@ import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.chat.MessageService;
 import ai.evacortex.nyravio.chat.ThreadService;
 import ai.evacortex.nyravio.chat.ChatMessage;
+import ai.evacortex.nyravio.event.EventPublisher;
+import ai.evacortex.nyravio.event.EventTarget;
 import ai.evacortex.nyravio.task.BackgroundTaskService;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import ai.evacortex.nyravio.upload.FileUpload;
@@ -64,6 +66,7 @@ public class ChatCompletionHandler {
     private final ThreadService threadService;
     private final ArtifactService artifactService;
     private final ArtifactDetectionOperator artifactDetector;
+    private final EventPublisher eventPublisher;
 
     public ChatCompletionHandler(MessageService messageService,
                                  MessageRepository messageRepository,
@@ -72,7 +75,8 @@ public class ChatCompletionHandler {
                                  BackgroundTaskService backgroundTaskService,
                                  ThreadService threadService,
                                  ArtifactService artifactService,
-                                 ArtifactDetectionOperator artifactDetector) {
+                                 ArtifactDetectionOperator artifactDetector,
+                                 EventPublisher eventPublisher) {
         this.messageService = messageService;
         this.messageRepository = messageRepository;
         this.attachmentRepository = attachmentRepository;
@@ -81,6 +85,7 @@ public class ChatCompletionHandler {
         this.threadService = threadService;
         this.artifactService = artifactService;
         this.artifactDetector = artifactDetector;
+        this.eventPublisher = eventPublisher;
     }
 
     public Flux<StreamEvent> wrapWithPersistence(Flux<StreamEvent> events,
@@ -112,6 +117,8 @@ public class ChatCompletionHandler {
                         persistArtifacts(accumulator, chatId, tenantId,
                                 ownerId, messageId);
                         triggerAutoTitleIfNeeded(chatId, tenantId,
+                                ownerId, modelId);
+                        triggerFollowUpSuggestions(chatId, tenantId,
                                 ownerId, modelId);
                     } catch (Exception e) {
                         log.warn("Post-stream persistence failed "
@@ -223,6 +230,27 @@ public class ChatCompletionHandler {
                     chatId, tenantId, ownerId, modelId);
         } catch (Exception e) {
             log.warn("Auto-title trigger failed (chatId={}): {}",
+                    chatId, e.getMessage());
+        }
+    }
+
+    private void triggerFollowUpSuggestions(String chatId,
+                                               String tenantId,
+                                               String ownerId,
+                                               String modelId) {
+        try {
+            List<String> suggestions = backgroundTaskService
+                    .generateFollowUpSuggestions(
+                            chatId, tenantId, ownerId, modelId);
+            if (!suggestions.isEmpty()) {
+                eventPublisher.publish(tenantId,
+                        "thread.suggestions_generated",
+                        Map.of("threadId", chatId,
+                                "suggestions", suggestions),
+                        EventTarget.forUser(ownerId));
+            }
+        } catch (Exception e) {
+            log.warn("Follow-up suggestions failed (chatId={}): {}",
                     chatId, e.getMessage());
         }
     }

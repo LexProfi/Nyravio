@@ -30,6 +30,8 @@ import ai.evacortex.nyravio.llm.SamplingParameters;
 import ai.evacortex.nyravio.llm.StreamEvent;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -47,6 +49,7 @@ public class BackgroundTaskService {
 
     static final double DEFAULT_TEMPERATURE = 0.3;
     static final int FIRST_MESSAGES_PAGE_SIZE = 2;
+    static final int FOLLOW_UP_CONTEXT_PAGE_SIZE = 6;
     static final int FALLBACK_TITLE_MAX_LENGTH =
             TitleOutputParser.TITLE_MAX_LENGTH;
 
@@ -157,6 +160,76 @@ public class BackgroundTaskService {
         });
     }
 
+    public List<String> generateFollowUpSuggestions(
+            String threadId, String tenantId,
+            String ownerId, String chatModelId) {
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        if (!config.followUpSuggestionsEnabled()) {
+            return List.of();
+        }
+
+        List<ChatMessage> recentDesc = messageRepository
+                .findAllByThreadIdOrderByCreatedAtDesc(
+                        threadId,
+                        PageRequest.of(0, FOLLOW_UP_CONTEXT_PAGE_SIZE))
+                .getContent();
+
+        if (recentDesc.isEmpty()) {
+            return List.of();
+        }
+
+        List<ChatMessage> messages = new ArrayList<>(recentDesc);
+        Collections.reverse(messages);
+
+        String conversationContent =
+                buildContentForFollowUp(messages);
+        if (conversationContent == null) {
+            return List.of();
+        }
+
+        String modelId = resolveModel(config, chatModelId);
+        if (modelId == null) {
+            return List.of();
+        }
+
+        String rawOutput = callLlmForFollowUp(
+                config, modelId, conversationContent);
+        return FollowUpOutputParser.parse(rawOutput, objectMapper);
+    }
+
+    private String callLlmForFollowUp(BackgroundTaskConfig config,
+                                       String modelId,
+                                       String userContent) {
+        List<MessageEntry> messages = List.of(
+                new MessageEntry(LlmRole.SYSTEM,
+                        config.followUpGenerationPrompt(), null, null),
+                new MessageEntry(LlmRole.USER,
+                        userContent, null, null));
+
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                modelId, messages, true,
+                new SamplingParameters(DEFAULT_TEMPERATURE,
+                        null, null, null, null, null),
+                config.followUpSuggestionMaxOutputTokens(),
+                null, null, null, null, null, null);
+
+        try {
+            return completionService.complete(request)
+                    .ofType(StreamEvent.ContentDelta.class)
+                    .map(StreamEvent.ContentDelta::text)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.joining())
+                    .block(Duration.ofSeconds(
+                            config.syncTimeoutSeconds()));
+        } catch (Exception e) {
+            log.warn("LLM follow-up generation call failed: {}",
+                    e.getMessage());
+            return null;
+        }
+    }
+
     private String callLlmForTitle(BackgroundTaskConfig config,
                                    String modelId,
                                    String userContent) {
@@ -195,6 +268,25 @@ public class BackgroundTaskService {
                     sb.append("\n\n");
                 }
                 sb.append(msg.getContent());
+            }
+        }
+        return sb.isEmpty() ? null : sb.toString();
+    }
+
+    static String buildContentForFollowUp(List<ChatMessage> messages) {
+        StringBuilder sb = new StringBuilder();
+        for (ChatMessage msg : messages) {
+            if (msg.getRole() != MessageRole.USER
+                    && msg.getRole() != MessageRole.ASSISTANT) {
+                continue;
+            }
+            if (msg.getContent() != null && !msg.getContent().isBlank()) {
+                if (!sb.isEmpty()) {
+                    sb.append("\n\n");
+                }
+                String roleLabel = msg.getRole() == MessageRole.USER
+                        ? "User" : "Assistant";
+                sb.append(roleLabel).append(": ").append(msg.getContent());
             }
         }
         return sb.isEmpty() ? null : sb.toString();

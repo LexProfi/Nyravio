@@ -29,6 +29,7 @@
 	import ChatComposer from '#lib/components/ChatComposer.svelte';
 	import ChatSearchBar from '#lib/components/ChatSearchBar.svelte';
 	import ScrollToBottom from '#lib/components/ScrollToBottom.svelte';
+	import SuggestionChips from '#lib/components/SuggestionChips.svelte';
 	import Spinner from '#lib/components/Spinner.svelte';
 	import StreamingError from '#lib/errors/StreamingError.svelte';
 	import AgentTaskProgress from '#lib/components/AgentTaskProgress.svelte';
@@ -492,6 +493,14 @@
 				{/if}
 
 				<ScrollToBottom visible={!isAtBottom} {unreadCount} onclick={handleScrollToBottom} />
+			{/if}
+
+			{#if chatStore.followUpSuggestions.length > 0 && !chatStore.isStreaming}
+				<SuggestionChips
+					suggestions={chatStore.followUpSuggestions}
+					onselect={(text) => handleSend(text)}
+					ondismiss={() => chatStore.dismissSuggestions()}
+				/>
 			{/if}
 
 			<ChatComposer

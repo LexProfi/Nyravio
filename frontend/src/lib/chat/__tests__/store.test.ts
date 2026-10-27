@@ -459,3 +459,32 @@ describe('chatStore.deleteThread', () => {
 		expect(chatStore.threads).toHaveLength(0);
 	});
 });
+
+describe('chatStore.followUpSuggestions', () => {
+	it('starts with empty suggestions', async () => {
+		fetchMock.mockResolvedValue(mockFetchJson(mockPageResponse([])));
+		const { chatStore } = await import('../store.svelte');
+		expect(chatStore.followUpSuggestions).toEqual([]);
+	});
+
+	it('dismissSuggestions resets to empty', async () => {
+		fetchMock.mockResolvedValue(mockFetchJson(mockPageResponse([])));
+		const { chatStore } = await import('../store.svelte');
+		chatStore.dismissSuggestions();
+		expect(chatStore.followUpSuggestions).toEqual([]);
+	});
+
+	it('clearOnLogout resets followUpSuggestions', async () => {
+		fetchMock.mockResolvedValue(mockFetchJson(mockPageResponse([])));
+		const { chatStore } = await import('../store.svelte');
+		chatStore.clearOnLogout();
+		expect(chatStore.followUpSuggestions).toEqual([]);
+	});
+
+	it('setActiveThread clears suggestions', async () => {
+		fetchMock.mockResolvedValue(mockFetchJson(mockPageResponse([])));
+		const { chatStore } = await import('../store.svelte');
+		await chatStore.setActiveThread('t1');
+		expect(chatStore.followUpSuggestions).toEqual([]);
+	});
+});

@@ -33,6 +33,7 @@ import ai.evacortex.nyravio.chat.MessageRepository;
 import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.chat.MessageService;
 import ai.evacortex.nyravio.chat.ThreadService;
+import ai.evacortex.nyravio.event.EventPublisher;
 import ai.evacortex.nyravio.task.BackgroundTaskService;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import java.util.List;
@@ -61,6 +62,7 @@ class ChatCompletionHandlerTest {
     @Mock private BackgroundTaskService backgroundTaskService;
     @Mock private ThreadService threadService;
     @Mock private ArtifactService artifactService;
+    @Mock private EventPublisher eventPublisher;
 
     private ChatCompletionHandler handler;
 
@@ -70,7 +72,8 @@ class ChatCompletionHandlerTest {
                 messageService, messageRepository,
                 attachmentRepository, fileUploadRepository,
                 backgroundTaskService, threadService,
-                artifactService, new ArtifactDetectionOperator());
+                artifactService, new ArtifactDetectionOperator(),
+                eventPublisher);
     }
 
     @Test
@@ -532,6 +535,89 @@ class ChatCompletionHandlerTest {
                 .indexOf(MessageRole.ASSISTANT);
         assertThat(metadataCaptor.getAllValues().get(assistantIdx))
                 .isNull();
+    }
+
+    @Test
+    void followUpSuggestionsTriggeredOnComplete() {
+        ChatCompletionRequest request = requestWithChatId("Hello");
+        stubUserMessageCreation();
+        stubAssistantMessageCreation();
+        when(messageRepository.countByThreadIdAndTenantId(CHAT_ID, TENANT_ID))
+                .thenReturn(0L);
+        when(backgroundTaskService.generateFollowUpSuggestions(
+                CHAT_ID, TENANT_ID, OWNER_ID, MODEL_ID))
+                .thenReturn(List.of("What else?", "Tell me more?"));
+
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.ContentDelta("Hi!"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        StepVerifier.create(handler.wrapWithPersistence(
+                        source, request, TENANT_ID, OWNER_ID))
+                .expectNextCount(2)
+                .verifyComplete();
+
+        verify(backgroundTaskService, timeout(2000))
+                .generateFollowUpSuggestions(
+                        CHAT_ID, TENANT_ID, OWNER_ID, MODEL_ID);
+        verify(eventPublisher, timeout(2000))
+                .publish(eq(TENANT_ID),
+                        eq("thread.suggestions_generated"),
+                        any(Map.class),
+                        any());
+    }
+
+    @Test
+    void followUpSuggestionsEmptyDoesNotPublish() {
+        ChatCompletionRequest request = requestWithChatId("Hello");
+        stubUserMessageCreation();
+        stubAssistantMessageCreation();
+        when(messageRepository.countByThreadIdAndTenantId(CHAT_ID, TENANT_ID))
+                .thenReturn(0L);
+        when(backgroundTaskService.generateFollowUpSuggestions(
+                CHAT_ID, TENANT_ID, OWNER_ID, MODEL_ID))
+                .thenReturn(List.of());
+
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.ContentDelta("Hi!"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        StepVerifier.create(handler.wrapWithPersistence(
+                        source, request, TENANT_ID, OWNER_ID))
+                .expectNextCount(2)
+                .verifyComplete();
+
+        verify(backgroundTaskService, timeout(2000))
+                .generateFollowUpSuggestions(
+                        CHAT_ID, TENANT_ID, OWNER_ID, MODEL_ID);
+        verify(eventPublisher, after(500).never())
+                .publish(any(), eq("thread.suggestions_generated"),
+                        any(), any());
+    }
+
+    @Test
+    void followUpSuggestionsExceptionDoesNotBreakStream() {
+        ChatCompletionRequest request = requestWithChatId("Hello");
+        stubUserMessageCreation();
+        stubAssistantMessageCreation();
+        when(messageRepository.countByThreadIdAndTenantId(CHAT_ID, TENANT_ID))
+                .thenReturn(0L);
+        when(backgroundTaskService.generateFollowUpSuggestions(
+                CHAT_ID, TENANT_ID, OWNER_ID, MODEL_ID))
+                .thenThrow(new RuntimeException("Follow-up error"));
+
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.ContentDelta("Hi!"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        StepVerifier.create(handler.wrapWithPersistence(
+                        source, request, TENANT_ID, OWNER_ID))
+                .expectNextCount(2)
+                .verifyComplete();
+
+        verify(backgroundTaskService, timeout(2000))
+                .generateFollowUpSuggestions(
+                        CHAT_ID, TENANT_ID, OWNER_ID, MODEL_ID);
     }
 
     private ChatCompletionRequest requestWithChatId(String userContent) {
