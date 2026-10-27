@@ -174,6 +174,9 @@ public class ChatCompletionHandler {
         if (!accumulator.hasContent() && !accumulator.hasArtifacts()) {
             return null;
         }
+        String metadata = accumulator.getAgentTaskId() != null
+                ? buildAgentMetadataJson(accumulator.getAgentTaskId())
+                : null;
         ChatMessage message = messageService.createMessage(chatId, tenantId,
                 ownerId, MessageRole.ASSISTANT,
                 accumulator.getContent(), null,
@@ -182,7 +185,7 @@ public class ChatCompletionHandler {
                 accumulator.getFinishReason() != null
                         ? accumulator.getFinishReason().name()
                                 .toLowerCase(Locale.ROOT) : null,
-                null);
+                metadata);
         return message != null ? message.getId() : null;
     }
 
@@ -222,6 +225,25 @@ public class ChatCompletionHandler {
             log.warn("Auto-title trigger failed (chatId={}): {}",
                     chatId, e.getMessage());
         }
+    }
+
+    private static String buildAgentMetadataJson(String taskId) {
+        StringBuilder sb = new StringBuilder(64);
+        sb.append("{\"taskId\":\"");
+        for (int i = 0; i < taskId.length(); i++) {
+            char c = taskId.charAt(i);
+            if (c == '"') {
+                sb.append("\\\"");
+            } else if (c == '\\') {
+                sb.append("\\\\");
+            } else if (c < 0x20) {
+                sb.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
+            } else {
+                sb.append(c);
+            }
+        }
+        sb.append("\",\"agentMode\":true}");
+        return sb.toString();
     }
 
     static String extractChatId(ChatCompletionRequest request) {

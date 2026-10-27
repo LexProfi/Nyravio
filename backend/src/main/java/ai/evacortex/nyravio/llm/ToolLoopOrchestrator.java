@@ -371,7 +371,7 @@ public class ToolLoopOrchestrator {
                 original.auxiliaryFields());
     }
 
-    static String serializeToolCallsForHistory(
+    public static String serializeToolCallsForHistory(
             List<AccumulatedToolCall> calls) {
         StringBuilder sb = new StringBuilder("[");
         for (int i = 0; i < calls.size(); i++) {

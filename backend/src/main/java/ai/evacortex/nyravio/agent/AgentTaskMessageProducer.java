@@ -1,0 +1,208 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.agent;
+
+import ai.evacortex.nyravio.chat.MessageRole;
+import ai.evacortex.nyravio.chat.MessageService;
+import ai.evacortex.nyravio.llm.AccumulatedToolCall;
+import ai.evacortex.nyravio.llm.StatusPhase;
+import ai.evacortex.nyravio.llm.StreamEvent;
+import ai.evacortex.nyravio.llm.ToolCallAccumulator;
+import ai.evacortex.nyravio.llm.ToolLoopOrchestrator;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+final class AgentTaskMessageProducer {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(AgentTaskMessageProducer.class);
+    private static final String TOOL_EXECUTION_COMPLETED =
+            "Tool execution completed";
+
+    private final MessageService messageService;
+    private final String threadId;
+    private final String tenantId;
+    private final String ownerId;
+    private final String taskId;
+    private final String modelId;
+    private final int maxToolCallsPerIteration;
+
+    private ToolCallAccumulator currentAccumulator;
+    private final List<StreamEvent.ToolResultEvent> pendingResults =
+            new ArrayList<>();
+    private final StringBuilder iterationContent = new StringBuilder();
+    private final AtomicInteger messageSequence = new AtomicInteger(0);
+    private boolean hasToolCallsThisIteration;
+
+    AgentTaskMessageProducer(MessageService messageService,
+                             String threadId, String tenantId,
+                             String ownerId, String taskId,
+                             String modelId,
+                             int maxToolCallsPerIteration) {
+        this.messageService = messageService;
+        this.threadId = threadId;
+        this.tenantId = tenantId;
+        this.ownerId = ownerId;
+        this.taskId = taskId;
+        this.modelId = modelId;
+        this.maxToolCallsPerIteration = maxToolCallsPerIteration;
+        this.currentAccumulator =
+                new ToolCallAccumulator(maxToolCallsPerIteration);
+    }
+
+    void observe(StreamEvent event) {
+        switch (event) {
+            case StreamEvent.ToolCallDelta delta -> {
+                hasToolCallsThisIteration = true;
+                currentAccumulator.observe(event);
+            }
+            case StreamEvent.ToolResultEvent result ->
+                    pendingResults.add(result);
+            case StreamEvent.ContentDelta delta -> {
+                if (!hasToolCallsThisIteration) {
+                    iterationContent.append(delta.text());
+                }
+            }
+            case StreamEvent.StatusEvent status -> {
+                if (status.phase() == StatusPhase.COMPLETED
+                        && status.detail() != null
+                        && status.detail().contains(
+                                TOOL_EXECUTION_COMPLETED)) {
+                    flushIteration();
+                }
+            }
+            default -> {}
+        }
+    }
+
+    void flushRemaining() {
+        List<AccumulatedToolCall> calls =
+                currentAccumulator.getAccumulatedCalls();
+        if (!calls.isEmpty() && !pendingResults.isEmpty()) {
+            flushIteration();
+        }
+    }
+
+    void persistCancellationMessage(int stepsCompleted, String reason) {
+        String content = "Task cancelled by user after "
+                + stepsCompleted + " steps";
+        if (reason != null && !reason.isBlank()
+                && !"User cancelled".equalsIgnoreCase(reason)) {
+            content += ": " + reason;
+        }
+        persistSystemMessage(content);
+    }
+
+    void persistFailureMessage(int stepsCompleted, String errorDetail) {
+        String detail = errorDetail != null ? errorDetail : "unknown error";
+        String content = "Task failed: " + detail
+                + " during step " + stepsCompleted;
+        persistSystemMessage(content);
+    }
+
+    private void flushIteration() {
+        List<AccumulatedToolCall> calls =
+                currentAccumulator.getAccumulatedCalls();
+        if (calls.isEmpty()) {
+            resetIteration();
+            return;
+        }
+
+        String toolCallsJson =
+                ToolLoopOrchestrator.serializeToolCallsForHistory(calls);
+
+        String content = iterationContent.length() > 0
+                ? iterationContent.toString() : null;
+
+        try {
+            messageService.createMessage(threadId, tenantId, ownerId,
+                    MessageRole.ASSISTANT, content, null,
+                    toolCallsJson, null, null, null, modelId,
+                    "tool_call", buildMetadataJson());
+        } catch (Exception e) {
+            log.warn("Failed to persist tool-call assistant message "
+                    + "(taskId={}): {}", taskId, e.getMessage());
+        }
+
+        for (StreamEvent.ToolResultEvent result : pendingResults) {
+            try {
+                messageService.createMessage(threadId, tenantId, ownerId,
+                        MessageRole.TOOL, result.content(), null,
+                        null, result.toolCallId(), null, null, null,
+                        null, buildMetadataJson());
+            } catch (Exception e) {
+                log.warn("Failed to persist tool-result message "
+                        + "(taskId={}, toolCallId={}): {}",
+                        taskId, result.toolCallId(), e.getMessage());
+            }
+        }
+
+        resetIteration();
+    }
+
+    private void resetIteration() {
+        currentAccumulator =
+                new ToolCallAccumulator(maxToolCallsPerIteration);
+        pendingResults.clear();
+        iterationContent.setLength(0);
+        hasToolCallsThisIteration = false;
+    }
+
+    private void persistSystemMessage(String content) {
+        try {
+            messageService.createMessage(threadId, tenantId, ownerId,
+                    MessageRole.ASSISTANT, content, null,
+                    null, null, null, null, modelId,
+                    null, buildMetadataJson());
+        } catch (Exception e) {
+            log.warn("Failed to persist system message "
+                    + "(taskId={}): {}", taskId, e.getMessage());
+        }
+    }
+
+    private String buildMetadataJson() {
+        int seq = messageSequence.getAndIncrement();
+        return "{\"taskId\":\""
+                + escapeJson(taskId)
+                + "\",\"agentMode\":true,\"seq\":" + seq + "}";
+    }
+
+    private static String escapeJson(String value) {
+        if (value == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            switch (c) {
+                case '"' -> sb.append("\\\"");
+                case '\\' -> sb.append("\\\\");
+                default -> {
+                    if (c < 0x20) {
+                        sb.append(String.format(Locale.ROOT,
+                                "\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+                }
+            }
+        }
+        return sb.toString();
+    }
+}

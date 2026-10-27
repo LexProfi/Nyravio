@@ -468,6 +468,72 @@ class ChatCompletionHandlerTest {
                 any(), any(), any(), any(), any(), any(), any(), any());
     }
 
+    @Test
+    void finalAssistantMessageIncludesTaskMetadata() {
+        ChatCompletionRequest request = requestWithChatId("Hello");
+        stubUserMessageCreation();
+        stubAssistantMessageCreationWithMetadata();
+
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.TaskStarted("task-42", "running",
+                        "inline"),
+                new StreamEvent.ContentDelta("Done"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        StepVerifier.create(handler.wrapWithPersistence(
+                        source, request, TENANT_ID, OWNER_ID))
+                .expectNextCount(3)
+                .verifyComplete();
+
+        ArgumentCaptor<String> metadataCaptor =
+                ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<MessageRole> roleCaptor =
+                ArgumentCaptor.forClass(MessageRole.class);
+
+        verify(messageService, timeout(2000).atLeast(2)).createMessage(
+                any(), any(), any(), roleCaptor.capture(), any(),
+                any(), any(), any(), any(), any(), any(), any(),
+                metadataCaptor.capture());
+
+        int assistantIdx = roleCaptor.getAllValues()
+                .indexOf(MessageRole.ASSISTANT);
+        assertThat(assistantIdx).isGreaterThanOrEqualTo(0);
+        String metadata = metadataCaptor.getAllValues().get(assistantIdx);
+        assertThat(metadata).contains("\"taskId\":\"task-42\"");
+        assertThat(metadata).contains("\"agentMode\":true");
+    }
+
+    @Test
+    void noMetadataWithoutAgentTaskId() {
+        ChatCompletionRequest request = requestWithChatId("Hello");
+        stubUserMessageCreation();
+        stubAssistantMessageCreation();
+
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.ContentDelta("Reply"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        StepVerifier.create(handler.wrapWithPersistence(
+                        source, request, TENANT_ID, OWNER_ID))
+                .expectNextCount(2)
+                .verifyComplete();
+
+        ArgumentCaptor<String> metadataCaptor =
+                ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<MessageRole> roleCaptor =
+                ArgumentCaptor.forClass(MessageRole.class);
+
+        verify(messageService, timeout(2000).atLeast(2)).createMessage(
+                any(), any(), any(), roleCaptor.capture(), any(),
+                any(), any(), any(), any(), any(), any(), any(),
+                metadataCaptor.capture());
+
+        int assistantIdx = roleCaptor.getAllValues()
+                .indexOf(MessageRole.ASSISTANT);
+        assertThat(metadataCaptor.getAllValues().get(assistantIdx))
+                .isNull();
+    }
+
     private ChatCompletionRequest requestWithChatId(String userContent) {
         List<MessageEntry> messages = List.of(
                 new MessageEntry(LlmRole.USER, userContent, null, null));
@@ -501,6 +567,16 @@ class ChatCompletionHandlerTest {
                 eq(MessageRole.ASSISTANT), any(), isNull(),
                 isNull(), isNull(), isNull(), any(),
                 any(), any(), isNull()))
+                .thenReturn(new ChatMessage(CHAT_ID, TENANT_ID,
+                        MessageRole.ASSISTANT, "content", "text/plain"));
+    }
+
+    private void stubAssistantMessageCreationWithMetadata() {
+        when(messageService.createMessage(
+                eq(CHAT_ID), eq(TENANT_ID), eq(OWNER_ID),
+                eq(MessageRole.ASSISTANT), any(), isNull(),
+                isNull(), isNull(), isNull(), any(),
+                any(), any(), any()))
                 .thenReturn(new ChatMessage(CHAT_ID, TENANT_ID,
                         MessageRole.ASSISTANT, "content", "text/plain"));
     }

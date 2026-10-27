@@ -23,6 +23,7 @@ public final class ResponseAccumulator {
     private final List<AccumulatedArtifact> artifacts = new ArrayList<>();
     private StreamEvent.UsageReport usageReport;
     private StreamEvent.FinishEvent finishEvent;
+    private String agentTaskId;
 
     public void observe(StreamEvent event) {
         switch (event) {
@@ -35,8 +36,14 @@ public final class ResponseAccumulator {
                     accumulateArtifact(artifact);
             case StreamEvent.UsageReport report ->
                     this.usageReport = report;
-            case StreamEvent.FinishEvent finish ->
-                    this.finishEvent = finish;
+            case StreamEvent.FinishEvent finish -> {
+                this.finishEvent = finish;
+                if (finish.reason() == FinishReason.TOOL_CALL) {
+                    content.setLength(0);
+                }
+            }
+            case StreamEvent.TaskStarted started ->
+                    this.agentTaskId = started.taskId();
             default -> {}
         }
     }
@@ -106,6 +113,10 @@ public final class ResponseAccumulator {
 
     public Integer getOutputTokens() {
         return usageReport != null ? usageReport.outputTokens() : null;
+    }
+
+    public String getAgentTaskId() {
+        return agentTaskId;
     }
 
     public record AccumulatedArtifact(

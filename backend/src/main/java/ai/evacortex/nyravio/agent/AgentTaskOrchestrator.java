@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.agent;
 
+import ai.evacortex.nyravio.chat.MessageService;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmAdapter;
 import ai.evacortex.nyravio.llm.ProviderRoute;
@@ -21,22 +22,15 @@ import ai.evacortex.nyravio.llm.StreamEvent;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
 import ai.evacortex.nyravio.llm.ToolLoopOrchestrator;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 
-/**
- * Agent-mode orchestrator that wraps {@link ToolLoopOrchestrator}.
- *
- * <p>Creates a persistent {@link AgentTask}, intercepts the underlying
- * stream to record step history and emit task lifecycle SSE events
- * ({@code TaskStarted}, {@code TaskStep}, {@code TaskStateChange}).
- * The inner tool loop is completely unchanged — this layer adds
- * observability and persistence on top.
- */
 @Service
 public class AgentTaskOrchestrator {
 
@@ -45,20 +39,18 @@ public class AgentTaskOrchestrator {
     private final ToolLoopOrchestrator toolLoopOrchestrator;
     private final AgentTaskService taskService;
     private final AgentOrchestrationConfig config;
+    private final MessageService messageService;
 
     public AgentTaskOrchestrator(ToolLoopOrchestrator toolLoopOrchestrator,
                                  AgentTaskService taskService,
-                                 AgentOrchestrationConfig config) {
+                                 AgentOrchestrationConfig config,
+                                 MessageService messageService) {
         this.toolLoopOrchestrator = toolLoopOrchestrator;
         this.taskService = taskService;
         this.config = config;
+        this.messageService = messageService;
     }
 
-    /**
-     * Executes a chat completion in agent mode: creates a task, delegates
-     * to the tool loop, intercepts events for step recording, and emits
-     * task lifecycle events.
-     */
     public Flux<StreamEvent> execute(ChatCompletionRequest request,
                                      ProviderRoute route,
                                      LlmAdapter adapter,
@@ -82,27 +74,48 @@ public class AgentTaskOrchestrator {
         AtomicInteger stepCounter = new AtomicInteger(0);
         Instant executionStart = Instant.now();
 
+        AgentTaskMessageProducer messageProducer =
+                new AgentTaskMessageProducer(messageService,
+                        threadId, tenantId, userId, task.getId(),
+                        request.modelIdentifier(),
+                        config.getMaxToolCalls());
+
+        ChatCompletionRequest enrichedRequest = enrichWithTaskId(
+                request, task.getId());
+
         StreamEvent.TaskStarted startedEvent = new StreamEvent.TaskStarted(
                 task.getId(), "running",
                 task.getExecutionMode().name().toLowerCase(Locale.ROOT));
 
         Flux<StreamEvent> innerStream = toolLoopOrchestrator.execute(
-                request, route, adapter, context, dispatchFn);
+                enrichedRequest, route, adapter, context, dispatchFn);
 
         Flux<StreamEvent> intercepted = innerStream
                 .doOnNext(event -> recordStep(task, stepCounter, event))
+                .doOnNext(event -> observeForMessageProduction(
+                        messageProducer, event))
                 .concatWith(Flux.defer(() -> {
+                    flushRemainingMessages(messageProducer);
                     taskService.completeTask(task);
                     long totalDuration = Instant.now().toEpochMilli()
                             - executionStart.toEpochMilli();
                     return Flux.just(new StreamEvent.TaskStateChange(
-                            task.getId(), "completed", "natural_completion",
+                            task.getId(), "completed",
+                            "natural_completion",
                             stepCounter.get(), totalDuration));
                 }))
+                .doOnCancel(() -> {
+                    flushRemainingMessages(messageProducer);
+                    persistCancellationMessage(
+                            messageProducer, task, stepCounter, tenantId);
+                })
                 .onErrorResume(error -> {
                     log.error("Agent task failed (id={}): {}",
                             task.getId(), error.getMessage());
+                    flushRemainingMessages(messageProducer);
                     taskService.failTask(task, error.getMessage());
+                    persistFailureMessage(messageProducer,
+                            stepCounter.get(), error.getMessage());
                     long totalDuration = Instant.now().toEpochMilli()
                             - executionStart.toEpochMilli();
                     return Flux.just(new StreamEvent.TaskStateChange(
@@ -111,6 +124,67 @@ public class AgentTaskOrchestrator {
                 });
 
         return Flux.concat(Flux.just(startedEvent), intercepted);
+    }
+
+    private static ChatCompletionRequest enrichWithTaskId(
+            ChatCompletionRequest request, String taskId) {
+        Map<String, String> enrichedAux = new HashMap<>(
+                request.auxiliaryFields() != null
+                        ? request.auxiliaryFields() : Map.of());
+        enrichedAux.put("agent_task_id", taskId);
+        return new ChatCompletionRequest(
+                request.modelIdentifier(), request.messages(),
+                request.streaming(), request.samplingParameters(),
+                request.maxOutputTokens(), request.tools(),
+                request.responseFormat(), request.thinkingBudget(),
+                request.routingHints(), request.metadata(),
+                Map.copyOf(enrichedAux));
+    }
+
+    private void observeForMessageProduction(
+            AgentTaskMessageProducer producer, StreamEvent event) {
+        try {
+            producer.observe(event);
+        } catch (Exception e) {
+            log.warn("Failed to produce intermediate message: {}",
+                    e.getMessage());
+        }
+    }
+
+    private void flushRemainingMessages(
+            AgentTaskMessageProducer producer) {
+        try {
+            producer.flushRemaining();
+        } catch (Exception e) {
+            log.warn("Failed to flush remaining messages: {}",
+                    e.getMessage());
+        }
+    }
+
+    private void persistCancellationMessage(
+            AgentTaskMessageProducer producer,
+            AgentTask task, AtomicInteger stepCounter,
+            String tenantId) {
+        try {
+            producer.persistCancellationMessage(
+                    stepCounter.get(),
+                    task.getCancellationReason());
+        } catch (Exception e) {
+            log.warn("Failed to persist cancellation message "
+                    + "(taskId={}): {}", task.getId(), e.getMessage());
+        }
+    }
+
+    private void persistFailureMessage(
+            AgentTaskMessageProducer producer,
+            int stepsCompleted, String errorDetail) {
+        try {
+            producer.persistFailureMessage(
+                    stepsCompleted, errorDetail);
+        } catch (Exception e) {
+            log.warn("Failed to persist failure message: {}",
+                    e.getMessage());
+        }
     }
 
     private void recordStep(AgentTask task, AtomicInteger stepCounter,
@@ -132,9 +206,8 @@ public class AgentTaskOrchestrator {
                     step.setArgumentsSummary(delta.argumentFragment());
                 }
             }
-            case StreamEvent.ToolResultEvent result -> {
-                step.setResultSummary(result.content());
-            }
+            case StreamEvent.ToolResultEvent result ->
+                    step.setResultSummary(result.content());
             case StreamEvent.ContentDelta delta ->
                     step.setContent(delta.text());
             case StreamEvent.ThinkingDelta delta ->

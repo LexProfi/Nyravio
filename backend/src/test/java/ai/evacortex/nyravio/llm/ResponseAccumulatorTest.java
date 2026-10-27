@@ -128,4 +128,50 @@ class ResponseAccumulatorTest {
         assertThat(acc.getOutputTokens()).isEqualTo(10);
         assertThat(acc.getFinishReason()).isEqualTo(FinishReason.STOP);
     }
+
+    @Test
+    void contentResetOnToolCallFinish() {
+        ResponseAccumulator acc = new ResponseAccumulator();
+        acc.observe(new StreamEvent.ContentDelta("Let me search"));
+        acc.observe(new StreamEvent.FinishEvent(
+                FinishReason.TOOL_CALL, null));
+
+        assertThat(acc.hasContent()).isFalse();
+        assertThat(acc.getContent()).isNull();
+
+        acc.observe(new StreamEvent.ContentDelta("Here is the answer"));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        assertThat(acc.getContent()).isEqualTo("Here is the answer");
+    }
+
+    @Test
+    void capturesAgentTaskIdFromTaskStarted() {
+        ResponseAccumulator acc = new ResponseAccumulator();
+        assertThat(acc.getAgentTaskId()).isNull();
+
+        acc.observe(new StreamEvent.TaskStarted(
+                "task-42", "running", "inline"));
+
+        assertThat(acc.getAgentTaskId()).isEqualTo("task-42");
+    }
+
+    @Test
+    void multiIterationOnlyKeepsFinalContent() {
+        ResponseAccumulator acc = new ResponseAccumulator();
+        acc.observe(new StreamEvent.TaskStarted(
+                "task-1", "running", "inline"));
+        acc.observe(new StreamEvent.ContentDelta("Narration 1"));
+        acc.observe(new StreamEvent.FinishEvent(
+                FinishReason.TOOL_CALL, null));
+        acc.observe(new StreamEvent.ContentDelta("Narration 2"));
+        acc.observe(new StreamEvent.FinishEvent(
+                FinishReason.TOOL_CALL, null));
+        acc.observe(new StreamEvent.ContentDelta("Final answer"));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        assertThat(acc.getContent()).isEqualTo("Final answer");
+        assertThat(acc.getAgentTaskId()).isEqualTo("task-1");
+        assertThat(acc.getFinishReason()).isEqualTo(FinishReason.STOP);
+    }
 }

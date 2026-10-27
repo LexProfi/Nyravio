@@ -20,17 +20,23 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ai.evacortex.nyravio.chat.ChatMessage;
+import ai.evacortex.nyravio.chat.MessageRole;
+import ai.evacortex.nyravio.chat.MessageService;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.FinishReason;
 import ai.evacortex.nyravio.llm.LlmAdapter;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.ProviderRoute;
+import ai.evacortex.nyravio.llm.StatusPhase;
 import ai.evacortex.nyravio.llm.StreamEvent;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
 import ai.evacortex.nyravio.llm.ToolLoopOrchestrator;
@@ -39,6 +45,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Flux;
@@ -54,6 +61,7 @@ class AgentTaskOrchestratorTest {
     @Mock private ToolLoopOrchestrator toolLoopOrchestrator;
     @Mock private AgentTaskService taskService;
     @Mock private AgentOrchestrationConfig config;
+    @Mock private MessageService messageService;
 
     private AgentTaskOrchestrator orchestrator;
     private ToolDispatchContext context;
@@ -65,7 +73,8 @@ class AgentTaskOrchestratorTest {
     @BeforeEach
     void setUp() {
         orchestrator = new AgentTaskOrchestrator(
-                toolLoopOrchestrator, taskService, config);
+                toolLoopOrchestrator, taskService, config,
+                messageService);
 
         context = new ToolDispatchContext(TENANT, USER, null, "corr-1", THREAD);
         request = new ChatCompletionRequest(
@@ -80,6 +89,13 @@ class AgentTaskOrchestratorTest {
         when(config.getMaxIterations()).thenReturn(25);
         when(config.getWallClockSeconds()).thenReturn(300L);
         when(config.getMaxToolCalls()).thenReturn(50);
+
+        lenient().when(messageService.createMessage(anyString(),
+                anyString(), anyString(), any(MessageRole.class),
+                any(), any(), any(), any(), any(), any(), any(),
+                any(), any()))
+                .thenReturn(new ChatMessage(THREAD, TENANT,
+                        MessageRole.ASSISTANT, "stub", "text/plain"));
     }
 
     private AgentTask stubTask() {
@@ -234,5 +250,86 @@ class AgentTaskOrchestratorTest {
         StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
                 .expectNextCount(5)
                 .verifyComplete();
+    }
+
+    @Test
+    void producesIntermediateMessagesForToolCallIteration() {
+        stubTask();
+
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
+                .thenReturn(Flux.just(
+                        new StreamEvent.ToolCallDelta(0, "tc-1", "search",
+                                "{\"q\":\"test\"}"),
+                        new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null),
+                        new StreamEvent.ToolResultEvent("tc-1", "5 results"),
+                        new StreamEvent.StatusEvent(null, "tool_execution",
+                                "Tool execution completed",
+                                StatusPhase.COMPLETED),
+                        new StreamEvent.ContentDelta("Based on search..."),
+                        new StreamEvent.FinishEvent(FinishReason.STOP, null)));
+
+        StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
+                .expectNextCount(8)
+                .verifyComplete();
+
+        ArgumentCaptor<MessageRole> roleCaptor =
+                ArgumentCaptor.forClass(MessageRole.class);
+        verify(messageService, atLeastOnce()).createMessage(
+                eq(THREAD), eq(TENANT), eq(USER),
+                roleCaptor.capture(), any(), isNull(),
+                any(), any(), isNull(), isNull(),
+                any(), any(), anyString());
+
+        assertThat(roleCaptor.getAllValues())
+                .contains(MessageRole.ASSISTANT, MessageRole.TOOL);
+    }
+
+    @Test
+    void producesFailureMessageOnError() {
+        stubTask();
+
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
+                .thenReturn(Flux.error(
+                        new RuntimeException("Provider crashed")));
+
+        StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
+                .expectNextCount(2)
+                .verifyComplete();
+
+        ArgumentCaptor<String> contentCaptor =
+                ArgumentCaptor.forClass(String.class);
+        verify(messageService).createMessage(
+                eq(THREAD), eq(TENANT), eq(USER),
+                eq(MessageRole.ASSISTANT),
+                contentCaptor.capture(), isNull(),
+                isNull(), isNull(), isNull(), isNull(),
+                eq("gpt-4o"), isNull(), anyString());
+
+        assertThat(contentCaptor.getValue())
+                .contains("Task failed")
+                .contains("Provider crashed");
+    }
+
+    @Test
+    void enrichesRequestWithAgentTaskId() {
+        stubTask();
+
+        ArgumentCaptor<ChatCompletionRequest> requestCaptor =
+                ArgumentCaptor.forClass(ChatCompletionRequest.class);
+
+        when(toolLoopOrchestrator.execute(
+                requestCaptor.capture(), any(), any(), any(), any()))
+                .thenReturn(Flux.just(
+                        new StreamEvent.FinishEvent(FinishReason.STOP, null)));
+
+        StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
+                .expectNextCount(3)
+                .verifyComplete();
+
+        ChatCompletionRequest captured = requestCaptor.getValue();
+        assertThat(captured.auxiliaryFields())
+                .containsKey("agent_task_id");
+        assertThat(captured.auxiliaryFields().get("chat_id"))
+                .isEqualTo(THREAD);
     }
 }
