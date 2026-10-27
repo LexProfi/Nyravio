@@ -225,6 +225,44 @@ public class AgentTaskService {
         taskRepository.save(task);
     }
 
+    @Transactional
+    public void addTokenUsage(AgentTask task, int inputTokens,
+                              int outputTokens) {
+        task.setTotalInputTokens(
+                task.getTotalInputTokens() + inputTokens);
+        task.setTotalOutputTokens(
+                task.getTotalOutputTokens() + outputTokens);
+        taskRepository.save(task);
+    }
+
+    // ---- Recovery ----
+
+    @Transactional
+    public int failOrphanedTasks(String reason) {
+        List<AgentTask> orphaned = taskRepository.findByStateIn(
+                List.of(TaskState.QUEUED, TaskState.RUNNING,
+                        TaskState.WAITING_FOR_APPROVAL));
+        if (orphaned.isEmpty()) {
+            return 0;
+        }
+        Instant now = Instant.now();
+        for (AgentTask task : orphaned) {
+            task.setState(TaskState.FAILED);
+            task.setErrorDetail(reason);
+            task.setCompletedAt(now);
+            taskRepository.save(task);
+
+            auditService.record(AuditEntry.builder(task.getTenantId(),
+                            AuditAction.AGENT_TASK_FAILED, AuditResourceType.AGENT_TASK)
+                    .resourceId(task.getId())
+                    .details("{\"error\":\"" + escapeJson(truncate(reason, 200)) + "\"}")
+                    .build());
+        }
+        log.info("Recovered {} orphaned agent task(s): {}",
+                orphaned.size(), reason);
+        return orphaned.size();
+    }
+
     // ---- Step recording ----
 
     @Transactional
@@ -314,6 +352,12 @@ public class AgentTaskService {
             }
             if (task.getTotalToolCalls() > 0) {
                 payload.put("totalToolCalls", task.getTotalToolCalls());
+            }
+            if (task.getTotalInputTokens() > 0) {
+                payload.put("totalInputTokens", task.getTotalInputTokens());
+            }
+            if (task.getTotalOutputTokens() > 0) {
+                payload.put("totalOutputTokens", task.getTotalOutputTokens());
             }
             eventPublisher.publish(task.getTenantId(), eventType, payload,
                     EventTarget.forUser(task.getOwnerId()));

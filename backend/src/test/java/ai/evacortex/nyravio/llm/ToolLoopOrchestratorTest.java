@@ -439,9 +439,9 @@ class ToolLoopOrchestratorTest {
         assertThat(last).isInstanceOf(StreamEvent.FinishEvent.class);
         StreamEvent.FinishEvent finish =
                 (StreamEvent.FinishEvent) last;
-        assertThat(finish.reason()).isEqualTo(FinishReason.ERROR);
+        assertThat(finish.reason()).isEqualTo(FinishReason.LIMIT_REACHED);
         assertThat(finish.errorDetail())
-                .contains("iteration limit");
+                .contains("Iteration limit reached");
     }
 
     @Test
@@ -488,9 +488,9 @@ class ToolLoopOrchestratorTest {
         StreamEvent last = events.get(events.size() - 1);
         assertThat(last).isInstanceOf(StreamEvent.FinishEvent.class);
         assertThat(((StreamEvent.FinishEvent) last).reason())
-                .isEqualTo(FinishReason.ERROR);
+                .isEqualTo(FinishReason.LIMIT_REACHED);
         assertThat(((StreamEvent.FinishEvent) last).errorDetail())
-                .contains("timed out");
+                .contains("Wall-clock timeout exceeded");
     }
 
     @Test

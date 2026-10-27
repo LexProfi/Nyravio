@@ -38,6 +38,8 @@ function makeStep(overrides: Partial<AgentTaskStepInfo> = {}): AgentTaskStepInfo
 		durationMs: 1500,
 		inputTokens: null,
 		outputTokens: null,
+		startedAt: null,
+		completedAt: null,
 		createdAt: '2026-10-26T12:00:00Z',
 		...overrides
 	};

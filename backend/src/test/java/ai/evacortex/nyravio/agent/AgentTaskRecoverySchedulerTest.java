@@ -1,0 +1,75 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.agent;
+
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+@ExtendWith(MockitoExtension.class)
+class AgentTaskRecoverySchedulerTest {
+
+    @Mock private AgentTaskService taskService;
+
+    private AgentTaskRecoveryScheduler scheduler;
+
+    @BeforeEach
+    void setUp() {
+        scheduler = new AgentTaskRecoveryScheduler(taskService);
+    }
+
+    @Test
+    void recoverOnStartupDelegatesToService() {
+        when(taskService.failOrphanedTasks(
+                eq("Server restarted while task was in-flight")))
+                .thenReturn(2);
+
+        scheduler.recoverOnStartup();
+
+        verify(taskService).failOrphanedTasks(
+                "Server restarted while task was in-flight");
+    }
+
+    @Test
+    void periodicRecoveryDelegatesToService() {
+        when(taskService.failOrphanedTasks(
+                eq("Periodic recovery — task exceeded expected lifetime")))
+                .thenReturn(0);
+
+        scheduler.periodicRecovery();
+
+        verify(taskService).failOrphanedTasks(
+                "Periodic recovery — task exceeded expected lifetime");
+    }
+
+    @Test
+    void recoverOnStartupHandlesException() {
+        when(taskService.failOrphanedTasks(
+                eq("Server restarted while task was in-flight")))
+                .thenThrow(new RuntimeException("DB unavailable"));
+
+        // Should not propagate
+        scheduler.recoverOnStartup();
+
+        verify(taskService).failOrphanedTasks(
+                "Server restarted while task was in-flight");
+    }
+}

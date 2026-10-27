@@ -16,10 +16,13 @@ package ai.evacortex.nyravio.agent;
 
 import ai.evacortex.nyravio.chat.MessageService;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
+import ai.evacortex.nyravio.llm.FinishReason;
 import ai.evacortex.nyravio.llm.LlmAdapter;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.StreamEvent;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import ai.evacortex.nyravio.llm.ToolExecutionProperties;
+import ai.evacortex.nyravio.llm.ToolLoopLimits;
 import ai.evacortex.nyravio.llm.ToolLoopOrchestrator;
 import java.time.Instant;
 import java.util.HashMap;
@@ -39,15 +42,18 @@ public class AgentTaskOrchestrator {
     private final ToolLoopOrchestrator toolLoopOrchestrator;
     private final AgentTaskService taskService;
     private final AgentOrchestrationConfig config;
+    private final ToolExecutionProperties toolProperties;
     private final MessageService messageService;
 
     public AgentTaskOrchestrator(ToolLoopOrchestrator toolLoopOrchestrator,
                                  AgentTaskService taskService,
                                  AgentOrchestrationConfig config,
+                                 ToolExecutionProperties toolProperties,
                                  MessageService messageService) {
         this.toolLoopOrchestrator = toolLoopOrchestrator;
         this.taskService = taskService;
         this.config = config;
+        this.toolProperties = toolProperties;
         this.messageService = messageService;
     }
 
@@ -63,11 +69,14 @@ public class AgentTaskOrchestrator {
         String parentMessageId = request.auxiliaryFields() != null
                 ? request.auxiliaryFields().get("parent_message_id") : null;
 
+        int maxIterations = config.getMaxIterations();
+        long wallClockSeconds = config.getWallClockSeconds();
+        int maxToolCalls = config.getMaxToolCalls();
+
         AgentTask task = taskService.createTask(
                 tenantId, userId, threadId, parentMessageId,
                 request.modelIdentifier(), TaskExecutionMode.INLINE,
-                config.getMaxIterations(), config.getWallClockSeconds(),
-                config.getMaxToolCalls());
+                maxIterations, wallClockSeconds, maxToolCalls);
 
         taskService.startTask(task);
 
@@ -77,8 +86,12 @@ public class AgentTaskOrchestrator {
         AgentTaskMessageProducer messageProducer =
                 new AgentTaskMessageProducer(messageService,
                         threadId, tenantId, userId, task.getId(),
-                        request.modelIdentifier(),
-                        config.getMaxToolCalls());
+                        request.modelIdentifier(), maxToolCalls);
+
+        ToolLoopLimits limits = new ToolLoopLimits(
+                maxIterations, maxToolCalls,
+                toolProperties.perCallTimeoutSeconds(),
+                wallClockSeconds);
 
         ChatCompletionRequest enrichedRequest = enrichWithTaskId(
                 request, task.getId());
@@ -88,12 +101,12 @@ public class AgentTaskOrchestrator {
                 task.getExecutionMode().name().toLowerCase(Locale.ROOT));
 
         Flux<StreamEvent> innerStream = toolLoopOrchestrator.execute(
-                enrichedRequest, route, adapter, context, dispatchFn);
+                enrichedRequest, route, adapter, context,
+                dispatchFn, limits);
 
         Flux<StreamEvent> intercepted = innerStream
-                .doOnNext(event -> recordStep(task, stepCounter, event))
-                .doOnNext(event -> observeForMessageProduction(
-                        messageProducer, event))
+                .doOnNext(event -> handleEvent(
+                        task, stepCounter, messageProducer, event))
                 .concatWith(Flux.defer(() -> {
                     flushRemainingMessages(messageProducer);
                     taskService.completeTask(task);
@@ -133,6 +146,42 @@ public class AgentTaskOrchestrator {
                 });
 
         return Flux.concat(Flux.just(startedEvent), intercepted);
+    }
+
+    private void handleEvent(AgentTask task,
+                             AtomicInteger stepCounter,
+                             AgentTaskMessageProducer messageProducer,
+                             StreamEvent event) {
+        recordStep(task, stepCounter, event);
+        trackIterationAndTokens(task, event);
+        observeForMessageProduction(messageProducer, event);
+    }
+
+    private void trackIterationAndTokens(AgentTask task,
+                                          StreamEvent event) {
+        switch (event) {
+            case StreamEvent.IterationComplete ignored -> {
+                try {
+                    taskService.incrementIterationCount(task);
+                } catch (Exception e) {
+                    log.warn("Failed to increment iteration count "
+                            + "for task {}: {}",
+                            task.getId(), e.getMessage());
+                }
+            }
+            case StreamEvent.UsageReport usage -> {
+                try {
+                    taskService.addTokenUsage(task,
+                            usage.inputTokens(),
+                            usage.outputTokens());
+                } catch (Exception e) {
+                    log.warn("Failed to update token usage "
+                            + "for task {}: {}",
+                            task.getId(), e.getMessage());
+                }
+            }
+            default -> {}
+        }
     }
 
     private static ChatCompletionRequest enrichWithTaskId(
@@ -221,7 +270,9 @@ public class AgentTaskOrchestrator {
                 step.setStatus(TaskStepStatus.STARTED);
             }
             case StreamEvent.FinishEvent finish -> {
-                if (finish.errorDetail() != null) {
+                if (finish.reason() == FinishReason.LIMIT_REACHED) {
+                    step.setContent(finish.errorDetail());
+                } else if (finish.errorDetail() != null) {
                     step.setErrorDetail(finish.errorDetail());
                     step.setStatus(TaskStepStatus.FAILED);
                 }
@@ -266,8 +317,12 @@ public class AgentTaskOrchestrator {
                     delta.name() != null ? TaskStepType.TOOL_CALL : null;
             case StreamEvent.ToolResultEvent ignored -> TaskStepType.TOOL_RESULT;
             case StreamEvent.ApprovalRequired ignored -> TaskStepType.APPROVAL_REQUEST;
-            case StreamEvent.FinishEvent finish ->
-                    finish.errorDetail() != null ? TaskStepType.ERROR : null;
+            case StreamEvent.FinishEvent finish -> {
+                if (finish.reason() == FinishReason.LIMIT_REACHED) {
+                    yield TaskStepType.LIMIT_REACHED;
+                }
+                yield finish.errorDetail() != null ? TaskStepType.ERROR : null;
+            }
             default -> null;
         };
     }

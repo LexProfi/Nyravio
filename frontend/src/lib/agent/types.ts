@@ -17,9 +17,16 @@ export type TaskState =
 	'QUEUED' | 'RUNNING' | 'WAITING_FOR_APPROVAL' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
 
 export type TaskStepType =
-	'THINKING' | 'TOOL_CALL' | 'TOOL_RESULT' | 'CONTENT' | 'APPROVAL_REQUEST' | 'ERROR';
+	| 'THINKING'
+	| 'TOOL_CALL'
+	| 'TOOL_RESULT'
+	| 'CONTENT'
+	| 'APPROVAL_REQUEST'
+	| 'APPROVAL_RESPONSE'
+	| 'ERROR'
+	| 'LIMIT_REACHED';
 
-export type TaskStepStatus = 'STARTED' | 'COMPLETED' | 'FAILED';
+export type TaskStepStatus = 'STARTED' | 'IN_PROGRESS' | 'COMPLETED' | 'FAILED' | 'SKIPPED';
 
 export type TaskExecutionMode = 'INLINE' | 'BACKGROUND';
 
@@ -34,6 +41,8 @@ export interface AgentTaskInfo {
 	executionMode: TaskExecutionMode;
 	iterationCount: number;
 	totalToolCalls: number;
+	totalInputTokens: number;
+	totalOutputTokens: number;
 	maxIterations: number;
 	maxWallClockSeconds: number;
 	maxToolCalls: number;
@@ -59,6 +68,8 @@ export interface AgentTaskStepInfo {
 	durationMs: number | null;
 	inputTokens: number | null;
 	outputTokens: number | null;
+	startedAt: string | null;
+	completedAt: string | null;
 	createdAt: string;
 }
 
@@ -99,8 +110,14 @@ export function stepTypeLabel(type: TaskStepType): string {
 			return 'Content';
 		case 'APPROVAL_REQUEST':
 			return 'Approval request';
+		case 'APPROVAL_RESPONSE':
+			return 'Approval response';
 		case 'ERROR':
 			return 'Error';
+		case 'LIMIT_REACHED':
+			return 'Limit reached';
+		default:
+			return type;
 	}
 }
 
@@ -108,10 +125,16 @@ export function stepStatusLabel(status: TaskStepStatus): string {
 	switch (status) {
 		case 'STARTED':
 			return 'Running';
+		case 'IN_PROGRESS':
+			return 'In progress';
 		case 'COMPLETED':
 			return 'Done';
 		case 'FAILED':
 			return 'Failed';
+		case 'SKIPPED':
+			return 'Skipped';
+		default:
+			return status;
 	}
 }
 
@@ -127,7 +150,23 @@ export function stepTypeIcon(type: TaskStepType): string {
 			return 'text';
 		case 'APPROVAL_REQUEST':
 			return 'shield';
+		case 'APPROVAL_RESPONSE':
+			return 'shield';
 		case 'ERROR':
 			return 'alert';
+		case 'LIMIT_REACHED':
+			return 'alert';
+		default:
+			return 'circle';
 	}
+}
+
+export function formatTokenCount(tokens: number): string {
+	if (tokens >= 1_000_000) {
+		return `${(tokens / 1_000_000).toFixed(1)}M`;
+	}
+	if (tokens >= 1_000) {
+		return `${(tokens / 1_000).toFixed(1)}K`;
+	}
+	return String(tokens);
 }

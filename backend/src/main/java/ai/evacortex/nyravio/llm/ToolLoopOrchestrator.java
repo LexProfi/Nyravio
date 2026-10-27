@@ -56,11 +56,37 @@ public class ToolLoopOrchestrator {
             ToolDispatchContext context,
             DispatchFunction dispatchFn) {
 
-        Instant deadline = Instant.now().plus(Duration.ofSeconds(
-                properties.wallClockTimeoutSeconds()));
+        return execute(request, route, adapter, context,
+                dispatchFn, null);
+    }
+
+    public Flux<StreamEvent> execute(
+            ChatCompletionRequest request,
+            ProviderRoute route,
+            LlmAdapter adapter,
+            ToolDispatchContext context,
+            DispatchFunction dispatchFn,
+            ToolLoopLimits limits) {
+
+        int maxIter = limits != null
+                ? limits.maxIterations()
+                : properties.maxIterations();
+        int maxCalls = limits != null
+                ? limits.maxCallsPerResponse()
+                : properties.maxCallsPerResponse();
+        long perCallTimeout = limits != null
+                ? limits.perCallTimeoutSeconds()
+                : properties.perCallTimeoutSeconds();
+        long wallClock = limits != null
+                ? limits.wallClockTimeoutSeconds()
+                : properties.wallClockTimeoutSeconds();
+
+        Instant deadline = Instant.now().plus(
+                Duration.ofSeconds(wallClock));
 
         return executeIteration(request, route, adapter,
-                context, dispatchFn, 0, deadline);
+                context, dispatchFn, 0, deadline,
+                maxIter, maxCalls, perCallTimeout);
     }
 
     private Flux<StreamEvent> executeIteration(
@@ -70,16 +96,18 @@ public class ToolLoopOrchestrator {
             ToolDispatchContext context,
             DispatchFunction dispatchFn,
             int iteration,
-            Instant deadline) {
+            Instant deadline,
+            int maxIter,
+            int maxCalls,
+            long perCallTimeout) {
 
-        if (iteration >= properties.maxIterations()) {
+        if (iteration >= maxIter) {
             log.warn("Tool loop iteration limit reached ({}) "
                     + "(correlationId={})",
-                    properties.maxIterations(),
-                    context.correlationId());
+                    maxIter, context.correlationId());
             return Flux.just(new StreamEvent.FinishEvent(
-                    FinishReason.ERROR,
-                    "Tool execution iteration limit exceeded"));
+                    FinishReason.LIMIT_REACHED,
+                    "Iteration limit reached (" + maxIter + ")"));
         }
 
         if (Instant.now().isAfter(deadline)) {
@@ -87,13 +115,12 @@ public class ToolLoopOrchestrator {
                     + "(correlationId={})",
                     context.correlationId());
             return Flux.just(new StreamEvent.FinishEvent(
-                    FinishReason.ERROR,
-                    "Tool execution timed out"));
+                    FinishReason.LIMIT_REACHED,
+                    "Wall-clock timeout exceeded"));
         }
 
         ToolCallAccumulator accumulator =
-                new ToolCallAccumulator(
-                        properties.maxCallsPerResponse());
+                new ToolCallAccumulator(maxCalls);
 
         return dispatchFn.dispatch(request, route, adapter)
                 .doOnNext(accumulator::observe)
@@ -101,7 +128,9 @@ public class ToolLoopOrchestrator {
                         continueIfToolCalls(
                                 request, route, adapter, context,
                                 dispatchFn, accumulator,
-                                iteration, deadline)));
+                                iteration, deadline,
+                                maxIter, maxCalls,
+                                perCallTimeout)));
     }
 
     private Flux<StreamEvent> continueIfToolCalls(
@@ -112,7 +141,10 @@ public class ToolLoopOrchestrator {
             DispatchFunction dispatchFn,
             ToolCallAccumulator accumulator,
             int iteration,
-            Instant deadline) {
+            Instant deadline,
+            int maxIter,
+            int maxCalls,
+            long perCallTimeout) {
 
         if (!accumulator.hasToolCalls()) {
             return Flux.empty();
@@ -133,13 +165,14 @@ public class ToolLoopOrchestrator {
                         null, StatusPhase.STARTED));
 
         Flux<StreamEvent> dispatchAndRecurse =
-                dispatchInitialCalls(calls, context)
+                dispatchInitialCalls(calls, context, perCallTimeout)
                 .flatMapMany(initialResults -> {
                     Flux<StreamEvent> approvalEvents =
                             emitApprovalRequired(initialResults);
 
                     Flux<StreamEvent> resolveAndContinue =
-                            resolveApprovalsAsync(initialResults)
+                            resolveApprovalsAsync(
+                                    initialResults, perCallTimeout)
                             .flatMapMany(results -> {
                                 Flux<StreamEvent> resultEvents =
                                         emitToolResults(results);
@@ -154,6 +187,12 @@ public class ToolLoopOrchestrator {
                                                 StatusPhase
                                                         .COMPLETED));
 
+                                Flux<StreamEvent> iterationDone =
+                                        Flux.just(
+                                        new StreamEvent
+                                                .IterationComplete(
+                                                iteration));
+
                                 ChatCompletionRequest followUp =
                                         buildFollowUpRequest(
                                                 request, calls,
@@ -165,10 +204,13 @@ public class ToolLoopOrchestrator {
                                                 adapter, context,
                                                 dispatchFn,
                                                 iteration + 1,
-                                                deadline);
+                                                deadline,
+                                                maxIter, maxCalls,
+                                                perCallTimeout);
 
                                 return Flux.concat(resultEvents,
-                                        completedStatus, nextTurn);
+                                        completedStatus,
+                                        iterationDone, nextTurn);
                             });
 
                     return Flux.concat(approvalEvents,
@@ -180,13 +222,14 @@ public class ToolLoopOrchestrator {
 
     private Mono<List<ToolCallResult>> dispatchInitialCalls(
             List<AccumulatedToolCall> calls,
-            ToolDispatchContext context) {
+            ToolDispatchContext context,
+            long perCallTimeout) {
 
         return Mono.fromCallable(() -> {
             List<CompletableFuture<ToolCallResult>> futures =
                     calls.stream()
                             .map(call -> dispatchWithTimeout(
-                                    call, context))
+                                    call, context, perCallTimeout))
                             .toList();
 
             CompletableFuture.allOf(
@@ -219,7 +262,8 @@ public class ToolLoopOrchestrator {
     }
 
     private Mono<List<ToolCallResult>> resolveApprovalsAsync(
-            List<ToolCallResult> initialResults) {
+            List<ToolCallResult> initialResults,
+            long perCallTimeout) {
         boolean hasPending = initialResults.stream()
                 .anyMatch(r -> r instanceof
                         ToolCallResult.ApprovalPending);
@@ -227,17 +271,13 @@ public class ToolLoopOrchestrator {
             return Mono.just(initialResults);
         }
         return Mono.fromCallable(() ->
-                resolveApprovals(initialResults))
+                resolveApprovals(initialResults, perCallTimeout))
                 .subscribeOn(Schedulers.boundedElastic());
     }
 
-    /**
-     * Resolves any {@link ToolCallResult.ApprovalPending} entries
-     * by emitting approval-required events and blocking on the
-     * resolved futures. Non-pending results pass through unchanged.
-     */
     private List<ToolCallResult> resolveApprovals(
-            List<ToolCallResult> results) {
+            List<ToolCallResult> results,
+            long perCallTimeout) {
 
         boolean hasPending = results.stream()
                 .anyMatch(r -> r instanceof
@@ -258,9 +298,7 @@ public class ToolLoopOrchestrator {
                     ToolCallResult finalResult =
                             ap.resolvedFuture()
                                     .orTimeout(
-                                            properties
-                                                    .perCallTimeoutSeconds()
-                                                    + 130,
+                                            perCallTimeout + 130,
                                             TimeUnit.SECONDS)
                                     .join();
                     resolved.add(finalResult);
@@ -281,12 +319,11 @@ public class ToolLoopOrchestrator {
 
     private CompletableFuture<ToolCallResult> dispatchWithTimeout(
             AccumulatedToolCall call,
-            ToolDispatchContext context) {
+            ToolDispatchContext context,
+            long perCallTimeout) {
         try {
             return dispatcher.dispatch(call, context)
-                    .orTimeout(
-                            properties.perCallTimeoutSeconds(),
-                            TimeUnit.SECONDS)
+                    .orTimeout(perCallTimeout, TimeUnit.SECONDS)
                     .exceptionally(ex -> new ToolCallResult.Failure(
                             call.toolCallId(), call.name(),
                             "Tool execution failed: "

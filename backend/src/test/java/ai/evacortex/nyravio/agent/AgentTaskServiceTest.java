@@ -351,6 +351,57 @@ class AgentTaskServiceTest {
         assertThat(result).containsExactly(step);
     }
 
+    // ---- Token usage ----
+
+    @Test
+    void addTokenUsageAccumulatesValues() {
+        AgentTask task = newTask();
+        assertThat(task.getTotalInputTokens()).isZero();
+        assertThat(task.getTotalOutputTokens()).isZero();
+        when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.addTokenUsage(task, 100, 50);
+
+        assertThat(task.getTotalInputTokens()).isEqualTo(100);
+        assertThat(task.getTotalOutputTokens()).isEqualTo(50);
+
+        service.addTokenUsage(task, 200, 80);
+
+        assertThat(task.getTotalInputTokens()).isEqualTo(300);
+        assertThat(task.getTotalOutputTokens()).isEqualTo(130);
+    }
+
+    // ---- Recovery ----
+
+    @Test
+    void failOrphanedTasksTransitionsAndAudits() {
+        AgentTask running = newTask();
+        running.setState(TaskState.RUNNING);
+        AgentTask queued = newTask();
+        queued.setState(TaskState.QUEUED);
+        when(taskRepository.findByStateIn(any())).thenReturn(List.of(running, queued));
+        when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        int count = service.failOrphanedTasks("Server restarted");
+
+        assertThat(count).isEqualTo(2);
+        assertThat(running.getState()).isEqualTo(TaskState.FAILED);
+        assertThat(running.getErrorDetail()).isEqualTo("Server restarted");
+        assertThat(running.getCompletedAt()).isNotNull();
+        assertThat(queued.getState()).isEqualTo(TaskState.FAILED);
+        verify(auditService, org.mockito.Mockito.times(2)).record(any(AuditEntry.class));
+    }
+
+    @Test
+    void failOrphanedTasksReturnsZeroWhenNone() {
+        when(taskRepository.findByStateIn(any())).thenReturn(List.of());
+
+        int count = service.failOrphanedTasks("Server restarted");
+
+        assertThat(count).isZero();
+        verify(taskRepository, never()).save(any(AgentTask.class));
+    }
+
     // ---- AgentTaskNotFoundException ----
 
     @Test

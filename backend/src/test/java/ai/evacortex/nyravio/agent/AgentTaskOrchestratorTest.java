@@ -40,6 +40,7 @@ import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.StatusPhase;
 import ai.evacortex.nyravio.llm.StreamEvent;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import ai.evacortex.nyravio.llm.ToolExecutionProperties;
 import ai.evacortex.nyravio.llm.ToolLoopOrchestrator;
 import java.util.List;
 import java.util.Map;
@@ -64,6 +65,9 @@ class AgentTaskOrchestratorTest {
     @Mock private AgentOrchestrationConfig config;
     @Mock private MessageService messageService;
 
+    private final ToolExecutionProperties toolProperties =
+            new ToolExecutionProperties(64, 10, 30, 120);
+
     private AgentTaskOrchestrator orchestrator;
     private ToolDispatchContext context;
     private ChatCompletionRequest request;
@@ -75,7 +79,7 @@ class AgentTaskOrchestratorTest {
     void setUp() {
         orchestrator = new AgentTaskOrchestrator(
                 toolLoopOrchestrator, taskService, config,
-                messageService);
+                toolProperties, messageService);
 
         context = new ToolDispatchContext(TENANT, USER, null, "corr-1", THREAD);
         request = new ChatCompletionRequest(
@@ -123,7 +127,7 @@ class AgentTaskOrchestratorTest {
     void emitsTaskStartedThenInnerStreamThenTaskStateChange() {
         AgentTask task = stubTask();
 
-        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(), any()))
                 .thenReturn(Flux.just(
                         new StreamEvent.ContentDelta("Hello"),
                         new StreamEvent.FinishEvent(FinishReason.STOP, null)));
@@ -162,7 +166,7 @@ class AgentTaskOrchestratorTest {
     void contentOnlyStreamDoesNotRecordSteps() {
         stubTask();
 
-        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(), any()))
                 .thenReturn(Flux.just(
                         new StreamEvent.ContentDelta("Hi"),
                         new StreamEvent.FinishEvent(FinishReason.STOP, null)));
@@ -179,7 +183,7 @@ class AgentTaskOrchestratorTest {
     void handlesToolCallEventsAndRecordsSteps() {
         stubTask();
 
-        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(), any()))
                 .thenReturn(Flux.just(
                         new StreamEvent.ToolCallDelta(0, "tc-1", "search", "{\"q\":\"test\"}"),
                         new StreamEvent.ToolResultEvent("tc-1", "Found 5 results"),
@@ -214,7 +218,7 @@ class AgentTaskOrchestratorTest {
     void handlesProviderError() {
         AgentTask task = stubTask();
 
-        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(), any()))
                 .thenReturn(Flux.error(new RuntimeException("Provider crashed")));
 
         StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
@@ -234,7 +238,7 @@ class AgentTaskOrchestratorTest {
     void emptyInnerStreamStillCompletesTask() {
         stubTask();
 
-        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(), any()))
                 .thenReturn(Flux.empty());
 
         StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
@@ -253,7 +257,7 @@ class AgentTaskOrchestratorTest {
     void thinkingAndContentDeltasDoNotRecordSteps() {
         stubTask();
 
-        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(), any()))
                 .thenReturn(Flux.just(
                         new StreamEvent.ThinkingDelta("Let me think..."),
                         new StreamEvent.ContentDelta("Answer"),
@@ -271,7 +275,7 @@ class AgentTaskOrchestratorTest {
     void producesIntermediateMessagesForToolCallIteration() {
         stubTask();
 
-        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(), any()))
                 .thenReturn(Flux.just(
                         new StreamEvent.ToolCallDelta(0, "tc-1", "search",
                                 "{\"q\":\"test\"}"),
@@ -303,7 +307,7 @@ class AgentTaskOrchestratorTest {
     void producesFailureMessageOnError() {
         stubTask();
 
-        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(), any()))
                 .thenReturn(Flux.error(
                         new RuntimeException("Provider crashed")));
 
@@ -333,7 +337,7 @@ class AgentTaskOrchestratorTest {
                 ArgumentCaptor.forClass(ChatCompletionRequest.class);
 
         when(toolLoopOrchestrator.execute(
-                requestCaptor.capture(), any(), any(), any(), any()))
+                requestCaptor.capture(), any(), any(), any(), any(), any()))
                 .thenReturn(Flux.just(
                         new StreamEvent.FinishEvent(FinishReason.STOP, null)));
 
@@ -358,7 +362,7 @@ class AgentTaskOrchestratorTest {
                 new StreamEvent.ContentDelta("partial"),
                 new StreamEvent.ContentDelta("response"));
 
-        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(), any()))
                 .thenReturn(slowStream);
 
         StepVerifier.create(
@@ -386,7 +390,7 @@ class AgentTaskOrchestratorTest {
     void errorAfterPartialEventsPersistsFailureMessage() {
         stubTask();
 
-        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(), any()))
                 .thenReturn(Flux.just(
                                 (StreamEvent) new StreamEvent.ContentDelta(
                                         "partial"))
@@ -438,7 +442,7 @@ class AgentTaskOrchestratorTest {
                         null, null, null);
 
         when(toolLoopOrchestrator.execute(any(), any(), any(),
-                any(), any()))
+                any(), any(), any()))
                 .thenReturn(Flux.just(
                         new StreamEvent.FinishEvent(
                                 FinishReason.STOP, null)));
@@ -458,7 +462,7 @@ class AgentTaskOrchestratorTest {
         ArgumentCaptor<ChatCompletionRequest> requestCaptor =
                 ArgumentCaptor.forClass(ChatCompletionRequest.class);
         verify(toolLoopOrchestrator).execute(
-                requestCaptor.capture(), any(), any(), any(), any());
+                requestCaptor.capture(), any(), any(), any(), any(), any());
         assertThat(requestCaptor.getValue().auxiliaryFields())
                 .containsKey("agent_task_id");
     }
@@ -468,7 +472,7 @@ class AgentTaskOrchestratorTest {
         stubTask();
 
         when(toolLoopOrchestrator.execute(any(), any(), any(),
-                any(), any()))
+                any(), any(), any()))
                 .thenReturn(Flux.just(
                         new StreamEvent.ApprovalRequired(
                                 "apr-1", "execute_code",
@@ -495,5 +499,68 @@ class AgentTaskOrchestratorTest {
                 .isEqualTo(TaskStepStatus.STARTED);
         assertThat(approvalStep.getToolName())
                 .isEqualTo("execute_code");
+    }
+
+    @Test
+    void iterationCompleteIncrementsIterationCount() {
+        AgentTask task = stubTask();
+
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(), any()))
+                .thenReturn(Flux.just(
+                        new StreamEvent.IterationComplete(0),
+                        new StreamEvent.IterationComplete(1),
+                        new StreamEvent.ContentDelta("result"),
+                        new StreamEvent.FinishEvent(FinishReason.STOP, null)));
+
+        StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
+                .expectNextCount(6)
+                .verifyComplete();
+
+        verify(taskService, org.mockito.Mockito.times(2))
+                .incrementIterationCount(eq(task));
+    }
+
+    @Test
+    void usageReportTracksTokenUsage() {
+        AgentTask task = stubTask();
+
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(), any()))
+                .thenReturn(Flux.just(
+                        new StreamEvent.ContentDelta("text"),
+                        new StreamEvent.UsageReport(100, 50, null, null, null),
+                        new StreamEvent.FinishEvent(FinishReason.STOP, null)));
+
+        StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
+                .expectNextCount(5)
+                .verifyComplete();
+
+        verify(taskService).addTokenUsage(eq(task), eq(100), eq(50));
+    }
+
+    @Test
+    void limitReachedRecordsStepWithContent() {
+        stubTask();
+
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(), any()))
+                .thenReturn(Flux.just(
+                        new StreamEvent.FinishEvent(
+                                FinishReason.LIMIT_REACHED,
+                                "Iteration limit reached (25)")));
+
+        StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
+                .expectNextCount(3)
+                .verifyComplete();
+
+        ArgumentCaptor<AgentTaskStep> stepCaptor =
+                ArgumentCaptor.forClass(AgentTaskStep.class);
+        verify(taskService, atLeastOnce()).recordStep(
+                stepCaptor.capture(), anyString());
+
+        AgentTaskStep limitStep = stepCaptor.getAllValues().stream()
+                .filter(s -> s.getStepType() == TaskStepType.LIMIT_REACHED)
+                .findFirst().orElseThrow();
+        assertThat(limitStep.getContent())
+                .isEqualTo("Iteration limit reached (25)");
+        assertThat(limitStep.getErrorDetail()).isNull();
     }
 }

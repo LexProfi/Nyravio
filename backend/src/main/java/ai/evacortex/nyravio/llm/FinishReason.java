@@ -19,5 +19,6 @@ public enum FinishReason {
     LENGTH,
     TOOL_CALL,
     CONTENT_FILTER,
-    ERROR
+    ERROR,
+    LIMIT_REACHED
 }

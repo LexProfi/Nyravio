@@ -72,6 +72,12 @@ public class AgentTask {
     @Column(name = "max_tool_calls", nullable = false)
     private int maxToolCalls;
 
+    @Column(name = "total_input_tokens")
+    private long totalInputTokens;
+
+    @Column(name = "total_output_tokens")
+    private long totalOutputTokens;
+
     @Column(name = "cancellation_reason", columnDefinition = "TEXT")
     private String cancellationReason;
 
@@ -107,6 +113,8 @@ public class AgentTask {
         this.executionMode = executionMode;
         this.iterationCount = 0;
         this.totalToolCalls = 0;
+        this.totalInputTokens = 0;
+        this.totalOutputTokens = 0;
         this.maxIterations = maxIterations;
         this.maxWallClockSeconds = maxWallClockSeconds;
         this.maxToolCalls = maxToolCalls;
@@ -155,6 +163,18 @@ public class AgentTask {
     public int getMaxIterations() { return maxIterations; }
     public long getMaxWallClockSeconds() { return maxWallClockSeconds; }
     public int getMaxToolCalls() { return maxToolCalls; }
+
+    public long getTotalInputTokens() { return totalInputTokens; }
+
+    public void setTotalInputTokens(long totalInputTokens) {
+        this.totalInputTokens = totalInputTokens;
+    }
+
+    public long getTotalOutputTokens() { return totalOutputTokens; }
+
+    public void setTotalOutputTokens(long totalOutputTokens) {
+        this.totalOutputTokens = totalOutputTokens;
+    }
 
     public String getCancellationReason() { return cancellationReason; }
 

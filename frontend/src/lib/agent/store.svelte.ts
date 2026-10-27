@@ -141,6 +141,8 @@ function subscribeToTaskEvents(taskId: string): () => void {
 				durationMs: p.durationMs ?? null,
 				inputTokens: null,
 				outputTokens: null,
+				startedAt: new Date().toISOString(),
+				completedAt: null,
 				createdAt: new Date().toISOString()
 			};
 			selectedTaskSteps = [...selectedTaskSteps, newStep];

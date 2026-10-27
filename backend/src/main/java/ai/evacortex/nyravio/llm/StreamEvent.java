@@ -63,4 +63,6 @@ public sealed interface StreamEvent {
     record TaskStateChange(String taskId, String state, String reason,
                            Integer totalSteps, Long totalDurationMs)
             implements StreamEvent {}
+
+    record IterationComplete(int iteration) implements StreamEvent {}
 }

@@ -43,6 +43,12 @@ public interface AgentTaskRepository extends JpaRepository<AgentTask, String> {
             String tenantId, String ownerId, TaskState state, Pageable pageable);
 
     /**
+     * Finds all tasks across all tenants in the given states.
+     * Used by the recovery scheduler to detect orphaned tasks.
+     */
+    List<AgentTask> findByStateIn(Collection<TaskState> states);
+
+    /**
      * Atomic state transition: updates the task state only if the current
      * state matches {@code expectedState}. Returns the number of rows
      * affected (0 = race condition or invalid transition, 1 = success).

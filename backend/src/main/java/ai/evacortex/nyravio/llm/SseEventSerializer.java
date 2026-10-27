@@ -62,6 +62,8 @@ public class SseEventSerializer {
                     serializeTaskStep(taskStep);
             case StreamEvent.TaskStateChange taskStateChange ->
                     serializeTaskStateChange(taskStateChange);
+            case StreamEvent.IterationComplete iterComplete ->
+                    serializeIterationComplete(iterComplete);
         };
     }
 
@@ -223,8 +225,13 @@ public class SseEventSerializer {
             case TOOL_CALL -> "tool_calls";
             case CONTENT_FILTER -> "content_filter";
             case ERROR -> "error";
+            case LIMIT_REACHED -> "limit_reached";
         };
         addChoice(root, deltaNode, reason);
+        if (finish.reason() == FinishReason.LIMIT_REACHED
+                && finish.errorDetail() != null) {
+            root.put("limit_detail", finish.errorDetail());
+        }
         return root.toString();
     }
 
@@ -284,6 +291,15 @@ public class SseEventSerializer {
         if (event.totalDurationMs() != null) {
             task.put("total_duration_ms", event.totalDurationMs());
         }
+        return root.toString();
+    }
+
+    private String serializeIterationComplete(
+            StreamEvent.IterationComplete event) {
+        ObjectNode root = objectMapper.createObjectNode();
+        ObjectNode iter = root.putObject("iteration");
+        iter.put("number", event.iteration());
+        iter.put("completed", true);
         return root.toString();
     }
 

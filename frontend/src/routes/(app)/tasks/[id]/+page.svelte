@@ -16,7 +16,7 @@
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import { agentTaskStore } from '#lib/agent/store.svelte.ts';
-	import { taskStateLabel, isActiveState } from '#lib/agent/types.ts';
+	import { taskStateLabel, isActiveState, formatTokenCount } from '#lib/agent/types.ts';
 	import type { TaskState } from '#lib/agent/types.ts';
 	import { formatAbsoluteTime } from '#lib/utils/time.ts';
 	import Spinner from '#lib/components/Spinner.svelte';
@@ -149,6 +149,16 @@
 					<span class="meta-label">Tool calls</span>
 					<span class="meta-value">{task.totalToolCalls} / {task.maxToolCalls}</span>
 				</div>
+				{#if task.totalInputTokens > 0 || task.totalOutputTokens > 0}
+					<div class="meta-item">
+						<span class="meta-label">Tokens</span>
+						<span class="meta-value token-counts">
+							<span title="Input tokens">{formatTokenCount(task.totalInputTokens)} in</span>
+							<span class="token-sep">/</span>
+							<span title="Output tokens">{formatTokenCount(task.totalOutputTokens)} out</span>
+						</span>
+					</div>
+				{/if}
 				{#if durationDisplay()}
 					<div class="meta-item">
 						<span class="meta-label">Duration</span>
@@ -364,6 +374,16 @@
 		font-size: var(--font-size-sm);
 		color: var(--color-text-primary);
 		font-variant-numeric: tabular-nums;
+	}
+
+	.token-counts {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1);
+	}
+
+	.token-sep {
+		color: var(--color-text-tertiary);
 	}
 
 	.task-error-box {

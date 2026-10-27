@@ -268,6 +268,43 @@ class SseEventSerializerTest {
                 .isTrue();
     }
 
+    @Test
+    void serializesFinishEventLimitReached() throws Exception {
+        StreamEvent event = new StreamEvent.FinishEvent(
+                FinishReason.LIMIT_REACHED, "Iteration limit reached (25)");
+        String json = serializer.serialize(event, COMPLETION_ID, MODEL, CREATED_AT);
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.get("choices").get(0).get("finish_reason").asString())
+                .isEqualTo("limit_reached");
+        assertThat(node.get("limit_detail").asString())
+                .isEqualTo("Iteration limit reached (25)");
+        assertThat(node.has("error")).isFalse();
+    }
+
+    @Test
+    void serializesFinishEventLimitReachedWithoutDetail() throws Exception {
+        StreamEvent event = new StreamEvent.FinishEvent(
+                FinishReason.LIMIT_REACHED, null);
+        String json = serializer.serialize(event, COMPLETION_ID, MODEL, CREATED_AT);
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.get("choices").get(0).get("finish_reason").asString())
+                .isEqualTo("limit_reached");
+        assertThat(node.has("limit_detail")).isFalse();
+    }
+
+    @Test
+    void serializesIterationComplete() throws Exception {
+        StreamEvent event = new StreamEvent.IterationComplete(3);
+        String json = serializer.serialize(event, COMPLETION_ID, MODEL, CREATED_AT);
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.get("iteration").get("number").asInt()).isEqualTo(3);
+        assertThat(node.get("iteration").get("completed").asBoolean()).isTrue();
+        assertThat(node.has("choices")).isFalse();
+    }
+
     // ---- Task events ----
 
     @Test

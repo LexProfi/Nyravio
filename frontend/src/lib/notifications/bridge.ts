@@ -59,8 +59,8 @@ const EVENT_MAPPINGS: Record<string, EventMapping> = {
 			}
 		},
 		description: (p) => (typeof p.reason === 'string' ? p.reason : undefined),
-		actionHref: () => undefined,
-		actionLabel: () => undefined
+		actionHref: (p) => (typeof p.taskId === 'string' ? `/tasks/${p.taskId}` : undefined),
+		actionLabel: (p) => (typeof p.taskId === 'string' ? 'View task' : undefined)
 	}
 };
 
