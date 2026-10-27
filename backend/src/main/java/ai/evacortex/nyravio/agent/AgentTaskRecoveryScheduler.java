@@ -23,8 +23,9 @@ import org.springframework.stereotype.Component;
 
 /**
  * Recovers agent tasks left in non-terminal states after a server
- * restart. Runs once at startup and then periodically to catch
- * tasks orphaned by mid-flight crashes.
+ * restart. Runs once at startup (unconditional) and then periodically
+ * to catch tasks that exceeded their wall-clock budget (time-guarded,
+ * does not kill legitimately running tasks).
  */
 @Component
 class AgentTaskRecoveryScheduler {
@@ -34,6 +35,11 @@ class AgentTaskRecoveryScheduler {
 
     private static final String STARTUP_REASON =
             "Server restarted while task was in-flight";
+    private static final String PERIODIC_REASON =
+            "Periodic recovery — task exceeded expected lifetime";
+
+    /** Extra grace period beyond maxWallClockSeconds before a task is stale. */
+    private static final long STALE_GRACE_SECONDS = 60;
 
     private final AgentTaskService taskService;
 
@@ -43,23 +49,28 @@ class AgentTaskRecoveryScheduler {
 
     @EventListener(ApplicationReadyEvent.class)
     void recoverOnStartup() {
-        recover(STARTUP_REASON);
+        try {
+            int count = taskService.failOrphanedTasks(STARTUP_REASON);
+            if (count > 0) {
+                log.info("Startup recovery: failed {} orphaned task(s)",
+                        count);
+            }
+        } catch (Exception e) {
+            log.warn("Startup task recovery failed: {}", e.getMessage());
+        }
     }
 
     @Scheduled(fixedDelay = 300_000, initialDelay = 300_000)
     void periodicRecovery() {
-        recover("Periodic recovery — task exceeded expected lifetime");
-    }
-
-    private void recover(String reason) {
         try {
-            int count = taskService.failOrphanedTasks(reason);
+            int count = taskService.failStaleTasks(
+                    PERIODIC_REASON, STALE_GRACE_SECONDS);
             if (count > 0) {
-                log.info("Agent task recovery: failed {} orphaned task(s)",
+                log.info("Periodic recovery: failed {} stale task(s)",
                         count);
             }
         } catch (Exception e) {
-            log.warn("Agent task recovery failed: {}", e.getMessage());
+            log.warn("Periodic task recovery failed: {}", e.getMessage());
         }
     }
 }

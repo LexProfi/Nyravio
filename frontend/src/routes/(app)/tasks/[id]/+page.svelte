@@ -31,6 +31,7 @@
 	const isActive = $derived(task ? isActiveState(task.state) : false);
 
 	let cancelling = $state(false);
+	let now = $state(Date.now());
 
 	$effect(() => {
 		const id = taskId;
@@ -46,15 +47,24 @@
 		return cleanup;
 	});
 
-	function durationDisplay(): string | null {
+	// Tick once per second while the task is active for live duration display
+	$effect(() => {
+		if (!isActive) return;
+		const interval = setInterval(() => {
+			now = Date.now();
+		}, 1000);
+		return () => clearInterval(interval);
+	});
+
+	const durationDisplay = $derived.by(() => {
 		if (!task?.startedAt) return null;
 		const start = new Date(task.startedAt).getTime();
-		const end = task.completedAt ? new Date(task.completedAt).getTime() : Date.now();
+		const end = task.completedAt ? new Date(task.completedAt).getTime() : now;
 		const ms = end - start;
 		if (ms < 1000) return `${ms}ms`;
 		if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
 		return `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`;
-	}
+	});
 
 	async function handleCancel() {
 		if (cancelling || !task) return;
@@ -159,10 +169,10 @@
 						</span>
 					</div>
 				{/if}
-				{#if durationDisplay()}
+				{#if durationDisplay}
 					<div class="meta-item">
 						<span class="meta-label">Duration</span>
-						<span class="meta-value">{durationDisplay()}</span>
+						<span class="meta-value">{durationDisplay}</span>
 					</div>
 				{/if}
 				{#if task.startedAt}

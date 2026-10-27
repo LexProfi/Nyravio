@@ -237,16 +237,57 @@ public class AgentTaskService {
 
     // ---- Recovery ----
 
+    /**
+     * Fails all non-terminal tasks unconditionally. Used at startup when
+     * any in-flight task is guaranteed to be orphaned.
+     */
     @Transactional
     public int failOrphanedTasks(String reason) {
         List<AgentTask> orphaned = taskRepository.findByStateIn(
                 List.of(TaskState.QUEUED, TaskState.RUNNING,
                         TaskState.WAITING_FOR_APPROVAL));
-        if (orphaned.isEmpty()) {
+        return failTasks(orphaned, reason);
+    }
+
+    /**
+     * Fails non-terminal tasks that have exceeded their wall-clock budget
+     * plus a grace period. Safe to call periodically without killing
+     * legitimately running tasks.
+     *
+     * @param graceSeconds extra seconds beyond maxWallClockSeconds before
+     *                     a task is considered stale
+     */
+    @Transactional
+    public int failStaleTasks(String reason, long graceSeconds) {
+        List<AgentTask> candidates = taskRepository.findByStateIn(
+                List.of(TaskState.QUEUED, TaskState.RUNNING,
+                        TaskState.WAITING_FOR_APPROVAL));
+        if (candidates.isEmpty()) {
             return 0;
         }
         Instant now = Instant.now();
-        for (AgentTask task : orphaned) {
+        List<AgentTask> stale = candidates.stream()
+                .filter(task -> isStale(task, now, graceSeconds))
+                .toList();
+        return failTasks(stale, reason);
+    }
+
+    private boolean isStale(AgentTask task, Instant now, long graceSeconds) {
+        Instant reference = task.getStartedAt() != null
+                ? task.getStartedAt() : task.getCreatedAt();
+        if (reference == null) {
+            return true;
+        }
+        long allowedSeconds = task.getMaxWallClockSeconds() + graceSeconds;
+        return now.isAfter(reference.plusSeconds(allowedSeconds));
+    }
+
+    private int failTasks(List<AgentTask> tasks, String reason) {
+        if (tasks.isEmpty()) {
+            return 0;
+        }
+        Instant now = Instant.now();
+        for (AgentTask task : tasks) {
             task.setState(TaskState.FAILED);
             task.setErrorDetail(reason);
             task.setCompletedAt(now);
@@ -257,10 +298,12 @@ public class AgentTaskService {
                     .resourceId(task.getId())
                     .details("{\"error\":\"" + escapeJson(truncate(reason, 200)) + "\"}")
                     .build());
+
+            publishTaskEvent(task, "agent.task.state_changed");
         }
         log.info("Recovered {} orphaned agent task(s): {}",
-                orphaned.size(), reason);
-        return orphaned.size();
+                tasks.size(), reason);
+        return tasks.size();
     }
 
     // ---- Step recording ----

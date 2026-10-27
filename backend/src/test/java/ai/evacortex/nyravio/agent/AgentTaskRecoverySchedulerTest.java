@@ -14,6 +14,8 @@
  */
 package ai.evacortex.nyravio.agent;
 
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -37,7 +39,7 @@ class AgentTaskRecoverySchedulerTest {
     }
 
     @Test
-    void recoverOnStartupDelegatesToService() {
+    void recoverOnStartupUsesUnconditionalFailOrphanedTasks() {
         when(taskService.failOrphanedTasks(
                 eq("Server restarted while task was in-flight")))
                 .thenReturn(2);
@@ -49,15 +51,15 @@ class AgentTaskRecoverySchedulerTest {
     }
 
     @Test
-    void periodicRecoveryDelegatesToService() {
-        when(taskService.failOrphanedTasks(
-                eq("Periodic recovery — task exceeded expected lifetime")))
+    void periodicRecoveryUsesTimeGuardedFailStaleTasks() {
+        when(taskService.failStaleTasks(anyString(), anyLong()))
                 .thenReturn(0);
 
         scheduler.periodicRecovery();
 
-        verify(taskService).failOrphanedTasks(
-                "Periodic recovery — task exceeded expected lifetime");
+        verify(taskService).failStaleTasks(
+                eq("Periodic recovery — task exceeded expected lifetime"),
+                eq(60L));
     }
 
     @Test
@@ -71,5 +73,16 @@ class AgentTaskRecoverySchedulerTest {
 
         verify(taskService).failOrphanedTasks(
                 "Server restarted while task was in-flight");
+    }
+
+    @Test
+    void periodicRecoveryHandlesException() {
+        when(taskService.failStaleTasks(anyString(), anyLong()))
+                .thenThrow(new RuntimeException("DB unavailable"));
+
+        // Should not propagate
+        scheduler.periodicRecovery();
+
+        verify(taskService).failStaleTasks(anyString(), anyLong());
     }
 }

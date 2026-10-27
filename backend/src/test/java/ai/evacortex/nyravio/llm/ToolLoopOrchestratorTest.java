@@ -862,6 +862,142 @@ class ToolLoopOrchestratorTest {
         assertThat(capturedCtx.get()).isSameAs(context);
     }
 
+    @Test
+    void singleToolCallEmitsIterationComplete() {
+        AtomicInteger turn = new AtomicInteger(0);
+
+        ToolDispatcher dispatcher = (call, ctx) ->
+                CompletableFuture.completedFuture(
+                        new ToolCallResult.Success(
+                                call.toolCallId(), call.name(),
+                                "result"));
+
+        ToolLoopOrchestrator orchestrator =
+                new ToolLoopOrchestrator(dispatcher,
+                        defaultProperties());
+
+        ToolLoopOrchestrator.DispatchFunction dispatchFn =
+                (req, rt, adp) -> {
+                    if (turn.getAndIncrement() == 0) {
+                        return Flux.just(
+                                new StreamEvent.ToolCallDelta(
+                                        0, "c1", "fn", "{}"),
+                                new StreamEvent.FinishEvent(
+                                        FinishReason.TOOL_CALL, null));
+                    }
+                    return Flux.just(
+                            new StreamEvent.ContentDelta("Done"),
+                            new StreamEvent.FinishEvent(
+                                    FinishReason.STOP, null));
+                };
+
+        List<StreamEvent> events = orchestrator.execute(
+                minimalRequest(), null, null,
+                minimalContext(), dispatchFn)
+                .collectList()
+                .block(BLOCK_TIMEOUT);
+
+        List<StreamEvent.IterationComplete> iterations = events
+                .stream()
+                .filter(e -> e instanceof
+                        StreamEvent.IterationComplete)
+                .map(e -> (StreamEvent.IterationComplete) e)
+                .toList();
+        assertThat(iterations).hasSize(1);
+        assertThat(iterations.get(0).iteration()).isZero();
+    }
+
+    @Test
+    void twoIterationsEmitTwoIterationCompleteEvents() {
+        AtomicInteger turn = new AtomicInteger(0);
+
+        ToolDispatcher dispatcher = (call, ctx) ->
+                CompletableFuture.completedFuture(
+                        new ToolCallResult.Success(
+                                call.toolCallId(), call.name(), "ok"));
+
+        ToolLoopOrchestrator orchestrator =
+                new ToolLoopOrchestrator(dispatcher,
+                        defaultProperties());
+
+        ToolLoopOrchestrator.DispatchFunction dispatchFn =
+                (req, rt, adp) -> {
+                    int t = turn.getAndIncrement();
+                    if (t < 2) {
+                        return Flux.just(
+                                new StreamEvent.ToolCallDelta(
+                                        0, "c" + t, "fn" + t, "{}"),
+                                new StreamEvent.FinishEvent(
+                                        FinishReason.TOOL_CALL, null));
+                    }
+                    return Flux.just(
+                            new StreamEvent.FinishEvent(
+                                    FinishReason.STOP, null));
+                };
+
+        List<StreamEvent> events = orchestrator.execute(
+                minimalRequest(), null, null,
+                minimalContext(), dispatchFn)
+                .collectList()
+                .block(BLOCK_TIMEOUT);
+
+        List<StreamEvent.IterationComplete> iterations = events
+                .stream()
+                .filter(e -> e instanceof
+                        StreamEvent.IterationComplete)
+                .map(e -> (StreamEvent.IterationComplete) e)
+                .toList();
+        assertThat(iterations).hasSize(2);
+        assertThat(iterations.get(0).iteration()).isEqualTo(0);
+        assertThat(iterations.get(1).iteration()).isEqualTo(1);
+    }
+
+    @Test
+    void explicitLimitsOverrideProperties() {
+        AtomicInteger turn = new AtomicInteger(0);
+
+        ToolDispatcher dispatcher = (call, ctx) ->
+                CompletableFuture.completedFuture(
+                        new ToolCallResult.Success(
+                                call.toolCallId(), call.name(), "ok"));
+
+        // Default properties allow 10 iterations
+        ToolLoopOrchestrator orchestrator =
+                new ToolLoopOrchestrator(dispatcher,
+                        defaultProperties());
+
+        // Override limits to only 1 iteration
+        ToolLoopLimits limits = new ToolLoopLimits(1, 64, 30, 300);
+
+        ToolLoopOrchestrator.DispatchFunction dispatchFn =
+                (req, rt, adp) -> {
+                    turn.getAndIncrement();
+                    return Flux.just(
+                            new StreamEvent.ToolCallDelta(
+                                    0, "c1", "fn", "{}"),
+                            new StreamEvent.FinishEvent(
+                                    FinishReason.TOOL_CALL, null));
+                };
+
+        List<StreamEvent> events = orchestrator.execute(
+                minimalRequest(), null, null,
+                minimalContext(), dispatchFn, limits)
+                .collectList()
+                .block(BLOCK_TIMEOUT);
+
+        // Should only dispatch once (iteration 0), then hit limit
+        assertThat(turn.get()).isEqualTo(1);
+
+        StreamEvent last = events.get(events.size() - 1);
+        assertThat(last).isInstanceOf(StreamEvent.FinishEvent.class);
+        StreamEvent.FinishEvent finish =
+                (StreamEvent.FinishEvent) last;
+        assertThat(finish.reason())
+                .isEqualTo(FinishReason.LIMIT_REACHED);
+        assertThat(finish.errorDetail())
+                .contains("Iteration limit reached (1)");
+    }
+
     private static ToolLoopOrchestrator defaultOrchestrator() {
         ExternalToolRegistry extReg = mock(ExternalToolRegistry.class);
         when(extReg.resolveClient(any(), any()))

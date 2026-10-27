@@ -41,6 +41,7 @@ import ai.evacortex.nyravio.llm.StatusPhase;
 import ai.evacortex.nyravio.llm.StreamEvent;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
 import ai.evacortex.nyravio.llm.ToolExecutionProperties;
+import ai.evacortex.nyravio.llm.ToolLoopLimits;
 import ai.evacortex.nyravio.llm.ToolLoopOrchestrator;
 import java.util.List;
 import java.util.Map;
@@ -160,6 +161,34 @@ class AgentTaskOrchestratorTest {
                 eq(25), eq(300L), eq(50));
         verify(taskService).startTask(any());
         verify(taskService).completeTask(any());
+    }
+
+    @Test
+    void passesCorrectLimitsToToolLoop() {
+        stubTask();
+
+        ArgumentCaptor<ToolLoopLimits> limitsCaptor =
+                ArgumentCaptor.forClass(ToolLoopLimits.class);
+
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(),
+                limitsCaptor.capture()))
+                .thenReturn(Flux.just(
+                        new StreamEvent.ContentDelta("ok"),
+                        new StreamEvent.FinishEvent(FinishReason.STOP, null)));
+
+        StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
+                .expectNextCount(4)
+                .verifyComplete();
+
+        ToolLoopLimits limits = limitsCaptor.getValue();
+        // maxIterations from AgentOrchestrationConfig (25)
+        assertThat(limits.maxIterations()).isEqualTo(25);
+        // maxCallsPerResponse from ToolExecutionProperties (64), NOT config.getMaxToolCalls (50)
+        assertThat(limits.maxCallsPerResponse()).isEqualTo(64);
+        // perCallTimeoutSeconds from ToolExecutionProperties (30)
+        assertThat(limits.perCallTimeoutSeconds()).isEqualTo(30);
+        // wallClockTimeoutSeconds from AgentOrchestrationConfig (300)
+        assertThat(limits.wallClockTimeoutSeconds()).isEqualTo(300);
     }
 
     @Test

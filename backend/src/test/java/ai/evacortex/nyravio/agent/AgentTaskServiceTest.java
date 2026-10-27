@@ -402,6 +402,44 @@ class AgentTaskServiceTest {
         verify(taskRepository, never()).save(any(AgentTask.class));
     }
 
+    @Test
+    void failStaleTasksOnlyFailsExpiredTasks() {
+        AgentTask stale = newTask();
+        stale.setState(TaskState.RUNNING);
+        // Simulate started 10 minutes ago (600s), maxWallClockSeconds=300
+        stale.setStartedAt(Instant.now().minusSeconds(600));
+
+        AgentTask fresh = newTask();
+        fresh.setState(TaskState.RUNNING);
+        // Simulate started 10 seconds ago, well within budget
+        fresh.setStartedAt(Instant.now().minusSeconds(10));
+
+        when(taskRepository.findByStateIn(any())).thenReturn(List.of(stale, fresh));
+        when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        int count = service.failStaleTasks("Stale recovery", 60);
+
+        assertThat(count).isEqualTo(1);
+        assertThat(stale.getState()).isEqualTo(TaskState.FAILED);
+        assertThat(fresh.getState()).isEqualTo(TaskState.RUNNING);
+    }
+
+    @Test
+    void failStaleTasksUsesCreatedAtWhenStartedAtNull() {
+        AgentTask queued = newTask();
+        queued.setState(TaskState.QUEUED);
+        // Simulate @PrePersist to set createdAt (no setter, package-private)
+        queued.onPrePersist();
+
+        when(taskRepository.findByStateIn(any())).thenReturn(List.of(queued));
+
+        // Task was just created, so with grace of 60s and wallClock of 300s
+        // it should NOT be stale
+        int count = service.failStaleTasks("Stale recovery", 60);
+
+        assertThat(count).isZero();
+    }
+
     // ---- AgentTaskNotFoundException ----
 
     @Test

@@ -89,7 +89,8 @@ public class AgentTaskOrchestrator {
                         request.modelIdentifier(), maxToolCalls);
 
         ToolLoopLimits limits = new ToolLoopLimits(
-                maxIterations, maxToolCalls,
+                maxIterations,
+                toolProperties.maxCallsPerResponse(),
                 toolProperties.perCallTimeoutSeconds(),
                 wallClockSeconds);
 

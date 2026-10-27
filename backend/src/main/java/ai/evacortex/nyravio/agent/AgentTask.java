@@ -72,10 +72,10 @@ public class AgentTask {
     @Column(name = "max_tool_calls", nullable = false)
     private int maxToolCalls;
 
-    @Column(name = "total_input_tokens")
+    @Column(name = "total_input_tokens", nullable = false)
     private long totalInputTokens;
 
-    @Column(name = "total_output_tokens")
+    @Column(name = "total_output_tokens", nullable = false)
     private long totalOutputTokens;
 
     @Column(name = "cancellation_reason", columnDefinition = "TEXT")
