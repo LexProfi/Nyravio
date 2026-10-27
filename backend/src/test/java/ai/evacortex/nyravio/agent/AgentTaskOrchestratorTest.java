@@ -24,6 +24,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -111,6 +112,8 @@ class AgentTaskOrchestratorTest {
                 .thenAnswer(inv -> inv.getArgument(0));
         lenient().when(taskService.failTask(any(AgentTask.class), anyString()))
                 .thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(taskService.cancelTask(any(AgentTask.class), any()))
+                .thenAnswer(inv -> inv.getArgument(0));
         lenient().when(taskService.recordStep(any(AgentTaskStep.class), anyString()))
                 .thenAnswer(inv -> inv.getArgument(0));
         return task;
@@ -156,7 +159,7 @@ class AgentTaskOrchestratorTest {
     }
 
     @Test
-    void noToolCallsPassthroughRecordsContentStep() {
+    void contentOnlyStreamDoesNotRecordSteps() {
         stubTask();
 
         when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
@@ -168,7 +171,8 @@ class AgentTaskOrchestratorTest {
                 .expectNextCount(4)
                 .verifyComplete();
 
-        verify(taskService).recordStep(any(AgentTaskStep.class), anyString());
+        verify(taskService, never()).recordStep(
+                any(AgentTaskStep.class), anyString());
     }
 
     @Test
@@ -196,6 +200,14 @@ class AgentTaskOrchestratorTest {
                 .verifyComplete();
 
         verify(taskService).incrementToolCalls(any(), eq(1));
+
+        ArgumentCaptor<AgentTaskStep> stepCaptor =
+                ArgumentCaptor.forClass(AgentTaskStep.class);
+        verify(taskService, atLeastOnce()).recordStep(
+                stepCaptor.capture(), anyString());
+        assertThat(stepCaptor.getAllValues().stream()
+                .map(AgentTaskStep::getStepType).toList())
+                .contains(TaskStepType.TOOL_CALL, TaskStepType.TOOL_RESULT);
     }
 
     @Test
@@ -238,7 +250,7 @@ class AgentTaskOrchestratorTest {
     }
 
     @Test
-    void thinkingEventsAreRecordedAsSteps() {
+    void thinkingAndContentDeltasDoNotRecordSteps() {
         stubTask();
 
         when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
@@ -250,6 +262,9 @@ class AgentTaskOrchestratorTest {
         StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
                 .expectNextCount(5)
                 .verifyComplete();
+
+        verify(taskService, never()).recordStep(
+                any(AgentTaskStep.class), anyString());
     }
 
     @Test
@@ -331,5 +346,154 @@ class AgentTaskOrchestratorTest {
                 .containsKey("agent_task_id");
         assertThat(captured.auxiliaryFields().get("chat_id"))
                 .isEqualTo(THREAD);
+    }
+
+    @Test
+    void cancellationUpdatesTaskStateAndPersistsMessage() {
+        AgentTask task = stubTask();
+        lenient().when(taskService.cancelTask(any(AgentTask.class), anyString()))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        Flux<StreamEvent> slowStream = Flux.just(
+                new StreamEvent.ContentDelta("partial"),
+                new StreamEvent.ContentDelta("response"));
+
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
+                .thenReturn(slowStream);
+
+        StepVerifier.create(
+                        orchestrator.execute(request, route, adapter,
+                                context, dispatchFn).take(2))
+                .expectNextCount(2)
+                .verifyComplete();
+
+        verify(taskService).cancelTask(eq(task), eq("Stream cancelled"));
+
+        ArgumentCaptor<String> contentCaptor =
+                ArgumentCaptor.forClass(String.class);
+        verify(messageService).createMessage(
+                eq(THREAD), eq(TENANT), eq(USER),
+                eq(MessageRole.ASSISTANT),
+                contentCaptor.capture(), isNull(),
+                isNull(), isNull(), isNull(), isNull(),
+                eq("gpt-4o"), isNull(), anyString());
+
+        assertThat(contentCaptor.getValue())
+                .contains("Task cancelled");
+    }
+
+    @Test
+    void errorAfterPartialEventsPersistsFailureMessage() {
+        stubTask();
+
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any()))
+                .thenReturn(Flux.just(
+                                (StreamEvent) new StreamEvent.ContentDelta(
+                                        "partial"))
+                        .concatWith(Flux.error(
+                                new RuntimeException("Mid-stream error"))));
+
+        StepVerifier.create(orchestrator.execute(request, route, adapter,
+                        context, dispatchFn))
+                .assertNext(e -> assertThat(e)
+                        .isInstanceOf(StreamEvent.TaskStarted.class))
+                .assertNext(e -> assertThat(e)
+                        .isInstanceOf(StreamEvent.ContentDelta.class))
+                .assertNext(e -> {
+                    assertThat(e).isInstanceOf(
+                            StreamEvent.TaskStateChange.class);
+                    StreamEvent.TaskStateChange tsc =
+                            (StreamEvent.TaskStateChange) e;
+                    assertThat(tsc.state()).isEqualTo("failed");
+                    assertThat(tsc.reason())
+                            .isEqualTo("Mid-stream error");
+                })
+                .verifyComplete();
+
+        verify(taskService).failTask(any(), eq("Mid-stream error"));
+
+        ArgumentCaptor<String> contentCaptor =
+                ArgumentCaptor.forClass(String.class);
+        verify(messageService).createMessage(
+                eq(THREAD), eq(TENANT), eq(USER),
+                eq(MessageRole.ASSISTANT),
+                contentCaptor.capture(), isNull(),
+                isNull(), isNull(), isNull(), isNull(),
+                eq("gpt-4o"), isNull(), anyString());
+        assertThat(contentCaptor.getValue())
+                .contains("Task failed")
+                .contains("Mid-stream error");
+    }
+
+    @Test
+    void requestWithNullAuxiliaryFieldsDoesNotThrow() {
+        stubTask();
+
+        ChatCompletionRequest nullAuxRequest =
+                new ChatCompletionRequest(
+                        "gpt-4o",
+                        List.of(new MessageEntry(LlmRole.USER,
+                                "Hello", null, null)),
+                        true, null, null, null, null, null,
+                        null, null, null);
+
+        when(toolLoopOrchestrator.execute(any(), any(), any(),
+                any(), any()))
+                .thenReturn(Flux.just(
+                        new StreamEvent.FinishEvent(
+                                FinishReason.STOP, null)));
+
+        StepVerifier.create(orchestrator.execute(
+                        nullAuxRequest, route, adapter,
+                        context, dispatchFn))
+                .assertNext(e -> assertThat(e)
+                        .isInstanceOf(StreamEvent.TaskStarted.class))
+                .assertNext(e -> assertThat(e)
+                        .isInstanceOf(StreamEvent.FinishEvent.class))
+                .assertNext(e -> assertThat(e)
+                        .isInstanceOf(
+                                StreamEvent.TaskStateChange.class))
+                .verifyComplete();
+
+        ArgumentCaptor<ChatCompletionRequest> requestCaptor =
+                ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(toolLoopOrchestrator).execute(
+                requestCaptor.capture(), any(), any(), any(), any());
+        assertThat(requestCaptor.getValue().auxiliaryFields())
+                .containsKey("agent_task_id");
+    }
+
+    @Test
+    void approvalRequestStepRecordedAsStarted() {
+        stubTask();
+
+        when(toolLoopOrchestrator.execute(any(), any(), any(),
+                any(), any()))
+                .thenReturn(Flux.just(
+                        new StreamEvent.ApprovalRequired(
+                                "apr-1", "execute_code",
+                                "Run code", "{}",
+                                "my-server", true),
+                        new StreamEvent.FinishEvent(
+                                FinishReason.STOP, null)));
+
+        StepVerifier.create(orchestrator.execute(
+                        request, route, adapter, context, dispatchFn))
+                .expectNextCount(4)
+                .verifyComplete();
+
+        ArgumentCaptor<AgentTaskStep> stepCaptor =
+                ArgumentCaptor.forClass(AgentTaskStep.class);
+        verify(taskService, atLeastOnce()).recordStep(
+                stepCaptor.capture(), anyString());
+
+        AgentTaskStep approvalStep = stepCaptor.getAllValues().stream()
+                .filter(s -> s.getStepType()
+                        == TaskStepType.APPROVAL_REQUEST)
+                .findFirst().orElseThrow();
+        assertThat(approvalStep.getStatus())
+                .isEqualTo(TaskStepStatus.STARTED);
+        assertThat(approvalStep.getToolName())
+                .isEqualTo("execute_code");
     }
 }

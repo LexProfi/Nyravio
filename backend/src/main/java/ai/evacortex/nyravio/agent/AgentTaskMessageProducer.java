@@ -66,7 +66,7 @@ final class AgentTaskMessageProducer {
                 new ToolCallAccumulator(maxToolCallsPerIteration);
     }
 
-    void observe(StreamEvent event) {
+    synchronized void observe(StreamEvent event) {
         switch (event) {
             case StreamEvent.ToolCallDelta delta -> {
                 hasToolCallsThisIteration = true;
@@ -75,7 +75,8 @@ final class AgentTaskMessageProducer {
             case StreamEvent.ToolResultEvent result ->
                     pendingResults.add(result);
             case StreamEvent.ContentDelta delta -> {
-                if (!hasToolCallsThisIteration) {
+                if (!hasToolCallsThisIteration
+                        && delta.text() != null) {
                     iterationContent.append(delta.text());
                 }
             }
@@ -91,15 +92,15 @@ final class AgentTaskMessageProducer {
         }
     }
 
-    void flushRemaining() {
+    synchronized void flushRemaining() {
         List<AccumulatedToolCall> calls =
                 currentAccumulator.getAccumulatedCalls();
-        if (!calls.isEmpty() && !pendingResults.isEmpty()) {
+        if (!calls.isEmpty()) {
             flushIteration();
         }
     }
 
-    void persistCancellationMessage(int stepsCompleted, String reason) {
+    synchronized void persistCancellationMessage(int stepsCompleted, String reason) {
         String content = "Task cancelled by user after "
                 + stepsCompleted + " steps";
         if (reason != null && !reason.isBlank()
@@ -109,7 +110,7 @@ final class AgentTaskMessageProducer {
         persistSystemMessage(content);
     }
 
-    void persistFailureMessage(int stepsCompleted, String errorDetail) {
+    synchronized void persistFailureMessage(int stepsCompleted, String errorDetail) {
         String detail = errorDetail != null ? errorDetail : "unknown error";
         String content = "Task failed: " + detail
                 + " during step " + stepsCompleted;
@@ -193,6 +194,11 @@ final class AgentTaskMessageProducer {
             switch (c) {
                 case '"' -> sb.append("\\\"");
                 case '\\' -> sb.append("\\\\");
+                case '\b' -> sb.append("\\b");
+                case '\f' -> sb.append("\\f");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
                 default -> {
                     if (c < 0x20) {
                         sb.append(String.format(Locale.ROOT,

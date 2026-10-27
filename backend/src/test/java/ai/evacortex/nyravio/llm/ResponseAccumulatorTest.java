@@ -174,4 +174,60 @@ class ResponseAccumulatorTest {
         assertThat(acc.getAgentTaskId()).isEqualTo("task-1");
         assertThat(acc.getFinishReason()).isEqualTo(FinishReason.STOP);
     }
+
+    @Test
+    void artifactEventWithNullIdIsIgnored() {
+        ResponseAccumulator acc = new ResponseAccumulator();
+        acc.observe(new StreamEvent.ArtifactEvent(
+                null, "code", "title", "java", "content", null));
+
+        assertThat(acc.hasArtifacts()).isFalse();
+        assertThat(acc.getArtifacts()).isEmpty();
+    }
+
+    @Test
+    void artifactEventsWithSameIdMergeContent() {
+        ResponseAccumulator acc = new ResponseAccumulator();
+        acc.observe(new StreamEvent.ArtifactEvent(
+                "art-1", "code", "My Code", "java",
+                "public class ", null));
+        acc.observe(new StreamEvent.ArtifactEvent(
+                "art-1", "code", null, "java",
+                "Foo {}", null));
+
+        assertThat(acc.hasArtifacts()).isTrue();
+        assertThat(acc.getArtifacts()).hasSize(1);
+        assertThat(acc.getArtifacts().get(0).content())
+                .isEqualTo("public class Foo {}");
+        assertThat(acc.getArtifacts().get(0).title())
+                .isEqualTo("My Code");
+    }
+
+    @Test
+    void artifactsSurviveToolCallContentReset() {
+        ResponseAccumulator acc = new ResponseAccumulator();
+        acc.observe(new StreamEvent.ArtifactEvent(
+                "art-1", "code", "Artifact", "java",
+                "class A {}", null));
+        acc.observe(new StreamEvent.ContentDelta("Narration"));
+        acc.observe(new StreamEvent.FinishEvent(
+                FinishReason.TOOL_CALL, null));
+
+        assertThat(acc.hasContent()).isFalse();
+        assertThat(acc.hasArtifacts()).isTrue();
+        assertThat(acc.getArtifacts()).hasSize(1);
+        assertThat(acc.getArtifacts().get(0).artifactId())
+                .isEqualTo("art-1");
+    }
+
+    @Test
+    void multipleTaskStartedEventsLastWins() {
+        ResponseAccumulator acc = new ResponseAccumulator();
+        acc.observe(new StreamEvent.TaskStarted(
+                "task-1", "running", "inline"));
+        acc.observe(new StreamEvent.TaskStarted(
+                "task-2", "running", "inline"));
+
+        assertThat(acc.getAgentTaskId()).isEqualTo("task-2");
+    }
 }

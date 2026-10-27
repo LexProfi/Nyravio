@@ -106,8 +106,17 @@ public class AgentTaskOrchestrator {
                 }))
                 .doOnCancel(() -> {
                     flushRemainingMessages(messageProducer);
-                    persistCancellationMessage(
-                            messageProducer, task, stepCounter, tenantId);
+                    if (!task.getState().isTerminal()) {
+                        taskService.cancelTask(task,
+                                "Stream cancelled");
+                        String reason =
+                                task.getCancellationReason() != null
+                                        ? task.getCancellationReason()
+                                        : "Stream cancelled";
+                        persistCancellationMessage(
+                                messageProducer, stepCounter.get(),
+                                reason);
+                    }
                 })
                 .onErrorResume(error -> {
                     log.error("Agent task failed (id={}): {}",
@@ -163,15 +172,13 @@ public class AgentTaskOrchestrator {
 
     private void persistCancellationMessage(
             AgentTaskMessageProducer producer,
-            AgentTask task, AtomicInteger stepCounter,
-            String tenantId) {
+            int stepsCompleted, String reason) {
         try {
             producer.persistCancellationMessage(
-                    stepCounter.get(),
-                    task.getCancellationReason());
+                    stepsCompleted, reason);
         } catch (Exception e) {
-            log.warn("Failed to persist cancellation message "
-                    + "(taskId={}): {}", task.getId(), e.getMessage());
+            log.warn("Failed to persist cancellation message: {}",
+                    e.getMessage());
         }
     }
 
@@ -208,10 +215,6 @@ public class AgentTaskOrchestrator {
             }
             case StreamEvent.ToolResultEvent result ->
                     step.setResultSummary(result.content());
-            case StreamEvent.ContentDelta delta ->
-                    step.setContent(delta.text());
-            case StreamEvent.ThinkingDelta delta ->
-                    step.setContent(delta.text());
             case StreamEvent.ApprovalRequired approval -> {
                 step.setToolName(approval.toolName());
                 step.setArgumentsSummary(approval.arguments());
@@ -226,7 +229,19 @@ public class AgentTaskOrchestrator {
             default -> {}
         }
 
-        step.markCompleted();
+        switch (step.getStatus()) {
+            case STARTED -> {}
+            case FAILED -> {
+                Instant now = Instant.now();
+                step.setCompletedAt(now);
+                if (step.getStartedAt() != null) {
+                    step.setDurationMs(
+                            now.toEpochMilli()
+                                    - step.getStartedAt().toEpochMilli());
+                }
+            }
+            default -> step.markCompleted();
+        }
 
         try {
             taskService.recordStep(step, task.getOwnerId());
@@ -247,11 +262,9 @@ public class AgentTaskOrchestrator {
 
     private static TaskStepType mapStepType(StreamEvent event) {
         return switch (event) {
-            case StreamEvent.ThinkingDelta ignored -> TaskStepType.THINKING;
             case StreamEvent.ToolCallDelta delta ->
                     delta.name() != null ? TaskStepType.TOOL_CALL : null;
             case StreamEvent.ToolResultEvent ignored -> TaskStepType.TOOL_RESULT;
-            case StreamEvent.ContentDelta ignored -> TaskStepType.CONTENT;
             case StreamEvent.ApprovalRequired ignored -> TaskStepType.APPROVAL_REQUEST;
             case StreamEvent.FinishEvent finish ->
                     finish.errorDetail() != null ? TaskStepType.ERROR : null;

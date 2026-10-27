@@ -346,6 +346,99 @@ class AgentTaskMessageProducerTest {
                 any(), any(), anyString());
     }
 
+    @Test
+    void persistsCancellationMessageFiltersUserCancelledReason() {
+        producer.persistCancellationMessage(5, "User cancelled");
+
+        ArgumentCaptor<String> contentCaptor =
+                ArgumentCaptor.forClass(String.class);
+        verify(messageService).createMessage(
+                eq(THREAD), eq(TENANT), eq(OWNER),
+                eq(MessageRole.ASSISTANT),
+                contentCaptor.capture(), isNull(),
+                isNull(), isNull(), isNull(), isNull(),
+                eq(MODEL), isNull(), anyString());
+
+        assertThat(contentCaptor.getValue())
+                .isEqualTo("Task cancelled by user after 5 steps");
+        assertThat(contentCaptor.getValue())
+                .doesNotContain("User cancelled");
+    }
+
+    @Test
+    void persistsFailureMessageWithNullDetail() {
+        producer.persistFailureMessage(2, null);
+
+        ArgumentCaptor<String> contentCaptor =
+                ArgumentCaptor.forClass(String.class);
+        verify(messageService).createMessage(
+                eq(THREAD), eq(TENANT), eq(OWNER),
+                eq(MessageRole.ASSISTANT),
+                contentCaptor.capture(), isNull(),
+                isNull(), isNull(), isNull(), isNull(),
+                eq(MODEL), isNull(), anyString());
+
+        assertThat(contentCaptor.getValue())
+                .isEqualTo("Task failed: unknown error during step 2");
+    }
+
+    @Test
+    void flushRemainingWithNothingBufferedIsNoOp() {
+        producer.flushRemaining();
+
+        verify(messageService, never()).createMessage(
+                anyString(), anyString(), anyString(),
+                any(MessageRole.class), any(), any(),
+                any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void flushRemainingPersistsToolCallsEvenWithoutResults() {
+        producer.observe(new StreamEvent.ToolCallDelta(
+                0, "tc-1", "search", "{\"q\":\"test\"}"));
+        producer.observe(new StreamEvent.FinishEvent(
+                FinishReason.TOOL_CALL, null));
+
+        producer.flushRemaining();
+
+        ArgumentCaptor<MessageRole> roleCaptor =
+                ArgumentCaptor.forClass(MessageRole.class);
+        ArgumentCaptor<String> toolCallsCaptor =
+                ArgumentCaptor.forClass(String.class);
+        verify(messageService).createMessage(
+                eq(THREAD), eq(TENANT), eq(OWNER),
+                roleCaptor.capture(), any(), isNull(),
+                toolCallsCaptor.capture(), any(), isNull(), isNull(),
+                any(), any(), anyString());
+
+        assertThat(roleCaptor.getValue())
+                .isEqualTo(MessageRole.ASSISTANT);
+        assertThat(toolCallsCaptor.getValue())
+                .contains("\"name\":\"search\"");
+    }
+
+    @Test
+    void duplicateStatusEventDoesNotDoubleFlush() {
+        producer.observe(new StreamEvent.ToolCallDelta(
+                0, "tc-1", "search", "{}"));
+        producer.observe(new StreamEvent.FinishEvent(
+                FinishReason.TOOL_CALL, null));
+        producer.observe(new StreamEvent.ToolResultEvent(
+                "tc-1", "ok"));
+        producer.observe(new StreamEvent.StatusEvent(
+                null, "tool_execution",
+                "Tool execution completed", StatusPhase.COMPLETED));
+        producer.observe(new StreamEvent.StatusEvent(
+                null, "tool_execution",
+                "Tool execution completed", StatusPhase.COMPLETED));
+
+        verify(messageService, times(2)).createMessage(
+                eq(THREAD), eq(TENANT), eq(OWNER),
+                any(MessageRole.class), any(), isNull(),
+                any(), any(), isNull(), isNull(),
+                any(), any(), anyString());
+    }
+
     private void emitFullIteration(String toolCallId, String toolName,
                                    String result) {
         producer.observe(new StreamEvent.ToolCallDelta(
