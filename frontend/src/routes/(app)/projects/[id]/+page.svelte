@@ -36,6 +36,7 @@
 	let isAddingMember = $state(false);
 	let editName = $state('');
 	let editDescription = $state('');
+	let editSystemPrompt = $state('');
 	let isSaving = $state(false);
 
 	const project = $derived(projectStore.projects.find((p) => p.id === data.projectId));
@@ -57,6 +58,7 @@
 			});
 			editName = project.name;
 			editDescription = project.description ?? '';
+			editSystemPrompt = project.systemPrompt ?? '';
 		}
 		projectStore.loadMembers(data.projectId);
 	});
@@ -65,6 +67,7 @@
 		if (project) {
 			editName = project.name;
 			editDescription = project.description ?? '';
+			editSystemPrompt = project.systemPrompt ?? '';
 		}
 	});
 
@@ -101,7 +104,8 @@
 		try {
 			await projectStore.updateProject(project.id, {
 				name: editName.trim(),
-				description: editDescription.trim() || undefined
+				description: editDescription.trim() || undefined,
+				systemPrompt: editSystemPrompt.trim() || null
 			});
 			toast.success('Project updated');
 		} catch (err) {
@@ -185,6 +189,26 @@
 									maxlength={5000}
 									rows={4}></textarea>
 							</div>
+							<div class="textarea-group">
+								<label for="edit-system-prompt" class="textarea-label"> System instructions </label>
+								<textarea
+									id="edit-system-prompt"
+									class="textarea-field textarea-mono"
+									bind:value={editSystemPrompt}
+									maxlength={32768}
+									rows={5}
+									placeholder="Custom system instructions for conversations in this project..."
+								></textarea>
+								<div class="field-meta">
+									<p class="field-hint">
+										Applied to all conversations within this project as part of the system prompt
+										cascade.
+									</p>
+									<span class="char-count" class:near-limit={editSystemPrompt.length > 29000}>
+										{editSystemPrompt.length.toLocaleString()} / 32,768
+									</span>
+								</div>
+							</div>
 							<div class="form-actions">
 								<Button
 									variant="primary"
@@ -235,6 +259,12 @@
 								<span class="readonly-label">Description</span>
 								<span class="readonly-value">{project.description || 'No description'}</span>
 							</div>
+							{#if project.systemPrompt}
+								<div class="readonly-field">
+									<span class="readonly-label">System instructions</span>
+									<pre class="readonly-pre">{project.systemPrompt}</pre>
+								</div>
+							{/if}
 						</div>
 					{/if}
 				</div>
@@ -396,5 +426,48 @@
 	.readonly-value {
 		font-size: var(--font-size-sm);
 		color: var(--color-text-primary);
+	}
+
+	.readonly-pre {
+		font-size: var(--font-size-xs);
+		font-family: var(--font-mono);
+		color: var(--color-text-primary);
+		white-space: pre-wrap;
+		word-break: break-word;
+		margin: 0;
+		padding: var(--space-2) var(--space-3);
+		background: var(--color-surface-sunken);
+		border-radius: var(--radius-md);
+	}
+
+	.textarea-mono {
+		font-family: var(--font-mono);
+		font-size: var(--font-size-xs);
+	}
+
+	.field-meta {
+		display: flex;
+		justify-content: space-between;
+		align-items: flex-start;
+		gap: var(--space-3);
+	}
+
+	.field-hint {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+		margin: 0;
+		line-height: 1.4;
+	}
+
+	.char-count {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+		flex-shrink: 0;
+	}
+
+	.char-count.near-limit {
+		color: var(--color-feedback-warning-fg);
 	}
 </style>

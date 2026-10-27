@@ -22,6 +22,7 @@ export interface ThreadSummary {
 	pinned: boolean;
 	archived: boolean;
 	shareId?: string | null;
+	systemPromptOverride?: string | null;
 }
 
 export type ToolCallStatus = 'pending' | 'running' | 'completed' | 'failed' | 'awaiting_approval';

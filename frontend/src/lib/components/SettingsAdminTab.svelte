@@ -21,6 +21,7 @@
 	import ToolServers from './admin/ToolServers.svelte';
 	import ContextEngineTelemetry from './admin/ContextEngineTelemetry.svelte';
 	import BackgroundTasksConfig from './admin/BackgroundTasksConfig.svelte';
+	import SystemPromptConfig from './admin/SystemPromptConfig.svelte';
 	import PersonalMemoryConfig from './admin/PersonalMemoryConfig.svelte';
 	import PersonalToolServersConfig from './admin/PersonalToolServersConfig.svelte';
 
@@ -253,6 +254,42 @@
 		{#if expandedSections.has('background-tasks')}
 			<div class="section-body">
 				<BackgroundTasksConfig />
+			</div>
+		{/if}
+	</div>
+
+	<div class="admin-section">
+		<button
+			type="button"
+			class="section-header"
+			onclick={() => toggleSection('system-prompt')}
+			aria-expanded={expandedSections.has('system-prompt')}
+		>
+			<div class="section-header-text">
+				<h3 class="section-title">System Prompt</h3>
+				<p class="section-desc">
+					Configure tenant default instructions and thread override behavior
+				</p>
+			</div>
+			<svg
+				width="16"
+				height="16"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				class="chevron"
+				class:expanded={expandedSections.has('system-prompt')}
+				aria-hidden="true"
+			>
+				<polyline points="6 9 12 15 18 9" />
+			</svg>
+		</button>
+		{#if expandedSections.has('system-prompt')}
+			<div class="section-body">
+				<SystemPromptConfig />
 			</div>
 		{/if}
 	</div>

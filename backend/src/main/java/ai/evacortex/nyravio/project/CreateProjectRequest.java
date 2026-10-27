@@ -19,4 +19,5 @@ import jakarta.validation.constraints.Size;
 
 public record CreateProjectRequest(
         @NotBlank @Size(max = 255) String name,
-        @Size(max = 5000) String description) {}
+        @Size(max = 5000) String description,
+        @Size(max = 32768) String systemPrompt) {}

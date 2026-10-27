@@ -20,6 +20,7 @@ export interface ProjectSummary {
 	description: string | null;
 	archived: boolean;
 	settings: string | null;
+	systemPrompt: string | null;
 	memberCount: number;
 	createdAt: string;
 	updatedAt: string;
@@ -36,12 +37,14 @@ export interface ProjectMember {
 export interface CreateProjectPayload {
 	name: string;
 	description?: string;
+	systemPrompt?: string;
 }
 
 export interface UpdateProjectPayload {
 	name?: string;
 	description?: string;
 	settings?: string;
+	systemPrompt?: string | null;
 }
 
 export type WorkspaceContext =

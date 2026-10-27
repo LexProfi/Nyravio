@@ -53,8 +53,12 @@ public class ProjectService {
     }
 
     @Transactional
-    public Project createProject(String tenantId, String ownerId, String name, String description) {
+    public Project createProject(String tenantId, String ownerId, String name,
+                                 String description, String systemPrompt) {
         var project = new Project(tenantId, ownerId, name, description);
+        if (systemPrompt != null && !systemPrompt.isBlank()) {
+            project.setSystemPrompt(systemPrompt);
+        }
         projectRepository.save(project);
         log.info("Project created: id={}, tenant={}", project.getId(), tenantId);
         auditService.record(AuditEntry.builder(tenantId, AuditAction.CREATED, AuditResourceType.PROJECT)
@@ -85,7 +89,8 @@ public class ProjectService {
 
     @Transactional
     public Project updateProject(String id, String tenantId, String userId,
-                                 String name, String description, String settings) {
+                                 String name, String description, String settings,
+                                 String systemPrompt) {
         Project project = requireProject(id, tenantId);
         requireOwner(project, userId);
         if (name != null && !name.isBlank()) {
@@ -96,6 +101,9 @@ public class ProjectService {
         }
         if (settings != null) {
             project.setSettings(settings);
+        }
+        if (systemPrompt != null) {
+            project.setSystemPrompt(systemPrompt.isBlank() ? null : systemPrompt);
         }
         projectRepository.save(project);
         log.info("Project updated: id={}, tenant={}", id, tenantId);

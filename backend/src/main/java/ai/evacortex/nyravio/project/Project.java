@@ -50,6 +50,9 @@ public class Project {
     @Column(columnDefinition = "TEXT")
     private String settings;
 
+    @Column(name = "system_prompt", columnDefinition = "TEXT")
+    private String systemPrompt;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -105,6 +108,10 @@ public class Project {
     public String getSettings() { return settings; }
 
     public void setSettings(String settings) { this.settings = settings; }
+
+    public String getSystemPrompt() { return systemPrompt; }
+
+    public void setSystemPrompt(String systemPrompt) { this.systemPrompt = systemPrompt; }
 
     public Instant getCreatedAt() { return createdAt; }
 

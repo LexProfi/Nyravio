@@ -544,6 +544,20 @@ async function unarchiveThread(threadId: string): Promise<void> {
 	archivedThreads = archivedThreads.filter((t) => t.id !== threadId);
 }
 
+async function updateThreadSystemPrompt(
+	threadId: string,
+	systemPromptOverride: string | null
+): Promise<void> {
+	const previous = threads.map((t) => (t.id === threadId ? { ...t } : t));
+	threads = threads.map((t) => (t.id === threadId ? { ...t, systemPromptOverride } : t));
+	try {
+		await api.patch<ThreadSummary>(`/api/threads/${threadId}`, { systemPromptOverride });
+	} catch {
+		threads = previous;
+		throw new Error('Failed to update system instructions');
+	}
+}
+
 function pinnedThreads(): ThreadSummary[] {
 	return threads.filter((t) => t.pinned);
 }
@@ -973,6 +987,7 @@ export const chatStore = {
 	revokeShare,
 	loadArchivedThreads,
 	unarchiveThread,
+	updateThreadSystemPrompt,
 	approveToolCall,
 	rejectToolCall,
 	cancelAllApprovals,

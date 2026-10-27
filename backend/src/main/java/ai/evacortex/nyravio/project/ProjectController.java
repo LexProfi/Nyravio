@@ -50,7 +50,8 @@ public class ProjectController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         Project project = projectService.createProject(
-                claims.tenantId(), claims.subject(), body.name(), body.description());
+                claims.tenantId(), claims.subject(), body.name(), body.description(),
+                body.systemPrompt());
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ProjectResponse.from(project, 0));
     }
@@ -89,7 +90,8 @@ public class ProjectController {
         }
         Project project = projectService.updateProject(
                 id, claims.tenantId(), claims.subject(),
-                body.name(), body.description(), body.settings());
+                body.name(), body.description(), body.settings(),
+                body.systemPrompt());
         long memberCount = projectService.countMembers(id);
         return ResponseEntity.ok(ProjectResponse.from(project, memberCount));
     }

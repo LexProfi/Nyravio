@@ -23,6 +23,7 @@ public record ProjectResponse(
         String description,
         boolean archived,
         String settings,
+        String systemPrompt,
         long memberCount,
         Instant createdAt,
         Instant updatedAt) {
@@ -35,6 +36,7 @@ public record ProjectResponse(
                 project.getDescription(),
                 project.isArchived(),
                 project.getSettings(),
+                project.getSystemPrompt(),
                 memberCount,
                 project.getCreatedAt(),
                 project.getUpdatedAt());

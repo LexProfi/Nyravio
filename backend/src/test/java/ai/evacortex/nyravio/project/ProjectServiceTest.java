@@ -91,7 +91,7 @@ class ProjectServiceTest {
         void createsProjectWithCorrectFields() {
             when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
 
-            Project result = service.createProject(TENANT, OWNER, "Alpha", "Desc");
+            Project result = service.createProject(TENANT, OWNER, "Alpha", "Desc", null);
 
             assertThat(result.getTenantId()).isEqualTo(TENANT);
             assertThat(result.getOwnerId()).isEqualTo(OWNER);
@@ -105,7 +105,7 @@ class ProjectServiceTest {
         void recordsAuditEvent() {
             when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
 
-            Project created = service.createProject(TENANT, OWNER, "Audit", null);
+            Project created = service.createProject(TENANT, OWNER, "Audit", null, null);
 
             ArgumentCaptor<AuditEntry> captor = ArgumentCaptor.forClass(AuditEntry.class);
             verify(auditService).record(captor.capture());
@@ -213,7 +213,7 @@ class ProjectServiceTest {
             when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
 
             Project result = service.updateProject(project.getId(), TENANT, OWNER,
-                    "New", "Desc", null);
+                    "New", "Desc", null, null);
 
             assertThat(result.getName()).isEqualTo("New");
             assertThat(result.getDescription()).isEqualTo("Desc");
@@ -226,7 +226,7 @@ class ProjectServiceTest {
                     .thenReturn(Optional.of(project));
 
             assertThatThrownBy(() ->
-                    service.updateProject(project.getId(), TENANT, MEMBER, "Hack", null, null))
+                    service.updateProject(project.getId(), TENANT, MEMBER, "Hack", null, null, null))
                     .isInstanceOf(ProjectNotFoundException.class);
         }
 
@@ -237,7 +237,7 @@ class ProjectServiceTest {
                     .thenReturn(Optional.of(project));
 
             assertThatThrownBy(() ->
-                    service.updateProject(project.getId(), TENANT, "admin-1", "Hack", null, null))
+                    service.updateProject(project.getId(), TENANT, "admin-1", "Hack", null, null, null))
                     .isInstanceOf(ProjectNotFoundException.class);
         }
 
@@ -250,7 +250,7 @@ class ProjectServiceTest {
             when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
 
             Project result = service.updateProject(project.getId(), TENANT, OWNER,
-                    null, null, null);
+                    null, null, null, null);
 
             assertThat(result.getName()).isEqualTo("Keep");
             assertThat(result.getDescription()).isEqualTo("Original");
@@ -264,7 +264,7 @@ class ProjectServiceTest {
             when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
 
             Project result = service.updateProject(project.getId(), TENANT, OWNER,
-                    "  ", null, null);
+                    "  ", null, null, null);
 
             assertThat(result.getName()).isEqualTo("Keep");
         }
@@ -276,7 +276,7 @@ class ProjectServiceTest {
                     .thenReturn(Optional.of(project));
             when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
 
-            service.updateProject(project.getId(), TENANT, OWNER, "New", null, null);
+            service.updateProject(project.getId(), TENANT, OWNER, "New", null, null, null);
 
             ArgumentCaptor<AuditEntry> captor = ArgumentCaptor.forClass(AuditEntry.class);
             verify(auditService).record(captor.capture());
@@ -295,7 +295,7 @@ class ProjectServiceTest {
             when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
 
             Project result = service.updateProject(project.getId(), TENANT, OWNER,
-                    null, null, "{\"model\":\"gpt-4\"}");
+                    null, null, "{\"model\":\"gpt-4\"}", null);
 
             assertThat(result.getSettings()).isEqualTo("{\"model\":\"gpt-4\"}");
         }

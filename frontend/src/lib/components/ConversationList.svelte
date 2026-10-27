@@ -22,6 +22,7 @@
 	import ThreadContextMenu from './ThreadContextMenu.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import ShareDialog from './ShareDialog.svelte';
+	import SystemInstructionsDialog from './SystemInstructionsDialog.svelte';
 
 	let {
 		onselect,
@@ -39,6 +40,7 @@
 	let editingThreadId: string | null = $state(null);
 	let deleteThread: ThreadSummary | null = $state(null);
 	let shareDialogThread: ThreadSummary | null = $state(null);
+	let instructionsThread: ThreadSummary | null = $state(null);
 
 	const allThreads = $derived(chatStore.threads);
 
@@ -92,6 +94,12 @@
 	function handleShare() {
 		if (menuThread) {
 			shareDialogThread = menuThread;
+		}
+	}
+
+	function handleSystemInstructions() {
+		if (menuThread) {
+			instructionsThread = menuThread;
 		}
 	}
 
@@ -244,6 +252,7 @@
 		onrename={handleRename}
 		ontogglepin={handleTogglePin}
 		onshare={handleShare}
+		onsysteminstructions={handleSystemInstructions}
 		onarchive={handleArchive}
 		ondelete={handleDeleteRequest}
 	/>
@@ -263,6 +272,12 @@
 	thread={shareDialogThread}
 	open={shareDialogThread !== null}
 	onclose={() => (shareDialogThread = null)}
+/>
+
+<SystemInstructionsDialog
+	thread={instructionsThread}
+	open={instructionsThread !== null}
+	onclose={() => (instructionsThread = null)}
 />
 
 <style>

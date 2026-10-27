@@ -30,6 +30,7 @@ vi.mock('#lib/projects/store.svelte.ts', () => ({
 			description: null,
 			archived: false,
 			settings: null,
+			systemPrompt: null,
 			memberCount: 1,
 			createdAt: '2026-01-01T00:00:00Z',
 			updatedAt: '2026-01-01T00:00:00Z'

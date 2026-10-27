@@ -21,6 +21,8 @@ import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.model.ModelRepository;
 import ai.evacortex.nyravio.model.RegisteredModel;
+import ai.evacortex.nyravio.project.Project;
+import ai.evacortex.nyravio.project.ProjectRepository;
 import java.util.ArrayList;
 import java.util.List;
 import org.slf4j.Logger;
@@ -53,14 +55,17 @@ public class SystemPromptProvider implements ContentProvider {
     private final AdminConfigService adminConfigService;
     private final ModelRepository modelRepository;
     private final ThreadRepository threadRepository;
+    private final ProjectRepository projectRepository;
 
     public SystemPromptProvider(
             AdminConfigService adminConfigService,
             ModelRepository modelRepository,
-            ThreadRepository threadRepository) {
+            ThreadRepository threadRepository,
+            ProjectRepository projectRepository) {
         this.adminConfigService = adminConfigService;
         this.modelRepository = modelRepository;
         this.threadRepository = threadRepository;
+        this.projectRepository = projectRepository;
     }
 
     @Override
@@ -77,11 +82,14 @@ public class SystemPromptProvider implements ContentProvider {
         boolean appendMode = isAppendMode(config);
         String modelPrompt = readModelPrompt(
                 context.tenantId(), context.modelIdentifier());
+        String projectPrompt = readProjectPrompt(
+                context.projectId(), context.tenantId());
         String threadOverride = readThreadOverride(
                 context.chatId(), context.tenantId(), context.userId());
 
         String assembled = assemble(
-                tenantPrompt, modelPrompt, threadOverride, appendMode);
+                tenantPrompt, modelPrompt, projectPrompt,
+                threadOverride, appendMode);
 
         MessageEntry message = new MessageEntry(
                 LlmRole.SYSTEM, assembled, null, null);
@@ -94,7 +102,8 @@ public class SystemPromptProvider implements ContentProvider {
     }
 
     String assemble(String tenantPrompt, String modelPrompt,
-                    String threadOverride, boolean appendMode) {
+                    String projectPrompt, String threadOverride,
+                    boolean appendMode) {
 
         List<String> parts = new ArrayList<>();
         parts.add(PLATFORM_BASE_PROMPT);
@@ -103,6 +112,7 @@ public class SystemPromptProvider implements ContentProvider {
             if (appendMode) {
                 addIfPresent(parts, tenantPrompt);
                 addIfPresent(parts, modelPrompt);
+                addIfPresent(parts, projectPrompt);
                 parts.add(threadOverride);
             } else {
                 parts.add(threadOverride);
@@ -110,6 +120,7 @@ public class SystemPromptProvider implements ContentProvider {
         } else {
             addIfPresent(parts, tenantPrompt);
             addIfPresent(parts, modelPrompt);
+            addIfPresent(parts, projectPrompt);
         }
 
         return String.join(SOURCE_SEPARATOR, parts);
@@ -141,6 +152,23 @@ public class SystemPromptProvider implements ContentProvider {
         } catch (Exception e) {
             log.debug("Failed to read model prompt for {}: {}",
                     modelIdentifier, e.getMessage());
+            return null;
+        }
+    }
+
+    String readProjectPrompt(String projectId, String tenantId) {
+        if (projectId == null || tenantId == null) {
+            return null;
+        }
+        try {
+            return projectRepository
+                    .findByIdAndTenantId(projectId, tenantId)
+                    .map(Project::getSystemPrompt)
+                    .filter(prompt -> !prompt.isBlank())
+                    .orElse(null);
+        } catch (Exception e) {
+            log.debug("Failed to read project prompt for {}: {}",
+                    projectId, e.getMessage());
             return null;
         }
     }

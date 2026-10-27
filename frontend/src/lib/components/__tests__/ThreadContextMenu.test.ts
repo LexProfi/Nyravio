@@ -39,6 +39,7 @@ const baseProps = {
 	onrename: vi.fn(),
 	ontogglepin: vi.fn(),
 	onshare: vi.fn(),
+	onsysteminstructions: vi.fn(),
 	onarchive: vi.fn(),
 	ondelete: vi.fn()
 };
@@ -49,6 +50,7 @@ describe('ThreadContextMenu', () => {
 		expect(screen.getByText('Rename')).toBeTruthy();
 		expect(screen.getByText('Pin')).toBeTruthy();
 		expect(screen.getByText('Share')).toBeTruthy();
+		expect(screen.getByText('System instructions')).toBeTruthy();
 		expect(screen.getByText('Archive')).toBeTruthy();
 		expect(screen.getByText('Delete')).toBeTruthy();
 	});
@@ -82,6 +84,15 @@ describe('ThreadContextMenu', () => {
 		render(ThreadContextMenu, { ...baseProps, ondelete, onclose });
 		await fireEvent.click(screen.getByText('Delete'));
 		expect(ondelete).toHaveBeenCalledOnce();
+		expect(onclose).toHaveBeenCalledOnce();
+	});
+
+	it('calls onsysteminstructions and onclose when System instructions is clicked', async () => {
+		const onsysteminstructions = vi.fn();
+		const onclose = vi.fn();
+		render(ThreadContextMenu, { ...baseProps, onsysteminstructions, onclose });
+		await fireEvent.click(screen.getByText('System instructions'));
+		expect(onsysteminstructions).toHaveBeenCalledOnce();
 		expect(onclose).toHaveBeenCalledOnce();
 	});
 

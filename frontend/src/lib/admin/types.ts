@@ -370,6 +370,11 @@ export interface PersonalToolServersConfig {
 	complianceVisible?: boolean;
 }
 
+export interface SystemPromptCascadeConfig {
+	default?: string;
+	threadOverrideMode?: 'replace' | 'append';
+}
+
 export interface AdminUpdateModelRequest {
 	displayName?: string;
 	baseModelId?: string;
