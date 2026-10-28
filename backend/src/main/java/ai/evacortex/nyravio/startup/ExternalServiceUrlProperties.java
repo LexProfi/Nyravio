@@ -21,5 +21,6 @@ public record ExternalServiceUrlProperties(
         String retrievalUrl,
         String encoderUrl,
         String extractorUrl,
+        String embeddingUrl,
         String defaultProviderUrl) {
 }

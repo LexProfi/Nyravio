@@ -40,7 +40,8 @@ class StartupReporterTest {
     void reportsAllServicesConfigured(CapturedOutput output) {
         var serviceUrls = new ExternalServiceUrlProperties(
                 "http://retrieval:8080", "http://encoder:8080",
-                "http://extractor:8080", "http://provider:8080");
+                "http://extractor:8080", "http://embedding:8080",
+                "http://provider:8080");
         var tenantProps = new TenantProperties(false, "default");
         var reporter = new StartupReporter(serviceUrls, tenantProps,
                 adminConfigRepository, userRepository, environment);
@@ -52,13 +53,14 @@ class StartupReporterTest {
                 .contains("External service 'retrieval' configured")
                 .contains("External service 'encoder' configured")
                 .contains("External service 'extractor' configured")
+                .contains("External service 'embedding' configured")
                 .contains("External service 'default-provider' configured")
                 .doesNotContain("not configured");
     }
 
     @Test
     void reportsMissingOptionalServices(CapturedOutput output) {
-        var serviceUrls = new ExternalServiceUrlProperties(null, null, null, null);
+        var serviceUrls = new ExternalServiceUrlProperties(null, null, null, null, null);
         var tenantProps = new TenantProperties(false, "default");
         var reporter = new StartupReporter(serviceUrls, tenantProps,
                 adminConfigRepository, userRepository, environment);
@@ -75,7 +77,7 @@ class StartupReporterTest {
 
     @Test
     void warnsDevTenantInProduction(CapturedOutput output) {
-        var serviceUrls = new ExternalServiceUrlProperties(null, null, null, null);
+        var serviceUrls = new ExternalServiceUrlProperties(null, null, null, null, null);
         var tenantProps = new TenantProperties(true, "default");
         var reporter = new StartupReporter(serviceUrls, tenantProps,
                 adminConfigRepository, userRepository, environment);
@@ -91,7 +93,7 @@ class StartupReporterTest {
 
     @Test
     void noWarningDevTenantInDev(CapturedOutput output) {
-        var serviceUrls = new ExternalServiceUrlProperties(null, null, null, null);
+        var serviceUrls = new ExternalServiceUrlProperties(null, null, null, null, null);
         var tenantProps = new TenantProperties(true, "default");
         var reporter = new StartupReporter(serviceUrls, tenantProps,
                 adminConfigRepository, userRepository, environment);
@@ -107,7 +109,7 @@ class StartupReporterTest {
 
     @Test
     void detectsSetupMode(CapturedOutput output) {
-        var serviceUrls = new ExternalServiceUrlProperties(null, null, null, null);
+        var serviceUrls = new ExternalServiceUrlProperties(null, null, null, null, null);
         var tenantProps = new TenantProperties(true, "default");
         var reporter = new StartupReporter(serviceUrls, tenantProps,
                 adminConfigRepository, userRepository, environment);
@@ -126,7 +128,7 @@ class StartupReporterTest {
 
     @Test
     void skipsSetupModeWhenUsersExist(CapturedOutput output) {
-        var serviceUrls = new ExternalServiceUrlProperties(null, null, null, null);
+        var serviceUrls = new ExternalServiceUrlProperties(null, null, null, null, null);
         var tenantProps = new TenantProperties(true, "default");
         var reporter = new StartupReporter(serviceUrls, tenantProps,
                 adminConfigRepository, userRepository, environment);
@@ -143,7 +145,7 @@ class StartupReporterTest {
 
     @Test
     void skipsSetupModeWhenFlagExists(CapturedOutput output) {
-        var serviceUrls = new ExternalServiceUrlProperties(null, null, null, null);
+        var serviceUrls = new ExternalServiceUrlProperties(null, null, null, null, null);
         var tenantProps = new TenantProperties(true, "default");
         var reporter = new StartupReporter(serviceUrls, tenantProps,
                 adminConfigRepository, userRepository, environment);

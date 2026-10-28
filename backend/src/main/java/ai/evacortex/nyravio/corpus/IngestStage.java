@@ -15,7 +15,10 @@
 package ai.evacortex.nyravio.corpus;
 
 import ai.evacortex.nyravio.corpus.ChunkingConfigResolver.ResolvedChunkingConfig;
-import ai.evacortex.nyravio.upload.FileUpload;
+import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
+import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
+import ai.evacortex.nyravio.embedding.EmbeddingProperties;
+import ai.evacortex.nyravio.embedding.VectorSerializer;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import java.util.ArrayList;
 import java.util.List;
@@ -31,11 +34,13 @@ import org.springframework.transaction.annotation.Transactional;
  * Ingest stage of the document ingestion pipeline.
  *
  * <p>For each pending ingest job: resolves the tenant's chunking configuration,
- * splits the extracted text into chunks using the configured strategy, persists
- * the chunks, and advances the file status to INDEXED.
+ * splits the extracted text into chunks using the configured strategy, encodes
+ * each chunk into a dense embedding vector (when the embedding adapter is
+ * configured), persists the chunks, and advances the file status to INDEXED.
  *
  * <p>Empty/whitespace-only chunks are discarded before persistence.
- * Vector encoding is deferred to IT-100 (embedding adapter + pgvector).
+ * Per-chunk encoding failure is tolerated — failed chunks are stored
+ * without an embedding vector (partial indexing, spec §3.15).
  */
 @Component
 class IngestStage {
@@ -47,20 +52,26 @@ class IngestStage {
     private final FileUploadRepository fileUploadRepository;
     private final DocumentChunkRepository documentChunkRepository;
     private final ChunkingConfigResolver chunkingConfigResolver;
+    private final EmbeddingAdapterResolver embeddingAdapterResolver;
     private final IngestionProperties config;
+    private final EmbeddingProperties embeddingProperties;
 
     IngestStage(IngestJobRepository ingestJobRepository,
                 ParseJobRepository parseJobRepository,
                 FileUploadRepository fileUploadRepository,
                 DocumentChunkRepository documentChunkRepository,
                 ChunkingConfigResolver chunkingConfigResolver,
-                IngestionProperties config) {
+                EmbeddingAdapterResolver embeddingAdapterResolver,
+                IngestionProperties config,
+                EmbeddingProperties embeddingProperties) {
         this.ingestJobRepository = ingestJobRepository;
         this.parseJobRepository = parseJobRepository;
         this.fileUploadRepository = fileUploadRepository;
         this.documentChunkRepository = documentChunkRepository;
         this.chunkingConfigResolver = chunkingConfigResolver;
+        this.embeddingAdapterResolver = embeddingAdapterResolver;
         this.config = config;
+        this.embeddingProperties = embeddingProperties;
     }
 
     @Transactional
@@ -137,10 +148,14 @@ class IngestStage {
         // Delete any existing chunks for this file (re-ingestion idempotency)
         documentChunkRepository.deleteAllByFileId(job.getFileId());
 
+        // Encode chunks via embedding adapter (if configured)
+        List<float[]> embeddings = encodeChunks(chunks, job.getTenantId());
+
         // Persist chunks in batch for performance
         List<DocumentChunk> entities = new ArrayList<>(chunks.size());
-        for (TextChunk chunk : chunks) {
-            entities.add(new DocumentChunk(
+        for (int i = 0; i < chunks.size(); i++) {
+            TextChunk chunk = chunks.get(i);
+            DocumentChunk entity = new DocumentChunk(
                     job.getTenantId(),
                     job.getFileId(),
                     job.getCorpusId(),
@@ -148,7 +163,13 @@ class IngestStage {
                     chunk.index(),
                     chunk.content(),
                     chunk.charOffset(),
-                    chunk.charLength()));
+                    chunk.charLength());
+
+            if (embeddings != null && i < embeddings.size() && embeddings.get(i) != null) {
+                entity.setEmbedding(VectorSerializer.serialize(embeddings.get(i)));
+            }
+
+            entities.add(entity);
         }
         documentChunkRepository.saveAll(entities);
 
@@ -161,9 +182,60 @@ class IngestStage {
             fileUploadRepository.save(file);
         });
 
-        log.info("Ingest completed: fileId={}, corpusId={}, strategy={}, chunks={}",
-                job.getFileId(), job.getCorpusId(), chunkConfig.strategy(), chunks.size());
+        int encoded = embeddings != null
+                ? (int) embeddings.stream().filter(Objects::nonNull).count() : 0;
+        log.info("Ingest completed: fileId={}, corpusId={}, strategy={}, chunks={}, encoded={}",
+                job.getFileId(), job.getCorpusId(), chunkConfig.strategy(),
+                chunks.size(), encoded);
         return true;
+    }
+
+    /**
+     * Encode chunk texts via the embedding adapter. Returns null if no adapter
+     * is configured; returns a list with null entries for chunks that failed
+     * to encode (partial indexing). Large chunk lists are split into batches
+     * sized by {@link IngestionProperties#batchSize()} to respect API limits.
+     */
+    private List<float[]> encodeChunks(List<TextChunk> chunks, String tenantId) {
+        Optional<EmbeddingAdapter> adapterOpt = embeddingAdapterResolver.resolve(tenantId);
+        if (adapterOpt.isEmpty()) {
+            return null;
+        }
+
+        EmbeddingAdapter adapter = adapterOpt.get();
+        List<String> texts = chunks.stream().map(TextChunk::content).toList();
+        int batchSize = embeddingProperties.batchSize();
+
+        if (texts.size() <= batchSize) {
+            return encodeSingleBatch(adapter, texts);
+        }
+
+        // Split into batches and merge results
+        List<float[]> allEmbeddings = new ArrayList<>(texts.size());
+        for (int start = 0; start < texts.size(); start += batchSize) {
+            int end = Math.min(start + batchSize, texts.size());
+            List<String> batch = texts.subList(start, end);
+            List<float[]> batchResult = encodeSingleBatch(adapter, batch);
+            if (batchResult != null) {
+                allEmbeddings.addAll(batchResult);
+            } else {
+                // Fill with nulls for this failed batch (partial indexing)
+                for (int i = 0; i < batch.size(); i++) {
+                    allEmbeddings.add(null);
+                }
+            }
+        }
+        return allEmbeddings;
+    }
+
+    private List<float[]> encodeSingleBatch(EmbeddingAdapter adapter, List<String> texts) {
+        try {
+            return adapter.encodeBatch(texts);
+        } catch (Exception e) {
+            log.warn("Batch embedding failed for {} chunks, storing without vectors: {}",
+                    texts.size(), e.getMessage());
+            return null;
+        }
     }
 
     private void failJob(IngestJob job, String reason) {

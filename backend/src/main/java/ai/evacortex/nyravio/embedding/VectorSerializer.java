@@ -1,0 +1,89 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.embedding;
+
+/**
+ * Serializes and deserializes embedding vectors to/from the pgvector
+ * text format {@code [0.1,0.2,0.3]}.
+ *
+ * <p>This format is understood by PostgreSQL's pgvector extension for
+ * text-to-vector casting and is also valid for H2 TEXT column storage.
+ */
+public final class VectorSerializer {
+
+    private VectorSerializer() {}
+
+    /**
+     * Serialize a float array into pgvector text format.
+     *
+     * @param vector the embedding vector
+     * @return the serialized string, e.g. {@code "[0.1,0.2,0.3]"}
+     */
+    public static String serialize(float[] vector) {
+        if (vector == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(vector.length * 12);
+        sb.append('[');
+        for (int i = 0; i < vector.length; i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append(formatFloat(vector[i]));
+        }
+        sb.append(']');
+        return sb.toString();
+    }
+
+    /**
+     * Deserialize a pgvector text representation back to a float array.
+     *
+     * @param text the serialized vector string
+     * @return the float array, or null if the input is null or empty
+     */
+    /**
+     * Format a float value for pgvector, avoiding scientific notation
+     * (e.g. {@code 1.0E-4}) that pgvector may not parse.
+     * Uses {@link Float#toString} for normal values and falls back
+     * to {@link java.math.BigDecimal} for scientific notation cases.
+     */
+    private static String formatFloat(float value) {
+        String s = Float.toString(value);
+        // Float.toString may produce scientific notation for very small values
+        if (s.indexOf('E') >= 0 || s.indexOf('e') >= 0) {
+            return java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString();
+        }
+        return s;
+    }
+
+    public static float[] deserialize(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        String trimmed = text.strip();
+        if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+            trimmed = trimmed.substring(1, trimmed.length() - 1);
+        }
+        if (trimmed.isEmpty()) {
+            return new float[0];
+        }
+        String[] parts = trimmed.split(",");
+        float[] vector = new float[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            vector[i] = Float.parseFloat(parts[i].strip());
+        }
+        return vector;
+    }
+}

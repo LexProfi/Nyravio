@@ -62,6 +62,11 @@ public class DocumentChunk {
     @Column(name = "char_length", nullable = false)
     private int charLength;
 
+    // Actual column type: vector(1536) on PostgreSQL, TEXT on H2 (see V34 migration).
+    // Stored as pgvector text format "[0.1,0.2,...]" — auto-cast by PostgreSQL.
+    @Column(name = "embedding", columnDefinition = "TEXT")
+    private String embedding;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -101,7 +106,12 @@ public class DocumentChunk {
     public String getTextContent() { return textContent; }
     public int getCharOffset() { return charOffset; }
     public int getCharLength() { return charLength; }
+    public String getEmbedding() { return embedding; }
     public Instant getCreatedAt() { return createdAt; }
+
+    public void setEmbedding(String embedding) {
+        this.embedding = embedding;
+    }
 
     @Override
     public boolean equals(Object o) {

@@ -50,7 +50,7 @@ class ExtractStageTest {
     @BeforeEach
     void setUp() {
         ExternalServiceUrlProperties serviceUrls =
-                new ExternalServiceUrlProperties(null, null, null, null);
+                new ExternalServiceUrlProperties(null, null, null, null, null);
         IngestionProperties config = new IngestionProperties(
                 5000, 10000, 12000, 15000, 10, 30, 3, 3, 2000,
                 1500, 200, "sentences");

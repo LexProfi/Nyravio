@@ -16,13 +16,15 @@ package ai.evacortex.nyravio.corpus;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.corpus.ChunkingConfigResolver.ResolvedChunkingConfig;
+import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
+import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
+import ai.evacortex.nyravio.embedding.EmbeddingProperties;
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import java.util.List;
@@ -47,6 +49,7 @@ class IngestStageTest {
     @Mock private FileUploadRepository fileUploadRepository;
     @Mock private DocumentChunkRepository documentChunkRepository;
     @Mock private ChunkingConfigResolver chunkingConfigResolver;
+    @Mock private EmbeddingAdapterResolver embeddingAdapterResolver;
 
     private IngestStage stage;
 
@@ -55,9 +58,12 @@ class IngestStageTest {
         IngestionProperties config = new IngestionProperties(
                 5000, 10000, 12000, 15000, 10, 30, 3, 3, 2000,
                 1500, 200, "sentences");
+        EmbeddingProperties embeddingProps = new EmbeddingProperties(
+                1536, "text-embedding-3-small", 60, 2, 100);
         stage = new IngestStage(ingestJobRepository, parseJobRepository,
                 fileUploadRepository, documentChunkRepository,
-                chunkingConfigResolver, config);
+                chunkingConfigResolver, embeddingAdapterResolver, config,
+                embeddingProps);
     }
 
     @Test
@@ -82,6 +88,8 @@ class IngestStageTest {
         when(chunkingConfigResolver.resolve(TENANT_ID))
                 .thenReturn(new ResolvedChunkingConfig(
                         ChunkingStrategy.SENTENCES, 1500, 0));
+        when(embeddingAdapterResolver.resolve(TENANT_ID))
+                .thenReturn(Optional.empty());
 
         int processed = stage.processBatch();
         assertThat(processed).isEqualTo(1);
@@ -116,6 +124,8 @@ class IngestStageTest {
         when(chunkingConfigResolver.resolve(TENANT_ID))
                 .thenReturn(new ResolvedChunkingConfig(
                         ChunkingStrategy.SENTENCES, 1500, 0));
+        when(embeddingAdapterResolver.resolve(TENANT_ID))
+                .thenReturn(Optional.empty());
 
         stage.processBatch();
 
@@ -155,6 +165,8 @@ class IngestStageTest {
         when(chunkingConfigResolver.resolve(TENANT_ID))
                 .thenReturn(new ResolvedChunkingConfig(
                         ChunkingStrategy.SENTENCES, 1500, 0));
+        when(embeddingAdapterResolver.resolve(TENANT_ID))
+                .thenReturn(Optional.empty());
 
         stage.processBatch();
 
@@ -244,6 +256,8 @@ class IngestStageTest {
         when(chunkingConfigResolver.resolve(TENANT_ID))
                 .thenReturn(new ResolvedChunkingConfig(
                         ChunkingStrategy.SENTENCES, 1500, 0));
+        when(embeddingAdapterResolver.resolve(TENANT_ID))
+                .thenReturn(Optional.empty());
 
         stage.processBatch();
 
@@ -273,6 +287,8 @@ class IngestStageTest {
         when(chunkingConfigResolver.resolve(TENANT_ID))
                 .thenReturn(new ResolvedChunkingConfig(
                         ChunkingStrategy.FIXED_WINDOW, 200, 50));
+        when(embeddingAdapterResolver.resolve(TENANT_ID))
+                .thenReturn(Optional.empty());
 
         stage.processBatch();
 
@@ -354,5 +370,192 @@ class IngestStageTest {
         verify(ingestJobRepository, atLeastOnce()).save(captor.capture());
         IngestJob last = captor.getAllValues().get(captor.getAllValues().size() - 1);
         assertThat(last.getStatus()).isEqualTo(JobStatus.PENDING);
+    }
+
+    // --- Embedding adapter tests ---
+
+    @Test
+    void encodesChunks_whenEmbeddingAdapterConfigured() {
+        IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
+        ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
+        parseJob.markCompleted("Some text content.");
+        FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
+                "doc.txt", "/path/doc.txt", 100L, "text/plain");
+
+        EmbeddingAdapter mockAdapter = org.mockito.Mockito.mock(EmbeddingAdapter.class);
+        float[] mockVector = new float[]{0.1f, 0.2f, 0.3f};
+        when(mockAdapter.encodeBatch(any())).thenReturn(List.of(mockVector));
+
+        when(ingestJobRepository.findByStatusOrderByCreatedAtAsc(
+                JobStatus.PENDING, PageRequest.of(0, 10)))
+                .thenReturn(List.of(job));
+        when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
+        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
+        when(ingestJobRepository.save(any(IngestJob.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.save(any(FileUpload.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(documentChunkRepository.saveAll(any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(chunkingConfigResolver.resolve(TENANT_ID))
+                .thenReturn(new ResolvedChunkingConfig(
+                        ChunkingStrategy.SENTENCES, 1500, 0));
+        when(embeddingAdapterResolver.resolve(TENANT_ID))
+                .thenReturn(Optional.of(mockAdapter));
+
+        stage.processBatch();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<DocumentChunk>> chunkCaptor =
+                ArgumentCaptor.forClass(List.class);
+        verify(documentChunkRepository).saveAll(chunkCaptor.capture());
+
+        List<DocumentChunk> savedChunks = chunkCaptor.getValue();
+        assertThat(savedChunks).isNotEmpty();
+        assertThat(savedChunks.get(0).getEmbedding()).isNotNull();
+        assertThat(savedChunks.get(0).getEmbedding()).contains("0.1");
+    }
+
+    @Test
+    void chunksStoredWithoutEmbedding_whenAdapterNotConfigured() {
+        IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
+        ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
+        parseJob.markCompleted("Some text content.");
+        FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
+                "doc.txt", "/path/doc.txt", 100L, "text/plain");
+
+        when(ingestJobRepository.findByStatusOrderByCreatedAtAsc(
+                JobStatus.PENDING, PageRequest.of(0, 10)))
+                .thenReturn(List.of(job));
+        when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
+        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
+        when(ingestJobRepository.save(any(IngestJob.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.save(any(FileUpload.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(documentChunkRepository.saveAll(any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(chunkingConfigResolver.resolve(TENANT_ID))
+                .thenReturn(new ResolvedChunkingConfig(
+                        ChunkingStrategy.SENTENCES, 1500, 0));
+        when(embeddingAdapterResolver.resolve(TENANT_ID))
+                .thenReturn(Optional.empty());
+
+        stage.processBatch();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<DocumentChunk>> chunkCaptor =
+                ArgumentCaptor.forClass(List.class);
+        verify(documentChunkRepository).saveAll(chunkCaptor.capture());
+
+        List<DocumentChunk> savedChunks = chunkCaptor.getValue();
+        assertThat(savedChunks).isNotEmpty();
+        assertThat(savedChunks.get(0).getEmbedding()).isNull();
+    }
+
+    @Test
+    void partialNullEmbeddings_onlyEncodedChunksGetVectors() {
+        IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
+        ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
+        // Use FIXED_WINDOW with small chunk size to guarantee multiple chunks
+        String longText = "word ".repeat(100); // ~500 chars
+        parseJob.markCompleted(longText);
+        FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
+                "doc.txt", "/path/doc.txt", 100L, "text/plain");
+
+        EmbeddingAdapter mockAdapter = org.mockito.Mockito.mock(EmbeddingAdapter.class);
+        float[] vec = {0.1f, 0.2f};
+        when(mockAdapter.encodeBatch(any())).thenAnswer(inv -> {
+            @SuppressWarnings("unchecked")
+            List<String> texts = inv.getArgument(0);
+            java.util.List<float[]> result = new java.util.ArrayList<>();
+            for (int i = 0; i < texts.size(); i++) {
+                // Null out the second chunk to simulate partial failure
+                result.add(i == 1 ? null : vec);
+            }
+            return result;
+        });
+
+        when(ingestJobRepository.findByStatusOrderByCreatedAtAsc(
+                JobStatus.PENDING, PageRequest.of(0, 10)))
+                .thenReturn(List.of(job));
+        when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
+        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
+        when(ingestJobRepository.save(any(IngestJob.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.save(any(FileUpload.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(documentChunkRepository.saveAll(any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(chunkingConfigResolver.resolve(TENANT_ID))
+                .thenReturn(new ResolvedChunkingConfig(
+                        ChunkingStrategy.FIXED_WINDOW, 100, 0));
+        when(embeddingAdapterResolver.resolve(TENANT_ID))
+                .thenReturn(Optional.of(mockAdapter));
+
+        stage.processBatch();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<DocumentChunk>> chunkCaptor =
+                ArgumentCaptor.forClass(List.class);
+        verify(documentChunkRepository).saveAll(chunkCaptor.capture());
+
+        List<DocumentChunk> savedChunks = chunkCaptor.getValue();
+        assertThat(savedChunks).hasSizeGreaterThanOrEqualTo(3);
+        // First chunk should have embedding
+        assertThat(savedChunks.get(0).getEmbedding()).isNotNull();
+        // Second chunk (index 1) should be null — partial failure
+        assertThat(savedChunks.get(1).getEmbedding()).isNull();
+        // Third chunk should have embedding
+        assertThat(savedChunks.get(2).getEmbedding()).isNotNull();
+    }
+
+    @Test
+    void completesSuccessfully_whenBatchEncodingFails() {
+        IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
+        ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
+        parseJob.markCompleted("Some text content.");
+        FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
+                "doc.txt", "/path/doc.txt", 100L, "text/plain");
+
+        EmbeddingAdapter mockAdapter = org.mockito.Mockito.mock(EmbeddingAdapter.class);
+        when(mockAdapter.encodeBatch(any()))
+                .thenThrow(new RuntimeException("Embedding service unavailable"));
+
+        when(ingestJobRepository.findByStatusOrderByCreatedAtAsc(
+                JobStatus.PENDING, PageRequest.of(0, 10)))
+                .thenReturn(List.of(job));
+        when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
+        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
+        when(ingestJobRepository.save(any(IngestJob.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.save(any(FileUpload.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(documentChunkRepository.saveAll(any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(chunkingConfigResolver.resolve(TENANT_ID))
+                .thenReturn(new ResolvedChunkingConfig(
+                        ChunkingStrategy.SENTENCES, 1500, 0));
+        when(embeddingAdapterResolver.resolve(TENANT_ID))
+                .thenReturn(Optional.of(mockAdapter));
+
+        int processed = stage.processBatch();
+
+        // Job should still complete despite encoding failure (partial indexing)
+        assertThat(processed).isEqualTo(1);
+        ArgumentCaptor<IngestJob> captor = ArgumentCaptor.forClass(IngestJob.class);
+        verify(ingestJobRepository, atLeastOnce()).save(captor.capture());
+        IngestJob completed = captor.getAllValues().stream()
+                .filter(j -> j.getStatus() == JobStatus.COMPLETED)
+                .findFirst().orElse(null);
+        assertThat(completed).isNotNull();
+
+        // Chunks should be saved without embeddings
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<DocumentChunk>> chunkCaptor =
+                ArgumentCaptor.forClass(List.class);
+        verify(documentChunkRepository).saveAll(chunkCaptor.capture());
+        assertThat(chunkCaptor.getValue()).isNotEmpty();
+        assertThat(chunkCaptor.getValue().get(0).getEmbedding()).isNull();
     }
 }

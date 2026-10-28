@@ -62,6 +62,7 @@ public class StartupReporter {
         reportServiceUrl("retrieval", serviceUrls.retrievalUrl(), "RAG orchestration");
         reportServiceUrl("encoder", serviceUrls.encoderUrl(), "semantic indexing");
         reportServiceUrl("extractor", serviceUrls.extractorUrl(), "document extraction");
+        reportServiceUrl("embedding", serviceUrls.embeddingUrl(), "vector embedding");
         reportServiceUrl("default-provider", serviceUrls.defaultProviderUrl(), "LLM provider");
     }
 

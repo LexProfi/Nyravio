@@ -31,6 +31,9 @@ public interface CorpusRepository extends JpaRepository<Corpus, String> {
     Page<Corpus> findAllByTenantIdAndOwnerIdAndScopeOrderByCreatedAtDesc(
             String tenantId, String ownerId, CorpusScope scope, Pageable pageable);
 
+    Page<Corpus> findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+            String tenantId, String ownerId, CorpusScope scope, Pageable pageable);
+
     Page<Corpus> findAllByTenantIdAndProjectIdAndScopeOrderByCreatedAtDesc(
             String tenantId, String projectId, CorpusScope scope, Pageable pageable);
 

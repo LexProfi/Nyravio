@@ -46,6 +46,8 @@ dependencies {
     implementation("com.nimbusds:nimbus-jose-jwt:10.3")
     implementation("org.springframework.security:spring-security-saml2-service-provider")
 
+    implementation("com.pgvector:pgvector:0.1.6")
+
     runtimeOnly("org.postgresql:postgresql")
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
     runtimeOnly("net.logstash.logback:logstash-logback-encoder:8.0")

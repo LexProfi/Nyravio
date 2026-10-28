@@ -21,6 +21,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, String> {
 
@@ -44,4 +45,52 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, St
     @Modifying
     @Query("DELETE FROM DocumentChunk c WHERE c.ingestJobId = :ingestJobId")
     void deleteAllByIngestJobId(@Param("ingestJobId") String ingestJobId);
+
+    /**
+     * Cosine similarity search using pgvector's {@code <=>} operator.
+     *
+     * <p>Returns chunks ordered by descending similarity (1 - cosine distance)
+     * from corpora accessible to the caller. Only chunks with a non-null
+     * embedding are considered.
+     *
+     * <p><strong>PostgreSQL-only</strong> — requires the pgvector extension.
+     * For H2 tests, this method is not invoked (mocked at the service layer).
+     */
+    @Query(value = """
+            SELECT dc.id, dc.tenant_id, dc.file_id, dc.corpus_id,
+                   dc.ingest_job_id, dc.chunk_index, dc.text_content,
+                   dc.char_offset, dc.char_length, dc.embedding, dc.created_at,
+                   1 - (dc.embedding <=> cast(:queryVector AS vector)) AS similarity
+            FROM document_chunks dc
+            WHERE dc.tenant_id = :tenantId
+              AND dc.corpus_id IN (:corpusIds)
+              AND dc.embedding IS NOT NULL
+            ORDER BY dc.embedding <=> cast(:queryVector AS vector)
+            LIMIT :maxResults
+            """, nativeQuery = true)
+    List<Object[]> findSimilarChunks(
+            @Param("tenantId") String tenantId,
+            @Param("corpusIds") List<String> corpusIds,
+            @Param("queryVector") String queryVector,
+            @Param("maxResults") int maxResults);
+
+    /**
+     * Update a single chunk's embedding. Used for incremental re-embedding
+     * when the embedding model or dimensions change (IT-101+).
+     */
+    @Modifying
+    @Transactional
+    @Query(value = "UPDATE document_chunks SET embedding = cast(:embedding AS vector) "
+            + "WHERE id = :id", nativeQuery = true)
+    void updateEmbedding(@Param("id") String id, @Param("embedding") String embedding);
+
+    /**
+     * Clear all embeddings for a file's chunks, preparing them for
+     * re-encoding after a model change or re-ingestion.
+     */
+    @Modifying
+    @Transactional
+    @Query(value = "UPDATE document_chunks SET embedding = NULL WHERE file_id = :fileId",
+            nativeQuery = true)
+    void clearEmbeddingsByFileId(@Param("fileId") String fileId);
 }

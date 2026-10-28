@@ -15,20 +15,40 @@
 package ai.evacortex.nyravio.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
 
+import ai.evacortex.nyravio.corpus.VectorSearchResult;
+import ai.evacortex.nyravio.corpus.VectorSearchService;
 import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import tools.jackson.databind.ObjectMapper;
 
+@ExtendWith(MockitoExtension.class)
 class SearchKnowledgeToolHandlerTest {
 
-    private final SearchKnowledgeToolHandler handler =
-            new SearchKnowledgeToolHandler();
+    @Mock private VectorSearchService vectorSearchService;
+
+    private SearchKnowledgeToolHandler handler;
 
     private final ToolDispatchContext context =
             new ToolDispatchContext(
                     "tenant", "user", null, "corr", null);
+
+    @BeforeEach
+    void setUp() {
+        handler = new SearchKnowledgeToolHandler(
+                vectorSearchService, new ObjectMapper());
+    }
 
     @Test
     void toolName() {
@@ -56,7 +76,9 @@ class SearchKnowledgeToolHandlerTest {
     }
 
     @Test
-    void executeReturnsFailure() {
+    void executeReturnsFailure_whenNotConfigured() {
+        when(vectorSearchService.isAvailable("tenant")).thenReturn(false);
+
         var call = new AccumulatedToolCall(
                 0, "c1", "search_knowledge",
                 "{\"query\":\"deployment process\"}");
@@ -72,9 +94,91 @@ class SearchKnowledgeToolHandlerTest {
     }
 
     @Test
-    void executePreservesCallId() {
+    void executeReturnsSuccess_withResults() {
+        when(vectorSearchService.isAvailable("tenant")).thenReturn(true);
+        when(vectorSearchService.search(
+                eq("tenant"), eq("user"), eq("deployment process"),
+                any(), anyInt()))
+                .thenReturn(List.of(new VectorSearchResult(
+                        "chunk-1", "file-1", "corpus-1", 0,
+                        "Deployment is done via CI/CD pipeline.", 0.85)));
+
         var call = new AccumulatedToolCall(
-                0, "call_77", "search_knowledge", "{}");
+                0, "c1", "search_knowledge",
+                "{\"query\":\"deployment process\"}");
+
+        ToolCallResult result =
+                handler.execute(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        String content = ((ToolCallResult.Success) result).content();
+        assertThat(content).contains("Deployment is done via CI/CD pipeline.");
+        assertThat(content).contains("similarity: 0.85");
+    }
+
+    @Test
+    void executeReturnsSuccess_noResults() {
+        when(vectorSearchService.isAvailable("tenant")).thenReturn(true);
+        when(vectorSearchService.search(
+                eq("tenant"), eq("user"), eq("obscure topic"),
+                any(), anyInt()))
+                .thenReturn(List.of());
+
+        var call = new AccumulatedToolCall(
+                0, "c1", "search_knowledge",
+                "{\"query\":\"obscure topic\"}");
+
+        ToolCallResult result =
+                handler.execute(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        assertThat(((ToolCallResult.Success) result).content())
+                .contains("No relevant knowledge found");
+    }
+
+    @Test
+    void executeReturnsFailure_missingQuery() {
+        when(vectorSearchService.isAvailable("tenant")).thenReturn(true);
+
+        var call = new AccumulatedToolCall(
+                0, "c1", "search_knowledge", "{}");
+
+        ToolCallResult result =
+                handler.execute(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("Missing required parameter: query");
+    }
+
+    @Test
+    void executeWithCollectionId() {
+        when(vectorSearchService.isAvailable("tenant")).thenReturn(true);
+        when(vectorSearchService.search(
+                eq("tenant"), eq("user"), eq("test"),
+                eq("corpus-42"), anyInt()))
+                .thenReturn(List.of(new VectorSearchResult(
+                        "c1", "f1", "corpus-42", 0, "Result text", 0.9)));
+
+        var call = new AccumulatedToolCall(
+                0, "c1", "search_knowledge",
+                "{\"query\":\"test\",\"collection_id\":\"corpus-42\"}");
+
+        ToolCallResult result =
+                handler.execute(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        assertThat(((ToolCallResult.Success) result).content())
+                .contains("Result text");
+    }
+
+    @Test
+    void executePreservesCallId() {
+        when(vectorSearchService.isAvailable("tenant")).thenReturn(false);
+
+        var call = new AccumulatedToolCall(
+                0, "call_77", "search_knowledge",
+                "{\"query\":\"test\"}");
 
         ToolCallResult result =
                 handler.execute(call, context).join();
