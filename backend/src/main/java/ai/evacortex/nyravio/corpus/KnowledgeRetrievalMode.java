@@ -28,5 +28,9 @@ public enum KnowledgeRetrievalMode {
     AUTOMATIC,
     TOOL,
     BOTH,
-    OFF
+    OFF;
+
+    public boolean includesToolMode() {
+        return this == TOOL || this == BOTH;
+    }
 }

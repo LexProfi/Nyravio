@@ -14,6 +14,8 @@
  */
 package ai.evacortex.nyravio.tool;
 
+import ai.evacortex.nyravio.corpus.KnowledgeRetrievalMode;
+import ai.evacortex.nyravio.corpus.KnowledgeRetrievalModeResolver;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.PipelineStage;
 import ai.evacortex.nyravio.llm.ProviderRoute;
@@ -44,18 +46,21 @@ public class ToolInjectionPipelineStage implements PipelineStage {
     private final ExternalToolRegistry externalToolRegistry;
     private final PersonalToolRegistry personalToolRegistry;
     private final PersonalToolServerConfigService configService;
+    private final KnowledgeRetrievalModeResolver modeResolver;
 
     public ToolInjectionPipelineStage(
             ToolInjectionProperties properties,
             BuiltInToolRegistry registry,
             ExternalToolRegistry externalToolRegistry,
             PersonalToolRegistry personalToolRegistry,
-            PersonalToolServerConfigService configService) {
+            PersonalToolServerConfigService configService,
+            KnowledgeRetrievalModeResolver modeResolver) {
         this.properties = properties;
         this.registry = registry;
         this.externalToolRegistry = externalToolRegistry;
         this.personalToolRegistry = personalToolRegistry;
         this.configService = configService;
+        this.modeResolver = modeResolver;
     }
 
     @Override
@@ -71,7 +76,8 @@ public class ToolInjectionPipelineStage implements PipelineStage {
             return request;
         }
 
-        List<ToolDefinition> builtIn = registry.toolDefinitions();
+        List<ToolDefinition> builtIn = filterByKnowledgeMode(
+                registry.toolDefinitions(), route, request);
         List<ToolDefinition> external = loadExternalTools(route);
         List<ToolDefinition> personal = loadPersonalTools(
                 route, request);
@@ -101,6 +107,26 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                 request.routingHints(),
                 request.metadata(),
                 request.auxiliaryFields());
+    }
+
+    private List<ToolDefinition> filterByKnowledgeMode(
+            List<ToolDefinition> builtIn,
+            ProviderRoute route,
+            ChatCompletionRequest request) {
+        try {
+            KnowledgeRetrievalMode mode = modeResolver.resolve(
+                    route.tenantId(), request.modelIdentifier());
+            if (!mode.includesToolMode()) {
+                return builtIn.stream()
+                        .filter(t -> !SearchKnowledgeToolHandler.TOOL_NAME
+                                .equals(t.name()))
+                        .toList();
+            }
+        } catch (Exception e) {
+            log.warn("Failed to resolve knowledge retrieval mode: {}",
+                    e.getMessage());
+        }
+        return builtIn;
     }
 
     private List<ToolDefinition> loadExternalTools(

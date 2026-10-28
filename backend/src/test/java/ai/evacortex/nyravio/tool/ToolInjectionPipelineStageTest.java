@@ -20,6 +20,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ai.evacortex.nyravio.corpus.KnowledgeRetrievalMode;
+import ai.evacortex.nyravio.corpus.KnowledgeRetrievalModeResolver;
 import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
@@ -90,16 +92,50 @@ class ToolInjectionPipelineStageTest {
         return reg;
     }
 
+    private static KnowledgeRetrievalModeResolver defaultModeResolver() {
+        KnowledgeRetrievalModeResolver resolver =
+                mock(KnowledgeRetrievalModeResolver.class);
+        when(resolver.resolve(any(), any()))
+                .thenReturn(KnowledgeRetrievalMode.BOTH);
+        return resolver;
+    }
+
+    private static KnowledgeRetrievalModeResolver modeResolverReturning(
+            KnowledgeRetrievalMode mode) {
+        KnowledgeRetrievalModeResolver resolver =
+                mock(KnowledgeRetrievalModeResolver.class);
+        when(resolver.resolve(any(), any())).thenReturn(mode);
+        return resolver;
+    }
+
     private static ToolInjectionPipelineStage stage(
             boolean enabled,
             List<BuiltInToolHandler> handlers) {
-        return stage(enabled, handlers, emptyExternalRegistry());
+        return stage(enabled, handlers, emptyExternalRegistry(),
+                defaultModeResolver());
     }
 
     private static ToolInjectionPipelineStage stage(
             boolean enabled,
             List<BuiltInToolHandler> handlers,
             ExternalToolRegistry externalToolRegistry) {
+        return stage(enabled, handlers, externalToolRegistry,
+                defaultModeResolver());
+    }
+
+    private static ToolInjectionPipelineStage stage(
+            boolean enabled,
+            List<BuiltInToolHandler> handlers,
+            KnowledgeRetrievalModeResolver modeResolver) {
+        return stage(enabled, handlers, emptyExternalRegistry(),
+                modeResolver);
+    }
+
+    private static ToolInjectionPipelineStage stage(
+            boolean enabled,
+            List<BuiltInToolHandler> handlers,
+            ExternalToolRegistry externalToolRegistry,
+            KnowledgeRetrievalModeResolver modeResolver) {
         var props = new ToolInjectionProperties(enabled);
         var registry = new BuiltInToolRegistry(handlers);
         var personalReg = mock(PersonalToolRegistry.class);
@@ -108,7 +144,7 @@ class ToolInjectionPipelineStageTest {
         var configSvc = mock(PersonalToolServerConfigService.class);
         return new ToolInjectionPipelineStage(
                 props, registry, externalToolRegistry,
-                personalReg, configSvc);
+                personalReg, configSvc, modeResolver);
     }
 
     @Test
@@ -451,5 +487,140 @@ class ToolInjectionPipelineStageTest {
         stg.preDispatch(request, ROUTE);
 
         verify(extReg).getToolDefinitions("test-tenant");
+    }
+
+    // --- Knowledge retrieval mode-aware tool filtering ---
+
+    @Test
+    void searchKnowledgeFilteredInAutomaticMode() {
+        var resolver = modeResolverReturning(
+                KnowledgeRetrievalMode.AUTOMATIC);
+        var stg = stage(true, List.of(
+                stubHandler("remember"),
+                stubHandler("search_knowledge")),
+                resolver);
+        var request = requestWithTools(List.of());
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.tools()).hasSize(1);
+        assertThat(result.tools())
+                .extracting(ToolDefinition::name)
+                .containsExactly("remember");
+    }
+
+    @Test
+    void searchKnowledgeFilteredInOffMode() {
+        var resolver = modeResolverReturning(
+                KnowledgeRetrievalMode.OFF);
+        var stg = stage(true, List.of(
+                stubHandler("remember"),
+                stubHandler("search_knowledge")),
+                resolver);
+        var request = requestWithTools(List.of());
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.tools()).hasSize(1);
+        assertThat(result.tools())
+                .extracting(ToolDefinition::name)
+                .containsExactly("remember");
+    }
+
+    @Test
+    void searchKnowledgeInjectedInToolMode() {
+        var resolver = modeResolverReturning(
+                KnowledgeRetrievalMode.TOOL);
+        var stg = stage(true, List.of(
+                stubHandler("remember"),
+                stubHandler("search_knowledge")),
+                resolver);
+        var request = requestWithTools(List.of());
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.tools()).hasSize(2);
+        assertThat(result.tools())
+                .extracting(ToolDefinition::name)
+                .containsExactly("remember", "search_knowledge");
+    }
+
+    @Test
+    void searchKnowledgeInjectedInBothMode() {
+        var resolver = modeResolverReturning(
+                KnowledgeRetrievalMode.BOTH);
+        var stg = stage(true, List.of(
+                stubHandler("remember"),
+                stubHandler("search_knowledge")),
+                resolver);
+        var request = requestWithTools(List.of());
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.tools()).hasSize(2);
+        assertThat(result.tools())
+                .extracting(ToolDefinition::name)
+                .containsExactly("remember", "search_knowledge");
+    }
+
+    @Test
+    void modeResolverFailureGraceful_toolStillInjected() {
+        KnowledgeRetrievalModeResolver resolver =
+                mock(KnowledgeRetrievalModeResolver.class);
+        when(resolver.resolve(any(), any()))
+                .thenThrow(new RuntimeException("resolver down"));
+        var stg = stage(true, List.of(
+                stubHandler("remember"),
+                stubHandler("search_knowledge")),
+                resolver);
+        var request = requestWithTools(List.of());
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.tools()).hasSize(2);
+        assertThat(result.tools())
+                .extracting(ToolDefinition::name)
+                .containsExactly("remember", "search_knowledge");
+    }
+
+    @Test
+    void automaticModeOnlyFiltersSearchKnowledge() {
+        var resolver = modeResolverReturning(
+                KnowledgeRetrievalMode.AUTOMATIC);
+        var stg = stage(true, List.of(
+                stubHandler("remember"),
+                stubHandler("forget"),
+                stubHandler("search_knowledge"),
+                stubHandler("execute_code")),
+                resolver);
+        var request = requestWithTools(List.of());
+
+        ChatCompletionRequest result =
+                stg.preDispatch(request, ROUTE);
+
+        assertThat(result.tools()).hasSize(3);
+        assertThat(result.tools())
+                .extracting(ToolDefinition::name)
+                .containsExactly("remember", "forget", "execute_code");
+    }
+
+    @Test
+    void modeResolverReceivesCorrectContext() {
+        KnowledgeRetrievalModeResolver resolver =
+                mock(KnowledgeRetrievalModeResolver.class);
+        when(resolver.resolve("test-tenant", "test-model"))
+                .thenReturn(KnowledgeRetrievalMode.BOTH);
+        var stg = stage(true,
+                List.of(stubHandler("remember")), resolver);
+        var request = requestWithTools(List.of());
+
+        stg.preDispatch(request, ROUTE);
+
+        verify(resolver).resolve("test-tenant", "test-model");
     }
 }

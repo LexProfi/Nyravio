@@ -103,6 +103,7 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
 
             List<VectorSearchResult> results = vectorSearchService.search(
                     context.tenantId(), context.userId(),
+                    context.projectId(),
                     query, collectionId, MAX_RESULTS);
 
             if (results.isEmpty()) {
