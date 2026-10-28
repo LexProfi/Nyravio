@@ -50,7 +50,8 @@ class IngestionPipelineSchedulerTest {
     @BeforeEach
     void setUp() {
         config = new IngestionProperties(
-                5000, 10000, 12000, 15000, 10, 30, 3, 3, 2000);
+                5000, 10000, 12000, 15000, 10, 30, 3, 3, 2000,
+                1500, 200, "sentences");
         scheduler = new IngestionPipelineScheduler(
                 extractStage, bridgeStage, ingestStage,
                 parseJobRepository, ingestJobRepository,

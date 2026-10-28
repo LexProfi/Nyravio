@@ -14,8 +14,10 @@
  */
 package ai.evacortex.nyravio.corpus;
 
+import ai.evacortex.nyravio.corpus.ChunkingConfigResolver.ResolvedChunkingConfig;
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -28,10 +30,12 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Ingest stage of the document ingestion pipeline.
  *
- * <p>In IT-098 this stage is a pass-through: it marks ingest jobs as completed
- * and advances the file status to INDEXED. Actual chunking and vector encoding
- * will be added in IT-099 (chunking engine) and IT-100 (embedding adapter +
- * pgvector storage).
+ * <p>For each pending ingest job: resolves the tenant's chunking configuration,
+ * splits the extracted text into chunks using the configured strategy, persists
+ * the chunks, and advances the file status to INDEXED.
+ *
+ * <p>Empty/whitespace-only chunks are discarded before persistence.
+ * Vector encoding is deferred to IT-100 (embedding adapter + pgvector).
  */
 @Component
 class IngestStage {
@@ -41,15 +45,21 @@ class IngestStage {
     private final IngestJobRepository ingestJobRepository;
     private final ParseJobRepository parseJobRepository;
     private final FileUploadRepository fileUploadRepository;
+    private final DocumentChunkRepository documentChunkRepository;
+    private final ChunkingConfigResolver chunkingConfigResolver;
     private final IngestionProperties config;
 
     IngestStage(IngestJobRepository ingestJobRepository,
                 ParseJobRepository parseJobRepository,
                 FileUploadRepository fileUploadRepository,
+                DocumentChunkRepository documentChunkRepository,
+                ChunkingConfigResolver chunkingConfigResolver,
                 IngestionProperties config) {
         this.ingestJobRepository = ingestJobRepository;
         this.parseJobRepository = parseJobRepository;
         this.fileUploadRepository = fileUploadRepository;
+        this.documentChunkRepository = documentChunkRepository;
+        this.chunkingConfigResolver = chunkingConfigResolver;
         this.config = config;
     }
 
@@ -61,8 +71,9 @@ class IngestStage {
         int processed = 0;
         for (IngestJob job : pending) {
             try {
-                processJob(job);
-                processed++;
+                if (processJob(job)) {
+                    processed++;
+                }
             } catch (Exception e) {
                 try {
                     failJob(job, Objects.toString(e.getMessage(), e.getClass().getSimpleName()));
@@ -74,14 +85,17 @@ class IngestStage {
         return processed;
     }
 
-    private void processJob(IngestJob job) {
+    /**
+     * @return true if the job was completed or failed; false if deferred
+     */
+    private boolean processJob(IngestJob job) {
         job.markInProgress();
         ingestJobRepository.save(job);
 
         Optional<ParseJob> parseJobOpt = parseJobRepository.findByFileId(job.getFileId());
         if (parseJobOpt.isEmpty()) {
             failJob(job, "Parse job not found for file");
-            return;
+            return true;
         }
         ParseJob parseJob = parseJobOpt.get();
 
@@ -89,16 +103,56 @@ class IngestStage {
             failJob(job, "Upstream parse job failed: "
                     + (parseJob.getErrorMessage() != null
                     ? parseJob.getErrorMessage() : "unknown error"));
-            return;
+            return true;
         }
 
-        if (parseJob.getExtractedText() == null || parseJob.getExtractedText().isBlank()) {
+        // If parse is still in progress or pending, defer — revert to PENDING
+        // so the job is retried on the next tick (spec §3.9)
+        if (parseJob.getStatus() != JobStatus.COMPLETED) {
+            job.resetToPending();
+            ingestJobRepository.save(job);
+            log.debug("Ingest deferred — parse not yet complete: fileId={}", job.getFileId());
+            return false;
+        }
+
+        String extractedText = parseJob.getExtractedText();
+        if (extractedText == null || extractedText.isBlank()) {
             failJob(job, "No extracted text available");
-            return;
+            return true;
         }
 
-        // IT-098: pass-through — document text is stored on the parse job.
-        // Chunking (IT-099) and vector encoding (IT-100) will be added here.
+        // Resolve per-tenant chunking config
+        ResolvedChunkingConfig chunkConfig = chunkingConfigResolver.resolve(job.getTenantId());
+        Chunker chunker = ChunkingConfigResolver.chunkerFor(chunkConfig.strategy());
+
+        // Chunk the text
+        List<TextChunk> chunks = chunker.chunk(
+                extractedText, chunkConfig.chunkSize(), chunkConfig.chunkOverlap());
+
+        if (chunks.isEmpty()) {
+            failJob(job, "Chunking produced no non-empty chunks");
+            return true;
+        }
+
+        // Delete any existing chunks for this file (re-ingestion idempotency)
+        documentChunkRepository.deleteAllByFileId(job.getFileId());
+
+        // Persist chunks in batch for performance
+        List<DocumentChunk> entities = new ArrayList<>(chunks.size());
+        for (TextChunk chunk : chunks) {
+            entities.add(new DocumentChunk(
+                    job.getTenantId(),
+                    job.getFileId(),
+                    job.getCorpusId(),
+                    job.getId(),
+                    chunk.index(),
+                    chunk.content(),
+                    chunk.charOffset(),
+                    chunk.charLength()));
+        }
+        documentChunkRepository.saveAll(entities);
+
+        // Mark job completed and advance file status
         job.markCompleted();
         ingestJobRepository.save(job);
 
@@ -107,8 +161,9 @@ class IngestStage {
             fileUploadRepository.save(file);
         });
 
-        log.debug("Ingest completed (pass-through): fileId={}, corpusId={}",
-                job.getFileId(), job.getCorpusId());
+        log.info("Ingest completed: fileId={}, corpusId={}, strategy={}, chunks={}",
+                job.getFileId(), job.getCorpusId(), chunkConfig.strategy(), chunks.size());
+        return true;
     }
 
     private void failJob(IngestJob job, String reason) {

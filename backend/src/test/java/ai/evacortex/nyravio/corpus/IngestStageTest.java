@@ -16,10 +16,13 @@ package ai.evacortex.nyravio.corpus;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ai.evacortex.nyravio.corpus.ChunkingConfigResolver.ResolvedChunkingConfig;
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import java.util.List;
@@ -42,22 +45,26 @@ class IngestStageTest {
     @Mock private IngestJobRepository ingestJobRepository;
     @Mock private ParseJobRepository parseJobRepository;
     @Mock private FileUploadRepository fileUploadRepository;
+    @Mock private DocumentChunkRepository documentChunkRepository;
+    @Mock private ChunkingConfigResolver chunkingConfigResolver;
 
     private IngestStage stage;
 
     @BeforeEach
     void setUp() {
         IngestionProperties config = new IngestionProperties(
-                5000, 10000, 12000, 15000, 10, 30, 3, 3, 2000);
+                5000, 10000, 12000, 15000, 10, 30, 3, 3, 2000,
+                1500, 200, "sentences");
         stage = new IngestStage(ingestJobRepository, parseJobRepository,
-                fileUploadRepository, config);
+                fileUploadRepository, documentChunkRepository,
+                chunkingConfigResolver, config);
     }
 
     @Test
-    void pendingJob_advancesToCompleted() {
+    void pendingJob_chunksTextAndAdvancesToCompleted() {
         IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
         ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
-        parseJob.markCompleted("extracted text content");
+        parseJob.markCompleted("First sentence. Second sentence. Third sentence.");
         FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
                 "doc.txt", "/path/doc.txt", 100L, "text/plain");
 
@@ -70,6 +77,11 @@ class IngestStageTest {
                 .thenAnswer(inv -> inv.getArgument(0));
         when(fileUploadRepository.save(any(FileUpload.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
+        when(documentChunkRepository.saveAll(any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(chunkingConfigResolver.resolve(TENANT_ID))
+                .thenReturn(new ResolvedChunkingConfig(
+                        ChunkingStrategy.SENTENCES, 1500, 0));
 
         int processed = stage.processBatch();
         assertThat(processed).isEqualTo(1);
@@ -83,10 +95,10 @@ class IngestStageTest {
     }
 
     @Test
-    void updatesFileIngestionStatus() {
+    void persistsDocumentChunks() {
         IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
         ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
-        parseJob.markCompleted("text");
+        parseJob.markCompleted("First sentence. Second sentence. Third sentence.");
         FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
                 "doc.txt", "/path/doc.txt", 100L, "text/plain");
 
@@ -99,6 +111,50 @@ class IngestStageTest {
                 .thenAnswer(inv -> inv.getArgument(0));
         when(fileUploadRepository.save(any(FileUpload.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
+        when(documentChunkRepository.saveAll(any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(chunkingConfigResolver.resolve(TENANT_ID))
+                .thenReturn(new ResolvedChunkingConfig(
+                        ChunkingStrategy.SENTENCES, 1500, 0));
+
+        stage.processBatch();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<DocumentChunk>> chunkCaptor =
+                ArgumentCaptor.forClass(List.class);
+        verify(documentChunkRepository).saveAll(chunkCaptor.capture());
+
+        List<DocumentChunk> savedChunks = chunkCaptor.getValue();
+        assertThat(savedChunks).isNotEmpty();
+        assertThat(savedChunks.get(0).getTenantId()).isEqualTo(TENANT_ID);
+        assertThat(savedChunks.get(0).getFileId()).isEqualTo(FILE_ID);
+        assertThat(savedChunks.get(0).getCorpusId()).isEqualTo(CORPUS_ID);
+        assertThat(savedChunks.get(0).getChunkIndex()).isZero();
+        assertThat(savedChunks.get(0).getTextContent()).isNotBlank();
+    }
+
+    @Test
+    void updatesFileIngestionStatus() {
+        IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
+        ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
+        parseJob.markCompleted("Some text content.");
+        FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
+                "doc.txt", "/path/doc.txt", 100L, "text/plain");
+
+        when(ingestJobRepository.findByStatusOrderByCreatedAtAsc(
+                JobStatus.PENDING, PageRequest.of(0, 10)))
+                .thenReturn(List.of(job));
+        when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
+        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
+        when(ingestJobRepository.save(any(IngestJob.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.save(any(FileUpload.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(documentChunkRepository.saveAll(any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(chunkingConfigResolver.resolve(TENANT_ID))
+                .thenReturn(new ResolvedChunkingConfig(
+                        ChunkingStrategy.SENTENCES, 1500, 0));
 
         stage.processBatch();
 
@@ -135,5 +191,168 @@ class IngestStageTest {
                 .findFirst().orElse(null);
         assertThat(failed).isNotNull();
         assertThat(failed.getErrorMessage()).contains("extraction error");
+    }
+
+    @Test
+    void blankExtractedText_failsJob() {
+        IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
+        ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
+        parseJob.markCompleted("   ");
+
+        when(ingestJobRepository.findByStatusOrderByCreatedAtAsc(
+                JobStatus.PENDING, PageRequest.of(0, 10)))
+                .thenReturn(List.of(job));
+        when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
+        when(ingestJobRepository.save(any(IngestJob.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(
+                new FileUpload(FILE_ID, TENANT_ID, "user-1", "doc.txt",
+                        "/path/doc.txt", 100L, "text/plain")));
+        when(fileUploadRepository.save(any(FileUpload.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        stage.processBatch();
+
+        ArgumentCaptor<IngestJob> captor = ArgumentCaptor.forClass(IngestJob.class);
+        verify(ingestJobRepository, atLeastOnce()).save(captor.capture());
+        IngestJob failed = captor.getAllValues().stream()
+                .filter(j -> j.getStatus() == JobStatus.FAILED)
+                .findFirst().orElse(null);
+        assertThat(failed).isNotNull();
+        assertThat(failed.getErrorMessage()).contains("No extracted text");
+    }
+
+    @Test
+    void deletesExistingChunksBeforeReChunking() {
+        IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
+        ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
+        parseJob.markCompleted("Some document text.");
+        FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
+                "doc.txt", "/path/doc.txt", 100L, "text/plain");
+
+        when(ingestJobRepository.findByStatusOrderByCreatedAtAsc(
+                JobStatus.PENDING, PageRequest.of(0, 10)))
+                .thenReturn(List.of(job));
+        when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
+        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
+        when(ingestJobRepository.save(any(IngestJob.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.save(any(FileUpload.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(documentChunkRepository.saveAll(any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(chunkingConfigResolver.resolve(TENANT_ID))
+                .thenReturn(new ResolvedChunkingConfig(
+                        ChunkingStrategy.SENTENCES, 1500, 0));
+
+        stage.processBatch();
+
+        verify(documentChunkRepository).deleteAllByFileId(FILE_ID);
+    }
+
+    @Test
+    void usesFixedWindowStrategy_whenConfigured() {
+        IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
+        ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
+        String text = "word ".repeat(200); // ~1000 chars
+        parseJob.markCompleted(text);
+        FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
+                "doc.txt", "/path/doc.txt", 100L, "text/plain");
+
+        when(ingestJobRepository.findByStatusOrderByCreatedAtAsc(
+                JobStatus.PENDING, PageRequest.of(0, 10)))
+                .thenReturn(List.of(job));
+        when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
+        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
+        when(ingestJobRepository.save(any(IngestJob.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.save(any(FileUpload.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(documentChunkRepository.saveAll(any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(chunkingConfigResolver.resolve(TENANT_ID))
+                .thenReturn(new ResolvedChunkingConfig(
+                        ChunkingStrategy.FIXED_WINDOW, 200, 50));
+
+        stage.processBatch();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<DocumentChunk>> chunkCaptor =
+                ArgumentCaptor.forClass(List.class);
+        verify(documentChunkRepository).saveAll(chunkCaptor.capture());
+        // Fixed window with 200 target, 50 overlap, ~1000 chars → multiple chunks
+        assertThat(chunkCaptor.getValue()).hasSizeGreaterThan(1);
+    }
+
+    @Test
+    void missingParseJob_failsIngestJob() {
+        IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
+
+        when(ingestJobRepository.findByStatusOrderByCreatedAtAsc(
+                JobStatus.PENDING, PageRequest.of(0, 10)))
+                .thenReturn(List.of(job));
+        when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.empty());
+        when(ingestJobRepository.save(any(IngestJob.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(
+                new FileUpload(FILE_ID, TENANT_ID, "user-1", "doc.txt",
+                        "/path/doc.txt", 100L, "text/plain")));
+        when(fileUploadRepository.save(any(FileUpload.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        stage.processBatch();
+
+        ArgumentCaptor<IngestJob> captor = ArgumentCaptor.forClass(IngestJob.class);
+        verify(ingestJobRepository, atLeastOnce()).save(captor.capture());
+        IngestJob failed = captor.getAllValues().stream()
+                .filter(j -> j.getStatus() == JobStatus.FAILED)
+                .findFirst().orElse(null);
+        assertThat(failed).isNotNull();
+        assertThat(failed.getErrorMessage()).contains("Parse job not found");
+    }
+
+    @Test
+    void parseStillInProgress_defersToNextTick() {
+        IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
+        ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
+        parseJob.markInProgress(); // not yet completed
+
+        when(ingestJobRepository.findByStatusOrderByCreatedAtAsc(
+                JobStatus.PENDING, PageRequest.of(0, 10)))
+                .thenReturn(List.of(job));
+        when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
+        when(ingestJobRepository.save(any(IngestJob.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        stage.processBatch();
+
+        ArgumentCaptor<IngestJob> captor = ArgumentCaptor.forClass(IngestJob.class);
+        verify(ingestJobRepository, atLeastOnce()).save(captor.capture());
+        // Should have been reverted to PENDING, not FAILED
+        IngestJob last = captor.getAllValues().get(captor.getAllValues().size() - 1);
+        assertThat(last.getStatus()).isEqualTo(JobStatus.PENDING);
+        // No chunks should have been created
+        verify(documentChunkRepository, never()).saveAll(any());
+    }
+
+    @Test
+    void parsePending_defersToNextTick() {
+        IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
+        ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
+        // Parse job stays PENDING
+
+        when(ingestJobRepository.findByStatusOrderByCreatedAtAsc(
+                JobStatus.PENDING, PageRequest.of(0, 10)))
+                .thenReturn(List.of(job));
+        when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
+        when(ingestJobRepository.save(any(IngestJob.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        stage.processBatch();
+
+        ArgumentCaptor<IngestJob> captor = ArgumentCaptor.forClass(IngestJob.class);
+        verify(ingestJobRepository, atLeastOnce()).save(captor.capture());
+        IngestJob last = captor.getAllValues().get(captor.getAllValues().size() - 1);
+        assertThat(last.getStatus()).isEqualTo(JobStatus.PENDING);
     }
 }

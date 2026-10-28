@@ -26,7 +26,10 @@ public record IngestionProperties(
         int stuckJobTimeoutMinutes,
         int stuckJobMaxResets,
         int maxRetries,
-        int maxErrorMessageLength
+        int maxErrorMessageLength,
+        int chunkSize,
+        int chunkOverlap,
+        String chunkingStrategy
 ) {
 
     static final long DEFAULT_TICK_INTERVAL_MS = 5_000L;
@@ -38,6 +41,9 @@ public record IngestionProperties(
     static final int DEFAULT_STUCK_JOB_MAX_RESETS = 3;
     static final int DEFAULT_MAX_RETRIES = 3;
     static final int DEFAULT_MAX_ERROR_MESSAGE_LENGTH = 2000;
+    static final int DEFAULT_CHUNK_SIZE = 1500;
+    static final int DEFAULT_CHUNK_OVERLAP = 200;
+    static final String DEFAULT_CHUNKING_STRATEGY = "sentences";
 
     public IngestionProperties {
         if (tickIntervalMs <= 0) {
@@ -67,5 +73,18 @@ public record IngestionProperties(
         if (maxErrorMessageLength <= 0) {
             maxErrorMessageLength = DEFAULT_MAX_ERROR_MESSAGE_LENGTH;
         }
+        if (chunkSize <= 0) {
+            chunkSize = DEFAULT_CHUNK_SIZE;
+        }
+        if (chunkOverlap < 0) {
+            chunkOverlap = DEFAULT_CHUNK_OVERLAP;
+        }
+        if (chunkingStrategy == null || chunkingStrategy.isBlank()) {
+            chunkingStrategy = DEFAULT_CHUNKING_STRATEGY;
+        }
+    }
+
+    ChunkingStrategy resolveDefaultStrategy() {
+        return ChunkingConfigResolver.parseStrategy(chunkingStrategy);
     }
 }

@@ -49,6 +49,7 @@ class CorpusServiceTest {
     @Mock private FileUploadRepository fileUploadRepository;
     @Mock private ParseJobRepository parseJobRepository;
     @Mock private IngestJobRepository ingestJobRepository;
+    @Mock private DocumentChunkRepository documentChunkRepository;
     @Mock private ProjectMemberRepository projectMemberRepository;
     @Mock private AuditService auditService;
 
@@ -57,7 +58,7 @@ class CorpusServiceTest {
     @BeforeEach
     void setUp() {
         service = new CorpusService(corpusRepository, fileUploadRepository,
-                parseJobRepository, ingestJobRepository,
+                parseJobRepository, ingestJobRepository, documentChunkRepository,
                 projectMemberRepository, auditService);
     }
 

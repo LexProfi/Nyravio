@@ -45,6 +45,7 @@ public class CorpusService {
     private final FileUploadRepository fileUploadRepository;
     private final ParseJobRepository parseJobRepository;
     private final IngestJobRepository ingestJobRepository;
+    private final DocumentChunkRepository documentChunkRepository;
     private final ProjectMemberRepository projectMemberRepository;
     private final AuditService auditService;
 
@@ -52,12 +53,14 @@ public class CorpusService {
                          FileUploadRepository fileUploadRepository,
                          ParseJobRepository parseJobRepository,
                          IngestJobRepository ingestJobRepository,
+                         DocumentChunkRepository documentChunkRepository,
                          ProjectMemberRepository projectMemberRepository,
                          AuditService auditService) {
         this.corpusRepository = corpusRepository;
         this.fileUploadRepository = fileUploadRepository;
         this.parseJobRepository = parseJobRepository;
         this.ingestJobRepository = ingestJobRepository;
+        this.documentChunkRepository = documentChunkRepository;
         this.projectMemberRepository = projectMemberRepository;
         this.auditService = auditService;
     }
@@ -204,6 +207,7 @@ public class CorpusService {
             return false;
         }
 
+        documentChunkRepository.deleteAllByCorpusId(corpusId);
         ingestJobRepository.deleteAll(ingestJobRepository.findAllByCorpusId(corpusId));
 
         for (FileUpload file : fileUploadRepository.findAllByCorpusId(corpusId)) {

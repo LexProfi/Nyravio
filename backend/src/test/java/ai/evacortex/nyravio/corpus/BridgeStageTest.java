@@ -48,7 +48,8 @@ class BridgeStageTest {
     @BeforeEach
     void setUp() {
         IngestionProperties config = new IngestionProperties(
-                5000, 10000, 12000, 15000, 10, 30, 3, 3, 2000);
+                5000, 10000, 12000, 15000, 10, 30, 3, 3, 2000,
+                1500, 200, "sentences");
         stage = new BridgeStage(parseJobRepository, ingestJobRepository,
                 fileUploadRepository, config);
     }
