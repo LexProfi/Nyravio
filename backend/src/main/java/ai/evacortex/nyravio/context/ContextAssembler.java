@@ -140,6 +140,9 @@ public class ContextAssembler {
         int effectiveContextBudget = resolveContextBudget(
                 route.tenantId(), request.modelIdentifier());
 
+        String currentQuery = extractLastUserMessage(
+                request.messages());
+
         return new AssemblyContext(
                 route.tenantId(),
                 userId,
@@ -148,7 +151,27 @@ public class ContextAssembler {
                 request.modelIdentifier(),
                 effectiveContextBudget,
                 properties.reservedOutputBudget(),
-                chatId);
+                chatId,
+                currentQuery);
+    }
+
+    /**
+     * Extracts the content of the last USER message from the request.
+     * Used as the query for knowledge retrieval providers.
+     */
+    private String extractLastUserMessage(List<MessageEntry> messages) {
+        if (messages == null) {
+            return null;
+        }
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            MessageEntry msg = messages.get(i);
+            if (msg.role() == LlmRole.USER
+                    && msg.content() != null
+                    && !msg.content().isBlank()) {
+                return msg.content();
+            }
+        }
+        return null;
     }
 
     int resolveContextBudget(String tenantId,

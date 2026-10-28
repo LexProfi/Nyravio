@@ -197,6 +197,113 @@ class VectorSearchServiceTest {
                 eq(TENANT_ID), eq(List.of("corpus-1")), any(), eq(50));
     }
 
+    // --- Project scope (spec §7.2) ---
+
+    @Test
+    void resolveAccessibleCorpusIds_globalScope_tenantSharedPlusUserPrivate() {
+        Corpus shared = new Corpus(TENANT_ID, null, null,
+                "Shared", null, CorpusScope.TENANT_SHARED);
+        Corpus userPrivate = new Corpus(TENANT_ID, USER_ID, null,
+                "Private", null, CorpusScope.USER_PRIVATE);
+
+        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                eq(TENANT_ID), eq(CorpusScope.TENANT_SHARED), any()))
+                .thenReturn(new PageImpl<>(List.of(shared)));
+        when(corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                eq(TENANT_ID), eq(USER_ID), eq(CorpusScope.USER_PRIVATE), any()))
+                .thenReturn(new PageImpl<>(List.of(userPrivate)));
+
+        List<String> ids = service.resolveAccessibleCorpusIds(
+                TENANT_ID, USER_ID, null);
+
+        assertThat(ids).containsExactly(shared.getId(), userPrivate.getId());
+    }
+
+    @Test
+    void resolveAccessibleCorpusIds_projectScope_tenantSharedPlusProjectPrivate() {
+        String projectId = "proj-1";
+        Corpus shared = new Corpus(TENANT_ID, null, null,
+                "Shared", null, CorpusScope.TENANT_SHARED);
+        Corpus projectPrivate = new Corpus(TENANT_ID, null, projectId,
+                "Project Docs", null, CorpusScope.PROJECT_PRIVATE);
+
+        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                eq(TENANT_ID), eq(CorpusScope.TENANT_SHARED), any()))
+                .thenReturn(new PageImpl<>(List.of(shared)));
+        when(corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                eq(TENANT_ID), eq(projectId), eq(CorpusScope.PROJECT_PRIVATE), any()))
+                .thenReturn(new PageImpl<>(List.of(projectPrivate)));
+
+        List<String> ids = service.resolveAccessibleCorpusIds(
+                TENANT_ID, USER_ID, projectId);
+
+        assertThat(ids).containsExactly(shared.getId(), projectPrivate.getId());
+    }
+
+    @Test
+    void resolveAccessibleCorpusIds_projectScope_excludesUserPrivate() {
+        String projectId = "proj-1";
+        Corpus shared = new Corpus(TENANT_ID, null, null,
+                "Shared", null, CorpusScope.TENANT_SHARED);
+
+        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                eq(TENANT_ID), eq(CorpusScope.TENANT_SHARED), any()))
+                .thenReturn(new PageImpl<>(List.of(shared)));
+        when(corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                eq(TENANT_ID), eq(projectId), eq(CorpusScope.PROJECT_PRIVATE), any()))
+                .thenReturn(new PageImpl<>(List.of()));
+
+        List<String> ids = service.resolveAccessibleCorpusIds(
+                TENANT_ID, USER_ID, projectId);
+
+        // Only tenant-shared; user-private MUST NOT be included in project scope
+        assertThat(ids).containsExactly(shared.getId());
+        verify(corpusRepository, never())
+                .findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                        any(), any(), eq(CorpusScope.USER_PRIVATE), any());
+    }
+
+    @Test
+    void resolveAccessibleCorpusIds_deduplicates() {
+        // Same corpus ID from two sources should appear once
+        Corpus shared = new Corpus(TENANT_ID, null, null,
+                "Shared", null, CorpusScope.TENANT_SHARED);
+
+        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                eq(TENANT_ID), eq(CorpusScope.TENANT_SHARED), any()))
+                .thenReturn(new PageImpl<>(List.of(shared, shared)));
+        when(corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                eq(TENANT_ID), eq(USER_ID), eq(CorpusScope.USER_PRIVATE), any()))
+                .thenReturn(new PageImpl<>(List.of()));
+
+        List<String> ids = service.resolveAccessibleCorpusIds(
+                TENANT_ID, USER_ID, null);
+
+        assertThat(ids).containsExactly(shared.getId());
+    }
+
+    @Test
+    void resolveAccessibleCorpora_returnsFullEntities() {
+        Corpus shared = new Corpus(TENANT_ID, null, null,
+                "Shared KB", null, CorpusScope.TENANT_SHARED);
+        Corpus userPrivate = new Corpus(TENANT_ID, USER_ID, null,
+                "My Notes", null, CorpusScope.USER_PRIVATE);
+
+        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                eq(TENANT_ID), eq(CorpusScope.TENANT_SHARED), any()))
+                .thenReturn(new PageImpl<>(List.of(shared)));
+        when(corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                eq(TENANT_ID), eq(USER_ID), eq(CorpusScope.USER_PRIVATE), any()))
+                .thenReturn(new PageImpl<>(List.of(userPrivate)));
+
+        List<Corpus> corpora = service.resolveAccessibleCorpora(
+                TENANT_ID, USER_ID, null);
+
+        assertThat(corpora).hasSize(2);
+        assertThat(corpora.get(0).getName()).isEqualTo("Shared KB");
+        assertThat(corpora.get(1).getName()).isEqualTo("My Notes");
+    }
+
     private Corpus createCorpus(String id) {
         return new Corpus(TENANT_ID, USER_ID, null,
                 "Test Corpus", null, CorpusScope.USER_PRIVATE);

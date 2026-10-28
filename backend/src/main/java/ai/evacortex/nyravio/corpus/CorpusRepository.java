@@ -37,6 +37,9 @@ public interface CorpusRepository extends JpaRepository<Corpus, String> {
     Page<Corpus> findAllByTenantIdAndProjectIdAndScopeOrderByCreatedAtDesc(
             String tenantId, String projectId, CorpusScope scope, Pageable pageable);
 
+    Page<Corpus> findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+            String tenantId, String projectId, CorpusScope scope, Pageable pageable);
+
     long countByTenantIdAndOwnerIdAndScope(String tenantId, String ownerId, CorpusScope scope);
 
     @Query("SELECT c FROM Corpus c WHERE c.tenantId = :tenantId AND c.scope = :scope "

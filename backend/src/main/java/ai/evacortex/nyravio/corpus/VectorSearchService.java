@@ -17,10 +17,11 @@ package ai.evacortex.nyravio.corpus;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
 import ai.evacortex.nyravio.embedding.VectorSerializer;
-import ai.evacortex.nyravio.identity.Role;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
@@ -62,7 +63,7 @@ public class VectorSearchService {
     }
 
     /**
-     * Search for chunks similar to the query text.
+     * Search for chunks similar to the query text (global scope).
      *
      * @param tenantId    the tenant
      * @param userId      the requesting user (for scope filtering)
@@ -75,6 +76,29 @@ public class VectorSearchService {
     public List<VectorSearchResult> search(String tenantId, String userId,
                                            String query, String corpusId,
                                            int maxResults) {
+        return search(tenantId, userId, null, query, corpusId, maxResults);
+    }
+
+    /**
+     * Search for chunks similar to the query text with scope awareness.
+     *
+     * <p>When {@code projectId} is non-null, project scope rules apply
+     * (spec §7.2): tenant-shared + project-private, user-private excluded.
+     * When {@code projectId} is null, global scope (spec §7.1):
+     * tenant-shared + user-private.
+     *
+     * @param tenantId    the tenant
+     * @param userId      the requesting user (for scope filtering)
+     * @param projectId   optional project context (changes scope rules)
+     * @param query       the natural language query
+     * @param corpusId    optional — restrict to a single corpus
+     * @param maxResults  maximum number of results (capped at 50)
+     * @return ranked search results, or empty if embedding is not configured
+     */
+    @Transactional(readOnly = true)
+    public List<VectorSearchResult> search(String tenantId, String userId,
+                                           String projectId, String query,
+                                           String corpusId, int maxResults) {
         Optional<EmbeddingAdapter> adapterOpt = embeddingAdapterResolver.resolve(tenantId);
         if (adapterOpt.isEmpty()) {
             log.debug("Vector search unavailable — embedding adapter not configured");
@@ -101,7 +125,7 @@ public class VectorSearchService {
             }
             corpusIds = List.of(corpusId);
         } else {
-            corpusIds = resolveAccessibleCorpusIds(tenantId, userId);
+            corpusIds = resolveAccessibleCorpusIds(tenantId, userId, projectId);
         }
 
         if (corpusIds.isEmpty()) {
@@ -118,23 +142,66 @@ public class VectorSearchService {
     }
 
     /**
-     * Resolve corpus IDs accessible to the user (spec §7.1 global scope):
-     * all tenant-shared (enabled) + user's own user-private corpora.
+     * Resolve corpus IDs accessible to the user based on scope rules.
+     *
+     * <p>Global scope (spec §7.1, projectId=null):
+     * tenant-shared (enabled) + user-private (enabled).
+     *
+     * <p>Project scope (spec §7.2, projectId non-null):
+     * tenant-shared (enabled) + project-private (enabled).
+     * User-private corpora are explicitly excluded in project context.
      */
-    private List<String> resolveAccessibleCorpusIds(String tenantId, String userId) {
-        List<String> ids = new ArrayList<>();
+    List<String> resolveAccessibleCorpusIds(String tenantId, String userId,
+                                            String projectId) {
+        Set<String> ids = new LinkedHashSet<>();
 
-        // Tenant-shared corpora (enabled only)
+        // Tenant-shared corpora (enabled) — always included
         corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
                 tenantId, CorpusScope.TENANT_SHARED, PageRequest.of(0, 500))
                 .forEach(c -> ids.add(c.getId()));
 
-        // User-private corpora (enabled only)
-        corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                tenantId, userId, CorpusScope.USER_PRIVATE, PageRequest.of(0, 500))
-                .forEach(c -> ids.add(c.getId()));
+        if (projectId != null) {
+            // Project scope (§7.2): project-private, EXCLUDE user-private
+            corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                    tenantId, projectId, CorpusScope.PROJECT_PRIVATE, PageRequest.of(0, 500))
+                    .forEach(c -> ids.add(c.getId()));
+        } else {
+            // Global scope (§7.1): user-private
+            if (userId != null) {
+                corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                        tenantId, userId, CorpusScope.USER_PRIVATE, PageRequest.of(0, 500))
+                        .forEach(c -> ids.add(c.getId()));
+            }
+        }
 
-        return ids;
+        return new ArrayList<>(ids);
+    }
+
+    /**
+     * Resolve the corpora accessible to the user in the given scope.
+     * Returns full Corpus entities (needed for attribution and
+     * knowledge-sources instruction).
+     */
+    @Transactional(readOnly = true)
+    public List<Corpus> resolveAccessibleCorpora(String tenantId, String userId,
+                                                  String projectId) {
+        List<Corpus> corpora = new ArrayList<>();
+
+        corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                tenantId, CorpusScope.TENANT_SHARED, PageRequest.of(0, 500))
+                .forEach(corpora::add);
+
+        if (projectId != null) {
+            corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                    tenantId, projectId, CorpusScope.PROJECT_PRIVATE, PageRequest.of(0, 500))
+                    .forEach(corpora::add);
+        } else if (userId != null) {
+            corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                    tenantId, userId, CorpusScope.USER_PRIVATE, PageRequest.of(0, 500))
+                    .forEach(corpora::add);
+        }
+
+        return corpora;
     }
 
     private List<VectorSearchResult> mapResults(List<Object[]> rows) {
