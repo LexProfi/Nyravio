@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.upload;
 
+import ai.evacortex.nyravio.corpus.FileIngestionStatus;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -57,6 +58,13 @@ public class FileUpload {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    @Column(name = "corpus_id", length = 36)
+    private String corpusId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "ingestion_status", nullable = false, length = 20)
+    private FileIngestionStatus ingestionStatus;
+
     @Column(name = "deleted_at")
     private Instant deletedAt;
 
@@ -72,6 +80,7 @@ public class FileUpload {
         this.fileSize = fileSize;
         this.contentType = contentType;
         this.status = FileUploadStatus.READY;
+        this.ingestionStatus = FileIngestionStatus.UPLOADED;
         this.createdAt = Instant.now();
     }
 
@@ -82,6 +91,9 @@ public class FileUpload {
         }
         if (this.status == null) {
             this.status = FileUploadStatus.READY;
+        }
+        if (this.ingestionStatus == null) {
+            this.ingestionStatus = FileIngestionStatus.UPLOADED;
         }
     }
 
@@ -95,6 +107,21 @@ public class FileUpload {
     public FileUploadStatus getStatus() { return status; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getDeletedAt() { return deletedAt; }
+
+    public String getCorpusId() { return corpusId; }
+    public FileIngestionStatus getIngestionStatus() { return ingestionStatus; }
+
+    public void assignToCorpus(String corpusId) {
+        this.corpusId = corpusId;
+    }
+
+    public void advanceIngestionStatus(FileIngestionStatus status) {
+        this.ingestionStatus = status;
+    }
+
+    public void markIngestionFailed() {
+        this.ingestionStatus = FileIngestionStatus.FAILED;
+    }
 
     public void markDeleted() {
         this.status = FileUploadStatus.DELETED;

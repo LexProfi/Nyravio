@@ -169,6 +169,10 @@ function request<T>(method: string, path: string, body?: unknown, skipAuth = fal
 	return executeWithRetry<T>(path, options, skipAuth);
 }
 
+export function getApiBaseUrl(): string {
+	return BASE_URL;
+}
+
 export function getAuthHeaders(): Record<string, string> {
 	const headers: Record<string, string> = {
 		'Content-Type': 'application/json',

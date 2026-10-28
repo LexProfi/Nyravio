@@ -1,0 +1,243 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.corpus;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import ai.evacortex.nyravio.audit.AuditEntry;
+import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.error.ForbiddenOperationException;
+import ai.evacortex.nyravio.identity.Role;
+import ai.evacortex.nyravio.project.ProjectMemberRepository;
+import ai.evacortex.nyravio.upload.FileUpload;
+import ai.evacortex.nyravio.upload.FileUploadRepository;
+import ai.evacortex.nyravio.upload.FileUploadStatus;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+@ExtendWith(MockitoExtension.class)
+class CorpusServiceTest {
+
+    private static final String TENANT_ID = "tenant-1";
+    private static final String USER_ID = "user-1";
+    private static final String OTHER_USER_ID = "user-2";
+    private static final String PROJECT_ID = "project-1";
+
+    @Mock private CorpusRepository corpusRepository;
+    @Mock private FileUploadRepository fileUploadRepository;
+    @Mock private ParseJobRepository parseJobRepository;
+    @Mock private IngestJobRepository ingestJobRepository;
+    @Mock private ProjectMemberRepository projectMemberRepository;
+    @Mock private AuditService auditService;
+
+    private CorpusService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new CorpusService(corpusRepository, fileUploadRepository,
+                parseJobRepository, ingestJobRepository,
+                projectMemberRepository, auditService);
+    }
+
+    @Test
+    void createUserPrivateCorpus_success() {
+        when(corpusRepository.countByTenantIdAndOwnerIdAndScope(
+                TENANT_ID, USER_ID, CorpusScope.USER_PRIVATE)).thenReturn(0L);
+        when(corpusRepository.save(any(Corpus.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var request = new CreateCorpusRequest("My Docs", "Test collection",
+                CorpusScope.USER_PRIVATE, null);
+        Corpus corpus = service.createCorpus(TENANT_ID, USER_ID, Role.USER, request);
+
+        assertThat(corpus).isNotNull();
+        assertThat(corpus.getName()).isEqualTo("My Docs");
+        assertThat(corpus.getScope()).isEqualTo(CorpusScope.USER_PRIVATE);
+        assertThat(corpus.getOwnerId()).isEqualTo(USER_ID);
+        assertThat(corpus.getProjectId()).isNull();
+        assertThat(corpus.isEnabled()).isTrue();
+
+        verify(auditService).record(any(AuditEntry.class));
+    }
+
+    @Test
+    void createTenantSharedCorpus_requiresAdmin() {
+        var request = new CreateCorpusRequest("Shared KB", null,
+                CorpusScope.TENANT_SHARED, null);
+
+        assertThatThrownBy(() ->
+                service.createCorpus(TENANT_ID, USER_ID, Role.USER, request))
+                .isInstanceOf(ForbiddenOperationException.class)
+                .hasMessageContaining("administrators");
+    }
+
+    @Test
+    void createTenantSharedCorpus_adminSucceeds() {
+        when(corpusRepository.save(any(Corpus.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var request = new CreateCorpusRequest("Shared KB", null,
+                CorpusScope.TENANT_SHARED, null);
+        Corpus corpus = service.createCorpus(TENANT_ID, USER_ID, Role.ADMIN, request);
+
+        assertThat(corpus).isNotNull();
+        assertThat(corpus.getScope()).isEqualTo(CorpusScope.TENANT_SHARED);
+        assertThat(corpus.getOwnerId()).isNull();
+    }
+
+    @Test
+    void createProjectCorpus_requiresMembership() {
+        when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, USER_ID))
+                .thenReturn(false);
+
+        var request = new CreateCorpusRequest("Project Docs", null,
+                CorpusScope.PROJECT_PRIVATE, PROJECT_ID);
+
+        assertThatThrownBy(() ->
+                service.createCorpus(TENANT_ID, USER_ID, Role.USER, request))
+                .isInstanceOf(ForbiddenOperationException.class);
+    }
+
+    @Test
+    void getCorpus_userPrivate_onlyOwner() {
+        Corpus corpus = new Corpus(TENANT_ID, USER_ID, null, "Test", null,
+                CorpusScope.USER_PRIVATE);
+        when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(corpus));
+
+        assertThat(service.getCorpus(TENANT_ID, USER_ID, Role.USER, corpus.getId()))
+                .isNotNull();
+
+        assertThat(service.getCorpus(TENANT_ID, OTHER_USER_ID, Role.USER, corpus.getId()))
+                .isNull();
+    }
+
+    @Test
+    void getCorpus_tenantShared_anyUser() {
+        Corpus corpus = new Corpus(TENANT_ID, null, null, "Shared", null,
+                CorpusScope.TENANT_SHARED);
+        when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(corpus));
+
+        assertThat(service.getCorpus(TENANT_ID, USER_ID, Role.USER, corpus.getId()))
+                .isNotNull();
+        assertThat(service.getCorpus(TENANT_ID, OTHER_USER_ID, Role.USER, corpus.getId()))
+                .isNotNull();
+    }
+
+    @Test
+    void getCorpus_projectPrivate_memberOnly() {
+        Corpus corpus = new Corpus(TENANT_ID, USER_ID, PROJECT_ID, "Proj", null,
+                CorpusScope.PROJECT_PRIVATE);
+        when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(corpus));
+        when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, USER_ID))
+                .thenReturn(true);
+        when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, OTHER_USER_ID))
+                .thenReturn(false);
+
+        assertThat(service.getCorpus(TENANT_ID, USER_ID, Role.USER, corpus.getId()))
+                .isNotNull();
+
+        assertThat(service.getCorpus(TENANT_ID, OTHER_USER_ID, Role.USER, corpus.getId()))
+                .isNull();
+    }
+
+    @Test
+    void deleteCorpus_auditsAction() {
+        Corpus corpus = new Corpus(TENANT_ID, USER_ID, null, "Test", null,
+                CorpusScope.USER_PRIVATE);
+        when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(corpus));
+
+        boolean deleted = service.deleteCorpus(TENANT_ID, USER_ID, Role.USER, corpus.getId());
+        assertThat(deleted).isTrue();
+
+        verify(corpusRepository).delete(corpus);
+        verify(auditService).record(any(AuditEntry.class));
+    }
+
+    @Test
+    void toggleEnabled_updatesFlag() {
+        Corpus corpus = new Corpus(TENANT_ID, USER_ID, null, "Test", null,
+                CorpusScope.USER_PRIVATE);
+        assertThat(corpus.isEnabled()).isTrue();
+
+        when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(corpus));
+        when(corpusRepository.save(any(Corpus.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Corpus result = service.toggleEnabled(
+                TENANT_ID, USER_ID, Role.USER, corpus.getId(), false);
+        assertThat(result.isEnabled()).isFalse();
+    }
+
+    @Test
+    void assignFileToCorpus_setsCorpusId() {
+        Corpus corpus = new Corpus(TENANT_ID, USER_ID, null, "Test", null,
+                CorpusScope.USER_PRIVATE);
+        FileUpload file = new FileUpload("file-1", TENANT_ID, USER_ID, "doc.txt",
+                "/path/doc.txt", 100L, "text/plain");
+
+        when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(corpus));
+        when(fileUploadRepository.findByIdAndTenantIdAndOwnerIdAndStatus(
+                eq("file-1"), eq(TENANT_ID), eq(USER_ID), eq(FileUploadStatus.READY)))
+                .thenReturn(Optional.of(file));
+        when(fileUploadRepository.save(any(FileUpload.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(parseJobRepository.findByFileId("file-1")).thenReturn(Optional.empty());
+        when(parseJobRepository.save(any(ParseJob.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        FileUpload result = service.assignFileToCorpus(
+                TENANT_ID, USER_ID, Role.USER, "file-1", corpus.getId());
+
+        assertThat(result.getCorpusId()).isEqualTo(corpus.getId());
+        verify(parseJobRepository).save(any(ParseJob.class));
+        verify(auditService).record(any(AuditEntry.class));
+    }
+
+    @Test
+    void assignFileToCorpus_doesNotDuplicateParseJob() {
+        Corpus corpus = new Corpus(TENANT_ID, USER_ID, null, "Test", null,
+                CorpusScope.USER_PRIVATE);
+        FileUpload file = new FileUpload("file-1", TENANT_ID, USER_ID, "doc.txt",
+                "/path/doc.txt", 100L, "text/plain");
+
+        when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(corpus));
+        when(fileUploadRepository.findByIdAndTenantIdAndOwnerIdAndStatus(
+                eq("file-1"), eq(TENANT_ID), eq(USER_ID), eq(FileUploadStatus.READY)))
+                .thenReturn(Optional.of(file));
+        when(fileUploadRepository.save(any(FileUpload.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(parseJobRepository.findByFileId("file-1"))
+                .thenReturn(Optional.of(new ParseJob(TENANT_ID, "file-1")));
+
+        service.assignFileToCorpus(
+                TENANT_ID, USER_ID, Role.USER, "file-1", corpus.getId());
+
+        verify(parseJobRepository, never()).save(any(ParseJob.class));
+    }
+}

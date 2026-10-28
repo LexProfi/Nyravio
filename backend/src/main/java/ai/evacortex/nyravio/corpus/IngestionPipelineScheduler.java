@@ -1,0 +1,168 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.corpus;
+
+import ai.evacortex.nyravio.upload.FileUploadRepository;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Drives the three-stage document ingestion pipeline on a fixed tick.
+ *
+ * <p>Extract, bridge and ingest stages run every 5 seconds with staggered
+ * initial delays (10s, 12s, 15s) to avoid startup collision. A separate
+ * stuck-job recovery sweep runs every 60 seconds.
+ */
+@Component
+class IngestionPipelineScheduler {
+
+    private static final Logger log = LoggerFactory.getLogger(IngestionPipelineScheduler.class);
+
+    private final ExtractStage extractStage;
+    private final BridgeStage bridgeStage;
+    private final IngestStage ingestStage;
+    private final ParseJobRepository parseJobRepository;
+    private final IngestJobRepository ingestJobRepository;
+    private final FileUploadRepository fileUploadRepository;
+    private final IngestionProperties config;
+
+    IngestionPipelineScheduler(ExtractStage extractStage,
+                               BridgeStage bridgeStage,
+                               IngestStage ingestStage,
+                               ParseJobRepository parseJobRepository,
+                               IngestJobRepository ingestJobRepository,
+                               FileUploadRepository fileUploadRepository,
+                               IngestionProperties config) {
+        this.extractStage = extractStage;
+        this.bridgeStage = bridgeStage;
+        this.ingestStage = ingestStage;
+        this.parseJobRepository = parseJobRepository;
+        this.ingestJobRepository = ingestJobRepository;
+        this.fileUploadRepository = fileUploadRepository;
+        this.config = config;
+    }
+
+    @Scheduled(fixedDelayString = "${nyravio.ingestion.tick-interval-ms:5000}",
+               initialDelayString = "${nyravio.ingestion.extract-initial-delay-ms:10000}")
+    void runExtractStage() {
+        try {
+            int count = extractStage.processBatch();
+            if (count > 0) {
+                log.info("Extract stage processed {} job(s)", count);
+            }
+        } catch (Exception e) {
+            log.warn("Extract stage tick failed: {}", e.getMessage());
+        }
+    }
+
+    @Scheduled(fixedDelayString = "${nyravio.ingestion.tick-interval-ms:5000}",
+               initialDelayString = "${nyravio.ingestion.bridge-initial-delay-ms:12000}")
+    void runBridgeStage() {
+        try {
+            int count = bridgeStage.processBatch();
+            if (count > 0) {
+                log.info("Bridge stage created {} ingest job(s)", count);
+            }
+        } catch (Exception e) {
+            log.warn("Bridge stage tick failed: {}", e.getMessage());
+        }
+    }
+
+    @Scheduled(fixedDelayString = "${nyravio.ingestion.tick-interval-ms:5000}",
+               initialDelayString = "${nyravio.ingestion.ingest-initial-delay-ms:15000}")
+    void runIngestStage() {
+        try {
+            int count = ingestStage.processBatch();
+            if (count > 0) {
+                log.info("Ingest stage processed {} job(s)", count);
+            }
+        } catch (Exception e) {
+            log.warn("Ingest stage tick failed: {}", e.getMessage());
+        }
+    }
+
+    @Transactional
+    @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
+    void recoverStuckJobs() {
+        try {
+            Instant cutoff = Instant.now().minus(
+                    config.stuckJobTimeoutMinutes(), ChronoUnit.MINUTES);
+            int recovered = recoverStuckParseJobs(cutoff)
+                    + recoverStuckIngestJobs(cutoff);
+            if (recovered > 0) {
+                log.info("Stuck job recovery: reset {} job(s)", recovered);
+            }
+        } catch (Exception e) {
+            log.warn("Stuck job recovery failed: {}", e.getMessage());
+        }
+    }
+
+    private int recoverStuckParseJobs(Instant cutoff) {
+        List<ParseJob> stuck = parseJobRepository
+                .findByStatusAndStartedAtBefore(JobStatus.IN_PROGRESS, cutoff);
+        int count = 0;
+        for (ParseJob job : stuck) {
+            if (job.getResetCount() < config.stuckJobMaxResets()) {
+                job.resetToPending();
+                parseJobRepository.save(job);
+                log.info("Reset stuck parse job: id={}, resetCount={}",
+                        job.getId(), job.getResetCount());
+            } else {
+                job.markFailed("Stuck job exceeded retry limit after "
+                        + config.stuckJobMaxResets() + " resets");
+                parseJobRepository.save(job);
+                markFileIngestionFailed(job.getFileId());
+                log.warn("Failed stuck parse job (max resets): id={}", job.getId());
+            }
+            count++;
+        }
+        return count;
+    }
+
+    private int recoverStuckIngestJobs(Instant cutoff) {
+        List<IngestJob> stuck = ingestJobRepository
+                .findByStatusAndStartedAtBefore(JobStatus.IN_PROGRESS, cutoff);
+        int count = 0;
+        for (IngestJob job : stuck) {
+            if (job.getResetCount() < config.stuckJobMaxResets()) {
+                job.resetToPending();
+                ingestJobRepository.save(job);
+                log.info("Reset stuck ingest job: id={}, resetCount={}",
+                        job.getId(), job.getResetCount());
+            } else {
+                job.markFailed("Stuck job exceeded retry limit after "
+                        + config.stuckJobMaxResets() + " resets");
+                ingestJobRepository.save(job);
+                markFileIngestionFailed(job.getFileId());
+                log.warn("Failed stuck ingest job (max resets): id={}", job.getId());
+            }
+            count++;
+        }
+        return count;
+    }
+
+    private void markFileIngestionFailed(String fileId) {
+        fileUploadRepository.findById(fileId).ifPresent(file -> {
+            file.markIngestionFailed();
+            fileUploadRepository.save(file);
+        });
+    }
+}

@@ -15,6 +15,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { agentTaskStore } from '#lib/agent/store.svelte.ts';
 	import { taskStateLabel } from '#lib/agent/types.ts';
 	import type { AgentTaskInfo, TaskState } from '#lib/agent/types.ts';
@@ -144,7 +145,7 @@
 	{:else}
 		<div class="tasks-list">
 			{#each agentTaskStore.tasks as task (task.id)}
-				<a class="task-row" href="/tasks/{task.id}">
+				<a class="task-row" href={resolve('/(app)/tasks/[id]', { id: task.id })}>
 					<span class="task-state {stateClass(task.state)}">
 						{taskStateLabel(task.state)}
 					</span>

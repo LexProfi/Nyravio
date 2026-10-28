@@ -1,0 +1,241 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.corpus;
+
+import ai.evacortex.nyravio.identity.TokenClaims;
+import ai.evacortex.nyravio.upload.FileUpload;
+import ai.evacortex.nyravio.upload.FileUploadResponse;
+import ai.evacortex.nyravio.upload.FileUploadService;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import java.util.Map;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+@RestController
+@RequestMapping("/api/corpora")
+public class CorpusController {
+
+    private final CorpusService corpusService;
+    private final FileUploadService fileUploadService;
+
+    public CorpusController(CorpusService corpusService, FileUploadService fileUploadService) {
+        this.corpusService = corpusService;
+        this.fileUploadService = fileUploadService;
+    }
+
+    @PostMapping
+    public ResponseEntity<CorpusResponse> createCorpus(
+            @Valid @RequestBody CreateCorpusRequest body,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        Corpus corpus = corpusService.createCorpus(
+                claims.tenantId(), claims.subject(), claims.role(), body);
+        return ResponseEntity.status(HttpStatus.CREATED).body(CorpusResponse.from(corpus));
+    }
+
+    @GetMapping
+    public ResponseEntity<Page<CorpusResponse>> listCorpora(
+            @RequestParam(required = false) String scope,
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) String projectId,
+            Pageable pageable,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+
+        CorpusScope parsedScope = parseScope(scope);
+        if (parsedScope == CorpusScope.TENANT_SHARED) {
+            return ResponseEntity.ok(
+                    corpusService.listTenantSharedCorpora(claims.tenantId(), search, pageable));
+        }
+        if (parsedScope == CorpusScope.PROJECT_PRIVATE && projectId != null) {
+            return ResponseEntity.ok(
+                    corpusService.listProjectCorpora(
+                            claims.tenantId(), claims.subject(), claims.role(),
+                            projectId, search, pageable));
+        }
+        return ResponseEntity.ok(
+                corpusService.listUserCorpora(
+                        claims.tenantId(), claims.subject(), search, pageable));
+    }
+
+    @GetMapping("/{corpusId}")
+    public ResponseEntity<CorpusResponse> getCorpus(
+            @PathVariable String corpusId,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        Corpus corpus = corpusService.getCorpus(
+                claims.tenantId(), claims.subject(), claims.role(), corpusId);
+        if (corpus == null) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok(CorpusResponse.from(corpus));
+    }
+
+    @PutMapping("/{corpusId}")
+    public ResponseEntity<CorpusResponse> updateCorpus(
+            @PathVariable String corpusId,
+            @Valid @RequestBody UpdateCorpusRequest body,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        Corpus corpus = corpusService.updateCorpus(
+                claims.tenantId(), claims.subject(), claims.role(), corpusId, body);
+        if (corpus == null) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok(CorpusResponse.from(corpus));
+    }
+
+    @DeleteMapping("/{corpusId}")
+    public ResponseEntity<Void> deleteCorpus(
+            @PathVariable String corpusId,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        boolean deleted = corpusService.deleteCorpus(
+                claims.tenantId(), claims.subject(), claims.role(), corpusId);
+        if (!deleted) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.noContent().build();
+    }
+
+    @PutMapping("/{corpusId}/enabled")
+    public ResponseEntity<Map<String, Boolean>> toggleEnabled(
+            @PathVariable String corpusId,
+            @RequestBody Map<String, Boolean> body,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        Boolean enabled = body.get("enabled");
+        if (enabled == null) {
+            return ResponseEntity.badRequest().build();
+        }
+        Corpus corpus = corpusService.toggleEnabled(
+                claims.tenantId(), claims.subject(), claims.role(), corpusId, enabled);
+        if (corpus == null) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok(Map.of("enabled", corpus.isEnabled()));
+    }
+
+    @PostMapping(value = "/{corpusId}/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<CorpusFileResponse> uploadFileToCorpus(
+            @PathVariable String corpusId,
+            @RequestParam("file") MultipartFile file,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        // Verify write access before uploading to avoid orphaned files
+        corpusService.getCorpusForWrite(
+                claims.tenantId(), claims.subject(), claims.role(), corpusId);
+        FileUploadResponse uploadResponse = fileUploadService.upload(
+                file, claims.tenantId(), claims.subject());
+        FileUpload assigned = corpusService.assignFileToCorpus(
+                claims.tenantId(), claims.subject(), claims.role(),
+                uploadResponse.id(), corpusId);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(CorpusFileResponse.from(assigned));
+    }
+
+    @GetMapping("/{corpusId}/files")
+    public ResponseEntity<Page<CorpusFileResponse>> listCorpusFiles(
+            @PathVariable String corpusId,
+            Pageable pageable,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        Page<CorpusFileResponse> page = corpusService.listCorpusFiles(
+                claims.tenantId(), claims.subject(), claims.role(), corpusId, pageable)
+                .map(CorpusFileResponse::from);
+        return ResponseEntity.ok(page);
+    }
+
+    @PostMapping("/{corpusId}/files/{fileId}/assign")
+    public ResponseEntity<CorpusFileResponse> assignFile(
+            @PathVariable String corpusId,
+            @PathVariable String fileId,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        FileUpload file = corpusService.assignFileToCorpus(
+                claims.tenantId(), claims.subject(), claims.role(), fileId, corpusId);
+        return ResponseEntity.ok(CorpusFileResponse.from(file));
+    }
+
+    @GetMapping("/{corpusId}/files/{fileId}/status")
+    public ResponseEntity<FileIngestionStatusResponse> getFileStatus(
+            @PathVariable String corpusId,
+            @PathVariable String fileId,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        FileIngestionStatusResponse status = corpusService.getFileIngestionStatus(
+                claims.tenantId(), claims.subject(), claims.role(), corpusId, fileId);
+        return ResponseEntity.ok(status);
+    }
+
+    private static TokenClaims requireClaims(HttpServletRequest request) {
+        return (TokenClaims) request.getAttribute("tokenClaims");
+    }
+
+    private static CorpusScope parseScope(String scope) {
+        if (scope == null || scope.isBlank()) {
+            return null;
+        }
+        try {
+            return CorpusScope.valueOf(scope.toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+}

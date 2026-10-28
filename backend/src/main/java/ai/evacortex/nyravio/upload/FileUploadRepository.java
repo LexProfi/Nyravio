@@ -35,4 +35,9 @@ public interface FileUploadRepository extends JpaRepository<FileUpload, String> 
     List<FileUpload> findAllByIdInAndTenantIdAndOwnerIdAndStatus(
             Collection<String> ids, String tenantId, String ownerId,
             FileUploadStatus status);
+
+    Page<FileUpload> findAllByCorpusIdAndTenantIdAndStatusOrderByCreatedAtDesc(
+            String corpusId, String tenantId, FileUploadStatus status, Pageable pageable);
+
+    List<FileUpload> findAllByCorpusId(String corpusId);
 }
