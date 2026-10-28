@@ -175,6 +175,7 @@ class CorpusServiceTest {
         boolean deleted = service.deleteCorpus(TENANT_ID, USER_ID, Role.USER, corpus.getId());
         assertThat(deleted).isTrue();
 
+        verify(vectorIndex).afterCorpusChunksDeleted(corpus.getId());
         verify(corpusRepository).delete(corpus);
         verify(auditService).record(any(AuditEntry.class));
     }

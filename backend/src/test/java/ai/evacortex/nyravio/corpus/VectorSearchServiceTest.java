@@ -115,7 +115,7 @@ class VectorSearchServiceTest {
                 .thenReturn(Optional.of(embeddingAdapter));
         when(embeddingAdapter.encode("test query")).thenReturn(queryVec);
 
-        Corpus corpus = createCorpus("corpus-1");
+        Corpus corpus = createCorpus();
         when(corpusRepository.findByIdAndTenantId("corpus-1", TENANT_ID))
                 .thenReturn(Optional.of(corpus));
 
@@ -140,7 +140,7 @@ class VectorSearchServiceTest {
                 .thenReturn(Optional.of(embeddingAdapter));
         when(embeddingAdapter.encode("test query")).thenReturn(queryVec);
 
-        Corpus corpus = createCorpus("corpus-1");
+        Corpus corpus = createCorpus();
         when(corpusRepository.findByIdAndTenantId("corpus-1", TENANT_ID))
                 .thenReturn(Optional.of(corpus));
 
@@ -182,7 +182,7 @@ class VectorSearchServiceTest {
                 .thenReturn(Optional.of(embeddingAdapter));
         when(embeddingAdapter.encode("test query")).thenReturn(queryVec);
 
-        Corpus corpus = createCorpus("corpus-1");
+        Corpus corpus = createCorpus();
         when(corpusRepository.findByIdAndTenantId("corpus-1", TENANT_ID))
                 .thenReturn(Optional.of(corpus));
         when(vectorIndex.findSimilar(
@@ -302,7 +302,7 @@ class VectorSearchServiceTest {
         assertThat(corpora.get(1).getName()).isEqualTo("My Notes");
     }
 
-    private Corpus createCorpus(String id) {
+    private Corpus createCorpus() {
         return new Corpus(TENANT_ID, USER_ID, null,
                 "Test Corpus", null, CorpusScope.USER_PRIVATE);
     }

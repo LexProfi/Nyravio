@@ -30,6 +30,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
@@ -154,7 +155,7 @@ class EmbeddedVectorIndex implements VectorIndex {
     @Override
     public List<VectorSearchResult> findSimilar(String tenantId, List<String> corpusIds,
                                                  float[] queryVector, int maxResults) {
-        if (!initialized || vectors.isEmpty()) {
+        if (!initialized || metaByOrdinal.isEmpty()) {
             return List.of();
         }
 
@@ -266,7 +267,7 @@ class EmbeddedVectorIndex implements VectorIndex {
         graphBuilder.addGraphNode(ordinal, vf);
     }
 
-    private void removeByPredicate(java.util.function.Predicate<ChunkMeta> predicate) {
+    private void removeByPredicate(Predicate<ChunkMeta> predicate) {
         indexLock.readLock().lock();
         try {
             List<Integer> toRemove = new ArrayList<>();

@@ -95,6 +95,10 @@ class IngestStageTest {
         int processed = stage.processBatch();
         assertThat(processed).isEqualTo(1);
 
+        // Verify vector index lifecycle: delete old, then store new
+        verify(vectorIndex).afterFileChunksDeleted(FILE_ID);
+        verify(vectorIndex).afterChunksStored(any());
+
         ArgumentCaptor<IngestJob> captor = ArgumentCaptor.forClass(IngestJob.class);
         verify(ingestJobRepository, atLeastOnce()).save(captor.capture());
         IngestJob saved = captor.getAllValues().stream()
@@ -262,6 +266,7 @@ class IngestStageTest {
 
         stage.processBatch();
 
+        verify(vectorIndex).afterFileChunksDeleted(FILE_ID);
         verify(documentChunkRepository).deleteAllByFileId(FILE_ID);
     }
 
