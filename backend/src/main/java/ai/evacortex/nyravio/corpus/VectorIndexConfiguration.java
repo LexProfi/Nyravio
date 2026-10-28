@@ -41,7 +41,7 @@ class VectorIndexConfiguration {
     VectorIndex vectorIndex(DataSource dataSource,
                             DocumentChunkRepository documentChunkRepository,
                             EmbeddingProperties embeddingProperties) {
-        if (isPostgreSQL(dataSource)) {
+        if (isPgvectorAvailable(dataSource)) {
             log.info("Vector index: pgvector (PostgreSQL native)");
             return new PgvectorVectorIndex(documentChunkRepository);
         }
@@ -59,13 +59,19 @@ class VectorIndexConfiguration {
         }
     }
 
-    private static boolean isPostgreSQL(DataSource dataSource) {
+    private static boolean isPgvectorAvailable(DataSource dataSource) {
         try (var conn = dataSource.getConnection()) {
             String productName = conn.getMetaData().getDatabaseProductName();
-            return productName != null && productName.contains("PostgreSQL");
+            if (productName == null || !productName.contains("PostgreSQL")) {
+                return false;
+            }
+            try (var rs = conn.createStatement().executeQuery(
+                    "SELECT 1 FROM pg_extension WHERE extname = 'vector'")) {
+                return rs.next();
+            }
         } catch (Exception e) {
-            log.warn("Could not detect database type, defaulting to embedded vector index: {}",
-                    e.getMessage());
+            log.warn("Could not detect pgvector availability, "
+                    + "defaulting to embedded vector index: {}", e.getMessage());
             return false;
         }
     }

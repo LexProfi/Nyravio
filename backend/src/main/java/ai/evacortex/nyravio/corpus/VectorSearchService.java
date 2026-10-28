@@ -16,11 +16,19 @@ package ai.evacortex.nyravio.corpus;
 
 import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
+import ai.evacortex.nyravio.upload.FileUpload;
+import ai.evacortex.nyravio.upload.FileUploadRepository;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
@@ -42,17 +50,25 @@ public class VectorSearchService {
 
     static final int DEFAULT_MAX_RESULTS = 10;
     static final double DEFAULT_MIN_SIMILARITY = 0.3;
+    static final int MAX_RESULTS_CAP = 50;
+    static final int MAX_ACCESSIBLE_CORPORA = 500;
 
     private final EmbeddingAdapterResolver embeddingAdapterResolver;
     private final VectorIndex vectorIndex;
     private final CorpusRepository corpusRepository;
+    private final FileUploadRepository fileUploadRepository;
+    private final KnowledgeRetrievalProperties retrievalProperties;
 
     public VectorSearchService(EmbeddingAdapterResolver embeddingAdapterResolver,
                                VectorIndex vectorIndex,
-                               CorpusRepository corpusRepository) {
+                               CorpusRepository corpusRepository,
+                               FileUploadRepository fileUploadRepository,
+                               KnowledgeRetrievalProperties retrievalProperties) {
         this.embeddingAdapterResolver = embeddingAdapterResolver;
         this.vectorIndex = vectorIndex;
         this.corpusRepository = corpusRepository;
+        this.fileUploadRepository = fileUploadRepository;
+        this.retrievalProperties = retrievalProperties;
     }
 
     /**
@@ -105,22 +121,13 @@ public class VectorSearchService {
             return List.of();
         }
 
-        // Encode the query
-        float[] queryVector;
-        try {
-            queryVector = adapterOpt.get().encode(query);
-        } catch (Exception e) {
-            log.warn("Failed to encode search query: {}", e.getMessage());
-            return List.of();
-        }
-
-        // Assemble accessible corpus IDs
+        // Assemble accessible corpus IDs with scope/access check
         List<String> corpusIds;
         if (corpusId != null && !corpusId.isBlank()) {
-            // Single-corpus search — verify access
             Corpus corpus = corpusRepository.findByIdAndTenantId(corpusId, tenantId)
                     .orElse(null);
-            if (corpus == null || !corpus.isEnabled()) {
+            if (corpus == null || !corpus.isEnabled()
+                    || !hasSearchAccess(corpus, userId, projectId)) {
                 return List.of();
             }
             corpusIds = List.of(corpusId);
@@ -132,14 +139,79 @@ public class VectorSearchService {
             return List.of();
         }
 
-        int effectiveMax = Math.min(Math.max(1, maxResults), 50);
+        int effectiveMax = Math.min(Math.max(1, maxResults), MAX_RESULTS_CAP);
+        double minRelevance = retrievalProperties.minRelevance();
+        int timeoutSeconds = retrievalProperties.timeoutSeconds();
 
-        List<VectorSearchResult> results = vectorIndex.findSimilar(
-                tenantId, corpusIds, queryVector, effectiveMax);
+        // Execute encode + search with per-turn timeout
+        try {
+            EmbeddingAdapter adapter = adapterOpt.get();
+            List<String> finalCorpusIds = corpusIds;
+            List<VectorSearchResult> results = CompletableFuture.supplyAsync(() -> {
+                float[] queryVector = adapter.encode(query);
+                return vectorIndex.findSimilar(
+                        tenantId, finalCorpusIds, queryVector, effectiveMax);
+            }).orTimeout(timeoutSeconds, TimeUnit.SECONDS).join();
 
-        // Apply minimum similarity threshold
+            List<VectorSearchResult> filtered = results.stream()
+                    .filter(r -> r.similarity() >= minRelevance)
+                    .toList();
+
+            return enrichWithNames(filtered);
+        } catch (Exception e) {
+            if (isTimeoutException(e)) {
+                log.warn("Vector search timed out after {}s for tenant={}",
+                        timeoutSeconds, tenantId);
+            } else {
+                log.warn("Vector search failed: {}", e.getMessage());
+            }
+            return List.of();
+        }
+    }
+
+    private boolean hasSearchAccess(Corpus corpus, String userId, String projectId) {
+        return switch (corpus.getScope()) {
+            case TENANT_SHARED -> true;
+            case USER_PRIVATE -> userId != null && userId.equals(corpus.getOwnerId());
+            case PROJECT_PRIVATE -> projectId != null
+                    && projectId.equals(corpus.getProjectId());
+        };
+    }
+
+    private static boolean isTimeoutException(Exception e) {
+        Throwable cause = e;
+        while (cause != null) {
+            if (cause instanceof TimeoutException) {
+                return true;
+            }
+            cause = cause.getCause();
+        }
+        return false;
+    }
+
+    private List<VectorSearchResult> enrichWithNames(List<VectorSearchResult> results) {
+        if (results.isEmpty()) {
+            return results;
+        }
+
+        Set<String> corpusIds = results.stream()
+                .map(VectorSearchResult::corpusId).collect(Collectors.toSet());
+        Set<String> fileIds = results.stream()
+                .map(VectorSearchResult::fileId).collect(Collectors.toSet());
+
+        Map<String, String> corpusNames = corpusRepository.findAllById(corpusIds).stream()
+                .collect(Collectors.toMap(Corpus::getId, Corpus::getName,
+                        (a, b) -> a));
+        Map<String, String> fileNames = fileUploadRepository.findAllById(fileIds).stream()
+                .collect(Collectors.toMap(FileUpload::getId,
+                        FileUpload::getOriginalFilename, (a, b) -> a));
+
         return results.stream()
-                .filter(r -> r.similarity() >= DEFAULT_MIN_SIMILARITY)
+                .map(r -> new VectorSearchResult(
+                        r.chunkId(), r.fileId(), r.corpusId(), r.chunkIndex(),
+                        r.textContent(), r.similarity(),
+                        corpusNames.getOrDefault(r.corpusId(), r.corpusId()),
+                        fileNames.getOrDefault(r.fileId(), r.fileId())))
                 .toList();
     }
 
@@ -159,19 +231,19 @@ public class VectorSearchService {
 
         // Tenant-shared corpora (enabled) — always included
         corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                tenantId, CorpusScope.TENANT_SHARED, PageRequest.of(0, 500))
+                tenantId, CorpusScope.TENANT_SHARED, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA))
                 .forEach(c -> ids.add(c.getId()));
 
         if (projectId != null) {
             // Project scope (§7.2): project-private, EXCLUDE user-private
             corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                    tenantId, projectId, CorpusScope.PROJECT_PRIVATE, PageRequest.of(0, 500))
+                    tenantId, projectId, CorpusScope.PROJECT_PRIVATE, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA))
                     .forEach(c -> ids.add(c.getId()));
         } else {
             // Global scope (§7.1): user-private
             if (userId != null) {
                 corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                        tenantId, userId, CorpusScope.USER_PRIVATE, PageRequest.of(0, 500))
+                        tenantId, userId, CorpusScope.USER_PRIVATE, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA))
                         .forEach(c -> ids.add(c.getId()));
             }
         }
@@ -190,16 +262,16 @@ public class VectorSearchService {
         List<Corpus> corpora = new ArrayList<>();
 
         corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                tenantId, CorpusScope.TENANT_SHARED, PageRequest.of(0, 500))
+                tenantId, CorpusScope.TENANT_SHARED, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA))
                 .forEach(corpora::add);
 
         if (projectId != null) {
             corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                    tenantId, projectId, CorpusScope.PROJECT_PRIVATE, PageRequest.of(0, 500))
+                    tenantId, projectId, CorpusScope.PROJECT_PRIVATE, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA))
                     .forEach(corpora::add);
         } else if (userId != null) {
             corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                    tenantId, userId, CorpusScope.USER_PRIVATE, PageRequest.of(0, 500))
+                    tenantId, userId, CorpusScope.USER_PRIVATE, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA))
                     .forEach(corpora::add);
         }
 

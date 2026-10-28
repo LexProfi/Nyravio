@@ -22,12 +22,15 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ai.evacortex.nyravio.corpus.KnowledgeRetrievalProperties;
 import ai.evacortex.nyravio.corpus.VectorSearchResult;
 import ai.evacortex.nyravio.corpus.VectorSearchService;
 import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -46,10 +49,13 @@ class SearchKnowledgeToolHandlerTest {
             new ToolDispatchContext(
                     "tenant", "user", null, "corr", null);
 
+    private final KnowledgeRetrievalProperties retrievalProperties =
+            new KnowledgeRetrievalProperties(null, 0, 0.0, 0, 0, null);
+
     @BeforeEach
     void setUp() {
         handler = new SearchKnowledgeToolHandler(
-                vectorSearchService, new ObjectMapper());
+                vectorSearchService, retrievalProperties, new ObjectMapper());
     }
 
     @Test
@@ -115,7 +121,7 @@ class SearchKnowledgeToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
         String content = ((ToolCallResult.Success) result).content();
         assertThat(content).contains("Deployment is done via CI/CD pipeline.");
-        assertThat(content).contains("similarity: 0.85");
+        assertThat(content).contains("Similarity: 0.85");
     }
 
     @Test
@@ -229,5 +235,67 @@ class SearchKnowledgeToolHandlerTest {
         verify(vectorSearchService).search(
                 eq("tenant"), eq("user"), isNull(),
                 eq("test"), isNull(), anyInt());
+    }
+
+    @Test
+    void invocationCapEnforced() {
+        var counters = new ConcurrentHashMap<String, AtomicInteger>();
+        counters.put("search_knowledge",
+                new AtomicInteger(retrievalProperties.invocationCap()));
+        var capContext = new ToolDispatchContext(
+                "tenant", "user", null, "corr", null, counters);
+
+        var call = new AccumulatedToolCall(
+                0, "c1", "search_knowledge",
+                "{\"query\":\"test\"}");
+
+        ToolCallResult result = handler.execute(call, capContext).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("invocation limit reached");
+    }
+
+    @Test
+    void invocationCapNotReached_executesNormally() {
+        var counters = new ConcurrentHashMap<String, AtomicInteger>();
+        var capContext = new ToolDispatchContext(
+                "tenant", "user", null, "corr", null, counters);
+
+        when(vectorSearchService.isAvailable("tenant")).thenReturn(true);
+        when(vectorSearchService.search(
+                eq("tenant"), eq("user"), isNull(),
+                eq("test"), isNull(), anyInt()))
+                .thenReturn(List.of());
+
+        var call = new AccumulatedToolCall(
+                0, "c1", "search_knowledge",
+                "{\"query\":\"test\"}");
+
+        ToolCallResult result = handler.execute(call, capContext).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        assertThat(counters.get("search_knowledge").get()).isEqualTo(1);
+    }
+
+    @Test
+    void resultsIncludeAttribution() {
+        when(vectorSearchService.isAvailable("tenant")).thenReturn(true);
+        when(vectorSearchService.search(
+                eq("tenant"), eq("user"), isNull(),
+                eq("test"), isNull(), anyInt()))
+                .thenReturn(List.of(new VectorSearchResult(
+                        "c1", "f1", "corpus-1", 0, "Answer text", 0.9,
+                        "Company KB", "guide.pdf")));
+
+        var call = new AccumulatedToolCall(
+                0, "c1", "search_knowledge",
+                "{\"query\":\"test\"}");
+
+        ToolCallResult result = handler.execute(call, context).join();
+        String content = ((ToolCallResult.Success) result).content();
+        assertThat(content).contains("Company KB");
+        assertThat(content).contains("guide.pdf");
+        assertThat(content).contains("Answer text");
     }
 }

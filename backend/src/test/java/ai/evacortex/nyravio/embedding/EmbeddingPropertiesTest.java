@@ -22,7 +22,7 @@ class EmbeddingPropertiesTest {
 
     @Test
     void defaultValues_appliedWhenZeroOrNegative() {
-        var props = new EmbeddingProperties(0, null, 0, -1, 0);
+        var props = new EmbeddingProperties(0, null, 0, -1, 0, 0);
         assertThat(props.dimensions()).isEqualTo(1536);
         assertThat(props.model()).isEqualTo("text-embedding-3-small");
         assertThat(props.timeoutSeconds()).isEqualTo(60);
@@ -32,7 +32,7 @@ class EmbeddingPropertiesTest {
 
     @Test
     void explicitValues_preserved() {
-        var props = new EmbeddingProperties(768, "custom-model", 30, 1, 50);
+        var props = new EmbeddingProperties(768, "custom-model", 30, 1, 50, 600);
         assertThat(props.dimensions()).isEqualTo(768);
         assertThat(props.model()).isEqualTo("custom-model");
         assertThat(props.timeoutSeconds()).isEqualTo(30);
@@ -42,13 +42,13 @@ class EmbeddingPropertiesTest {
 
     @Test
     void blankModel_usesDefault() {
-        var props = new EmbeddingProperties(1536, "  ", 60, 2, 100);
+        var props = new EmbeddingProperties(1536, "  ", 60, 2, 100, 300);
         assertThat(props.model()).isEqualTo("text-embedding-3-small");
     }
 
     @Test
     void zeroRetries_allowed() {
-        var props = new EmbeddingProperties(1536, "model", 60, 0, 100);
+        var props = new EmbeddingProperties(1536, "model", 60, 0, 100, 300);
         assertThat(props.maxRetries()).isZero();
     }
 }

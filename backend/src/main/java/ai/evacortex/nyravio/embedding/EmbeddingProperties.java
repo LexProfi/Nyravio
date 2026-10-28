@@ -29,7 +29,8 @@ public record EmbeddingProperties(
         String model,
         int timeoutSeconds,
         int maxRetries,
-        int batchSize
+        int batchSize,
+        int cacheTtlSeconds
 ) {
 
     static final int DEFAULT_DIMENSIONS = 1536;
@@ -37,6 +38,7 @@ public record EmbeddingProperties(
     static final int DEFAULT_TIMEOUT_SECONDS = 60;
     static final int DEFAULT_MAX_RETRIES = 2;
     static final int DEFAULT_BATCH_SIZE = 100;
+    static final int DEFAULT_CACHE_TTL_SECONDS = 300;
 
     public EmbeddingProperties {
         if (dimensions <= 0) {
@@ -53,6 +55,9 @@ public record EmbeddingProperties(
         }
         if (batchSize <= 0) {
             batchSize = DEFAULT_BATCH_SIZE;
+        }
+        if (cacheTtlSeconds <= 0) {
+            cacheTtlSeconds = DEFAULT_CACHE_TTL_SECONDS;
         }
     }
 }

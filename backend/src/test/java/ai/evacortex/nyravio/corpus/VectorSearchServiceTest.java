@@ -26,6 +26,7 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
 import ai.evacortex.nyravio.embedding.EmbeddingException;
+import ai.evacortex.nyravio.upload.FileUploadRepository;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -44,14 +45,18 @@ class VectorSearchServiceTest {
     @Mock private EmbeddingAdapterResolver embeddingAdapterResolver;
     @Mock private VectorIndex vectorIndex;
     @Mock private CorpusRepository corpusRepository;
+    @Mock private FileUploadRepository fileUploadRepository;
     @Mock private EmbeddingAdapter embeddingAdapter;
 
     private VectorSearchService service;
 
     @BeforeEach
     void setUp() {
+        KnowledgeRetrievalProperties retrievalProps = new KnowledgeRetrievalProperties(
+                null, 0, -1.0, 0, 0, null);
         service = new VectorSearchService(
-                embeddingAdapterResolver, vectorIndex, corpusRepository);
+                embeddingAdapterResolver, vectorIndex, corpusRepository,
+                fileUploadRepository, retrievalProps);
     }
 
     @Test
@@ -85,6 +90,15 @@ class VectorSearchServiceTest {
         when(embeddingAdapter.encode("test query"))
                 .thenThrow(new EmbeddingException("Service unavailable"));
 
+        Corpus shared = new Corpus(TENANT_ID, null, null,
+                "Shared", null, CorpusScope.TENANT_SHARED);
+        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                eq(TENANT_ID), eq(CorpusScope.TENANT_SHARED), any()))
+                .thenReturn(new PageImpl<>(List.of(shared)));
+        when(corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                eq(TENANT_ID), eq(USER_ID), eq(CorpusScope.USER_PRIVATE), any()))
+                .thenReturn(new PageImpl<>(List.of()));
+
         List<VectorSearchResult> results = service.search(
                 TENANT_ID, USER_ID, "test query", null, 10);
         assertThat(results).isEmpty();
@@ -94,8 +108,6 @@ class VectorSearchServiceTest {
     void search_returnsEmpty_whenNoAccessibleCorpora() {
         when(embeddingAdapterResolver.resolve(TENANT_ID))
                 .thenReturn(Optional.of(embeddingAdapter));
-        when(embeddingAdapter.encode("test query"))
-                .thenReturn(new float[]{0.1f, 0.2f});
         when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
                 eq(TENANT_ID), eq(CorpusScope.TENANT_SHARED), any()))
                 .thenReturn(new PageImpl<>(List.of()));
@@ -163,8 +175,6 @@ class VectorSearchServiceTest {
     void search_returnsEmpty_whenCorpusNotFound() {
         when(embeddingAdapterResolver.resolve(TENANT_ID))
                 .thenReturn(Optional.of(embeddingAdapter));
-        when(embeddingAdapter.encode("test query"))
-                .thenReturn(new float[]{0.1f, 0.2f});
         when(corpusRepository.findByIdAndTenantId("nonexistent", TENANT_ID))
                 .thenReturn(Optional.empty());
 
@@ -300,6 +310,75 @@ class VectorSearchServiceTest {
         assertThat(corpora).hasSize(2);
         assertThat(corpora.get(0).getName()).isEqualTo("Shared KB");
         assertThat(corpora.get(1).getName()).isEqualTo("My Notes");
+    }
+
+    @Test
+    void search_deniedForOtherUsersPrivateCorpus() {
+        when(embeddingAdapterResolver.resolve(TENANT_ID))
+                .thenReturn(Optional.of(embeddingAdapter));
+
+        Corpus otherUserCorpus = new Corpus(TENANT_ID, "other-user", null,
+                "Other User Private", null, CorpusScope.USER_PRIVATE);
+        when(corpusRepository.findByIdAndTenantId(otherUserCorpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(otherUserCorpus));
+
+        List<VectorSearchResult> results = service.search(
+                TENANT_ID, USER_ID, null, "query",
+                otherUserCorpus.getId(), 10);
+
+        assertThat(results).isEmpty();
+        verify(vectorIndex, never()).findSimilar(any(), anyList(), any(), anyInt());
+    }
+
+    @Test
+    void search_deniedForWrongProjectCorpus() {
+        when(embeddingAdapterResolver.resolve(TENANT_ID))
+                .thenReturn(Optional.of(embeddingAdapter));
+
+        Corpus projectCorpus = new Corpus(TENANT_ID, null, "proj-A",
+                "Project Docs", null, CorpusScope.PROJECT_PRIVATE);
+        when(corpusRepository.findByIdAndTenantId(projectCorpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(projectCorpus));
+
+        List<VectorSearchResult> results = service.search(
+                TENANT_ID, USER_ID, "proj-B", "query",
+                projectCorpus.getId(), 10);
+
+        assertThat(results).isEmpty();
+        verify(vectorIndex, never()).findSimilar(any(), anyList(), any(), anyInt());
+    }
+
+    @Test
+    void search_enrichesResultsWithNames() {
+        float[] queryVec = {0.1f, 0.2f, 0.3f};
+        when(embeddingAdapterResolver.resolve(TENANT_ID))
+                .thenReturn(Optional.of(embeddingAdapter));
+        when(embeddingAdapter.encode("test query")).thenReturn(queryVec);
+
+        Corpus corpus = createCorpus();
+        when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(corpus));
+
+        when(vectorIndex.findSimilar(
+                eq(TENANT_ID), eq(List.of(corpus.getId())), eq(queryVec), anyInt()))
+                .thenReturn(List.of(new VectorSearchResult(
+                        "chunk-1", "file-1", corpus.getId(), 0, "text", 0.9)));
+
+        when(corpusRepository.findAllById(any()))
+                .thenReturn(List.of(corpus));
+        var file = new ai.evacortex.nyravio.upload.FileUpload(
+                "file-1", TENANT_ID, USER_ID,
+                "report.pdf", "/path/report.pdf", 100L, "application/pdf");
+        when(fileUploadRepository.findAllById(any()))
+                .thenReturn(List.of(file));
+
+        List<VectorSearchResult> results = service.search(
+                TENANT_ID, USER_ID, null, "test query",
+                corpus.getId(), 10);
+
+        assertThat(results).hasSize(1);
+        assertThat(results.get(0).corpusName()).isEqualTo("Test Corpus");
+        assertThat(results.get(0).fileName()).isEqualTo("report.pdf");
     }
 
     private Corpus createCorpus() {

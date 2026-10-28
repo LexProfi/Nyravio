@@ -20,10 +20,13 @@ import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
 import ai.evacortex.nyravio.embedding.EmbeddingProperties;
 import ai.evacortex.nyravio.embedding.VectorSerializer;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
@@ -90,7 +93,7 @@ class IngestStage {
                 }
             } catch (Exception e) {
                 try {
-                    failJob(job, Objects.toString(e.getMessage(), e.getClass().getSimpleName()));
+                    handleJobError(job, e);
                 } catch (Exception inner) {
                     log.error("Failed to record ingest job failure: jobId={}", job.getId(), inner);
                 }
@@ -243,6 +246,31 @@ class IngestStage {
                     texts.size(), e.getMessage());
             return null;
         }
+    }
+
+    private void handleJobError(IngestJob job, Exception e) {
+        String message = Objects.toString(e.getMessage(), e.getClass().getSimpleName());
+        if (isTransient(e) && job.getRetryCount() < config.maxRetries()) {
+            job.incrementRetryCount();
+            ingestJobRepository.save(job);
+            log.info("Transient ingest failure, scheduling retry {}/{}: jobId={}, error={}",
+                    job.getRetryCount(), config.maxRetries(), job.getId(), message);
+        } else {
+            failJob(job, message);
+        }
+    }
+
+    static boolean isTransient(Throwable t) {
+        Throwable cause = t;
+        while (cause != null) {
+            if (cause instanceof IOException
+                    || cause instanceof UncheckedIOException
+                    || cause instanceof TimeoutException) {
+                return true;
+            }
+            cause = cause.getCause();
+        }
+        return false;
     }
 
     private void failJob(IngestJob job, String reason) {

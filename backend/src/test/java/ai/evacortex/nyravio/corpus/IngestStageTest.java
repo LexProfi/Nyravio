@@ -60,7 +60,7 @@ class IngestStageTest {
                 5000, 10000, 12000, 15000, 10, 30, 3, 3, 2000,
                 1500, 200, "sentences");
         EmbeddingProperties embeddingProps = new EmbeddingProperties(
-                1536, "text-embedding-3-small", 60, 2, 100);
+                1536, "text-embedding-3-small", 60, 2, 100, 300);
         stage = new IngestStage(ingestJobRepository, parseJobRepository,
                 fileUploadRepository, documentChunkRepository,
                 chunkingConfigResolver, embeddingAdapterResolver, vectorIndex,
@@ -563,5 +563,17 @@ class IngestStageTest {
         verify(documentChunkRepository).saveAll(chunkCaptor.capture());
         assertThat(chunkCaptor.getValue()).isNotEmpty();
         assertThat(chunkCaptor.getValue().get(0).getEmbedding()).isNull();
+    }
+
+    @Test
+    void isTransient_recognizesNetworkErrors() {
+        assertThat(IngestStage.isTransient(new java.io.IOException("connection reset"))).isTrue();
+        assertThat(IngestStage.isTransient(
+                new RuntimeException(new java.util.concurrent.TimeoutException("timed out"))))
+                .isTrue();
+        assertThat(IngestStage.isTransient(
+                new java.io.UncheckedIOException(new java.io.IOException("timeout"))))
+                .isTrue();
+        assertThat(IngestStage.isTransient(new IllegalStateException("bad state"))).isFalse();
     }
 }

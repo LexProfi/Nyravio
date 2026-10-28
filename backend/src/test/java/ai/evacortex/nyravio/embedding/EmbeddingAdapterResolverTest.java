@@ -43,7 +43,7 @@ class EmbeddingAdapterResolverTest {
                 new ExternalServiceUrlProperties(null, null, null,
                         "http://embedding:8080", null);
         EmbeddingProperties props = new EmbeddingProperties(
-                1536, "text-embedding-3-small", 60, 2, 100);
+                1536, "text-embedding-3-small", 60, 2, 100, 300);
         resolver = new EmbeddingAdapterResolver(
                 adminConfigRepository, serviceUrls, props, new ObjectMapper());
     }
@@ -76,7 +76,7 @@ class EmbeddingAdapterResolverTest {
         ExternalServiceUrlProperties noUrls =
                 new ExternalServiceUrlProperties(null, null, null, null, null);
         EmbeddingProperties props = new EmbeddingProperties(
-                1536, "text-embedding-3-small", 60, 2, 100);
+                1536, "text-embedding-3-small", 60, 2, 100, 300);
         EmbeddingAdapterResolver noUrlResolver = new EmbeddingAdapterResolver(
                 adminConfigRepository, noUrls, props, new ObjectMapper());
 
@@ -98,7 +98,7 @@ class EmbeddingAdapterResolverTest {
         ExternalServiceUrlProperties noUrls =
                 new ExternalServiceUrlProperties(null, null, null, null, null);
         EmbeddingProperties props = new EmbeddingProperties(
-                1536, "text-embedding-3-small", 60, 2, 100);
+                1536, "text-embedding-3-small", 60, 2, 100, 300);
         EmbeddingAdapterResolver noUrlResolver = new EmbeddingAdapterResolver(
                 adminConfigRepository, noUrls, props, new ObjectMapper());
         assertThat(noUrlResolver.isConfigured()).isFalse();

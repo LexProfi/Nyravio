@@ -18,12 +18,15 @@ import ai.evacortex.nyravio.startup.ExternalServiceUrlProperties;
 import ai.evacortex.nyravio.storage.FileStorageService;
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
@@ -71,7 +74,7 @@ class ExtractStage {
                 processed++;
             } catch (Exception e) {
                 try {
-                    failJob(job, Objects.toString(e.getMessage(), e.getClass().getSimpleName()));
+                    handleJobError(job, e);
                 } catch (Exception inner) {
                     log.error("Failed to record parse job failure: jobId={}", job.getId(), inner);
                 }
@@ -131,6 +134,31 @@ class ExtractStage {
         // extractor integration is ready. For now, fail with a clear message.
         failJob(job, "Binary document extraction not yet available for: "
                 + file.getContentType());
+    }
+
+    private void handleJobError(ParseJob job, Exception e) {
+        String message = Objects.toString(e.getMessage(), e.getClass().getSimpleName());
+        if (isTransient(e) && job.getRetryCount() < config.maxRetries()) {
+            job.incrementRetryCount();
+            parseJobRepository.save(job);
+            log.info("Transient parse failure, scheduling retry {}/{}: jobId={}, error={}",
+                    job.getRetryCount(), config.maxRetries(), job.getId(), message);
+        } else {
+            failJob(job, message);
+        }
+    }
+
+    static boolean isTransient(Throwable t) {
+        Throwable cause = t;
+        while (cause != null) {
+            if (cause instanceof IOException
+                    || cause instanceof UncheckedIOException
+                    || cause instanceof TimeoutException) {
+                return true;
+            }
+            cause = cause.getCause();
+        }
+        return false;
     }
 
     private void failJob(ParseJob job, String reason) {

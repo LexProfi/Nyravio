@@ -859,7 +859,10 @@ class ToolLoopOrchestratorTest {
                 .isEqualTo("{\"city\":\"NYC\"}");
         assertThat(capturedCall.get().toolCallId())
                 .isEqualTo("c1");
-        assertThat(capturedCtx.get()).isSameAs(context);
+        assertThat(capturedCtx.get().tenantId()).isEqualTo(context.tenantId());
+        assertThat(capturedCtx.get().userId()).isEqualTo(context.userId());
+        assertThat(capturedCtx.get().correlationId()).isEqualTo(context.correlationId());
+        assertThat(capturedCtx.get().toolInvocationCounters()).isNotNull();
     }
 
     @Test

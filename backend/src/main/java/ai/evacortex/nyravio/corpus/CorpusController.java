@@ -210,6 +210,20 @@ public class CorpusController {
         return ResponseEntity.ok(CorpusFileResponse.from(file));
     }
 
+    @PostMapping("/{corpusId}/files/{fileId}/reingest")
+    public ResponseEntity<Void> reingestFile(
+            @PathVariable String corpusId,
+            @PathVariable String fileId,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        corpusService.reingestFile(
+                claims.tenantId(), claims.subject(), claims.role(), corpusId, fileId);
+        return ResponseEntity.accepted().build();
+    }
+
     @GetMapping("/{corpusId}/files/{fileId}/status")
     public ResponseEntity<FileIngestionStatusResponse> getFileStatus(
             @PathVariable String corpusId,

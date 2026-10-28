@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.tool;
 
+import ai.evacortex.nyravio.corpus.KnowledgeRetrievalProperties;
 import ai.evacortex.nyravio.corpus.VectorSearchResult;
 import ai.evacortex.nyravio.corpus.VectorSearchService;
 import ai.evacortex.nyravio.llm.AccumulatedToolCall;
@@ -21,7 +22,10 @@ import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -36,7 +40,11 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
     static final String TOOL_NAME = "search_knowledge";
 
     static final String DESCRIPTION =
-            "Search the knowledge base for relevant information";
+            "Search the organization's knowledge base for relevant documents "
+            + "and information. Use this tool when you need to find specific "
+            + "facts, procedures, policies, or technical details that may be "
+            + "stored in uploaded document collections. Returns the most "
+            + "relevant text passages ranked by similarity to your query.";
 
     static final String PARAMETERS_SCHEMA = """
             {"type":"object","properties":{"query":{"type":"string",\
@@ -48,14 +56,15 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
     private static final ToolDefinition DEFINITION =
             new ToolDefinition(TOOL_NAME, DESCRIPTION, PARAMETERS_SCHEMA);
 
-    private static final int MAX_RESULTS = 10;
-
     private final VectorSearchService vectorSearchService;
+    private final KnowledgeRetrievalProperties retrievalProperties;
     private final ObjectMapper objectMapper;
 
     public SearchKnowledgeToolHandler(VectorSearchService vectorSearchService,
+                                      KnowledgeRetrievalProperties retrievalProperties,
                                       ObjectMapper objectMapper) {
         this.vectorSearchService = vectorSearchService;
+        this.retrievalProperties = retrievalProperties;
         this.objectMapper = objectMapper;
     }
 
@@ -79,6 +88,21 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
             AccumulatedToolCall call,
             ToolDispatchContext context) {
         try {
+            Map<String, AtomicInteger> counters = context.toolInvocationCounters();
+            if (counters != null) {
+                int count = counters
+                        .computeIfAbsent(TOOL_NAME, k -> new AtomicInteger(0))
+                        .incrementAndGet();
+                if (count > retrievalProperties.invocationCap()) {
+                    return CompletableFuture.completedFuture(
+                            new ToolCallResult.Failure(
+                                    call.toolCallId(), call.name(),
+                                    "Knowledge search invocation limit reached ("
+                                            + retrievalProperties.invocationCap()
+                                            + " per turn)"));
+                }
+            }
+
             if (!vectorSearchService.isAvailable(context.tenantId())) {
                 return CompletableFuture.completedFuture(
                         new ToolCallResult.Failure(
@@ -104,7 +128,7 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
             List<VectorSearchResult> results = vectorSearchService.search(
                     context.tenantId(), context.userId(),
                     context.projectId(),
-                    query, collectionId, MAX_RESULTS);
+                    query, collectionId, retrievalProperties.topCount());
 
             if (results.isEmpty()) {
                 return CompletableFuture.completedFuture(
@@ -131,12 +155,14 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
         StringBuilder sb = new StringBuilder();
         sb.append("Found ").append(results.size()).append(" relevant knowledge chunk(s):\n\n");
 
+        String template = retrievalProperties.attributionTemplate();
         for (int i = 0; i < results.size(); i++) {
             VectorSearchResult r = results.get(i);
-            sb.append("--- Result ").append(i + 1)
-              .append(" (similarity: ").append(String.format("%.2f", r.similarity()))
-              .append(") ---\n");
-            sb.append(r.textContent());
+            String corpusLabel = r.corpusName() != null ? r.corpusName() : r.corpusId();
+            String fileLabel = r.fileName() != null ? r.fileName() : r.fileId();
+            sb.append(String.format(Locale.ROOT, template,
+                    corpusLabel, fileLabel, r.textContent()));
+            sb.append(String.format(Locale.ROOT, "\n[Similarity: %.2f]", r.similarity()));
             if (i < results.size() - 1) {
                 sb.append("\n\n");
             }

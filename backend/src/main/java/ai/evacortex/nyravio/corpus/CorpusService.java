@@ -39,8 +39,6 @@ public class CorpusService {
 
     private static final Logger log = LoggerFactory.getLogger(CorpusService.class);
 
-    static final int MAX_USER_CORPORA = 50;
-
     private final CorpusRepository corpusRepository;
     private final FileUploadRepository fileUploadRepository;
     private final ParseJobRepository parseJobRepository;
@@ -49,6 +47,7 @@ public class CorpusService {
     private final VectorIndex vectorIndex;
     private final ProjectMemberRepository projectMemberRepository;
     private final AuditService auditService;
+    private final CorpusProperties corpusProperties;
 
     public CorpusService(CorpusRepository corpusRepository,
                          FileUploadRepository fileUploadRepository,
@@ -57,7 +56,8 @@ public class CorpusService {
                          DocumentChunkRepository documentChunkRepository,
                          VectorIndex vectorIndex,
                          ProjectMemberRepository projectMemberRepository,
-                         AuditService auditService) {
+                         AuditService auditService,
+                         CorpusProperties corpusProperties) {
         this.corpusRepository = corpusRepository;
         this.fileUploadRepository = fileUploadRepository;
         this.parseJobRepository = parseJobRepository;
@@ -66,6 +66,7 @@ public class CorpusService {
         this.vectorIndex = vectorIndex;
         this.projectMemberRepository = projectMemberRepository;
         this.auditService = auditService;
+        this.corpusProperties = corpusProperties;
     }
 
     @Transactional
@@ -76,9 +77,10 @@ public class CorpusService {
         if (request.scope() == CorpusScope.USER_PRIVATE) {
             long count = corpusRepository.countByTenantIdAndOwnerIdAndScope(
                     tenantId, userId, CorpusScope.USER_PRIVATE);
-            if (count >= MAX_USER_CORPORA) {
+            if (count >= corpusProperties.maxUserCorpora()) {
                 throw new ConflictException(
-                        "Maximum number of personal collections reached (" + MAX_USER_CORPORA + ")");
+                        "Maximum number of personal collections reached ("
+                                + corpusProperties.maxUserCorpora() + ")");
             }
         }
 
@@ -346,6 +348,50 @@ public class CorpusService {
         IngestJob ingestJob = ingestJobRepository.findByFileId(fileId).orElse(null);
 
         return FileIngestionStatusResponse.from(file, parseJob, ingestJob);
+    }
+
+    @Transactional
+    public void reingestFile(String tenantId, String userId, Role role,
+                             String corpusId, String fileId) {
+        Corpus corpus = corpusRepository.findByIdAndTenantId(corpusId, tenantId)
+                .orElse(null);
+        if (corpus == null) {
+            throw new EntityNotFoundException("Collection", corpusId);
+        }
+        if (!hasWriteAccess(corpus, userId, role)) {
+            throw new ForbiddenOperationException("Access denied to this collection");
+        }
+
+        FileUpload file = fileUploadRepository.findById(fileId).orElse(null);
+        if (file == null || !tenantId.equals(file.getTenantId())
+                || !corpusId.equals(file.getCorpusId())) {
+            throw new EntityNotFoundException("File", fileId);
+        }
+
+        vectorIndex.afterFileChunksDeleted(fileId);
+        documentChunkRepository.deleteAllByFileId(fileId);
+
+        ingestJobRepository.findByFileId(fileId).ifPresent(ingestJobRepository::delete);
+
+        parseJobRepository.findByFileId(fileId).ifPresent(parseJob -> {
+            parseJob.resetForReingestion();
+            parseJobRepository.save(parseJob);
+        });
+
+        file.advanceIngestionStatus(FileIngestionStatus.UPLOADED);
+        fileUploadRepository.save(file);
+
+        ensureParseJob(tenantId, fileId);
+
+        auditService.record(
+                AuditEntry.builder(tenantId, AuditAction.CORPUS_FILE_REINGESTED,
+                                AuditResourceType.CORPUS)
+                        .actorId(userId)
+                        .resourceId(corpusId)
+                        .details("fileId=" + fileId)
+                        .build());
+
+        log.info("Re-ingestion triggered: corpusId={}, fileId={}", corpusId, fileId);
     }
 
     private void validateScopeForCreation(CorpusScope scope, String userId, Role role,

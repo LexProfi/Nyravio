@@ -112,6 +112,12 @@ public class IngestJob {
         this.resetCount++;
     }
 
+    public void incrementRetryCount() {
+        this.retryCount++;
+        this.status = JobStatus.PENDING;
+        this.startedAt = null;
+    }
+
     private static String boundErrorMessage(String msg) {
         if (msg == null) return null;
         return msg.length() > 2000 ? msg.substring(0, 2000) : msg;

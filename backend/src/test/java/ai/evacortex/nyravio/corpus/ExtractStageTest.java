@@ -182,4 +182,71 @@ class ExtractStageTest {
         job.markFailed(longError);
         assertThat(job.getErrorMessage()).hasSize(2000);
     }
+
+    @Test
+    void transientIoException_retriesInsteadOfFailing() {
+        ParseJob job = new ParseJob(TENANT_ID, FILE_ID);
+        FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
+                "notes.txt", "/path/notes.txt", 100L, "text/plain");
+
+        when(parseJobRepository.findByStatusOrderByCreatedAtAsc(
+                JobStatus.PENDING, PageRequest.of(0, 10)))
+                .thenReturn(List.of(job));
+        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
+        when(fileStorageService.read("/path/notes.txt"))
+                .thenThrow(new java.io.UncheckedIOException(
+                        new java.io.IOException("disk I/O error")));
+        when(parseJobRepository.save(any(ParseJob.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        stage.processBatch();
+
+        ArgumentCaptor<ParseJob> captor = ArgumentCaptor.forClass(ParseJob.class);
+        verify(parseJobRepository, atLeastOnce()).save(captor.capture());
+        ParseJob retried = captor.getAllValues().stream()
+                .filter(j -> j.getStatus() == JobStatus.PENDING && j.getRetryCount() > 0)
+                .findFirst().orElse(null);
+        assertThat(retried).isNotNull();
+        assertThat(retried.getRetryCount()).isEqualTo(1);
+    }
+
+    @Test
+    void transientFailure_exhaustsRetriesThenFails() {
+        ParseJob job = new ParseJob(TENANT_ID, FILE_ID);
+        // Simulate already retried 3 times (maxRetries = 3)
+        job.incrementRetryCount();
+        job.incrementRetryCount();
+        job.incrementRetryCount();
+        FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
+                "notes.txt", "/path/notes.txt", 100L, "text/plain");
+
+        when(parseJobRepository.findByStatusOrderByCreatedAtAsc(
+                JobStatus.PENDING, PageRequest.of(0, 10)))
+                .thenReturn(List.of(job));
+        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
+        when(fileStorageService.read("/path/notes.txt"))
+                .thenThrow(new java.io.UncheckedIOException(
+                        new java.io.IOException("persistent disk error")));
+        when(parseJobRepository.save(any(ParseJob.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.save(any(FileUpload.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        stage.processBatch();
+
+        ArgumentCaptor<ParseJob> captor = ArgumentCaptor.forClass(ParseJob.class);
+        verify(parseJobRepository, atLeastOnce()).save(captor.capture());
+        ParseJob failed = captor.getAllValues().stream()
+                .filter(j -> j.getStatus() == JobStatus.FAILED)
+                .findFirst().orElse(null);
+        assertThat(failed).isNotNull();
+    }
+
+    @Test
+    void isTransient_recognizesIoExceptions() {
+        assertThat(ExtractStage.isTransient(new java.io.IOException("read error"))).isTrue();
+        assertThat(ExtractStage.isTransient(
+                new RuntimeException(new java.util.concurrent.TimeoutException()))).isTrue();
+        assertThat(ExtractStage.isTransient(new IllegalArgumentException("bad arg"))).isFalse();
+    }
 }

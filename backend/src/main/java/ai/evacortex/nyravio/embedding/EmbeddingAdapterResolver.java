@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.embedding;
 import ai.evacortex.nyravio.admin.AdminConfigEntry;
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
 import ai.evacortex.nyravio.startup.ExternalServiceUrlProperties;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
@@ -48,8 +49,11 @@ public class EmbeddingAdapterResolver {
     private final EmbeddingProperties embeddingProperties;
     private final ObjectMapper objectMapper;
 
-    private final ConcurrentHashMap<String, EmbeddingAdapter> adapterCache =
+    private final ConcurrentHashMap<String, CachedAdapter> adapterCache =
             new ConcurrentHashMap<>();
+
+    record CachedAdapter(EmbeddingAdapter adapter, Instant createdAt) {}
+
 
     public EmbeddingAdapterResolver(AdminConfigRepository adminConfigRepository,
                                     ExternalServiceUrlProperties serviceUrls,
@@ -71,7 +75,19 @@ public class EmbeddingAdapterResolver {
         if (effectiveUrl == null || effectiveUrl.isBlank()) {
             return Optional.empty();
         }
-        return Optional.of(adapterCache.computeIfAbsent(effectiveUrl, this::createAdapter));
+
+        long ttlSeconds = embeddingProperties.cacheTtlSeconds();
+        CachedAdapter cached = adapterCache.get(effectiveUrl);
+        if (cached != null && cached.createdAt()
+                .plusSeconds(ttlSeconds).isBefore(Instant.now())) {
+            adapterCache.remove(effectiveUrl);
+            cached = null;
+        }
+        if (cached == null) {
+            cached = adapterCache.computeIfAbsent(effectiveUrl,
+                    url -> new CachedAdapter(createAdapter(url), Instant.now()));
+        }
+        return Optional.of(cached.adapter());
     }
 
     /**

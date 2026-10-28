@@ -112,6 +112,22 @@ public class ParseJob {
         this.resetCount++;
     }
 
+    public void incrementRetryCount() {
+        this.retryCount++;
+        this.status = JobStatus.PENDING;
+        this.startedAt = null;
+    }
+
+    public void resetForReingestion() {
+        this.status = JobStatus.PENDING;
+        this.extractedText = null;
+        this.errorMessage = null;
+        this.retryCount = 0;
+        this.resetCount = 0;
+        this.startedAt = null;
+        this.completedAt = null;
+    }
+
     private static String boundErrorMessage(String msg) {
         if (msg == null) return null;
         return msg.length() > 2000 ? msg.substring(0, 2000) : msg;

@@ -23,5 +23,13 @@ public record VectorSearchResult(
         String corpusId,
         int chunkIndex,
         String textContent,
-        double similarity
-) {}
+        double similarity,
+        String corpusName,
+        String fileName
+) {
+
+    public VectorSearchResult(String chunkId, String fileId, String corpusId,
+                               int chunkIndex, String textContent, double similarity) {
+        this(chunkId, fileId, corpusId, chunkIndex, textContent, similarity, null, null);
+    }
+}

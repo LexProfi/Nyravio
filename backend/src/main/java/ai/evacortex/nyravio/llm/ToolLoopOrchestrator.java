@@ -20,7 +20,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -84,8 +86,13 @@ public class ToolLoopOrchestrator {
         Instant deadline = Instant.now().plus(
                 Duration.ofSeconds(wallClock));
 
+        ToolDispatchContext effectiveContext = context.toolInvocationCounters() != null
+                ? context
+                : context.withToolInvocationCounters(
+                        new ConcurrentHashMap<String, AtomicInteger>());
+
         return executeIteration(request, route, adapter,
-                context, dispatchFn, 0, deadline,
+                effectiveContext, dispatchFn, 0, deadline,
                 maxIter, maxCalls, perCallTimeout);
     }
 
