@@ -46,6 +46,7 @@ public class CorpusService {
     private final ParseJobRepository parseJobRepository;
     private final IngestJobRepository ingestJobRepository;
     private final DocumentChunkRepository documentChunkRepository;
+    private final VectorIndex vectorIndex;
     private final ProjectMemberRepository projectMemberRepository;
     private final AuditService auditService;
 
@@ -54,6 +55,7 @@ public class CorpusService {
                          ParseJobRepository parseJobRepository,
                          IngestJobRepository ingestJobRepository,
                          DocumentChunkRepository documentChunkRepository,
+                         VectorIndex vectorIndex,
                          ProjectMemberRepository projectMemberRepository,
                          AuditService auditService) {
         this.corpusRepository = corpusRepository;
@@ -61,6 +63,7 @@ public class CorpusService {
         this.parseJobRepository = parseJobRepository;
         this.ingestJobRepository = ingestJobRepository;
         this.documentChunkRepository = documentChunkRepository;
+        this.vectorIndex = vectorIndex;
         this.projectMemberRepository = projectMemberRepository;
         this.auditService = auditService;
     }
@@ -207,6 +210,7 @@ public class CorpusService {
             return false;
         }
 
+        vectorIndex.afterCorpusChunksDeleted(corpusId);
         documentChunkRepository.deleteAllByCorpusId(corpusId);
         ingestJobRepository.deleteAll(ingestJobRepository.findAllByCorpusId(corpusId));
 

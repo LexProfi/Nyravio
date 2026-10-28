@@ -26,8 +26,6 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
 import ai.evacortex.nyravio.embedding.EmbeddingException;
-import java.math.BigDecimal;
-import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,7 +34,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
-import org.springframework.data.domain.PageRequest;
 
 @ExtendWith(MockitoExtension.class)
 class VectorSearchServiceTest {
@@ -45,7 +42,7 @@ class VectorSearchServiceTest {
     private static final String USER_ID = "user-1";
 
     @Mock private EmbeddingAdapterResolver embeddingAdapterResolver;
-    @Mock private DocumentChunkRepository documentChunkRepository;
+    @Mock private VectorIndex vectorIndex;
     @Mock private CorpusRepository corpusRepository;
     @Mock private EmbeddingAdapter embeddingAdapter;
 
@@ -54,7 +51,7 @@ class VectorSearchServiceTest {
     @BeforeEach
     void setUp() {
         service = new VectorSearchService(
-                embeddingAdapterResolver, documentChunkRepository, corpusRepository);
+                embeddingAdapterResolver, vectorIndex, corpusRepository);
     }
 
     @Test
@@ -118,16 +115,15 @@ class VectorSearchServiceTest {
                 .thenReturn(Optional.of(embeddingAdapter));
         when(embeddingAdapter.encode("test query")).thenReturn(queryVec);
 
-        // Specific corpus search
         Corpus corpus = createCorpus("corpus-1");
         when(corpusRepository.findByIdAndTenantId("corpus-1", TENANT_ID))
                 .thenReturn(Optional.of(corpus));
 
-        Object[] row = createResultRow("chunk-1", "file-1", "corpus-1", 0,
-                "relevant text", 0.85);
-        when(documentChunkRepository.findSimilarChunks(
-                eq(TENANT_ID), eq(List.of("corpus-1")), any(), eq(10)))
-                .thenReturn(List.<Object[]>of(row));
+        when(vectorIndex.findSimilar(
+                eq(TENANT_ID), eq(List.of("corpus-1")), eq(queryVec), eq(10)))
+                .thenReturn(List.of(
+                        new VectorSearchResult("chunk-1", "file-1", "corpus-1",
+                                0, "relevant text", 0.85)));
 
         List<VectorSearchResult> results = service.search(
                 TENANT_ID, USER_ID, "test query", "corpus-1", 10);
@@ -148,15 +144,17 @@ class VectorSearchServiceTest {
         when(corpusRepository.findByIdAndTenantId("corpus-1", TENANT_ID))
                 .thenReturn(Optional.of(corpus));
 
-        Object[] highSim = createResultRow("c1", "f1", "corpus-1", 0, "good", 0.8);
-        Object[] lowSim = createResultRow("c2", "f1", "corpus-1", 1, "bad", 0.1);
-        when(documentChunkRepository.findSimilarChunks(
-                eq(TENANT_ID), eq(List.of("corpus-1")), any(), eq(10)))
-                .thenReturn(List.<Object[]>of(highSim, lowSim));
+        // VectorIndex returns both high and low similarity results
+        when(vectorIndex.findSimilar(
+                eq(TENANT_ID), eq(List.of("corpus-1")), eq(queryVec), eq(10)))
+                .thenReturn(List.of(
+                        new VectorSearchResult("c1", "f1", "corpus-1", 0, "good", 0.8),
+                        new VectorSearchResult("c2", "f1", "corpus-1", 1, "bad", 0.1)));
 
         List<VectorSearchResult> results = service.search(
                 TENANT_ID, USER_ID, "test query", "corpus-1", 10);
 
+        // Service filters out results below DEFAULT_MIN_SIMILARITY (0.3)
         assertThat(results).hasSize(1);
         assertThat(results.get(0).chunkId()).isEqualTo("c1");
     }
@@ -173,8 +171,8 @@ class VectorSearchServiceTest {
         List<VectorSearchResult> results = service.search(
                 TENANT_ID, USER_ID, "test query", "nonexistent", 10);
         assertThat(results).isEmpty();
-        verify(documentChunkRepository, never())
-                .findSimilarChunks(any(), anyList(), any(), anyInt());
+        verify(vectorIndex, never())
+                .findSimilar(any(), anyList(), any(), anyInt());
     }
 
     @Test
@@ -187,17 +185,17 @@ class VectorSearchServiceTest {
         Corpus corpus = createCorpus("corpus-1");
         when(corpusRepository.findByIdAndTenantId("corpus-1", TENANT_ID))
                 .thenReturn(Optional.of(corpus));
-        when(documentChunkRepository.findSimilarChunks(
-                eq(TENANT_ID), eq(List.of("corpus-1")), any(), eq(50)))
+        when(vectorIndex.findSimilar(
+                eq(TENANT_ID), eq(List.of("corpus-1")), eq(queryVec), eq(50)))
                 .thenReturn(List.of());
 
         service.search(TENANT_ID, USER_ID, "test query", "corpus-1", 100);
 
-        verify(documentChunkRepository).findSimilarChunks(
-                eq(TENANT_ID), eq(List.of("corpus-1")), any(), eq(50));
+        verify(vectorIndex).findSimilar(
+                eq(TENANT_ID), eq(List.of("corpus-1")), eq(queryVec), eq(50));
     }
 
-    // --- Project scope (spec §7.2) ---
+    // --- Project scope ---
 
     @Test
     void resolveAccessibleCorpusIds_globalScope_tenantSharedPlusUserPrivate() {
@@ -307,24 +305,5 @@ class VectorSearchServiceTest {
     private Corpus createCorpus(String id) {
         return new Corpus(TENANT_ID, USER_ID, null,
                 "Test Corpus", null, CorpusScope.USER_PRIVATE);
-    }
-
-    private Object[] createResultRow(String id, String fileId, String corpusId,
-                                     int chunkIndex, String textContent,
-                                     double similarity) {
-        return new Object[]{
-                id,                          // 0: id
-                TENANT_ID,                   // 1: tenant_id
-                fileId,                      // 2: file_id
-                corpusId,                    // 3: corpus_id
-                "ingest-job-1",              // 4: ingest_job_id
-                chunkIndex,                  // 5: chunk_index
-                textContent,                 // 6: text_content
-                0,                           // 7: char_offset
-                textContent.length(),        // 8: char_length
-                null,                        // 9: embedding
-                Instant.now(),               // 10: created_at
-                BigDecimal.valueOf(similarity) // 11: similarity
-        };
     }
 }

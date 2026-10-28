@@ -1,0 +1,293 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.corpus;
+
+import ai.evacortex.nyravio.embedding.VectorSerializer;
+import io.github.jbellis.jvector.graph.GraphIndexBuilder;
+import io.github.jbellis.jvector.graph.GraphSearcher;
+import io.github.jbellis.jvector.graph.MapRandomAccessVectorValues;
+import io.github.jbellis.jvector.graph.SearchResult;
+import io.github.jbellis.jvector.util.Bits;
+import io.github.jbellis.jvector.vector.VectorSimilarityFunction;
+import io.github.jbellis.jvector.vector.VectorizationProvider;
+import io.github.jbellis.jvector.vector.types.VectorFloat;
+import io.github.jbellis.jvector.vector.types.VectorTypeSupport;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+
+/**
+ * {@link VectorIndex} implementation using JVector for embedded (H2) mode.
+ *
+ * <p>Maintains an in-memory graph-based ANN index that is rebuilt from the
+ * database on startup. Designed for single-tenant, dev/solo deployments
+ * with tens of thousands of chunks.
+ *
+ * <p>Thread-safe: uses a read-write lock for index rebuild/search
+ * coordination, and ConcurrentHashMap for metadata lookups. JVector's
+ * {@link GraphIndexBuilder} supports concurrent insertions internally.
+ */
+class EmbeddedVectorIndex implements VectorIndex {
+
+    private static final Logger log = LoggerFactory.getLogger(EmbeddedVectorIndex.class);
+
+    private static final VectorTypeSupport VTS =
+            VectorizationProvider.getInstance().getVectorTypeSupport();
+
+    /** Default max connections (M parameter) for the HNSW-like graph. */
+    static final int DEFAULT_MAX_CONNECTIONS = 16;
+
+    /** Beam width (search width) during graph construction. */
+    static final int DEFAULT_BEAM_WIDTH = 100;
+
+    /** Over-sample factor: fetch more results than requested, then filter. */
+    static final int OVER_SAMPLE_FACTOR = 3;
+
+    /** Page size for loading chunks from the database during initialization. */
+    static final int INIT_PAGE_SIZE = 1000;
+
+    private final DocumentChunkRepository documentChunkRepository;
+    private final int dimensions;
+
+    private final ConcurrentHashMap<Integer, VectorFloat<?>> vectors = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Integer, ChunkMeta> metaByOrdinal = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Integer> ordinalByChunkId = new ConcurrentHashMap<>();
+    private final AtomicInteger nextOrdinal = new AtomicInteger(0);
+
+    private volatile GraphIndexBuilder graphBuilder;
+    private volatile boolean initialized = false;
+
+    /**
+     * Guards full index rebuilds (write) vs searches and incremental updates (read).
+     * Incremental add/delete use JVector's internal concurrency; only full
+     * rebuilds (startup, future compaction) need the write lock.
+     */
+    private final ReentrantReadWriteLock indexLock = new ReentrantReadWriteLock();
+
+    record ChunkMeta(String chunkId, String corpusId, String fileId,
+                     int chunkIndex, String textContent) {}
+
+    EmbeddedVectorIndex(DocumentChunkRepository documentChunkRepository,
+                        int dimensions) {
+        this.documentChunkRepository = documentChunkRepository;
+        this.dimensions = dimensions;
+    }
+
+    /**
+     * Build the in-memory index from all document chunks with embeddings.
+     * Called once at startup via ApplicationReadyEvent.
+     */
+    void initialize() {
+        indexLock.writeLock().lock();
+        try {
+            vectors.clear();
+            metaByOrdinal.clear();
+            ordinalByChunkId.clear();
+            nextOrdinal.set(0);
+
+            // Create an empty RAVV for the builder — dimensions are fixed
+            MapRandomAccessVectorValues ravv =
+                    new MapRandomAccessVectorValues(vectors, dimensions);
+            graphBuilder = GraphIndexBuilder
+                    .builder(ravv, VectorSimilarityFunction.COSINE, DEFAULT_MAX_CONNECTIONS)
+                    .withBeamWidth(DEFAULT_BEAM_WIDTH)
+                    .withNeighborOverflow(1.2f)
+                    .withAlpha(1.2f)
+                    .build();
+
+            // Load all chunks with non-null embeddings in pages
+            int loaded = 0;
+            int page = 0;
+            while (true) {
+                Pageable pageable = PageRequest.of(page, INIT_PAGE_SIZE);
+                var chunkPage = documentChunkRepository.findAll(pageable);
+                if (chunkPage.isEmpty()) {
+                    break;
+                }
+
+                for (DocumentChunk chunk : chunkPage) {
+                    if (chunk.getEmbedding() == null || chunk.getEmbedding().isBlank()) {
+                        continue;
+                    }
+                    float[] vec = VectorSerializer.deserialize(chunk.getEmbedding());
+                    if (vec == null || vec.length != dimensions) {
+                        continue;
+                    }
+                    addToIndex(chunk.getId(), chunk.getCorpusId(), chunk.getFileId(),
+                            chunk.getChunkIndex(), chunk.getTextContent(), vec);
+                    loaded++;
+                }
+
+                if (!chunkPage.hasNext()) {
+                    break;
+                }
+                page++;
+            }
+
+            initialized = true;
+            log.info("Embedded vector index initialized: {} vectors, {} dimensions",
+                    loaded, dimensions);
+        } finally {
+            indexLock.writeLock().unlock();
+        }
+    }
+
+    @Override
+    public List<VectorSearchResult> findSimilar(String tenantId, List<String> corpusIds,
+                                                 float[] queryVector, int maxResults) {
+        if (!initialized || vectors.isEmpty()) {
+            return List.of();
+        }
+
+        indexLock.readLock().lock();
+        try {
+            VectorFloat<?> queryVec = VTS.createFloatVector(queryVector);
+
+            // Build the corpus filter as a Bits predicate
+            Set<String> corpusIdSet = Set.copyOf(corpusIds);
+            Bits acceptFilter = ordinal -> {
+                ChunkMeta meta = metaByOrdinal.get(ordinal);
+                return meta != null && corpusIdSet.contains(meta.corpusId());
+            };
+
+            // Over-sample to account for corpus filtering
+            int searchK = Math.min(maxResults * OVER_SAMPLE_FACTOR,
+                    Math.max(maxResults, vectors.size()));
+
+            MapRandomAccessVectorValues ravv =
+                    new MapRandomAccessVectorValues(vectors, dimensions);
+
+            SearchResult result = GraphSearcher.search(
+                    queryVec, searchK, ravv, VectorSimilarityFunction.COSINE,
+                    graphBuilder.getGraph(), acceptFilter);
+
+            // Map JVector results to VectorSearchResult
+            List<VectorSearchResult> results = new ArrayList<>();
+            for (SearchResult.NodeScore ns : result.getNodes()) {
+                if (results.size() >= maxResults) {
+                    break;
+                }
+                ChunkMeta meta = metaByOrdinal.get(ns.node);
+                if (meta == null) {
+                    continue;
+                }
+                results.add(new VectorSearchResult(
+                        meta.chunkId, meta.fileId, meta.corpusId,
+                        meta.chunkIndex, meta.textContent, ns.score));
+            }
+            return results;
+        } finally {
+            indexLock.readLock().unlock();
+        }
+    }
+
+    @Override
+    public void afterChunksStored(List<DocumentChunk> chunks) {
+        if (!initialized) {
+            return;
+        }
+
+        indexLock.readLock().lock();
+        try {
+            for (DocumentChunk chunk : chunks) {
+                if (chunk.getEmbedding() == null || chunk.getEmbedding().isBlank()) {
+                    continue;
+                }
+                float[] vec = VectorSerializer.deserialize(chunk.getEmbedding());
+                if (vec == null || vec.length != dimensions) {
+                    continue;
+                }
+                // Skip if already indexed (idempotency)
+                if (ordinalByChunkId.containsKey(chunk.getId())) {
+                    continue;
+                }
+                addToIndex(chunk.getId(), chunk.getCorpusId(), chunk.getFileId(),
+                        chunk.getChunkIndex(), chunk.getTextContent(), vec);
+            }
+        } finally {
+            indexLock.readLock().unlock();
+        }
+    }
+
+    @Override
+    public void afterCorpusChunksDeleted(String corpusId) {
+        if (!initialized) {
+            return;
+        }
+        removeByPredicate(meta -> meta.corpusId().equals(corpusId));
+    }
+
+    @Override
+    public void afterFileChunksDeleted(String fileId) {
+        if (!initialized) {
+            return;
+        }
+        removeByPredicate(meta -> meta.fileId().equals(fileId));
+    }
+
+    /**
+     * @return current number of active (non-deleted) indexed vectors
+     */
+    int size() {
+        return metaByOrdinal.size();
+    }
+
+    boolean isInitialized() {
+        return initialized;
+    }
+
+    private void addToIndex(String chunkId, String corpusId, String fileId,
+                            int chunkIndex, String textContent, float[] vec) {
+        int ordinal = nextOrdinal.getAndIncrement();
+        VectorFloat<?> vf = VTS.createFloatVector(vec);
+        vectors.put(ordinal, vf);
+        metaByOrdinal.put(ordinal, new ChunkMeta(
+                chunkId, corpusId, fileId, chunkIndex, textContent));
+        ordinalByChunkId.put(chunkId, ordinal);
+        graphBuilder.addGraphNode(ordinal, vf);
+    }
+
+    private void removeByPredicate(java.util.function.Predicate<ChunkMeta> predicate) {
+        indexLock.readLock().lock();
+        try {
+            List<Integer> toRemove = new ArrayList<>();
+            metaByOrdinal.forEach((ordinal, meta) -> {
+                if (predicate.test(meta)) {
+                    toRemove.add(ordinal);
+                }
+            });
+            for (int ordinal : toRemove) {
+                ChunkMeta meta = metaByOrdinal.remove(ordinal);
+                if (meta != null) {
+                    graphBuilder.markNodeDeleted(ordinal);
+                    // Keep vectors in the map — JVector's MapRandomAccessVectorValues
+                    // still references them for scoring during search. The graph's
+                    // markNodeDeleted + our Bits filter ensures they're excluded
+                    // from results.
+                    ordinalByChunkId.remove(meta.chunkId());
+                }
+            }
+        } finally {
+            indexLock.readLock().unlock();
+        }
+    }
+}

@@ -53,6 +53,7 @@ class IngestStage {
     private final DocumentChunkRepository documentChunkRepository;
     private final ChunkingConfigResolver chunkingConfigResolver;
     private final EmbeddingAdapterResolver embeddingAdapterResolver;
+    private final VectorIndex vectorIndex;
     private final IngestionProperties config;
     private final EmbeddingProperties embeddingProperties;
 
@@ -62,6 +63,7 @@ class IngestStage {
                 DocumentChunkRepository documentChunkRepository,
                 ChunkingConfigResolver chunkingConfigResolver,
                 EmbeddingAdapterResolver embeddingAdapterResolver,
+                VectorIndex vectorIndex,
                 IngestionProperties config,
                 EmbeddingProperties embeddingProperties) {
         this.ingestJobRepository = ingestJobRepository;
@@ -70,6 +72,7 @@ class IngestStage {
         this.documentChunkRepository = documentChunkRepository;
         this.chunkingConfigResolver = chunkingConfigResolver;
         this.embeddingAdapterResolver = embeddingAdapterResolver;
+        this.vectorIndex = vectorIndex;
         this.config = config;
         this.embeddingProperties = embeddingProperties;
     }
@@ -146,6 +149,7 @@ class IngestStage {
         }
 
         // Delete any existing chunks for this file (re-ingestion idempotency)
+        vectorIndex.afterFileChunksDeleted(job.getFileId());
         documentChunkRepository.deleteAllByFileId(job.getFileId());
 
         // Encode chunks via embedding adapter (if configured)
@@ -172,6 +176,9 @@ class IngestStage {
             entities.add(entity);
         }
         documentChunkRepository.saveAll(entities);
+
+        // Update the vector index with newly stored chunks
+        vectorIndex.afterChunksStored(entities);
 
         // Mark job completed and advance file status
         job.markCompleted();

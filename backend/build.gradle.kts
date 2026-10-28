@@ -47,6 +47,7 @@ dependencies {
     implementation("org.springframework.security:spring-security-saml2-service-provider")
 
     implementation("com.pgvector:pgvector:0.1.6")
+    implementation("io.github.jbellis:jvector:4.0.2")
 
     runtimeOnly("org.postgresql:postgresql")
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")

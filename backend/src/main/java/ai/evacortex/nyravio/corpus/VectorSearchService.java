@@ -16,7 +16,6 @@ package ai.evacortex.nyravio.corpus;
 
 import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
-import ai.evacortex.nyravio.embedding.VectorSerializer;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -32,8 +31,9 @@ import org.springframework.transaction.annotation.Transactional;
  * Orchestrates vector similarity search across document corpora.
  *
  * <p>Encodes the query text via the embedding adapter, assembles the
- * set of accessible corpus IDs based on scope rules (spec §7), and
- * runs a cosine similarity search against pgvector.
+ * set of accessible corpus IDs based on scope rules, and delegates
+ * similarity search to the active {@link VectorIndex} implementation
+ * (pgvector on PostgreSQL, JVector in embedded mode).
  */
 @Service
 public class VectorSearchService {
@@ -44,14 +44,14 @@ public class VectorSearchService {
     static final double DEFAULT_MIN_SIMILARITY = 0.3;
 
     private final EmbeddingAdapterResolver embeddingAdapterResolver;
-    private final DocumentChunkRepository documentChunkRepository;
+    private final VectorIndex vectorIndex;
     private final CorpusRepository corpusRepository;
 
     public VectorSearchService(EmbeddingAdapterResolver embeddingAdapterResolver,
-                               DocumentChunkRepository documentChunkRepository,
+                               VectorIndex vectorIndex,
                                CorpusRepository corpusRepository) {
         this.embeddingAdapterResolver = embeddingAdapterResolver;
-        this.documentChunkRepository = documentChunkRepository;
+        this.vectorIndex = vectorIndex;
         this.corpusRepository = corpusRepository;
     }
 
@@ -133,12 +133,14 @@ public class VectorSearchService {
         }
 
         int effectiveMax = Math.min(Math.max(1, maxResults), 50);
-        String queryVectorStr = VectorSerializer.serialize(queryVector);
 
-        List<Object[]> rows = documentChunkRepository.findSimilarChunks(
-                tenantId, corpusIds, queryVectorStr, effectiveMax);
+        List<VectorSearchResult> results = vectorIndex.findSimilar(
+                tenantId, corpusIds, queryVector, effectiveMax);
 
-        return mapResults(rows);
+        // Apply minimum similarity threshold
+        return results.stream()
+                .filter(r -> r.similarity() >= DEFAULT_MIN_SIMILARITY)
+                .toList();
     }
 
     /**
@@ -204,21 +206,4 @@ public class VectorSearchService {
         return corpora;
     }
 
-    private List<VectorSearchResult> mapResults(List<Object[]> rows) {
-        List<VectorSearchResult> results = new ArrayList<>(rows.size());
-        for (Object[] row : rows) {
-            double similarity = row[11] instanceof Number n ? n.doubleValue() : 0.0;
-            if (similarity < DEFAULT_MIN_SIMILARITY) {
-                continue;
-            }
-            results.add(new VectorSearchResult(
-                    (String) row[0],  // id
-                    (String) row[2],  // file_id
-                    (String) row[3],  // corpus_id
-                    row[5] instanceof Number n ? n.intValue() : 0,  // chunk_index
-                    (String) row[6],  // text_content
-                    similarity));
-        }
-        return results;
-    }
 }

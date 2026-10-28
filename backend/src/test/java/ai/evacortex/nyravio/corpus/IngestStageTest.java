@@ -50,6 +50,7 @@ class IngestStageTest {
     @Mock private DocumentChunkRepository documentChunkRepository;
     @Mock private ChunkingConfigResolver chunkingConfigResolver;
     @Mock private EmbeddingAdapterResolver embeddingAdapterResolver;
+    @Mock private VectorIndex vectorIndex;
 
     private IngestStage stage;
 
@@ -62,8 +63,8 @@ class IngestStageTest {
                 1536, "text-embedding-3-small", 60, 2, 100);
         stage = new IngestStage(ingestJobRepository, parseJobRepository,
                 fileUploadRepository, documentChunkRepository,
-                chunkingConfigResolver, embeddingAdapterResolver, config,
-                embeddingProps);
+                chunkingConfigResolver, embeddingAdapterResolver, vectorIndex,
+                config, embeddingProps);
     }
 
     @Test
