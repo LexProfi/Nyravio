@@ -19,6 +19,8 @@ import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface IngestJobRepository extends JpaRepository<IngestJob, String> {
 
@@ -27,6 +29,12 @@ public interface IngestJobRepository extends JpaRepository<IngestJob, String> {
     boolean existsByFileId(String fileId);
 
     List<IngestJob> findByStatusOrderByCreatedAtAsc(JobStatus status, Pageable pageable);
+
+    @Query("SELECT i FROM IngestJob i WHERE i.status = :status "
+            + "AND (i.nextRetryAt IS NULL OR i.nextRetryAt <= :now) "
+            + "ORDER BY i.createdAt ASC")
+    List<IngestJob> findRetryablePending(@Param("status") JobStatus status,
+                                          @Param("now") Instant now, Pageable pageable);
 
     List<IngestJob> findByStatusAndStartedAtBefore(JobStatus status, Instant before);
 

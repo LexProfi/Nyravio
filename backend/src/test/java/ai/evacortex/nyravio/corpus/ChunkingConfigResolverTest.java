@@ -43,7 +43,7 @@ class ChunkingConfigResolverTest {
         ObjectMapper objectMapper = JsonMapper.builder().build();
         IngestionProperties defaults = new IngestionProperties(
                 5000, 10000, 12000, 15000, 10, 30, 3, 3, 2000,
-                1500, 200, "sentences");
+                1500, 200, "sentences", 60, "auto", false, 10);
         resolver = new ChunkingConfigResolver(adminConfigRepository, objectMapper, defaults);
     }
 

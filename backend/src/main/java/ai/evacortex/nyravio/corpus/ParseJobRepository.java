@@ -30,6 +30,12 @@ public interface ParseJobRepository extends JpaRepository<ParseJob, String> {
 
     List<ParseJob> findByStatusOrderByCreatedAtAsc(JobStatus status, Pageable pageable);
 
+    @Query("SELECT p FROM ParseJob p WHERE p.status = :status "
+            + "AND (p.nextRetryAt IS NULL OR p.nextRetryAt <= :now) "
+            + "ORDER BY p.createdAt ASC")
+    List<ParseJob> findRetryablePending(@Param("status") JobStatus status,
+                                         @Param("now") Instant now, Pageable pageable);
+
     List<ParseJob> findByStatusAndStartedAtBefore(JobStatus status, Instant before);
 
     @Query("SELECT p FROM ParseJob p WHERE p.status = :status "

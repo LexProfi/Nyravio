@@ -16,15 +16,17 @@ package ai.evacortex.nyravio.corpus;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import ai.evacortex.nyravio.startup.ExternalServiceUrlProperties;
 import ai.evacortex.nyravio.storage.FileStorageService;
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -44,18 +46,17 @@ class ExtractStageTest {
     @Mock private ParseJobRepository parseJobRepository;
     @Mock private FileUploadRepository fileUploadRepository;
     @Mock private FileStorageService fileStorageService;
+    @Mock private DocumentExtractorClient extractorClient;
 
     private ExtractStage stage;
 
     @BeforeEach
     void setUp() {
-        ExternalServiceUrlProperties serviceUrls =
-                new ExternalServiceUrlProperties(null, null, null, null, null);
         IngestionProperties config = new IngestionProperties(
                 5000, 10000, 12000, 15000, 10, 30, 3, 3, 2000,
-                1500, 200, "sentences");
+                1500, 200, "sentences", 60, "auto", false, 10);
         stage = new ExtractStage(parseJobRepository, fileUploadRepository,
-                fileStorageService, serviceUrls, config);
+                fileStorageService, extractorClient, config);
     }
 
     @Test
@@ -65,8 +66,8 @@ class ExtractStageTest {
                 "notes.txt", "/path/notes.txt", 100L, "text/plain");
         byte[] content = "Hello world — UTF-8 content".getBytes(StandardCharsets.UTF_8);
 
-        when(parseJobRepository.findByStatusOrderByCreatedAtAsc(
-                JobStatus.PENDING, PageRequest.of(0, 10)))
+        when(parseJobRepository.findRetryablePending(
+                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
                 .thenReturn(List.of(job));
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(fileStorageService.read("/path/notes.txt")).thenReturn(Optional.of(content));
@@ -95,15 +96,19 @@ class ExtractStageTest {
     }
 
     @Test
-    void binaryFile_noExtractor_failsWithClearMessage() {
+    void binaryFile_noExtractor_failsWithClearMessage() throws Exception {
         ParseJob job = new ParseJob(TENANT_ID, FILE_ID);
         FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
                 "report.pdf", "/path/report.pdf", 5000L, "application/pdf");
+        byte[] content = new byte[]{0x25, 0x50, 0x44, 0x46}; // %PDF
 
-        when(parseJobRepository.findByStatusOrderByCreatedAtAsc(
-                JobStatus.PENDING, PageRequest.of(0, 10)))
+        when(parseJobRepository.findRetryablePending(
+                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
                 .thenReturn(List.of(job));
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
+        when(fileStorageService.read("/path/report.pdf")).thenReturn(Optional.of(content));
+        doReturn(Optional.empty())
+                .when(extractorClient).extract(any(byte[].class), any(), any());
         when(parseJobRepository.save(any(ParseJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(fileUploadRepository.save(any(FileUpload.class)))
@@ -126,8 +131,8 @@ class ExtractStageTest {
         FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
                 "notes.txt", "/path/notes.txt", 100L, "text/plain");
 
-        when(parseJobRepository.findByStatusOrderByCreatedAtAsc(
-                JobStatus.PENDING, PageRequest.of(0, 10)))
+        when(parseJobRepository.findRetryablePending(
+                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
                 .thenReturn(List.of(job));
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(fileStorageService.read("/path/notes.txt")).thenReturn(Optional.empty());
@@ -153,8 +158,8 @@ class ExtractStageTest {
         FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
                 "empty.txt", "/path/empty.txt", 0L, "text/plain");
 
-        when(parseJobRepository.findByStatusOrderByCreatedAtAsc(
-                JobStatus.PENDING, PageRequest.of(0, 10)))
+        when(parseJobRepository.findRetryablePending(
+                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
                 .thenReturn(List.of(job));
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(fileStorageService.read("/path/empty.txt"))
@@ -189,8 +194,8 @@ class ExtractStageTest {
         FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
                 "notes.txt", "/path/notes.txt", 100L, "text/plain");
 
-        when(parseJobRepository.findByStatusOrderByCreatedAtAsc(
-                JobStatus.PENDING, PageRequest.of(0, 10)))
+        when(parseJobRepository.findRetryablePending(
+                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
                 .thenReturn(List.of(job));
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(fileStorageService.read("/path/notes.txt"))
@@ -220,8 +225,8 @@ class ExtractStageTest {
         FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
                 "notes.txt", "/path/notes.txt", 100L, "text/plain");
 
-        when(parseJobRepository.findByStatusOrderByCreatedAtAsc(
-                JobStatus.PENDING, PageRequest.of(0, 10)))
+        when(parseJobRepository.findRetryablePending(
+                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
                 .thenReturn(List.of(job));
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(fileStorageService.read("/path/notes.txt"))
@@ -244,9 +249,9 @@ class ExtractStageTest {
 
     @Test
     void isTransient_recognizesIoExceptions() {
-        assertThat(ExtractStage.isTransient(new java.io.IOException("read error"))).isTrue();
-        assertThat(ExtractStage.isTransient(
+        assertThat(IngestionExceptions.isTransient(new java.io.IOException("read error"))).isTrue();
+        assertThat(IngestionExceptions.isTransient(
                 new RuntimeException(new java.util.concurrent.TimeoutException()))).isTrue();
-        assertThat(ExtractStage.isTransient(new IllegalArgumentException("bad arg"))).isFalse();
+        assertThat(IngestionExceptions.isTransient(new IllegalArgumentException("bad arg"))).isFalse();
     }
 }

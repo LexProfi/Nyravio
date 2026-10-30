@@ -77,16 +77,13 @@ public class EmbeddingAdapterResolver {
         }
 
         long ttlSeconds = embeddingProperties.cacheTtlSeconds();
-        CachedAdapter cached = adapterCache.get(effectiveUrl);
-        if (cached != null && cached.createdAt()
-                .plusSeconds(ttlSeconds).isBefore(Instant.now())) {
-            adapterCache.remove(effectiveUrl);
-            cached = null;
-        }
-        if (cached == null) {
-            cached = adapterCache.computeIfAbsent(effectiveUrl,
-                    url -> new CachedAdapter(createAdapter(url), Instant.now()));
-        }
+        CachedAdapter cached = adapterCache.compute(effectiveUrl, (url, existing) -> {
+            if (existing != null && existing.createdAt()
+                    .plusSeconds(ttlSeconds).isAfter(Instant.now())) {
+                return existing;
+            }
+            return new CachedAdapter(createAdapter(url), Instant.now());
+        });
         return Optional.of(cached.adapter());
     }
 

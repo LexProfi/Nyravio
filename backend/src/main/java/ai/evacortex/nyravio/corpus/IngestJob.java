@@ -61,8 +61,13 @@ public class IngestJob {
     @Column(name = "completed_at")
     private Instant completedAt;
 
+    @Column(name = "next_retry_at")
+    private Instant nextRetryAt;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
+
+    private static final long[] BACKOFF_DELAYS_SECONDS = {5, 15, 45};
 
     protected IngestJob() {}
 
@@ -113,6 +118,8 @@ public class IngestJob {
     }
 
     public void incrementRetryCount() {
+        int idx = Math.min(this.retryCount, BACKOFF_DELAYS_SECONDS.length - 1);
+        this.nextRetryAt = Instant.now().plusSeconds(BACKOFF_DELAYS_SECONDS[idx]);
         this.retryCount++;
         this.status = JobStatus.PENDING;
         this.startedAt = null;
@@ -133,6 +140,7 @@ public class IngestJob {
     public int getResetCount() { return resetCount; }
     public Instant getStartedAt() { return startedAt; }
     public Instant getCompletedAt() { return completedAt; }
+    public Instant getNextRetryAt() { return nextRetryAt; }
     public Instant getCreatedAt() { return createdAt; }
 
     @Override

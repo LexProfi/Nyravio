@@ -103,16 +103,58 @@ class IngestionPipelineScheduler {
     @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
     void recoverStuckJobs() {
         try {
-            Instant cutoff = Instant.now().minus(
+            // Phase 1: fail jobs exceeding max document processing time (spec §5)
+            Instant processingCutoff = Instant.now().minus(
+                    config.maxDocumentProcessingTimeMinutes(), ChronoUnit.MINUTES);
+            int overdue = failOverdueParseJobs(processingCutoff)
+                    + failOverdueIngestJobs(processingCutoff);
+            if (overdue > 0) {
+                log.info("Processing time enforcement: failed {} overdue job(s)", overdue);
+            }
+
+            // Phase 2: reset stuck jobs (started but not finished within stuckJobTimeout)
+            Instant stuckCutoff = Instant.now().minus(
                     config.stuckJobTimeoutMinutes(), ChronoUnit.MINUTES);
-            int recovered = recoverStuckParseJobs(cutoff)
-                    + recoverStuckIngestJobs(cutoff);
+            int recovered = recoverStuckParseJobs(stuckCutoff)
+                    + recoverStuckIngestJobs(stuckCutoff);
             if (recovered > 0) {
                 log.info("Stuck job recovery: reset {} job(s)", recovered);
             }
         } catch (Exception e) {
             log.warn("Stuck job recovery failed: {}", e.getMessage());
         }
+    }
+
+    private int failOverdueParseJobs(Instant cutoff) {
+        List<ParseJob> overdue = parseJobRepository
+                .findByStatusAndStartedAtBefore(JobStatus.IN_PROGRESS, cutoff);
+        int count = 0;
+        for (ParseJob job : overdue) {
+            job.markFailed("Document processing exceeded maximum time limit ("
+                    + config.maxDocumentProcessingTimeMinutes() + " minutes)");
+            parseJobRepository.save(job);
+            markFileIngestionFailed(job.getFileId());
+            log.warn("Failed overdue parse job: id={}, startedAt={}",
+                    job.getId(), job.getStartedAt());
+            count++;
+        }
+        return count;
+    }
+
+    private int failOverdueIngestJobs(Instant cutoff) {
+        List<IngestJob> overdue = ingestJobRepository
+                .findByStatusAndStartedAtBefore(JobStatus.IN_PROGRESS, cutoff);
+        int count = 0;
+        for (IngestJob job : overdue) {
+            job.markFailed("Document processing exceeded maximum time limit ("
+                    + config.maxDocumentProcessingTimeMinutes() + " minutes)");
+            ingestJobRepository.save(job);
+            markFileIngestionFailed(job.getFileId());
+            log.warn("Failed overdue ingest job: id={}, startedAt={}",
+                    job.getId(), job.getStartedAt());
+            count++;
+        }
+        return count;
     }
 
     private int recoverStuckParseJobs(Instant cutoff) {

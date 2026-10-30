@@ -29,7 +29,11 @@ public record IngestionProperties(
         int maxErrorMessageLength,
         int chunkSize,
         int chunkOverlap,
-        String chunkingStrategy
+        String chunkingStrategy,
+        int extractorTimeoutSeconds,
+        String extractorProfile,
+        boolean ocrEnabled,
+        int maxDocumentProcessingTimeMinutes
 ) {
 
     static final long DEFAULT_TICK_INTERVAL_MS = 5_000L;
@@ -44,6 +48,9 @@ public record IngestionProperties(
     static final int DEFAULT_CHUNK_SIZE = 1500;
     static final int DEFAULT_CHUNK_OVERLAP = 200;
     static final String DEFAULT_CHUNKING_STRATEGY = "sentences";
+    static final int DEFAULT_EXTRACTOR_TIMEOUT_SECONDS = 60;
+    static final String DEFAULT_EXTRACTOR_PROFILE = "auto";
+    static final int DEFAULT_MAX_DOCUMENT_PROCESSING_TIME_MINUTES = 10;
 
     public IngestionProperties {
         if (tickIntervalMs <= 0) {
@@ -81,6 +88,16 @@ public record IngestionProperties(
         }
         if (chunkingStrategy == null || chunkingStrategy.isBlank()) {
             chunkingStrategy = DEFAULT_CHUNKING_STRATEGY;
+        }
+        if (extractorTimeoutSeconds <= 0) {
+            extractorTimeoutSeconds = DEFAULT_EXTRACTOR_TIMEOUT_SECONDS;
+        }
+        if (extractorProfile == null || extractorProfile.isBlank()) {
+            extractorProfile = DEFAULT_EXTRACTOR_PROFILE;
+        }
+        // ocrEnabled: boolean, no validation needed (false is valid default)
+        if (maxDocumentProcessingTimeMinutes <= 0) {
+            maxDocumentProcessingTimeMinutes = DEFAULT_MAX_DOCUMENT_PROCESSING_TIME_MINUTES;
         }
     }
 

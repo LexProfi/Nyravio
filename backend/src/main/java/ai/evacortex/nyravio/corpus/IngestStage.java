@@ -20,13 +20,11 @@ import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
 import ai.evacortex.nyravio.embedding.EmbeddingProperties;
 import ai.evacortex.nyravio.embedding.VectorSerializer;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
-import java.io.IOException;
-import java.io.UncheckedIOException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
@@ -82,8 +80,8 @@ class IngestStage {
 
     @Transactional
     int processBatch() {
-        List<IngestJob> pending = ingestJobRepository.findByStatusOrderByCreatedAtAsc(
-                JobStatus.PENDING, PageRequest.of(0, config.batchSize()));
+        List<IngestJob> pending = ingestJobRepository.findRetryablePending(
+                JobStatus.PENDING, Instant.now(), PageRequest.of(0, config.batchSize()));
 
         int processed = 0;
         for (IngestJob job : pending) {
@@ -250,27 +248,15 @@ class IngestStage {
 
     private void handleJobError(IngestJob job, Exception e) {
         String message = Objects.toString(e.getMessage(), e.getClass().getSimpleName());
-        if (isTransient(e) && job.getRetryCount() < config.maxRetries()) {
+        if (IngestionExceptions.isTransient(e) && job.getRetryCount() < config.maxRetries()) {
             job.incrementRetryCount();
             ingestJobRepository.save(job);
-            log.info("Transient ingest failure, scheduling retry {}/{}: jobId={}, error={}",
-                    job.getRetryCount(), config.maxRetries(), job.getId(), message);
+            log.info("Transient ingest failure, scheduling retry {}/{} (next at {}): jobId={}, error={}",
+                    job.getRetryCount(), config.maxRetries(), job.getNextRetryAt(),
+                    job.getId(), message);
         } else {
             failJob(job, message);
         }
-    }
-
-    static boolean isTransient(Throwable t) {
-        Throwable cause = t;
-        while (cause != null) {
-            if (cause instanceof IOException
-                    || cause instanceof UncheckedIOException
-                    || cause instanceof TimeoutException) {
-                return true;
-            }
-            cause = cause.getCause();
-        }
-        return false;
     }
 
     private void failJob(IngestJob job, String reason) {

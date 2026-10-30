@@ -17,12 +17,12 @@ package ai.evacortex.nyravio.corpus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -51,7 +51,7 @@ class IngestionPipelineSchedulerTest {
     void setUp() {
         config = new IngestionProperties(
                 5000, 10000, 12000, 15000, 10, 30, 3, 3, 2000,
-                1500, 200, "sentences");
+                1500, 200, "sentences", 60, "auto", false, 10);
         scheduler = new IngestionPipelineScheduler(
                 extractStage, bridgeStage, ingestStage,
                 parseJobRepository, ingestJobRepository,
@@ -63,8 +63,11 @@ class IngestionPipelineSchedulerTest {
         ParseJob stuckJob = new ParseJob(TENANT_ID, FILE_ID);
         stuckJob.markInProgress();
 
+        // Phase 1 (overdue): empty — job is not overdue
+        // Phase 2 (stuck): returns the stuck job
         when(parseJobRepository.findByStatusAndStartedAtBefore(
                 eq(JobStatus.IN_PROGRESS), any(Instant.class)))
+                .thenReturn(List.of())
                 .thenReturn(List.of(stuckJob));
         when(ingestJobRepository.findByStatusAndStartedAtBefore(
                 eq(JobStatus.IN_PROGRESS), any(Instant.class)))
@@ -94,6 +97,7 @@ class IngestionPipelineSchedulerTest {
 
         when(parseJobRepository.findByStatusAndStartedAtBefore(
                 eq(JobStatus.IN_PROGRESS), any(Instant.class)))
+                .thenReturn(List.of())
                 .thenReturn(List.of(stuckJob));
         when(ingestJobRepository.findByStatusAndStartedAtBefore(
                 eq(JobStatus.IN_PROGRESS), any(Instant.class)))
@@ -108,5 +112,33 @@ class IngestionPipelineSchedulerTest {
         ParseJob saved = captor.getValue();
         assertThat(saved.getStatus()).isEqualTo(JobStatus.FAILED);
         assertThat(saved.getErrorMessage()).contains("exceeded retry limit");
+    }
+
+    @Test
+    void overdueJob_failedWithProcessingTimeMessage() {
+        ParseJob overdueJob = new ParseJob(TENANT_ID, FILE_ID);
+        overdueJob.markInProgress();
+
+        // Phase 1 (overdue): returns the overdue job
+        // Phase 2 (stuck): empty — already handled
+        when(parseJobRepository.findByStatusAndStartedAtBefore(
+                eq(JobStatus.IN_PROGRESS), any(Instant.class)))
+                .thenReturn(List.of(overdueJob))
+                .thenReturn(List.of());
+        when(ingestJobRepository.findByStatusAndStartedAtBefore(
+                eq(JobStatus.IN_PROGRESS), any(Instant.class)))
+                .thenReturn(List.of());
+        when(parseJobRepository.save(any(ParseJob.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        scheduler.recoverStuckJobs();
+
+        ArgumentCaptor<ParseJob> captor = ArgumentCaptor.forClass(ParseJob.class);
+        verify(parseJobRepository, atLeastOnce()).save(captor.capture());
+        ParseJob saved = captor.getAllValues().stream()
+                .filter(j -> j.getStatus() == JobStatus.FAILED)
+                .findFirst().orElse(null);
+        assertThat(saved).isNotNull();
+        assertThat(saved.getErrorMessage()).contains("exceeded maximum time limit");
     }
 }

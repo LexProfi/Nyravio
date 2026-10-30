@@ -45,6 +45,7 @@ class VectorSearchServiceTest {
     @Mock private EmbeddingAdapterResolver embeddingAdapterResolver;
     @Mock private VectorIndex vectorIndex;
     @Mock private CorpusRepository corpusRepository;
+    @Mock private CorpusBindingRepository corpusBindingRepository;
     @Mock private FileUploadRepository fileUploadRepository;
     @Mock private EmbeddingAdapter embeddingAdapter;
 
@@ -56,7 +57,7 @@ class VectorSearchServiceTest {
                 null, 0, -1.0, 0, 0, null);
         service = new VectorSearchService(
                 embeddingAdapterResolver, vectorIndex, corpusRepository,
-                fileUploadRepository, retrievalProps);
+                corpusBindingRepository, fileUploadRepository, retrievalProps);
     }
 
     @Test
@@ -166,7 +167,7 @@ class VectorSearchServiceTest {
         List<VectorSearchResult> results = service.search(
                 TENANT_ID, USER_ID, "test query", "corpus-1", 10);
 
-        // Service filters out results below DEFAULT_MIN_SIMILARITY (0.3)
+        // Service filters out results below minRelevance threshold
         assertThat(results).hasSize(1);
         assertThat(results.get(0).chunkId()).isEqualTo("c1");
     }
@@ -241,6 +242,8 @@ class VectorSearchServiceTest {
         when(corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
                 eq(TENANT_ID), eq(projectId), eq(CorpusScope.PROJECT_PRIVATE), any()))
                 .thenReturn(new PageImpl<>(List.of(projectPrivate)));
+        when(corpusBindingRepository.findAllByProjectId(projectId))
+                .thenReturn(List.of());
 
         List<String> ids = service.resolveAccessibleCorpusIds(
                 TENANT_ID, USER_ID, projectId);
@@ -260,6 +263,8 @@ class VectorSearchServiceTest {
         when(corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
                 eq(TENANT_ID), eq(projectId), eq(CorpusScope.PROJECT_PRIVATE), any()))
                 .thenReturn(new PageImpl<>(List.of()));
+        when(corpusBindingRepository.findAllByProjectId(projectId))
+                .thenReturn(List.of());
 
         List<String> ids = service.resolveAccessibleCorpusIds(
                 TENANT_ID, USER_ID, projectId);
@@ -379,6 +384,88 @@ class VectorSearchServiceTest {
         assertThat(results).hasSize(1);
         assertThat(results.get(0).corpusName()).isEqualTo("Test Corpus");
         assertThat(results.get(0).fileName()).isEqualTo("report.pdf");
+    }
+
+    @Test
+    void resolveAccessibleCorpusIds_projectScope_includesBoundCorpora() {
+        String projectId = "proj-1";
+        Corpus shared = new Corpus(TENANT_ID, null, null,
+                "Shared", null, CorpusScope.TENANT_SHARED);
+        Corpus boundCorpus = new Corpus(TENANT_ID, USER_ID, null,
+                "Bound External", null, CorpusScope.USER_PRIVATE);
+
+        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                eq(TENANT_ID), eq(CorpusScope.TENANT_SHARED), any()))
+                .thenReturn(new PageImpl<>(List.of(shared)));
+        when(corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                eq(TENANT_ID), eq(projectId), eq(CorpusScope.PROJECT_PRIVATE), any()))
+                .thenReturn(new PageImpl<>(List.of()));
+
+        CorpusBinding binding = new CorpusBinding(
+                TENANT_ID, projectId, boundCorpus.getId(), USER_ID);
+        when(corpusBindingRepository.findAllByProjectId(projectId))
+                .thenReturn(List.of(binding));
+        when(corpusRepository.findByIdAndTenantId(boundCorpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(boundCorpus));
+
+        List<String> ids = service.resolveAccessibleCorpusIds(
+                TENANT_ID, USER_ID, projectId);
+
+        assertThat(ids).containsExactly(shared.getId(), boundCorpus.getId());
+    }
+
+    @Test
+    void resolveAccessibleCorpusIds_projectScope_deduplicatesBoundCorpus() {
+        String projectId = "proj-1";
+        Corpus shared = new Corpus(TENANT_ID, null, null,
+                "Shared", null, CorpusScope.TENANT_SHARED);
+
+        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                eq(TENANT_ID), eq(CorpusScope.TENANT_SHARED), any()))
+                .thenReturn(new PageImpl<>(List.of(shared)));
+        when(corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                eq(TENANT_ID), eq(projectId), eq(CorpusScope.PROJECT_PRIVATE), any()))
+                .thenReturn(new PageImpl<>(List.of()));
+
+        // Binding points to an already-included shared corpus
+        CorpusBinding binding = new CorpusBinding(
+                TENANT_ID, projectId, shared.getId(), USER_ID);
+        when(corpusBindingRepository.findAllByProjectId(projectId))
+                .thenReturn(List.of(binding));
+
+        List<String> ids = service.resolveAccessibleCorpusIds(
+                TENANT_ID, USER_ID, projectId);
+
+        // Should NOT duplicate the shared corpus
+        assertThat(ids).containsExactly(shared.getId());
+    }
+
+    @Test
+    void resolveAccessibleCorpusIds_projectScope_skipsDisabledBoundCorpus() {
+        String projectId = "proj-1";
+
+        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                eq(TENANT_ID), eq(CorpusScope.TENANT_SHARED), any()))
+                .thenReturn(new PageImpl<>(List.of()));
+        when(corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                eq(TENANT_ID), eq(projectId), eq(CorpusScope.PROJECT_PRIVATE), any()))
+                .thenReturn(new PageImpl<>(List.of()));
+
+        Corpus disabledCorpus = new Corpus(TENANT_ID, USER_ID, null,
+                "Disabled", null, CorpusScope.USER_PRIVATE);
+        disabledCorpus.setEnabled(false);
+
+        CorpusBinding binding = new CorpusBinding(
+                TENANT_ID, projectId, disabledCorpus.getId(), USER_ID);
+        when(corpusBindingRepository.findAllByProjectId(projectId))
+                .thenReturn(List.of(binding));
+        when(corpusRepository.findByIdAndTenantId(disabledCorpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(disabledCorpus));
+
+        List<String> ids = service.resolveAccessibleCorpusIds(
+                TENANT_ID, USER_ID, projectId);
+
+        assertThat(ids).isEmpty();
     }
 
     private Corpus createCorpus() {

@@ -25,9 +25,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,25 +48,29 @@ public class VectorSearchService {
 
     private static final Logger log = LoggerFactory.getLogger(VectorSearchService.class);
 
-    static final int DEFAULT_MAX_RESULTS = 10;
-    static final double DEFAULT_MIN_SIMILARITY = 0.3;
     static final int MAX_RESULTS_CAP = 50;
     static final int MAX_ACCESSIBLE_CORPORA = 500;
+
+    private static final ExecutorService SEARCH_EXECUTOR =
+            Executors.newVirtualThreadPerTaskExecutor();
 
     private final EmbeddingAdapterResolver embeddingAdapterResolver;
     private final VectorIndex vectorIndex;
     private final CorpusRepository corpusRepository;
+    private final CorpusBindingRepository corpusBindingRepository;
     private final FileUploadRepository fileUploadRepository;
     private final KnowledgeRetrievalProperties retrievalProperties;
 
     public VectorSearchService(EmbeddingAdapterResolver embeddingAdapterResolver,
                                VectorIndex vectorIndex,
                                CorpusRepository corpusRepository,
+                               CorpusBindingRepository corpusBindingRepository,
                                FileUploadRepository fileUploadRepository,
                                KnowledgeRetrievalProperties retrievalProperties) {
         this.embeddingAdapterResolver = embeddingAdapterResolver;
         this.vectorIndex = vectorIndex;
         this.corpusRepository = corpusRepository;
+        this.corpusBindingRepository = corpusBindingRepository;
         this.fileUploadRepository = fileUploadRepository;
         this.retrievalProperties = retrievalProperties;
     }
@@ -151,7 +155,7 @@ public class VectorSearchService {
                 float[] queryVector = adapter.encode(query);
                 return vectorIndex.findSimilar(
                         tenantId, finalCorpusIds, queryVector, effectiveMax);
-            }).orTimeout(timeoutSeconds, TimeUnit.SECONDS).join();
+            }, SEARCH_EXECUTOR).orTimeout(timeoutSeconds, TimeUnit.SECONDS).join();
 
             List<VectorSearchResult> filtered = results.stream()
                     .filter(r -> r.similarity() >= minRelevance)
@@ -159,7 +163,7 @@ public class VectorSearchService {
 
             return enrichWithNames(filtered);
         } catch (Exception e) {
-            if (isTimeoutException(e)) {
+            if (IngestionExceptions.hasTimeoutCause(e)) {
                 log.warn("Vector search timed out after {}s for tenant={}",
                         timeoutSeconds, tenantId);
             } else {
@@ -176,17 +180,6 @@ public class VectorSearchService {
             case PROJECT_PRIVATE -> projectId != null
                     && projectId.equals(corpus.getProjectId());
         };
-    }
-
-    private static boolean isTimeoutException(Exception e) {
-        Throwable cause = e;
-        while (cause != null) {
-            if (cause instanceof TimeoutException) {
-                return true;
-            }
-            cause = cause.getCause();
-        }
-        return false;
     }
 
     private List<VectorSearchResult> enrichWithNames(List<VectorSearchResult> results) {
@@ -216,66 +209,58 @@ public class VectorSearchService {
     }
 
     /**
-     * Resolve corpus IDs accessible to the user based on scope rules.
+     * Resolve the corpora accessible to the user in the given scope.
+     * Returns full Corpus entities (needed for attribution and
+     * knowledge-sources instruction).
      *
      * <p>Global scope (spec §7.1, projectId=null):
      * tenant-shared (enabled) + user-private (enabled).
      *
      * <p>Project scope (spec §7.2, projectId non-null):
-     * tenant-shared (enabled) + project-private (enabled).
+     * tenant-shared (enabled) + project-private (enabled) +
+     * cross-scope bindings (spec §3.4, enabled).
      * User-private corpora are explicitly excluded in project context.
      */
-    List<String> resolveAccessibleCorpusIds(String tenantId, String userId,
-                                            String projectId) {
+    @Transactional(readOnly = true)
+    public List<Corpus> resolveAccessibleCorpora(String tenantId, String userId,
+                                                  String projectId) {
         Set<String> ids = new LinkedHashSet<>();
+        List<Corpus> corpora = new ArrayList<>();
 
         // Tenant-shared corpora (enabled) — always included
         corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
                 tenantId, CorpusScope.TENANT_SHARED, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA))
-                .forEach(c -> ids.add(c.getId()));
+                .forEach(c -> { if (ids.add(c.getId())) corpora.add(c); });
 
         if (projectId != null) {
             // Project scope (§7.2): project-private, EXCLUDE user-private
             corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
                     tenantId, projectId, CorpusScope.PROJECT_PRIVATE, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA))
-                    .forEach(c -> ids.add(c.getId()));
-        } else {
-            // Global scope (§7.1): user-private
-            if (userId != null) {
-                corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                        tenantId, userId, CorpusScope.USER_PRIVATE, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA))
-                        .forEach(c -> ids.add(c.getId()));
+                    .forEach(c -> { if (ids.add(c.getId())) corpora.add(c); });
+
+            // Cross-scope bindings (§3.4): project consumes external corpus
+            for (CorpusBinding binding : corpusBindingRepository.findAllByProjectId(projectId)) {
+                if (!ids.contains(binding.getCorpusId())) {
+                    corpusRepository.findByIdAndTenantId(binding.getCorpusId(), tenantId)
+                            .filter(Corpus::isEnabled)
+                            .ifPresent(c -> { ids.add(c.getId()); corpora.add(c); });
+                }
             }
-        }
-
-        return new ArrayList<>(ids);
-    }
-
-    /**
-     * Resolve the corpora accessible to the user in the given scope.
-     * Returns full Corpus entities (needed for attribution and
-     * knowledge-sources instruction).
-     */
-    @Transactional(readOnly = true)
-    public List<Corpus> resolveAccessibleCorpora(String tenantId, String userId,
-                                                  String projectId) {
-        List<Corpus> corpora = new ArrayList<>();
-
-        corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                tenantId, CorpusScope.TENANT_SHARED, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA))
-                .forEach(corpora::add);
-
-        if (projectId != null) {
-            corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                    tenantId, projectId, CorpusScope.PROJECT_PRIVATE, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA))
-                    .forEach(corpora::add);
         } else if (userId != null) {
+            // Global scope (§7.1): user-private
             corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
                     tenantId, userId, CorpusScope.USER_PRIVATE, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA))
-                    .forEach(corpora::add);
+                    .forEach(c -> { if (ids.add(c.getId())) corpora.add(c); });
         }
 
         return corpora;
+    }
+
+    List<String> resolveAccessibleCorpusIds(String tenantId, String userId,
+                                            String projectId) {
+        return resolveAccessibleCorpora(tenantId, userId, projectId).stream()
+                .map(Corpus::getId)
+                .toList();
     }
 
 }

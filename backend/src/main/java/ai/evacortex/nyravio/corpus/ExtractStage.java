@@ -14,19 +14,16 @@
  */
 package ai.evacortex.nyravio.corpus;
 
-import ai.evacortex.nyravio.startup.ExternalServiceUrlProperties;
 import ai.evacortex.nyravio.storage.FileStorageService;
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
@@ -47,25 +44,25 @@ class ExtractStage {
     private final ParseJobRepository parseJobRepository;
     private final FileUploadRepository fileUploadRepository;
     private final FileStorageService fileStorageService;
-    private final ExternalServiceUrlProperties serviceUrls;
+    private final DocumentExtractorClient extractorClient;
     private final IngestionProperties config;
 
     ExtractStage(ParseJobRepository parseJobRepository,
                  FileUploadRepository fileUploadRepository,
                  FileStorageService fileStorageService,
-                 ExternalServiceUrlProperties serviceUrls,
+                 DocumentExtractorClient extractorClient,
                  IngestionProperties config) {
         this.parseJobRepository = parseJobRepository;
         this.fileUploadRepository = fileUploadRepository;
         this.fileStorageService = fileStorageService;
-        this.serviceUrls = serviceUrls;
+        this.extractorClient = extractorClient;
         this.config = config;
     }
 
     @Transactional
     int processBatch() {
-        List<ParseJob> pending = parseJobRepository.findByStatusOrderByCreatedAtAsc(
-                JobStatus.PENDING, PageRequest.of(0, config.batchSize()));
+        List<ParseJob> pending = parseJobRepository.findRetryablePending(
+                JobStatus.PENDING, Instant.now(), PageRequest.of(0, config.batchSize()));
 
         int processed = 0;
         for (ParseJob job : pending) {
@@ -124,41 +121,53 @@ class ExtractStage {
     }
 
     private void extractBinary(ParseJob job, FileUpload file) {
-        if (serviceUrls.extractorUrl() == null || serviceUrls.extractorUrl().isBlank()) {
+        Optional<byte[]> bytesOpt = fileStorageService.read(file.getStoragePath());
+        if (bytesOpt.isEmpty()) {
+            failJob(job, "File not found on disk");
+            return;
+        }
+
+        Optional<String> textOpt;
+        try {
+            textOpt = extractorClient.extract(
+                    bytesOpt.get(), file.getOriginalFilename(), file.getContentType());
+        } catch (Exception e) {
+            throw new RuntimeException("Extractor call failed for "
+                    + file.getContentType() + ": " + e.getMessage(), e);
+        }
+
+        if (textOpt.isEmpty()) {
             failJob(job, "Document extractor not configured — cannot process binary file: "
                     + file.getContentType());
             return;
         }
 
-        // Binary extraction via external service will be implemented when the
-        // extractor integration is ready. For now, fail with a clear message.
-        failJob(job, "Binary document extraction not yet available for: "
-                + file.getContentType());
+        String text = textOpt.get();
+        if (text.isBlank()) {
+            failJob(job, "Could not extract text — extractor returned empty result");
+            return;
+        }
+
+        job.markCompleted(text);
+        parseJobRepository.save(job);
+
+        file.advanceIngestionStatus(FileIngestionStatus.PROCESSING);
+        fileUploadRepository.save(file);
+
+        log.debug("Binary extraction completed: fileId={}, chars={}", file.getId(), text.length());
     }
 
     private void handleJobError(ParseJob job, Exception e) {
         String message = Objects.toString(e.getMessage(), e.getClass().getSimpleName());
-        if (isTransient(e) && job.getRetryCount() < config.maxRetries()) {
+        if (IngestionExceptions.isTransient(e) && job.getRetryCount() < config.maxRetries()) {
             job.incrementRetryCount();
             parseJobRepository.save(job);
-            log.info("Transient parse failure, scheduling retry {}/{}: jobId={}, error={}",
-                    job.getRetryCount(), config.maxRetries(), job.getId(), message);
+            log.info("Transient parse failure, scheduling retry {}/{} (next at {}): jobId={}, error={}",
+                    job.getRetryCount(), config.maxRetries(), job.getNextRetryAt(),
+                    job.getId(), message);
         } else {
             failJob(job, message);
         }
-    }
-
-    static boolean isTransient(Throwable t) {
-        Throwable cause = t;
-        while (cause != null) {
-            if (cause instanceof IOException
-                    || cause instanceof UncheckedIOException
-                    || cause instanceof TimeoutException) {
-                return true;
-            }
-            cause = cause.getCause();
-        }
-        return false;
     }
 
     private void failJob(ParseJob job, String reason) {

@@ -26,6 +26,7 @@ import ai.evacortex.nyravio.project.ProjectMemberRepository;
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import ai.evacortex.nyravio.upload.FileUploadStatus;
+import java.util.List;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -40,6 +41,7 @@ public class CorpusService {
     private static final Logger log = LoggerFactory.getLogger(CorpusService.class);
 
     private final CorpusRepository corpusRepository;
+    private final CorpusBindingRepository corpusBindingRepository;
     private final FileUploadRepository fileUploadRepository;
     private final ParseJobRepository parseJobRepository;
     private final IngestJobRepository ingestJobRepository;
@@ -50,6 +52,7 @@ public class CorpusService {
     private final CorpusProperties corpusProperties;
 
     public CorpusService(CorpusRepository corpusRepository,
+                         CorpusBindingRepository corpusBindingRepository,
                          FileUploadRepository fileUploadRepository,
                          ParseJobRepository parseJobRepository,
                          IngestJobRepository ingestJobRepository,
@@ -59,6 +62,7 @@ public class CorpusService {
                          AuditService auditService,
                          CorpusProperties corpusProperties) {
         this.corpusRepository = corpusRepository;
+        this.corpusBindingRepository = corpusBindingRepository;
         this.fileUploadRepository = fileUploadRepository;
         this.parseJobRepository = parseJobRepository;
         this.ingestJobRepository = ingestJobRepository;
@@ -392,6 +396,86 @@ public class CorpusService {
                         .build());
 
         log.info("Re-ingestion triggered: corpusId={}, fileId={}", corpusId, fileId);
+    }
+
+    // --- Cross-scope bindings (spec knowledge-retrieval §3.4) ---
+
+    @Transactional
+    public CorpusBinding createBinding(String tenantId, String userId, Role role,
+                                        String projectId, String corpusId) {
+        boolean isAdmin = role == Role.ADMIN || role == Role.SYSTEM_ADMIN;
+        if (!isAdmin && !projectMemberRepository.existsByProjectIdAndUserId(projectId, userId)) {
+            throw new ForbiddenOperationException("Not a member of this project");
+        }
+
+        Corpus corpus = corpusRepository.findByIdAndTenantId(corpusId, tenantId)
+                .orElse(null);
+        if (corpus == null) {
+            throw new EntityNotFoundException("Collection", corpusId);
+        }
+
+        // Prevent binding a project-private corpus to its own project (redundant)
+        if (corpus.getScope() == CorpusScope.PROJECT_PRIVATE
+                && projectId.equals(corpus.getProjectId())) {
+            throw new ConflictException(
+                    "A project-private collection is already accessible within its own project");
+        }
+
+        if (corpusBindingRepository.findByProjectIdAndCorpusId(projectId, corpusId).isPresent()) {
+            throw new ConflictException("This collection is already bound to the project");
+        }
+
+        CorpusBinding binding = new CorpusBinding(tenantId, projectId, corpusId, userId);
+        binding = corpusBindingRepository.save(binding);
+
+        auditService.record(
+                AuditEntry.builder(tenantId, AuditAction.CORPUS_BINDING_CREATED,
+                                AuditResourceType.CORPUS)
+                        .actorId(userId)
+                        .resourceId(corpusId)
+                        .details("projectId=" + projectId)
+                        .build());
+
+        log.info("Corpus binding created: projectId={}, corpusId={}", projectId, corpusId);
+        return binding;
+    }
+
+    @Transactional
+    public void deleteBinding(String tenantId, String userId, Role role,
+                              String projectId, String corpusId) {
+        boolean isAdmin = role == Role.ADMIN || role == Role.SYSTEM_ADMIN;
+        if (!isAdmin && !projectMemberRepository.existsByProjectIdAndUserId(projectId, userId)) {
+            throw new ForbiddenOperationException("Not a member of this project");
+        }
+
+        CorpusBinding binding = corpusBindingRepository
+                .findByProjectIdAndCorpusId(projectId, corpusId)
+                .orElse(null);
+        if (binding == null) {
+            throw new EntityNotFoundException("Binding", corpusId);
+        }
+
+        corpusBindingRepository.delete(binding);
+
+        auditService.record(
+                AuditEntry.builder(tenantId, AuditAction.CORPUS_BINDING_DELETED,
+                                AuditResourceType.CORPUS)
+                        .actorId(userId)
+                        .resourceId(corpusId)
+                        .details("projectId=" + projectId)
+                        .build());
+
+        log.info("Corpus binding deleted: projectId={}, corpusId={}", projectId, corpusId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<CorpusBinding> listBindings(String tenantId, String userId, Role role,
+                                             String projectId) {
+        boolean isAdmin = role == Role.ADMIN || role == Role.SYSTEM_ADMIN;
+        if (!isAdmin && !projectMemberRepository.existsByProjectIdAndUserId(projectId, userId)) {
+            throw new ForbiddenOperationException("Not a member of this project");
+        }
+        return corpusBindingRepository.findAllByProjectId(projectId);
     }
 
     private void validateScopeForCreation(CorpusScope scope, String userId, Role role,

@@ -61,8 +61,13 @@ public class ParseJob {
     @Column(name = "completed_at")
     private Instant completedAt;
 
+    @Column(name = "next_retry_at")
+    private Instant nextRetryAt;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
+
+    private static final long[] BACKOFF_DELAYS_SECONDS = {5, 15, 45};
 
     protected ParseJob() {}
 
@@ -113,6 +118,8 @@ public class ParseJob {
     }
 
     public void incrementRetryCount() {
+        int idx = Math.min(this.retryCount, BACKOFF_DELAYS_SECONDS.length - 1);
+        this.nextRetryAt = Instant.now().plusSeconds(BACKOFF_DELAYS_SECONDS[idx]);
         this.retryCount++;
         this.status = JobStatus.PENDING;
         this.startedAt = null;
@@ -124,6 +131,7 @@ public class ParseJob {
         this.errorMessage = null;
         this.retryCount = 0;
         this.resetCount = 0;
+        this.nextRetryAt = null;
         this.startedAt = null;
         this.completedAt = null;
     }
@@ -143,6 +151,7 @@ public class ParseJob {
     public int getResetCount() { return resetCount; }
     public Instant getStartedAt() { return startedAt; }
     public Instant getCompletedAt() { return completedAt; }
+    public Instant getNextRetryAt() { return nextRetryAt; }
     public Instant getCreatedAt() { return createdAt; }
 
     @Override

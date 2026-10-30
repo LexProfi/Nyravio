@@ -24,6 +24,7 @@ import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.error.ConflictException;
 import ai.evacortex.nyravio.error.EntityNotFoundException;
 import ai.evacortex.nyravio.error.ForbiddenOperationException;
 import ai.evacortex.nyravio.identity.Role;
@@ -31,6 +32,7 @@ import ai.evacortex.nyravio.project.ProjectMemberRepository;
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import ai.evacortex.nyravio.upload.FileUploadStatus;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -47,6 +49,7 @@ class CorpusServiceTest {
     private static final String PROJECT_ID = "project-1";
 
     @Mock private CorpusRepository corpusRepository;
+    @Mock private CorpusBindingRepository corpusBindingRepository;
     @Mock private FileUploadRepository fileUploadRepository;
     @Mock private ParseJobRepository parseJobRepository;
     @Mock private IngestJobRepository ingestJobRepository;
@@ -59,7 +62,8 @@ class CorpusServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new CorpusService(corpusRepository, fileUploadRepository,
+        service = new CorpusService(corpusRepository, corpusBindingRepository,
+                fileUploadRepository,
                 parseJobRepository, ingestJobRepository, documentChunkRepository,
                 vectorIndex, projectMemberRepository, auditService,
                 new CorpusProperties(0));
@@ -304,7 +308,7 @@ class CorpusServiceTest {
     void maxUserCorpora_fromProperties() {
         CorpusProperties customProps = new CorpusProperties(5);
         CorpusService customService = new CorpusService(
-                corpusRepository, fileUploadRepository,
+                corpusRepository, corpusBindingRepository, fileUploadRepository,
                 parseJobRepository, ingestJobRepository, documentChunkRepository,
                 vectorIndex, projectMemberRepository, auditService, customProps);
 
@@ -317,5 +321,108 @@ class CorpusServiceTest {
         assertThatThrownBy(() ->
                 customService.createCorpus(TENANT_ID, USER_ID, Role.USER, request))
                 .hasMessageContaining("5");
+    }
+
+    // --- Cross-scope binding tests ---
+
+    @Test
+    void createBinding_success() {
+        Corpus corpus = new Corpus(TENANT_ID, OTHER_USER_ID, null,
+                "External KB", null, CorpusScope.USER_PRIVATE);
+        when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, USER_ID))
+                .thenReturn(true);
+        when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(corpus));
+        when(corpusBindingRepository.findByProjectIdAndCorpusId(PROJECT_ID, corpus.getId()))
+                .thenReturn(Optional.empty());
+        when(corpusBindingRepository.save(any(CorpusBinding.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        CorpusBinding binding = service.createBinding(
+                TENANT_ID, USER_ID, Role.USER, PROJECT_ID, corpus.getId());
+
+        assertThat(binding).isNotNull();
+        assertThat(binding.getProjectId()).isEqualTo(PROJECT_ID);
+        assertThat(binding.getCorpusId()).isEqualTo(corpus.getId());
+        verify(auditService).record(any(AuditEntry.class));
+    }
+
+    @Test
+    void createBinding_rejectsNonMember() {
+        when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, USER_ID))
+                .thenReturn(false);
+
+        assertThatThrownBy(() ->
+                service.createBinding(TENANT_ID, USER_ID, Role.USER,
+                        PROJECT_ID, "corpus-x"))
+                .isInstanceOf(ForbiddenOperationException.class);
+    }
+
+    @Test
+    void createBinding_rejectsSelfBinding() {
+        Corpus projectCorpus = new Corpus(TENANT_ID, USER_ID, PROJECT_ID,
+                "Project Docs", null, CorpusScope.PROJECT_PRIVATE);
+        when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, USER_ID))
+                .thenReturn(true);
+        when(corpusRepository.findByIdAndTenantId(projectCorpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(projectCorpus));
+
+        assertThatThrownBy(() ->
+                service.createBinding(TENANT_ID, USER_ID, Role.USER,
+                        PROJECT_ID, projectCorpus.getId()))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("already accessible");
+    }
+
+    @Test
+    void createBinding_rejectsDuplicate() {
+        Corpus corpus = new Corpus(TENANT_ID, null, null,
+                "Shared", null, CorpusScope.TENANT_SHARED);
+        when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, USER_ID))
+                .thenReturn(true);
+        when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(corpus));
+        when(corpusBindingRepository.findByProjectIdAndCorpusId(PROJECT_ID, corpus.getId()))
+                .thenReturn(Optional.of(new CorpusBinding(
+                        TENANT_ID, PROJECT_ID, corpus.getId(), USER_ID)));
+
+        assertThatThrownBy(() ->
+                service.createBinding(TENANT_ID, USER_ID, Role.USER,
+                        PROJECT_ID, corpus.getId()))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("already bound");
+    }
+
+    @Test
+    void deleteBinding_success() {
+        Corpus corpus = new Corpus(TENANT_ID, null, null,
+                "Shared", null, CorpusScope.TENANT_SHARED);
+        CorpusBinding binding = new CorpusBinding(
+                TENANT_ID, PROJECT_ID, corpus.getId(), USER_ID);
+        when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, USER_ID))
+                .thenReturn(true);
+        when(corpusBindingRepository.findByProjectIdAndCorpusId(PROJECT_ID, corpus.getId()))
+                .thenReturn(Optional.of(binding));
+
+        service.deleteBinding(TENANT_ID, USER_ID, Role.USER,
+                PROJECT_ID, corpus.getId());
+
+        verify(corpusBindingRepository).delete(binding);
+        verify(auditService).record(any(AuditEntry.class));
+    }
+
+    @Test
+    void listBindings_returnsProjectBindings() {
+        when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, USER_ID))
+                .thenReturn(true);
+        CorpusBinding b1 = new CorpusBinding(TENANT_ID, PROJECT_ID, "c1", USER_ID);
+        CorpusBinding b2 = new CorpusBinding(TENANT_ID, PROJECT_ID, "c2", USER_ID);
+        when(corpusBindingRepository.findAllByProjectId(PROJECT_ID))
+                .thenReturn(List.of(b1, b2));
+
+        List<CorpusBinding> bindings = service.listBindings(
+                TENANT_ID, USER_ID, Role.USER, PROJECT_ID);
+
+        assertThat(bindings).hasSize(2);
     }
 }
