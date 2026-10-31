@@ -349,6 +349,17 @@ export interface BackgroundTasksConfig {
 	titleGenerationPrompt?: string;
 	syncTimeoutSeconds?: number;
 	titleMaxOutputTokens?: number;
+	followUpSuggestionsEnabled?: boolean;
+	followUpGenerationPrompt?: string;
+	followUpSuggestionMaxOutputTokens?: number;
+	autocompleteEnabled?: boolean;
+	autocompleteMaxInputLength?: number;
+	emojiGenerationPrompt?: string;
+	autocompleteGenerationPrompt?: string;
+	imagePromptGenerationPrompt?: string;
+	voiceModePromptOverride?: string;
+	autocompleteMaxOutputTokens?: number;
+	defaultMaxOutputTokens?: number;
 }
 
 export interface PersonalMemoryConfig {

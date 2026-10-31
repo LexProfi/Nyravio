@@ -30,7 +30,15 @@ public record BackgroundTaskConfig(
         int titleMaxOutputTokens,
         boolean followUpSuggestionsEnabled,
         String followUpGenerationPrompt,
-        int followUpSuggestionMaxOutputTokens
+        int followUpSuggestionMaxOutputTokens,
+        boolean autocompleteEnabled,
+        int autocompleteMaxInputLength,
+        String emojiGenerationPrompt,
+        String autocompleteGenerationPrompt,
+        String imagePromptGenerationPrompt,
+        String voiceModePromptOverride,
+        int autocompleteMaxOutputTokens,
+        int defaultMaxOutputTokens
 ) {
 
     private static final Logger log =
@@ -40,9 +48,13 @@ public record BackgroundTaskConfig(
 
     static final boolean DEFAULT_AUTO_TITLING_ENABLED = true;
     static final boolean DEFAULT_FOLLOW_UP_ENABLED = true;
+    static final boolean DEFAULT_AUTOCOMPLETE_ENABLED = false;
     static final int DEFAULT_SYNC_TIMEOUT_SECONDS = 5;
     static final int DEFAULT_TITLE_MAX_TOKENS = 100;
     static final int DEFAULT_FOLLOW_UP_MAX_TOKENS = 200;
+    static final int DEFAULT_AUTOCOMPLETE_MAX_INPUT_LENGTH = -1;
+    static final int DEFAULT_AUTOCOMPLETE_MAX_TOKENS = 500;
+    static final int DEFAULT_MAX_OUTPUT_TOKENS = 200;
 
     static final String DEFAULT_TITLE_PROMPT = """
             You generate short conversation titles.
@@ -69,6 +81,39 @@ public record BackgroundTaskConfig(
             - Do not repeat what was already discussed
             - Do not ask meta questions about the conversation itself""";
 
+    static final String DEFAULT_EMOJI_PROMPT = """
+            You select a single emoji that captures the tone or topic of a message.
+
+            Rules:
+            - Output exactly one emoji character and nothing else
+            - No text, no quotes, no whitespace around the emoji
+            - Choose an emoji that reflects the emotion, subject, or action in the text
+            - Prefer common, widely-supported emoji
+            - When uncertain, choose a broadly positive or neutral emoji""";
+
+    static final String DEFAULT_AUTOCOMPLETE_PROMPT = """
+            You continue the user's partially typed message naturally.
+
+            Rules:
+            - Output only the continuation text, never repeat the input
+            - Do not answer questions — complete the sentence as the user would
+            - Match the user's tone, language, and writing style
+            - Keep the continuation short and natural, one to two sentences at most
+            - Do not add greetings, sign-offs, or meta-commentary
+            - If the input is a complete thought, output nothing""";
+
+    static final String DEFAULT_IMAGE_PROMPT_PROMPT = """
+            You transform a user's description into an optimized image generation prompt.
+
+            Rules:
+            - Output a single descriptive prompt suitable for an image generation model
+            - Include relevant details about style, composition, lighting, and mood
+            - Do not include negative prompts or technical parameters
+            - Do not wrap the output in quotes or markdown
+            - Use vivid, specific language
+            - Keep the prompt under 200 words
+            - Preserve the user's core intent while enriching with visual details""";
+
     static final String FIELD_AUTO_TITLING_ENABLED = "autoTitlingEnabled";
     static final String FIELD_LOCAL_TASK_MODEL = "localTaskModel";
     static final String FIELD_EXTERNAL_TASK_MODEL = "externalTaskModel";
@@ -80,6 +125,20 @@ public record BackgroundTaskConfig(
             "followUpGenerationPrompt";
     static final String FIELD_FOLLOW_UP_MAX_OUTPUT_TOKENS =
             "followUpSuggestionMaxOutputTokens";
+    static final String FIELD_AUTOCOMPLETE_ENABLED = "autocompleteEnabled";
+    static final String FIELD_AUTOCOMPLETE_MAX_INPUT_LENGTH =
+            "autocompleteMaxInputLength";
+    static final String FIELD_EMOJI_GENERATION_PROMPT = "emojiGenerationPrompt";
+    static final String FIELD_AUTOCOMPLETE_GENERATION_PROMPT =
+            "autocompleteGenerationPrompt";
+    static final String FIELD_IMAGE_PROMPT_GENERATION_PROMPT =
+            "imagePromptGenerationPrompt";
+    static final String FIELD_VOICE_MODE_PROMPT_OVERRIDE =
+            "voiceModePromptOverride";
+    static final String FIELD_AUTOCOMPLETE_MAX_OUTPUT_TOKENS =
+            "autocompleteMaxOutputTokens";
+    static final String FIELD_DEFAULT_MAX_OUTPUT_TOKENS =
+            "defaultMaxOutputTokens";
 
     static BackgroundTaskConfig resolve(AdminConfigService adminConfigService,
                                         ObjectMapper objectMapper) {
@@ -105,7 +164,23 @@ public record BackgroundTaskConfig(
                     textOr(config, FIELD_FOLLOW_UP_GENERATION_PROMPT,
                             DEFAULT_FOLLOW_UP_PROMPT),
                     intOr(config, FIELD_FOLLOW_UP_MAX_OUTPUT_TOKENS,
-                            DEFAULT_FOLLOW_UP_MAX_TOKENS));
+                            DEFAULT_FOLLOW_UP_MAX_TOKENS),
+                    booleanOr(config, FIELD_AUTOCOMPLETE_ENABLED,
+                            DEFAULT_AUTOCOMPLETE_ENABLED),
+                    intOrAllowNegative(config,
+                            FIELD_AUTOCOMPLETE_MAX_INPUT_LENGTH,
+                            DEFAULT_AUTOCOMPLETE_MAX_INPUT_LENGTH),
+                    textOr(config, FIELD_EMOJI_GENERATION_PROMPT,
+                            DEFAULT_EMOJI_PROMPT),
+                    textOr(config, FIELD_AUTOCOMPLETE_GENERATION_PROMPT,
+                            DEFAULT_AUTOCOMPLETE_PROMPT),
+                    textOr(config, FIELD_IMAGE_PROMPT_GENERATION_PROMPT,
+                            DEFAULT_IMAGE_PROMPT_PROMPT),
+                    textOrNull(config, FIELD_VOICE_MODE_PROMPT_OVERRIDE),
+                    intOr(config, FIELD_AUTOCOMPLETE_MAX_OUTPUT_TOKENS,
+                            DEFAULT_AUTOCOMPLETE_MAX_TOKENS),
+                    intOr(config, FIELD_DEFAULT_MAX_OUTPUT_TOKENS,
+                            DEFAULT_MAX_OUTPUT_TOKENS));
         } catch (Exception e) {
             log.warn("Failed to resolve background task config, "
                     + "using defaults: {}", e.getMessage());
@@ -123,7 +198,15 @@ public record BackgroundTaskConfig(
                 DEFAULT_TITLE_MAX_TOKENS,
                 DEFAULT_FOLLOW_UP_ENABLED,
                 DEFAULT_FOLLOW_UP_PROMPT,
-                DEFAULT_FOLLOW_UP_MAX_TOKENS);
+                DEFAULT_FOLLOW_UP_MAX_TOKENS,
+                DEFAULT_AUTOCOMPLETE_ENABLED,
+                DEFAULT_AUTOCOMPLETE_MAX_INPUT_LENGTH,
+                DEFAULT_EMOJI_PROMPT,
+                DEFAULT_AUTOCOMPLETE_PROMPT,
+                DEFAULT_IMAGE_PROMPT_PROMPT,
+                null,
+                DEFAULT_AUTOCOMPLETE_MAX_TOKENS,
+                DEFAULT_MAX_OUTPUT_TOKENS);
     }
 
     private static boolean booleanOr(JsonNode node, String field,
@@ -155,6 +238,15 @@ public record BackgroundTaskConfig(
         if (child != null && child.isNumber()) {
             int value = child.intValue();
             return value > 0 ? value : defaultValue;
+        }
+        return defaultValue;
+    }
+
+    private static int intOrAllowNegative(JsonNode node, String field,
+                                           int defaultValue) {
+        JsonNode child = node.get(field);
+        if (child != null && child.isNumber()) {
+            return child.intValue();
         }
         return defaultValue;
     }

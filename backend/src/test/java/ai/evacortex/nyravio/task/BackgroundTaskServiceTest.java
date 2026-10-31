@@ -303,7 +303,9 @@ class BackgroundTaskServiceTest {
         BackgroundTaskConfig config = new BackgroundTaskConfig(
                 true, "local-model", "external-model",
                 "prompt", 5, 100,
-                true, "follow-up prompt", 200);
+                true, "follow-up prompt", 200,
+                false, -1, "emoji", "autocomplete", "image",
+                null, 500, 200);
 
         assertThat(BackgroundTaskService.resolveModel(config, "chat-model"))
                 .isEqualTo("local-model");
@@ -314,7 +316,9 @@ class BackgroundTaskServiceTest {
         BackgroundTaskConfig config = new BackgroundTaskConfig(
                 true, null, "external-model",
                 "prompt", 5, 100,
-                true, "follow-up prompt", 200);
+                true, "follow-up prompt", 200,
+                false, -1, "emoji", "autocomplete", "image",
+                null, 500, 200);
 
         assertThat(BackgroundTaskService.resolveModel(config, "chat-model"))
                 .isEqualTo("external-model");
@@ -324,7 +328,9 @@ class BackgroundTaskServiceTest {
     void resolveModelFallsToChatModel() {
         BackgroundTaskConfig config = new BackgroundTaskConfig(
                 true, null, null, "prompt", 5, 100,
-                true, "follow-up prompt", 200);
+                true, "follow-up prompt", 200,
+                false, -1, "emoji", "autocomplete", "image",
+                null, 500, 200);
 
         assertThat(BackgroundTaskService.resolveModel(config, "chat-model"))
                 .isEqualTo("chat-model");
@@ -334,7 +340,9 @@ class BackgroundTaskServiceTest {
     void resolveModelNullWhenNoneConfigured() {
         BackgroundTaskConfig config = new BackgroundTaskConfig(
                 true, null, null, "prompt", 5, 100,
-                true, "follow-up prompt", 200);
+                true, "follow-up prompt", 200,
+                false, -1, "emoji", "autocomplete", "image",
+                null, 500, 200);
 
         assertThat(BackgroundTaskService.resolveModel(config, null)).isNull();
     }
@@ -614,6 +622,344 @@ class BackgroundTaskServiceTest {
                         nullContent, blankContent));
 
         assertThat(result).isNull();
+    }
+
+    // --- Emoji reaction tests ---
+
+    @Test
+    void emojiReactionHappyPath() {
+        setupDefaultConfig();
+        setupLlmResponse("\uD83D\uDE80");
+
+        String emoji = service.generateEmojiReaction(
+                "I just deployed to production!",
+                TENANT_ID, CHAT_MODEL_ID);
+
+        assertThat(emoji).isEqualTo("\uD83D\uDE80");
+    }
+
+    @Test
+    void emojiReactionNullInputReturnsFallback() {
+        String emoji = service.generateEmojiReaction(
+                null, TENANT_ID, CHAT_MODEL_ID);
+
+        assertThat(emoji).isEqualTo(BackgroundTaskService.FALLBACK_EMOJI);
+        verify(completionService, never()).complete(any());
+    }
+
+    @Test
+    void emojiReactionBlankInputReturnsFallback() {
+        String emoji = service.generateEmojiReaction(
+                "  ", TENANT_ID, CHAT_MODEL_ID);
+
+        assertThat(emoji).isEqualTo(BackgroundTaskService.FALLBACK_EMOJI);
+        verify(completionService, never()).complete(any());
+    }
+
+    @Test
+    void emojiReactionNoModelReturnsFallback() {
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.empty());
+
+        String emoji = service.generateEmojiReaction(
+                "Hello world", TENANT_ID, null);
+
+        assertThat(emoji).isEqualTo(BackgroundTaskService.FALLBACK_EMOJI);
+        verify(completionService, never()).complete(any());
+    }
+
+    @Test
+    void emojiReactionLlmErrorReturnsFallback() {
+        setupDefaultConfig();
+        when(completionService.complete(any()))
+                .thenReturn(Flux.error(
+                        new RuntimeException("Provider unavailable")));
+
+        String emoji = service.generateEmojiReaction(
+                "Hello world", TENANT_ID, CHAT_MODEL_ID);
+
+        assertThat(emoji).isEqualTo(BackgroundTaskService.FALLBACK_EMOJI);
+    }
+
+    @Test
+    void emojiReactionUsesCorrectPrompt() {
+        setupDefaultConfig();
+        setupLlmResponse("\uD83D\uDC4D");
+
+        service.generateEmojiReaction(
+                "Test message", TENANT_ID, CHAT_MODEL_ID);
+
+        ArgumentCaptor<ChatCompletionRequest> captor =
+                ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(completionService).complete(captor.capture());
+
+        ChatCompletionRequest req = captor.getValue();
+        assertThat(req.messages().get(0).content())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_EMOJI_PROMPT);
+        assertThat(req.maxOutputTokens())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_MAX_OUTPUT_TOKENS);
+    }
+
+    @Test
+    void emojiReactionCustomPromptFromConfig() {
+        String customPrompt = "Pick a fun emoji";
+        ObjectNode config = objectMapper.createObjectNode();
+        config.put(BackgroundTaskConfig.FIELD_EMOJI_GENERATION_PROMPT,
+                customPrompt);
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(config));
+        setupLlmResponse("\uD83C\uDF89");
+
+        service.generateEmojiReaction(
+                "Party time!", TENANT_ID, CHAT_MODEL_ID);
+
+        ArgumentCaptor<ChatCompletionRequest> captor =
+                ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(completionService).complete(captor.capture());
+        assertThat(captor.getValue().messages().get(0).content())
+                .isEqualTo(customPrompt);
+    }
+
+    @Test
+    void emojiReactionInvalidOutputReturnsFallback() {
+        setupDefaultConfig();
+        setupLlmResponse("not an emoji at all");
+
+        String emoji = service.generateEmojiReaction(
+                "Test", TENANT_ID, CHAT_MODEL_ID);
+
+        assertThat(emoji).isEqualTo(BackgroundTaskService.FALLBACK_EMOJI);
+    }
+
+    // --- Autocomplete tests ---
+
+    @Test
+    void autocompleteHappyPath() {
+        ObjectNode config = objectMapper.createObjectNode();
+        config.put(BackgroundTaskConfig.FIELD_AUTOCOMPLETE_ENABLED, true);
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(config));
+        setupLlmResponse(" and then we deploy it");
+
+        String result = service.generateAutocomplete(
+                "First we build the app", TENANT_ID, CHAT_MODEL_ID);
+
+        assertThat(result).isEqualTo("and then we deploy it");
+    }
+
+    @Test
+    void autocompleteDisabledReturnsNull() {
+        setupDefaultConfig();
+
+        String result = service.generateAutocomplete(
+                "Hello", TENANT_ID, CHAT_MODEL_ID);
+
+        assertThat(result).isNull();
+        verify(completionService, never()).complete(any());
+    }
+
+    @Test
+    void autocompleteNullInputReturnsNull() {
+        ObjectNode config = objectMapper.createObjectNode();
+        config.put(BackgroundTaskConfig.FIELD_AUTOCOMPLETE_ENABLED, true);
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(config));
+
+        String result = service.generateAutocomplete(
+                null, TENANT_ID, CHAT_MODEL_ID);
+
+        assertThat(result).isNull();
+        verify(completionService, never()).complete(any());
+    }
+
+    @Test
+    void autocompleteNoModelReturnsNull() {
+        ObjectNode config = objectMapper.createObjectNode();
+        config.put(BackgroundTaskConfig.FIELD_AUTOCOMPLETE_ENABLED, true);
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(config));
+
+        String result = service.generateAutocomplete(
+                "Hello", TENANT_ID, null);
+
+        assertThat(result).isNull();
+        verify(completionService, never()).complete(any());
+    }
+
+    @Test
+    void autocompleteLlmErrorReturnsNull() {
+        ObjectNode config = objectMapper.createObjectNode();
+        config.put(BackgroundTaskConfig.FIELD_AUTOCOMPLETE_ENABLED, true);
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(config));
+        when(completionService.complete(any()))
+                .thenReturn(Flux.error(
+                        new RuntimeException("Provider unavailable")));
+
+        String result = service.generateAutocomplete(
+                "Hello world", TENANT_ID, CHAT_MODEL_ID);
+
+        assertThat(result).isNull();
+    }
+
+    @Test
+    void autocompleteMaxInputLengthTruncates() {
+        ObjectNode config = objectMapper.createObjectNode();
+        config.put(BackgroundTaskConfig.FIELD_AUTOCOMPLETE_ENABLED, true);
+        config.put(BackgroundTaskConfig.FIELD_AUTOCOMPLETE_MAX_INPUT_LENGTH, 10);
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(config));
+        setupLlmResponse(" continuation");
+
+        service.generateAutocomplete(
+                "A very long input that exceeds the limit",
+                TENANT_ID, CHAT_MODEL_ID);
+
+        ArgumentCaptor<ChatCompletionRequest> captor =
+                ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(completionService).complete(captor.capture());
+        assertThat(captor.getValue().messages().get(1).content())
+                .hasSize(10)
+                .isEqualTo(" the limit");
+    }
+
+    @Test
+    void autocompleteMaxInputLengthUnlimited() {
+        ObjectNode config = objectMapper.createObjectNode();
+        config.put(BackgroundTaskConfig.FIELD_AUTOCOMPLETE_ENABLED, true);
+        config.put(BackgroundTaskConfig.FIELD_AUTOCOMPLETE_MAX_INPUT_LENGTH, -1);
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(config));
+        String longInput = "A".repeat(5000);
+        setupLlmResponse(" continuation");
+
+        service.generateAutocomplete(
+                longInput, TENANT_ID, CHAT_MODEL_ID);
+
+        ArgumentCaptor<ChatCompletionRequest> captor =
+                ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(completionService).complete(captor.capture());
+        assertThat(captor.getValue().messages().get(1).content())
+                .hasSize(5000);
+    }
+
+    @Test
+    void autocompleteUsesCorrectPromptAndMaxTokens() {
+        ObjectNode config = objectMapper.createObjectNode();
+        config.put(BackgroundTaskConfig.FIELD_AUTOCOMPLETE_ENABLED, true);
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(config));
+        setupLlmResponse(" continuation");
+
+        service.generateAutocomplete(
+                "Hello", TENANT_ID, CHAT_MODEL_ID);
+
+        ArgumentCaptor<ChatCompletionRequest> captor =
+                ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(completionService).complete(captor.capture());
+
+        ChatCompletionRequest req = captor.getValue();
+        assertThat(req.messages().get(0).content())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_AUTOCOMPLETE_PROMPT);
+        assertThat(req.maxOutputTokens())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_AUTOCOMPLETE_MAX_TOKENS);
+    }
+
+    // --- Image prompt tests ---
+
+    @Test
+    void imagePromptHappyPath() {
+        setupDefaultConfig();
+        setupLlmResponse("A vibrant sunset over misty mountains");
+
+        String result = service.generateImagePrompt(
+                "sunset over mountains", TENANT_ID, CHAT_MODEL_ID);
+
+        assertThat(result)
+                .isEqualTo("A vibrant sunset over misty mountains");
+    }
+
+    @Test
+    void imagePromptNullInputReturnsNull() {
+        String result = service.generateImagePrompt(
+                null, TENANT_ID, CHAT_MODEL_ID);
+
+        assertThat(result).isNull();
+        verify(completionService, never()).complete(any());
+    }
+
+    @Test
+    void imagePromptBlankInputReturnsNull() {
+        String result = service.generateImagePrompt(
+                "  ", TENANT_ID, CHAT_MODEL_ID);
+
+        assertThat(result).isNull();
+        verify(completionService, never()).complete(any());
+    }
+
+    @Test
+    void imagePromptNoModelReturnsNull() {
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.empty());
+
+        String result = service.generateImagePrompt(
+                "A cat", TENANT_ID, null);
+
+        assertThat(result).isNull();
+        verify(completionService, never()).complete(any());
+    }
+
+    @Test
+    void imagePromptLlmErrorReturnsNull() {
+        setupDefaultConfig();
+        when(completionService.complete(any()))
+                .thenReturn(Flux.error(
+                        new RuntimeException("Provider unavailable")));
+
+        String result = service.generateImagePrompt(
+                "A cat", TENANT_ID, CHAT_MODEL_ID);
+
+        assertThat(result).isNull();
+    }
+
+    @Test
+    void imagePromptUsesCorrectPromptAndMaxTokens() {
+        setupDefaultConfig();
+        setupLlmResponse("optimized prompt");
+
+        service.generateImagePrompt(
+                "A cat", TENANT_ID, CHAT_MODEL_ID);
+
+        ArgumentCaptor<ChatCompletionRequest> captor =
+                ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(completionService).complete(captor.capture());
+
+        ChatCompletionRequest req = captor.getValue();
+        assertThat(req.messages().get(0).content())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_IMAGE_PROMPT_PROMPT);
+        assertThat(req.maxOutputTokens())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_MAX_OUTPUT_TOKENS);
+    }
+
+    // --- Voice mode tests ---
+
+    @Test
+    void voiceModePromptNullByDefault() {
+        setupDefaultConfig();
+        assertThat(service.getVoiceModeSystemPrompt(TENANT_ID)).isNull();
+    }
+
+    @Test
+    void voiceModePromptReturnsConfiguredValue() {
+        ObjectNode config = objectMapper.createObjectNode();
+        config.put(BackgroundTaskConfig.FIELD_VOICE_MODE_PROMPT_OVERRIDE,
+                "You are a voice assistant");
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(config));
+
+        String prompt = service.getVoiceModeSystemPrompt(TENANT_ID);
+
+        assertThat(prompt).isEqualTo("You are a voice assistant");
     }
 
     private void setupDefaultConfig() {

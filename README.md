@@ -20,27 +20,31 @@ Yet these pieces are often scattered across providers, applications, and disconn
 
 The goal is not to put every AI feature behind one interface. It is to create a workspace where different capabilities can work together without sacrificing clarity, control, or freedom of choice.
 
-## One workspace. Your way of working.
+## What Nyravio provides
 
 **Choose your models.**
 
-Work with different hosted and local model providers through a unified experience. Model choice should be a configuration decision, not a commitment to an entire ecosystem.
+Work with multiple hosted and local model providers through a unified experience. Switch between OpenAI, Anthropic, Google, and Ollama-compatible providers — or use them all at once. Model choice is a configuration decision, not a commitment to an entire ecosystem.
 
 **Keep context connected.**
 
-Organize conversations into projects, shape responses with instructions, and use personal memory and context management to maintain continuity across work.
+Organize conversations into projects. Shape responses with custom instructions, personal memory, and a budget-aware context engine. Maintain continuity across sessions with persistent memory that follows you, not the thread.
 
 **Bring knowledge into the workflow.**
 
-Work with files and information alongside conversations. Make room for retrieval, source-aware knowledge, and replaceable knowledge integrations.
+Upload documents and let the RAG pipeline turn them into searchable, context-aware knowledge. Automatic chunking, embedding, and vector search bring relevant information into your conversations at the right time.
 
 **Connect tools, retain control.**
 
-Extend the workspace with external services and MCP-compatible tools. Keep permissions and execution boundaries explicit rather than hiding them behind automation.
+Extend the workspace with MCP-compatible tool servers. Manage personal tool integrations with trust levels and approval flows. Keep execution permissions explicit rather than hidden behind automation.
+
+**Automate the routine.**
+
+Background tasks handle the busy work — generating conversation titles, suggesting follow-up questions, selecting emoji reactions, offering autocomplete continuations, and crafting image generation prompts. Each task is configurable and uses whichever model you choose.
 
 **Make it yours.**
 
-Run Nyravio on your own infrastructure. Configure providers, identities, access policies, and integrations according to your environment.
+Run Nyravio on your own infrastructure. Configure providers, identities, access policies, and integrations according to your environment. An admin panel gives operators control over every configurable surface.
 
 ## Designed to stay independent
 
@@ -48,13 +52,40 @@ Nyravio is built around a simple principle: **the workspace should not depend on
 
 Its foundations emphasize:
 
-- **Provider choice** — hosted and local models through replaceable integrations.
-- **Context with structure** — conversations, projects, instructions, and memory as connected parts of the workspace.
-- **Controlled extensibility** — tools and external capabilities with defined interfaces and permissions.
-- **Operational ownership** — self-hosting, configuration, and administrative control.
+- **Provider choice** — hosted and local models through replaceable adapters.
+- **Context with structure** — conversations, projects, instructions, memory, and knowledge as connected parts of the workspace.
+- **Controlled extensibility** — tools and external capabilities with defined interfaces, trust levels, and permissions.
+- **Operational ownership** — self-hosting, per-tenant configuration, and full administrative control.
 - **A coherent experience** — responsive interaction without exposing unnecessary infrastructure complexity.
 
 Nyravio is intended to remain useful on its own. Specialized services and commercial integrations are optional, not prerequisites.
+
+## Architecture
+
+Nyravio combines a **Java 21 / Spring Boot** backend with a **TypeScript / Svelte 5 / SvelteKit** frontend, using **PostgreSQL** for persistence.
+
+**Backend highlights:**
+
+- Multi-provider LLM abstraction with streaming (SSE), tool execution loops, and structured output support
+- Budget-aware context engine with pressure-mode compression and telemetry
+- RAG pipeline: document ingestion, chunking (3 strategies), embedding, vector search (pgvector + JVector embedded mode)
+- Personal memory with keyword-scored retrieval and project scoping
+- MCP 2025-03-26 Streamable HTTP client for external tool servers
+- Trust-gated tool approval with session and persistent trust levels
+- Fine-grained permission model with role defaults, group grants, and SpEL enforcement
+- JWT authentication, MFA/TOTP, federated identity (OIDC + SAML), API keys
+- Realtime event channel (SSE) with tenant-partitioned connections and replay
+- Multi-tenant architecture with operator-scoped admin configuration
+
+**Frontend highlights:**
+
+- Streaming chat with markdown rendering, tool call display, and context usage indicator
+- Model picker with capability filtering, search, and favorites
+- Project workspaces with scoped conversations and membership
+- File upload with drag-and-drop, paste, and inline image preview
+- Command palette with fuzzy search, navigation, and keyboard shortcuts
+- Admin panel with federation, user management, model registry, tool server, and background task configuration
+- Accessible, responsive design with light/dark themes and reduced motion support
 
 ## Get started
 
@@ -79,19 +110,11 @@ Open **http://localhost:8080** to access Nyravio and complete the initial setup.
 
 For configuration details, refer to [.env.example](.env.example) and the deployment configuration in [compose.yaml](compose.yaml).
 
-## Built for extensibility
-
-Nyravio combines a Java and Spring Boot backend with a TypeScript and Svelte frontend, using PostgreSQL for persistence.
-
-The architecture separates the workspace from external AI capabilities, with defined boundaries for model providers, context management, tools, identity, and access control.
-
-The aim is a foundation that is understandable, testable, and practical to extend — without requiring a particular proprietary AI stack.
-
 ## Project status
 
 **Early developer preview.**
 
-Nyravio is under active development. Its current implementation includes the foundations of multi-provider conversations, project context, personal memory, tool integrations, file handling, authentication, permissions, and the web interface.
+Nyravio is under active development. The current implementation includes multi-provider conversations, project workspaces, personal memory, document-backed knowledge retrieval, tool integrations with approval flows, file handling, authentication with MFA and SSO, fine-grained permissions, and a full web interface with admin controls.
 
 Some capabilities and deployment modes are still evolving. APIs and configuration may change before the first stable release.
 

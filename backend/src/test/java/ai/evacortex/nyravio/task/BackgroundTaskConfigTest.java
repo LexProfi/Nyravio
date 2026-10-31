@@ -209,6 +209,150 @@ class BackgroundTaskConfigTest {
     }
 
     @Test
+    void defaultsNewFieldsWhenAbsent() {
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.empty());
+
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        assertThat(config.autocompleteEnabled())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_AUTOCOMPLETE_ENABLED);
+        assertThat(config.autocompleteMaxInputLength())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_AUTOCOMPLETE_MAX_INPUT_LENGTH);
+        assertThat(config.emojiGenerationPrompt())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_EMOJI_PROMPT);
+        assertThat(config.autocompleteGenerationPrompt())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_AUTOCOMPLETE_PROMPT);
+        assertThat(config.imagePromptGenerationPrompt())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_IMAGE_PROMPT_PROMPT);
+        assertThat(config.voiceModePromptOverride()).isNull();
+        assertThat(config.autocompleteMaxOutputTokens())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_AUTOCOMPLETE_MAX_TOKENS);
+        assertThat(config.defaultMaxOutputTokens())
+                .isEqualTo(BackgroundTaskConfig.DEFAULT_MAX_OUTPUT_TOKENS);
+    }
+
+    @Test
+    void autocompleteDisabledByDefault() {
+        BackgroundTaskConfig config = BackgroundTaskConfig.defaults();
+        assertThat(config.autocompleteEnabled()).isFalse();
+    }
+
+    @Test
+    void voiceModePromptOverrideNullByDefault() {
+        BackgroundTaskConfig config = BackgroundTaskConfig.defaults();
+        assertThat(config.voiceModePromptOverride()).isNull();
+    }
+
+    @Test
+    void resolvesAutocompleteFieldsFromAdminConfig() {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put(BackgroundTaskConfig.FIELD_AUTOCOMPLETE_ENABLED, true);
+        node.put(BackgroundTaskConfig.FIELD_AUTOCOMPLETE_MAX_INPUT_LENGTH, 500);
+        node.put(BackgroundTaskConfig.FIELD_AUTOCOMPLETE_GENERATION_PROMPT,
+                "Custom autocomplete prompt");
+        node.put(BackgroundTaskConfig.FIELD_AUTOCOMPLETE_MAX_OUTPUT_TOKENS, 800);
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(node));
+
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        assertThat(config.autocompleteEnabled()).isTrue();
+        assertThat(config.autocompleteMaxInputLength()).isEqualTo(500);
+        assertThat(config.autocompleteGenerationPrompt())
+                .isEqualTo("Custom autocomplete prompt");
+        assertThat(config.autocompleteMaxOutputTokens()).isEqualTo(800);
+    }
+
+    @Test
+    void autocompleteMaxInputLengthNegativeOneAllowed() {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put(BackgroundTaskConfig.FIELD_AUTOCOMPLETE_MAX_INPUT_LENGTH, -1);
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(node));
+
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        assertThat(config.autocompleteMaxInputLength()).isEqualTo(-1);
+    }
+
+    @Test
+    void autocompleteMaxInputLengthZeroAllowed() {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put(BackgroundTaskConfig.FIELD_AUTOCOMPLETE_MAX_INPUT_LENGTH, 0);
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(node));
+
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        assertThat(config.autocompleteMaxInputLength()).isEqualTo(0);
+    }
+
+    @Test
+    void voiceModePromptOverrideSetFromConfig() {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put(BackgroundTaskConfig.FIELD_VOICE_MODE_PROMPT_OVERRIDE,
+                "You are a voice assistant");
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(node));
+
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        assertThat(config.voiceModePromptOverride())
+                .isEqualTo("You are a voice assistant");
+    }
+
+    @Test
+    void voiceModePromptOverrideBlankBecomesNull() {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put(BackgroundTaskConfig.FIELD_VOICE_MODE_PROMPT_OVERRIDE, "   ");
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(node));
+
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        assertThat(config.voiceModePromptOverride()).isNull();
+    }
+
+    @Test
+    void defaultMaxOutputTokensResolves() {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put(BackgroundTaskConfig.FIELD_DEFAULT_MAX_OUTPUT_TOKENS, 300);
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(node));
+
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        assertThat(config.defaultMaxOutputTokens()).isEqualTo(300);
+    }
+
+    @Test
+    void resolvesEmojiAndImagePromptFromConfig() {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put(BackgroundTaskConfig.FIELD_EMOJI_GENERATION_PROMPT,
+                "Custom emoji prompt");
+        node.put(BackgroundTaskConfig.FIELD_IMAGE_PROMPT_GENERATION_PROMPT,
+                "Custom image prompt");
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(node));
+
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        assertThat(config.emojiGenerationPrompt())
+                .isEqualTo("Custom emoji prompt");
+        assertThat(config.imagePromptGenerationPrompt())
+                .isEqualTo("Custom image prompt");
+    }
+
+    @Test
     void wrongTypedValuesKeepDefaults() {
         ObjectNode node = objectMapper.createObjectNode();
         node.put(BackgroundTaskConfig.FIELD_AUTO_TITLING_ENABLED, "not-a-boolean");

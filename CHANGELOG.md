@@ -26,7 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 - **User preferences**: Custom instructions, response style (verbosity, formality, code style), preferred language.
 - **File storage**: Local filesystem with atomic writes, content-type detection (magic bytes + extension), path traversal protection.
 - **File upload API**: Multipart upload (100 MB limit), paginated listing, binary download, soft-delete, message attachments.
-- **Background tasks**: Auto-title generation (sync + async), model selection priority, fallback chain.
+- **Background tasks**: Six LLM-backed task types — auto-titling, follow-up suggestions, emoji reaction, autocomplete, image prompt generation, voice mode system prompt — with configurable prompts, model selection priority, and per-task output parsing.
 - **Chat completion handler**: Message persistence, auto-title trigger, attachment wiring.
 - **Realtime events**: SSE-based server-to-client push, tenant-partitioned connections, event buffering with replay, heartbeat.
 - **Health and observability**: Liveness/readiness probes, Prometheus metrics with cardinality control, structured logging, lifecycle webhooks, startup validation.

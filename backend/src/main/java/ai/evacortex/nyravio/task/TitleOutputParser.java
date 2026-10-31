@@ -88,14 +88,7 @@ public final class TitleOutputParser {
     }
 
     private static String stripSurroundingQuotes(String text) {
-        if (text.length() >= 2) {
-            char first = text.charAt(0);
-            char last = text.charAt(text.length() - 1);
-            if ((first == '"' && last == '"') || (first == '\'' && last == '\'')) {
-                return text.substring(1, text.length() - 1);
-            }
-        }
-        return text;
+        return OutputParserUtils.stripSurroundingQuotes(text);
     }
 
     private static String capitalizeFirst(String text) {

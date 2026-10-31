@@ -28,7 +28,18 @@
 		externalTaskModel: undefined,
 		titleGenerationPrompt: undefined,
 		syncTimeoutSeconds: 5,
-		titleMaxOutputTokens: 100
+		titleMaxOutputTokens: 100,
+		followUpSuggestionsEnabled: true,
+		followUpGenerationPrompt: undefined,
+		followUpSuggestionMaxOutputTokens: 200,
+		autocompleteEnabled: false,
+		autocompleteMaxInputLength: -1,
+		emojiGenerationPrompt: undefined,
+		autocompleteGenerationPrompt: undefined,
+		imagePromptGenerationPrompt: undefined,
+		voiceModePromptOverride: undefined,
+		autocompleteMaxOutputTokens: 500,
+		defaultMaxOutputTokens: 200
 	};
 
 	let loading = $state(true);
@@ -41,6 +52,19 @@
 	let titleGenerationPrompt = $state('');
 	let syncTimeoutSeconds = $state(String(DEFAULTS.syncTimeoutSeconds));
 	let titleMaxOutputTokens = $state(String(DEFAULTS.titleMaxOutputTokens));
+	let followUpSuggestionsEnabled = $state(DEFAULTS.followUpSuggestionsEnabled!);
+	let followUpGenerationPrompt = $state('');
+	let followUpSuggestionMaxOutputTokens = $state(
+		String(DEFAULTS.followUpSuggestionMaxOutputTokens)
+	);
+	let autocompleteEnabled = $state(DEFAULTS.autocompleteEnabled!);
+	let autocompleteMaxInputLength = $state(String(DEFAULTS.autocompleteMaxInputLength));
+	let emojiGenerationPrompt = $state('');
+	let autocompleteGenerationPrompt = $state('');
+	let imagePromptGenerationPrompt = $state('');
+	let voiceModePromptOverride = $state('');
+	let autocompleteMaxOutputTokens = $state(String(DEFAULTS.autocompleteMaxOutputTokens));
+	let defaultMaxOutputTokens = $state(String(DEFAULTS.defaultMaxOutputTokens));
 
 	let serverSnapshot = $state('');
 
@@ -51,7 +75,18 @@
 			externalTaskModel,
 			titleGenerationPrompt,
 			syncTimeoutSeconds,
-			titleMaxOutputTokens
+			titleMaxOutputTokens,
+			followUpSuggestionsEnabled,
+			followUpGenerationPrompt,
+			followUpSuggestionMaxOutputTokens,
+			autocompleteEnabled,
+			autocompleteMaxInputLength,
+			emojiGenerationPrompt,
+			autocompleteGenerationPrompt,
+			imagePromptGenerationPrompt,
+			voiceModePromptOverride,
+			autocompleteMaxOutputTokens,
+			defaultMaxOutputTokens
 		})
 	);
 
@@ -85,13 +120,42 @@
 		titleGenerationPrompt = cfg.titleGenerationPrompt ?? '';
 		syncTimeoutSeconds = String(cfg.syncTimeoutSeconds ?? DEFAULTS.syncTimeoutSeconds);
 		titleMaxOutputTokens = String(cfg.titleMaxOutputTokens ?? DEFAULTS.titleMaxOutputTokens);
+		followUpSuggestionsEnabled =
+			cfg.followUpSuggestionsEnabled ?? DEFAULTS.followUpSuggestionsEnabled!;
+		followUpGenerationPrompt = cfg.followUpGenerationPrompt ?? '';
+		followUpSuggestionMaxOutputTokens = String(
+			cfg.followUpSuggestionMaxOutputTokens ?? DEFAULTS.followUpSuggestionMaxOutputTokens
+		);
+		autocompleteEnabled = cfg.autocompleteEnabled ?? DEFAULTS.autocompleteEnabled!;
+		autocompleteMaxInputLength = String(
+			cfg.autocompleteMaxInputLength ?? DEFAULTS.autocompleteMaxInputLength
+		);
+		emojiGenerationPrompt = cfg.emojiGenerationPrompt ?? '';
+		autocompleteGenerationPrompt = cfg.autocompleteGenerationPrompt ?? '';
+		imagePromptGenerationPrompt = cfg.imagePromptGenerationPrompt ?? '';
+		voiceModePromptOverride = cfg.voiceModePromptOverride ?? '';
+		autocompleteMaxOutputTokens = String(
+			cfg.autocompleteMaxOutputTokens ?? DEFAULTS.autocompleteMaxOutputTokens
+		);
+		defaultMaxOutputTokens = String(cfg.defaultMaxOutputTokens ?? DEFAULTS.defaultMaxOutputTokens);
 		serverSnapshot = JSON.stringify({
 			autoTitlingEnabled,
 			localTaskModel,
 			externalTaskModel,
 			titleGenerationPrompt,
 			syncTimeoutSeconds,
-			titleMaxOutputTokens
+			titleMaxOutputTokens,
+			followUpSuggestionsEnabled,
+			followUpGenerationPrompt,
+			followUpSuggestionMaxOutputTokens,
+			autocompleteEnabled,
+			autocompleteMaxInputLength,
+			emojiGenerationPrompt,
+			autocompleteGenerationPrompt,
+			imagePromptGenerationPrompt,
+			voiceModePromptOverride,
+			autocompleteMaxOutputTokens,
+			defaultMaxOutputTokens
 		});
 	}
 
@@ -105,12 +169,39 @@
 		try {
 			const value: BackgroundTasksConfig = {
 				autoTitlingEnabled,
+				followUpSuggestionsEnabled,
+				autocompleteEnabled,
 				syncTimeoutSeconds: parsePositiveInt(syncTimeoutSeconds, DEFAULTS.syncTimeoutSeconds!),
-				titleMaxOutputTokens: parsePositiveInt(titleMaxOutputTokens, DEFAULTS.titleMaxOutputTokens!)
+				titleMaxOutputTokens: parsePositiveInt(
+					titleMaxOutputTokens,
+					DEFAULTS.titleMaxOutputTokens!
+				),
+				followUpSuggestionMaxOutputTokens: parsePositiveInt(
+					followUpSuggestionMaxOutputTokens,
+					DEFAULTS.followUpSuggestionMaxOutputTokens!
+				),
+				autocompleteMaxInputLength: parseInt(autocompleteMaxInputLength, 10) || -1,
+				autocompleteMaxOutputTokens: parsePositiveInt(
+					autocompleteMaxOutputTokens,
+					DEFAULTS.autocompleteMaxOutputTokens!
+				),
+				defaultMaxOutputTokens: parsePositiveInt(
+					defaultMaxOutputTokens,
+					DEFAULTS.defaultMaxOutputTokens!
+				)
 			};
 			if (localTaskModel.trim()) value.localTaskModel = localTaskModel.trim();
 			if (externalTaskModel.trim()) value.externalTaskModel = externalTaskModel.trim();
 			if (titleGenerationPrompt.trim()) value.titleGenerationPrompt = titleGenerationPrompt.trim();
+			if (followUpGenerationPrompt.trim())
+				value.followUpGenerationPrompt = followUpGenerationPrompt.trim();
+			if (emojiGenerationPrompt.trim()) value.emojiGenerationPrompt = emojiGenerationPrompt.trim();
+			if (autocompleteGenerationPrompt.trim())
+				value.autocompleteGenerationPrompt = autocompleteGenerationPrompt.trim();
+			if (imagePromptGenerationPrompt.trim())
+				value.imagePromptGenerationPrompt = imagePromptGenerationPrompt.trim();
+			if (voiceModePromptOverride.trim())
+				value.voiceModePromptOverride = voiceModePromptOverride.trim();
 
 			const entry = await adminApi.writeConfig<BackgroundTasksConfig>(CONFIG_KEY, { value });
 			applyValues(entry.value);
@@ -139,17 +230,7 @@
 	{:else}
 		<div class="config-form">
 			<div class="form-section">
-				<h4 class="form-section-title">Title generation</h4>
-
-				<div class="form-row form-row-toggle">
-					<label class="toggle-label">
-						<input type="checkbox" bind:checked={autoTitlingEnabled} />
-						<span class="toggle-text">Auto-titling enabled</span>
-					</label>
-					<p class="form-hint">
-						Automatically generate conversation titles using AI when a conversation starts.
-					</p>
-				</div>
+				<h4 class="form-section-title">Model selection</h4>
 
 				<div class="form-row">
 					<label class="form-label" for="bt-local-model">Local task model</label>
@@ -181,7 +262,198 @@
 			</div>
 
 			<div class="form-section">
-				<h4 class="form-section-title">Generation parameters</h4>
+				<h4 class="form-section-title">Title generation</h4>
+
+				<div class="form-row form-row-toggle">
+					<label class="toggle-label">
+						<input type="checkbox" bind:checked={autoTitlingEnabled} />
+						<span class="toggle-text">Auto-titling enabled</span>
+					</label>
+					<p class="form-hint">
+						Automatically generate conversation titles using AI when a conversation starts.
+					</p>
+				</div>
+
+				<div class="form-row">
+					<label class="form-label" for="bt-title-max-tokens">Title max output tokens</label>
+					<input
+						id="bt-title-max-tokens"
+						class="form-input form-input-narrow"
+						type="number"
+						min="1"
+						max="4096"
+						bind:value={titleMaxOutputTokens}
+					/>
+				</div>
+
+				<div class="form-row">
+					<label class="form-label" for="bt-title-prompt">Title generation prompt</label>
+					<textarea
+						id="bt-title-prompt"
+						class="form-textarea"
+						rows="5"
+						placeholder="Custom prompt for generating conversation titles..."
+						bind:value={titleGenerationPrompt}></textarea>
+					<p class="form-hint">
+						Override the default system prompt used for title generation. Leave empty to use the
+						built-in prompt.
+					</p>
+				</div>
+			</div>
+
+			<div class="form-section">
+				<h4 class="form-section-title">Follow-up suggestions</h4>
+
+				<div class="form-row form-row-toggle">
+					<label class="toggle-label">
+						<input type="checkbox" bind:checked={followUpSuggestionsEnabled} />
+						<span class="toggle-text">Follow-up suggestions enabled</span>
+					</label>
+					<p class="form-hint">
+						Generate follow-up question suggestions after each assistant reply.
+					</p>
+				</div>
+
+				<div class="form-row">
+					<label class="form-label" for="bt-followup-max-tokens">Follow-up max output tokens</label>
+					<input
+						id="bt-followup-max-tokens"
+						class="form-input form-input-narrow"
+						type="number"
+						min="1"
+						max="4096"
+						bind:value={followUpSuggestionMaxOutputTokens}
+					/>
+				</div>
+
+				<div class="form-row">
+					<label class="form-label" for="bt-followup-prompt">Follow-up generation prompt</label>
+					<textarea
+						id="bt-followup-prompt"
+						class="form-textarea"
+						rows="5"
+						placeholder="Custom prompt for generating follow-up suggestions..."
+						bind:value={followUpGenerationPrompt}></textarea>
+					<p class="form-hint">
+						Override the default system prompt used for follow-up suggestion generation. Leave empty
+						to use the built-in prompt.
+					</p>
+				</div>
+			</div>
+
+			<div class="form-section">
+				<h4 class="form-section-title">Emoji reaction</h4>
+
+				<div class="form-row">
+					<label class="form-label" for="bt-emoji-prompt">Emoji generation prompt</label>
+					<textarea
+						id="bt-emoji-prompt"
+						class="form-textarea"
+						rows="4"
+						placeholder="Custom prompt for selecting emoji reactions..."
+						bind:value={emojiGenerationPrompt}></textarea>
+					<p class="form-hint">
+						Override the default system prompt used for emoji reaction selection. Leave empty to use
+						the built-in prompt.
+					</p>
+				</div>
+			</div>
+
+			<div class="form-section">
+				<h4 class="form-section-title">Autocomplete</h4>
+
+				<div class="form-row form-row-toggle">
+					<label class="toggle-label">
+						<input type="checkbox" bind:checked={autocompleteEnabled} />
+						<span class="toggle-text">Autocomplete enabled</span>
+					</label>
+					<p class="form-hint">
+						Enable AI-powered autocomplete in the message composer. Off by default due to higher
+						call rate and cost impact.
+					</p>
+				</div>
+
+				<div class="form-row-pair">
+					<div class="form-row">
+						<label class="form-label" for="bt-autocomplete-max-input">Max input length</label>
+						<input
+							id="bt-autocomplete-max-input"
+							class="form-input form-input-narrow"
+							type="number"
+							min="-1"
+							bind:value={autocompleteMaxInputLength}
+						/>
+						<p class="form-hint">Max characters sent to the model. -1 for unlimited.</p>
+					</div>
+
+					<div class="form-row">
+						<label class="form-label" for="bt-autocomplete-max-tokens">Max output tokens</label>
+						<input
+							id="bt-autocomplete-max-tokens"
+							class="form-input form-input-narrow"
+							type="number"
+							min="1"
+							max="4096"
+							bind:value={autocompleteMaxOutputTokens}
+						/>
+					</div>
+				</div>
+
+				<div class="form-row">
+					<label class="form-label" for="bt-autocomplete-prompt"
+						>Autocomplete generation prompt</label
+					>
+					<textarea
+						id="bt-autocomplete-prompt"
+						class="form-textarea"
+						rows="5"
+						placeholder="Custom prompt for autocomplete continuations..."
+						bind:value={autocompleteGenerationPrompt}></textarea>
+					<p class="form-hint">
+						Override the default system prompt used for autocomplete. Leave empty to use the
+						built-in prompt.
+					</p>
+				</div>
+			</div>
+
+			<div class="form-section">
+				<h4 class="form-section-title">Image prompt generation</h4>
+
+				<div class="form-row">
+					<label class="form-label" for="bt-image-prompt">Image prompt generation prompt</label>
+					<textarea
+						id="bt-image-prompt"
+						class="form-textarea"
+						rows="5"
+						placeholder="Custom prompt for transforming descriptions into image generation prompts..."
+						bind:value={imagePromptGenerationPrompt}></textarea>
+					<p class="form-hint">
+						Override the default system prompt used for image prompt generation. Leave empty to use
+						the built-in prompt.
+					</p>
+				</div>
+			</div>
+
+			<div class="form-section">
+				<h4 class="form-section-title">Voice mode</h4>
+
+				<div class="form-row">
+					<label class="form-label" for="bt-voice-prompt">Voice mode system prompt</label>
+					<textarea
+						id="bt-voice-prompt"
+						class="form-textarea"
+						rows="5"
+						placeholder="Custom system prompt for voice conversations..."
+						bind:value={voiceModePromptOverride}></textarea>
+					<p class="form-hint">
+						When set, replaces the normal system prompt during voice conversations. Leave empty to
+						use the standard chat system prompt in voice mode.
+					</p>
+				</div>
+			</div>
+
+			<div class="form-section">
+				<h4 class="form-section-title">General parameters</h4>
 
 				<div class="form-row-pair">
 					<div class="form-row">
@@ -197,30 +469,17 @@
 					</div>
 
 					<div class="form-row">
-						<label class="form-label" for="bt-max-tokens">Max output tokens</label>
+						<label class="form-label" for="bt-default-max-tokens">Default max output tokens</label>
 						<input
-							id="bt-max-tokens"
+							id="bt-default-max-tokens"
 							class="form-input form-input-narrow"
 							type="number"
 							min="1"
 							max="4096"
-							bind:value={titleMaxOutputTokens}
+							bind:value={defaultMaxOutputTokens}
 						/>
+						<p class="form-hint">Used for emoji reaction and image prompt tasks.</p>
 					</div>
-				</div>
-
-				<div class="form-row">
-					<label class="form-label" for="bt-prompt">Title generation prompt</label>
-					<textarea
-						id="bt-prompt"
-						class="form-textarea"
-						rows="5"
-						placeholder="Custom prompt for generating conversation titles..."
-						bind:value={titleGenerationPrompt}></textarea>
-					<p class="form-hint">
-						Override the default system prompt used for title generation. Leave empty to use the
-						built-in prompt.
-					</p>
 				</div>
 			</div>
 

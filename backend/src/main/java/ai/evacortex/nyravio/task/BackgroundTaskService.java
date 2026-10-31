@@ -52,6 +52,7 @@ public class BackgroundTaskService {
     static final int FOLLOW_UP_CONTEXT_PAGE_SIZE = 6;
     static final int FALLBACK_TITLE_MAX_LENGTH =
             TitleOutputParser.TITLE_MAX_LENGTH;
+    static final String FALLBACK_EMOJI = EmojiOutputParser.FALLBACK_EMOJI;
 
     private static final Logger log =
             LoggerFactory.getLogger(BackgroundTaskService.class);
@@ -108,7 +109,9 @@ public class BackgroundTaskService {
             return null;
         }
 
-        String rawTitle = callLlmForTitle(config, modelId, conversationContent);
+        String rawTitle = callLlm(config.titleGenerationPrompt(),
+                config.titleMaxOutputTokens(), conversationContent,
+                config.syncTimeoutSeconds(), modelId, "title generation");
         if (rawTitle == null || rawTitle.isBlank()) {
             String firstUserContent =
                     extractFirstUserContent(messages);
@@ -194,48 +197,105 @@ public class BackgroundTaskService {
             return List.of();
         }
 
-        String rawOutput = callLlmForFollowUp(
-                config, modelId, conversationContent);
+        String rawOutput = callLlm(config.followUpGenerationPrompt(),
+                config.followUpSuggestionMaxOutputTokens(),
+                conversationContent, config.syncTimeoutSeconds(),
+                modelId, "follow-up generation");
         return FollowUpOutputParser.parse(rawOutput, objectMapper);
     }
 
-    private String callLlmForFollowUp(BackgroundTaskConfig config,
-                                       String modelId,
-                                       String userContent) {
-        List<MessageEntry> messages = List.of(
-                new MessageEntry(LlmRole.SYSTEM,
-                        config.followUpGenerationPrompt(), null, null),
-                new MessageEntry(LlmRole.USER,
-                        userContent, null, null));
+    public String generateEmojiReaction(String messageText,
+                                       String tenantId,
+                                       String chatModelId) {
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
 
-        ChatCompletionRequest request = new ChatCompletionRequest(
-                modelId, messages, true,
-                new SamplingParameters(DEFAULT_TEMPERATURE,
-                        null, null, null, null, null),
-                config.followUpSuggestionMaxOutputTokens(),
-                null, null, null, null, null, null);
-
-        try {
-            return completionService.complete(request)
-                    .ofType(StreamEvent.ContentDelta.class)
-                    .map(StreamEvent.ContentDelta::text)
-                    .filter(Objects::nonNull)
-                    .collect(Collectors.joining())
-                    .block(Duration.ofSeconds(
-                            config.syncTimeoutSeconds()));
-        } catch (Exception e) {
-            log.warn("LLM follow-up generation call failed: {}",
-                    e.getMessage());
-            return null;
+        if (messageText == null || messageText.isBlank()) {
+            return FALLBACK_EMOJI;
         }
+
+        String modelId = resolveModel(config, chatModelId);
+        if (modelId == null) {
+            return FALLBACK_EMOJI;
+        }
+
+        String rawOutput = callLlm(config.emojiGenerationPrompt(),
+                config.defaultMaxOutputTokens(), messageText,
+                config.syncTimeoutSeconds(), modelId,
+                "emoji generation");
+        String emoji = EmojiOutputParser.parse(rawOutput);
+        return emoji != null ? emoji : FALLBACK_EMOJI;
     }
 
-    private String callLlmForTitle(BackgroundTaskConfig config,
-                                   String modelId,
-                                   String userContent) {
+    public String generateAutocomplete(String userInput,
+                                       String tenantId,
+                                       String chatModelId) {
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        if (!config.autocompleteEnabled()) {
+            return null;
+        }
+
+        if (userInput == null || userInput.isBlank()) {
+            return null;
+        }
+
+        String truncatedInput = userInput;
+        int maxLen = config.autocompleteMaxInputLength();
+        if (maxLen > 0 && userInput.length() > maxLen) {
+            truncatedInput = userInput.substring(
+                    userInput.length() - maxLen);
+        }
+
+        String modelId = resolveModel(config, chatModelId);
+        if (modelId == null) {
+            return null;
+        }
+
+        String rawOutput = callLlm(
+                config.autocompleteGenerationPrompt(),
+                config.autocompleteMaxOutputTokens(), truncatedInput,
+                config.syncTimeoutSeconds(), modelId,
+                "autocomplete");
+        return AutocompleteOutputParser.parse(rawOutput);
+    }
+
+    public String generateImagePrompt(String userDescription,
+                                      String tenantId,
+                                      String chatModelId) {
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+
+        if (userDescription == null || userDescription.isBlank()) {
+            return null;
+        }
+
+        String modelId = resolveModel(config, chatModelId);
+        if (modelId == null) {
+            return null;
+        }
+
+        String rawOutput = callLlm(
+                config.imagePromptGenerationPrompt(),
+                config.defaultMaxOutputTokens(), userDescription,
+                config.syncTimeoutSeconds(), modelId,
+                "image prompt generation");
+        return ImagePromptOutputParser.parse(rawOutput);
+    }
+
+    public String getVoiceModeSystemPrompt(String tenantId) {
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+        return config.voiceModePromptOverride();
+    }
+
+    private String callLlm(String systemPrompt, int maxOutputTokens,
+                            String userContent, int timeoutSeconds,
+                            String modelId, String taskLabel) {
         List<MessageEntry> messages = List.of(
                 new MessageEntry(LlmRole.SYSTEM,
-                        config.titleGenerationPrompt(), null, null),
+                        systemPrompt, null, null),
                 new MessageEntry(LlmRole.USER,
                         userContent, null, null));
 
@@ -243,7 +303,7 @@ public class BackgroundTaskService {
                 modelId, messages, true,
                 new SamplingParameters(DEFAULT_TEMPERATURE,
                         null, null, null, null, null),
-                config.titleMaxOutputTokens(),
+                maxOutputTokens,
                 null, null, null, null, null, null);
 
         try {
@@ -252,9 +312,10 @@ public class BackgroundTaskService {
                     .map(StreamEvent.ContentDelta::text)
                     .filter(Objects::nonNull)
                     .collect(Collectors.joining())
-                    .block(Duration.ofSeconds(config.syncTimeoutSeconds()));
+                    .block(Duration.ofSeconds(timeoutSeconds));
         } catch (Exception e) {
-            log.warn("LLM title generation call failed: {}", e.getMessage());
+            log.warn("LLM {} call failed: {}", taskLabel,
+                    e.getMessage());
             return null;
         }
     }

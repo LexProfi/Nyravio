@@ -52,19 +52,7 @@ public final class FollowUpOutputParser {
     }
 
     private static String stripMarkdownFences(String text) {
-        if (text.startsWith("```")) {
-            int firstNewline = text.indexOf('\n');
-            if (firstNewline < 0) {
-                return text;
-            }
-            String inner = text.substring(firstNewline + 1);
-            int closingFence = inner.lastIndexOf("```");
-            if (closingFence >= 0) {
-                inner = inner.substring(0, closingFence);
-            }
-            return inner.strip();
-        }
-        return text;
+        return OutputParserUtils.stripMarkdownFences(text);
     }
 
     private static List<String> extractQuestions(JsonNode arrayNode) {
