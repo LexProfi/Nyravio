@@ -320,8 +320,8 @@ export async function downloadFile(fileId: string, filename: string): Promise<vo
 	URL.revokeObjectURL(objectUrl);
 }
 
-export async function fetchFileUrl(fileId: string): Promise<string> {
-	const url = `${BASE_URL}/api/files/${encodeURIComponent(fileId)}/content`;
+async function fetchBlobUrl(path: string, errorLabel: string): Promise<string> {
+	const url = `${BASE_URL}${path}`;
 
 	async function doFetch(isRetry: boolean): Promise<Response> {
 		const headers: Record<string, string> = {
@@ -336,7 +336,7 @@ export async function fetchFileUrl(fileId: string): Promise<string> {
 		try {
 			response = await fetch(url, { headers });
 		} catch {
-			throw new NetworkError('Failed to load file');
+			throw new NetworkError(`Failed to load ${errorLabel}`);
 		}
 
 		if (response.status === 401 && !isRetry) {
@@ -359,6 +359,14 @@ export async function fetchFileUrl(fileId: string): Promise<string> {
 	const response = await doFetch(false);
 	const blob = await response.blob();
 	return URL.createObjectURL(blob);
+}
+
+export async function fetchFileUrl(fileId: string): Promise<string> {
+	return fetchBlobUrl(`/api/files/${encodeURIComponent(fileId)}/content`, 'file');
+}
+
+export async function fetchImageUrl(imageId: string): Promise<string> {
+	return fetchBlobUrl(`/api/images/${encodeURIComponent(imageId)}`, 'image');
 }
 
 export const api = {

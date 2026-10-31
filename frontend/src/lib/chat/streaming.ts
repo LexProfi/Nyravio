@@ -66,6 +66,7 @@ export interface StreamCallbacks {
 		totalSteps?: number;
 		totalDurationMs?: number;
 	}): void;
+	onToolResult?(toolCallId: string, content: string): void;
 }
 
 const COMPLETION_ENDPOINT = '/api/v1/chat/completions';
@@ -155,6 +156,11 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 			contentDelta: chunk.artifact.content_delta,
 			version: chunk.artifact.version
 		});
+		return true;
+	}
+
+	if (chunk.tool_result && callbacks.onToolResult) {
+		callbacks.onToolResult(chunk.tool_result.tool_call_id, chunk.tool_result.content);
 		return true;
 	}
 

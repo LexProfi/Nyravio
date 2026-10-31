@@ -305,6 +305,40 @@ describe('dispatchChunk', () => {
 		expect(result).toBe(true);
 		expect(cb.errors).toHaveLength(0);
 	});
+
+	it('dispatches tool_result to onToolResult callback', () => {
+		const cb = makeCallbacks();
+		const toolResults: Array<{ toolCallId: string; content: string }> = [];
+		cb.onToolResult = (toolCallId: string, content: string) => {
+			toolResults.push({ toolCallId, content });
+		};
+
+		const chunk: StreamChunk = {
+			tool_result: {
+				tool_call_id: 'call_abc123',
+				content: '{"status":"success","imageCount":1,"images":[]}'
+			}
+		};
+		const result = dispatchChunk(chunk, cb);
+		expect(result).toBe(true);
+		expect(toolResults).toHaveLength(1);
+		expect(toolResults[0].toolCallId).toBe('call_abc123');
+		expect(toolResults[0].content).toContain('"success"');
+	});
+
+	it('ignores tool_result when onToolResult callback is not provided', () => {
+		const cb = makeCallbacks();
+
+		const chunk: StreamChunk = {
+			tool_result: {
+				tool_call_id: 'call_xyz',
+				content: 'some result'
+			}
+		};
+		const result = dispatchChunk(chunk, cb);
+		expect(result).toBe(true);
+		expect(cb.errors).toHaveLength(0);
+	});
 });
 
 describe('streamCompletion', () => {

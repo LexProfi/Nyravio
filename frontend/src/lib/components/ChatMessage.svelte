@@ -47,7 +47,9 @@
 		onartifactclick,
 		onapprove,
 		onreject,
-		oncancelall
+		oncancelall,
+		onregenerateprompt = undefined,
+		onsuggestprompt = undefined
 	}: {
 		message?: ChatMessageType;
 		isStreaming?: boolean;
@@ -66,6 +68,8 @@
 		onapprove?: (approvalId: string, trustLevel?: TrustLevel) => void;
 		onreject?: (approvalId: string) => void;
 		oncancelall?: () => void;
+		onregenerateprompt?: (prompt: string) => void;
+		onsuggestprompt?: (prompt: string) => void;
 	} = $props();
 
 	const isUser = $derived(message?.role === 'user');
@@ -217,6 +221,8 @@
 					{onapprove}
 					{onreject}
 					{oncancelall}
+					{onregenerateprompt}
+					oneditregenerateprompt={onsuggestprompt}
 				/>
 			{/each}
 		</div>

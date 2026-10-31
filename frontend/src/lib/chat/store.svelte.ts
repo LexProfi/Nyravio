@@ -347,6 +347,15 @@ async function sendMessage(
 				];
 			}
 		},
+		onToolResult(toolCallId: string, content: string) {
+			const tc = streamingToolCalls.find((t) => t.id === toolCallId);
+			if (tc) {
+				tc.result = content;
+				tc.status = 'completed';
+				tc.completedAt = Date.now();
+				streamingToolCalls = [...streamingToolCalls];
+			}
+		},
 		onApprovalRequired(request) {
 			const approval: ApprovalRequest = {
 				approvalId: request.approvalId,
@@ -687,6 +696,15 @@ async function regenerateFrom(messageId: string): Promise<void> {
 						startedAt: Date.now()
 					}
 				];
+			}
+		},
+		onToolResult(toolCallId: string, content: string) {
+			const tc = streamingToolCalls.find((t) => t.id === toolCallId);
+			if (tc) {
+				tc.result = content;
+				tc.status = 'completed';
+				tc.completedAt = Date.now();
+				streamingToolCalls = [...streamingToolCalls];
 			}
 		},
 		onApprovalRequired(request) {

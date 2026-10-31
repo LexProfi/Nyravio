@@ -443,6 +443,11 @@
 								searchQuery={chatSearchStore.query}
 								matchStartIndex={chatSearchStore.getMessageMatchStart(msgIdx)}
 								activeMatchIndex={chatSearchStore.currentIndex}
+								onregenerateprompt={(prompt) => handleSend(prompt)}
+								onsuggestprompt={(prompt) => {
+									editContent = prompt;
+									editMessageId = '';
+								}}
 							/>
 						</div>
 					{/each}
@@ -457,6 +462,11 @@
 								onapprove={chatStore.approveToolCall}
 								onreject={chatStore.rejectToolCall}
 								oncancelall={chatStore.cancelAllApprovals}
+								onregenerateprompt={(prompt) => handleSend(prompt)}
+								onsuggestprompt={(prompt) => {
+									editContent = prompt;
+									editMessageId = '';
+								}}
 							/>
 						</div>
 					{/if}

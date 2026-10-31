@@ -15,7 +15,9 @@
 <script lang="ts">
 	import type { ToolCallInfo } from '#lib/chat/types.ts';
 	import type { ApprovalRequest, TrustLevel } from '#lib/personalToolServers/types.ts';
+	import { GENERATE_IMAGE_TOOL, parseImageToolResult } from '#lib/imagegen/types.ts';
 	import ToolApprovalPanel from './ToolApprovalPanel.svelte';
+	import GeneratedImageBlock from './GeneratedImageBlock.svelte';
 	import Spinner from './Spinner.svelte';
 
 	let {
@@ -23,13 +25,17 @@
 		approval = undefined,
 		onapprove = undefined,
 		onreject = undefined,
-		oncancelall = undefined
+		oncancelall = undefined,
+		onregenerateprompt = undefined,
+		oneditregenerateprompt = undefined
 	}: {
 		toolCall: ToolCallInfo;
 		approval?: ApprovalRequest;
 		onapprove?: (approvalId: string, trustLevel?: TrustLevel) => void;
 		onreject?: (approvalId: string) => void;
 		oncancelall?: () => void;
+		onregenerateprompt?: (prompt: string) => void;
+		oneditregenerateprompt?: (prompt: string) => void;
 	} = $props();
 
 	let expanded = $state(false);
@@ -54,6 +60,11 @@
 		} catch {
 			return null;
 		}
+	});
+
+	const imageResult = $derived.by(() => {
+		if (toolCall.name !== GENERATE_IMAGE_TOOL || !toolCall.result) return null;
+		return parseImageToolResult(toolCall.result);
 	});
 
 	$effect(() => {
@@ -152,7 +163,15 @@
 				{/if}
 			</div>
 
-			{#if toolCall.result}
+			{#if imageResult}
+				<div class="detail-section">
+					<GeneratedImageBlock
+						images={imageResult.images}
+						onregenerate={onregenerateprompt}
+						oneditregenerate={oneditregenerateprompt}
+					/>
+				</div>
+			{:else if toolCall.result}
 				<div class="detail-section">
 					<span class="detail-label">Output</span>
 					<pre class="detail-content">{toolCall.result}</pre>

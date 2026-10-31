@@ -167,6 +167,10 @@ export interface StreamChunk {
 		label?: string;
 		duration_ms?: number;
 	};
+	tool_result?: {
+		tool_call_id: string;
+		content: string;
+	};
 }
 
 export type { PageResponse } from '#lib/api/types.ts';
