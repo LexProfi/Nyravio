@@ -175,6 +175,38 @@ class BackgroundTaskControllerTest {
     }
 
     @Test
+    void autocompleteEnabledReturnsTrue() {
+        when(backgroundTaskService.isAutocompleteEnabled()).thenReturn(true);
+
+        ResponseEntity<AutocompleteEnabledResponse> response =
+                controller.isAutocompleteEnabled(authenticatedRequest());
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().enabled()).isTrue();
+    }
+
+    @Test
+    void autocompleteEnabledReturnsFalse() {
+        when(backgroundTaskService.isAutocompleteEnabled()).thenReturn(false);
+
+        ResponseEntity<AutocompleteEnabledResponse> response =
+                controller.isAutocompleteEnabled(authenticatedRequest());
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().enabled()).isFalse();
+    }
+
+    @Test
+    void autocompleteEnabledUnauthenticated401() {
+        ResponseEntity<AutocompleteEnabledResponse> response =
+                controller.isAutocompleteEnabled(unauthenticatedRequest());
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
     void imagePromptReturns200() {
         when(backgroundTaskService.generateImagePrompt(
                 "a cat sitting on a rainbow", TENANT_ID, null))

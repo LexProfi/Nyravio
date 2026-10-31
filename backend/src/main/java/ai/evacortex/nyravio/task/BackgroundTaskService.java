@@ -284,6 +284,12 @@ public class BackgroundTaskService {
         return ImagePromptOutputParser.parse(rawOutput);
     }
 
+    public boolean isAutocompleteEnabled() {
+        BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
+                adminConfigService, objectMapper);
+        return config.autocompleteEnabled();
+    }
+
     public String getVoiceModeSystemPrompt(String tenantId) {
         BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
                 adminConfigService, objectMapper);

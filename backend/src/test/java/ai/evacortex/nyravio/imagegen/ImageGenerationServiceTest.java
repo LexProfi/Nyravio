@@ -32,6 +32,7 @@ import ai.evacortex.nyravio.llm.ProviderConnection;
 import ai.evacortex.nyravio.llm.ProviderType;
 import ai.evacortex.nyravio.storage.FileStorageService;
 import ai.evacortex.nyravio.storage.WriteResult;
+import ai.evacortex.nyravio.task.BackgroundTaskService;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -61,6 +62,8 @@ class ImageGenerationServiceTest {
     private ImageProviderConnectionResolver connectionResolver;
     @Mock
     private AdminConfigService adminConfigService;
+    @Mock
+    private BackgroundTaskService backgroundTaskService;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private ImageGenerationService service;
@@ -71,7 +74,8 @@ class ImageGenerationServiceTest {
                 List.of(adapter),
                 fileStorageService, repository,
                 safetyFilter, rateLimiter, connectionResolver,
-                adminConfigService, objectMapper);
+                adminConfigService, objectMapper,
+                backgroundTaskService);
     }
 
     @Test
@@ -82,6 +86,8 @@ class ImageGenerationServiceTest {
                 .thenReturn(ContentSafetyFilter.FilterResult.pass());
         when(connectionResolver.resolve("openai"))
                 .thenReturn(Optional.of(connection()));
+        when(backgroundTaskService.generateImagePrompt("A cat", "t1", null))
+                .thenReturn("A fluffy orange tabby cat");
 
         byte[] imageData = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47};
         when(adapter.generate(any(), any()))
@@ -104,6 +110,12 @@ class ImageGenerationServiceTest {
                 .isEqualTo("image/png");
         assertThat(result.entries().getFirst().revisedPrompt())
                 .isEqualTo("revised");
+
+        ArgumentCaptor<ImageGenerationRequest> reqCaptor =
+                ArgumentCaptor.forClass(ImageGenerationRequest.class);
+        verify(adapter).generate(reqCaptor.capture(), any());
+        assertThat(reqCaptor.getValue().prompt())
+                .isEqualTo("A fluffy orange tabby cat");
 
         verify(fileStorageService).write(anyString(), eq(imageData));
         verify(repository).save(any(GeneratedImage.class));
@@ -287,6 +299,107 @@ class ImageGenerationServiceTest {
 
         verify(fileStorageService, atLeast(1)).delete(anyString());
         verify(repository).deleteAllById(any());
+    }
+
+    @Test
+    void promptEnhancementFailureFallsBackToOriginal() {
+        configureEnabled();
+        when(adapter.providerName()).thenReturn("openai");
+        when(safetyFilter.checkPrompt(anyString(), any()))
+                .thenReturn(ContentSafetyFilter.FilterResult.pass());
+        when(connectionResolver.resolve("openai"))
+                .thenReturn(Optional.of(connection()));
+        when(backgroundTaskService.generateImagePrompt("A cat", "t1", null))
+                .thenThrow(new RuntimeException("LLM down"));
+
+        byte[] imageData = new byte[]{1, 2, 3};
+        when(adapter.generate(any(), any()))
+                .thenReturn(new ImageGenerationResult(List.of(
+                        new GeneratedImageData(
+                                imageData, "image/png", 1024, 1024, null))));
+        when(fileStorageService.write(anyString(), any()))
+                .thenReturn(new WriteResult(3, "image/png"));
+        when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        ImageGenerationServiceRequest req = new ImageGenerationServiceRequest(
+                "A cat", null, null, null,
+                1, "t1", "u1", "thread-1", null);
+
+        ImageGenerationServiceResult result = service.generateImages(req);
+        assertThat(result.entries()).hasSize(1);
+
+        ArgumentCaptor<ImageGenerationRequest> captor =
+                ArgumentCaptor.forClass(ImageGenerationRequest.class);
+        verify(adapter).generate(captor.capture(), any());
+        assertThat(captor.getValue().prompt()).isEqualTo("A cat");
+    }
+
+    @Test
+    void promptEnhancementReturnsNullUsesOriginal() {
+        configureEnabled();
+        when(adapter.providerName()).thenReturn("openai");
+        when(safetyFilter.checkPrompt(anyString(), any()))
+                .thenReturn(ContentSafetyFilter.FilterResult.pass());
+        when(connectionResolver.resolve("openai"))
+                .thenReturn(Optional.of(connection()));
+        when(backgroundTaskService.generateImagePrompt("A cat", "t1", null))
+                .thenReturn(null);
+
+        byte[] imageData = new byte[]{1, 2, 3};
+        when(adapter.generate(any(), any()))
+                .thenReturn(new ImageGenerationResult(List.of(
+                        new GeneratedImageData(
+                                imageData, "image/png", 1024, 1024, null))));
+        when(fileStorageService.write(anyString(), any()))
+                .thenReturn(new WriteResult(3, "image/png"));
+        when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        ImageGenerationServiceRequest req = new ImageGenerationServiceRequest(
+                "A cat", null, null, null,
+                1, "t1", "u1", "thread-1", null);
+
+        ImageGenerationServiceResult result = service.generateImages(req);
+        assertThat(result.entries()).hasSize(1);
+
+        ArgumentCaptor<ImageGenerationRequest> captor =
+                ArgumentCaptor.forClass(ImageGenerationRequest.class);
+        verify(adapter).generate(captor.capture(), any());
+        assertThat(captor.getValue().prompt()).isEqualTo("A cat");
+    }
+
+    @Test
+    void enhancedPromptStoredInEntity() {
+        configureEnabled();
+        when(adapter.providerName()).thenReturn("openai");
+        when(safetyFilter.checkPrompt(anyString(), any()))
+                .thenReturn(ContentSafetyFilter.FilterResult.pass());
+        when(connectionResolver.resolve("openai"))
+                .thenReturn(Optional.of(connection()));
+        when(backgroundTaskService.generateImagePrompt("A dog", "t1", null))
+                .thenReturn("A golden retriever playing fetch");
+
+        byte[] imageData = new byte[]{1, 2, 3};
+        when(adapter.generate(any(), any()))
+                .thenReturn(new ImageGenerationResult(List.of(
+                        new GeneratedImageData(
+                                imageData, "image/png", 1024, 1024, null))));
+        when(fileStorageService.write(anyString(), any()))
+                .thenReturn(new WriteResult(3, "image/png"));
+        when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        ImageGenerationServiceRequest req = new ImageGenerationServiceRequest(
+                "A dog", null, null, null,
+                1, "t1", "u1", "thread-1", null);
+
+        service.generateImages(req);
+
+        ArgumentCaptor<GeneratedImage> entityCaptor =
+                ArgumentCaptor.forClass(GeneratedImage.class);
+        verify(repository).save(entityCaptor.capture());
+        assertThat(entityCaptor.getValue().getGenerationPrompt())
+                .isEqualTo("A golden retriever playing fetch");
+        assertThat(entityCaptor.getValue().getRevisedPrompt())
+                .isEqualTo("A golden retriever playing fetch");
     }
 
     private void configureEnabled() {

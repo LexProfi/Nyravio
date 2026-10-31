@@ -19,6 +19,7 @@ import ai.evacortex.nyravio.llm.ProviderConnection;
 import ai.evacortex.nyravio.storage.FileStorageService;
 import ai.evacortex.nyravio.storage.StoragePath;
 import ai.evacortex.nyravio.storage.StorageScope;
+import ai.evacortex.nyravio.task.BackgroundTaskService;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -41,6 +42,7 @@ public class ImageGenerationService {
     private final ImageProviderConnectionResolver connectionResolver;
     private final AdminConfigService adminConfigService;
     private final ObjectMapper objectMapper;
+    private final BackgroundTaskService backgroundTaskService;
 
     public ImageGenerationService(
             List<ImageGenerationProviderAdapter> adapters,
@@ -50,7 +52,8 @@ public class ImageGenerationService {
             ImageRateLimiter rateLimiter,
             ImageProviderConnectionResolver connectionResolver,
             AdminConfigService adminConfigService,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            BackgroundTaskService backgroundTaskService) {
         this.adapters = adapters;
         this.fileStorageService = fileStorageService;
         this.repository = repository;
@@ -59,6 +62,7 @@ public class ImageGenerationService {
         this.connectionResolver = connectionResolver;
         this.adminConfigService = adminConfigService;
         this.objectMapper = objectMapper;
+        this.backgroundTaskService = backgroundTaskService;
     }
 
     public ImageGenerationServiceResult generateImages(
@@ -101,6 +105,18 @@ public class ImageGenerationService {
             throw new ImageGenerationException(safetyResult.reason());
         }
 
+        String effectivePrompt = req.prompt();
+        try {
+            String enhanced = backgroundTaskService.generateImagePrompt(
+                    req.prompt(), req.tenantId(), null);
+            if (enhanced != null && !enhanced.isBlank()) {
+                effectivePrompt = enhanced;
+            }
+        } catch (Exception e) {
+            log.warn("Image prompt enhancement failed, using original: {}",
+                    e.getMessage());
+        }
+
         rateLimiter.checkTenantQuota(req.tenantId(), count, config);
         rateLimiter.checkUserRate(
                 req.tenantId(), req.userId(), count, config);
@@ -123,7 +139,7 @@ public class ImageGenerationService {
                 ? req.modelId() : "dall-e-3";
 
         ImageGenerationRequest providerRequest = new ImageGenerationRequest(
-                req.prompt(), size, quality, style, count, modelId);
+                effectivePrompt, size, quality, style, count, modelId);
 
         ImageGenerationResult result =
                 adapter.generate(providerRequest, connection);
@@ -146,10 +162,15 @@ public class ImageGenerationService {
 
                 GeneratedImage entity = new GeneratedImage(
                         req.tenantId(), req.threadId(), req.userId(),
-                        storagePath, req.prompt(),
+                        storagePath, effectivePrompt,
                         config.defaultProvider());
 
-                entity.setRevisedPrompt(imageData.revisedPrompt());
+                String revisedPrompt = imageData.revisedPrompt();
+                if (revisedPrompt == null
+                        && !effectivePrompt.equals(req.prompt())) {
+                    revisedPrompt = effectivePrompt;
+                }
+                entity.setRevisedPrompt(revisedPrompt);
                 entity.setRequestedWidth(dims[0]);
                 entity.setRequestedHeight(dims[1]);
                 entity.setActualWidth(imageData.width());

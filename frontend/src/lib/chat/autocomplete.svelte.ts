@@ -1,0 +1,125 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { checkAutocompleteEnabled, requestAutocomplete } from './autocomplete-api.ts';
+
+const DEBOUNCE_MS = 600;
+const MIN_INPUT_LENGTH = 5;
+
+let enabled: boolean | null = $state(null);
+let completion: string | null = $state(null);
+let loading: boolean = $state(false);
+
+let enabledChecked = false;
+let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+let abortController: AbortController | null = null;
+let generation = 0;
+
+async function checkEnabled(): Promise<void> {
+	if (enabledChecked) return;
+	enabledChecked = true;
+	try {
+		enabled = await checkAutocompleteEnabled();
+	} catch {
+		enabled = false;
+	}
+}
+
+function requestCompletion(input: string): void {
+	if (debounceTimer !== null) {
+		clearTimeout(debounceTimer);
+		debounceTimer = null;
+	}
+
+	if (!enabled || input.length < MIN_INPUT_LENGTH) {
+		return;
+	}
+
+	debounceTimer = setTimeout(async () => {
+		if (abortController) {
+			abortController.abort();
+		}
+		abortController = new AbortController();
+		const currentGen = ++generation;
+
+		loading = true;
+		try {
+			const result = await requestAutocomplete(input, abortController.signal);
+			if (currentGen !== generation) return;
+			completion = result;
+		} catch {
+			if (currentGen === generation) {
+				completion = null;
+			}
+		} finally {
+			if (currentGen === generation) {
+				loading = false;
+			}
+		}
+	}, DEBOUNCE_MS);
+}
+
+function acceptCompletion(): string | null {
+	const text = completion;
+	completion = null;
+	if (debounceTimer !== null) {
+		clearTimeout(debounceTimer);
+		debounceTimer = null;
+	}
+	return text;
+}
+
+function dismissCompletion(): void {
+	completion = null;
+	if (debounceTimer !== null) {
+		clearTimeout(debounceTimer);
+		debounceTimer = null;
+	}
+	if (abortController) {
+		abortController.abort();
+		abortController = null;
+	}
+}
+
+function clear(): void {
+	completion = null;
+	loading = false;
+	if (debounceTimer !== null) {
+		clearTimeout(debounceTimer);
+		debounceTimer = null;
+	}
+	if (abortController) {
+		abortController.abort();
+		abortController = null;
+	}
+	generation++;
+}
+
+export const autocompleteStore = {
+	get enabled() {
+		return enabled;
+	},
+	get completion() {
+		return completion;
+	},
+	get loading() {
+		return loading;
+	},
+	checkEnabled,
+	requestCompletion,
+	acceptCompletion,
+	dismissCompletion,
+	clear
+};

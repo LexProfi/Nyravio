@@ -18,7 +18,9 @@
 	import { errorStore } from '#lib/errors/store.svelte.ts';
 	import { promptLibraryStore } from '#lib/promptLibrary/store.svelte.ts';
 	import type { PromptTemplate } from '#lib/promptLibrary/types.ts';
+	import { autocompleteStore } from '#lib/chat/autocomplete.svelte.ts';
 	import AttachmentStrip from './AttachmentStrip.svelte';
+	import GhostText from './GhostText.svelte';
 	import { toast } from 'svelte-sonner';
 
 	let {
@@ -42,6 +44,8 @@
 	let fileInput: HTMLInputElement | undefined = $state(undefined);
 	let composing = $state(false);
 	let sendBtnEl: HTMLButtonElement | undefined = $state(undefined);
+
+	let textareaScrollTop = $state(0);
 
 	let showSlashOverlay = $state(false);
 	let slashFilter = $state('');
@@ -78,6 +82,10 @@
 		}
 	});
 
+	$effect(() => {
+		autocompleteStore.checkEnabled();
+	});
+
 	function resize() {
 		if (!textarea) return;
 		textarea.style.height = 'auto';
@@ -99,9 +107,52 @@
 		} else if (showSlashOverlay && !value.startsWith('/')) {
 			showSlashOverlay = false;
 		}
+
+		autocompleteStore.dismissCompletion();
+		if (
+			autocompleteStore.enabled &&
+			!composing &&
+			!showSlashOverlay &&
+			value.length >= 5 &&
+			textarea &&
+			textarea.selectionStart === value.length
+		) {
+			autocompleteStore.requestCompletion(value);
+		}
 	}
 
 	function handleKeydown(event: KeyboardEvent) {
+		if (
+			autocompleteStore.completion &&
+			!showSlashOverlay &&
+			textarea &&
+			textarea.selectionStart === value.length
+		) {
+			if (event.key === 'Tab') {
+				event.preventDefault();
+				const text = autocompleteStore.acceptCompletion();
+				if (text) {
+					value += text;
+					resize();
+				}
+				return;
+			}
+			if (event.key === 'ArrowRight' || event.key === 'End') {
+				event.preventDefault();
+				const text = autocompleteStore.acceptCompletion();
+				if (text) {
+					value += text;
+					resize();
+				}
+				return;
+			}
+			if (event.key === 'Escape') {
+				event.preventDefault();
+				autocompleteStore.dismissCompletion();
+				return;
+			}
+		}
+
 		if (showSlashOverlay) {
 			if (event.key === 'ArrowDown') {
 				event.preventDefault();
@@ -217,6 +268,7 @@
 		const systemComponent = promptLibraryStore.consumePendingSystemComponent() ?? undefined;
 		onsend(trimmed, fileIds.length > 0 ? fileIds : undefined, systemComponent);
 		value = '';
+		autocompleteStore.clear();
 		uploadStore.clearAll();
 		if (textarea) {
 			textarea.style.height = 'auto';
@@ -226,6 +278,12 @@
 
 	function stop() {
 		if (onstop) onstop();
+	}
+
+	function handleScroll() {
+		if (textarea) {
+			textareaScrollTop = textarea.scrollTop;
+		}
 	}
 
 	const canSend = $derived(
@@ -345,12 +403,21 @@
 
 	<div class="composer-row">
 		<div class="composer-input">
+			{#if autocompleteStore.completion}
+				<GhostText
+					{value}
+					completion={autocompleteStore.completion}
+					scrollTop={textareaScrollTop}
+				/>
+			{/if}
 			<textarea
 				bind:this={textarea}
 				bind:value
+				class:has-ghost-text={autocompleteStore.completion != null}
 				oninput={handleInput}
 				onkeydown={handleKeydown}
 				onpaste={handlePaste}
+				onscroll={handleScroll}
 				oncompositionstart={() => (composing = true)}
 				oncompositionend={() => (composing = false)}
 				{placeholder}
@@ -489,6 +556,7 @@
 	.composer-input {
 		flex: 1;
 		min-width: 0;
+		position: relative;
 	}
 
 	.file-input-hidden {
@@ -517,6 +585,11 @@
 		transition:
 			border-color var(--duration-fast) var(--ease-out),
 			box-shadow var(--duration-fast) var(--ease-out);
+	}
+
+	textarea.has-ghost-text {
+		background: transparent;
+		caret-color: var(--color-text-primary);
 	}
 
 	textarea::placeholder {

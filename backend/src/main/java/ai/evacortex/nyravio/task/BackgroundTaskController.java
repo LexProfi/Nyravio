@@ -23,6 +23,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -83,6 +84,17 @@ public class BackgroundTaskController {
                 body.input(), claims.tenantId(), null);
 
         return ResponseEntity.ok(new AutocompleteResponse(continuation));
+    }
+
+    @GetMapping("/autocomplete/enabled")
+    public ResponseEntity<AutocompleteEnabledResponse> isAutocompleteEnabled(
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        boolean enabled = backgroundTaskService.isAutocompleteEnabled();
+        return ResponseEntity.ok(new AutocompleteEnabledResponse(enabled));
     }
 
     @PostMapping("/image-prompt")
