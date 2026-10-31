@@ -14,7 +14,10 @@
  */
 package ai.evacortex.nyravio.imagegen;
 
-public class ImageGenerationException extends RuntimeException {
+import ai.evacortex.nyravio.error.NyravioException;
+import org.springframework.http.HttpStatus;
+
+public class ImageGenerationException extends NyravioException {
 
     public ImageGenerationException(String message) {
         super(message);
@@ -22,5 +25,10 @@ public class ImageGenerationException extends RuntimeException {
 
     public ImageGenerationException(String message, Throwable cause) {
         super(message, cause);
+    }
+
+    @Override
+    public HttpStatus httpStatus() {
+        return HttpStatus.UNPROCESSABLE_CONTENT;
     }
 }

@@ -105,6 +105,7 @@ class OpenAiImageAdapterTest {
         assertThat(result.images()).hasSize(1);
         GeneratedImageData image = result.images().getFirst();
         assertThat(image.data()).isNotEmpty();
+        assertThat(image.mimeType()).isEqualTo("image/png");
         assertThat(image.revisedPrompt()).isEqualTo("A revised prompt");
         assertThat(image.width()).isEqualTo(1024);
         assertThat(image.height()).isEqualTo(1024);
@@ -126,7 +127,8 @@ class OpenAiImageAdapterTest {
 
         assertThatThrownBy(() -> adapter.generate(request, conn))
                 .isInstanceOf(ImageGenerationException.class)
-                .hasMessageContaining("HTTP 429");
+                .hasMessageContaining("HTTP 429")
+                .hasMessageNotContaining("Rate limit exceeded");
     }
 
     @Test
@@ -160,7 +162,80 @@ class OpenAiImageAdapterTest {
 
         assertThatThrownBy(() -> adapter.generate(request, conn))
                 .isInstanceOf(ImageGenerationException.class)
-                .hasMessageContaining("connection refused");
+                .hasMessageContaining("provider communication error")
+                .hasMessageNotContaining("connection refused");
+    }
+
+    @Test
+    void throwsWhenCredentialMissing() {
+        ProviderConnection conn = new ProviderConnection(
+                ProviderType.OPENAI_COMPATIBLE, 0,
+                "https://api.openai.com", null,
+                AuthStrategy.BEARER_TOKEN, true,
+                List.of(), List.of(), Map.of(),
+                new ConnectionTimeouts(5L, 60L, null));
+
+        ImageGenerationRequest request = new ImageGenerationRequest(
+                "test", "1024x1024", "standard",
+                "natural", 1, "dall-e-3");
+
+        assertThatThrownBy(() -> adapter.generate(request, conn))
+                .isInstanceOf(ImageGenerationException.class)
+                .hasMessageContaining("no credential configured");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void detectsMimeTypeForJpeg() throws Exception {
+        byte[] jpegBytes = new byte[]{
+                (byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0};
+        String b64 = Base64.getEncoder().encodeToString(jpegBytes);
+
+        String responseBody = """
+                {"created": 1234, "data": [{"b64_json": "%s"}]}"""
+                .formatted(b64);
+
+        HttpResponse<String> mockResponse = mock(HttpResponse.class);
+        when(mockResponse.statusCode()).thenReturn(200);
+        when(mockResponse.body()).thenReturn(responseBody);
+        doReturn(mockResponse).when(httpClient).send(any(), any());
+
+        ImageGenerationRequest request = new ImageGenerationRequest(
+                "test", "1024x1024", "standard",
+                "natural", 1, "dall-e-3");
+        ImageGenerationResult result =
+                adapter.generate(request, connection());
+
+        assertThat(result.images().getFirst().mimeType())
+                .isEqualTo("image/jpeg");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void detectsMimeTypeForWebp() throws Exception {
+        byte[] webpBytes = new byte[]{
+                0x52, 0x49, 0x46, 0x46,
+                0x00, 0x00, 0x00, 0x00,
+                0x57, 0x45, 0x42, 0x50};
+        String b64 = Base64.getEncoder().encodeToString(webpBytes);
+
+        String responseBody = """
+                {"created": 1234, "data": [{"b64_json": "%s"}]}"""
+                .formatted(b64);
+
+        HttpResponse<String> mockResponse = mock(HttpResponse.class);
+        when(mockResponse.statusCode()).thenReturn(200);
+        when(mockResponse.body()).thenReturn(responseBody);
+        doReturn(mockResponse).when(httpClient).send(any(), any());
+
+        ImageGenerationRequest request = new ImageGenerationRequest(
+                "test", "1024x1024", "standard",
+                "natural", 1, "dall-e-3");
+        ImageGenerationResult result =
+                adapter.generate(request, connection());
+
+        assertThat(result.images().getFirst().mimeType())
+                .isEqualTo("image/webp");
     }
 
     private static ProviderConnection connection() {

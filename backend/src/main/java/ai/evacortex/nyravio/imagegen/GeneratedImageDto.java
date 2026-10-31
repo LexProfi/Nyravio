@@ -30,7 +30,7 @@ public record GeneratedImageDto(
         Instant createdAt
 ) {
 
-    static GeneratedImageDto from(GeneratedImage entity) {
+    public static GeneratedImageDto from(GeneratedImage entity) {
         return new GeneratedImageDto(
                 entity.getId(),
                 entity.getGenerationPrompt(),

@@ -99,10 +99,10 @@ class ImageGenerationConfigTest {
     }
 
     @Test
-    void invalidIntFallsBackToDefault() {
+    void negativeIntFallsBackToDefault() {
         ObjectNode node = objectMapper.createObjectNode();
         node.put("dailyQuotaPerTenant", -5);
-        node.put("callTimeoutSeconds", 0);
+        node.put("callTimeoutSeconds", -1);
 
         when(adminConfigService.read(ImageGenerationConfig.CONFIG_KEY))
                 .thenReturn(Optional.of(node));
@@ -112,6 +112,40 @@ class ImageGenerationConfigTest {
 
         assertThat(config.dailyQuotaPerTenant())
                 .isEqualTo(ImageGenerationConfig.DEFAULT_DAILY_QUOTA);
+        assertThat(config.callTimeoutSeconds())
+                .isEqualTo(ImageGenerationConfig.DEFAULT_CALL_TIMEOUT_SECONDS);
+    }
+
+    @Test
+    void zeroQuotaMeansUnlimited() {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put("dailyQuotaPerTenant", 0);
+        node.put("hourlyLimitPerUser", 0);
+
+        when(adminConfigService.read(ImageGenerationConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(node));
+
+        ImageGenerationConfig config = ImageGenerationConfig.resolve(
+                adminConfigService, objectMapper);
+
+        assertThat(config.dailyQuotaPerTenant()).isZero();
+        assertThat(config.hourlyLimitPerUser()).isZero();
+    }
+
+    @Test
+    void zeroNonQuotaIntFallsBackToDefault() {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put("maxImagesPerRequest", 0);
+        node.put("callTimeoutSeconds", 0);
+
+        when(adminConfigService.read(ImageGenerationConfig.CONFIG_KEY))
+                .thenReturn(Optional.of(node));
+
+        ImageGenerationConfig config = ImageGenerationConfig.resolve(
+                adminConfigService, objectMapper);
+
+        assertThat(config.maxImagesPerRequest())
+                .isEqualTo(ImageGenerationConfig.DEFAULT_MAX_IMAGES_PER_REQUEST);
         assertThat(config.callTimeoutSeconds())
                 .isEqualTo(ImageGenerationConfig.DEFAULT_CALL_TIMEOUT_SECONDS);
     }

@@ -99,7 +99,7 @@
 		}
 	}
 
-	function applyValues(cfg: ImageGenerationConfig) {
+	function applyValues(cfg: ImageGenerationConfig, updateSnapshot = true) {
 		enabled = cfg.enabled ?? DEFAULTS.enabled!;
 		defaultProvider = cfg.defaultProvider ?? DEFAULTS.defaultProvider!;
 		dailyQuotaPerTenant = String(cfg.dailyQuotaPerTenant ?? DEFAULTS.dailyQuotaPerTenant);
@@ -113,25 +113,27 @@
 		defaultStyle = cfg.defaultStyle ?? DEFAULTS.defaultStyle!;
 		callTimeoutSeconds = String(cfg.callTimeoutSeconds ?? DEFAULTS.callTimeoutSeconds);
 		downloadTimeoutSeconds = String(cfg.downloadTimeoutSeconds ?? DEFAULTS.downloadTimeoutSeconds);
-		serverSnapshot = JSON.stringify({
-			enabled,
-			defaultProvider,
-			dailyQuotaPerTenant,
-			hourlyLimitPerUser,
-			safetyEnabled,
-			safetyBlocklistText,
-			maxImagesPerRequest,
-			allowedSizesText,
-			defaultSize,
-			defaultQuality,
-			defaultStyle,
-			callTimeoutSeconds,
-			downloadTimeoutSeconds
-		});
+		if (updateSnapshot) {
+			serverSnapshot = JSON.stringify({
+				enabled,
+				defaultProvider,
+				dailyQuotaPerTenant,
+				hourlyLimitPerUser,
+				safetyEnabled,
+				safetyBlocklistText,
+				maxImagesPerRequest,
+				allowedSizesText,
+				defaultSize,
+				defaultQuality,
+				defaultStyle,
+				callTimeoutSeconds,
+				downloadTimeoutSeconds
+			});
+		}
 	}
 
 	function resetToDefaults() {
-		applyValues(DEFAULTS);
+		applyValues(DEFAULTS, false);
 	}
 
 	async function handleSave() {
@@ -150,8 +152,11 @@
 			const value: ImageGenerationConfig = {
 				enabled,
 				defaultProvider: defaultProvider.trim() || DEFAULTS.defaultProvider,
-				dailyQuotaPerTenant: parsePositiveInt(dailyQuotaPerTenant, DEFAULTS.dailyQuotaPerTenant!),
-				hourlyLimitPerUser: parsePositiveInt(hourlyLimitPerUser, DEFAULTS.hourlyLimitPerUser!),
+				dailyQuotaPerTenant: parseNonNegativeInt(
+					dailyQuotaPerTenant,
+					DEFAULTS.dailyQuotaPerTenant!
+				),
+				hourlyLimitPerUser: parseNonNegativeInt(hourlyLimitPerUser, DEFAULTS.hourlyLimitPerUser!),
 				safetyEnabled,
 				safetyBlocklist: blocklist,
 				maxImagesPerRequest: parsePositiveInt(maxImagesPerRequest, DEFAULTS.maxImagesPerRequest!),
@@ -180,13 +185,18 @@
 		const n = parseInt(raw, 10);
 		return Number.isFinite(n) && n > 0 ? n : fallback;
 	}
+
+	function parseNonNegativeInt(raw: string, fallback: number): number {
+		const n = parseInt(raw, 10);
+		return Number.isFinite(n) && n >= 0 ? n : fallback;
+	}
 </script>
 
 <div class="config-panel">
 	{#if loading}
 		<div class="loading-state"><Spinner size="md" /></div>
 	{:else if loadError}
-		<div class="error-state">
+		<div class="error-state" role="alert">
 			<p class="error-text">{loadError}</p>
 			<Button variant="secondary" size="sm" onclick={loadConfig}>Retry</Button>
 		</div>
@@ -230,10 +240,12 @@
 							id="ig-daily-quota"
 							class="form-input form-input-narrow"
 							type="number"
-							min="1"
+							min="0"
 							bind:value={dailyQuotaPerTenant}
 						/>
-						<p class="form-hint">Maximum images per tenant in a rolling 24-hour window.</p>
+						<p class="form-hint">
+							Maximum images per tenant in a rolling 24-hour window. 0 = unlimited.
+						</p>
 					</div>
 
 					<div class="form-row">
@@ -242,10 +254,10 @@
 							id="ig-hourly-limit"
 							class="form-input form-input-narrow"
 							type="number"
-							min="1"
+							min="0"
 							bind:value={hourlyLimitPerUser}
 						/>
-						<p class="form-hint">Maximum images per user per hour.</p>
+						<p class="form-hint">Maximum images per user per hour. 0 = unlimited.</p>
 					</div>
 				</div>
 			</div>
@@ -267,9 +279,11 @@
 						id="ig-blocklist"
 						class="form-textarea"
 						rows="5"
+						maxlength="32768"
 						placeholder="One blocked term per line..."
+						aria-describedby="ig-blocklist-hint"
 						bind:value={safetyBlocklistText}></textarea>
-					<p class="form-hint">
+					<p class="form-hint" id="ig-blocklist-hint">
 						Prompts containing any of these terms (case-insensitive) will be rejected. One term per
 						line.
 					</p>
@@ -294,7 +308,13 @@
 				<div class="form-row-triple">
 					<div class="form-row">
 						<label class="form-label" for="ig-default-size">Default size</label>
-						<input id="ig-default-size" class="form-input" type="text" bind:value={defaultSize} />
+						<input
+							id="ig-default-size"
+							class="form-input"
+							type="text"
+							placeholder="1024x1024"
+							bind:value={defaultSize}
+						/>
 					</div>
 
 					<div class="form-row">
@@ -367,7 +387,7 @@
 					variant="primary"
 					size="sm"
 					onclick={handleSave}
-					disabled={!isDirty}
+					disabled={!isDirty || saving}
 					loading={saving}
 				>
 					Save changes

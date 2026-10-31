@@ -101,32 +101,34 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
             body.put("style", style);
         }
 
-        String requestBody = objectMapper.writeValueAsString(body);
-        String endpoint = resolveEndpoint(connection);
-
-        Duration readTimeout = Duration.ofSeconds(
-                connection.timeouts() != null
-                        && connection.timeouts().readSeconds() != null
-                        ? connection.timeouts().readSeconds() : 60);
-
-        HttpRequest.Builder httpBuilder = HttpRequest.newBuilder()
-                .uri(URI.create(endpoint))
-                .header("Content-Type", "application/json")
-                .timeout(readTimeout)
-                .POST(HttpRequest.BodyPublishers.ofString(requestBody));
-
-        applyAuth(httpBuilder, connection);
-
         try {
+            String requestBody = objectMapper.writeValueAsString(body);
+            String endpoint = resolveEndpoint(connection);
+
+            Duration readTimeout = Duration.ofSeconds(
+                    connection.timeouts() != null
+                            && connection.timeouts().readSeconds() != null
+                            ? connection.timeouts().readSeconds() : 60);
+
+            HttpRequest.Builder httpBuilder = HttpRequest.newBuilder()
+                    .uri(URI.create(endpoint))
+                    .header("Content-Type", "application/json")
+                    .timeout(readTimeout)
+                    .POST(HttpRequest.BodyPublishers.ofString(requestBody));
+
+            applyAuth(httpBuilder, connection);
+
             HttpResponse<String> response = httpClient.send(
                     httpBuilder.build(),
                     HttpResponse.BodyHandlers.ofString());
 
             if (response.statusCode() >= 400) {
+                log.warn("OpenAI image API returned HTTP {}: {}",
+                        response.statusCode(),
+                        truncateBody(response.body()));
                 throw new ImageGenerationException(
-                        "OpenAI image API returned HTTP "
-                                + response.statusCode() + ": "
-                                + truncateBody(response.body()));
+                        "Image generation provider returned HTTP "
+                                + response.statusCode());
             }
 
             return parseResponse(response.body(), size);
@@ -137,8 +139,10 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
             throw new ImageGenerationException(
                     "Image generation interrupted", e);
         } catch (Exception e) {
+            log.warn("Failed to call OpenAI image API", e);
             throw new ImageGenerationException(
-                    "Failed to call OpenAI image API: " + e.getMessage(), e);
+                    "Image generation failed due to a provider "
+                            + "communication error", e);
         }
     }
 
@@ -237,13 +241,19 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
     private void applyAuth(HttpRequest.Builder builder,
                             ProviderConnection connection) {
         String credential = connection.credential();
-        if (credential == null || credential.isBlank()) {
-            return;
-        }
-
         AuthStrategy strategy = connection.authStrategy();
         if (strategy == null) {
             strategy = AuthStrategy.BEARER_TOKEN;
+        }
+
+        if ((credential == null || credential.isBlank())
+                && strategy != AuthStrategy.NONE) {
+            throw new ImageGenerationException(
+                    "Provider connection has no credential configured");
+        }
+
+        if (credential == null || credential.isBlank()) {
+            return;
         }
 
         switch (strategy) {
@@ -256,7 +266,7 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
     }
 
     private static String detectMimeType(byte[] data) {
-        if (data.length >= 8) {
+        if (data.length >= 4) {
             if (data[0] == (byte) 0x89 && data[1] == 0x50
                     && data[2] == 0x4E && data[3] == 0x47) {
                 return "image/png";
@@ -264,12 +274,13 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
             if (data[0] == (byte) 0xFF && data[1] == (byte) 0xD8) {
                 return "image/jpeg";
             }
-            if (data[0] == 0x52 && data[1] == 0x49
-                    && data[2] == 0x46 && data[3] == 0x46
-                    && data[8] == 0x57 && data[9] == 0x45
-                    && data[10] == 0x42 && data[11] == 0x50) {
-                return "image/webp";
-            }
+        }
+        if (data.length >= 12
+                && data[0] == 0x52 && data[1] == 0x49
+                && data[2] == 0x46 && data[3] == 0x46
+                && data[8] == 0x57 && data[9] == 0x45
+                && data[10] == 0x42 && data[11] == 0x50) {
+            return "image/webp";
         }
         return "image/png";
     }

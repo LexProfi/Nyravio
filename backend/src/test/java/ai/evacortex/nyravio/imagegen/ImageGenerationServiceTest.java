@@ -19,6 +19,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -104,6 +107,8 @@ class ImageGenerationServiceTest {
 
         verify(fileStorageService).write(anyString(), eq(imageData));
         verify(repository).save(any(GeneratedImage.class));
+        verify(rateLimiter).checkTenantQuota(eq("t1"), eq(1), any());
+        verify(rateLimiter).checkUserRate(eq("t1"), eq("u1"), eq(1), any());
     }
 
     @Test
@@ -212,6 +217,76 @@ class ImageGenerationServiceTest {
                 ArgumentCaptor.forClass(ImageGenerationRequest.class);
         verify(adapter).generate(captor.capture(), any());
         assertThat(captor.getValue().size()).isEqualTo("1024x1024");
+    }
+
+    @Test
+    void throwsWhenPromptIsBlank() {
+        configureEnabled();
+
+        ImageGenerationServiceRequest req = new ImageGenerationServiceRequest(
+                "   ", null, null, null, 1, "t1", "u1", "thread-1", null);
+
+        assertThatThrownBy(() -> service.generateImages(req))
+                .isInstanceOf(ImageGenerationException.class)
+                .hasMessageContaining("prompt must not be empty");
+    }
+
+    @Test
+    void throwsWhenPromptIsNull() {
+        configureEnabled();
+
+        ImageGenerationServiceRequest req = new ImageGenerationServiceRequest(
+                null, null, null, null, 1, "t1", "u1", "thread-1", null);
+
+        assertThatThrownBy(() -> service.generateImages(req))
+                .isInstanceOf(ImageGenerationException.class)
+                .hasMessageContaining("prompt must not be empty");
+    }
+
+    @Test
+    void throwsWhenThreadIdIsNull() {
+        configureEnabled();
+
+        ImageGenerationServiceRequest req = new ImageGenerationServiceRequest(
+                "A cat", null, null, null, 1, "t1", "u1", null, null);
+
+        assertThatThrownBy(() -> service.generateImages(req))
+                .isInstanceOf(ImageGenerationException.class)
+                .hasMessageContaining("requires a thread context");
+    }
+
+    @Test
+    void cleansUpFilesAndRecordsOnStorageFailure() {
+        configureEnabled();
+        when(adapter.providerName()).thenReturn("openai");
+        when(safetyFilter.checkPrompt(anyString(), any()))
+                .thenReturn(ContentSafetyFilter.FilterResult.pass());
+        when(connectionResolver.resolve("openai"))
+                .thenReturn(Optional.of(connection()));
+
+        byte[] imageData = new byte[]{1, 2, 3};
+        when(adapter.generate(any(), any()))
+                .thenReturn(new ImageGenerationResult(List.of(
+                        new GeneratedImageData(
+                                imageData, "image/png", 1024, 1024, null),
+                        new GeneratedImageData(
+                                imageData, "image/png", 1024, 1024, null))));
+        when(fileStorageService.write(anyString(), any()))
+                .thenReturn(new WriteResult(3, "image/png"));
+        when(repository.save(any()))
+                .thenAnswer(inv -> inv.getArgument(0))
+                .thenThrow(new RuntimeException("DB error"));
+
+        ImageGenerationServiceRequest req = new ImageGenerationServiceRequest(
+                "test", "1024x1024", null, null,
+                2, "t1", "u1", "thread-1", null);
+
+        assertThatThrownBy(() -> service.generateImages(req))
+                .isInstanceOf(ImageGenerationException.class)
+                .hasMessageContaining("Failed to store");
+
+        verify(fileStorageService, atLeast(1)).delete(anyString());
+        verify(repository).deleteAllById(any());
     }
 
     private void configureEnabled() {

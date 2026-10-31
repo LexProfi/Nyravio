@@ -25,7 +25,6 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
 @Service
@@ -62,7 +61,6 @@ public class ImageGenerationService {
         this.objectMapper = objectMapper;
     }
 
-    @Transactional
     public ImageGenerationServiceResult generateImages(
             ImageGenerationServiceRequest req) {
 
@@ -72,6 +70,16 @@ public class ImageGenerationService {
         if (!config.enabled()) {
             throw new ImageGenerationException(
                     "Image generation is not enabled for this tenant");
+        }
+
+        if (req.prompt() == null || req.prompt().isBlank()) {
+            throw new ImageGenerationException(
+                    "Image generation prompt must not be empty");
+        }
+
+        if (req.threadId() == null || req.threadId().isBlank()) {
+            throw new ImageGenerationException(
+                    "Image generation requires a thread context");
         }
 
         int count = Math.max(1, Math.min(
@@ -120,47 +128,84 @@ public class ImageGenerationService {
         ImageGenerationResult result =
                 adapter.generate(providerRequest, connection);
 
+        List<String> writtenPaths = new ArrayList<>();
+        List<String> savedEntityIds = new ArrayList<>();
         List<ImageGenerationResultEntry> entries = new ArrayList<>();
         int[] dims = parseDimensions(size);
 
-        for (GeneratedImageData imageData : result.images()) {
-            String filename = "gen-" + UUID.randomUUID()
-                    + extensionFor(imageData.mimeType());
-            String storagePath = StoragePath.compute(
-                    StorageScope.TENANT_SHARED,
-                    req.tenantId(), null, filename);
+        try {
+            for (GeneratedImageData imageData : result.images()) {
+                String filename = "gen-" + UUID.randomUUID()
+                        + extensionFor(imageData.mimeType());
+                String storagePath = StoragePath.compute(
+                        StorageScope.TENANT_SHARED,
+                        req.tenantId(), null, filename);
 
-            fileStorageService.write(storagePath, imageData.data());
+                fileStorageService.write(storagePath, imageData.data());
+                writtenPaths.add(storagePath);
 
-            GeneratedImage entity = new GeneratedImage(
-                    req.tenantId(), req.threadId(), req.userId(),
-                    storagePath, req.prompt(),
-                    config.defaultProvider());
+                GeneratedImage entity = new GeneratedImage(
+                        req.tenantId(), req.threadId(), req.userId(),
+                        storagePath, req.prompt(),
+                        config.defaultProvider());
 
-            entity.setRevisedPrompt(imageData.revisedPrompt());
-            entity.setRequestedWidth(dims[0]);
-            entity.setRequestedHeight(dims[1]);
-            entity.setActualWidth(imageData.width());
-            entity.setActualHeight(imageData.height());
-            entity.setQualityTier(quality);
-            entity.setStyleHint(style);
-            entity.setMimeType(imageData.mimeType());
-            entity.setByteSize((long) imageData.data().length);
+                entity.setRevisedPrompt(imageData.revisedPrompt());
+                entity.setRequestedWidth(dims[0]);
+                entity.setRequestedHeight(dims[1]);
+                entity.setActualWidth(imageData.width());
+                entity.setActualHeight(imageData.height());
+                entity.setQualityTier(quality);
+                entity.setStyleHint(style);
+                entity.setMimeType(imageData.mimeType());
+                entity.setByteSize((long) imageData.data().length);
 
-            repository.save(entity);
+                repository.save(entity);
+                savedEntityIds.add(entity.getId());
 
-            entries.add(new ImageGenerationResultEntry(
-                    entity.getId(), storagePath,
-                    imageData.mimeType(),
-                    imageData.width(), imageData.height(),
-                    imageData.data().length,
-                    imageData.revisedPrompt()));
+                entries.add(new ImageGenerationResultEntry(
+                        entity.getId(), storagePath,
+                        imageData.mimeType(),
+                        imageData.width(), imageData.height(),
+                        imageData.data().length,
+                        imageData.revisedPrompt()));
+            }
+        } catch (Exception e) {
+            cleanupOrphanedRecords(savedEntityIds);
+            cleanupOrphanedFiles(writtenPaths);
+            if (e instanceof ImageGenerationException ige) {
+                throw ige;
+            }
+            throw new ImageGenerationException(
+                    "Failed to store generated images", e);
         }
 
         log.info("Generated {} image(s) for tenant={}, user={}, thread={}",
                 entries.size(), req.tenantId(), req.userId(), req.threadId());
 
         return new ImageGenerationServiceResult(entries);
+    }
+
+    private void cleanupOrphanedRecords(List<String> entityIds) {
+        if (entityIds.isEmpty()) {
+            return;
+        }
+        try {
+            repository.deleteAllById(entityIds);
+        } catch (Exception cleanup) {
+            log.warn("Failed to clean up {} orphaned DB records",
+                    entityIds.size(), cleanup);
+        }
+    }
+
+    private void cleanupOrphanedFiles(List<String> paths) {
+        for (String path : paths) {
+            try {
+                fileStorageService.delete(path);
+            } catch (Exception cleanup) {
+                log.warn("Failed to clean up orphaned file: {}", path,
+                        cleanup);
+            }
+        }
     }
 
     private ImageGenerationProviderAdapter resolveAdapter(

@@ -87,8 +87,8 @@ public record ImageGenerationConfig(
             return new ImageGenerationConfig(
                     booleanOr(config, FIELD_ENABLED, DEFAULT_ENABLED),
                     textOr(config, FIELD_DEFAULT_PROVIDER, DEFAULT_PROVIDER),
-                    intOr(config, FIELD_DAILY_QUOTA, DEFAULT_DAILY_QUOTA),
-                    intOr(config, FIELD_HOURLY_LIMIT, DEFAULT_HOURLY_LIMIT),
+                    intOrNonNeg(config, FIELD_DAILY_QUOTA, DEFAULT_DAILY_QUOTA),
+                    intOrNonNeg(config, FIELD_HOURLY_LIMIT, DEFAULT_HOURLY_LIMIT),
                     booleanOr(config, FIELD_SAFETY_ENABLED,
                             DEFAULT_SAFETY_ENABLED),
                     stringListOr(config, FIELD_SAFETY_BLOCKLIST,
@@ -152,6 +152,16 @@ public record ImageGenerationConfig(
         if (child != null && child.isNumber()) {
             int value = child.intValue();
             return value > 0 ? value : defaultValue;
+        }
+        return defaultValue;
+    }
+
+    private static int intOrNonNeg(JsonNode node, String field,
+                                    int defaultValue) {
+        JsonNode child = node.get(field);
+        if (child != null && child.isNumber()) {
+            int value = child.intValue();
+            return value >= 0 ? value : defaultValue;
         }
         return defaultValue;
     }

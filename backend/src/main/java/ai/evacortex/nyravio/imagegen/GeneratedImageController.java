@@ -14,11 +14,15 @@
  */
 package ai.evacortex.nyravio.imagegen;
 
+import ai.evacortex.nyravio.chat.ThreadService;
 import ai.evacortex.nyravio.identity.TokenClaims;
 import ai.evacortex.nyravio.storage.FileStorageService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpHeaders;
@@ -36,14 +40,23 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/images")
 public class GeneratedImageController {
 
+    private static final Logger log =
+            LoggerFactory.getLogger(GeneratedImageController.class);
+
+    private static final Set<String> ALLOWED_CONTENT_TYPES =
+            Set.of("image/png", "image/jpeg", "image/webp");
+
     private final GeneratedImageRepository repository;
     private final FileStorageService fileStorageService;
+    private final ThreadService threadService;
 
     public GeneratedImageController(
             GeneratedImageRepository repository,
-            FileStorageService fileStorageService) {
+            FileStorageService fileStorageService,
+            ThreadService threadService) {
         this.repository = repository;
         this.fileStorageService = fileStorageService;
+        this.threadService = threadService;
     }
 
     @GetMapping("/{imageId}")
@@ -68,12 +81,17 @@ public class GeneratedImageController {
             return ResponseEntity.notFound().build();
         }
 
-        String contentType = image.getMimeType() != null
-                ? image.getMimeType() : "image/png";
+        String contentType = image.getMimeType();
+        if (contentType == null
+                || !ALLOWED_CONTENT_TYPES.contains(contentType)) {
+            contentType = "image/png";
+        }
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.parseMediaType(contentType));
         headers.setContentLength(data.get().length);
+        headers.set("X-Content-Type-Options", "nosniff");
+        headers.set("Cache-Control", "private, max-age=3600");
 
         return new ResponseEntity<>(data.get(), headers, HttpStatus.OK);
     }
@@ -89,10 +107,16 @@ public class GeneratedImageController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
+        threadService.getThread(
+                threadId, claims.tenantId(), claims.subject());
+
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, Math.min(size, 100));
+
         Page<GeneratedImage> result = repository
                 .findAllByTenantIdAndThreadIdOrderByCreatedAtDesc(
                         claims.tenantId(), threadId,
-                        PageRequest.of(page, Math.min(size, 100)));
+                        PageRequest.of(safePage, safeSize));
 
         List<GeneratedImageDto> dtos = result.getContent().stream()
                 .map(GeneratedImageDto::from)
@@ -122,8 +146,14 @@ public class GeneratedImageController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
-        fileStorageService.delete(image.getStorageReference());
+        String storagePath = image.getStorageReference();
         repository.delete(image);
+        try {
+            fileStorageService.delete(storagePath);
+        } catch (Exception e) {
+            log.warn("Failed to delete storage file after DB removal: {}",
+                    storagePath, e);
+        }
 
         return ResponseEntity.noContent().build();
     }
