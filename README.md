@@ -5,7 +5,7 @@
 **A workspace for AI work. Not just another chat window.**
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
-[![CI](https://img.shields.io/github/actions/workflow/status/evacortex/nyravio/ci.yml?branch=main&label=CI)](https://github.com/evacortex/nyravio/actions/workflows/ci.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/LexProfi/Nyravio/ci.yml?branch=main&label=CI)](https://github.com/LexProfi/Nyravio/actions/workflows/ci.yml)
 [![Java](https://img.shields.io/badge/Java-21-orange.svg)](https://openjdk.org/projects/jdk/21/)
 [![Spring Boot](https://img.shields.io/badge/Spring_Boot-4.1-6DB33F.svg?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
 [![Svelte](https://img.shields.io/badge/Svelte-5-FF3E00.svg?logo=svelte&logoColor=white)](https://svelte.dev)

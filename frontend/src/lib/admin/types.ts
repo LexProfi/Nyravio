@@ -381,6 +381,22 @@ export interface PersonalToolServersConfig {
 	complianceVisible?: boolean;
 }
 
+export interface ImageGenerationConfig {
+	enabled?: boolean;
+	defaultProvider?: string;
+	dailyQuotaPerTenant?: number;
+	hourlyLimitPerUser?: number;
+	safetyEnabled?: boolean;
+	safetyBlocklist?: string[];
+	maxImagesPerRequest?: number;
+	allowedSizes?: string[];
+	defaultSize?: string;
+	defaultQuality?: string;
+	defaultStyle?: string;
+	callTimeoutSeconds?: number;
+	downloadTimeoutSeconds?: number;
+}
+
 export interface SystemPromptCascadeConfig {
 	default?: string;
 	threadOverrideMode?: 'replace' | 'append';

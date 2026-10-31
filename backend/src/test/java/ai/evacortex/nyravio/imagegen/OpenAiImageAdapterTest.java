@@ -1,0 +1,183 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.imagegen;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import ai.evacortex.nyravio.llm.AuthStrategy;
+import ai.evacortex.nyravio.llm.ConnectionTimeouts;
+import ai.evacortex.nyravio.llm.ProviderConnection;
+import ai.evacortex.nyravio.llm.ProviderType;
+import java.net.http.HttpClient;
+import java.net.http.HttpResponse;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import tools.jackson.databind.ObjectMapper;
+
+@ExtendWith(MockitoExtension.class)
+class OpenAiImageAdapterTest {
+
+    @Mock
+    private HttpClient httpClient;
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private OpenAiImageAdapter adapter;
+
+    @BeforeEach
+    void setUp() {
+        adapter = new OpenAiImageAdapter(objectMapper, httpClient);
+    }
+
+    @Test
+    void providerNameIsOpenai() {
+        assertThat(adapter.providerName()).isEqualTo("openai");
+    }
+
+    @Test
+    void supportsDallE3() {
+        assertThat(adapter.supports("dall-e-3")).isTrue();
+    }
+
+    @Test
+    void supportsDallE2() {
+        assertThat(adapter.supports("dall-e-2")).isTrue();
+    }
+
+    @Test
+    void doesNotSupportUnknownModel() {
+        assertThat(adapter.supports("stable-diffusion")).isFalse();
+        assertThat(adapter.supports(null)).isFalse();
+    }
+
+    @Test
+    void supportedSizesContainsExpected() {
+        assertThat(adapter.supportedSizes())
+                .containsExactly("1024x1024", "1024x1792", "1792x1024");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void parsesSuccessfulResponse() throws Exception {
+        byte[] pngBytes = createMinimalPng();
+        String b64 = Base64.getEncoder().encodeToString(pngBytes);
+
+        String responseBody = """
+                {"created": 1234, "data": [{"b64_json": "%s", \
+                "revised_prompt": "A revised prompt"}]}"""
+                .formatted(b64);
+
+        HttpResponse<String> mockResponse = mock(HttpResponse.class);
+        when(mockResponse.statusCode()).thenReturn(200);
+        when(mockResponse.body()).thenReturn(responseBody);
+        doReturn(mockResponse).when(httpClient).send(any(), any());
+
+        ProviderConnection conn = connection();
+        ImageGenerationRequest request = new ImageGenerationRequest(
+                "test prompt", "1024x1024", "standard",
+                "natural", 1, "dall-e-3");
+
+        ImageGenerationResult result = adapter.generate(request, conn);
+
+        assertThat(result.images()).hasSize(1);
+        GeneratedImageData image = result.images().getFirst();
+        assertThat(image.data()).isNotEmpty();
+        assertThat(image.revisedPrompt()).isEqualTo("A revised prompt");
+        assertThat(image.width()).isEqualTo(1024);
+        assertThat(image.height()).isEqualTo(1024);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void throwsOnApiError() throws Exception {
+        HttpResponse<String> mockResponse = mock(HttpResponse.class);
+        when(mockResponse.statusCode()).thenReturn(429);
+        when(mockResponse.body()).thenReturn(
+                "{\"error\":{\"message\":\"Rate limit exceeded\"}}");
+        doReturn(mockResponse).when(httpClient).send(any(), any());
+
+        ProviderConnection conn = connection();
+        ImageGenerationRequest request = new ImageGenerationRequest(
+                "test", "1024x1024", "standard",
+                "natural", 1, "dall-e-3");
+
+        assertThatThrownBy(() -> adapter.generate(request, conn))
+                .isInstanceOf(ImageGenerationException.class)
+                .hasMessageContaining("HTTP 429");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void throwsOnEmptyDataArray() throws Exception {
+        HttpResponse<String> mockResponse = mock(HttpResponse.class);
+        when(mockResponse.statusCode()).thenReturn(200);
+        when(mockResponse.body()).thenReturn(
+                "{\"created\": 1234, \"data\": []}");
+        doReturn(mockResponse).when(httpClient).send(any(), any());
+
+        ProviderConnection conn = connection();
+        ImageGenerationRequest request = new ImageGenerationRequest(
+                "test", "1024x1024", "standard",
+                "natural", 1, "dall-e-3");
+
+        assertThatThrownBy(() -> adapter.generate(request, conn))
+                .isInstanceOf(ImageGenerationException.class)
+                .hasMessageContaining("no image data");
+    }
+
+    @Test
+    void throwsOnNetworkError() throws Exception {
+        doThrow(new java.io.IOException("connection refused"))
+                .when(httpClient).send(any(), any());
+
+        ProviderConnection conn = connection();
+        ImageGenerationRequest request = new ImageGenerationRequest(
+                "test", "1024x1024", "standard",
+                "natural", 1, "dall-e-3");
+
+        assertThatThrownBy(() -> adapter.generate(request, conn))
+                .isInstanceOf(ImageGenerationException.class)
+                .hasMessageContaining("connection refused");
+    }
+
+    private static ProviderConnection connection() {
+        return new ProviderConnection(
+                ProviderType.OPENAI_COMPATIBLE, 0,
+                "https://api.openai.com", "sk-test",
+                AuthStrategy.BEARER_TOKEN, true,
+                List.of(), List.of(), Map.of(),
+                new ConnectionTimeouts(5L, 60L, null));
+    }
+
+    private static byte[] createMinimalPng() {
+        return new byte[]{
+                (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+                0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+                0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+                0x08, 0x02, 0x00, 0x00, 0x00
+        };
+    }
+}
