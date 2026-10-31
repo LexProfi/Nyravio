@@ -54,10 +54,14 @@ public class PersonalMemoryService {
     );
 
     private final UserFactRepository repository;
+    private final FactCorrectionRepository correctionRepository;
     private final AuditService auditService;
 
-    public PersonalMemoryService(UserFactRepository repository, AuditService auditService) {
+    public PersonalMemoryService(UserFactRepository repository,
+                                 FactCorrectionRepository correctionRepository,
+                                 AuditService auditService) {
         this.repository = repository;
+        this.correctionRepository = correctionRepository;
         this.auditService = auditService;
     }
 
@@ -72,7 +76,7 @@ public class PersonalMemoryService {
             return null;
         }
 
-        String normalizedCategory = normalizeCategory(category);
+        NormalizationResult norm = normalizeCategory(category);
 
         long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
         if (activeCount >= MAX_FACTS_PER_USER) {
@@ -80,8 +84,11 @@ public class PersonalMemoryService {
         }
 
         UserFact fact = new UserFact(
-                tenantId, userId, content, normalizedCategory,
+                tenantId, userId, content, norm.category(),
                 conversationId, projectId, confidence);
+        if (norm.metadata() != null) {
+            fact.setMetadata(norm.metadata());
+        }
         if (conversationId == null) {
             fact.setSource("manual");
         }
@@ -266,18 +273,36 @@ public class PersonalMemoryService {
         }
 
         UserFact fact = found.get();
+        String oldContent = fact.getContent();
+        NormalizationResult norm = normalizeCategory(category);
         fact.setContent(content);
-        fact.setCategory(normalizeCategory(category));
+        fact.setCategory(norm.category());
+        if (norm.metadata() != null) {
+            fact.setMetadata(norm.metadata());
+        }
         if (!"ai".equals(fact.getSource())) {
             fact.setSource("user_corrected");
         }
         repository.save(fact);
 
-        auditService.record(
-                AuditEntry.builder(tenantId, AuditAction.FACT_UPDATED, AuditResourceType.USER_FACT)
-                        .actorId(userId)
-                        .resourceId(fact.getId())
-                        .build());
+        if (!oldContent.equals(content)) {
+            correctionRepository.save(new FactCorrection(
+                    tenantId, userId, fact.getId(), null, oldContent, content));
+
+            auditService.record(
+                    AuditEntry.builder(tenantId, AuditAction.FACT_CORRECTED,
+                                    AuditResourceType.USER_FACT)
+                            .actorId(userId)
+                            .resourceId(fact.getId())
+                            .build());
+        } else {
+            auditService.record(
+                    AuditEntry.builder(tenantId, AuditAction.FACT_UPDATED,
+                                    AuditResourceType.USER_FACT)
+                            .actorId(userId)
+                            .resourceId(fact.getId())
+                            .build());
+        }
 
         return fact;
     }
@@ -336,10 +361,14 @@ public class PersonalMemoryService {
                 continue;
             }
 
+            NormalizationResult norm = normalizeCategory(entry.category());
             UserFact fact = new UserFact(
                     tenantId, userId, entry.content().strip(),
-                    normalizeCategory(entry.category()),
+                    norm.category(),
                     entry.conversationId(), entry.projectId(), null);
+            if (norm.metadata() != null) {
+                fact.setMetadata(norm.metadata());
+            }
             fact.setSource(entry.source() != null ? entry.source() : "manual");
             repository.save(fact);
             activeCount++;
@@ -440,15 +469,38 @@ public class PersonalMemoryService {
         return merged;
     }
 
-    String normalizeCategory(String category) {
+    record NormalizationResult(String category, String metadata) {}
+
+    NormalizationResult normalizeCategory(String category) {
         if (category == null || category.isBlank()) {
-            return "uncategorized";
+            return new NormalizationResult("uncategorized", null);
         }
         String lower = category.toLowerCase(Locale.ROOT).strip();
         if (KNOWN_CATEGORIES.contains(lower)) {
-            return lower;
+            return new NormalizationResult(lower, null);
         }
-        return "general";
+        return new NormalizationResult("general",
+                "{\"originalCategory\":\"" + escapeJson(category.strip()) + "\"}");
+    }
+
+    @Transactional(readOnly = true)
+    public Page<FactCorrection> listCorrections(String tenantId, String userId,
+                                                 Pageable pageable) {
+        return correctionRepository
+                .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(tenantId, userId, pageable);
+    }
+
+    @Transactional(readOnly = true)
+    public List<FactCorrection> listCorrectionsForFact(String tenantId, String userId,
+                                                        String factId) {
+        return correctionRepository
+                .findAllByOriginalFactIdAndTenantIdAndUserId(factId, tenantId, userId);
+    }
+
+    private static String escapeJson(String value) {
+        if (value == null) return "";
+        return value.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
     }
 
 }

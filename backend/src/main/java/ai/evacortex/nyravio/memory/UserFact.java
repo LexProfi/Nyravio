@@ -68,6 +68,9 @@ public class UserFact {
     @Column(name = "access_count", nullable = false)
     private int accessCount;
 
+    @Column(columnDefinition = "TEXT")
+    private String metadata;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -196,6 +199,14 @@ public class UserFact {
 
     public void setAccessCount(int accessCount) {
         this.accessCount = accessCount;
+    }
+
+    public String getMetadata() {
+        return metadata;
+    }
+
+    public void setMetadata(String metadata) {
+        this.metadata = metadata;
     }
 
     @Override

@@ -42,14 +42,16 @@ class PersonalMemoryServiceTest {
     private static final String PROJECT_B = "proj-b";
 
     private UserFactRepository repository;
+    private FactCorrectionRepository correctionRepository;
     private AuditService auditService;
     private PersonalMemoryService service;
 
     @BeforeEach
     void setUp() {
         repository = mock(UserFactRepository.class);
+        correctionRepository = mock(FactCorrectionRepository.class);
         auditService = mock(AuditService.class);
-        service = new PersonalMemoryService(repository, auditService);
+        service = new PersonalMemoryService(repository, correctionRepository, auditService);
     }
 
     @Test
@@ -374,26 +376,30 @@ class PersonalMemoryServiceTest {
     @Test
     void normalizeCategoryAcceptsAllKnown() {
         for (String cat : PersonalMemoryService.KNOWN_CATEGORIES) {
-            assertThat(service.normalizeCategory(cat)).isEqualTo(cat);
+            var result = service.normalizeCategory(cat);
+            assertThat(result.category()).isEqualTo(cat);
+            assertThat(result.metadata()).isNull();
         }
     }
 
     @Test
     void normalizeCategoryHandlesCaseAndWhitespace() {
-        assertThat(service.normalizeCategory("  IDENTITY  ")).isEqualTo("identity");
-        assertThat(service.normalizeCategory("Preference")).isEqualTo("preference");
+        assertThat(service.normalizeCategory("  IDENTITY  ").category()).isEqualTo("identity");
+        assertThat(service.normalizeCategory("Preference").category()).isEqualTo("preference");
     }
 
     @Test
-    void normalizeCategoryFallsBackToGeneral() {
-        assertThat(service.normalizeCategory("nonexistent")).isEqualTo("general");
+    void normalizeCategoryFallsBackToGeneralAndPreservesOriginal() {
+        var result = service.normalizeCategory("nonexistent");
+        assertThat(result.category()).isEqualTo("general");
+        assertThat(result.metadata()).contains("nonexistent");
     }
 
     @Test
     void normalizeCategoryHandlesNullAndBlank() {
-        assertThat(service.normalizeCategory(null)).isEqualTo("uncategorized");
-        assertThat(service.normalizeCategory("")).isEqualTo("uncategorized");
-        assertThat(service.normalizeCategory("   ")).isEqualTo("uncategorized");
+        assertThat(service.normalizeCategory(null).category()).isEqualTo("uncategorized");
+        assertThat(service.normalizeCategory("").category()).isEqualTo("uncategorized");
+        assertThat(service.normalizeCategory("   ").category()).isEqualTo("uncategorized");
     }
 
     @Test

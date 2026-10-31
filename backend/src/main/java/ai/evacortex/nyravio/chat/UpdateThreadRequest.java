@@ -20,5 +20,6 @@ public record UpdateThreadRequest(
         @Size(max = 500) String title,
         Boolean pinned,
         Boolean archived,
-        String systemPromptOverride
+        String systemPromptOverride,
+        Boolean memoryExtractionEnabled
 ) {}

@@ -121,7 +121,7 @@ public class BackgroundTaskService {
 
         if (title != null) {
             threadService.updateThread(threadId, tenantId, ownerId,
-                    title, null, null, null);
+                    title, null, null, null, null);
             try {
                 eventPublisher.publish(tenantId, "thread.title_updated",
                         Map.of("threadId", threadId, "title", title),

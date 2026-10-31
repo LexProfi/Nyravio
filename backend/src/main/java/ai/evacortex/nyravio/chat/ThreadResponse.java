@@ -26,6 +26,7 @@ public record ThreadResponse(
         String modelId,
         String shareId,
         String systemPromptOverride,
+        boolean memoryExtractionEnabled,
         Instant createdAt,
         Instant updatedAt
 ) {
@@ -40,6 +41,7 @@ public record ThreadResponse(
                 thread.getModelId(),
                 thread.getShareId(),
                 thread.getSystemPromptOverride(),
+                thread.isMemoryExtractionEnabled(),
                 thread.getCreatedAt(),
                 thread.getUpdatedAt());
     }

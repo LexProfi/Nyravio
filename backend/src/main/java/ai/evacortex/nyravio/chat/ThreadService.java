@@ -96,7 +96,8 @@ public class ThreadService {
     @Transactional
     public ChatThread updateThread(String threadId, String tenantId, String ownerId,
                                    String title, Boolean pinned, Boolean archived,
-                                   String systemPromptOverride) {
+                                   String systemPromptOverride,
+                                   Boolean memoryExtractionEnabled) {
         ChatThread thread = threadRepository.findByIdAndTenantIdAndOwnerId(
                         threadId, tenantId, ownerId)
                 .orElseThrow(ThreadNotFoundException::new);
@@ -112,6 +113,9 @@ public class ThreadService {
         }
         if (systemPromptOverride != null) {
             thread.setSystemPromptOverride(systemPromptOverride);
+        }
+        if (memoryExtractionEnabled != null) {
+            thread.setMemoryExtractionEnabled(memoryExtractionEnabled);
         }
 
         ChatThread saved = threadRepository.save(thread);

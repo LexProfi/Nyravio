@@ -62,6 +62,9 @@ public class ChatThread {
     @Column(columnDefinition = "TEXT")
     private String metadata;
 
+    @Column(name = "memory_extraction_enabled", nullable = false)
+    private boolean memoryExtractionEnabled;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -81,6 +84,7 @@ public class ChatThread {
         this.systemPromptOverride = systemPromptOverride;
         this.pinned = false;
         this.archived = false;
+        this.memoryExtractionEnabled = true;
         this.createdAt = Instant.now();
         this.updatedAt = this.createdAt;
     }
@@ -129,6 +133,11 @@ public class ChatThread {
 
     public String getMetadata() { return metadata; }
     public void setMetadata(String metadata) { this.metadata = metadata; }
+
+    public boolean isMemoryExtractionEnabled() { return memoryExtractionEnabled; }
+    public void setMemoryExtractionEnabled(boolean memoryExtractionEnabled) {
+        this.memoryExtractionEnabled = memoryExtractionEnabled;
+    }
 
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }

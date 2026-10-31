@@ -16,6 +16,8 @@ package ai.evacortex.nyravio.context;
 
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
+import ai.evacortex.nyravio.memory.MemoryModuleConfig;
+import ai.evacortex.nyravio.memory.MemoryModuleConfigResolver;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import ai.evacortex.nyravio.memory.UserFact;
 import java.util.List;
@@ -24,13 +26,13 @@ import org.springframework.stereotype.Service;
 @Service
 public class DurableUserFactsProvider implements ContentProvider {
 
-    static final String OPENING_LINE =
-            "Known facts about the current user:";
-
     private final PersonalMemoryService memoryService;
+    private final MemoryModuleConfigResolver configResolver;
 
-    public DurableUserFactsProvider(PersonalMemoryService memoryService) {
+    public DurableUserFactsProvider(PersonalMemoryService memoryService,
+                                    MemoryModuleConfigResolver configResolver) {
         this.memoryService = memoryService;
+        this.configResolver = configResolver;
     }
 
     @Override
@@ -44,21 +46,26 @@ public class DurableUserFactsProvider implements ContentProvider {
             return emptyBlock("no user context");
         }
 
+        MemoryModuleConfig config = configResolver.resolve(context.tenantId());
+        if (!config.enabled() || !config.autoInjectionEnabled()) {
+            return emptyBlock("auto-injection disabled");
+        }
+
         List<UserFact> facts = memoryService.retrieveForContext(
                 context.tenantId(), context.userId(), context.projectId(),
-                null, PersonalMemoryService.DEFAULT_TOP_K);
+                context.currentQuery(), config.topK());
 
         if (facts.isEmpty()) {
             return emptyBlock("no facts stored");
         }
 
-        String body = format(facts);
+        String body = format(facts, config);
         int tokenCount = TokenEstimator.estimate(body);
 
         if (tokenCount > budgetTokens && facts.size() > 1) {
             int reducedCount = Math.max(1, facts.size() * budgetTokens / tokenCount);
             facts = facts.subList(0, reducedCount);
-            body = format(facts);
+            body = format(facts, config);
             tokenCount = TokenEstimator.estimate(body);
         }
 
@@ -70,10 +77,14 @@ public class DurableUserFactsProvider implements ContentProvider {
                 List.of(message), tokenCount, facts.size(), 1.0, null, true);
     }
 
-    private String format(List<UserFact> facts) {
-        StringBuilder sb = new StringBuilder(OPENING_LINE);
+    private String format(List<UserFact> facts, MemoryModuleConfig config) {
+        StringBuilder sb = new StringBuilder(config.userProfileOpeningLine());
         for (UserFact fact : facts) {
             sb.append('\n').append("- ").append(fact.getContent());
+        }
+        String trailing = config.userProfileTrailingLine();
+        if (trailing != null && !trailing.isEmpty()) {
+            sb.append('\n').append(trailing);
         }
         return sb.toString();
     }

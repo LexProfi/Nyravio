@@ -15,13 +15,17 @@
 package ai.evacortex.nyravio.context;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.llm.LlmRole;
+import ai.evacortex.nyravio.memory.MemoryModuleConfig;
+import ai.evacortex.nyravio.memory.MemoryModuleConfigResolver;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import ai.evacortex.nyravio.memory.UserFact;
 import java.util.List;
@@ -33,14 +37,19 @@ class DurableUserFactsProviderTest {
     private static final String TENANT = "t1";
     private static final String USER = "u1";
     private static final String PROJECT = "proj-1";
+    private static final int DEFAULT_TOP_K = 10;
+    private static final String DEFAULT_OPENING = "Known facts about the current user:";
 
     private PersonalMemoryService memoryService;
+    private MemoryModuleConfigResolver configResolver;
     private DurableUserFactsProvider provider;
 
     @BeforeEach
     void setUp() {
         memoryService = mock(PersonalMemoryService.class);
-        provider = new DurableUserFactsProvider(memoryService);
+        configResolver = mock(MemoryModuleConfigResolver.class);
+        when(configResolver.resolve(any())).thenReturn(defaultConfig());
+        provider = new DurableUserFactsProvider(memoryService, configResolver);
     }
 
     @Test
@@ -62,10 +71,31 @@ class DurableUserFactsProviderTest {
     }
 
     @Test
+    void provideReturnsEmptyWhenAutoInjectionDisabled() {
+        when(configResolver.resolve(TENANT)).thenReturn(configWith(true, false));
+
+        ContentBlock block = provider.provide(globalContext(), 500);
+
+        assertThat(block.included()).isFalse();
+        assertThat(block.degradationReason()).isEqualTo("auto-injection disabled");
+        verify(memoryService, never()).retrieveForContext(any(), any(), any(), any(), eq(DEFAULT_TOP_K));
+    }
+
+    @Test
+    void provideReturnsEmptyWhenModuleDisabled() {
+        when(configResolver.resolve(TENANT)).thenReturn(configWith(false, true));
+
+        ContentBlock block = provider.provide(globalContext(), 500);
+
+        assertThat(block.included()).isFalse();
+        assertThat(block.degradationReason()).isEqualTo("auto-injection disabled");
+    }
+
+    @Test
     void provideReturnsEmptyWhenNoFactsStored() {
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),
-                eq(PersonalMemoryService.DEFAULT_TOP_K)))
+                eq(DEFAULT_TOP_K)))
                 .thenReturn(List.of());
 
         AssemblyContext ctx = globalContext();
@@ -83,7 +113,7 @@ class DurableUserFactsProviderTest {
 
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),
-                eq(PersonalMemoryService.DEFAULT_TOP_K)))
+                eq(DEFAULT_TOP_K)))
                 .thenReturn(List.of(a, b));
 
         ContentBlock block = provider.provide(globalContext(), 500);
@@ -93,7 +123,7 @@ class DurableUserFactsProviderTest {
         assertThat(block.messages().getFirst().role()).isEqualTo(LlmRole.SYSTEM);
 
         String content = block.messages().getFirst().content();
-        assertThat(content).startsWith(DurableUserFactsProvider.OPENING_LINE);
+        assertThat(content).startsWith(DEFAULT_OPENING);
         assertThat(content).contains("- Likes Java");
         assertThat(content).contains("- Lives in Berlin");
     }
@@ -105,7 +135,7 @@ class DurableUserFactsProviderTest {
 
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),
-                eq(PersonalMemoryService.DEFAULT_TOP_K)))
+                eq(DEFAULT_TOP_K)))
                 .thenReturn(List.of(a, b));
 
         ContentBlock block = provider.provide(globalContext(), 500);
@@ -121,7 +151,7 @@ class DurableUserFactsProviderTest {
 
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),
-                eq(PersonalMemoryService.DEFAULT_TOP_K)))
+                eq(DEFAULT_TOP_K)))
                 .thenReturn(List.of(fact));
 
         ContentBlock block = provider.provide(globalContext(), 500);
@@ -138,7 +168,7 @@ class DurableUserFactsProviderTest {
 
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),
-                eq(PersonalMemoryService.DEFAULT_TOP_K)))
+                eq(DEFAULT_TOP_K)))
                 .thenReturn(List.of(a, b, c));
 
         ContentBlock block = provider.provide(globalContext(), 50);
@@ -155,7 +185,7 @@ class DurableUserFactsProviderTest {
 
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),
-                eq(PersonalMemoryService.DEFAULT_TOP_K)))
+                eq(DEFAULT_TOP_K)))
                 .thenReturn(List.of(fact));
 
         ContentBlock block = provider.provide(globalContext(), 1);
@@ -165,17 +195,34 @@ class DurableUserFactsProviderTest {
     }
 
     @Test
-    void provideUsesNullQueryForRecencyRetrieval() {
+    void providePassesNullQueryWhenNoCurrentQuery() {
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),
-                eq(PersonalMemoryService.DEFAULT_TOP_K)))
+                eq(DEFAULT_TOP_K)))
                 .thenReturn(List.of());
 
         provider.provide(globalContext(), 500);
 
         verify(memoryService).retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),
-                eq(PersonalMemoryService.DEFAULT_TOP_K));
+                eq(DEFAULT_TOP_K));
+    }
+
+    @Test
+    void providePassesCurrentQueryFromContext() {
+        when(memoryService.retrieveForContext(
+                eq(TENANT), eq(USER), isNull(), eq("hello world"),
+                eq(DEFAULT_TOP_K)))
+                .thenReturn(List.of());
+
+        AssemblyContext ctx = new AssemblyContext(
+                TENANT, USER, null, "corr", "model", 8192, 1024, "chat", "hello world");
+
+        provider.provide(ctx, 500);
+
+        verify(memoryService).retrieveForContext(
+                eq(TENANT), eq(USER), isNull(), eq("hello world"),
+                eq(DEFAULT_TOP_K));
     }
 
     @Test
@@ -189,14 +236,14 @@ class DurableUserFactsProviderTest {
     void providePassesProjectIdFromContext() {
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), eq(PROJECT), isNull(),
-                eq(PersonalMemoryService.DEFAULT_TOP_K)))
+                eq(DEFAULT_TOP_K)))
                 .thenReturn(List.of());
 
         provider.provide(projectContext(), 500);
 
         verify(memoryService).retrieveForContext(
                 eq(TENANT), eq(USER), eq(PROJECT), isNull(),
-                eq(PersonalMemoryService.DEFAULT_TOP_K));
+                eq(DEFAULT_TOP_K));
     }
 
     @Test
@@ -206,7 +253,7 @@ class DurableUserFactsProviderTest {
 
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), eq(PROJECT), isNull(),
-                eq(PersonalMemoryService.DEFAULT_TOP_K)))
+                eq(DEFAULT_TOP_K)))
                 .thenReturn(List.of(globalFact, projectFact));
 
         ContentBlock block = provider.provide(projectContext(), 500);
@@ -222,14 +269,48 @@ class DurableUserFactsProviderTest {
     void provideWithGlobalContextPassesNullProjectId() {
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),
-                eq(PersonalMemoryService.DEFAULT_TOP_K)))
+                eq(DEFAULT_TOP_K)))
                 .thenReturn(List.of());
 
         provider.provide(globalContext(), 500);
 
         verify(memoryService).retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),
-                eq(PersonalMemoryService.DEFAULT_TOP_K));
+                eq(DEFAULT_TOP_K));
+    }
+
+    @Test
+    void provideUsesConfigTopK() {
+        int customTopK = 5;
+        when(configResolver.resolve(TENANT)).thenReturn(new MemoryModuleConfig(
+                true, true, true, 500, customTopK, 0.0, true,
+                "instruction", DEFAULT_OPENING, ""));
+        when(memoryService.retrieveForContext(
+                eq(TENANT), eq(USER), isNull(), isNull(), eq(customTopK)))
+                .thenReturn(List.of());
+
+        provider.provide(globalContext(), 500);
+
+        verify(memoryService).retrieveForContext(
+                eq(TENANT), eq(USER), isNull(), isNull(), eq(customTopK));
+    }
+
+    @Test
+    void provideUsesConfigOpeningAndTrailingLines() {
+        when(configResolver.resolve(TENANT)).thenReturn(new MemoryModuleConfig(
+                true, true, true, 500, DEFAULT_TOP_K, 0.0, true,
+                "instruction", "Custom opening:", "End of facts."));
+
+        UserFact fact = new UserFact(TENANT, USER, "fact A", "general", null, null, null);
+        when(memoryService.retrieveForContext(
+                eq(TENANT), eq(USER), isNull(), isNull(), eq(DEFAULT_TOP_K)))
+                .thenReturn(List.of(fact));
+
+        ContentBlock block = provider.provide(globalContext(), 500);
+
+        String content = block.messages().getFirst().content();
+        assertThat(content).startsWith("Custom opening:");
+        assertThat(content).endsWith("End of facts.");
     }
 
     private AssemblyContext globalContext() {
@@ -240,5 +321,17 @@ class DurableUserFactsProviderTest {
     private AssemblyContext projectContext() {
         return new AssemblyContext(
                 TENANT, USER, PROJECT, "corr", "model", 8192, 1024, "chat");
+    }
+
+    private static MemoryModuleConfig defaultConfig() {
+        return new MemoryModuleConfig(
+                true, true, true, 500, DEFAULT_TOP_K, 0.0, true,
+                "instruction", DEFAULT_OPENING, "");
+    }
+
+    private static MemoryModuleConfig configWith(boolean enabled, boolean autoInjection) {
+        return new MemoryModuleConfig(
+                enabled, autoInjection, true, 500, DEFAULT_TOP_K, 0.0, true,
+                "instruction", DEFAULT_OPENING, "");
     }
 }

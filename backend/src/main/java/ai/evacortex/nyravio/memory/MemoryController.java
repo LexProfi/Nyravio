@@ -164,6 +164,36 @@ public class MemoryController {
         return ResponseEntity.ok(result);
     }
 
+    @GetMapping("/corrections")
+    public ResponseEntity<Page<FactCorrectionResponse>> listCorrections(
+            Pageable pageable,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        Page<FactCorrectionResponse> page = memoryService
+                .listCorrections(claims.tenantId(), claims.subject(), pageable)
+                .map(FactCorrectionResponse::from);
+        return ResponseEntity.ok(page);
+    }
+
+    @GetMapping("/facts/{factId}/corrections")
+    public ResponseEntity<List<FactCorrectionResponse>> listCorrectionsForFact(
+            @PathVariable String factId,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        List<FactCorrectionResponse> corrections = memoryService
+                .listCorrectionsForFact(claims.tenantId(), claims.subject(), factId)
+                .stream()
+                .map(FactCorrectionResponse::from)
+                .toList();
+        return ResponseEntity.ok(corrections);
+    }
+
     private TokenClaims requireClaims(HttpServletRequest request) {
         return (TokenClaims) request.getAttribute("tokenClaims");
     }

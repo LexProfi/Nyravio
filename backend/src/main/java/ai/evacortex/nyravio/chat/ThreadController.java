@@ -114,7 +114,7 @@ public class ThreadController {
         ChatThread thread = threadService.updateThread(
                 threadId, claims.tenantId(), claims.subject(),
                 body.title(), body.pinned(), body.archived(),
-                body.systemPromptOverride());
+                body.systemPromptOverride(), body.memoryExtractionEnabled());
         return ResponseEntity.ok(ThreadResponse.from(thread));
     }
 

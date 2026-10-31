@@ -96,7 +96,7 @@ class BackgroundTaskServiceTest {
         assertThat(title).isEqualTo("Kubernetes deployment guide");
         verify(threadService).updateThread(
                 THREAD_ID, TENANT_ID, OWNER_ID,
-                "Kubernetes deployment guide", null, null, null);
+                "Kubernetes deployment guide", null, null, null, null);
     }
 
     @Test
@@ -125,7 +125,7 @@ class BackgroundTaskServiceTest {
         assertThat(title).isEqualTo("Help with Python decorators");
         verify(threadService).updateThread(
                 THREAD_ID, TENANT_ID, OWNER_ID,
-                "Help with Python decorators", null, null, null);
+                "Help with Python decorators", null, null, null, null);
     }
 
     @Test
@@ -295,7 +295,7 @@ class BackgroundTaskServiceTest {
         verify(threadService, timeout(2000)).updateThread(
                 eq(THREAD_ID), eq(TENANT_ID), eq(OWNER_ID),
                 eq("DNS resolution explained"),
-                eq(null), eq(null), eq(null));
+                eq(null), eq(null), eq(null), eq(null));
     }
 
     @Test
