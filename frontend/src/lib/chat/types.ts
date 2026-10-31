@@ -81,6 +81,8 @@ export interface ChatMessage {
 	createdAt: string;
 	thinkingContent?: string;
 	toolCalls?: ToolCallInfo[];
+	toolCallId?: string;
+	finishReason?: string;
 	usage?: UsageInfo;
 	attachments?: AttachmentInfo[];
 	parentMessageId?: string;

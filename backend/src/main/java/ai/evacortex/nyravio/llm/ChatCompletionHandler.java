@@ -50,6 +50,7 @@ import reactor.core.publisher.Flux;
 public class ChatCompletionHandler {
 
     static final String CHAT_ID_KEY = "chat_id";
+    static final String FINISH_REASON_TOOL_CALL = "tool_call";
     static final int MAX_FILES_PER_MESSAGE = 10;
     static final long AUTO_TITLE_MIN_MESSAGES = 2;
 
@@ -67,6 +68,7 @@ public class ChatCompletionHandler {
     private final ArtifactService artifactService;
     private final ArtifactDetectionOperator artifactDetector;
     private final EventPublisher eventPublisher;
+    private final ToolExecutionProperties toolExecutionProperties;
 
     public ChatCompletionHandler(MessageService messageService,
                                  MessageRepository messageRepository,
@@ -76,7 +78,8 @@ public class ChatCompletionHandler {
                                  ThreadService threadService,
                                  ArtifactService artifactService,
                                  ArtifactDetectionOperator artifactDetector,
-                                 EventPublisher eventPublisher) {
+                                 EventPublisher eventPublisher,
+                                 ToolExecutionProperties toolExecutionProperties) {
         this.messageService = messageService;
         this.messageRepository = messageRepository;
         this.attachmentRepository = attachmentRepository;
@@ -86,6 +89,7 @@ public class ChatCompletionHandler {
         this.artifactService = artifactService;
         this.artifactDetector = artifactDetector;
         this.eventPublisher = eventPublisher;
+        this.toolExecutionProperties = toolExecutionProperties;
     }
 
     public Flux<StreamEvent> wrapWithPersistence(Flux<StreamEvent> events,
@@ -101,16 +105,23 @@ public class ChatCompletionHandler {
         String modelId = request.modelIdentifier();
         List<String> fileIds = extractFileIds(request);
         ResponseAccumulator accumulator = new ResponseAccumulator();
+        ToolHistoryCollector toolCollector = new ToolHistoryCollector(
+                toolExecutionProperties.maxCallsPerResponse());
 
         return Flux.defer(() -> {
                     persistUserMessage(chatId, tenantId, ownerId,
                             userContent, fileIds);
                     return artifactDetector.apply(events);
                 })
-                .doOnNext(accumulator::observe)
+                .doOnNext(event -> {
+                    accumulator.observe(event);
+                    toolCollector.observe(event);
+                })
                 .doOnComplete(() -> VIRTUAL_EXECUTOR.submit(() -> {
                     TenantContext.set(tenantId);
                     try {
+                        persistToolIterations(toolCollector, chatId,
+                                tenantId, ownerId, modelId);
                         String messageId = persistAssistantMessage(
                                 accumulator, chatId, tenantId,
                                 ownerId, modelId);
@@ -172,6 +183,33 @@ public class ChatCompletionHandler {
         }
         if (!attachments.isEmpty()) {
             attachmentRepository.saveAll(attachments);
+        }
+    }
+
+    private void persistToolIterations(ToolHistoryCollector collector,
+                                     String chatId, String tenantId,
+                                     String ownerId, String modelId) {
+        List<ToolHistoryCollector.ToolIteration> iterations =
+                collector.getIterations();
+        for (ToolHistoryCollector.ToolIteration iteration : iterations) {
+            try {
+                messageService.createMessage(chatId, tenantId, ownerId,
+                        MessageRole.ASSISTANT, null, null,
+                        iteration.toolCallsJson(), null, null,
+                        null, modelId, FINISH_REASON_TOOL_CALL, null);
+
+                for (ToolHistoryCollector.ToolResultEntry result
+                        : iteration.results()) {
+                    messageService.createMessage(chatId, tenantId,
+                            ownerId, MessageRole.TOOL,
+                            result.content(), null, null,
+                            result.toolCallId(), null, null,
+                            null, null, null);
+                }
+            } catch (Exception e) {
+                log.warn("Failed to persist tool iteration "
+                        + "(chatId={}): {}", chatId, e.getMessage());
+            }
         }
     }
 

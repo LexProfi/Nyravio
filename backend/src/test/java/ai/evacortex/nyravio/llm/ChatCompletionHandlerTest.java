@@ -73,7 +73,8 @@ class ChatCompletionHandlerTest {
                 attachmentRepository, fileUploadRepository,
                 backgroundTaskService, threadService,
                 artifactService, new ArtifactDetectionOperator(),
-                eventPublisher);
+                eventPublisher,
+                new ToolExecutionProperties(64, 10, 30, 120));
     }
 
     @Test

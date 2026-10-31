@@ -23,6 +23,7 @@ import { eventStore } from '#lib/events/store.svelte.ts';
 import { errorStore } from '#lib/errors/store.svelte.ts';
 import { projectStore } from '#lib/projects/store.svelte.ts';
 import { streamCompletion, type StreamCallbacks } from './streaming.ts';
+import { hydrateToolResults } from './hydration.ts';
 import { artifactStore } from '#lib/artifact/store.svelte.ts';
 import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
 import { submitApprovalDecision } from '#lib/personalToolServers/approvalApi.ts';
@@ -172,7 +173,7 @@ async function loadMessages(threadId: string, force = false): Promise<void> {
 		const response = await api.get<PageResponse<ChatMessage>>(
 			`/api/threads/${threadId}/messages?page=0&size=200&sort=createdAt,asc`
 		);
-		messagesCache.set(threadId, response.content);
+		messagesCache.set(threadId, hydrateToolResults(response.content));
 	} catch {
 		// do not cache failures — allow retry on next navigation
 	} finally {
