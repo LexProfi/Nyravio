@@ -35,7 +35,9 @@
 		left: 0;
 		right: 0;
 		pointer-events: none;
+		min-height: var(--space-10);
 		padding: var(--space-2_5) var(--space-3);
+		background: var(--color-surface-elevated);
 		font-family: var(--font-sans);
 		font-size: var(--font-size-base);
 		line-height: var(--line-height-normal);

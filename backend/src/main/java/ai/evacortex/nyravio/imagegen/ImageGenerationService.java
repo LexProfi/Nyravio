@@ -117,6 +117,17 @@ public class ImageGenerationService {
                     e.getMessage());
         }
 
+        if (!effectivePrompt.equals(req.prompt())) {
+            ContentSafetyFilter.FilterResult enhancedSafetyResult =
+                    safetyFilter.checkPrompt(effectivePrompt, config);
+            if (!enhancedSafetyResult.allowed()) {
+                log.warn(
+                        "Enhanced prompt rejected by safety filter, "
+                                + "falling back to original");
+                effectivePrompt = req.prompt();
+            }
+        }
+
         rateLimiter.checkTenantQuota(req.tenantId(), count, config);
         rateLimiter.checkUserRate(
                 req.tenantId(), req.userId(), count, config);
@@ -188,7 +199,7 @@ public class ImageGenerationService {
                         imageData.mimeType(),
                         imageData.width(), imageData.height(),
                         imageData.data().length,
-                        imageData.revisedPrompt()));
+                        revisedPrompt));
             }
         } catch (Exception e) {
             cleanupOrphanedRecords(savedEntityIds);

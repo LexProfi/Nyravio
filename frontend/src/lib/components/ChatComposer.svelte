@@ -128,21 +128,17 @@
 			textarea &&
 			textarea.selectionStart === value.length
 		) {
-			if (event.key === 'Tab') {
+			if (event.key === 'Tab' || event.key === 'ArrowRight') {
 				event.preventDefault();
 				const text = autocompleteStore.acceptCompletion();
 				if (text) {
 					value += text;
 					resize();
-				}
-				return;
-			}
-			if (event.key === 'ArrowRight' || event.key === 'End') {
-				event.preventDefault();
-				const text = autocompleteStore.acceptCompletion();
-				if (text) {
-					value += text;
-					resize();
+					requestAnimationFrame(() => {
+						if (textarea) {
+							textarea.setSelectionRange(value.length, value.length);
+						}
+					});
 				}
 				return;
 			}
@@ -413,7 +409,7 @@
 			<textarea
 				bind:this={textarea}
 				bind:value
-				class:has-ghost-text={autocompleteStore.completion != null}
+				class:has-ghost-text={!!autocompleteStore.completion}
 				oninput={handleInput}
 				onkeydown={handleKeydown}
 				onpaste={handlePaste}
@@ -557,6 +553,7 @@
 		flex: 1;
 		min-width: 0;
 		position: relative;
+		overflow: hidden;
 	}
 
 	.file-input-hidden {
@@ -588,6 +585,7 @@
 	}
 
 	textarea.has-ghost-text {
+		position: relative;
 		background: transparent;
 		caret-color: var(--color-text-primary);
 	}

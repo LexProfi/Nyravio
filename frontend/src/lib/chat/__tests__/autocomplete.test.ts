@@ -138,6 +138,82 @@ describe('autocompleteStore', () => {
 		expect(autocompleteStore.loading).toBe(false);
 	});
 
+	it('requestCompletion does nothing when disabled', async () => {
+		mockCheckEnabled.mockResolvedValueOnce(false);
+		await autocompleteStore.checkEnabled();
+		expect(autocompleteStore.enabled).toBe(false);
+
+		autocompleteStore.requestCompletion('hello world');
+		await vi.advanceTimersByTimeAsync(600);
+		expect(mockRequestAutocomplete).not.toHaveBeenCalled();
+	});
+
+	it('loading is true during request', async () => {
+		await autocompleteStore.checkEnabled();
+
+		let resolveReq: ((value: string) => void) | undefined;
+		mockRequestAutocomplete.mockImplementationOnce(
+			() =>
+				new Promise<string>((resolve) => {
+					resolveReq = resolve;
+				})
+		);
+
+		autocompleteStore.requestCompletion('hello world');
+		await vi.advanceTimersByTimeAsync(600);
+		expect(autocompleteStore.loading).toBe(true);
+
+		if (resolveReq) resolveReq('result');
+		await vi.advanceTimersByTimeAsync(0);
+		expect(autocompleteStore.loading).toBe(false);
+	});
+
+	it('empty string completion coerced to null', async () => {
+		await autocompleteStore.checkEnabled();
+
+		mockRequestAutocomplete.mockResolvedValueOnce('');
+		autocompleteStore.requestCompletion('hello world');
+		await vi.advanceTimersByTimeAsync(600);
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(autocompleteStore.completion).toBeNull();
+	});
+
+	it('acceptCompletion prevents stale overwrite', async () => {
+		await autocompleteStore.checkEnabled();
+
+		let resolveReq: ((value: string) => void) | undefined;
+		mockRequestAutocomplete.mockImplementationOnce(
+			() =>
+				new Promise<string>((resolve) => {
+					resolveReq = resolve;
+				})
+		);
+
+		autocompleteStore.requestCompletion('hello world');
+		await vi.advanceTimersByTimeAsync(600);
+
+		autocompleteStore.requestCompletion('second input text');
+		const accepted = autocompleteStore.acceptCompletion();
+		expect(accepted).toBeNull();
+
+		if (resolveReq) resolveReq('late result');
+		await vi.advanceTimersByTimeAsync(600);
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(autocompleteStore.completion).toBeNull();
+	});
+
+	it('dismissCompletion during debounce cancels pending', async () => {
+		await autocompleteStore.checkEnabled();
+
+		autocompleteStore.requestCompletion('hello world');
+		autocompleteStore.dismissCompletion();
+		await vi.advanceTimersByTimeAsync(600);
+
+		expect(mockRequestAutocomplete).not.toHaveBeenCalled();
+	});
+
 	it('stale response discarded', async () => {
 		await autocompleteStore.checkEnabled();
 

@@ -58,7 +58,7 @@ function requestCompletion(input: string): void {
 		try {
 			const result = await requestAutocomplete(input, abortController.signal);
 			if (currentGen !== generation) return;
-			completion = result;
+			completion = result && result.length > 0 ? result : null;
 		} catch {
 			if (currentGen === generation) {
 				completion = null;
@@ -74,9 +74,14 @@ function requestCompletion(input: string): void {
 function acceptCompletion(): string | null {
 	const text = completion;
 	completion = null;
+	generation++;
 	if (debounceTimer !== null) {
 		clearTimeout(debounceTimer);
 		debounceTimer = null;
+	}
+	if (abortController) {
+		abortController.abort();
+		abortController = null;
 	}
 	return text;
 }

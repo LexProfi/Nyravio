@@ -48,6 +48,16 @@ describe('GhostText', () => {
 		expect(ghostDiv?.getAttribute('aria-hidden')).toBe('true');
 	});
 
+	it('echo span has ghost-echo class for hidden visibility', () => {
+		const { container } = render(GhostText, {
+			value: 'hello ',
+			completion: 'world'
+		});
+		const echoSpan = container.querySelector('.ghost-echo');
+		expect(echoSpan).toBeTruthy();
+		expect(echoSpan?.className).toContain('ghost-echo');
+	});
+
 	it('applies scroll offset', () => {
 		const { container } = render(GhostText, {
 			value: 'test',
