@@ -441,6 +441,45 @@ public class CorpusService {
         log.info("Re-ingestion triggered: corpusId={}, fileId={}", corpusId, fileId);
     }
 
+    @Transactional
+    public void deleteFileFromCorpus(String tenantId, String userId, Role role,
+                                      String corpusId, String fileId) {
+        Corpus corpus = corpusRepository.findByIdAndTenantId(corpusId, tenantId)
+                .orElse(null);
+        if (corpus == null) {
+            throw new EntityNotFoundException("Collection", corpusId);
+        }
+        if (!hasWriteAccess(corpus, userId, role)) {
+            throw new ForbiddenOperationException("Access denied to this collection");
+        }
+
+        FileUpload file = fileUploadRepository.findById(fileId).orElse(null);
+        if (file == null || !tenantId.equals(file.getTenantId())
+                || !corpusId.equals(file.getCorpusId())) {
+            throw new EntityNotFoundException("File", fileId);
+        }
+
+        vectorIndex.afterFileChunksDeleted(fileId);
+        documentChunkRepository.deleteAllByFileId(fileId);
+
+        ingestJobRepository.findByFileId(fileId).ifPresent(ingestJobRepository::delete);
+        parseJobRepository.findByFileId(fileId).ifPresent(parseJobRepository::delete);
+
+        file.assignToCorpus(null);
+        file.markDeleted();
+        fileUploadRepository.save(file);
+
+        auditService.record(
+                AuditEntry.builder(tenantId, AuditAction.CORPUS_FILE_DELETED,
+                                AuditResourceType.CORPUS)
+                        .actorId(userId)
+                        .resourceId(corpusId)
+                        .details("fileId=" + fileId)
+                        .build());
+
+        log.info("File deleted from corpus: corpusId={}, fileId={}", corpusId, fileId);
+    }
+
     // --- Cross-scope bindings (spec knowledge-retrieval §3.4) ---
 
     @Transactional

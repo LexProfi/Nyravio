@@ -166,6 +166,27 @@ describe('corpusStore', () => {
 		expect(result).toBe(false);
 	});
 
+	it('deleteFile calls API and refreshes file list', async () => {
+		mockedApi.delete.mockResolvedValueOnce(undefined);
+		mockedApi.get.mockResolvedValueOnce(makePage([]));
+
+		const result = await corpusStore.deleteFile('corpus-1', 'file-1');
+
+		expect(result).toBe(true);
+		expect(mockedApi.delete).toHaveBeenCalledWith('/api/corpora/corpus-1/files/file-1');
+		expect(mockedApi.get).toHaveBeenCalledWith(
+			expect.stringContaining('/api/corpora/corpus-1/files')
+		);
+	});
+
+	it('deleteFile returns false on API error', async () => {
+		mockedApi.delete.mockRejectedValueOnce(new Error('Server error'));
+
+		const result = await corpusStore.deleteFile('corpus-1', 'file-1');
+
+		expect(result).toBe(false);
+	});
+
 	it('setFileSearch filters corpusFiles by filename', async () => {
 		const files = [
 			makeCorpusFile({ id: 'f-1', originalFilename: 'report.pdf' }),

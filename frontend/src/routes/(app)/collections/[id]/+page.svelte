@@ -51,6 +51,11 @@
 	// Reingest state
 	let isReingesting = $state(false);
 
+	// File delete state
+	let showDeleteFileConfirm = $state(false);
+	let deletingFileId: string | null = $state(null);
+	let isDeletingFile = $state(false);
+
 	// File search state
 	let fileSearchInput = $state('');
 
@@ -123,6 +128,32 @@
 			}
 		} finally {
 			isReingesting = false;
+		}
+	}
+
+	function requestDeleteFile(fileId: string) {
+		deletingFileId = fileId;
+		showDeleteFileConfirm = true;
+	}
+
+	async function confirmDeleteFile() {
+		if (!corpusId || !deletingFileId || isDeletingFile) return;
+		isDeletingFile = true;
+		try {
+			const success = await corpusStore.deleteFile(corpusId, deletingFileId);
+			if (success) {
+				toast.success('File deleted');
+				if (selectedFileId === deletingFileId) {
+					selectedFileId = null;
+					fileDetail = null;
+				}
+			} else {
+				toast.error('Failed to delete file');
+			}
+		} finally {
+			isDeletingFile = false;
+			showDeleteFileConfirm = false;
+			deletingFileId = null;
 		}
 	}
 
@@ -508,6 +539,16 @@
 											<Button variant="ghost" size="sm" onclick={() => handleDownloadFile(file)}
 												>Download</Button
 											>
+											{#if !isReadOnly}
+												<Button
+													variant="ghost"
+													size="sm"
+													onclick={() => requestDeleteFile(file.id)}
+													loading={isDeletingFile && deletingFileId === file.id}
+												>
+													Delete
+												</Button>
+											{/if}
 										</div>
 										{#if file.ingestionStatus === 'FAILED' && !isReadOnly}
 											<div class="file-detail-actions">
@@ -643,6 +684,19 @@
 	variant="destructive"
 	onconfirm={confirmDelete}
 	oncancel={() => (showDeleteConfirm = false)}
+/>
+
+<ConfirmDialog
+	open={showDeleteFileConfirm}
+	title="Delete file"
+	message="This file and all its indexed chunks will be permanently removed from the collection. This action cannot be undone."
+	confirmLabel="Delete"
+	variant="destructive"
+	onconfirm={confirmDeleteFile}
+	oncancel={() => {
+		showDeleteFileConfirm = false;
+		deletingFileId = null;
+	}}
 />
 
 <DocumentPreviewModal open={showPreview} onclose={handleClosePreview} />

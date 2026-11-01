@@ -259,6 +259,20 @@ public class CorpusController {
         return ResponseEntity.accepted().build();
     }
 
+    @DeleteMapping("/{corpusId}/files/{fileId}")
+    public ResponseEntity<Void> deleteFileFromCorpus(
+            @PathVariable String corpusId,
+            @PathVariable String fileId,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        corpusService.deleteFileFromCorpus(
+                claims.tenantId(), claims.subject(), claims.role(), corpusId, fileId);
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping("/{corpusId}/files/{fileId}/status")
     public ResponseEntity<FileIngestionStatusResponse> getFileStatus(
             @PathVariable String corpusId,

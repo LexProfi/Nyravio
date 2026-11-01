@@ -308,6 +308,64 @@ class CorpusServiceTest {
     }
 
     @Test
+    void deleteFileFromCorpus_deletesChunksJobsAndSoftDeletesFile() {
+        Corpus corpus = new Corpus(TENANT_ID, USER_ID, null,
+                "My Corpus", null, CorpusScope.USER_PRIVATE);
+        FileUpload file = new FileUpload("file-1", TENANT_ID, USER_ID,
+                "doc.txt", "/path/doc.txt", 100L, "text/plain");
+        file.assignToCorpus(corpus.getId());
+
+        ParseJob parseJob = new ParseJob(TENANT_ID, "file-1");
+        parseJob.markCompleted("old text");
+        IngestJob ingestJob = new IngestJob(TENANT_ID, "file-1", corpus.getId());
+
+        when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(corpus));
+        when(fileUploadRepository.findById("file-1")).thenReturn(Optional.of(file));
+        when(parseJobRepository.findByFileId("file-1"))
+                .thenReturn(Optional.of(parseJob));
+        when(ingestJobRepository.findByFileId("file-1"))
+                .thenReturn(Optional.of(ingestJob));
+        when(fileUploadRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        service.deleteFileFromCorpus(TENANT_ID, USER_ID, Role.USER,
+                corpus.getId(), "file-1");
+
+        verify(vectorIndex).afterFileChunksDeleted("file-1");
+        verify(documentChunkRepository).deleteAllByFileId("file-1");
+        verify(ingestJobRepository).delete(ingestJob);
+        verify(parseJobRepository).delete(parseJob);
+        assertThat(file.getCorpusId()).isNull();
+        assertThat(file.getStatus()).isEqualTo(FileUploadStatus.DELETED);
+        assertThat(file.getDeletedAt()).isNotNull();
+        verify(auditService).record(any(AuditEntry.class));
+    }
+
+    @Test
+    void deleteFileFromCorpus_throwsWhenCorpusNotFound() {
+        when(corpusRepository.findByIdAndTenantId("bad-id", TENANT_ID))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() ->
+                service.deleteFileFromCorpus(TENANT_ID, USER_ID, Role.USER,
+                        "bad-id", "file-1"))
+                .isInstanceOf(EntityNotFoundException.class);
+    }
+
+    @Test
+    void deleteFileFromCorpus_throwsWhenAccessDenied() {
+        Corpus corpus = new Corpus(TENANT_ID, OTHER_USER_ID, null,
+                "Other Corpus", null, CorpusScope.USER_PRIVATE);
+        when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(corpus));
+
+        assertThatThrownBy(() ->
+                service.deleteFileFromCorpus(TENANT_ID, USER_ID, Role.USER,
+                        corpus.getId(), "file-1"))
+                .isInstanceOf(ForbiddenOperationException.class);
+    }
+
+    @Test
     void maxUserCorpora_fromProperties() {
         CorpusProperties customProps = new CorpusProperties(5);
         CorpusService customService = new CorpusService(

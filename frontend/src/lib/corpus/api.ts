@@ -106,6 +106,10 @@ export function reingestFile(corpusId: string, fileId: string): Promise<void> {
 	return api.post<void>(`${BASE}/${corpusId}/files/${fileId}/reingest`);
 }
 
+export function deleteCorpusFile(corpusId: string, fileId: string): Promise<void> {
+	return api.delete<void>(`${BASE}/${corpusId}/files/${fileId}`);
+}
+
 export function searchCorpus(
 	corpusId: string,
 	params: { q: string; maxResults?: number }

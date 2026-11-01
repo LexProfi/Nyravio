@@ -42,6 +42,7 @@ import {
 	listCorpusFiles,
 	getFileStatus,
 	reingestFile,
+	deleteCorpusFile,
 	searchCorpus,
 	listFileChunks,
 	getKnowledgeSources
@@ -203,6 +204,14 @@ describe('corpus API', () => {
 		await reingestFile('c-1', 'f-1');
 
 		expect(mockedApi.post).toHaveBeenCalledWith('/api/corpora/c-1/files/f-1/reingest');
+	});
+
+	it('deleteCorpusFile calls DELETE with correct URL', async () => {
+		mockedApi.delete.mockResolvedValueOnce(undefined);
+
+		await deleteCorpusFile('c-1', 'f-1');
+
+		expect(mockedApi.delete).toHaveBeenCalledWith('/api/corpora/c-1/files/f-1');
 	});
 
 	it('searchCorpus builds correct URL with query params', async () => {

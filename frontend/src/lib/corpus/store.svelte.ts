@@ -276,6 +276,16 @@ async function reingestFile(corpusId: string, fileId: string): Promise<boolean> 
 	}
 }
 
+async function deleteFile(corpusId: string, fileId: string): Promise<boolean> {
+	try {
+		await corpusApi.deleteCorpusFile(corpusId, fileId);
+		await loadCorpusFiles(corpusId, fileCurrentPage);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 async function uploadFiles(corpusId: string, files: File[]) {
 	const entries: CorpusUploadEntry[] = files.map((file) => ({
 		localId: crypto.randomUUID(),
@@ -751,6 +761,7 @@ export const corpusStore = {
 	loadCorpusFiles,
 	getFileStatus,
 	reingestFile,
+	deleteFile,
 	uploadFiles,
 	cancelUpload,
 	retryUpload,
