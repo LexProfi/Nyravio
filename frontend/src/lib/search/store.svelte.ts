@@ -96,6 +96,7 @@ export const searchStore = {
 		total = 0;
 		isLoading = false;
 		error = null;
+		projectFilter = null;
 		selectedIndex = 0;
 		searchHistory = loadHistory();
 	},

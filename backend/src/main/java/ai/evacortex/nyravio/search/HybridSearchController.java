@@ -50,21 +50,22 @@ public class HybridSearchController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
+        int effectiveOffset = Math.max(0, offset);
         int effectiveLimit = limit > 0 ? limit : properties.defaultApiPageSize();
         effectiveLimit = Math.min(effectiveLimit, properties.maxResultCount());
-        int fetchLimit = Math.min(offset + effectiveLimit, properties.maxResultCount());
+        int fetchLimit = Math.min(effectiveOffset + effectiveLimit, properties.maxResultCount());
 
         List<ConversationSearchResult> allResults = searchService.searchConversations(
                 claims.tenantId(), claims.subject(),
                 query, projectId, fetchLimit);
 
         int total = allResults.size();
-        int fromIndex = Math.min(offset, total);
-        int toIndex = Math.min(offset + effectiveLimit, total);
+        int fromIndex = Math.min(effectiveOffset, total);
+        int toIndex = Math.min(effectiveOffset + effectiveLimit, total);
         List<ConversationSearchResult> page = allResults.subList(fromIndex, toIndex);
 
         return ResponseEntity.ok(new SearchResponse(
-                page, total, offset, effectiveLimit));
+                page, total, effectiveOffset, effectiveLimit));
     }
 
     @GetMapping("/conversations/{threadId}/messages")

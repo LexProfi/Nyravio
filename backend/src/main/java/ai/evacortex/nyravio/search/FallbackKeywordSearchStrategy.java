@@ -20,6 +20,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 class FallbackKeywordSearchStrategy implements KeywordSearchStrategy {
 
@@ -45,8 +46,8 @@ class FallbackKeywordSearchStrategy implements KeywordSearchStrategy {
             if (i > 0) {
                 sql.append(" + ");
             }
-            sql.append("CASE WHEN LOWER(cm.content) LIKE :term").append(i);
-            sql.append(" OR LOWER(ct.title) LIKE :term").append(i);
+            sql.append("CASE WHEN LOWER(cm.content) LIKE :term").append(i).append(" ESCAPE '\\'");
+            sql.append(" OR LOWER(ct.title) LIKE :term").append(i).append(" ESCAPE '\\'");
             sql.append(" THEN 1 ELSE 0 END");
         }
         sql.append(") AS relevance ");
@@ -60,8 +61,8 @@ class FallbackKeywordSearchStrategy implements KeywordSearchStrategy {
             if (i > 0) {
                 sql.append(" OR ");
             }
-            sql.append("LOWER(cm.content) LIKE :term").append(i);
-            sql.append(" OR LOWER(ct.title) LIKE :term").append(i);
+            sql.append("LOWER(cm.content) LIKE :term").append(i).append(" ESCAPE '\\'");
+            sql.append(" OR LOWER(ct.title) LIKE :term").append(i).append(" ESCAPE '\\'");
         }
         sql.append(") ");
 
@@ -80,7 +81,7 @@ class FallbackKeywordSearchStrategy implements KeywordSearchStrategy {
 
         for (int i = 0; i < terms.length; i++) {
             nativeQuery.setParameter("term" + i,
-                    "%" + terms[i].toLowerCase() + "%");
+                    "%" + escapeLike(terms[i]) + "%");
         }
 
         if (projectId != null) {
@@ -123,7 +124,7 @@ class FallbackKeywordSearchStrategy implements KeywordSearchStrategy {
             if (i > 0) {
                 sql.append(" OR ");
             }
-            sql.append("LOWER(cm.content) LIKE :term").append(i);
+            sql.append("LOWER(cm.content) LIKE :term").append(i).append(" ESCAPE '\\'");
         }
         sql.append(") ");
         sql.append("ORDER BY cm.created_at ASC ");
@@ -137,7 +138,7 @@ class FallbackKeywordSearchStrategy implements KeywordSearchStrategy {
 
         for (int i = 0; i < terms.length; i++) {
             nativeQuery.setParameter("term" + i,
-                    "%" + terms[i].toLowerCase() + "%");
+                    "%" + escapeLike(terms[i]) + "%");
         }
 
         @SuppressWarnings("unchecked")
@@ -154,6 +155,13 @@ class FallbackKeywordSearchStrategy implements KeywordSearchStrategy {
                     toInstant(row[2])));
         }
         return results;
+    }
+
+    private static String escapeLike(String term) {
+        return term.toLowerCase(Locale.ROOT)
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
     }
 
     private static Instant toInstant(Object value) {

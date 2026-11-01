@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.chat.ChatMessage;
 import ai.evacortex.nyravio.chat.MessageRepository;
 import ai.evacortex.nyravio.chat.MessageRole;
 import java.util.List;
+import java.util.Locale;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
@@ -52,10 +53,10 @@ class SnippetGenerator {
         int bestCount = 0;
 
         for (ChatMessage msg : candidates) {
-            String lower = msg.getContent().toLowerCase();
+            String lower = msg.getContent().toLowerCase(Locale.ROOT);
             int count = 0;
             for (String term : terms) {
-                if (lower.contains(term.toLowerCase())) {
+                if (lower.contains(term.toLowerCase(Locale.ROOT))) {
                     count++;
                 }
             }
@@ -77,10 +78,10 @@ class SnippetGenerator {
             return content;
         }
 
-        String lower = content.toLowerCase();
+        String lower = content.toLowerCase(Locale.ROOT);
         int matchIndex = -1;
         for (String term : terms) {
-            int idx = lower.indexOf(term.toLowerCase());
+            int idx = lower.indexOf(term.toLowerCase(Locale.ROOT));
             if (idx >= 0) {
                 matchIndex = idx;
                 break;

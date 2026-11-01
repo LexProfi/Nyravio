@@ -82,6 +82,16 @@ class HybridSearchServiceTest {
     }
 
     @Test
+    void whitespaceOnlyQueryReturnsEmptyList() {
+        List<ConversationSearchResult> results =
+                service.searchConversations(TENANT_ID, USER_ID, "   ", null, 30);
+
+        assertThat(results).isEmpty();
+        verify(keywordStrategy, never())
+                .searchConversations(any(), any(), any(), any(), anyInt());
+    }
+
+    @Test
     void singleCharQueryReturnsEmptyList() {
         List<ConversationSearchResult> results =
                 service.searchConversations(TENANT_ID, USER_ID, "a", null, 30);

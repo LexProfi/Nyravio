@@ -171,6 +171,25 @@ class HybridSearchControllerTest {
     }
 
     @Test
+    void negativeOffsetClampedToZero() {
+        List<ConversationSearchResult> results = List.of(
+                new ConversationSearchResult("t1", "T1", "s1", 0.9, null, NOW),
+                new ConversationSearchResult("t2", "T2", "s2", 0.8, null, NOW));
+        when(searchService.searchConversations(
+                any(), any(), any(), any(), anyInt()))
+                .thenReturn(results);
+
+        ResponseEntity<HybridSearchController.SearchResponse> response =
+                controller.searchConversations(
+                        "test", -5, 50, null, authenticatedRequest());
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().offset()).isEqualTo(0);
+        assertThat(response.getBody().results()).hasSize(2);
+    }
+
+    @Test
     void fetchLimitCappedAtMaxResultCount() {
         when(searchService.searchConversations(
                 any(), any(), any(), any(), anyInt()))

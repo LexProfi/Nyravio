@@ -65,6 +65,13 @@ describe('searchStore', () => {
 		expect(searchStore.results).toEqual([]);
 	});
 
+	it('open resets projectFilter from previous session', () => {
+		searchStore.setProjectFilter('proj-1');
+		expect(searchStore.projectFilter).toBe('proj-1');
+		searchStore.open();
+		expect(searchStore.projectFilter).toBeNull();
+	});
+
 	it('close resets all transient state', () => {
 		searchStore.open();
 		searchStore.setQuery('test');
