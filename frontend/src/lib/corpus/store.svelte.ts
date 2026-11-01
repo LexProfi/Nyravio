@@ -19,9 +19,12 @@ import type {
 	CorpusUploadEntry,
 	CreateCorpusRequest,
 	UpdateCorpusRequest,
-	FileIngestionDetail
+	FileIngestionDetail,
+	SemanticSearchHit,
+	DocumentChunk
 } from './types.ts';
 import * as corpusApi from './api.ts';
+import { fetchFileUrl, fetchFileText } from '#lib/api/client.ts';
 
 let corpora: Corpus[] = $state([]);
 let currentCorpus: Corpus | null = $state(null);
@@ -36,11 +39,34 @@ let fileTotalElements = $state(0);
 let fileTotalPages = $state(0);
 let fileCurrentPage = $state(0);
 const pageSize = 20;
-let searchQuery = $state('');
+let corpusListSearchQuery = $state('');
 let scopeFilter = $state('');
 let fileSearchQuery = $state('');
 let uploads: CorpusUploadEntry[] = $state([]);
 let pollingTimer: ReturnType<typeof setInterval> | null = null;
+
+// Semantic search state
+let semanticSearchQuery = $state('');
+let searchResults: SemanticSearchHit[] = $state([]);
+let searchTotal = $state(0);
+let isSearching = $state(false);
+let searchRequestId = $state(0);
+let recentSearches: string[] = $state([]);
+
+// Preview state
+let previewFileId: string | null = $state(null);
+let previewContent: string | null = $state(null);
+let previewBlobUrl: string | null = $state(null);
+let previewContentType: string | null = $state(null);
+let previewFilename: string | null = $state(null);
+let isLoadingPreview = $state(false);
+
+// Chunk state
+let chunks: DocumentChunk[] = $state([]);
+let chunkTotal = $state(0);
+let chunkTotalPages = $state(0);
+let chunkCurrentPage = $state(0);
+let isLoadingChunks = $state(false);
 
 async function loadCorpora(page = 0) {
 	isLoading = true;
@@ -50,7 +76,7 @@ async function loadCorpora(page = 0) {
 			page,
 			size: pageSize,
 			scope: scopeFilter || undefined,
-			search: searchQuery || undefined
+			search: corpusListSearchQuery || undefined
 		});
 		corpora = result.content;
 		totalElements = result.totalElements;
@@ -165,7 +191,7 @@ function setScopeFilter(scope: string) {
 }
 
 function setSearch(query: string) {
-	searchQuery = query;
+	corpusListSearchQuery = query;
 	loadCorpora(0);
 }
 
@@ -317,6 +343,130 @@ function stopPolling() {
 	}
 }
 
+// --- Semantic search ---
+
+async function semanticSearch(corpusId: string, query: string, maxResults = 10) {
+	if (!query.trim()) {
+		clearSearch();
+		return;
+	}
+	semanticSearchQuery = query;
+	isSearching = true;
+	searchRequestId++;
+	const thisRequestId = searchRequestId;
+	try {
+		const response = await corpusApi.searchCorpus(corpusId, { q: query, maxResults });
+		if (thisRequestId !== searchRequestId) return;
+		searchResults = response.hits;
+		searchTotal = response.total;
+		const trimmed = query.trim();
+		if (trimmed) {
+			recentSearches = [trimmed, ...recentSearches.filter((s) => s !== trimmed)].slice(0, 10);
+		}
+	} catch {
+		if (thisRequestId !== searchRequestId) return;
+		searchResults = [];
+		searchTotal = 0;
+	} finally {
+		if (thisRequestId === searchRequestId) {
+			isSearching = false;
+		}
+	}
+}
+
+function clearSearch() {
+	semanticSearchQuery = '';
+	searchResults = [];
+	searchTotal = 0;
+	isSearching = false;
+}
+
+// --- Document preview ---
+
+const TEXT_MIME_PREFIXES = ['text/'];
+const TEXT_MIME_EXACT = [
+	'application/json',
+	'application/xml',
+	'application/javascript',
+	'application/x-yaml',
+	'application/x-sh'
+];
+
+function isTextMime(contentType: string): boolean {
+	return (
+		TEXT_MIME_PREFIXES.some((p) => contentType.startsWith(p)) ||
+		TEXT_MIME_EXACT.includes(contentType)
+	);
+}
+
+function isImageMime(contentType: string): boolean {
+	return contentType.startsWith('image/');
+}
+
+async function openPreview(corpusId: string, file: CorpusFile) {
+	previewFileId = file.id;
+	previewContentType = file.contentType;
+	previewFilename = file.originalFilename;
+	previewContent = null;
+	previewBlobUrl = null;
+	isLoadingPreview = true;
+
+	try {
+		if (isTextMime(file.contentType)) {
+			previewContent = await fetchFileText(file.id);
+		} else if (isImageMime(file.contentType)) {
+			previewBlobUrl = await fetchFileUrl(file.id);
+		}
+		// For unsupported types, leave both null — component shows "unsupported" message
+	} catch {
+		previewContent = null;
+		previewBlobUrl = null;
+	} finally {
+		isLoadingPreview = false;
+	}
+}
+
+function closePreview() {
+	if (previewBlobUrl) {
+		URL.revokeObjectURL(previewBlobUrl);
+	}
+	previewFileId = null;
+	previewContent = null;
+	previewBlobUrl = null;
+	previewContentType = null;
+	previewFilename = null;
+	isLoadingPreview = false;
+}
+
+// --- Chunk visualization ---
+
+async function loadChunks(corpusId: string, fileId: string, page = 0) {
+	isLoadingChunks = true;
+	try {
+		const result = await corpusApi.listFileChunks(corpusId, fileId, {
+			page,
+			size: pageSize
+		});
+		chunks = result.content;
+		chunkTotal = result.totalElements;
+		chunkTotalPages = result.totalPages;
+		chunkCurrentPage = result.number;
+	} catch {
+		chunks = [];
+		chunkTotal = 0;
+	} finally {
+		isLoadingChunks = false;
+	}
+}
+
+function clearChunks() {
+	chunks = [];
+	chunkTotal = 0;
+	chunkTotalPages = 0;
+	chunkCurrentPage = 0;
+	isLoadingChunks = false;
+}
+
 function clearOnLogout() {
 	corpora = [];
 	currentCorpus = null;
@@ -330,11 +480,14 @@ function clearOnLogout() {
 	fileTotalElements = 0;
 	fileTotalPages = 0;
 	fileCurrentPage = 0;
-	searchQuery = '';
+	corpusListSearchQuery = '';
 	scopeFilter = '';
 	fileSearchQuery = '';
 	uploads = [];
 	stopPolling();
+	clearSearch();
+	closePreview();
+	clearChunks();
 }
 
 export const corpusStore = {
@@ -378,7 +531,7 @@ export const corpusStore = {
 		return pageSize;
 	},
 	get searchQuery() {
-		return searchQuery;
+		return corpusListSearchQuery;
 	},
 	get scopeFilter() {
 		return scopeFilter;
@@ -391,6 +544,57 @@ export const corpusStore = {
 	},
 	get filteredCorpusFiles() {
 		return getFilteredCorpusFiles();
+	},
+	// Semantic search getters
+	get semanticSearchQuery() {
+		return semanticSearchQuery;
+	},
+	get searchResults() {
+		return searchResults;
+	},
+	get searchTotal() {
+		return searchTotal;
+	},
+	get isSearching() {
+		return isSearching;
+	},
+	get recentSearches() {
+		return recentSearches;
+	},
+	// Preview getters
+	get previewFileId() {
+		return previewFileId;
+	},
+	get previewContent() {
+		return previewContent;
+	},
+	get previewBlobUrl() {
+		return previewBlobUrl;
+	},
+	get previewContentType() {
+		return previewContentType;
+	},
+	get previewFilename() {
+		return previewFilename;
+	},
+	get isLoadingPreview() {
+		return isLoadingPreview;
+	},
+	// Chunk getters
+	get chunks() {
+		return chunks;
+	},
+	get chunkTotal() {
+		return chunkTotal;
+	},
+	get chunkTotalPages() {
+		return chunkTotalPages;
+	},
+	get chunkCurrentPage() {
+		return chunkCurrentPage;
+	},
+	get isLoadingChunks() {
+		return isLoadingChunks;
 	},
 	loadCorpora,
 	createCorpus,
@@ -409,5 +613,11 @@ export const corpusStore = {
 	stopPolling,
 	setScopeFilter,
 	setSearch,
+	semanticSearch,
+	clearSearch,
+	openPreview,
+	closePreview,
+	loadChunks,
+	clearChunks,
 	clearOnLogout
 };

@@ -71,6 +71,43 @@ export interface CorpusUploadEntry {
 	abortController: AbortController;
 }
 
+export interface SemanticSearchHit {
+	chunkId: string;
+	fileId: string;
+	corpusId: string;
+	chunkIndex: number;
+	textContent: string;
+	similarity: number;
+	fileName: string;
+}
+
+export interface SemanticSearchResponse {
+	hits: SemanticSearchHit[];
+	total: number;
+	query: string;
+}
+
+export interface DocumentChunk {
+	id: string;
+	chunkIndex: number;
+	textContent: string;
+	charLength: number;
+}
+
+export type RelevanceTier = 'high' | 'medium' | 'low';
+
+export function relevanceTier(similarity: number): RelevanceTier {
+	if (similarity >= 0.75) return 'high';
+	if (similarity >= 0.5) return 'medium';
+	return 'low';
+}
+
+export const RELEVANCE_LABELS: Record<RelevanceTier, string> = {
+	high: 'High relevance',
+	medium: 'Medium relevance',
+	low: 'Low relevance'
+};
+
 export const SCOPE_LABELS: Record<CorpusScope, string> = {
 	TENANT_SHARED: 'Shared',
 	USER_PRIVATE: 'Personal',

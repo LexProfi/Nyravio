@@ -20,6 +20,7 @@ import ai.evacortex.nyravio.upload.FileUploadResponse;
 import ai.evacortex.nyravio.upload.FileUploadService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import java.util.List;
 import java.util.Map;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -43,10 +44,13 @@ public class CorpusController {
 
     private final CorpusService corpusService;
     private final FileUploadService fileUploadService;
+    private final VectorSearchService vectorSearchService;
 
-    public CorpusController(CorpusService corpusService, FileUploadService fileUploadService) {
+    public CorpusController(CorpusService corpusService, FileUploadService fileUploadService,
+                            VectorSearchService vectorSearchService) {
         this.corpusService = corpusService;
         this.fileUploadService = fileUploadService;
+        this.vectorSearchService = vectorSearchService;
     }
 
     @PostMapping
@@ -236,6 +240,49 @@ public class CorpusController {
         FileIngestionStatusResponse status = corpusService.getFileIngestionStatus(
                 claims.tenantId(), claims.subject(), claims.role(), corpusId, fileId);
         return ResponseEntity.ok(status);
+    }
+
+    @GetMapping("/{corpusId}/search")
+    public ResponseEntity<SemanticSearchResponse> searchCorpus(
+            @PathVariable String corpusId,
+            @RequestParam String q,
+            @RequestParam(defaultValue = "10") int maxResults,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        // Validate read access
+        corpusService.getCorpus(
+                claims.tenantId(), claims.subject(), claims.role(), corpusId);
+        int capped = Math.min(Math.max(maxResults, 1), 50);
+        List<VectorSearchResult> results = vectorSearchService.search(
+                claims.tenantId(), claims.subject(), q, corpusId, capped);
+        List<SemanticSearchResponse.Hit> hits = results.stream()
+                .map(r -> new SemanticSearchResponse.Hit(
+                        r.chunkId(), r.fileId(), r.corpusId(),
+                        r.chunkIndex(), r.textContent(), r.similarity(), r.fileName()))
+                .toList();
+        return ResponseEntity.ok(new SemanticSearchResponse(hits, hits.size(), q));
+    }
+
+    @GetMapping("/{corpusId}/files/{fileId}/chunks")
+    public ResponseEntity<Page<DocumentChunkResponse>> listFileChunks(
+            @PathVariable String corpusId,
+            @PathVariable String fileId,
+            Pageable pageable,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        Page<DocumentChunkResponse> page = corpusService.listFileChunks(
+                claims.tenantId(), claims.subject(), claims.role(),
+                corpusId, fileId, pageable)
+                .map(c -> new DocumentChunkResponse(
+                        c.getId(), c.getChunkIndex(), c.getTextContent(),
+                        c.getTextContent() != null ? c.getTextContent().length() : 0));
+        return ResponseEntity.ok(page);
     }
 
     private static TokenClaims requireClaims(HttpServletRequest request) {

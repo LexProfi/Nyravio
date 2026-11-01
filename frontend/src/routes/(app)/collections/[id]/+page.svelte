@@ -25,6 +25,10 @@
 	import Button from '#lib/components/Button.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import DropZone from '#lib/components/DropZone.svelte';
+	import SemanticSearchBar from '#lib/components/SemanticSearchBar.svelte';
+	import DocumentPreviewModal from '#lib/components/DocumentPreviewModal.svelte';
+	import ChunkVisualization from '#lib/components/ChunkVisualization.svelte';
+	import { downloadFile } from '#lib/api/client.ts';
 
 	const corpusId: string = $derived(page.params.id ?? '');
 
@@ -43,6 +47,9 @@
 
 	// File search state
 	let fileSearchInput = $state('');
+
+	// Preview state
+	let showPreview = $state(false);
 
 	// File detail state
 	let selectedFileId: string | null = $state(null);
@@ -69,6 +76,8 @@
 		}
 		return () => {
 			corpusStore.stopPolling();
+			corpusStore.clearSearch();
+			corpusStore.clearChunks();
 		};
 	});
 
@@ -120,6 +129,20 @@
 	function clearFileSearch() {
 		fileSearchInput = '';
 		corpusStore.setFileSearch('');
+	}
+
+	function handlePreviewFile(file: CorpusFile) {
+		corpusStore.openPreview(corpusId, file);
+		showPreview = true;
+	}
+
+	function handleClosePreview() {
+		showPreview = false;
+		corpusStore.closePreview();
+	}
+
+	function handleDownloadFile(file: CorpusFile) {
+		downloadFile(file.id, file.originalFilename);
 	}
 
 	function openEditDialog() {
@@ -293,6 +316,10 @@
 			</div>
 		{/if}
 
+		{#if corpusStore.currentCorpus?.enabled}
+			<SemanticSearchBar {corpusId} />
+		{/if}
+
 		<DropZone
 			disabled={!corpusStore.currentCorpus?.enabled}
 			uploading={corpusStore.uploads.length > 0 &&
@@ -407,6 +434,7 @@
 						onclick={() => handleFileClick(file)}
 						aria-expanded={selectedFileId === file.id}
 						aria-label="View details for {file.originalFilename}"
+						data-file-id={file.id}
 					>
 						<div class="file-card-main">
 							<div class="file-card-info">
@@ -457,6 +485,14 @@
 												<span class="file-detail-value">{fileDetail.ingestError}</span>
 											</div>
 										{/if}
+										<div class="file-detail-header-actions">
+											<Button variant="ghost" size="sm" onclick={() => handlePreviewFile(file)}
+												>Preview</Button
+											>
+											<Button variant="ghost" size="sm" onclick={() => handleDownloadFile(file)}
+												>Download</Button
+											>
+										</div>
 										{#if file.ingestionStatus === 'FAILED'}
 											<div class="file-detail-actions">
 												<Button
@@ -470,6 +506,11 @@
 											</div>
 										{/if}
 									</div>
+									<ChunkVisualization
+										{corpusId}
+										fileId={file.id}
+										ingestionStatus={file.ingestionStatus}
+									/>
 								{:else}
 									<p class="file-detail-empty">Unable to load file details.</p>
 								{/if}
@@ -587,6 +628,8 @@
 	onconfirm={confirmDelete}
 	oncancel={() => (showDeleteConfirm = false)}
 />
+
+<DocumentPreviewModal open={showPreview} onclose={handleClosePreview} />
 
 <style>
 	.collection-page {
@@ -881,6 +924,12 @@
 	}
 
 	/* File detail actions */
+	.file-detail-header-actions {
+		display: flex;
+		gap: var(--space-1_5);
+		padding-top: var(--space-2);
+	}
+
 	.file-detail-actions {
 		padding-top: var(--space-2);
 	}

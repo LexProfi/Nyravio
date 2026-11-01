@@ -354,6 +354,29 @@ public class CorpusService {
         return FileIngestionStatusResponse.from(file, parseJob, ingestJob);
     }
 
+    @Transactional(readOnly = true)
+    public Page<DocumentChunk> listFileChunks(String tenantId, String userId, Role role,
+                                               String corpusId, String fileId,
+                                               Pageable pageable) {
+        Corpus corpus = corpusRepository.findByIdAndTenantId(corpusId, tenantId)
+                .orElse(null);
+        if (corpus == null) {
+            throw new EntityNotFoundException("Collection", corpusId);
+        }
+        if (!hasReadAccess(corpus, userId, role)) {
+            throw new ForbiddenOperationException("Access denied to this collection");
+        }
+
+        FileUpload file = fileUploadRepository.findById(fileId).orElse(null);
+        if (file == null || !tenantId.equals(file.getTenantId())
+                || !corpusId.equals(file.getCorpusId())) {
+            throw new EntityNotFoundException("File", fileId);
+        }
+
+        return documentChunkRepository.findAllByFileIdAndCorpusIdOrderByChunkIndexAsc(
+                fileId, corpusId, pageable);
+    }
+
     @Transactional
     public void reingestFile(String tenantId, String userId, Role role,
                              String corpusId, String fileId) {

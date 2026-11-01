@@ -27,7 +27,10 @@ vi.mock('#lib/api/client.ts', () => ({
 		'Content-Type': 'application/json',
 		'X-Requested-With': 'Nyravio'
 	})),
-	attemptRefresh: vi.fn()
+	attemptRefresh: vi.fn(),
+	fetchFileUrl: vi.fn(),
+	fetchFileText: vi.fn(),
+	downloadFile: vi.fn()
 }));
 
 import { api } from '#lib/api/client.ts';
@@ -300,5 +303,154 @@ describe('corpusStore', () => {
 		vi.advanceTimersByTime(10000);
 		expect(mockedApi.get).toHaveBeenCalledTimes(1);
 		vi.useRealTimers();
+	});
+
+	// --- Semantic search tests ---
+
+	it('semanticSearch calls API and updates results', async () => {
+		const hit = {
+			chunkId: 'ch-1',
+			fileId: 'f-1',
+			corpusId: 'corpus-1',
+			chunkIndex: 0,
+			textContent: 'Hello world',
+			similarity: 0.85,
+			fileName: 'doc.txt'
+		};
+		mockedApi.get.mockResolvedValueOnce({ hits: [hit], total: 1, query: 'hello' });
+
+		await corpusStore.semanticSearch('corpus-1', 'hello');
+
+		expect(mockedApi.get).toHaveBeenCalledWith(
+			expect.stringContaining('/api/corpora/corpus-1/search?')
+		);
+		expect(corpusStore.searchResults).toHaveLength(1);
+		expect(corpusStore.searchResults[0].similarity).toBe(0.85);
+		expect(corpusStore.searchTotal).toBe(1);
+		expect(corpusStore.isSearching).toBe(false);
+	});
+
+	it('semanticSearch adds to recentSearches deduped and capped at 10', async () => {
+		for (let i = 0; i < 12; i++) {
+			mockedApi.get.mockResolvedValueOnce({ hits: [], total: 0, query: `q${i}` });
+			await corpusStore.semanticSearch('corpus-1', `q${i}`);
+		}
+
+		expect(corpusStore.recentSearches).toHaveLength(10);
+		expect(corpusStore.recentSearches[0]).toBe('q11');
+
+		// Duplicate should move to front, not add
+		mockedApi.get.mockResolvedValueOnce({ hits: [], total: 0, query: 'q5' });
+		await corpusStore.semanticSearch('corpus-1', 'q5');
+		expect(corpusStore.recentSearches[0]).toBe('q5');
+		expect(corpusStore.recentSearches).toHaveLength(10);
+	});
+
+	it('clearSearch resets search state', async () => {
+		mockedApi.get.mockResolvedValueOnce({
+			hits: [
+				{
+					chunkId: 'ch-1',
+					fileId: 'f-1',
+					corpusId: 'c-1',
+					chunkIndex: 0,
+					textContent: 'text',
+					similarity: 0.7,
+					fileName: 'a.txt'
+				}
+			],
+			total: 1,
+			query: 'test'
+		});
+		await corpusStore.semanticSearch('c-1', 'test');
+		expect(corpusStore.searchResults).toHaveLength(1);
+
+		corpusStore.clearSearch();
+
+		expect(corpusStore.semanticSearchQuery).toBe('');
+		expect(corpusStore.searchResults).toHaveLength(0);
+		expect(corpusStore.searchTotal).toBe(0);
+	});
+
+	it('semanticSearch with empty query clears results', async () => {
+		mockedApi.get.mockResolvedValueOnce({
+			hits: [
+				{
+					chunkId: 'ch-1',
+					fileId: 'f-1',
+					corpusId: 'c-1',
+					chunkIndex: 0,
+					textContent: 'text',
+					similarity: 0.7,
+					fileName: 'a.txt'
+				}
+			],
+			total: 1,
+			query: 'test'
+		});
+		await corpusStore.semanticSearch('c-1', 'test');
+
+		await corpusStore.semanticSearch('c-1', '   ');
+
+		expect(corpusStore.searchResults).toHaveLength(0);
+		expect(corpusStore.semanticSearchQuery).toBe('');
+	});
+
+	// --- Chunk tests ---
+
+	it('loadChunks calls API and updates chunk state', async () => {
+		const chunk = {
+			id: 'chunk-1',
+			chunkIndex: 0,
+			textContent: 'First paragraph',
+			charLength: 15
+		};
+		mockedApi.get.mockResolvedValueOnce(makePage([chunk], 1));
+
+		await corpusStore.loadChunks('corpus-1', 'file-1');
+
+		expect(mockedApi.get).toHaveBeenCalledWith(
+			expect.stringContaining('/api/corpora/corpus-1/files/file-1/chunks?')
+		);
+		expect(corpusStore.chunks).toHaveLength(1);
+		expect(corpusStore.chunks[0].textContent).toBe('First paragraph');
+		expect(corpusStore.chunkTotal).toBe(1);
+	});
+
+	it('clearChunks resets chunk state', async () => {
+		const chunk = {
+			id: 'chunk-1',
+			chunkIndex: 0,
+			textContent: 'Text',
+			charLength: 4
+		};
+		mockedApi.get.mockResolvedValueOnce(makePage([chunk], 1));
+		await corpusStore.loadChunks('corpus-1', 'file-1');
+
+		corpusStore.clearChunks();
+
+		expect(corpusStore.chunks).toHaveLength(0);
+		expect(corpusStore.chunkTotal).toBe(0);
+	});
+
+	it('clearOnLogout resets semantic search and chunk state', async () => {
+		mockedApi.get.mockResolvedValueOnce({ hits: [], total: 0, query: 'q' });
+		await corpusStore.semanticSearch('c-1', 'q');
+
+		const chunk = {
+			id: 'chunk-1',
+			chunkIndex: 0,
+			textContent: 'Text',
+			charLength: 4
+		};
+		mockedApi.get.mockResolvedValueOnce(makePage([chunk], 1));
+		await corpusStore.loadChunks('c-1', 'f-1');
+
+		corpusStore.clearOnLogout();
+
+		expect(corpusStore.semanticSearchQuery).toBe('');
+		expect(corpusStore.searchResults).toHaveLength(0);
+		expect(corpusStore.chunks).toHaveLength(0);
+		expect(corpusStore.chunkTotal).toBe(0);
 	});
 });

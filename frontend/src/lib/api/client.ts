@@ -365,6 +365,46 @@ export async function fetchFileUrl(fileId: string): Promise<string> {
 	return fetchBlobUrl(`/api/files/${encodeURIComponent(fileId)}/content`, 'file');
 }
 
+export async function fetchFileText(fileId: string): Promise<string> {
+	const url = `${BASE_URL}/api/files/${encodeURIComponent(fileId)}/content`;
+
+	async function doFetch(isRetry: boolean): Promise<Response> {
+		const headers: Record<string, string> = {
+			[CSRF_HEADER]: CSRF_VALUE
+		};
+		const token = getAccessToken();
+		if (token) {
+			headers['Authorization'] = `Bearer ${token}`;
+		}
+
+		let response: Response;
+		try {
+			response = await fetch(url, { headers });
+		} catch {
+			throw new NetworkError('Failed to load file content');
+		}
+
+		if (response.status === 401 && !isRetry) {
+			const refreshed = await attemptRefresh();
+			if (refreshed) {
+				return doFetch(true);
+			}
+			onAuthFailure();
+			throw new HttpError(401, { status: 401, message: 'Session expired' });
+		}
+
+		if (!response.ok) {
+			const errorBody = await parseErrorBody(response);
+			throw new HttpError(response.status, errorBody);
+		}
+
+		return response;
+	}
+
+	const response = await doFetch(false);
+	return response.text();
+}
+
 export async function fetchImageUrl(imageId: string): Promise<string> {
 	return fetchBlobUrl(`/api/images/${encodeURIComponent(imageId)}`, 'image');
 }

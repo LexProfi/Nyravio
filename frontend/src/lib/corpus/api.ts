@@ -21,7 +21,9 @@ import type {
 	CorpusFile,
 	CreateCorpusRequest,
 	UpdateCorpusRequest,
-	FileIngestionDetail
+	FileIngestionDetail,
+	SemanticSearchResponse,
+	DocumentChunk
 } from './types.ts';
 
 const BASE = '/api/corpora';
@@ -82,6 +84,29 @@ export function getFileStatus(corpusId: string, fileId: string): Promise<FileIng
 
 export function reingestFile(corpusId: string, fileId: string): Promise<void> {
 	return api.post<void>(`${BASE}/${corpusId}/files/${fileId}/reingest`);
+}
+
+export function searchCorpus(
+	corpusId: string,
+	params: { q: string; maxResults?: number }
+): Promise<SemanticSearchResponse> {
+	const query = new URLSearchParams();
+	query.set('q', params.q);
+	if (params.maxResults) query.set('maxResults', String(params.maxResults));
+	return api.get<SemanticSearchResponse>(`${BASE}/${corpusId}/search?${query.toString()}`);
+}
+
+export function listFileChunks(
+	corpusId: string,
+	fileId: string,
+	params: { page?: number; size?: number }
+): Promise<PageResponse<DocumentChunk>> {
+	const query = new URLSearchParams();
+	query.set('page', String(params.page ?? 0));
+	query.set('size', String(params.size ?? 20));
+	return api.get<PageResponse<DocumentChunk>>(
+		`${BASE}/${corpusId}/files/${fileId}/chunks?${query.toString()}`
+	);
 }
 
 export function uploadCorpusFile(

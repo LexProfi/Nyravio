@@ -35,6 +35,9 @@ import ai.evacortex.nyravio.upload.FileUploadStatus;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -409,6 +412,78 @@ class CorpusServiceTest {
 
         verify(corpusBindingRepository).delete(binding);
         verify(auditService).record(any(AuditEntry.class));
+    }
+
+    // --- listFileChunks tests ---
+
+    @Test
+    void listFileChunks_returnsChunks() {
+        Corpus corpus = new Corpus(TENANT_ID, USER_ID, null, "Test", null,
+                CorpusScope.USER_PRIVATE);
+        FileUpload file = new FileUpload("file-1", TENANT_ID, USER_ID, "doc.txt",
+                "/path/doc.txt", 100L, "text/plain");
+        file.assignToCorpus(corpus.getId());
+
+        when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(corpus));
+        when(fileUploadRepository.findById("file-1")).thenReturn(Optional.of(file));
+
+        DocumentChunk chunk = new DocumentChunk(
+                TENANT_ID, "file-1", corpus.getId(), "job-1",
+                0, "Hello world", 0, 11);
+        PageImpl<DocumentChunk> chunkPage = new PageImpl<>(List.of(chunk));
+        when(documentChunkRepository.findAllByFileIdAndCorpusIdOrderByChunkIndexAsc(
+                eq("file-1"), eq(corpus.getId()), any()))
+                .thenReturn(chunkPage);
+
+        Page<DocumentChunk> result = service.listFileChunks(
+                TENANT_ID, USER_ID, Role.USER,
+                corpus.getId(), "file-1", PageRequest.of(0, 20));
+
+        assertThat(result.getContent()).hasSize(1);
+        assertThat(result.getContent().get(0).getTextContent()).isEqualTo("Hello world");
+    }
+
+    @Test
+    void listFileChunks_throwsWhenCorpusNotFound() {
+        when(corpusRepository.findByIdAndTenantId("bad-id", TENANT_ID))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() ->
+                service.listFileChunks(TENANT_ID, USER_ID, Role.USER,
+                        "bad-id", "file-1", PageRequest.of(0, 20)))
+                .isInstanceOf(EntityNotFoundException.class);
+    }
+
+    @Test
+    void listFileChunks_throwsWhenAccessDenied() {
+        Corpus corpus = new Corpus(TENANT_ID, OTHER_USER_ID, null,
+                "Other Corpus", null, CorpusScope.USER_PRIVATE);
+        when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(corpus));
+
+        assertThatThrownBy(() ->
+                service.listFileChunks(TENANT_ID, USER_ID, Role.USER,
+                        corpus.getId(), "file-1", PageRequest.of(0, 20)))
+                .isInstanceOf(ForbiddenOperationException.class);
+    }
+
+    @Test
+    void listFileChunks_throwsWhenFileNotInCorpus() {
+        Corpus corpus = new Corpus(TENANT_ID, USER_ID, null, "Test", null,
+                CorpusScope.USER_PRIVATE);
+        FileUpload file = new FileUpload("file-1", TENANT_ID, USER_ID, "doc.txt",
+                "/path/doc.txt", 100L, "text/plain");
+        file.assignToCorpus("other-corpus-id");
+
+        when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(corpus));
+        when(fileUploadRepository.findById("file-1")).thenReturn(Optional.of(file));
+
+        assertThatThrownBy(() ->
+                service.listFileChunks(TENANT_ID, USER_ID, Role.USER,
+                        corpus.getId(), "file-1", PageRequest.of(0, 20)))
+                .isInstanceOf(EntityNotFoundException.class);
     }
 
     @Test

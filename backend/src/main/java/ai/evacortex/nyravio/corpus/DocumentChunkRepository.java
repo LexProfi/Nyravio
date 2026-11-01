@@ -30,6 +30,9 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, St
     Page<DocumentChunk> findAllByCorpusIdAndTenantIdOrderByChunkIndexAsc(
             String corpusId, String tenantId, Pageable pageable);
 
+    Page<DocumentChunk> findAllByFileIdAndCorpusIdOrderByChunkIndexAsc(
+            String fileId, String corpusId, Pageable pageable);
+
     long countByCorpusId(String corpusId);
 
     long countByFileId(String fileId);

@@ -40,7 +40,9 @@ import {
 	toggleEnabled,
 	listCorpusFiles,
 	getFileStatus,
-	reingestFile
+	reingestFile,
+	searchCorpus,
+	listFileChunks
 } from '../api.ts';
 
 const mockedApi = vi.mocked(api);
@@ -165,5 +167,33 @@ describe('corpus API', () => {
 		await reingestFile('c-1', 'f-1');
 
 		expect(mockedApi.post).toHaveBeenCalledWith('/api/corpora/c-1/files/f-1/reingest');
+	});
+
+	it('searchCorpus builds correct URL with query params', async () => {
+		mockedApi.get.mockResolvedValueOnce({ hits: [], total: 0, query: 'test' });
+
+		await searchCorpus('c-1', { q: 'test', maxResults: 5 });
+
+		const url = mockedApi.get.mock.calls[0][0];
+		expect(url).toContain('/api/corpora/c-1/search?');
+		expect(url).toContain('q=test');
+		expect(url).toContain('maxResults=5');
+	});
+
+	it('listFileChunks builds paginated URL', async () => {
+		mockedApi.get.mockResolvedValueOnce({
+			content: [],
+			totalElements: 0,
+			totalPages: 0,
+			number: 0,
+			size: 20
+		});
+
+		await listFileChunks('c-1', 'f-1', { page: 2, size: 10 });
+
+		const url = mockedApi.get.mock.calls[0][0];
+		expect(url).toContain('/api/corpora/c-1/files/f-1/chunks?');
+		expect(url).toContain('page=2');
+		expect(url).toContain('size=10');
 	});
 });
