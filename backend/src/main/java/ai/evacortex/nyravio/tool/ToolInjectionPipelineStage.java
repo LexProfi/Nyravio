@@ -23,6 +23,9 @@ import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.toolserver.ExternalToolRegistry;
 import ai.evacortex.nyravio.toolserver.PersonalToolRegistry;
 import ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService;
+import ai.evacortex.nyravio.websearch.WebSearchConfig;
+import ai.evacortex.nyravio.websearch.WebSearchService;
+import ai.evacortex.nyravio.websearch.WebSearchToolHandler;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -47,6 +50,7 @@ public class ToolInjectionPipelineStage implements PipelineStage {
     private final PersonalToolRegistry personalToolRegistry;
     private final PersonalToolServerConfigService configService;
     private final KnowledgeRetrievalModeResolver modeResolver;
+    private final WebSearchService webSearchService;
 
     public ToolInjectionPipelineStage(
             ToolInjectionProperties properties,
@@ -54,13 +58,15 @@ public class ToolInjectionPipelineStage implements PipelineStage {
             ExternalToolRegistry externalToolRegistry,
             PersonalToolRegistry personalToolRegistry,
             PersonalToolServerConfigService configService,
-            KnowledgeRetrievalModeResolver modeResolver) {
+            KnowledgeRetrievalModeResolver modeResolver,
+            WebSearchService webSearchService) {
         this.properties = properties;
         this.registry = registry;
         this.externalToolRegistry = externalToolRegistry;
         this.personalToolRegistry = personalToolRegistry;
         this.configService = configService;
         this.modeResolver = modeResolver;
+        this.webSearchService = webSearchService;
     }
 
     @Override
@@ -76,8 +82,10 @@ public class ToolInjectionPipelineStage implements PipelineStage {
             return request;
         }
 
-        List<ToolDefinition> builtIn = filterByKnowledgeMode(
-                registry.toolDefinitions(), route, request);
+        List<ToolDefinition> builtIn = filterByWebSearchMode(
+                filterByKnowledgeMode(
+                        registry.toolDefinitions(), route, request),
+                route);
         List<ToolDefinition> external = loadExternalTools(route);
         List<ToolDefinition> personal = loadPersonalTools(
                 route, request);
@@ -124,6 +132,25 @@ public class ToolInjectionPipelineStage implements PipelineStage {
             }
         } catch (Exception e) {
             log.warn("Failed to resolve knowledge retrieval mode: {}",
+                    e.getMessage());
+        }
+        return builtIn;
+    }
+
+    private List<ToolDefinition> filterByWebSearchMode(
+            List<ToolDefinition> builtIn,
+            ProviderRoute route) {
+        try {
+            WebSearchConfig config =
+                    webSearchService.resolveConfig();
+            if (!config.toolModeEnabled()) {
+                return builtIn.stream()
+                        .filter(t -> !WebSearchToolHandler.TOOL_NAME
+                                .equals(t.name()))
+                        .toList();
+            }
+        } catch (Exception e) {
+            log.warn("Failed to resolve web search config: {}",
                     e.getMessage());
         }
         return builtIn;

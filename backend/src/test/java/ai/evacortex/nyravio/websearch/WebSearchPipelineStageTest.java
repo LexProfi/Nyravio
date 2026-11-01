@@ -1,0 +1,237 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.websearch;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import ai.evacortex.nyravio.llm.ChatCompletionRequest;
+import ai.evacortex.nyravio.llm.LlmRole;
+import ai.evacortex.nyravio.llm.MessageEntry;
+import ai.evacortex.nyravio.llm.ProviderRoute;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+@ExtendWith(MockitoExtension.class)
+class WebSearchPipelineStageTest {
+
+    @Mock
+    private WebSearchService webSearchService;
+
+    @Mock
+    private ProviderRoute providerRoute;
+
+    private WebSearchPipelineStage stage;
+
+    @BeforeEach
+    void setUp() {
+        stage = new WebSearchPipelineStage(webSearchService);
+    }
+
+    @Test
+    void priorityIs15() {
+        assertThat(stage.priority()).isEqualTo(15);
+    }
+
+    @Test
+    void flagAbsentReturnsUnchanged() {
+        ChatCompletionRequest request = buildRequest(
+                Map.of(), "Hello world");
+
+        ChatCompletionRequest result = stage.preDispatch(
+                request, providerRoute);
+
+        assertThat(result).isSameAs(request);
+    }
+
+    @Test
+    void flagFalseReturnsUnchanged() {
+        ChatCompletionRequest request = buildRequest(
+                Map.of("web_search_enabled", "false"), "Hello");
+
+        ChatCompletionRequest result = stage.preDispatch(
+                request, providerRoute);
+
+        assertThat(result).isSameAs(request);
+    }
+
+    @Test
+    void pipelineModeDisabledReturnsUnchanged() {
+        WebSearchConfig config = new WebSearchConfig(
+                true, "tavily", 5, null, null, null,
+                10, 300, 300, false, false);
+        when(webSearchService.resolveConfig()).thenReturn(config);
+
+        ChatCompletionRequest request = buildRequest(
+                Map.of("web_search_enabled", "true"), "Hello");
+
+        ChatCompletionRequest result = stage.preDispatch(
+                request, providerRoute);
+
+        assertThat(result).isSameAs(request);
+    }
+
+    @Test
+    void emptyResultsReturnsUnchanged() {
+        WebSearchConfig config = new WebSearchConfig(
+                true, "tavily", 5, null, null, null,
+                10, 300, 300, false, true);
+        when(webSearchService.resolveConfig()).thenReturn(config);
+        when(webSearchService.search(any(), eq(5)))
+                .thenReturn(List.of());
+
+        ChatCompletionRequest request = buildRequest(
+                Map.of("web_search_enabled", "true"), "Hello");
+
+        ChatCompletionRequest result = stage.preDispatch(
+                request, providerRoute);
+
+        assertThat(result).isSameAs(request);
+    }
+
+    @Test
+    void resultsInjectedAsSystemMessage() {
+        WebSearchConfig config = new WebSearchConfig(
+                true, "tavily", 5, null, null, null,
+                10, 300, 300, false, true);
+        when(webSearchService.resolveConfig()).thenReturn(config);
+        when(webSearchService.search(eq("User question"), eq(5)))
+                .thenReturn(List.of(
+                        new WebSearchResult("Result A",
+                                "https://a.com", "Content A")));
+
+        ChatCompletionRequest request = buildRequest(
+                Map.of("web_search_enabled", "true"),
+                "User question");
+
+        ChatCompletionRequest result = stage.preDispatch(
+                request, providerRoute);
+
+        assertThat(result).isNotSameAs(request);
+        assertThat(result.messages().size())
+                .isEqualTo(request.messages().size() + 1);
+
+        MessageEntry injected = result.messages().get(1);
+        assertThat(injected.role()).isEqualTo(LlmRole.SYSTEM);
+        assertThat(injected.content())
+                .contains("--- Web Search Results ---");
+        assertThat(injected.content()).contains("[1] Result A");
+        assertThat(injected.content()).contains("URL: https://a.com");
+        assertThat(injected.content())
+                .contains("cite by number");
+        assertThat(injected.content())
+                .contains("--- End Web Search Results ---");
+    }
+
+    @Test
+    void formatContextBlockIncludesQueryAndResults() {
+        List<WebSearchResult> results = List.of(
+                new WebSearchResult("Title A", "https://a.com", "Body A"),
+                new WebSearchResult("Title B", "https://b.com", "Body B"));
+
+        String block = WebSearchPipelineStage.formatContextBlock(
+                "my query", results);
+
+        assertThat(block).startsWith("--- Web Search Results ---");
+        assertThat(block).contains("Query: \"my query\"");
+        assertThat(block).contains("[1] Title A");
+        assertThat(block).contains("[2] Title B");
+        assertThat(block).endsWith("--- End Web Search Results ---");
+    }
+
+    @Test
+    void extractLatestUserMessageFindsLastUserMessage() {
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "model", List.of(
+                        new MessageEntry(LlmRole.SYSTEM, "sys", null, null),
+                        new MessageEntry(LlmRole.USER, "first", null, null),
+                        new MessageEntry(LlmRole.ASSISTANT, "resp", null, null),
+                        new MessageEntry(LlmRole.USER, "latest", null, null)),
+                false, null, null, null, null, null, null, null, null);
+
+        String msg = WebSearchPipelineStage.extractLatestUserMessage(
+                request);
+
+        assertThat(msg).isEqualTo("latest");
+    }
+
+    @Test
+    void extractLatestUserMessageReturnsNullWhenNoUserMessages() {
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "model", List.of(
+                        new MessageEntry(LlmRole.SYSTEM, "sys", null, null)),
+                false, null, null, null, null, null, null, null, null);
+
+        String msg = WebSearchPipelineStage.extractLatestUserMessage(
+                request);
+
+        assertThat(msg).isNull();
+    }
+
+    @Test
+    void noUserMessagesReturnsUnchanged() {
+        WebSearchConfig config = new WebSearchConfig(
+                true, "tavily", 5, null, null, null,
+                10, 300, 300, false, true);
+        when(webSearchService.resolveConfig()).thenReturn(config);
+
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "model", List.of(
+                        new MessageEntry(LlmRole.SYSTEM, "sys", null, null)),
+                false, null, null, null, null, null, null, null,
+                Map.of("web_search_enabled", "true"));
+
+        ChatCompletionRequest result = stage.preDispatch(
+                request, providerRoute);
+
+        assertThat(result).isSameAs(request);
+        verify(webSearchService, never()).search(any(), anyInt());
+    }
+
+    @Test
+    void nullAuxiliaryFieldsReturnsUnchanged() {
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "model", List.of(), false, null, null, null,
+                null, null, null, null, null);
+
+        ChatCompletionRequest result = stage.preDispatch(
+                request, providerRoute);
+
+        assertThat(result).isSameAs(request);
+    }
+
+    private ChatCompletionRequest buildRequest(
+            Map<String, String> auxFields, String userMessage) {
+        return new ChatCompletionRequest(
+                "model-id",
+                List.of(
+                        new MessageEntry(LlmRole.SYSTEM,
+                                "System prompt", null, null),
+                        new MessageEntry(LlmRole.USER,
+                                userMessage, null, null)),
+                false, null, null, null, null, null, null, null,
+                auxFields);
+    }
+}

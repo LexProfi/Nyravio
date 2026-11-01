@@ -1,0 +1,170 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.websearch;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.net.http.HttpClient;
+import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import tools.jackson.databind.ObjectMapper;
+
+@ExtendWith(MockitoExtension.class)
+class TavilySearchAdapterTest {
+
+    @Mock
+    private HttpClient httpClient;
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private TavilySearchAdapter adapter;
+
+    @BeforeEach
+    void setUp() {
+        adapter = new TavilySearchAdapter(objectMapper, httpClient);
+    }
+
+    @Test
+    void providerNameIsTavily() {
+        assertThat(adapter.providerName()).isEqualTo("tavily");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void successfulSearchReturnsParsedResults() throws Exception {
+        String responseBody = """
+                {"results":[{"title":"Result One","url":"https://one.example.com",\
+                "content":"Content of result one"},{"title":"Result Two",\
+                "url":"https://two.example.com","content":"Content of result two"}]}""";
+
+        HttpResponse<String> mockResponse = mock(HttpResponse.class);
+        when(mockResponse.statusCode()).thenReturn(200);
+        when(mockResponse.body()).thenReturn(responseBody);
+        doReturn(mockResponse).when(httpClient).send(any(), any());
+
+        WebSearchRequest request = new WebSearchRequest(
+                "test query", 5, "api-key-123", null, 10, 300);
+
+        List<WebSearchResult> results = adapter.search(request);
+
+        assertThat(results).hasSize(2);
+        assertThat(results.get(0).title()).isEqualTo("Result One");
+        assertThat(results.get(0).url()).isEqualTo("https://one.example.com");
+        assertThat(results.get(0).content()).isEqualTo("Content of result one");
+        assertThat(results.get(1).title()).isEqualTo("Result Two");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void httpErrorReturnsEmptyList() throws Exception {
+        HttpResponse<String> mockResponse = mock(HttpResponse.class);
+        when(mockResponse.statusCode()).thenReturn(429);
+        doReturn(mockResponse).when(httpClient).send(any(), any());
+
+        WebSearchRequest request = new WebSearchRequest(
+                "test", 5, "key", null, 10, 300);
+
+        List<WebSearchResult> results = adapter.search(request);
+
+        assertThat(results).isEmpty();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void malformedJsonReturnsEmptyList() throws Exception {
+        HttpResponse<String> mockResponse = mock(HttpResponse.class);
+        when(mockResponse.statusCode()).thenReturn(200);
+        when(mockResponse.body()).thenReturn("{not valid json");
+        doReturn(mockResponse).when(httpClient).send(any(), any());
+
+        WebSearchRequest request = new WebSearchRequest(
+                "test", 5, "key", null, 10, 300);
+
+        List<WebSearchResult> results = adapter.search(request);
+
+        assertThat(results).isEmpty();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void emptyResultsArrayReturnsEmptyList() throws Exception {
+        HttpResponse<String> mockResponse = mock(HttpResponse.class);
+        when(mockResponse.statusCode()).thenReturn(200);
+        when(mockResponse.body()).thenReturn("{\"results\":[]}");
+        doReturn(mockResponse).when(httpClient).send(any(), any());
+
+        WebSearchRequest request = new WebSearchRequest(
+                "test", 5, "key", null, 10, 300);
+
+        List<WebSearchResult> results = adapter.search(request);
+
+        assertThat(results).isEmpty();
+    }
+
+    @Test
+    void timeoutReturnsEmptyList() throws Exception {
+        doThrow(new HttpTimeoutException("timed out"))
+                .when(httpClient).send(any(), any());
+
+        WebSearchRequest request = new WebSearchRequest(
+                "test", 5, "key", null, 10, 300);
+
+        List<WebSearchResult> results = adapter.search(request);
+
+        assertThat(results).isEmpty();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void contentTruncatedToMaxLength() throws Exception {
+        String longContent = "A".repeat(500);
+        String responseBody = """
+                {"results":[{"title":"T","url":"https://u.com",\
+                "content":"%s"}]}""".formatted(longContent);
+
+        HttpResponse<String> mockResponse = mock(HttpResponse.class);
+        when(mockResponse.statusCode()).thenReturn(200);
+        when(mockResponse.body()).thenReturn(responseBody);
+        doReturn(mockResponse).when(httpClient).send(any(), any());
+
+        WebSearchRequest request = new WebSearchRequest(
+                "test", 5, "key", null, 10, 100);
+
+        List<WebSearchResult> results = adapter.search(request);
+
+        assertThat(results).hasSize(1);
+        assertThat(results.getFirst().content()).hasSize(100);
+    }
+
+    @Test
+    void truncateHandlesEdgeCases() {
+        assertThat(TavilySearchAdapter.truncate(null, 10)).isEmpty();
+        assertThat(TavilySearchAdapter.truncate("hello", 0)).isEmpty();
+        assertThat(TavilySearchAdapter.truncate("hello", 10))
+                .isEqualTo("hello");
+        assertThat(TavilySearchAdapter.truncate("hello world", 5))
+                .isEqualTo("hello");
+    }
+}

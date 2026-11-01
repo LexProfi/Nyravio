@@ -1,0 +1,135 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.websearch;
+
+import ai.evacortex.nyravio.llm.AccumulatedToolCall;
+import ai.evacortex.nyravio.llm.ToolCallResult;
+import ai.evacortex.nyravio.llm.ToolDefinition;
+import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import ai.evacortex.nyravio.tool.BuiltInToolHandler;
+import ai.evacortex.nyravio.tool.ToolExecutionType;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+@Service
+public class WebSearchToolHandler implements BuiltInToolHandler {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(WebSearchToolHandler.class);
+
+    public static final String TOOL_NAME = "web_search";
+
+    static final String DESCRIPTION =
+            "Search the web for current information. Use this tool when "
+            + "you need up-to-date facts, news, or information that may "
+            + "not be in your training data.";
+
+    static final String PARAMETERS_SCHEMA = """
+            {"type":"object","properties":{"query":{"type":"string",\
+            "description":"Search query"}},"required":["query"]}""";
+
+    private static final ToolDefinition DEFINITION =
+            new ToolDefinition(TOOL_NAME, DESCRIPTION, PARAMETERS_SCHEMA);
+
+    private final WebSearchService webSearchService;
+    private final ObjectMapper objectMapper;
+
+    public WebSearchToolHandler(WebSearchService webSearchService,
+                                ObjectMapper objectMapper) {
+        this.webSearchService = webSearchService;
+        this.objectMapper = objectMapper;
+    }
+
+    @Override
+    public String toolName() {
+        return TOOL_NAME;
+    }
+
+    @Override
+    public ToolDefinition toolDefinition() {
+        return DEFINITION;
+    }
+
+    @Override
+    public ToolExecutionType executionType() {
+        return ToolExecutionType.RESULT_BACK;
+    }
+
+    @Override
+    public CompletableFuture<ToolCallResult> execute(
+            AccumulatedToolCall call,
+            ToolDispatchContext context) {
+        try {
+            WebSearchConfig config = webSearchService.resolveConfig();
+            if (!config.toolModeEnabled()) {
+                return CompletableFuture.completedFuture(
+                        new ToolCallResult.Failure(
+                                call.toolCallId(), call.name(),
+                                "Web search tool is not enabled"));
+            }
+
+            JsonNode args = objectMapper.readTree(call.arguments());
+            JsonNode queryNode = args.get("query");
+            if (queryNode == null || queryNode.isNull()
+                    || queryNode.asString().isBlank()) {
+                return CompletableFuture.completedFuture(
+                        new ToolCallResult.Failure(
+                                call.toolCallId(), call.name(),
+                                "Missing required parameter: query"));
+            }
+
+            String query = queryNode.asString();
+            List<WebSearchResult> results =
+                    webSearchService.search(query, null);
+
+            if (results.isEmpty()) {
+                return CompletableFuture.completedFuture(
+                        new ToolCallResult.Success(
+                                call.toolCallId(), call.name(),
+                                "No web search results found for the query."));
+            }
+
+            String formatted = formatResults(results);
+            return CompletableFuture.completedFuture(
+                    new ToolCallResult.Success(
+                            call.toolCallId(), call.name(), formatted));
+        } catch (Exception e) {
+            log.error("Failed to execute web_search tool", e);
+            return CompletableFuture.completedFuture(
+                    new ToolCallResult.Failure(
+                            call.toolCallId(), call.name(),
+                            "Internal error processing web search"));
+        }
+    }
+
+    static String formatResults(List<WebSearchResult> results) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < results.size(); i++) {
+            WebSearchResult r = results.get(i);
+            sb.append('[').append(i + 1).append("] ").append(r.title());
+            sb.append("\nURL: ").append(r.url());
+            sb.append('\n').append(r.content());
+            if (i < results.size() - 1) {
+                sb.append("\n\n");
+            }
+        }
+        return sb.toString();
+    }
+}
