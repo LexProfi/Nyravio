@@ -406,6 +406,7 @@
 						class:file-card-expanded={selectedFileId === file.id}
 						onclick={() => handleFileClick(file)}
 						aria-expanded={selectedFileId === file.id}
+						aria-label="View details for {file.originalFilename}"
 					>
 						<div class="file-card-main">
 							<div class="file-card-info">

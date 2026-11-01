@@ -207,6 +207,32 @@ describe('corpusStore', () => {
 		expect(corpusStore.filteredCorpusFiles).toHaveLength(2);
 	});
 
+	it('setFileSearch handles special characters in filenames', async () => {
+		const files = [
+			makeCorpusFile({ id: 'f-1', originalFilename: 'file [1].pdf' }),
+			makeCorpusFile({ id: 'f-2', originalFilename: 'other.pdf' })
+		];
+		mockedApi.get.mockResolvedValueOnce(makePage(files, 2));
+		await corpusStore.loadCorpusFiles('corpus-1');
+
+		corpusStore.setFileSearch('[1]');
+		expect(corpusStore.filteredCorpusFiles).toHaveLength(1);
+		expect(corpusStore.filteredCorpusFiles[0].id).toBe('f-1');
+	});
+
+	it('setFileSearch handles unicode characters', async () => {
+		const files = [
+			makeCorpusFile({ id: 'f-1', originalFilename: '文件.pdf' }),
+			makeCorpusFile({ id: 'f-2', originalFilename: 'file.pdf' })
+		];
+		mockedApi.get.mockResolvedValueOnce(makePage(files, 2));
+		await corpusStore.loadCorpusFiles('corpus-1');
+
+		corpusStore.setFileSearch('文');
+		expect(corpusStore.filteredCorpusFiles).toHaveLength(1);
+		expect(corpusStore.filteredCorpusFiles[0].id).toBe('f-1');
+	});
+
 	it('startPolling sets up interval when PROCESSING files exist', async () => {
 		vi.useFakeTimers();
 		const files = [makeCorpusFile({ id: 'f-1', ingestionStatus: 'PROCESSING' })];

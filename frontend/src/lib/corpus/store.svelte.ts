@@ -286,16 +286,26 @@ function getFilteredCorpusFiles(): CorpusFile[] {
 	return corpusFiles.filter((f) => f.originalFilename.toLowerCase().includes(q));
 }
 
+let isPollingInFlight = false;
+
 function startPolling(corpusId: string) {
 	if (pollingTimer) return;
 	const hasProcessing = corpusFiles.some((f) => f.ingestionStatus === 'PROCESSING');
 	if (!hasProcessing) return;
 
 	pollingTimer = setInterval(async () => {
-		await loadCorpusFiles(corpusId, fileCurrentPage);
-		const stillProcessing = corpusFiles.some((f) => f.ingestionStatus === 'PROCESSING');
-		if (!stillProcessing) {
+		if (isPollingInFlight) return;
+		isPollingInFlight = true;
+		try {
+			await loadCorpusFiles(corpusId, fileCurrentPage);
+			const stillProcessing = corpusFiles.some((f) => f.ingestionStatus === 'PROCESSING');
+			if (!stillProcessing) {
+				stopPolling();
+			}
+		} catch {
 			stopPolling();
+		} finally {
+			isPollingInFlight = false;
 		}
 	}, 5000);
 }
