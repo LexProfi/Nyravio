@@ -1,0 +1,175 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.search;
+
+import ai.evacortex.nyravio.chat.ThreadRepository;
+import ai.evacortex.nyravio.corpus.VectorSearchService;
+import ai.evacortex.nyravio.search.KeywordSearchStrategy.KeywordHit;
+import ai.evacortex.nyravio.search.RankFusion.FusedResult;
+import ai.evacortex.nyravio.search.RankFusion.SemanticHit;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class HybridSearchService {
+
+    private static final Logger log = LoggerFactory.getLogger(HybridSearchService.class);
+
+    private static final ExecutorService SEARCH_EXECUTOR =
+            Executors.newVirtualThreadPerTaskExecutor();
+
+    private final KeywordSearchStrategy keywordStrategy;
+    private final VectorSearchService vectorSearchService;
+    private final HybridSearchProperties properties;
+    private final SnippetGenerator snippetGenerator;
+    private final ThreadRepository threadRepository;
+
+    HybridSearchService(KeywordSearchStrategy keywordStrategy,
+                        VectorSearchService vectorSearchService,
+                        HybridSearchProperties properties,
+                        SnippetGenerator snippetGenerator,
+                        ThreadRepository threadRepository) {
+        this.keywordStrategy = keywordStrategy;
+        this.vectorSearchService = vectorSearchService;
+        this.properties = properties;
+        this.snippetGenerator = snippetGenerator;
+        this.threadRepository = threadRepository;
+    }
+
+    @Transactional(readOnly = true)
+    public List<ConversationSearchResult> searchConversations(String tenantId,
+                                                              String userId,
+                                                              String query,
+                                                              String projectId,
+                                                              int limit) {
+        String trimmed = validateAndNormalize(query);
+        if (trimmed == null) {
+            return List.of();
+        }
+
+        int effectiveLimit = normalizeLimit(limit);
+        int keywordFetchLimit = effectiveLimit * properties.keywordFetchMultiplier();
+        int timeout = properties.perPathTimeoutSeconds();
+
+        List<KeywordHit> keywordHits = runKeywordPath(
+                tenantId, userId, trimmed, projectId, keywordFetchLimit, timeout);
+
+        List<SemanticHit> semanticHits = runSemanticPath(
+                tenantId, userId, trimmed, timeout);
+
+        List<FusedResult> fused = RankFusion.fuse(
+                keywordHits, semanticHits, properties.fusionOffsetConstant());
+
+        List<FusedResult> top = fused.size() > effectiveLimit
+                ? fused.subList(0, effectiveLimit) : fused;
+
+        List<ConversationSearchResult> results = new ArrayList<>(top.size());
+        for (FusedResult r : top) {
+            String snippet = snippetGenerator.generate(
+                    r.threadId(), trimmed,
+                    properties.snippetMessageFetch(),
+                    properties.snippetMaxLength());
+            results.add(new ConversationSearchResult(
+                    r.threadId(), r.title(), snippet,
+                    r.score(), r.projectId(), r.updatedAt()));
+        }
+        return results;
+    }
+
+    @Transactional(readOnly = true)
+    public List<ThreadMessageMatch> searchWithinThread(String tenantId,
+                                                       String userId,
+                                                       String threadId,
+                                                       String query,
+                                                       int limit) {
+        String trimmed = validateAndNormalize(query);
+        if (trimmed == null) {
+            return List.of();
+        }
+
+        if (threadRepository.findByIdAndTenantIdAndOwnerId(
+                threadId, tenantId, userId).isEmpty()) {
+            return List.of();
+        }
+
+        int effectiveLimit = normalizeLimit(limit);
+        return keywordStrategy.searchWithinThread(
+                tenantId, userId, threadId, trimmed, effectiveLimit);
+    }
+
+    private String validateAndNormalize(String query) {
+        if (query == null) {
+            return null;
+        }
+        String trimmed = query.strip();
+        if (trimmed.length() < properties.minQueryLength()) {
+            return null;
+        }
+        if (trimmed.length() > properties.maxQueryLength()) {
+            trimmed = trimmed.substring(0, properties.maxQueryLength());
+        }
+        return trimmed;
+    }
+
+    private int normalizeLimit(int limit) {
+        if (limit <= 0) {
+            return properties.defaultServiceLimit();
+        }
+        return Math.min(limit, properties.maxResultCount());
+    }
+
+    private List<KeywordHit> runKeywordPath(String tenantId, String userId,
+                                            String query, String projectId,
+                                            int limit, int timeoutSeconds) {
+        try {
+            return CompletableFuture.supplyAsync(
+                    () -> keywordStrategy.searchConversations(
+                            tenantId, userId, query, projectId, limit),
+                    SEARCH_EXECUTOR)
+                    .orTimeout(timeoutSeconds, TimeUnit.SECONDS)
+                    .join();
+        } catch (Exception e) {
+            log.warn("Keyword search path failed: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    private List<SemanticHit> runSemanticPath(String tenantId, String userId,
+                                              String query, int timeoutSeconds) {
+        if (!properties.hybridModeEnabled()
+                || !vectorSearchService.isAvailable(tenantId)) {
+            return List.of();
+        }
+
+        try {
+            return CompletableFuture.<List<SemanticHit>>supplyAsync(
+                    List::of,
+                    SEARCH_EXECUTOR)
+                    .orTimeout(timeoutSeconds, TimeUnit.SECONDS)
+                    .join();
+        } catch (Exception e) {
+            log.warn("Semantic search path failed: {}", e.getMessage());
+            return List.of();
+        }
+    }
+}
