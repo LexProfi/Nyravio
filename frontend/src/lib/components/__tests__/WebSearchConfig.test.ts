@@ -166,6 +166,29 @@ describe('WebSearchConfig', () => {
 		expect(providerSelect.value).toBe('tavily');
 	});
 
+	it('retry button reloads config', async () => {
+		vi.mocked(adminApi.getConfig).mockRejectedValueOnce(new Error('Network error'));
+		render(WebSearchConfig);
+		await waitFor(() => {
+			expect(screen.getByText('Network error')).toBeTruthy();
+		});
+		vi.mocked(adminApi.getConfig).mockResolvedValue(FULL_CONFIG);
+		await fireEvent.click(screen.getByText('Retry').closest('button')!);
+		await waitFor(() => {
+			expect(screen.getByLabelText('Web search enabled')).toBeTruthy();
+		});
+		expect(adminApi.getConfig).toHaveBeenCalledTimes(2);
+	});
+
+	it('hides selfHostedUrl when provider is not searxng', async () => {
+		vi.mocked(adminApi.getConfig).mockResolvedValue(FULL_CONFIG);
+		render(WebSearchConfig);
+		await waitFor(() => {
+			expect(screen.getByLabelText('Web search enabled')).toBeTruthy();
+		});
+		expect(screen.queryByLabelText('SearXNG instance URL')).toBeNull();
+	});
+
 	it('conditionally shows selfHostedUrl for searxng', async () => {
 		const searxngConfig = {
 			...FULL_CONFIG,

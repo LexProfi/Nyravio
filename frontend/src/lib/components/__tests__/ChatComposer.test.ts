@@ -147,6 +147,16 @@ describe('ChatComposer', () => {
 		expect(toggleAfter.getAttribute('aria-pressed')).toBe('true');
 	});
 
+	it('passes webSearchEnabled=true on Enter when toggle is active', async () => {
+		const onsend = vi.fn();
+		render(ChatComposer, { onsend });
+		await fireEvent.click(screen.getByLabelText('Enable web search'));
+		const textarea = screen.getByLabelText('Message input');
+		await fireEvent.input(textarea, { target: { value: 'search via enter' } });
+		await fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
+		expect(onsend).toHaveBeenCalledWith('search via enter', undefined, undefined, true);
+	});
+
 	it('web search toggle is disabled during streaming', () => {
 		render(ChatComposer, { onsend: vi.fn(), onstop: vi.fn(), isStreaming: true });
 		const buttons = screen.getAllByRole('button');

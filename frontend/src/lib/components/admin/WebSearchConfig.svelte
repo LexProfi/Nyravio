@@ -175,22 +175,27 @@
 
 				<div class="form-row form-row-toggle">
 					<label class="toggle-label">
-						<input type="checkbox" bind:checked={enabled} />
+						<input type="checkbox" bind:checked={enabled} aria-describedby="ws-enabled-hint" />
 						<span class="toggle-text">Web search enabled</span>
 					</label>
-					<p class="form-hint">
+					<p class="form-hint" id="ws-enabled-hint">
 						Allow the assistant to search the web for current information. Disabled by default.
 					</p>
 				</div>
 
 				<div class="form-row">
 					<label class="form-label" for="ws-provider">Search provider</label>
-					<select id="ws-provider" class="form-input" bind:value={provider}>
+					<select
+						id="ws-provider"
+						class="form-input"
+						bind:value={provider}
+						aria-describedby="ws-provider-hint"
+					>
 						{#each PROVIDERS as p}
 							<option value={p}>{p}</option>
 						{/each}
 					</select>
-					<p class="form-hint">
+					<p class="form-hint" id="ws-provider-hint">
 						Search provider backend. Must match a supported adapter (tavily, searxng, brave,
 						google_cse).
 					</p>
@@ -204,8 +209,9 @@
 						type="text"
 						placeholder="env:TAVILY_KEY"
 						bind:value={credential}
+						aria-describedby="ws-credential-hint"
 					/>
-					<p class="form-hint">
+					<p class="form-hint" id="ws-credential-hint">
 						Secret reference for the search provider API key (e.g. env:TAVILY_KEY, env:BRAVE_KEY, or
 						key:cx for Google CSE).
 					</p>
@@ -220,8 +226,11 @@
 							type="text"
 							placeholder="https://searxng.local:8080"
 							bind:value={selfHostedUrl}
+							aria-describedby="ws-self-hosted-url-hint"
 						/>
-						<p class="form-hint">Base URL of the self-hosted SearXNG instance.</p>
+						<p class="form-hint" id="ws-self-hosted-url-hint">
+							Base URL of the self-hosted SearXNG instance.
+						</p>
 					</div>
 				{/if}
 			</div>
@@ -231,10 +240,14 @@
 
 				<div class="form-row form-row-toggle">
 					<label class="toggle-label">
-						<input type="checkbox" bind:checked={pipelineModeEnabled} />
+						<input
+							type="checkbox"
+							bind:checked={pipelineModeEnabled}
+							aria-describedby="ws-pipeline-hint"
+						/>
 						<span class="toggle-text">Pipeline mode</span>
 					</label>
-					<p class="form-hint">
+					<p class="form-hint" id="ws-pipeline-hint">
 						Auto-fetch web results based on the user's message. Requires per-message toggle in the
 						chat composer.
 					</p>
@@ -242,10 +255,10 @@
 
 				<div class="form-row form-row-toggle">
 					<label class="toggle-label">
-						<input type="checkbox" bind:checked={toolModeEnabled} />
+						<input type="checkbox" bind:checked={toolModeEnabled} aria-describedby="ws-tool-hint" />
 						<span class="toggle-text">Tool mode</span>
 					</label>
-					<p class="form-hint">
+					<p class="form-hint" id="ws-tool-hint">
 						Let the LLM invoke a web_search tool autonomously to look up information as needed.
 					</p>
 				</div>
@@ -264,8 +277,11 @@
 							min="1"
 							max="20"
 							bind:value={resultCount}
+							aria-describedby="ws-result-count-hint"
 						/>
-						<p class="form-hint">Number of search results returned per query.</p>
+						<p class="form-hint" id="ws-result-count-hint">
+							Number of search results returned per query.
+						</p>
 					</div>
 
 					<div class="form-row">
@@ -277,8 +293,11 @@
 							min="1"
 							max="60"
 							bind:value={timeoutSeconds}
+							aria-describedby="ws-timeout-hint"
 						/>
-						<p class="form-hint">HTTP request timeout for search provider calls.</p>
+						<p class="form-hint" id="ws-timeout-hint">
+							HTTP request timeout for search provider calls.
+						</p>
 					</div>
 				</div>
 
@@ -292,8 +311,11 @@
 							min="1"
 							max="1000"
 							bind:value={maxQueryLength}
+							aria-describedby="ws-max-query-hint"
 						/>
-						<p class="form-hint">Truncate search queries exceeding this character limit.</p>
+						<p class="form-hint" id="ws-max-query-hint">
+							Truncate search queries exceeding this character limit.
+						</p>
 					</div>
 
 					<div class="form-row">
@@ -305,8 +327,11 @@
 							min="1"
 							max="5000"
 							bind:value={maxContentLength}
+							aria-describedby="ws-max-content-hint"
 						/>
-						<p class="form-hint">Truncate each result's content to this character limit.</p>
+						<p class="form-hint" id="ws-max-content-hint">
+							Truncate each result's content to this character limit.
+						</p>
 					</div>
 				</div>
 			</div>
