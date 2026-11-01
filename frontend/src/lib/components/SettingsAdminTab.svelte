@@ -24,6 +24,7 @@
 	import SystemPromptConfig from './admin/SystemPromptConfig.svelte';
 	import PersonalMemoryConfig from './admin/PersonalMemoryConfig.svelte';
 	import PersonalToolServersConfig from './admin/PersonalToolServersConfig.svelte';
+	import WebSearchConfig from './admin/WebSearchConfig.svelte';
 
 	let expandedSections = new SvelteSet(['models']);
 
@@ -360,6 +361,42 @@
 		{#if expandedSections.has('personal-tool-servers')}
 			<div class="section-body">
 				<PersonalToolServersConfig />
+			</div>
+		{/if}
+	</div>
+
+	<div class="admin-section">
+		<button
+			type="button"
+			class="section-header"
+			onclick={() => toggleSection('web-search')}
+			aria-expanded={expandedSections.has('web-search')}
+		>
+			<div class="section-header-text">
+				<h3 class="section-title">Web Search</h3>
+				<p class="section-desc">
+					Configure web search providers, activation modes, and result limits
+				</p>
+			</div>
+			<svg
+				width="16"
+				height="16"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				class="chevron"
+				class:expanded={expandedSections.has('web-search')}
+				aria-hidden="true"
+			>
+				<polyline points="6 9 12 15 18 9" />
+			</svg>
+		</button>
+		{#if expandedSections.has('web-search')}
+			<div class="section-body">
+				<WebSearchConfig />
 			</div>
 		{/if}
 	</div>

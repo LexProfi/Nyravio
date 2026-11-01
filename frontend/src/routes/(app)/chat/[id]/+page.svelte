@@ -229,7 +229,12 @@
 		unreadCount = 0;
 	}
 
-	async function handleSend(content: string, fileIds?: string[], systemComponent?: string) {
+	async function handleSend(
+		content: string,
+		fileIds?: string[],
+		systemComponent?: string,
+		webSearchEnabled?: boolean
+	) {
 		if (!modelStore.selectedModelId && modelStore.models.length === 0) {
 			toast.error('No models configured. Please contact your administrator.');
 			return;
@@ -241,7 +246,13 @@
 			if (pendingEditId) {
 				await chatStore.editAndResend(pendingEditId, content);
 			} else {
-				await chatStore.sendMessage(content, data.threadId, fileIds, systemComponent);
+				await chatStore.sendMessage(
+					content,
+					data.threadId,
+					fileIds,
+					systemComponent,
+					webSearchEnabled
+				);
 			}
 		} catch (err) {
 			if (err instanceof RateLimitError) {

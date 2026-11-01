@@ -49,7 +49,7 @@ describe('ChatComposer', () => {
 		const textarea = screen.getByLabelText('Message input');
 		await fireEvent.input(textarea, { target: { value: '  hello world  ' } });
 		await fireEvent.click(screen.getByLabelText('Send message'));
-		expect(onsend).toHaveBeenCalledWith('hello world', undefined, undefined);
+		expect(onsend).toHaveBeenCalledWith('hello world', undefined, undefined, undefined);
 	});
 
 	it('calls onsend on Enter keypress', async () => {
@@ -58,7 +58,7 @@ describe('ChatComposer', () => {
 		const textarea = screen.getByLabelText('Message input');
 		await fireEvent.input(textarea, { target: { value: 'message' } });
 		await fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
-		expect(onsend).toHaveBeenCalledWith('message', undefined, undefined);
+		expect(onsend).toHaveBeenCalledWith('message', undefined, undefined, undefined);
 	});
 
 	it('does not send on Shift+Enter', async () => {
@@ -101,5 +101,57 @@ describe('ChatComposer', () => {
 		await new Promise((r) => setTimeout(r, 10));
 		const textarea = screen.getByLabelText('Message input');
 		expect(document.activeElement).toBe(textarea);
+	});
+
+	it('renders web search toggle button', () => {
+		render(ChatComposer, { onsend: vi.fn() });
+		expect(screen.getByLabelText('Enable web search')).toBeTruthy();
+	});
+
+	it('toggles web search state on click', async () => {
+		render(ChatComposer, { onsend: vi.fn() });
+		const btn = screen.getByLabelText('Enable web search');
+		expect(btn.getAttribute('aria-pressed')).toBe('false');
+		await fireEvent.click(btn);
+		const toggled = screen.getByLabelText('Disable web search');
+		expect(toggled.getAttribute('aria-pressed')).toBe('true');
+	});
+
+	it('passes webSearchEnabled=true in onsend when toggle is active', async () => {
+		const onsend = vi.fn();
+		render(ChatComposer, { onsend });
+		await fireEvent.click(screen.getByLabelText('Enable web search'));
+		const textarea = screen.getByLabelText('Message input');
+		await fireEvent.input(textarea, { target: { value: 'search this' } });
+		await fireEvent.click(screen.getByLabelText('Send message'));
+		expect(onsend).toHaveBeenCalledWith('search this', undefined, undefined, true);
+	});
+
+	it('passes undefined when web search toggle is off', async () => {
+		const onsend = vi.fn();
+		render(ChatComposer, { onsend });
+		const textarea = screen.getByLabelText('Message input');
+		await fireEvent.input(textarea, { target: { value: 'no search' } });
+		await fireEvent.click(screen.getByLabelText('Send message'));
+		expect(onsend).toHaveBeenCalledWith('no search', undefined, undefined, undefined);
+	});
+
+	it('web search toggle persists after send', async () => {
+		const onsend = vi.fn();
+		render(ChatComposer, { onsend });
+		await fireEvent.click(screen.getByLabelText('Enable web search'));
+		const textarea = screen.getByLabelText('Message input');
+		await fireEvent.input(textarea, { target: { value: 'msg1' } });
+		await fireEvent.click(screen.getByLabelText('Send message'));
+		const toggleAfter = screen.getByLabelText('Disable web search');
+		expect(toggleAfter.getAttribute('aria-pressed')).toBe('true');
+	});
+
+	it('web search toggle is disabled during streaming', () => {
+		render(ChatComposer, { onsend: vi.fn(), onstop: vi.fn(), isStreaming: true });
+		const buttons = screen.getAllByRole('button');
+		const webSearchBtn = buttons.find((b) => b.getAttribute('aria-label')?.includes('web search'));
+		expect(webSearchBtn).toBeTruthy();
+		expect(webSearchBtn).toHaveProperty('disabled', true);
 	});
 });

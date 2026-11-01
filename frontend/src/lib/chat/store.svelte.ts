@@ -213,7 +213,8 @@ async function sendMessage(
 	content: string,
 	threadId?: string,
 	fileIds?: string[],
-	systemComponent?: string
+	systemComponent?: string,
+	webSearchEnabled?: boolean
 ): Promise<string> {
 	if (isStreaming) throw new Error('A message is already being streamed');
 	followUpSuggestions = [];
@@ -249,6 +250,9 @@ async function sendMessage(
 	}
 	if (artifactStore.canvasMode !== 'hidden' && artifactStore.activeArtifactId) {
 		auxiliaryFields.active_artifact_id = artifactStore.activeArtifactId;
+	}
+	if (webSearchEnabled) {
+		auxiliaryFields.web_search_enabled = 'true';
 	}
 
 	const request: CompletionRequest = {

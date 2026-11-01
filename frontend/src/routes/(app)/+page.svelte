@@ -22,7 +22,12 @@
 
 	let sending = $state(false);
 
-	async function handleSend(content: string, fileIds?: string[], systemComponent?: string) {
+	async function handleSend(
+		content: string,
+		fileIds?: string[],
+		systemComponent?: string,
+		webSearchEnabled?: boolean
+	) {
 		if (sending) return;
 		if (!modelStore.selectedModelId && modelStore.models.length === 0) {
 			toast.error('No models configured. Please contact your administrator.');
@@ -30,7 +35,13 @@
 		}
 		sending = true;
 		try {
-			const threadId = await chatStore.sendMessage(content, undefined, fileIds, systemComponent);
+			const threadId = await chatStore.sendMessage(
+				content,
+				undefined,
+				fileIds,
+				systemComponent,
+				webSearchEnabled
+			);
 			goto(`/chat/${threadId}`, { replaceState: true });
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Failed to start conversation');

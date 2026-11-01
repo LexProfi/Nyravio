@@ -397,6 +397,19 @@ export interface ImageGenerationConfig {
 	downloadTimeoutSeconds?: number;
 }
 
+export interface WebSearchConfig {
+	enabled?: boolean;
+	provider?: string;
+	resultCount?: number;
+	credential?: string;
+	selfHostedUrl?: string;
+	timeoutSeconds?: number;
+	maxQueryLength?: number;
+	maxContentLength?: number;
+	toolModeEnabled?: boolean;
+	pipelineModeEnabled?: boolean;
+}
+
 export interface SystemPromptCascadeConfig {
 	default?: string;
 	threadOverrideMode?: 'replace' | 'append';
