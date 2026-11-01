@@ -94,6 +94,21 @@ public class CorpusController {
                         claims.tenantId(), claims.subject(), search, pageable));
     }
 
+    @GetMapping("/admin")
+    public ResponseEntity<Page<CorpusResponse>> listCorporaAdmin(
+            @RequestParam(required = false) String search,
+            Pageable pageable,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        return ResponseEntity.ok(
+                corpusService.listTenantSharedCorporaAdmin(
+                        claims.tenantId(), claims.subject(), claims.role(),
+                        search, pageable));
+    }
+
     @GetMapping("/{corpusId}")
     public ResponseEntity<CorpusResponse> getCorpus(
             @PathVariable String corpusId,

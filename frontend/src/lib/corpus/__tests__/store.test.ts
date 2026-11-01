@@ -453,4 +453,88 @@ describe('corpusStore', () => {
 		expect(corpusStore.chunks).toHaveLength(0);
 		expect(corpusStore.chunkTotal).toBe(0);
 	});
+
+	// --- Two-group layout tests ---
+
+	it('loadPersonalCorpora calls API with scope USER_PRIVATE', async () => {
+		const corpus = makeCorpus({ scope: 'USER_PRIVATE' });
+		mockedApi.get.mockResolvedValueOnce(makePage([corpus]));
+
+		await corpusStore.loadPersonalCorpora();
+
+		expect(mockedApi.get).toHaveBeenCalledWith(expect.stringContaining('scope=USER_PRIVATE'));
+		expect(corpusStore.personalCorpora).toHaveLength(1);
+		expect(corpusStore.personalTotalElements).toBe(1);
+	});
+
+	it('loadOrgCorpora calls API with scope TENANT_SHARED', async () => {
+		const corpus = makeCorpus({ scope: 'TENANT_SHARED' });
+		mockedApi.get.mockResolvedValueOnce(makePage([corpus]));
+
+		await corpusStore.loadOrgCorpora();
+
+		expect(mockedApi.get).toHaveBeenCalledWith(expect.stringContaining('scope=TENANT_SHARED'));
+		expect(corpusStore.orgCorpora).toHaveLength(1);
+		expect(corpusStore.orgTotalElements).toBe(1);
+	});
+
+	it('setSearch dispatches to both personal and org groups', async () => {
+		mockedApi.get.mockResolvedValue(makePage([]));
+
+		corpusStore.setSearch('test query');
+
+		await vi.waitFor(() => {
+			const calls = mockedApi.get.mock.calls.map((c) => c[0] as string);
+			const personalCall = calls.find(
+				(u) => u.includes('scope=USER_PRIVATE') && u.includes('search=test')
+			);
+			const orgCall = calls.find(
+				(u) => u.includes('scope=TENANT_SHARED') && u.includes('search=test')
+			);
+			expect(personalCall).toBeDefined();
+			expect(orgCall).toBeDefined();
+		});
+	});
+
+	it('createCorpus refreshes personal group', async () => {
+		const created = makeCorpus({ name: 'New' });
+		mockedApi.post.mockResolvedValueOnce(created);
+		// loadCorpora + loadPersonalCorpora both fire
+		mockedApi.get.mockResolvedValue(makePage([created]));
+
+		await corpusStore.createCorpus({ name: 'New', scope: 'USER_PRIVATE' });
+
+		const calls = mockedApi.get.mock.calls.map((c) => c[0] as string);
+		const personalCall = calls.find((u) => u.includes('scope=USER_PRIVATE'));
+		expect(personalCall).toBeDefined();
+	});
+
+	it('deleteCorpus refreshes both groups', async () => {
+		mockedApi.delete.mockResolvedValueOnce(undefined);
+		mockedApi.get.mockResolvedValue(makePage([]));
+
+		await corpusStore.deleteCorpus('corpus-1');
+
+		const calls = mockedApi.get.mock.calls.map((c) => c[0] as string);
+		const personalCall = calls.find((u) => u.includes('scope=USER_PRIVATE'));
+		const orgCall = calls.find((u) => u.includes('scope=TENANT_SHARED'));
+		expect(personalCall).toBeDefined();
+		expect(orgCall).toBeDefined();
+	});
+
+	it('clearOnLogout resets two-group state', async () => {
+		const corpus = makeCorpus({ scope: 'USER_PRIVATE' });
+		mockedApi.get.mockResolvedValueOnce(makePage([corpus]));
+		await corpusStore.loadPersonalCorpora();
+		expect(corpusStore.personalCorpora).toHaveLength(1);
+
+		corpusStore.clearOnLogout();
+
+		expect(corpusStore.personalCorpora).toHaveLength(0);
+		expect(corpusStore.personalTotalElements).toBe(0);
+		expect(corpusStore.orgCorpora).toHaveLength(0);
+		expect(corpusStore.orgTotalElements).toBe(0);
+		expect(corpusStore.isLoadingPersonal).toBe(false);
+		expect(corpusStore.isLoadingOrg).toBe(false);
+	});
 });

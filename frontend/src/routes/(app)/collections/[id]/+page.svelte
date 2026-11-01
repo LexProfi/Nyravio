@@ -28,9 +28,15 @@
 	import SemanticSearchBar from '#lib/components/SemanticSearchBar.svelte';
 	import DocumentPreviewModal from '#lib/components/DocumentPreviewModal.svelte';
 	import ChunkVisualization from '#lib/components/ChunkVisualization.svelte';
+	import { authService } from '#lib/auth/service.svelte.ts';
 	import { downloadFile } from '#lib/api/client.ts';
 
 	const corpusId: string = $derived(page.params.id ?? '');
+
+	const isAdmin = $derived(
+		authService.user?.role === 'ADMIN' || authService.user?.role === 'SYSTEM_ADMIN'
+	);
+	const isReadOnly = $derived(corpusStore.currentCorpus?.scope === 'TENANT_SHARED' && !isAdmin);
 
 	// Edit dialog state
 	let showEditDialog = $state(false);
@@ -264,26 +270,28 @@
 					{SCOPE_LABELS[corpusStore.currentCorpus.scope]}
 				</span>
 			</div>
-			<div class="collection-header-actions">
-				<button
-					type="button"
-					class="toggle-btn"
-					class:toggle-enabled={corpusStore.currentCorpus.enabled}
-					onclick={handleToggleEnabled}
-					aria-label={corpusStore.currentCorpus.enabled
-						? 'Disable collection'
-						: 'Enable collection'}
-					title={corpusStore.currentCorpus.enabled ? 'Enabled' : 'Disabled'}
-				>
-					<span class="toggle-track">
-						<span class="toggle-thumb"></span>
-					</span>
-				</button>
-				<Button variant="ghost" size="sm" onclick={openEditDialog}>Edit</Button>
-				<Button variant="destructive" size="sm" onclick={() => (showDeleteConfirm = true)}>
-					Delete
-				</Button>
-			</div>
+			{#if !isReadOnly}
+				<div class="collection-header-actions">
+					<button
+						type="button"
+						class="toggle-btn"
+						class:toggle-enabled={corpusStore.currentCorpus.enabled}
+						onclick={handleToggleEnabled}
+						aria-label={corpusStore.currentCorpus.enabled
+							? 'Disable collection'
+							: 'Enable collection'}
+						title={corpusStore.currentCorpus.enabled ? 'Enabled' : 'Disabled'}
+					>
+						<span class="toggle-track">
+							<span class="toggle-thumb"></span>
+						</span>
+					</button>
+					<Button variant="ghost" size="sm" onclick={openEditDialog}>Edit</Button>
+					<Button variant="destructive" size="sm" onclick={() => (showDeleteConfirm = true)}>
+						Delete
+					</Button>
+				</div>
+			{/if}
 		{:else if !corpusStore.isLoading}
 			<div class="collection-header-text">
 				<h1 class="collection-title">Collection</h1>
@@ -310,6 +318,12 @@
 			</Button>
 		</div>
 	{:else if corpusStore.currentCorpus}
+		{#if isReadOnly}
+			<div class="readonly-notice" role="status">
+				This is an organization collection. You can view and search files but cannot modify.
+			</div>
+		{/if}
+
 		{#if corpusStore.currentCorpus.description}
 			<div class="collection-description">
 				<p>{corpusStore.currentCorpus.description}</p>
@@ -320,12 +334,14 @@
 			<SemanticSearchBar {corpusId} />
 		{/if}
 
-		<DropZone
-			disabled={!corpusStore.currentCorpus?.enabled}
-			uploading={corpusStore.uploads.length > 0 &&
-				corpusStore.uploads.every((u) => u.state === 'uploading')}
-			ondrop={(files) => corpusStore.uploadFiles(corpusId, files)}
-		/>
+		{#if !isReadOnly}
+			<DropZone
+				disabled={!corpusStore.currentCorpus?.enabled}
+				uploading={corpusStore.uploads.length > 0 &&
+					corpusStore.uploads.every((u) => u.state === 'uploading')}
+				ondrop={(files) => corpusStore.uploadFiles(corpusId, files)}
+			/>
+		{/if}
 
 		{#if corpusStore.uploads.length > 0}
 			<div class="upload-list">
@@ -493,7 +509,7 @@
 												>Download</Button
 											>
 										</div>
-										{#if file.ingestionStatus === 'FAILED'}
+										{#if file.ingestionStatus === 'FAILED' && !isReadOnly}
 											<div class="file-detail-actions">
 												<Button
 													variant="primary"
@@ -649,6 +665,16 @@
 		align-items: center;
 		gap: var(--space-3);
 		padding-top: var(--space-2);
+	}
+
+	.readonly-notice {
+		font-size: var(--font-size-sm);
+		color: var(--color-text-secondary);
+		background: var(--color-surface-elevated);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-md);
+		padding: var(--space-2_5) var(--space-3);
+		line-height: var(--leading-relaxed);
 	}
 
 	.back-btn {

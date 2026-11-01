@@ -26,7 +26,9 @@ import ai.evacortex.nyravio.project.ProjectMemberRepository;
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import ai.evacortex.nyravio.upload.FileUploadStatus;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -146,7 +148,7 @@ public class CorpusService {
             page = corpusRepository.findAllByTenantIdAndOwnerIdAndScopeOrderByCreatedAtDesc(
                     tenantId, userId, CorpusScope.USER_PRIVATE, pageable);
         }
-        return page.map(CorpusResponse::from);
+        return enrichWithFileCounts(page, tenantId);
     }
 
     @Transactional(readOnly = true)
@@ -160,7 +162,7 @@ public class CorpusService {
             page = corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
                     tenantId, CorpusScope.TENANT_SHARED, pageable);
         }
-        return page.map(CorpusResponse::from);
+        return enrichWithFileCounts(page, tenantId);
     }
 
     @Transactional(readOnly = true)
@@ -179,7 +181,25 @@ public class CorpusService {
             page = corpusRepository.findAllByTenantIdAndProjectIdAndScopeOrderByCreatedAtDesc(
                     tenantId, projectId, CorpusScope.PROJECT_PRIVATE, pageable);
         }
-        return page.map(CorpusResponse::from);
+        return enrichWithFileCounts(page, tenantId);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<CorpusResponse> listTenantSharedCorporaAdmin(
+            String tenantId, String userId, Role role,
+            String search, Pageable pageable) {
+        if (role != Role.ADMIN && role != Role.SYSTEM_ADMIN) {
+            throw new ForbiddenOperationException("Admin access required");
+        }
+        Page<Corpus> page;
+        if (search != null && !search.isBlank()) {
+            page = corpusRepository.searchTenantSharedAll(
+                    tenantId, CorpusScope.TENANT_SHARED, search.strip(), pageable);
+        } else {
+            page = corpusRepository.findAllByTenantIdAndScopeOrderByCreatedAtDesc(
+                    tenantId, CorpusScope.TENANT_SHARED, pageable);
+        }
+        return enrichWithFileCounts(page, tenantId);
     }
 
     @Transactional
@@ -499,6 +519,24 @@ public class CorpusService {
             throw new ForbiddenOperationException("Not a member of this project");
         }
         return corpusBindingRepository.findAllByProjectId(projectId);
+    }
+
+    private Page<CorpusResponse> enrichWithFileCounts(Page<Corpus> page, String tenantId) {
+        List<String> ids = page.getContent().stream().map(Corpus::getId).toList();
+        Map<String, Long> counts = buildFileCountMap(ids, tenantId);
+        return page.map(c -> CorpusResponse.from(c, counts.getOrDefault(c.getId(), 0L)));
+    }
+
+    private Map<String, Long> buildFileCountMap(List<String> corpusIds, String tenantId) {
+        if (corpusIds.isEmpty()) {
+            return Map.of();
+        }
+        List<Object[]> rows = fileUploadRepository.countFilesByCorpusIds(corpusIds, tenantId);
+        Map<String, Long> map = new HashMap<>(rows.size() * 2);
+        for (Object[] row : rows) {
+            map.put((String) row[0], (Long) row[1]);
+        }
+        return map;
     }
 
     private void validateScopeForCreation(CorpusScope scope, String userId, Role role,

@@ -25,6 +25,7 @@
 	import PersonalMemoryConfig from './admin/PersonalMemoryConfig.svelte';
 	import PersonalToolServersConfig from './admin/PersonalToolServersConfig.svelte';
 	import WebSearchConfig from './admin/WebSearchConfig.svelte';
+	import KnowledgeBase from './admin/KnowledgeBase.svelte';
 
 	let expandedSections = new SvelteSet(['models']);
 
@@ -397,6 +398,40 @@
 		{#if expandedSections.has('web-search')}
 			<div class="section-body">
 				<WebSearchConfig />
+			</div>
+		{/if}
+	</div>
+
+	<div class="admin-section">
+		<button
+			type="button"
+			class="section-header"
+			onclick={() => toggleSection('knowledge-base')}
+			aria-expanded={expandedSections.has('knowledge-base')}
+		>
+			<div class="section-header-text">
+				<h3 class="section-title">Knowledge Base</h3>
+				<p class="section-desc">Manage organization-wide shared document collections</p>
+			</div>
+			<svg
+				width="16"
+				height="16"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				class="chevron"
+				class:expanded={expandedSections.has('knowledge-base')}
+				aria-hidden="true"
+			>
+				<polyline points="6 9 12 15 18 9" />
+			</svg>
+		</button>
+		{#if expandedSections.has('knowledge-base')}
+			<div class="section-body">
+				<KnowledgeBase />
 			</div>
 		{/if}
 	</div>

@@ -20,6 +20,8 @@ import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface FileUploadRepository extends JpaRepository<FileUpload, String> {
 
@@ -40,4 +42,11 @@ public interface FileUploadRepository extends JpaRepository<FileUpload, String> 
             String corpusId, String tenantId, FileUploadStatus status, Pageable pageable);
 
     List<FileUpload> findAllByCorpusId(String corpusId);
+
+    @Query("SELECT f.corpusId, COUNT(f) FROM FileUpload f "
+            + "WHERE f.corpusId IN :corpusIds AND f.tenantId = :tenantId "
+            + "GROUP BY f.corpusId")
+    List<Object[]> countFilesByCorpusIds(
+            @Param("corpusIds") Collection<String> corpusIds,
+            @Param("tenantId") String tenantId);
 }

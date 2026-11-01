@@ -33,6 +33,7 @@ vi.mock('#lib/api/client.ts', () => ({
 import { api } from '#lib/api/client.ts';
 import {
 	listCorpora,
+	listCorporaAdmin,
 	getCorpus,
 	createCorpus,
 	updateCorpus,
@@ -76,6 +77,40 @@ describe('corpus API', () => {
 		expect(url).toContain('scope=USER_PRIVATE');
 		expect(url).toContain('search=test');
 		expect(url).toContain('projectId=proj-1');
+	});
+
+	it('listCorporaAdmin builds correct admin URL with search', async () => {
+		mockedApi.get.mockResolvedValueOnce({
+			content: [],
+			totalElements: 0,
+			totalPages: 0,
+			number: 0,
+			size: 20
+		});
+
+		await listCorporaAdmin({ page: 1, size: 10, search: 'docs' });
+
+		const url = mockedApi.get.mock.calls[0][0];
+		expect(url).toContain('/api/corpora/admin?');
+		expect(url).toContain('page=1');
+		expect(url).toContain('size=10');
+		expect(url).toContain('search=docs');
+	});
+
+	it('listCorporaAdmin omits empty search', async () => {
+		mockedApi.get.mockResolvedValueOnce({
+			content: [],
+			totalElements: 0,
+			totalPages: 0,
+			number: 0,
+			size: 20
+		});
+
+		await listCorporaAdmin({ page: 0 });
+
+		const url = mockedApi.get.mock.calls[0][0];
+		expect(url).toContain('/api/corpora/admin?');
+		expect(url).not.toContain('search=');
 	});
 
 	it('listCorpora omits empty scope and search', async () => {

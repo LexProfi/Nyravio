@@ -25,10 +25,15 @@ public record CorpusResponse(
         CorpusScope scope,
         boolean enabled,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        long fileCount
 ) {
 
     public static CorpusResponse from(Corpus corpus) {
+        return from(corpus, 0L);
+    }
+
+    public static CorpusResponse from(Corpus corpus, long fileCount) {
         return new CorpusResponse(
                 corpus.getId(),
                 corpus.getOwnerId(),
@@ -38,7 +43,8 @@ public record CorpusResponse(
                 corpus.getScope(),
                 corpus.isEnabled(),
                 corpus.getCreatedAt(),
-                corpus.getUpdatedAt()
+                corpus.getUpdatedAt(),
+                fileCount
         );
     }
 }

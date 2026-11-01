@@ -44,6 +44,18 @@ export function listCorpora(params: {
 	return api.get<PageResponse<Corpus>>(`${BASE}?${query.toString()}`);
 }
 
+export function listCorporaAdmin(params: {
+	page?: number;
+	size?: number;
+	search?: string;
+}): Promise<PageResponse<Corpus>> {
+	const query = new URLSearchParams();
+	query.set('page', String(params.page ?? 0));
+	query.set('size', String(params.size ?? 20));
+	if (params.search) query.set('search', params.search);
+	return api.get<PageResponse<Corpus>>(`${BASE}/admin?${query.toString()}`);
+}
+
 export function getCorpus(id: string): Promise<Corpus> {
 	return api.get<Corpus>(`${BASE}/${id}`);
 }

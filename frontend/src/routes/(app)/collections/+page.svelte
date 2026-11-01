@@ -20,22 +20,27 @@
 	import { corpusStore } from '#lib/corpus/store.svelte.ts';
 	import { SCOPE_LABELS } from '#lib/corpus/types.ts';
 	import type { Corpus, CorpusScope, CreateCorpusRequest } from '#lib/corpus/types.ts';
+	import { authService } from '#lib/auth/service.svelte.ts';
+	import { formatTimestamp } from '#lib/utils/time.ts';
+	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
 	import Spinner from '#lib/components/Spinner.svelte';
 	import Button from '#lib/components/Button.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+
+	const isAdmin = $derived(
+		authService.user?.role === 'ADMIN' || authService.user?.role === 'SYSTEM_ADMIN'
+	);
 
 	let showForm = $state(false);
 	let editingCorpus: Corpus | null = $state(null);
 	let formName = $state('');
 	let formDescription = $state('');
-	let formScope: CorpusScope = $state('USER_PRIVATE');
 	let saving = $state(false);
 	let deleting = $state(false);
 	let deleteTarget: Corpus | null = $state(null);
 
 	let searchInput = $state('');
 	let searchTimeout: ReturnType<typeof setTimeout> | undefined;
-	let scopeFilter = $state('');
 
 	function autoFocusDialog(node: HTMLElement) {
 		const input = node.querySelector<HTMLInputElement>('input, textarea, select');
@@ -47,7 +52,8 @@
 	}
 
 	onMount(() => {
-		corpusStore.loadCorpora();
+		corpusStore.loadPersonalCorpora();
+		corpusStore.loadOrgCorpora();
 		return () => clearTimeout(searchTimeout);
 	});
 
@@ -58,21 +64,18 @@
 		}, 300);
 	}
 
-	function handleScopeChange(e: Event) {
-		const value = (e.target as HTMLSelectElement).value;
-		scopeFilter = value;
-		corpusStore.setScopeFilter(value);
+	function handlePersonalPageChange(page: number) {
+		corpusStore.loadPersonalCorpora(page);
 	}
 
-	function handlePageChange(page: number) {
-		corpusStore.loadCorpora(page);
+	function handleOrgPageChange(page: number) {
+		corpusStore.loadOrgCorpora(page);
 	}
 
 	function openCreateForm() {
 		editingCorpus = null;
 		formName = '';
 		formDescription = '';
-		formScope = 'USER_PRIVATE';
 		showForm = true;
 	}
 
@@ -80,7 +83,6 @@
 		editingCorpus = corpus;
 		formName = corpus.name;
 		formDescription = corpus.description ?? '';
-		formScope = corpus.scope;
 		showForm = true;
 	}
 
@@ -89,7 +91,6 @@
 		editingCorpus = null;
 		formName = '';
 		formDescription = '';
-		formScope = 'USER_PRIVATE';
 	}
 
 	async function handleSubmit() {
@@ -110,7 +111,7 @@
 			} else {
 				const req: CreateCorpusRequest = {
 					name: formName.trim(),
-					scope: formScope,
+					scope: 'USER_PRIVATE',
 					description: formDescription.trim() || undefined
 				};
 				const result = await corpusStore.createCorpus(req);
@@ -167,6 +168,10 @@
 	function scopeLabel(scope: CorpusScope): string {
 		return SCOPE_LABELS[scope] ?? scope;
 	}
+
+	function formatUpdated(date: string): string {
+		return formatTimestamp(date, displaySettingsStore.timestampFormat);
+	}
 </script>
 
 <div class="collections-page">
@@ -194,11 +199,6 @@
 		</button>
 		<div class="collections-header-text">
 			<h1 class="collections-title">Collections</h1>
-			{#if corpusStore.totalElements > 0}
-				<span class="collections-count">
-					{corpusStore.totalElements} collection{corpusStore.totalElements === 1 ? '' : 's'}
-				</span>
-			{/if}
 		</div>
 		<div class="collections-header-actions">
 			<Button variant="primary" size="sm" onclick={openCreateForm}>New Collection</Button>
@@ -257,188 +257,355 @@
 				</button>
 			{/if}
 		</div>
-
-		<select class="collections-toolbar-select" value={scopeFilter} onchange={handleScopeChange}>
-			<option value="">All scopes</option>
-			<option value="USER_PRIVATE">Personal</option>
-			<option value="TENANT_SHARED">Shared</option>
-		</select>
 	</div>
 
-	{#if corpusStore.isLoading}
-		<div class="collections-loading">
-			<Spinner size="md" />
-		</div>
-	{:else if corpusStore.error}
+	{#if corpusStore.error}
 		<div class="collections-empty">
 			<p>{corpusStore.error}</p>
-			<Button variant="secondary" size="sm" onclick={() => corpusStore.loadCorpora()}>Retry</Button>
-		</div>
-	{:else if corpusStore.corpora.length === 0}
-		<div class="collections-empty">
-			{#if searchInput || scopeFilter}
-				<p>No matching collections</p>
-				<Button
-					variant="secondary"
-					size="sm"
-					onclick={() => {
-						searchInput = '';
-						corpusStore.setSearch('');
-						scopeFilter = '';
-						corpusStore.setScopeFilter('');
-					}}
-				>
-					Clear filters
-				</Button>
-			{:else}
-				<svg
-					class="collections-empty-icon"
-					width="40"
-					height="40"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="1.5"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					aria-hidden="true"
-				>
-					<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-				</svg>
-				<p>No collections yet</p>
-				<p class="collections-empty-hint">
-					Collections organize your documents for AI retrieval. Create one to get started.
-				</p>
-				<Button variant="primary" size="sm" onclick={openCreateForm}>
-					Create your first collection
-				</Button>
-			{/if}
+			<Button
+				variant="secondary"
+				size="sm"
+				onclick={() => {
+					corpusStore.loadPersonalCorpora();
+					corpusStore.loadOrgCorpora();
+				}}>Retry</Button
+			>
 		</div>
 	{:else}
-		<div class="collections-list" role="list">
-			{#each corpusStore.corpora as corpus (corpus.id)}
-				<div
-					class="collection-card"
-					class:collection-card-disabled={!corpus.enabled}
-					role="listitem"
-				>
-					<div class="collection-card-body">
-						<div class="collection-card-header">
-							<a
-								href={resolve('/(app)/collections/[id]', { id: corpus.id })}
-								class="collection-card-name"
-								onclick={(e) => {
-									e.preventDefault();
-									goto(`/collections/${corpus.id}`);
-								}}
-							>
-								{corpus.name}
-							</a>
-							<span
-								class="collection-scope-badge"
-								class:scope-personal={corpus.scope === 'USER_PRIVATE'}
-								class:scope-shared={corpus.scope === 'TENANT_SHARED'}
-								class:scope-project={corpus.scope === 'PROJECT_PRIVATE'}
-							>
-								{scopeLabel(corpus.scope)}
-							</span>
-						</div>
-						{#if corpus.description}
-							<p class="collection-card-description">{corpus.description}</p>
-						{/if}
-						<div class="collection-card-meta">
-							<span
-								class="collection-card-status"
-								class:status-enabled={corpus.enabled}
-								class:status-disabled={!corpus.enabled}
-							>
-								{corpus.enabled ? 'Enabled' : 'Disabled'}
-							</span>
-						</div>
-					</div>
-					<div class="collection-card-actions">
-						<button
-							type="button"
-							class="collection-toggle"
-							class:collection-toggle-on={corpus.enabled}
-							onclick={() => handleToggleEnabled(corpus)}
-							aria-label="{corpus.enabled ? 'Disable' : 'Enable'} collection"
-							title="{corpus.enabled ? 'Disable' : 'Enable'} collection"
-						>
-							<span class="collection-toggle-track">
-								<span class="collection-toggle-thumb"></span>
-							</span>
-						</button>
-						<button
-							type="button"
-							class="collection-card-action"
-							onclick={() => openEditForm(corpus)}
-							aria-label="Edit collection"
-						>
-							<svg
-								width="14"
-								height="14"
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								stroke-width="2"
-								stroke-linecap="round"
-								stroke-linejoin="round"
-								aria-hidden="true"
-							>
-								<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-								<path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-							</svg>
-						</button>
-						<button
-							type="button"
-							class="collection-card-action collection-card-action-danger"
-							onclick={() => handleDeleteRequest(corpus)}
-							aria-label="Delete collection"
-						>
-							<svg
-								width="14"
-								height="14"
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								stroke-width="2"
-								stroke-linecap="round"
-								stroke-linejoin="round"
-								aria-hidden="true"
-							>
-								<polyline points="3 6 5 6 21 6" />
-								<path
-									d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
-								/>
-							</svg>
-						</button>
-					</div>
+		<!-- Personal collections group -->
+		<div class="collection-group">
+			<div class="collection-group-header">
+				<h2 class="collection-group-title">Personal collections</h2>
+				{#if corpusStore.personalTotalElements > 0}
+					<span class="group-count">{corpusStore.personalTotalElements}</span>
+				{/if}
+			</div>
+
+			{#if corpusStore.isLoadingPersonal}
+				<div class="collections-loading">
+					<Spinner size="md" />
 				</div>
-			{/each}
+			{:else if corpusStore.personalCorpora.length === 0}
+				<div class="collections-empty-group">
+					{#if searchInput}
+						<p>No matching personal collections</p>
+					{:else}
+						<svg
+							class="collections-empty-icon"
+							width="32"
+							height="32"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="1.5"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							aria-hidden="true"
+						>
+							<path
+								d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"
+							/>
+						</svg>
+						<p>No personal collections yet</p>
+						<p class="collections-empty-hint">
+							Create a collection to organize your documents for AI retrieval.
+						</p>
+						<Button variant="primary" size="sm" onclick={openCreateForm}>
+							Create your first collection
+						</Button>
+					{/if}
+				</div>
+			{:else}
+				<div class="collections-list" role="list">
+					{#each corpusStore.personalCorpora as corpus (corpus.id)}
+						<div
+							class="collection-card"
+							class:collection-card-disabled={!corpus.enabled}
+							role="listitem"
+						>
+							<div class="collection-card-body">
+								<div class="collection-card-header">
+									<a
+										href={resolve('/(app)/collections/[id]', { id: corpus.id })}
+										class="collection-card-name"
+										onclick={(e) => {
+											e.preventDefault();
+											goto(`/collections/${corpus.id}`);
+										}}
+									>
+										{corpus.name}
+									</a>
+									<span class="collection-scope-badge scope-personal">
+										{scopeLabel(corpus.scope)}
+									</span>
+								</div>
+								{#if corpus.description}
+									<p class="collection-card-description">{corpus.description}</p>
+								{/if}
+								<div class="collection-card-meta">
+									<span
+										class="collection-card-status"
+										class:status-enabled={corpus.enabled}
+										class:status-disabled={!corpus.enabled}
+									>
+										{corpus.enabled ? 'Enabled' : 'Disabled'}
+									</span>
+									<span class="collection-card-file-count">
+										{corpus.fileCount}
+										{corpus.fileCount === 1 ? 'file' : 'files'}
+									</span>
+									<span class="collection-card-updated">
+										{formatUpdated(corpus.updatedAt)}
+									</span>
+								</div>
+							</div>
+							<div class="collection-card-actions">
+								<button
+									type="button"
+									class="collection-toggle"
+									class:collection-toggle-on={corpus.enabled}
+									onclick={() => handleToggleEnabled(corpus)}
+									aria-label="{corpus.enabled ? 'Disable' : 'Enable'} collection"
+									title="{corpus.enabled ? 'Disable' : 'Enable'} collection"
+								>
+									<span class="collection-toggle-track">
+										<span class="collection-toggle-thumb"></span>
+									</span>
+								</button>
+								<button
+									type="button"
+									class="collection-card-action"
+									onclick={() => openEditForm(corpus)}
+									aria-label="Edit collection"
+								>
+									<svg
+										width="14"
+										height="14"
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="2"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+										<path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+									</svg>
+								</button>
+								<button
+									type="button"
+									class="collection-card-action collection-card-action-danger"
+									onclick={() => handleDeleteRequest(corpus)}
+									aria-label="Delete collection"
+								>
+									<svg
+										width="14"
+										height="14"
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="2"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<polyline points="3 6 5 6 21 6" />
+										<path
+											d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
+										/>
+									</svg>
+								</button>
+							</div>
+						</div>
+					{/each}
+				</div>
+
+				{#if corpusStore.personalTotalPages > 1}
+					<div class="collections-pagination">
+						<Button
+							variant="ghost"
+							size="sm"
+							disabled={corpusStore.personalCurrentPage === 0}
+							onclick={() => handlePersonalPageChange(corpusStore.personalCurrentPage - 1)}
+						>
+							Previous
+						</Button>
+						<span class="collections-pagination-info">
+							Page {corpusStore.personalCurrentPage + 1} of {corpusStore.personalTotalPages}
+						</span>
+						<Button
+							variant="ghost"
+							size="sm"
+							disabled={corpusStore.personalCurrentPage >= corpusStore.personalTotalPages - 1}
+							onclick={() => handlePersonalPageChange(corpusStore.personalCurrentPage + 1)}
+						>
+							Next
+						</Button>
+					</div>
+				{/if}
+			{/if}
 		</div>
 
-		{#if corpusStore.totalPages > 1}
-			<div class="collections-pagination">
-				<Button
-					variant="ghost"
-					size="sm"
-					disabled={corpusStore.currentPage === 0}
-					onclick={() => handlePageChange(corpusStore.currentPage - 1)}
-				>
-					Previous
-				</Button>
-				<span class="collections-pagination-info">
-					Page {corpusStore.currentPage + 1} of {corpusStore.totalPages}
-				</span>
-				<Button
-					variant="ghost"
-					size="sm"
-					disabled={corpusStore.currentPage >= corpusStore.totalPages - 1}
-					onclick={() => handlePageChange(corpusStore.currentPage + 1)}
-				>
-					Next
-				</Button>
+		<!-- Organization collections group -->
+		{#if isAdmin || corpusStore.orgTotalElements > 0}
+			<div class="collection-group">
+				<div class="collection-group-header">
+					<h2 class="collection-group-title">Organization collections</h2>
+					{#if corpusStore.orgTotalElements > 0}
+						<span class="group-count">{corpusStore.orgTotalElements}</span>
+					{/if}
+				</div>
+
+				{#if corpusStore.isLoadingOrg}
+					<div class="collections-loading">
+						<Spinner size="md" />
+					</div>
+				{:else if corpusStore.orgCorpora.length === 0}
+					<div class="collections-empty-group">
+						{#if searchInput}
+							<p>No matching organization collections</p>
+						{:else}
+							<p>No organization collections available</p>
+							{#if isAdmin}
+								<p class="collections-empty-hint">
+									Create shared collections in Settings &rarr; Knowledge Base.
+								</p>
+							{/if}
+						{/if}
+					</div>
+				{:else}
+					<div class="collections-list" role="list">
+						{#each corpusStore.orgCorpora as corpus (corpus.id)}
+							<div
+								class="collection-card"
+								class:collection-card-disabled={!corpus.enabled}
+								role="listitem"
+							>
+								<div class="collection-card-body">
+									<div class="collection-card-header">
+										<a
+											href={resolve('/(app)/collections/[id]', { id: corpus.id })}
+											class="collection-card-name"
+											onclick={(e) => {
+												e.preventDefault();
+												goto(`/collections/${corpus.id}`);
+											}}
+										>
+											{corpus.name}
+										</a>
+										<span class="collection-scope-badge scope-shared">
+											{scopeLabel(corpus.scope)}
+										</span>
+									</div>
+									{#if corpus.description}
+										<p class="collection-card-description">{corpus.description}</p>
+									{/if}
+									<div class="collection-card-meta">
+										<span
+											class="collection-card-status"
+											class:status-enabled={corpus.enabled}
+											class:status-disabled={!corpus.enabled}
+										>
+											{corpus.enabled ? 'Enabled' : 'Disabled'}
+										</span>
+										<span class="collection-card-file-count">
+											{corpus.fileCount}
+											{corpus.fileCount === 1 ? 'file' : 'files'}
+										</span>
+										<span class="collection-card-updated">
+											{formatUpdated(corpus.updatedAt)}
+										</span>
+									</div>
+								</div>
+								{#if isAdmin}
+									<div class="collection-card-actions">
+										<button
+											type="button"
+											class="collection-toggle"
+											class:collection-toggle-on={corpus.enabled}
+											onclick={() => handleToggleEnabled(corpus)}
+											aria-label="{corpus.enabled ? 'Disable' : 'Enable'} collection"
+											title="{corpus.enabled ? 'Disable' : 'Enable'} collection"
+										>
+											<span class="collection-toggle-track">
+												<span class="collection-toggle-thumb"></span>
+											</span>
+										</button>
+										<button
+											type="button"
+											class="collection-card-action"
+											onclick={() => openEditForm(corpus)}
+											aria-label="Edit collection"
+										>
+											<svg
+												width="14"
+												height="14"
+												viewBox="0 0 24 24"
+												fill="none"
+												stroke="currentColor"
+												stroke-width="2"
+												stroke-linecap="round"
+												stroke-linejoin="round"
+												aria-hidden="true"
+											>
+												<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+												<path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+											</svg>
+										</button>
+										<button
+											type="button"
+											class="collection-card-action collection-card-action-danger"
+											onclick={() => handleDeleteRequest(corpus)}
+											aria-label="Delete collection"
+										>
+											<svg
+												width="14"
+												height="14"
+												viewBox="0 0 24 24"
+												fill="none"
+												stroke="currentColor"
+												stroke-width="2"
+												stroke-linecap="round"
+												stroke-linejoin="round"
+												aria-hidden="true"
+											>
+												<polyline points="3 6 5 6 21 6" />
+												<path
+													d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
+												/>
+											</svg>
+										</button>
+									</div>
+								{/if}
+							</div>
+						{/each}
+					</div>
+
+					{#if corpusStore.orgTotalPages > 1}
+						<div class="collections-pagination">
+							<Button
+								variant="ghost"
+								size="sm"
+								disabled={corpusStore.orgCurrentPage === 0}
+								onclick={() => handleOrgPageChange(corpusStore.orgCurrentPage - 1)}
+							>
+								Previous
+							</Button>
+							<span class="collections-pagination-info">
+								Page {corpusStore.orgCurrentPage + 1} of {corpusStore.orgTotalPages}
+							</span>
+							<Button
+								variant="ghost"
+								size="sm"
+								disabled={corpusStore.orgCurrentPage >= corpusStore.orgTotalPages - 1}
+								onclick={() => handleOrgPageChange(corpusStore.orgCurrentPage + 1)}
+							>
+								Next
+							</Button>
+						</div>
+					{/if}
+				{/if}
 			</div>
 		{/if}
 	{/if}
@@ -500,23 +667,6 @@
 					disabled={saving}></textarea>
 				<span class="form-char-count">{formDescription.length} / 1000</span>
 			</div>
-			{#if !editingCorpus}
-				<div class="form-field">
-					<label for="collection-scope" class="form-label">Scope</label>
-					<select
-						id="collection-scope"
-						class="form-select"
-						bind:value={formScope}
-						disabled={saving}
-					>
-						<option value="USER_PRIVATE">Personal</option>
-						<option value="TENANT_SHARED">Shared</option>
-					</select>
-					<span class="form-hint">
-						Personal collections are private. Shared collections are visible to your team.
-					</span>
-				</div>
-			{/if}
 			<div class="form-actions">
 				<Button variant="secondary" size="sm" onclick={closeForm} disabled={saving}>Cancel</Button>
 				<Button
@@ -605,12 +755,6 @@
 		margin: 0;
 	}
 
-	.collections-count {
-		font-size: var(--font-size-xs);
-		color: var(--color-text-tertiary);
-		white-space: nowrap;
-	}
-
 	.collections-header-actions {
 		display: flex;
 		gap: var(--space-1_5);
@@ -681,22 +825,43 @@
 		color: var(--color-text-secondary);
 	}
 
-	.collections-toolbar-select {
-		height: var(--space-10);
-		padding: 0 var(--space-3);
-		background: var(--color-surface);
-		border: 1px solid var(--color-border-default);
-		border-radius: var(--radius-md);
+	/* Collection group */
+	.collection-group {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+
+	.collection-group-header {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding-bottom: var(--space-1);
+	}
+
+	.collection-group-title {
 		font-size: var(--font-size-sm);
-		color: var(--color-text-primary);
-		cursor: pointer;
+		font-weight: var(--font-weight-semibold);
+		color: var(--color-text-secondary);
+		margin: 0;
+		text-transform: uppercase;
+		letter-spacing: 0.03em;
+	}
+
+	.group-count {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+		background: var(--color-surface-elevated);
+		padding: var(--space-0_5) var(--space-1_5);
+		border-radius: var(--radius-full);
+		font-weight: var(--font-weight-medium);
 	}
 
 	/* Loading / Empty */
 	.collections-loading {
 		display: flex;
 		justify-content: center;
-		padding: var(--space-12) 0;
+		padding: var(--space-8) 0;
 	}
 
 	.collections-empty {
@@ -709,6 +874,21 @@
 	}
 
 	.collections-empty p {
+		font-size: var(--font-size-sm);
+		color: var(--color-text-tertiary);
+		margin: 0;
+	}
+
+	.collections-empty-group {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-6) var(--space-4);
+		text-align: center;
+	}
+
+	.collections-empty-group p {
 		font-size: var(--font-size-sm);
 		color: var(--color-text-tertiary);
 		margin: 0;
@@ -844,6 +1024,18 @@
 	.status-disabled {
 		color: var(--color-text-tertiary);
 		background: var(--color-surface-elevated);
+	}
+
+	.collection-card-file-count,
+	.collection-card-updated {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+	}
+
+	.collection-card-meta .collection-card-file-count::before,
+	.collection-card-meta .collection-card-updated::before {
+		content: '\00b7';
+		margin-right: var(--space-2);
 	}
 
 	/* Card actions */
@@ -1059,27 +1251,6 @@
 		font-size: var(--font-size-xs);
 		color: var(--color-text-disabled);
 		text-align: right;
-	}
-
-	.form-select {
-		height: var(--space-10);
-		padding: 0 var(--space-3);
-		background: var(--color-surface);
-		border: 1px solid var(--color-border-default);
-		border-radius: var(--radius-md);
-		font-size: var(--font-size-sm);
-		color: var(--color-text-primary);
-	}
-
-	.form-select:focus {
-		outline: none;
-		border-color: var(--color-border-focus);
-		box-shadow: 0 0 0 1px var(--color-border-focus);
-	}
-
-	.form-hint {
-		font-size: var(--font-size-xs);
-		color: var(--color-text-disabled);
 	}
 
 	.form-actions {

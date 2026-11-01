@@ -23,6 +23,7 @@ export interface Corpus {
 	enabled: boolean;
 	createdAt: string;
 	updatedAt: string;
+	fileCount: number;
 }
 
 export type CorpusScope = 'TENANT_SHARED' | 'USER_PRIVATE' | 'PROJECT_PRIVATE';

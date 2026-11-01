@@ -45,6 +45,18 @@ let fileSearchQuery = $state('');
 let uploads: CorpusUploadEntry[] = $state([]);
 let pollingTimer: ReturnType<typeof setInterval> | null = null;
 
+// Two-group layout state
+let personalCorpora: Corpus[] = $state([]);
+let orgCorpora: Corpus[] = $state([]);
+let personalTotalElements = $state(0);
+let personalTotalPages = $state(0);
+let personalCurrentPage = $state(0);
+let orgTotalElements = $state(0);
+let orgTotalPages = $state(0);
+let orgCurrentPage = $state(0);
+let isLoadingPersonal = $state(false);
+let isLoadingOrg = $state(false);
+
 // Semantic search state
 let semanticSearchQuery = $state('');
 let searchResults: SemanticSearchHit[] = $state([]);
@@ -89,10 +101,53 @@ async function loadCorpora(page = 0) {
 	}
 }
 
+async function loadPersonalCorpora(page = 0) {
+	isLoadingPersonal = true;
+	error = null;
+	try {
+		const result = await corpusApi.listCorpora({
+			page,
+			size: pageSize,
+			scope: 'USER_PRIVATE',
+			search: corpusListSearchQuery || undefined
+		});
+		personalCorpora = result.content;
+		personalTotalElements = result.totalElements;
+		personalTotalPages = result.totalPages;
+		personalCurrentPage = result.number;
+	} catch {
+		error = 'Failed to load personal collections.';
+	} finally {
+		isLoadingPersonal = false;
+	}
+}
+
+async function loadOrgCorpora(page = 0) {
+	isLoadingOrg = true;
+	error = null;
+	try {
+		const result = await corpusApi.listCorpora({
+			page,
+			size: pageSize,
+			scope: 'TENANT_SHARED',
+			search: corpusListSearchQuery || undefined
+		});
+		orgCorpora = result.content;
+		orgTotalElements = result.totalElements;
+		orgTotalPages = result.totalPages;
+		orgCurrentPage = result.number;
+	} catch {
+		error = 'Failed to load organization collections.';
+	} finally {
+		isLoadingOrg = false;
+	}
+}
+
 async function createCorpus(req: CreateCorpusRequest): Promise<Corpus | null> {
 	try {
 		const corpus = await corpusApi.createCorpus(req);
 		await loadCorpora(currentPage);
+		await loadPersonalCorpora(personalCurrentPage);
 		return corpus;
 	} catch {
 		error = 'Failed to create collection.';
@@ -117,7 +172,11 @@ async function updateCorpus(id: string, req: UpdateCorpusRequest): Promise<Corpu
 async function deleteCorpus(id: string): Promise<boolean> {
 	try {
 		await corpusApi.deleteCorpus(id);
-		await loadCorpora(currentPage);
+		await Promise.all([
+			loadCorpora(currentPage),
+			loadPersonalCorpora(personalCurrentPage),
+			loadOrgCorpora(orgCurrentPage)
+		]);
 		if (currentCorpus?.id === id) {
 			currentCorpus = null;
 		}
@@ -131,7 +190,11 @@ async function deleteCorpus(id: string): Promise<boolean> {
 async function toggleEnabled(id: string, enabled: boolean): Promise<boolean> {
 	try {
 		await corpusApi.toggleEnabled(id, enabled);
-		await loadCorpora(currentPage);
+		await Promise.all([
+			loadCorpora(currentPage),
+			loadPersonalCorpora(personalCurrentPage),
+			loadOrgCorpora(orgCurrentPage)
+		]);
 		if (currentCorpus?.id === id) {
 			currentCorpus = { ...currentCorpus, enabled };
 		}
@@ -193,6 +256,8 @@ function setScopeFilter(scope: string) {
 function setSearch(query: string) {
 	corpusListSearchQuery = query;
 	loadCorpora(0);
+	loadPersonalCorpora(0);
+	loadOrgCorpora(0);
 }
 
 async function reingestFile(corpusId: string, fileId: string): Promise<boolean> {
@@ -483,6 +548,16 @@ function clearOnLogout() {
 	corpusListSearchQuery = '';
 	scopeFilter = '';
 	fileSearchQuery = '';
+	personalCorpora = [];
+	orgCorpora = [];
+	personalTotalElements = 0;
+	personalTotalPages = 0;
+	personalCurrentPage = 0;
+	orgTotalElements = 0;
+	orgTotalPages = 0;
+	orgCurrentPage = 0;
+	isLoadingPersonal = false;
+	isLoadingOrg = false;
 	uploads = [];
 	stopPolling();
 	clearSearch();
@@ -535,6 +610,37 @@ export const corpusStore = {
 	},
 	get scopeFilter() {
 		return scopeFilter;
+	},
+	// Two-group layout getters
+	get personalCorpora() {
+		return personalCorpora;
+	},
+	get orgCorpora() {
+		return orgCorpora;
+	},
+	get personalTotalElements() {
+		return personalTotalElements;
+	},
+	get personalTotalPages() {
+		return personalTotalPages;
+	},
+	get personalCurrentPage() {
+		return personalCurrentPage;
+	},
+	get orgTotalElements() {
+		return orgTotalElements;
+	},
+	get orgTotalPages() {
+		return orgTotalPages;
+	},
+	get orgCurrentPage() {
+		return orgCurrentPage;
+	},
+	get isLoadingPersonal() {
+		return isLoadingPersonal;
+	},
+	get isLoadingOrg() {
+		return isLoadingOrg;
 	},
 	get fileSearchQuery() {
 		return fileSearchQuery;
@@ -597,6 +703,8 @@ export const corpusStore = {
 		return isLoadingChunks;
 	},
 	loadCorpora,
+	loadPersonalCorpora,
+	loadOrgCorpora,
 	createCorpus,
 	updateCorpus,
 	deleteCorpus,

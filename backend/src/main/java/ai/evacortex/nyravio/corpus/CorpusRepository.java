@@ -64,4 +64,14 @@ public interface CorpusRepository extends JpaRepository<Corpus, String> {
                                   @Param("projectId") String projectId,
                                   @Param("scope") CorpusScope scope,
                                   @Param("search") String search, Pageable pageable);
+
+    Page<Corpus> findAllByTenantIdAndScopeOrderByCreatedAtDesc(
+            String tenantId, CorpusScope scope, Pageable pageable);
+
+    @Query("SELECT c FROM Corpus c WHERE c.tenantId = :tenantId AND c.scope = :scope "
+            + "AND LOWER(c.name) LIKE LOWER(CONCAT('%', :search, '%')) "
+            + "ORDER BY c.createdAt DESC")
+    Page<Corpus> searchTenantSharedAll(@Param("tenantId") String tenantId,
+                                       @Param("scope") CorpusScope scope,
+                                       @Param("search") String search, Pageable pageable);
 }
