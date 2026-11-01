@@ -27,7 +27,6 @@ public record WebSearchConfig(
         int resultCount,
         String credential,
         String selfHostedUrl,
-        String googleCseId,
         int timeoutSeconds,
         int maxQueryLength,
         int maxContentLength,
@@ -54,7 +53,6 @@ public record WebSearchConfig(
     static final String FIELD_RESULT_COUNT = "resultCount";
     static final String FIELD_CREDENTIAL = "credential";
     static final String FIELD_SELF_HOSTED_URL = "selfHostedUrl";
-    static final String FIELD_GOOGLE_CSE_ID = "googleCseId";
     static final String FIELD_TIMEOUT_SECONDS = "timeoutSeconds";
     static final String FIELD_MAX_QUERY_LENGTH = "maxQueryLength";
     static final String FIELD_MAX_CONTENT_LENGTH = "maxContentLength";
@@ -75,7 +73,6 @@ public record WebSearchConfig(
                     intOr(config, FIELD_RESULT_COUNT, DEFAULT_RESULT_COUNT),
                     textOrNull(config, FIELD_CREDENTIAL),
                     textOrNull(config, FIELD_SELF_HOSTED_URL),
-                    textOrNull(config, FIELD_GOOGLE_CSE_ID),
                     intOr(config, FIELD_TIMEOUT_SECONDS,
                             DEFAULT_TIMEOUT_SECONDS),
                     intOr(config, FIELD_MAX_QUERY_LENGTH,
@@ -98,7 +95,6 @@ public record WebSearchConfig(
                 DEFAULT_ENABLED,
                 DEFAULT_PROVIDER,
                 DEFAULT_RESULT_COUNT,
-                null,
                 null,
                 null,
                 DEFAULT_TIMEOUT_SECONDS,

@@ -67,7 +67,7 @@ class WebSearchToolHandlerTest {
     @Test
     void successReturnsFormattedResults() throws Exception {
         WebSearchConfig config = new WebSearchConfig(
-                true, "tavily", 5, null, null, null,
+                true, "tavily", 5, null, null,
                 10, 300, 300, true, false);
         when(webSearchService.resolveConfig()).thenReturn(config);
         when(webSearchService.search("test query", null))
@@ -96,7 +96,7 @@ class WebSearchToolHandlerTest {
     @Test
     void toolDisabledReturnsFailure() throws Exception {
         WebSearchConfig config = new WebSearchConfig(
-                true, "tavily", 5, null, null, null,
+                true, "tavily", 5, null, null,
                 10, 300, 300, false, false);
         when(webSearchService.resolveConfig()).thenReturn(config);
 
@@ -116,9 +116,31 @@ class WebSearchToolHandlerTest {
     }
 
     @Test
+    void masterSwitchOffReturnsFailureEvenIfToolModeEnabled()
+            throws Exception {
+        WebSearchConfig config = new WebSearchConfig(
+                false, "tavily", 5, null, null,
+                10, 300, 300, true, false);
+        when(webSearchService.resolveConfig()).thenReturn(config);
+
+        AccumulatedToolCall call = new AccumulatedToolCall(
+                0, "tc-1", "web_search", "{\"query\":\"test\"}");
+        ToolDispatchContext ctx = new ToolDispatchContext(
+                "tenant-1", "user-1", "proj-1", "corr-1", "conv-1");
+
+        CompletableFuture<ToolCallResult> future =
+                handler.execute(call, ctx);
+        ToolCallResult result = future.get();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        ToolCallResult.Failure failure = (ToolCallResult.Failure) result;
+        assertThat(failure.errorMessage()).contains("not enabled");
+    }
+
+    @Test
     void emptyResultsReturnsNoResultsMessage() throws Exception {
         WebSearchConfig config = new WebSearchConfig(
-                true, "tavily", 5, null, null, null,
+                true, "tavily", 5, null, null,
                 10, 300, 300, true, false);
         when(webSearchService.resolveConfig()).thenReturn(config);
         when(webSearchService.search("test", null))
@@ -141,7 +163,7 @@ class WebSearchToolHandlerTest {
     @Test
     void malformedArgumentsReturnsFailure() throws Exception {
         WebSearchConfig config = new WebSearchConfig(
-                true, "tavily", 5, null, null, null,
+                true, "tavily", 5, null, null,
                 10, 300, 300, true, false);
         when(webSearchService.resolveConfig()).thenReturn(config);
 
@@ -160,7 +182,7 @@ class WebSearchToolHandlerTest {
     @Test
     void missingQueryReturnsFailure() throws Exception {
         WebSearchConfig config = new WebSearchConfig(
-                true, "tavily", 5, null, null, null,
+                true, "tavily", 5, null, null,
                 10, 300, 300, true, false);
         when(webSearchService.resolveConfig()).thenReturn(config);
 

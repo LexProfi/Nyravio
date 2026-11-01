@@ -43,7 +43,6 @@ class WebSearchConfigTest {
         assertThat(config.resultCount()).isEqualTo(5);
         assertThat(config.credential()).isNull();
         assertThat(config.selfHostedUrl()).isNull();
-        assertThat(config.googleCseId()).isNull();
         assertThat(config.timeoutSeconds()).isEqualTo(10);
         assertThat(config.maxQueryLength()).isEqualTo(300);
         assertThat(config.maxContentLength()).isEqualTo(300);
@@ -67,7 +66,7 @@ class WebSearchConfigTest {
         String json = """
                 {"enabled":true,"provider":"brave","resultCount":10,\
                 "credential":"env:BRAVE_KEY","selfHostedUrl":"http://my.searxng",\
-                "googleCseId":"my-cse-id","timeoutSeconds":20,\
+                "timeoutSeconds":20,\
                 "maxQueryLength":500,"maxContentLength":1000,\
                 "toolModeEnabled":true,"pipelineModeEnabled":true}""";
         JsonNode node = objectMapper.readTree(json);
@@ -82,7 +81,6 @@ class WebSearchConfigTest {
         assertThat(config.resultCount()).isEqualTo(10);
         assertThat(config.credential()).isEqualTo("env:BRAVE_KEY");
         assertThat(config.selfHostedUrl()).isEqualTo("http://my.searxng");
-        assertThat(config.googleCseId()).isEqualTo("my-cse-id");
         assertThat(config.timeoutSeconds()).isEqualTo(20);
         assertThat(config.maxQueryLength()).isEqualTo(500);
         assertThat(config.maxContentLength()).isEqualTo(1000);
@@ -132,13 +130,12 @@ class WebSearchConfigTest {
 
         assertThat(config.credential()).isNull();
         assertThat(config.selfHostedUrl()).isNull();
-        assertThat(config.googleCseId()).isNull();
     }
 
     @Test
     void blankNullableFieldsReturnNull() {
         String json = """
-                {"credential":"  ","selfHostedUrl":"","googleCseId":"  "}""";
+                {"credential":"  ","selfHostedUrl":""}""";
         JsonNode node = objectMapper.readTree(json);
         when(adminConfigService.read("web_search"))
                 .thenReturn(Optional.of(node));
@@ -148,6 +145,5 @@ class WebSearchConfigTest {
 
         assertThat(config.credential()).isNull();
         assertThat(config.selfHostedUrl()).isNull();
-        assertThat(config.googleCseId()).isNull();
     }
 }

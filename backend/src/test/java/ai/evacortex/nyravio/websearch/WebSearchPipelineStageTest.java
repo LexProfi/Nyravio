@@ -80,7 +80,7 @@ class WebSearchPipelineStageTest {
     @Test
     void pipelineModeDisabledReturnsUnchanged() {
         WebSearchConfig config = new WebSearchConfig(
-                true, "tavily", 5, null, null, null,
+                true, "tavily", 5, null, null,
                 10, 300, 300, false, false);
         when(webSearchService.resolveConfig()).thenReturn(config);
 
@@ -96,7 +96,7 @@ class WebSearchPipelineStageTest {
     @Test
     void emptyResultsReturnsUnchanged() {
         WebSearchConfig config = new WebSearchConfig(
-                true, "tavily", 5, null, null, null,
+                true, "tavily", 5, null, null,
                 10, 300, 300, false, true);
         when(webSearchService.resolveConfig()).thenReturn(config);
         when(webSearchService.search(any(), eq(5)))
@@ -114,7 +114,7 @@ class WebSearchPipelineStageTest {
     @Test
     void resultsInjectedAsSystemMessage() {
         WebSearchConfig config = new WebSearchConfig(
-                true, "tavily", 5, null, null, null,
+                true, "tavily", 5, null, null,
                 10, 300, 300, false, true);
         when(webSearchService.resolveConfig()).thenReturn(config);
         when(webSearchService.search(eq("User question"), eq(5)))
@@ -193,7 +193,7 @@ class WebSearchPipelineStageTest {
     @Test
     void noUserMessagesReturnsUnchanged() {
         WebSearchConfig config = new WebSearchConfig(
-                true, "tavily", 5, null, null, null,
+                true, "tavily", 5, null, null,
                 10, 300, 300, false, true);
         when(webSearchService.resolveConfig()).thenReturn(config);
 

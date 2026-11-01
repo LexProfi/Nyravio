@@ -143,7 +143,7 @@ public class ToolInjectionPipelineStage implements PipelineStage {
         try {
             WebSearchConfig config =
                     webSearchService.resolveConfig();
-            if (!config.toolModeEnabled()) {
+            if (!config.enabled() || !config.toolModeEnabled()) {
                 return builtIn.stream()
                         .filter(t -> !WebSearchToolHandler.TOOL_NAME
                                 .equals(t.name()))

@@ -108,7 +108,8 @@ public class GoogleCseSearchAdapter implements WebSearchProviderAdapter {
             log.warn("Google CSE search interrupted");
             return List.of();
         } catch (Exception e) {
-            log.warn("Google CSE search failed: {}", e.getMessage());
+            log.warn("Google CSE search failed: {}",
+                    sanitizeMessage(e.getMessage()));
             return List.of();
         }
     }
@@ -144,6 +145,16 @@ public class GoogleCseSearchAdapter implements WebSearchProviderAdapter {
             output.add(new WebSearchResult(title, url, content));
         }
         return Collections.unmodifiableList(output);
+    }
+
+    private static String sanitizeMessage(String message) {
+        if (message == null) {
+            return "unknown error";
+        }
+        if (message.contains("key=") || message.contains("googleapis.com")) {
+            return "request failed (details redacted — may contain credentials)";
+        }
+        return message;
     }
 
     private static String textOrEmpty(JsonNode node, String field) {

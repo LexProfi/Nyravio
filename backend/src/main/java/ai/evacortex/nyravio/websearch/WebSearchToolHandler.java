@@ -78,7 +78,7 @@ public class WebSearchToolHandler implements BuiltInToolHandler {
             ToolDispatchContext context) {
         try {
             WebSearchConfig config = webSearchService.resolveConfig();
-            if (!config.toolModeEnabled()) {
+            if (!config.enabled() || !config.toolModeEnabled()) {
                 return CompletableFuture.completedFuture(
                         new ToolCallResult.Failure(
                                 call.toolCallId(), call.name(),
