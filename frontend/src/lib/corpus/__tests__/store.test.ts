@@ -537,4 +537,114 @@ describe('corpusStore', () => {
 		expect(corpusStore.isLoadingPersonal).toBe(false);
 		expect(corpusStore.isLoadingOrg).toBe(false);
 	});
+
+	// --- Knowledge sources tests ---
+
+	it('loadKnowledgeSources calls API and updates state', async () => {
+		const sources = [
+			{ id: 'ks-1', name: 'Shared KB', scope: 'TENANT_SHARED', enabled: true },
+			{ id: 'ks-2', name: 'My Notes', scope: 'USER_PRIVATE', enabled: true }
+		];
+		mockedApi.get.mockResolvedValueOnce(sources);
+
+		await corpusStore.loadKnowledgeSources();
+
+		expect(mockedApi.get).toHaveBeenCalledWith(
+			expect.stringContaining('/api/corpora/knowledge-sources')
+		);
+		expect(corpusStore.knowledgeSources).toHaveLength(2);
+		expect(corpusStore.knowledgeSources[0].name).toBe('Shared KB');
+	});
+
+	it('loadKnowledgeSources passes projectId when provided', async () => {
+		mockedApi.get.mockResolvedValueOnce([]);
+
+		await corpusStore.loadKnowledgeSources('proj-42');
+
+		const url = mockedApi.get.mock.calls[0][0] as string;
+		expect(url).toContain('projectId=proj-42');
+	});
+
+	it('loadKnowledgeSources caches by projectId key', async () => {
+		const sources = [{ id: 'ks-1', name: 'KB', scope: 'TENANT_SHARED', enabled: true }];
+		mockedApi.get.mockResolvedValueOnce(sources);
+
+		await corpusStore.loadKnowledgeSources('proj-1');
+		expect(mockedApi.get).toHaveBeenCalledTimes(1);
+
+		// Second call with same projectId should skip API
+		await corpusStore.loadKnowledgeSources('proj-1');
+		expect(mockedApi.get).toHaveBeenCalledTimes(1);
+	});
+
+	it('loadKnowledgeSources re-fetches on different projectId', async () => {
+		mockedApi.get.mockResolvedValueOnce([
+			{ id: 'ks-1', name: 'KB1', scope: 'TENANT_SHARED', enabled: true }
+		]);
+		await corpusStore.loadKnowledgeSources('proj-1');
+
+		mockedApi.get.mockResolvedValueOnce([
+			{ id: 'ks-2', name: 'KB2', scope: 'PROJECT_PRIVATE', enabled: true }
+		]);
+		await corpusStore.loadKnowledgeSources('proj-2');
+
+		expect(mockedApi.get).toHaveBeenCalledTimes(2);
+		expect(corpusStore.knowledgeSources).toHaveLength(1);
+		expect(corpusStore.knowledgeSources[0].name).toBe('KB2');
+	});
+
+	it('clearKnowledgeSources resets state', async () => {
+		const sources = [{ id: 'ks-1', name: 'KB', scope: 'TENANT_SHARED', enabled: true }];
+		mockedApi.get.mockResolvedValueOnce(sources);
+		await corpusStore.loadKnowledgeSources();
+
+		corpusStore.clearKnowledgeSources();
+
+		expect(corpusStore.knowledgeSources).toHaveLength(0);
+		expect(corpusStore.isLoadingKnowledgeSources).toBe(false);
+	});
+
+	it('clearOnLogout resets knowledge sources', async () => {
+		const sources = [{ id: 'ks-1', name: 'KB', scope: 'TENANT_SHARED', enabled: true }];
+		mockedApi.get.mockResolvedValueOnce(sources);
+		await corpusStore.loadKnowledgeSources();
+
+		corpusStore.clearOnLogout();
+
+		expect(corpusStore.knowledgeSources).toHaveLength(0);
+	});
+
+	it('loadKnowledgeSources handles API error gracefully', async () => {
+		mockedApi.get.mockRejectedValueOnce(new Error('Network error'));
+
+		await corpusStore.loadKnowledgeSources('proj-err');
+
+		expect(corpusStore.knowledgeSources).toHaveLength(0);
+		expect(corpusStore.isLoadingKnowledgeSources).toBe(false);
+	});
+
+	it('loadKnowledgeSources caches empty API response', async () => {
+		mockedApi.get.mockResolvedValueOnce([]);
+
+		await corpusStore.loadKnowledgeSources('proj-empty');
+		expect(mockedApi.get).toHaveBeenCalledTimes(1);
+
+		// Second call should be cached despite empty result
+		await corpusStore.loadKnowledgeSources('proj-empty');
+		expect(mockedApi.get).toHaveBeenCalledTimes(1);
+	});
+
+	it('loadKnowledgeSources retries after error on same key', async () => {
+		mockedApi.get.mockRejectedValueOnce(new Error('Temporary failure'));
+		await corpusStore.loadKnowledgeSources('proj-retry');
+		expect(corpusStore.knowledgeSources).toHaveLength(0);
+
+		// Cache key was not set on error, so retry should re-fetch
+		mockedApi.get.mockResolvedValueOnce([
+			{ id: 'ks-1', name: 'KB', scope: 'TENANT_SHARED', enabled: true }
+		]);
+		await corpusStore.loadKnowledgeSources('proj-retry');
+		expect(mockedApi.get).toHaveBeenCalledTimes(2);
+		expect(corpusStore.knowledgeSources).toHaveLength(1);
+	});
 });

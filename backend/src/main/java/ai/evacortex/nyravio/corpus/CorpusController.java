@@ -109,6 +109,22 @@ public class CorpusController {
                         search, pageable));
     }
 
+    @GetMapping("/knowledge-sources")
+    public ResponseEntity<List<KnowledgeSourceResponse>> getKnowledgeSources(
+            @RequestParam(required = false) String projectId,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        List<Corpus> corpora = vectorSearchService.resolveAccessibleCorpora(
+                claims.tenantId(), claims.subject(), projectId);
+        List<KnowledgeSourceResponse> sources = corpora.stream()
+                .map(KnowledgeSourceResponse::from)
+                .toList();
+        return ResponseEntity.ok(sources);
+    }
+
     @GetMapping("/{corpusId}")
     public ResponseEntity<CorpusResponse> getCorpus(
             @PathVariable String corpusId,

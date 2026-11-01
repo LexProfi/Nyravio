@@ -21,7 +21,8 @@ import type {
 	UpdateCorpusRequest,
 	FileIngestionDetail,
 	SemanticSearchHit,
-	DocumentChunk
+	DocumentChunk,
+	KnowledgeSource
 } from './types.ts';
 import * as corpusApi from './api.ts';
 import { fetchFileUrl, fetchFileText } from '#lib/api/client.ts';
@@ -79,6 +80,11 @@ let chunkTotal = $state(0);
 let chunkTotalPages = $state(0);
 let chunkCurrentPage = $state(0);
 let isLoadingChunks = $state(false);
+
+// Knowledge sources state
+let knowledgeSources: KnowledgeSource[] = $state([]);
+let isLoadingKnowledgeSources = $state(false);
+let knowledgeSourcesCacheKey = $state('');
 
 async function loadCorpora(page = 0) {
 	isLoading = true;
@@ -532,6 +538,30 @@ function clearChunks() {
 	isLoadingChunks = false;
 }
 
+// --- Knowledge sources ---
+
+async function loadKnowledgeSources(projectId?: string) {
+	const cacheKey = projectId ?? '__global__';
+	if (knowledgeSourcesCacheKey === cacheKey) return;
+	isLoadingKnowledgeSources = true;
+	try {
+		knowledgeSources = await corpusApi.getKnowledgeSources({
+			projectId: projectId || undefined
+		});
+		knowledgeSourcesCacheKey = cacheKey;
+	} catch {
+		knowledgeSources = [];
+	} finally {
+		isLoadingKnowledgeSources = false;
+	}
+}
+
+function clearKnowledgeSources() {
+	knowledgeSources = [];
+	knowledgeSourcesCacheKey = '';
+	isLoadingKnowledgeSources = false;
+}
+
 function clearOnLogout() {
 	corpora = [];
 	currentCorpus = null;
@@ -563,6 +593,7 @@ function clearOnLogout() {
 	clearSearch();
 	closePreview();
 	clearChunks();
+	clearKnowledgeSources();
 }
 
 export const corpusStore = {
@@ -702,6 +733,13 @@ export const corpusStore = {
 	get isLoadingChunks() {
 		return isLoadingChunks;
 	},
+	// Knowledge sources getters
+	get knowledgeSources() {
+		return knowledgeSources;
+	},
+	get isLoadingKnowledgeSources() {
+		return isLoadingKnowledgeSources;
+	},
 	loadCorpora,
 	loadPersonalCorpora,
 	loadOrgCorpora,
@@ -727,5 +765,7 @@ export const corpusStore = {
 	closePreview,
 	loadChunks,
 	clearChunks,
+	loadKnowledgeSources,
+	clearKnowledgeSources,
 	clearOnLogout
 };

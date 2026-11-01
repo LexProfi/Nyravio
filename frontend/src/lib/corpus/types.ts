@@ -95,6 +95,13 @@ export interface DocumentChunk {
 	charLength: number;
 }
 
+export interface KnowledgeSource {
+	id: string;
+	name: string;
+	scope: CorpusScope;
+	enabled: boolean;
+}
+
 export type RelevanceTier = 'high' | 'medium' | 'low';
 
 export function relevanceTier(similarity: number): RelevanceTier {

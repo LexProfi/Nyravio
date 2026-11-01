@@ -35,6 +35,8 @@
 	import AgentTaskProgress from '#lib/components/AgentTaskProgress.svelte';
 	import ArtifactCanvas from '#lib/components/artifact/ArtifactCanvas.svelte';
 	import ArtifactDivider from '#lib/components/artifact/ArtifactDivider.svelte';
+	import { corpusStore } from '#lib/corpus/store.svelte.ts';
+	import KnowledgeSourcesBar from '#lib/components/KnowledgeSourcesBar.svelte';
 	import { errorStore } from '#lib/errors/store.svelte.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { RateLimitError } from '#lib/api/types.ts';
@@ -82,6 +84,14 @@
 	function handleCanvasBack() {
 		artifactStore.closeCanvas();
 	}
+
+	const currentThread = $derived(chatStore.threads.find((t) => t.id === data.threadId));
+
+	$effect(() => {
+		if (data.threadId) {
+			corpusStore.loadKnowledgeSources(currentThread?.projectId ?? undefined);
+		}
+	});
 
 	$effect(() => {
 		const threadId = data.threadId;
@@ -171,6 +181,7 @@
 			if (chatStore.activeThreadId && messageContainer) {
 				scrollPositionStore.save(chatStore.activeThreadId, messageContainer.scrollTop, isAtBottom);
 			}
+			corpusStore.clearKnowledgeSources();
 		};
 	});
 
@@ -438,6 +449,10 @@
 					onclose={handleSearchClose}
 					onnext={() => chatSearchStore.next()}
 					onprev={() => chatSearchStore.prev()}
+				/>
+				<KnowledgeSourcesBar
+					sources={corpusStore.knowledgeSources}
+					loading={corpusStore.isLoadingKnowledgeSources}
 				/>
 				<div class="message-list" bind:this={messageContainer} role="log" aria-live="polite">
 					{#if chatStore.messages.length === 0 && !chatStore.isStreaming}

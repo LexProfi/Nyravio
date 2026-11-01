@@ -43,7 +43,8 @@ import {
 	getFileStatus,
 	reingestFile,
 	searchCorpus,
-	listFileChunks
+	listFileChunks,
+	getKnowledgeSources
 } from '../api.ts';
 
 const mockedApi = vi.mocked(api);
@@ -230,5 +231,23 @@ describe('corpus API', () => {
 		expect(url).toContain('/api/corpora/c-1/files/f-1/chunks?');
 		expect(url).toContain('page=2');
 		expect(url).toContain('size=10');
+	});
+
+	it('getKnowledgeSources builds URL with projectId', async () => {
+		mockedApi.get.mockResolvedValueOnce([]);
+
+		await getKnowledgeSources({ projectId: 'proj-1' });
+
+		const url = mockedApi.get.mock.calls[0][0];
+		expect(url).toBe('/api/corpora/knowledge-sources?projectId=proj-1');
+	});
+
+	it('getKnowledgeSources builds URL without projectId', async () => {
+		mockedApi.get.mockResolvedValueOnce([]);
+
+		await getKnowledgeSources({});
+
+		const url = mockedApi.get.mock.calls[0][0];
+		expect(url).toBe('/api/corpora/knowledge-sources');
 	});
 });

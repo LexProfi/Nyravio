@@ -23,7 +23,8 @@ import type {
 	UpdateCorpusRequest,
 	FileIngestionDetail,
 	SemanticSearchResponse,
-	DocumentChunk
+	DocumentChunk,
+	KnowledgeSource
 } from './types.ts';
 
 const BASE = '/api/corpora';
@@ -54,6 +55,13 @@ export function listCorporaAdmin(params: {
 	query.set('size', String(params.size ?? 20));
 	if (params.search) query.set('search', params.search);
 	return api.get<PageResponse<Corpus>>(`${BASE}/admin?${query.toString()}`);
+}
+
+export function getKnowledgeSources(params: { projectId?: string }): Promise<KnowledgeSource[]> {
+	const query = new URLSearchParams();
+	if (params.projectId) query.set('projectId', params.projectId);
+	const qs = query.toString();
+	return api.get<KnowledgeSource[]>(`${BASE}/knowledge-sources${qs ? `?${qs}` : ''}`);
 }
 
 export function getCorpus(id: string): Promise<Corpus> {
