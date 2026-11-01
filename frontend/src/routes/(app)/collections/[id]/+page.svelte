@@ -19,18 +19,14 @@
 	import { corpusStore } from '#lib/corpus/store.svelte.ts';
 	import { SCOPE_LABELS, STATUS_LABELS } from '#lib/corpus/types.ts';
 	import type { CorpusFile, FileIngestionDetail, FileIngestionStatus } from '#lib/corpus/types.ts';
-	import { getAuthHeaders, getApiBaseUrl } from '#lib/api/client.ts';
 	import { formatTimestamp } from '#lib/utils/time.ts';
 	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
 	import Spinner from '#lib/components/Spinner.svelte';
 	import Button from '#lib/components/Button.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import DropZone from '#lib/components/DropZone.svelte';
 
 	const corpusId: string = $derived(page.params.id ?? '');
-
-	// Upload state
-	let fileInputRef: HTMLInputElement | undefined = $state(undefined);
-	let isUploading = $state(false);
 
 	// Edit dialog state
 	let showEditDialog = $state(false);
@@ -41,6 +37,12 @@
 	// Delete confirmation state
 	let showDeleteConfirm = $state(false);
 	let isDeleting = $state(false);
+
+	// Reingest state
+	let isReingesting = $state(false);
+
+	// File search state
+	let fileSearchInput = $state('');
 
 	// File detail state
 	let selectedFileId: string | null = $state(null);
@@ -59,10 +61,15 @@
 	$effect(() => {
 		if (corpusId) {
 			corpusStore.loadCorpusDetail(corpusId);
-			corpusStore.loadCorpusFiles(corpusId);
+			corpusStore.loadCorpusFiles(corpusId).then(() => {
+				corpusStore.startPolling(corpusId);
+			});
 			selectedFileId = null;
 			fileDetail = null;
 		}
+		return () => {
+			corpusStore.stopPolling();
+		};
 	});
 
 	function formatFileSize(bytes: number): string {
@@ -87,50 +94,32 @@
 		}
 	}
 
-	async function handleFileSelect(e: Event) {
-		const input = e.target as HTMLInputElement;
-		const file = input.files?.[0];
-		if (!file || !corpusId) return;
-
-		isUploading = true;
+	async function handleReingest(fileId: string) {
+		if (!corpusId || isReingesting) return;
+		isReingesting = true;
 		try {
-			const headers = getAuthHeaders();
-			delete headers['Content-Type'];
-
-			const formData = new FormData();
-			formData.append('file', file);
-
-			const response = await fetch(
-				`${getApiBaseUrl()}/api/corpora/${encodeURIComponent(corpusId)}/files`,
-				{
-					method: 'POST',
-					headers,
-					body: formData
-				}
-			);
-
-			if (!response.ok) {
-				let message = response.statusText;
-				try {
-					const body = await response.json();
-					if (body.message) message = body.message;
-				} catch {
-					// use statusText fallback
-				}
-				throw new Error(message);
+			const success = await corpusStore.reingestFile(corpusId, fileId);
+			if (success) {
+				toast.success('Re-ingestion started');
+				fileDetail = await corpusStore.getFileStatus(corpusId, fileId);
+				corpusStore.startPolling(corpusId);
+			} else {
+				toast.error('Failed to start re-ingestion');
 			}
-
-			toast.success('File uploaded successfully');
-			await corpusStore.loadCorpusFiles(corpusId);
-		} catch (err) {
-			const message = err instanceof Error ? err.message : 'Upload failed';
-			toast.error(message);
 		} finally {
-			isUploading = false;
-			if (fileInputRef) {
-				fileInputRef.value = '';
-			}
+			isReingesting = false;
 		}
+	}
+
+	function handleFileSearchInput(e: Event) {
+		const input = e.target as HTMLInputElement;
+		fileSearchInput = input.value;
+		corpusStore.setFileSearch(fileSearchInput);
+	}
+
+	function clearFileSearch() {
+		fileSearchInput = '';
+		corpusStore.setFileSearch('');
 	}
 
 	function openEditDialog() {
@@ -304,38 +293,89 @@
 			</div>
 		{/if}
 
-		<div class="collection-upload">
-			<input
-				type="file"
-				class="upload-input-hidden"
-				bind:this={fileInputRef}
-				onchange={handleFileSelect}
-				aria-label="Select file to upload"
-			/>
-			<Button
-				variant="primary"
-				size="sm"
-				disabled={isUploading}
-				onclick={() => fileInputRef?.click()}
-			>
-				{#if isUploading}
-					Uploading...
-				{:else}
-					Upload File
-				{/if}
-			</Button>
+		<DropZone
+			disabled={!corpusStore.currentCorpus?.enabled}
+			uploading={corpusStore.uploads.length > 0 &&
+				corpusStore.uploads.every((u) => u.state === 'uploading')}
+			ondrop={(files) => corpusStore.uploadFiles(corpusId, files)}
+		/>
+
+		{#if corpusStore.uploads.length > 0}
+			<div class="upload-list">
+				{#each corpusStore.uploads as upload (upload.localId)}
+					<div class="upload-entry" class:upload-failed={upload.state === 'failed'}>
+						<span class="upload-filename">{upload.filename}</span>
+						{#if upload.state === 'uploading'}
+							<div class="upload-progress-track">
+								<div class="upload-progress-fill" style="width:{upload.progress}%"></div>
+							</div>
+						{:else if upload.state === 'failed'}
+							<span class="upload-error">{upload.error}</span>
+							<Button
+								variant="ghost"
+								size="sm"
+								onclick={() => corpusStore.retryUpload(corpusId, upload.localId)}>Retry</Button
+							>
+						{/if}
+						<button
+							type="button"
+							class="upload-cancel"
+							onclick={() => corpusStore.cancelUpload(upload.localId)}
+							aria-label="Cancel upload">&times;</button
+						>
+					</div>
+				{/each}
+			</div>
+		{/if}
+
+		<div class="file-toolbar">
 			{#if corpusStore.fileTotalElements > 0}
 				<span class="file-count">
-					{corpusStore.fileTotalElements} file{corpusStore.fileTotalElements === 1 ? '' : 's'}
+					{corpusStore.fileTotalElements} file{corpusStore.fileTotalElements === 1
+						? ''
+						: 's'}{#if fileSearchInput}&ensp;({corpusStore.filteredCorpusFiles.length} matching){/if}
 				</span>
 			{/if}
+			<div class="file-search">
+				<svg
+					class="file-search-icon"
+					width="14"
+					height="14"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<circle cx="11" cy="11" r="8" />
+					<line x1="21" y1="21" x2="16.65" y2="16.65" />
+				</svg>
+				<input
+					class="file-search-input"
+					type="text"
+					placeholder="Filter files..."
+					value={fileSearchInput}
+					oninput={handleFileSearchInput}
+					aria-label="Filter files by name"
+				/>
+				{#if fileSearchInput}
+					<button
+						type="button"
+						class="file-search-clear"
+						onclick={clearFileSearch}
+						aria-label="Clear filter">&times;</button
+					>
+				{/if}
+			</div>
 		</div>
 
 		{#if corpusStore.isLoadingFiles}
 			<div class="collection-loading">
 				<Spinner size="md" />
 			</div>
-		{:else if corpusStore.corpusFiles.length === 0}
+		{:else if corpusStore.filteredCorpusFiles.length === 0}
 			<div class="collection-empty">
 				<svg
 					class="collection-empty-icon"
@@ -359,7 +399,7 @@
 			</div>
 		{:else}
 			<div class="file-list">
-				{#each corpusStore.corpusFiles as file (file.id)}
+				{#each corpusStore.filteredCorpusFiles as file (file.id)}
 					<button
 						type="button"
 						class="file-card"
@@ -414,6 +454,18 @@
 											<div class="file-detail-row file-detail-error">
 												<span class="file-detail-label">Ingest error</span>
 												<span class="file-detail-value">{fileDetail.ingestError}</span>
+											</div>
+										{/if}
+										{#if file.ingestionStatus === 'FAILED'}
+											<div class="file-detail-actions">
+												<Button
+													variant="primary"
+													size="sm"
+													onclick={() => handleReingest(file.id)}
+													loading={isReingesting}
+												>
+													Retry ingestion
+												</Button>
 											</div>
 										{/if}
 									</div>
@@ -679,28 +731,157 @@
 		margin: 0;
 	}
 
-	/* Upload area */
-	.collection-upload {
+	/* Upload progress list */
+	.upload-list {
 		display: flex;
-		align-items: center;
-		gap: var(--space-3);
+		flex-direction: column;
+		gap: var(--space-1_5);
 	}
 
-	.upload-input-hidden {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		padding: 0;
-		margin: -1px;
+	.upload-entry {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-2) var(--space-3);
+		background: var(--color-surface);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-md);
+		font-size: var(--font-size-sm);
+	}
+
+	.upload-failed {
+		border-color: var(--color-feedback-error-fg);
+	}
+
+	.upload-filename {
+		flex: 1;
+		min-width: 0;
 		overflow: hidden;
-		clip: rect(0, 0, 0, 0);
+		text-overflow: ellipsis;
 		white-space: nowrap;
-		border: 0;
+		color: var(--color-text-primary);
+		font-size: var(--font-size-xs);
+	}
+
+	.upload-progress-track {
+		flex: 1;
+		min-width: 80px;
+		max-width: 200px;
+		height: 6px;
+		background: var(--color-border-subtle);
+		border-radius: var(--radius-full);
+		overflow: hidden;
+	}
+
+	.upload-progress-fill {
+		height: 100%;
+		background: var(--color-accent-base);
+		border-radius: var(--radius-full);
+		transition: width var(--duration-fast) var(--ease-out);
+	}
+
+	.upload-error {
+		font-size: var(--font-size-xs);
+		color: var(--color-feedback-error-fg);
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.upload-cancel {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: var(--space-6);
+		height: var(--space-6);
+		border: none;
+		background: none;
+		color: var(--color-text-tertiary);
+		cursor: pointer;
+		font-size: var(--font-size-base);
+		flex-shrink: 0;
+		border-radius: var(--radius-sm);
+	}
+
+	.upload-cancel:hover {
+		color: var(--color-text-primary);
+		background: var(--color-state-hover-bg);
+	}
+
+	/* File toolbar */
+	.file-toolbar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
 	}
 
 	.file-count {
 		font-size: var(--font-size-xs);
 		color: var(--color-text-tertiary);
+		white-space: nowrap;
+	}
+
+	.file-search {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1_5);
+		flex: 1;
+		max-width: 260px;
+		padding: var(--space-1_5) var(--space-2_5);
+		border: 1px solid var(--color-border-default);
+		border-radius: var(--radius-md);
+		background: var(--color-surface-elevated);
+	}
+
+	.file-search:focus-within {
+		border-color: var(--color-border-focus);
+		box-shadow: 0 0 0 1px var(--color-border-focus);
+	}
+
+	.file-search-icon {
+		color: var(--color-text-tertiary);
+		flex-shrink: 0;
+	}
+
+	.file-search-input {
+		flex: 1;
+		border: none;
+		background: none;
+		font-size: var(--font-size-xs);
+		color: var(--color-text-primary);
+		outline: none;
+		min-width: 0;
+	}
+
+	.file-search-input::placeholder {
+		color: var(--color-text-disabled);
+	}
+
+	.file-search-clear {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: var(--space-5);
+		height: var(--space-5);
+		border: none;
+		background: none;
+		color: var(--color-text-tertiary);
+		cursor: pointer;
+		font-size: var(--font-size-sm);
+		flex-shrink: 0;
+		border-radius: var(--radius-sm);
+	}
+
+	.file-search-clear:hover {
+		color: var(--color-text-primary);
+	}
+
+	/* File detail actions */
+	.file-detail-actions {
+		padding-top: var(--space-2);
 	}
 
 	/* Loading / Empty */
@@ -1032,7 +1213,8 @@
 		.back-btn,
 		.file-card,
 		.toggle-track,
-		.toggle-thumb {
+		.toggle-thumb,
+		.upload-progress-fill {
 			transition: none;
 		}
 

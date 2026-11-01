@@ -13,7 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { api } from '#lib/api/client.ts';
+import { api, getApiBaseUrl, getAuthHeaders, attemptRefresh } from '#lib/api/client.ts';
+import { HttpError, NetworkError } from '#lib/api/types.ts';
 import type { PageResponse } from '#lib/api/types.ts';
 import type {
 	Corpus,
@@ -77,4 +78,96 @@ export function assignFile(corpusId: string, fileId: string): Promise<CorpusFile
 
 export function getFileStatus(corpusId: string, fileId: string): Promise<FileIngestionDetail> {
 	return api.get<FileIngestionDetail>(`${BASE}/${corpusId}/files/${fileId}/status`);
+}
+
+export function reingestFile(corpusId: string, fileId: string): Promise<void> {
+	return api.post<void>(`${BASE}/${corpusId}/files/${fileId}/reingest`);
+}
+
+export function uploadCorpusFile(
+	corpusId: string,
+	file: File,
+	onProgress: (loaded: number, total: number) => void,
+	signal: AbortSignal
+): Promise<CorpusFile> {
+	return doUploadCorpusFile(corpusId, file, onProgress, signal, false);
+}
+
+function doUploadCorpusFile(
+	corpusId: string,
+	file: File,
+	onProgress: (loaded: number, total: number) => void,
+	signal: AbortSignal,
+	isRetry: boolean
+): Promise<CorpusFile> {
+	if (signal.aborted) {
+		return Promise.reject(new DOMException('Upload cancelled', 'AbortError'));
+	}
+
+	return new Promise((resolve, reject) => {
+		const xhr = new XMLHttpRequest();
+		const url = `${getApiBaseUrl()}/api/corpora/${encodeURIComponent(corpusId)}/files`;
+
+		const onAbort = () => xhr.abort();
+		signal.addEventListener('abort', onAbort);
+
+		xhr.upload.onprogress = (event) => {
+			if (event.lengthComputable) {
+				onProgress(event.loaded, event.total);
+			}
+		};
+
+		xhr.onload = () => {
+			signal.removeEventListener('abort', onAbort);
+			if (xhr.status === 201) {
+				try {
+					resolve(JSON.parse(xhr.responseText) as CorpusFile);
+				} catch {
+					reject(new NetworkError('Failed to parse upload response'));
+				}
+			} else if (xhr.status === 401 && !isRetry) {
+				attemptRefresh()
+					.then((refreshed) => {
+						if (refreshed) {
+							doUploadCorpusFile(corpusId, file, onProgress, signal, true).then(resolve, reject);
+						} else {
+							reject(new HttpError(401, { status: 401, message: 'Session expired' }));
+						}
+					})
+					.catch(() => {
+						reject(new HttpError(401, { status: 401, message: 'Session expired' }));
+					});
+			} else {
+				let message = xhr.statusText || `HTTP ${xhr.status}`;
+				try {
+					const body = JSON.parse(xhr.responseText);
+					if (body.message) message = body.message;
+				} catch {
+					// use statusText fallback
+				}
+				reject(new HttpError(xhr.status, { status: xhr.status, message }));
+			}
+		};
+
+		xhr.onerror = () => {
+			signal.removeEventListener('abort', onAbort);
+			reject(new NetworkError('Upload failed'));
+		};
+		xhr.onabort = () => {
+			signal.removeEventListener('abort', onAbort);
+			reject(new DOMException('Upload cancelled', 'AbortError'));
+		};
+
+		const headers = getAuthHeaders();
+		xhr.open('POST', url);
+		for (const [key, value] of Object.entries(headers)) {
+			if (key !== 'Content-Type') {
+				xhr.setRequestHeader(key, value);
+			}
+		}
+
+		const formData = new FormData();
+		formData.append('file', file);
+		xhr.send(formData);
+	});
 }

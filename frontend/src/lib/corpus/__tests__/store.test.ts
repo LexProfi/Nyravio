@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('#lib/api/client.ts', () => ({
 	api: {
@@ -21,7 +21,13 @@ vi.mock('#lib/api/client.ts', () => ({
 		post: vi.fn(),
 		put: vi.fn(),
 		delete: vi.fn()
-	}
+	},
+	getApiBaseUrl: vi.fn(() => ''),
+	getAuthHeaders: vi.fn(() => ({
+		'Content-Type': 'application/json',
+		'X-Requested-With': 'Nyravio'
+	})),
+	attemptRefresh: vi.fn()
 }));
 
 import { api } from '#lib/api/client.ts';
@@ -36,6 +42,18 @@ function makePage<T>(content: T[], totalElements = content.length, totalPages = 
 		totalPages,
 		number: 0,
 		size: 20
+	};
+}
+
+function makeCorpusFile(overrides: Record<string, unknown> = {}) {
+	return {
+		id: 'file-1',
+		originalFilename: 'test.pdf',
+		fileSize: 1024,
+		contentType: 'application/pdf',
+		ingestionStatus: 'UPLOADED',
+		createdAt: '2026-10-27T10:00:00Z',
+		...overrides
 	};
 }
 
@@ -122,5 +140,139 @@ describe('corpusStore', () => {
 		expect(corpusStore.corpora).toHaveLength(0);
 		expect(corpusStore.totalElements).toBe(0);
 		expect(corpusStore.error).toBeNull();
+	});
+
+	it('reingestFile calls API and refreshes file list', async () => {
+		mockedApi.post.mockResolvedValueOnce(undefined);
+		mockedApi.get.mockResolvedValueOnce(makePage([]));
+
+		const result = await corpusStore.reingestFile('corpus-1', 'file-1');
+
+		expect(result).toBe(true);
+		expect(mockedApi.post).toHaveBeenCalledWith('/api/corpora/corpus-1/files/file-1/reingest');
+		expect(mockedApi.get).toHaveBeenCalledWith(
+			expect.stringContaining('/api/corpora/corpus-1/files?')
+		);
+	});
+
+	it('reingestFile returns false on failure', async () => {
+		mockedApi.post.mockRejectedValueOnce(new Error('Server error'));
+
+		const result = await corpusStore.reingestFile('corpus-1', 'file-1');
+
+		expect(result).toBe(false);
+	});
+
+	it('setFileSearch filters corpusFiles by filename', async () => {
+		const files = [
+			makeCorpusFile({ id: 'f-1', originalFilename: 'report.pdf' }),
+			makeCorpusFile({ id: 'f-2', originalFilename: 'notes.txt' }),
+			makeCorpusFile({ id: 'f-3', originalFilename: 'Report_v2.pdf' })
+		];
+		mockedApi.get.mockResolvedValueOnce(makePage(files, 3));
+		await corpusStore.loadCorpusFiles('corpus-1');
+
+		corpusStore.setFileSearch('report');
+
+		expect(corpusStore.filteredCorpusFiles).toHaveLength(2);
+		expect(corpusStore.filteredCorpusFiles.map((f) => f.id)).toEqual(['f-1', 'f-3']);
+	});
+
+	it('setFileSearch is case-insensitive', async () => {
+		const files = [
+			makeCorpusFile({ id: 'f-1', originalFilename: 'README.md' }),
+			makeCorpusFile({ id: 'f-2', originalFilename: 'data.csv' })
+		];
+		mockedApi.get.mockResolvedValueOnce(makePage(files, 2));
+		await corpusStore.loadCorpusFiles('corpus-1');
+
+		corpusStore.setFileSearch('readme');
+
+		expect(corpusStore.filteredCorpusFiles).toHaveLength(1);
+		expect(corpusStore.filteredCorpusFiles[0].id).toBe('f-1');
+	});
+
+	it('setFileSearch empty returns all files', async () => {
+		const files = [
+			makeCorpusFile({ id: 'f-1', originalFilename: 'a.pdf' }),
+			makeCorpusFile({ id: 'f-2', originalFilename: 'b.txt' })
+		];
+		mockedApi.get.mockResolvedValueOnce(makePage(files, 2));
+		await corpusStore.loadCorpusFiles('corpus-1');
+
+		corpusStore.setFileSearch('a');
+		expect(corpusStore.filteredCorpusFiles).toHaveLength(1);
+
+		corpusStore.setFileSearch('');
+		expect(corpusStore.filteredCorpusFiles).toHaveLength(2);
+	});
+
+	it('startPolling sets up interval when PROCESSING files exist', async () => {
+		vi.useFakeTimers();
+		const files = [makeCorpusFile({ id: 'f-1', ingestionStatus: 'PROCESSING' })];
+		mockedApi.get.mockResolvedValueOnce(makePage(files, 1));
+		await corpusStore.loadCorpusFiles('corpus-1');
+
+		mockedApi.get.mockResolvedValue(
+			makePage([makeCorpusFile({ id: 'f-1', ingestionStatus: 'INDEXED' })], 1)
+		);
+
+		corpusStore.startPolling('corpus-1');
+
+		vi.advanceTimersByTime(5000);
+		await vi.waitFor(() => {
+			expect(mockedApi.get).toHaveBeenCalledTimes(2);
+		});
+
+		corpusStore.stopPolling();
+		vi.useRealTimers();
+	});
+
+	it('startPolling does not poll when no PROCESSING files', async () => {
+		vi.useFakeTimers();
+		const files = [makeCorpusFile({ id: 'f-1', ingestionStatus: 'INDEXED' })];
+		mockedApi.get.mockResolvedValueOnce(makePage(files, 1));
+		await corpusStore.loadCorpusFiles('corpus-1');
+
+		corpusStore.startPolling('corpus-1');
+		vi.advanceTimersByTime(10000);
+
+		expect(mockedApi.get).toHaveBeenCalledTimes(1);
+		vi.useRealTimers();
+	});
+
+	it('stopPolling clears interval', async () => {
+		vi.useFakeTimers();
+		const files = [makeCorpusFile({ id: 'f-1', ingestionStatus: 'PROCESSING' })];
+		mockedApi.get.mockResolvedValueOnce(makePage(files, 1));
+		await corpusStore.loadCorpusFiles('corpus-1');
+
+		mockedApi.get.mockResolvedValue(makePage(files, 1));
+		corpusStore.startPolling('corpus-1');
+		corpusStore.stopPolling();
+
+		vi.advanceTimersByTime(10000);
+		expect(mockedApi.get).toHaveBeenCalledTimes(1);
+		vi.useRealTimers();
+	});
+
+	it('clearOnLogout resets fileSearchQuery and stops polling', async () => {
+		vi.useFakeTimers();
+		const files = [makeCorpusFile({ id: 'f-1', ingestionStatus: 'PROCESSING' })];
+		mockedApi.get.mockResolvedValueOnce(makePage(files, 1));
+		await corpusStore.loadCorpusFiles('corpus-1');
+
+		corpusStore.setFileSearch('test');
+		mockedApi.get.mockResolvedValue(makePage(files, 1));
+		corpusStore.startPolling('corpus-1');
+
+		corpusStore.clearOnLogout();
+
+		expect(corpusStore.fileSearchQuery).toBe('');
+		expect(corpusStore.uploads).toHaveLength(0);
+
+		vi.advanceTimersByTime(10000);
+		expect(mockedApi.get).toHaveBeenCalledTimes(1);
+		vi.useRealTimers();
 	});
 });

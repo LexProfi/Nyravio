@@ -60,6 +60,17 @@ export interface FileIngestionDetail {
 	ingestError: string | null;
 }
 
+export interface CorpusUploadEntry {
+	localId: string;
+	file: File;
+	filename: string;
+	size: number;
+	state: 'pending' | 'uploading' | 'done' | 'failed';
+	progress: number;
+	error: string | null;
+	abortController: AbortController;
+}
+
 export const SCOPE_LABELS: Record<CorpusScope, string> = {
 	TENANT_SHARED: 'Shared',
 	USER_PRIVATE: 'Personal',

@@ -16,6 +16,7 @@
 import type {
 	Corpus,
 	CorpusFile,
+	CorpusUploadEntry,
 	CreateCorpusRequest,
 	UpdateCorpusRequest,
 	FileIngestionDetail
@@ -37,6 +38,9 @@ let fileCurrentPage = $state(0);
 const pageSize = 20;
 let searchQuery = $state('');
 let scopeFilter = $state('');
+let fileSearchQuery = $state('');
+let uploads: CorpusUploadEntry[] = $state([]);
+let pollingTimer: ReturnType<typeof setInterval> | null = null;
 
 async function loadCorpora(page = 0) {
 	isLoading = true;
@@ -165,6 +169,144 @@ function setSearch(query: string) {
 	loadCorpora(0);
 }
 
+async function reingestFile(corpusId: string, fileId: string): Promise<boolean> {
+	try {
+		await corpusApi.reingestFile(corpusId, fileId);
+		await loadCorpusFiles(corpusId, fileCurrentPage);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function uploadFiles(corpusId: string, files: File[]) {
+	const entries: CorpusUploadEntry[] = files.map((file) => ({
+		localId: crypto.randomUUID(),
+		file,
+		filename: file.name,
+		size: file.size,
+		state: 'pending' as const,
+		progress: 0,
+		error: null,
+		abortController: new AbortController()
+	}));
+	uploads = [...uploads, ...entries];
+
+	for (const entry of entries) {
+		const current = uploads.find((u) => u.localId === entry.localId);
+		if (!current || current.state === 'done') continue;
+
+		uploads = uploads.map((u) =>
+			u.localId === entry.localId ? { ...u, state: 'uploading' as const } : u
+		);
+
+		try {
+			await corpusApi.uploadCorpusFile(
+				corpusId,
+				entry.file,
+				(loaded, total) => {
+					const pct = total > 0 ? Math.round((loaded / total) * 100) : 0;
+					uploads = uploads.map((u) => (u.localId === entry.localId ? { ...u, progress: pct } : u));
+				},
+				entry.abortController.signal
+			);
+			uploads = uploads.filter((u) => u.localId !== entry.localId);
+			await loadCorpusFiles(corpusId, fileCurrentPage);
+			startPolling(corpusId);
+		} catch (err) {
+			if (err instanceof DOMException && err.name === 'AbortError') {
+				uploads = uploads.filter((u) => u.localId !== entry.localId);
+			} else {
+				const message = err instanceof Error ? err.message : 'Upload failed';
+				uploads = uploads.map((u) =>
+					u.localId === entry.localId ? { ...u, state: 'failed' as const, error: message } : u
+				);
+			}
+		}
+	}
+}
+
+function cancelUpload(localId: string) {
+	const entry = uploads.find((u) => u.localId === localId);
+	if (entry) {
+		entry.abortController.abort();
+		uploads = uploads.filter((u) => u.localId !== localId);
+	}
+}
+
+async function retryUpload(corpusId: string, localId: string) {
+	const entry = uploads.find((u) => u.localId === localId);
+	if (!entry || entry.state !== 'failed') return;
+
+	const newController = new AbortController();
+	uploads = uploads.map((u) =>
+		u.localId === localId
+			? {
+					...u,
+					state: 'uploading' as const,
+					progress: 0,
+					error: null,
+					abortController: newController
+				}
+			: u
+	);
+
+	try {
+		await corpusApi.uploadCorpusFile(
+			corpusId,
+			entry.file,
+			(loaded, total) => {
+				const pct = total > 0 ? Math.round((loaded / total) * 100) : 0;
+				uploads = uploads.map((u) => (u.localId === localId ? { ...u, progress: pct } : u));
+			},
+			newController.signal
+		);
+		uploads = uploads.filter((u) => u.localId !== localId);
+		await loadCorpusFiles(corpusId, fileCurrentPage);
+		startPolling(corpusId);
+	} catch (err) {
+		if (err instanceof DOMException && err.name === 'AbortError') {
+			uploads = uploads.filter((u) => u.localId !== localId);
+		} else {
+			const message = err instanceof Error ? err.message : 'Upload failed';
+			uploads = uploads.map((u) =>
+				u.localId === localId ? { ...u, state: 'failed' as const, error: message } : u
+			);
+		}
+	}
+}
+
+function setFileSearch(query: string) {
+	fileSearchQuery = query;
+}
+
+function getFilteredCorpusFiles(): CorpusFile[] {
+	if (!fileSearchQuery) return corpusFiles;
+	const q = fileSearchQuery.toLowerCase();
+	return corpusFiles.filter((f) => f.originalFilename.toLowerCase().includes(q));
+}
+
+function startPolling(corpusId: string) {
+	if (pollingTimer) return;
+	const hasProcessing = corpusFiles.some((f) => f.ingestionStatus === 'PROCESSING');
+	if (!hasProcessing) return;
+
+	pollingTimer = setInterval(async () => {
+		await loadCorpusFiles(corpusId, fileCurrentPage);
+		const stillProcessing = corpusFiles.some((f) => f.ingestionStatus === 'PROCESSING');
+		if (!stillProcessing) {
+			stopPolling();
+		}
+	}, 5000);
+}
+
+function stopPolling() {
+	if (pollingTimer) {
+		clearInterval(pollingTimer);
+		pollingTimer = null;
+	}
+}
+
 function clearOnLogout() {
 	corpora = [];
 	currentCorpus = null;
@@ -180,6 +322,9 @@ function clearOnLogout() {
 	fileCurrentPage = 0;
 	searchQuery = '';
 	scopeFilter = '';
+	fileSearchQuery = '';
+	uploads = [];
+	stopPolling();
 }
 
 export const corpusStore = {
@@ -228,6 +373,15 @@ export const corpusStore = {
 	get scopeFilter() {
 		return scopeFilter;
 	},
+	get fileSearchQuery() {
+		return fileSearchQuery;
+	},
+	get uploads() {
+		return uploads;
+	},
+	get filteredCorpusFiles() {
+		return getFilteredCorpusFiles();
+	},
 	loadCorpora,
 	createCorpus,
 	updateCorpus,
@@ -236,6 +390,13 @@ export const corpusStore = {
 	loadCorpusDetail,
 	loadCorpusFiles,
 	getFileStatus,
+	reingestFile,
+	uploadFiles,
+	cancelUpload,
+	retryUpload,
+	setFileSearch,
+	startPolling,
+	stopPolling,
 	setScopeFilter,
 	setSearch,
 	clearOnLogout
