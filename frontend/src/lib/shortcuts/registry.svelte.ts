@@ -81,6 +81,13 @@ const DEFAULT_SHORTCUTS: readonly ShortcutDefinition[] = [
 		rebindable: true
 	},
 	{
+		id: 'open-search',
+		label: 'Search conversations',
+		context: 'global',
+		defaultBinding: { key: 'k', modifiers: ['primary', 'shift'] },
+		rebindable: true
+	},
+	{
 		id: 'toggle-canvas',
 		label: 'Toggle artifact canvas',
 		context: 'global',

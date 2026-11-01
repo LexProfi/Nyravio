@@ -15,7 +15,7 @@
 
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/svelte';
+import { render, screen, cleanup } from '@testing-library/svelte';
 import ConversationList from '../ConversationList.svelte';
 
 const threads = [
@@ -72,9 +72,9 @@ afterEach(() => {
 });
 
 describe('ConversationList', () => {
-	it('renders search input', () => {
+	it('does not render inline search input', () => {
 		render(ConversationList, { onselect: vi.fn() });
-		expect(screen.getByLabelText('Search conversations')).toBeTruthy();
+		expect(screen.queryByLabelText('Search conversations')).toBeNull();
 	});
 
 	it('renders thread titles', () => {
@@ -92,28 +92,5 @@ describe('ConversationList', () => {
 	it('shows date group header for unpinned threads', () => {
 		render(ConversationList, { onselect: vi.fn() });
 		expect(screen.getByText('Older')).toBeTruthy();
-	});
-
-	it('filters threads by search query', async () => {
-		render(ConversationList, { onselect: vi.fn() });
-		const searchInput = screen.getByLabelText('Search conversations');
-		await fireEvent.input(searchInput, { target: { value: 'Regular' } });
-		expect(screen.getByText('Regular chat')).toBeTruthy();
-		expect(screen.queryByText('Pinned chat')).toBeNull();
-		expect(screen.queryByText('Another chat')).toBeNull();
-	});
-
-	it('shows no-match message for empty search results', async () => {
-		render(ConversationList, { onselect: vi.fn() });
-		const searchInput = screen.getByLabelText('Search conversations');
-		await fireEvent.input(searchInput, { target: { value: 'zzzzz' } });
-		expect(screen.getByText(/No conversations match/)).toBeTruthy();
-	});
-
-	it('shows clear button when search has text', async () => {
-		render(ConversationList, { onselect: vi.fn() });
-		const searchInput = screen.getByLabelText('Search conversations');
-		await fireEvent.input(searchInput, { target: { value: 'test' } });
-		expect(screen.getByLabelText('Clear search')).toBeTruthy();
 	});
 });

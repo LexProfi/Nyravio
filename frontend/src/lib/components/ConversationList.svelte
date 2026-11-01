@@ -34,7 +34,6 @@
 		projectId?: string | null;
 	} = $props();
 
-	let searchQuery = $state('');
 	let menuThread: ThreadSummary | null = $state(null);
 	let menuPosition: { x: number; y: number } = $state({ x: 0, y: 0 });
 	let editingThreadId: string | null = $state(null);
@@ -54,14 +53,8 @@
 		return allThreads.filter((t) => t.projectId === projectId);
 	});
 
-	const filteredThreads = $derived.by(() => {
-		if (!searchQuery.trim()) return contextThreads;
-		const query = searchQuery.trim().toLowerCase();
-		return contextThreads.filter((t) => (t.title ?? '').toLowerCase().includes(query));
-	});
-
-	const pinnedThreads = $derived(filteredThreads.filter((t) => t.pinned));
-	const recentThreads = $derived(filteredThreads.filter((t) => !t.pinned));
+	const pinnedThreads = $derived(contextThreads.filter((t) => t.pinned));
+	const recentThreads = $derived(contextThreads.filter((t) => !t.pinned));
 	const dateGroups = $derived(groupByDate(recentThreads));
 
 	function openMenu(thread: ThreadSummary, position: { x: number; y: number }) {
@@ -128,63 +121,14 @@
 	function cancelDelete() {
 		deleteThread = null;
 	}
-
-	function clearSearch() {
-		searchQuery = '';
-	}
 </script>
 
 <div class="conversation-list" aria-live="polite">
-	<div class="search-wrapper">
-		<svg
-			class="search-icon"
-			width="14"
-			height="14"
-			viewBox="0 0 24 24"
-			fill="none"
-			stroke="currentColor"
-			stroke-width="2"
-			stroke-linecap="round"
-			stroke-linejoin="round"
-			aria-hidden="true"
-		>
-			<circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
-		</svg>
-		<input
-			type="search"
-			class="search-input"
-			placeholder="Search conversations..."
-			bind:value={searchQuery}
-			aria-label="Search conversations"
-		/>
-		{#if searchQuery}
-			<button type="button" class="search-clear" onclick={clearSearch} aria-label="Clear search">
-				<svg
-					width="14"
-					height="14"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					aria-hidden="true"
-				>
-					<line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
-				</svg>
-			</button>
-		{/if}
-	</div>
-
 	{#if chatStore.isLoadingThreads}
 		<ConversationListSkeleton />
 	{:else if contextThreads.length === 0}
 		<div class="empty-state" role="status">
 			<p>{projectId ? 'No conversations in this project' : 'No conversations yet'}</p>
-		</div>
-	{:else if filteredThreads.length === 0}
-		<div class="empty-state" role="status">
-			<p>No conversations match &lsquo;{searchQuery}&rsquo;</p>
 		</div>
 	{:else}
 		<div class="thread-sections">
@@ -289,74 +233,6 @@
 		display: flex;
 		flex-direction: column;
 		padding: 0 var(--space-2);
-	}
-
-	.search-wrapper {
-		position: relative;
-		padding: 0 var(--space-1) var(--space-2);
-		flex-shrink: 0;
-	}
-
-	.search-icon {
-		position: absolute;
-		left: calc(var(--space-1) + var(--space-2_5));
-		top: 50%;
-		transform: translateY(calc(-50% - var(--space-1)));
-		color: var(--color-text-disabled);
-		pointer-events: none;
-	}
-
-	.search-input {
-		width: 100%;
-		padding: var(--space-1_5) var(--space-3);
-		padding-left: var(--space-8);
-		padding-right: var(--space-8);
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-md);
-		background: var(--color-surface);
-		color: var(--color-text-primary);
-		font-family: var(--font-sans);
-		font-size: var(--font-size-sm);
-	}
-
-	.search-wrapper:focus-within .search-icon {
-		color: var(--color-text-secondary);
-	}
-
-	.search-input::placeholder {
-		color: var(--color-text-disabled);
-	}
-
-	.search-input:focus {
-		outline: none;
-		border-color: var(--color-border-focus);
-		box-shadow: 0 0 0 1px var(--color-border-focus);
-	}
-
-	.search-clear {
-		position: absolute;
-		right: var(--space-2_5);
-		top: 50%;
-		transform: translateY(calc(-50% - var(--space-1)));
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: var(--space-6);
-		height: var(--space-6);
-		border: none;
-		background: none;
-		color: var(--color-text-tertiary);
-		cursor: pointer;
-		border-radius: var(--radius-sm);
-	}
-
-	.search-clear:hover {
-		color: var(--color-text-primary);
-	}
-
-	.search-clear:focus-visible {
-		outline: 2px solid var(--color-border-focus);
-		outline-offset: -2px;
 	}
 
 	.empty-state {

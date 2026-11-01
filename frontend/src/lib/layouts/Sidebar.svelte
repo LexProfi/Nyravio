@@ -42,6 +42,7 @@
 	import { projectStore } from '#lib/projects/store.svelte.ts';
 	import { agentTaskStore } from '#lib/agent/store.svelte.ts';
 	import { corpusStore } from '#lib/corpus/store.svelte.ts';
+	import { searchStore } from '#lib/search/store.svelte.ts';
 
 	interface Props {
 		open: boolean;
@@ -49,6 +50,7 @@
 		onclose: () => void;
 		oncollapse?: () => void;
 		onnewchat: () => void;
+		onsearch: () => void;
 		onthreadselect: (threadId: string) => void;
 		onnewproject: () => void;
 		onprojectselect?: (projectId: string) => void;
@@ -60,6 +62,7 @@
 		onclose,
 		oncollapse,
 		onnewchat,
+		onsearch,
 		onthreadselect,
 		onnewproject,
 		onprojectselect
@@ -95,6 +98,7 @@
 		projectStore.clearOnLogout();
 		agentTaskStore.clearOnLogout();
 		corpusStore.clearOnLogout();
+		searchStore.clearOnLogout();
 		await authService.logout();
 		window.location.href = '/login';
 	}
@@ -198,7 +202,24 @@
 		</div>
 
 		<div class="sidebar-actions">
-			<Button variant="primary" fullWidth size="md" onclick={onnewchat}>New conversation</Button>
+			<div class="sidebar-actions-row">
+				<Button variant="primary" fullWidth size="md" onclick={onnewchat}>New conversation</Button>
+				<button class="sidebar-search-btn" onclick={onsearch} aria-label="Search conversations">
+					<svg
+						width="18"
+						height="18"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+					</svg>
+				</button>
+			</div>
 		</div>
 
 		<div class="sidebar-content">
@@ -464,6 +485,41 @@
 		padding: 0 var(--space-3) var(--space-3);
 	}
 
+	.sidebar-actions-row {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+
+	.sidebar-search-btn {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: var(--space-10);
+		height: var(--space-10);
+		flex-shrink: 0;
+		border-radius: var(--radius-md);
+		border: 1px solid var(--color-border-subtle);
+		background: var(--color-surface);
+		color: var(--color-text-secondary);
+		cursor: pointer;
+		transition:
+			background-color var(--duration-fast) var(--ease-out),
+			color var(--duration-fast) var(--ease-out),
+			border-color var(--duration-fast) var(--ease-out);
+	}
+
+	.sidebar-search-btn:hover {
+		background-color: var(--color-state-hover-bg);
+		color: var(--color-text-primary);
+		border-color: var(--color-border);
+	}
+
+	.sidebar-search-btn:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
+	}
+
 	.sidebar-content {
 		flex: 1;
 		overflow-y: auto;
@@ -563,7 +619,8 @@
 	@media (prefers-reduced-motion: reduce) {
 		.sidebar-close,
 		.sidebar-collapse,
-		.sidebar-action-btn {
+		.sidebar-action-btn,
+		.sidebar-search-btn {
 			transition: none;
 		}
 

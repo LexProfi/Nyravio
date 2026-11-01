@@ -30,6 +30,8 @@
 	import { findMatchingShortcut } from '#lib/shortcuts/listener.ts';
 	import ShortcutsPanel from '#lib/components/ShortcutsPanel.svelte';
 	import CommandPalette from '#lib/components/CommandPalette.svelte';
+	import SearchModal from '#lib/components/SearchModal.svelte';
+	import { searchStore } from '#lib/search/store.svelte.ts';
 	import { commandStore } from '#lib/palette/commands.svelte.ts';
 	import { paletteHistoryStore } from '#lib/palette/history.svelte.ts';
 	import { themeStore } from '#lib/theme/store.svelte.ts';
@@ -48,6 +50,7 @@
 	let showShortcutsPanel = $state(false);
 	let showPalette = $state(false);
 	let showCreateProject = $state(false);
+	let showSearch = $state(false);
 
 	const showHeader = $derived(!breakpointStore.hasPersistentSidebar || sidebarCollapsed);
 
@@ -76,6 +79,9 @@
 		});
 		shortcutStore.registerAction('open-palette', () => {
 			showPalette = !showPalette;
+		});
+		shortcutStore.registerAction('open-search', () => {
+			showSearch = !showSearch;
 		});
 
 		commandStore.registerMany([
@@ -128,6 +134,15 @@
 				}
 			},
 			{
+				id: 'cmd-search-conversations',
+				label: 'Search conversations',
+				category: 'general',
+				keywords: ['find', 'search', 'query'],
+				execute: () => {
+					showSearch = true;
+				}
+			},
+			{
 				id: 'cmd-personal-workspace',
 				label: 'Switch to personal workspace',
 				category: 'navigation',
@@ -169,12 +184,14 @@
 			shortcutStore.unregisterAction('go-to-settings');
 			shortcutStore.unregisterAction('show-shortcuts');
 			shortcutStore.unregisterAction('open-palette');
+			shortcutStore.unregisterAction('open-search');
 			commandStore.unregisterMany([
 				'cmd-new-conversation',
 				'cmd-toggle-sidebar',
 				'cmd-open-settings',
 				'cmd-show-shortcuts',
 				'cmd-toggle-theme',
+				'cmd-search-conversations',
 				'cmd-new-project',
 				'cmd-personal-workspace'
 			]);
@@ -209,7 +226,7 @@
 	}
 
 	function handleShortcutKeydown(event: KeyboardEvent) {
-		if (showShortcutsPanel || showPalette) return;
+		if (showShortcutsPanel || showPalette || showSearch) return;
 
 		const el = document.activeElement;
 		const isTextInput =
@@ -248,6 +265,7 @@
 		onclose={closeSidebar}
 		oncollapse={collapseSidebar}
 		onnewchat={handleNewChat}
+		onsearch={() => (showSearch = true)}
 		onthreadselect={handleThreadSelect}
 		onnewproject={() => (showCreateProject = true)}
 		onprojectselect={(id) => goto(`/projects/${id}`)}
@@ -269,6 +287,7 @@
 <SessionExpiredModal />
 <ShortcutsPanel open={showShortcutsPanel} onclose={closeShortcutsPanel} />
 <CommandPalette open={showPalette} onclose={closePalette} />
+<SearchModal open={showSearch} onclose={() => (showSearch = false)} />
 
 <CreateProjectDialog
 	open={showCreateProject}
