@@ -25,6 +25,7 @@
 	import PersonalMemoryConfig from './admin/PersonalMemoryConfig.svelte';
 	import PersonalToolServersConfig from './admin/PersonalToolServersConfig.svelte';
 	import WebSearchConfig from './admin/WebSearchConfig.svelte';
+	import ImageGenerationConfig from './admin/ImageGenerationConfig.svelte';
 	import KnowledgeBase from './admin/KnowledgeBase.svelte';
 
 	let expandedSections = new SvelteSet(['models']);
@@ -398,6 +399,40 @@
 		{#if expandedSections.has('web-search')}
 			<div class="section-body">
 				<WebSearchConfig />
+			</div>
+		{/if}
+	</div>
+
+	<div class="admin-section">
+		<button
+			type="button"
+			class="section-header"
+			onclick={() => toggleSection('image-generation')}
+			aria-expanded={expandedSections.has('image-generation')}
+		>
+			<div class="section-header-text">
+				<h3 class="section-title">Image Generation</h3>
+				<p class="section-desc">Configure image generation providers, quotas, and safety filters</p>
+			</div>
+			<svg
+				width="16"
+				height="16"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				class="chevron"
+				class:expanded={expandedSections.has('image-generation')}
+				aria-hidden="true"
+			>
+				<polyline points="6 9 12 15 18 9" />
+			</svg>
+		</button>
+		{#if expandedSections.has('image-generation')}
+			<div class="section-body">
+				<ImageGenerationConfig />
 			</div>
 		{/if}
 	</div>
