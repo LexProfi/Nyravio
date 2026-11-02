@@ -119,7 +119,7 @@
 	async function handleRevokeSession(sessionId: string) {
 		revokingSessionId = sessionId;
 		try {
-			await api.delete(`/api/user/sessions/${sessionId}`);
+			await api.delete(`/api/user/sessions/${encodeURIComponent(sessionId)}`);
 			sessions = sessions.filter((s) => s.id !== sessionId);
 			toast.success('Session revoked');
 		} catch {
@@ -145,10 +145,10 @@
 
 	function parseUserAgent(ua: string): string {
 		if (!ua) return 'Unknown device';
+		if (ua.includes('Edg')) return 'Edge';
 		if (ua.includes('Chrome')) return 'Chrome';
 		if (ua.includes('Firefox')) return 'Firefox';
 		if (ua.includes('Safari')) return 'Safari';
-		if (ua.includes('Edge')) return 'Edge';
 		return 'Browser';
 	}
 </script>

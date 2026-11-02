@@ -151,7 +151,13 @@
 					startRateLimitCountdown(retryAfter);
 					mfaError = 'Too many attempts. Please wait before trying again.';
 				} else if (err.status === 401) {
-					mfaError = 'Invalid code. Please try again.';
+					const msg = (err.body.message ?? '').toLowerCase();
+					if (msg.includes('expired') || msg.includes('invalid token')) {
+						mfaError = 'Your verification session has expired. Please sign in again.';
+						setTimeout(() => backToLogin(), 3000);
+					} else {
+						mfaError = 'Invalid code. Please try again.';
+					}
 				} else {
 					mfaError = err.body.message || 'Verification failed.';
 				}

@@ -18,6 +18,7 @@
 	import QRCode from 'qrcode';
 	import { api } from '#lib/api/client.ts';
 	import { HttpError } from '#lib/api/types.ts';
+	import { authService } from '#lib/auth/service.svelte.ts';
 	import type {
 		MfaEnrollResponse,
 		MfaRecoveryCodesResponse,
@@ -109,10 +110,13 @@
 			onMfaChange?.();
 		} catch (err) {
 			if (err instanceof HttpError) {
-				verifyError =
-					err.status === 400
-						? 'Invalid code. Check your authenticator app and try again.'
-						: err.body.message || 'Verification failed.';
+				if (err.status === 429) {
+					verifyError = 'Too many attempts. Please wait a moment before trying again.';
+				} else if (err.status === 400) {
+					verifyError = 'Invalid code. Check your authenticator app and try again.';
+				} else {
+					verifyError = err.body.message || 'Verification failed.';
+				}
 			} else {
 				verifyError = 'Unable to verify. Please try again.';
 			}
@@ -187,7 +191,7 @@
 	async function revokeDevice(deviceId: string) {
 		revokingDeviceId = deviceId;
 		try {
-			await api.delete(`/api/user/trusted-devices/${deviceId}`);
+			await api.delete(`/api/user/trusted-devices/${encodeURIComponent(deviceId)}`);
 			trustedDevices = trustedDevices.filter((d) => d.id !== deviceId);
 			toast.success('Device removed');
 		} catch {
@@ -202,6 +206,7 @@
 		try {
 			await api.delete('/api/user/trusted-devices');
 			trustedDevices = [];
+			authService.clearTrustedDeviceToken();
 			toast.success('All trusted devices removed');
 		} catch {
 			toast.error('Failed to remove devices');
@@ -213,10 +218,10 @@
 
 	function parseDeviceName(ua: string): string {
 		if (!ua) return 'Unknown device';
+		if (ua.includes('Edg')) return 'Edge';
 		if (ua.includes('Chrome')) return 'Chrome';
 		if (ua.includes('Firefox')) return 'Firefox';
 		if (ua.includes('Safari')) return 'Safari';
-		if (ua.includes('Edge')) return 'Edge';
 		return 'Browser';
 	}
 </script>

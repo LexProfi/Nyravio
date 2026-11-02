@@ -25,6 +25,12 @@ vi.mock('#lib/api/client.ts', () => ({
 	}
 }));
 
+vi.mock('#lib/auth/service.svelte.ts', () => ({
+	authService: {
+		clearTrustedDeviceToken: vi.fn()
+	}
+}));
+
 vi.mock('svelte-sonner', () => ({
 	toast: { success: vi.fn(), error: vi.fn() }
 }));
