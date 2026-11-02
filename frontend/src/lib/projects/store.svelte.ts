@@ -18,13 +18,14 @@ import { api } from '#lib/api/client.ts';
 import type { PageResponse } from '#lib/api/types.ts';
 import type { ThreadSummary } from '#lib/chat/types.ts';
 import type { Corpus } from '#lib/corpus/types.ts';
-import { listCorpora } from '#lib/corpus/api.ts';
+import { listCorpora, getCorpus } from '#lib/corpus/api.ts';
 import type {
 	ProjectSummary,
 	ProjectMember,
 	CreateProjectPayload,
 	UpdateProjectPayload,
-	WorkspaceContext
+	WorkspaceContext,
+	CorpusBinding
 } from './types.ts';
 
 const CONTEXT_STORAGE_KEY = 'nyravio:workspace-context';
@@ -41,6 +42,9 @@ let projectCorpora: Corpus[] = $state([]);
 let isLoadingProjectCorpora: boolean = $state(false);
 let projectCorporaTotalElements = $state(0);
 let projectCorporaId: string | null = $state(null);
+let boundCorpora: Corpus[] = $state([]);
+let isLoadingBoundCorpora: boolean = $state(false);
+let boundCorporaProjectId: string | null = $state(null);
 const membersCache: SvelteMap<string, ProjectMember[]> = new SvelteMap();
 
 function loadContextFromStorage(): WorkspaceContext {
@@ -196,6 +200,60 @@ async function loadProjectCorpora(projectId: string, page = 0): Promise<void> {
 	}
 }
 
+async function loadBoundCorpora(projectId: string): Promise<void> {
+	if (isLoadingBoundCorpora && boundCorporaProjectId === projectId) return;
+	if (boundCorporaProjectId !== projectId) {
+		boundCorpora = [];
+	}
+	boundCorporaProjectId = projectId;
+	isLoadingBoundCorpora = true;
+	try {
+		const bindings = await api.get<CorpusBinding[]>(
+			`/api/projects/${encodeURIComponent(projectId)}/corpus-bindings`
+		);
+		if (boundCorporaProjectId !== projectId) return;
+		if (bindings.length === 0) {
+			boundCorpora = [];
+			return;
+		}
+		const results = await Promise.allSettled(bindings.map((b) => getCorpus(b.corpusId)));
+		if (boundCorporaProjectId !== projectId) return;
+		boundCorpora = results
+			.filter((r): r is PromiseFulfilledResult<Corpus> => r.status === 'fulfilled')
+			.map((r) => r.value);
+	} catch {
+		if (boundCorporaProjectId === projectId) {
+			boundCorpora = [];
+		}
+	} finally {
+		if (boundCorporaProjectId === projectId) {
+			isLoadingBoundCorpora = false;
+		}
+	}
+}
+
+async function bindCorpus(projectId: string, corpusId: string): Promise<boolean> {
+	try {
+		await api.post(`/api/projects/${encodeURIComponent(projectId)}/corpus-bindings`, { corpusId });
+		await Promise.all([loadBoundCorpora(projectId), loadProjectCorpora(projectId)]);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function unbindCorpus(projectId: string, corpusId: string): Promise<boolean> {
+	try {
+		await api.delete(
+			`/api/projects/${encodeURIComponent(projectId)}/corpus-bindings/${encodeURIComponent(corpusId)}`
+		);
+		await loadBoundCorpora(projectId);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 async function addMember(projectId: string, userId: string): Promise<ProjectMember> {
 	const member = await api.post<ProjectMember>(`/api/projects/${projectId}/members`, { userId });
 	const existing = membersCache.get(projectId) ?? [];
@@ -237,6 +295,9 @@ function clearOnLogout(): void {
 	isLoadingProjectCorpora = false;
 	projectCorporaTotalElements = 0;
 	projectCorporaId = null;
+	boundCorpora = [];
+	isLoadingBoundCorpora = false;
+	boundCorporaProjectId = null;
 	activeContext = { type: 'personal' };
 	isLoadingProjects = false;
 	isCreating = false;
@@ -282,6 +343,12 @@ export const projectStore = {
 	get projectCorporaTotalElements() {
 		return projectCorporaTotalElements;
 	},
+	get boundCorpora() {
+		return boundCorpora;
+	},
+	get isLoadingBoundCorpora() {
+		return isLoadingBoundCorpora;
+	},
 	loadProjects,
 	loadProjectThreads,
 	createProject,
@@ -290,6 +357,9 @@ export const projectStore = {
 	deleteProject,
 	loadMembers,
 	loadProjectCorpora,
+	loadBoundCorpora,
+	bindCorpus,
+	unbindCorpus,
 	addMember,
 	removeMember,
 	setContext,

@@ -20,11 +20,13 @@
 	import { authService } from '#lib/auth/service.svelte.ts';
 	import { groupByDate, formatRelativeShort } from '#lib/chat/dateGroups.ts';
 	import { createCorpus as createCorpusApi } from '#lib/corpus/api.ts';
+	import { SCOPE_LABELS } from '#lib/corpus/types.ts';
 	import { formatFileSize } from '#lib/upload/types.ts';
 	import SettingsTabs from '#lib/components/SettingsTabs.svelte';
 	import ProjectHeader from '#lib/components/ProjectHeader.svelte';
 	import MemberList from '#lib/components/MemberList.svelte';
 	import AddMemberDialog from '#lib/components/AddMemberDialog.svelte';
+	import BindCollectionDialog from '#lib/components/BindCollectionDialog.svelte';
 	import DeleteProjectDialog from '#lib/components/DeleteProjectDialog.svelte';
 	import ConversationListSkeleton from '#lib/components/ConversationListSkeleton.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
@@ -45,6 +47,8 @@
 	let showCreateCollection = $state(false);
 	let newCollectionName = $state('');
 	let isCreatingCollection = $state(false);
+	let showBindDialog = $state(false);
+	let unbindingCorpusId: string | null = $state(null);
 	const SYSTEM_PROMPT_MAX_CHARS = 32768;
 
 	const project = $derived(projectStore.projects.find((p) => p.id === data.projectId));
@@ -54,6 +58,8 @@
 	const projectThreads = $derived(projectStore.projectThreads);
 	const dateGroups = $derived(groupByDate(projectThreads));
 	const projectCorpora = $derived(projectStore.projectCorpora);
+	const boundCorpora = $derived(projectStore.boundCorpora);
+	const boundCorpusIds = $derived(boundCorpora.map((c) => c.id));
 
 	const tabs = [
 		{ id: 'conversations', label: 'Conversations' },
@@ -76,6 +82,7 @@
 		projectStore.loadMembers(data.projectId);
 		projectStore.loadProjectThreads(data.projectId);
 		projectStore.loadProjectCorpora(data.projectId);
+		projectStore.loadBoundCorpora(data.projectId);
 	});
 
 	$effect(() => {
@@ -117,6 +124,31 @@
 			toast.error(err instanceof Error ? err.message : 'Failed to create collection');
 		} finally {
 			isCreatingCollection = false;
+		}
+	}
+
+	async function handleBind(corpusId: string) {
+		const ok = await projectStore.bindCorpus(data.projectId, corpusId);
+		if (ok) {
+			toast.success('Collection linked');
+		} else {
+			toast.error('Failed to link collection');
+			throw new Error('Failed to link collection');
+		}
+	}
+
+	async function handleUnbind(corpusId: string) {
+		if (unbindingCorpusId) return;
+		unbindingCorpusId = corpusId;
+		try {
+			const ok = await projectStore.unbindCorpus(data.projectId, corpusId);
+			if (ok) {
+				toast.success('Collection unlinked');
+			} else {
+				toast.error('Failed to unlink collection');
+			}
+		} finally {
+			unbindingCorpusId = null;
 		}
 	}
 
@@ -256,7 +288,7 @@
 						<div class="loading-state">
 							<Spinner size="lg" />
 						</div>
-					{:else if projectCorpora.length === 0 && !showCreateCollection}
+					{:else if projectCorpora.length === 0 && boundCorpora.length === 0 && !showCreateCollection && !projectStore.isLoadingBoundCorpora}
 						<EmptyState
 							heading="No collections yet"
 							description={isOwner
@@ -343,6 +375,62 @@
 									</div>
 								</button>
 							{/each}
+
+							{#if boundCorpora.length > 0 || isOwner}
+								<div class="bound-section-header">
+									<span class="bound-section-label">Linked collections</span>
+									{#if isOwner}
+										<Button variant="secondary" size="sm" onclick={() => (showBindDialog = true)}>
+											Link collection
+										</Button>
+									{/if}
+								</div>
+
+								{#if projectStore.isLoadingBoundCorpora}
+									<div class="loading-state"><Spinner size="sm" /></div>
+								{:else if boundCorpora.length === 0}
+									<p class="bound-empty">No linked collections.</p>
+								{:else}
+									{#each boundCorpora as corpus (corpus.id)}
+										<div class="bound-row">
+											<button
+												type="button"
+												class="bound-row-link"
+												onclick={() => navigateToCollection(corpus.id)}
+											>
+												<div class="collection-row-main">
+													<span
+														class="scope-dot {corpus.scope === 'TENANT_SHARED'
+															? 'scope-shared'
+															: 'scope-personal'}"
+													></span>
+													<span class="collection-row-name">{corpus.name}</span>
+													<span class="scope-label">{SCOPE_LABELS[corpus.scope]}</span>
+												</div>
+												<div class="collection-row-meta">
+													<span>
+														{corpus.fileCount}
+														{corpus.fileCount === 1 ? 'file' : 'files'}
+													</span>
+													<span class="meta-sep">&middot;</span>
+													<span>{formatFileSize(corpus.totalSizeBytes)}</span>
+												</div>
+											</button>
+											{#if isOwner}
+												<button
+													type="button"
+													class="unlink-btn"
+													onclick={() => handleUnbind(corpus.id)}
+													disabled={unbindingCorpusId === corpus.id}
+													title="Unlink from project"
+												>
+													{unbindingCorpusId === corpus.id ? '...' : '\u00d7'}
+												</button>
+											{/if}
+										</div>
+									{/each}
+								{/if}
+							{/if}
 						</div>
 					{/if}
 				</div>
@@ -475,6 +563,13 @@
 	projectName={project?.name ?? ''}
 	onconfirm={handleDelete}
 	oncancel={() => (showDelete = false)}
+/>
+
+<BindCollectionDialog
+	open={showBindDialog}
+	{boundCorpusIds}
+	onclose={() => (showBindDialog = false)}
+	onbind={handleBind}
 />
 
 <style>
@@ -856,6 +951,127 @@
 
 	@media (prefers-reduced-motion: reduce) {
 		.collection-row {
+			transition: none;
+		}
+	}
+
+	/* Linked collections */
+
+	.bound-section-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding-top: var(--space-4);
+		margin-top: var(--space-2);
+		border-top: 1px solid var(--color-border-subtle);
+	}
+
+	.bound-section-label {
+		font-size: var(--font-size-xs);
+		font-weight: var(--font-weight-semibold);
+		color: var(--color-text-tertiary);
+		text-transform: uppercase;
+		letter-spacing: var(--tracking-wider);
+	}
+
+	.bound-empty {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+		font-style: italic;
+		margin: 0;
+		padding: var(--space-2) 0;
+	}
+
+	.bound-row {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+	}
+
+	.bound-row-link {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+		padding: var(--space-2_5) var(--space-3);
+		border: none;
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: var(--color-text-primary);
+		text-align: left;
+		cursor: pointer;
+		font-family: var(--font-sans);
+		font-size: var(--font-size-sm);
+		transition: background-color var(--duration-fast) var(--ease-out);
+	}
+
+	.bound-row-link:hover {
+		background: var(--color-state-hover-bg);
+	}
+
+	.bound-row-link:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
+	}
+
+	.scope-dot {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		flex-shrink: 0;
+	}
+
+	.scope-dot.scope-shared {
+		background-color: var(--color-feedback-success-fg);
+	}
+
+	.scope-dot.scope-personal {
+		background-color: var(--color-interactive-accent);
+	}
+
+	.scope-label {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+		flex-shrink: 0;
+	}
+
+	.unlink-btn {
+		flex-shrink: 0;
+		width: 28px;
+		height: 28px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		border: none;
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: var(--color-text-tertiary);
+		font-size: var(--font-size-base);
+		cursor: pointer;
+		transition:
+			color var(--duration-fast) var(--ease-out),
+			background-color var(--duration-fast) var(--ease-out);
+	}
+
+	.unlink-btn:hover:not(:disabled) {
+		color: var(--color-interactive-destructive);
+		background: var(--color-state-hover-bg);
+	}
+
+	.unlink-btn:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
+	}
+
+	.unlink-btn:disabled {
+		opacity: 0.5;
+		cursor: default;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.bound-row-link,
+		.unlink-btn {
 			transition: none;
 		}
 	}

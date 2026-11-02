@@ -49,3 +49,11 @@ export interface UpdateProjectPayload {
 
 export type WorkspaceContext =
 	{ type: 'personal' } | { type: 'project'; projectId: string; projectName: string };
+
+export interface CorpusBinding {
+	id: string;
+	projectId: string;
+	corpusId: string;
+	createdBy: string;
+	createdAt: string;
+}

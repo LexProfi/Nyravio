@@ -27,11 +27,12 @@ vi.mock('#lib/api/client.ts', () => ({
 }));
 
 vi.mock('#lib/corpus/api.ts', () => ({
-	listCorpora: vi.fn()
+	listCorpora: vi.fn(),
+	getCorpus: vi.fn()
 }));
 
 const { api } = await import('#lib/api/client.ts');
-const { listCorpora } = await import('#lib/corpus/api.ts');
+const { listCorpora, getCorpus } = await import('#lib/corpus/api.ts');
 const { projectStore } = await import('../store.svelte.ts');
 
 describe('projectStore', () => {
@@ -252,6 +253,136 @@ describe('projectStore', () => {
 			projectStore.clearOnLogout();
 			expect(projectStore.projectCorpora).toEqual([]);
 			expect(projectStore.projectCorporaTotalElements).toBe(0);
+		});
+	});
+
+	describe('loadBoundCorpora', () => {
+		it('loads bindings and fetches corpus details', async () => {
+			const bindings = [
+				{
+					id: 'b1',
+					projectId: 'proj-1',
+					corpusId: 'c1',
+					createdBy: 'u1',
+					createdAt: '2026-10-01T00:00:00Z'
+				},
+				{
+					id: 'b2',
+					projectId: 'proj-1',
+					corpusId: 'c2',
+					createdBy: 'u1',
+					createdAt: '2026-10-02T00:00:00Z'
+				}
+			];
+			const corpus1 = {
+				id: 'c1',
+				ownerId: 'u1',
+				projectId: null,
+				name: 'Shared KB',
+				description: '',
+				scope: 'TENANT_SHARED' as const,
+				enabled: true,
+				createdAt: '2026-10-01T00:00:00Z',
+				updatedAt: '2026-10-01T00:00:00Z',
+				fileCount: 5,
+				totalSizeBytes: 2048,
+				chunkCount: 20
+			};
+			const corpus2 = {
+				id: 'c2',
+				ownerId: 'u1',
+				projectId: null,
+				name: 'Another KB',
+				description: '',
+				scope: 'TENANT_SHARED' as const,
+				enabled: true,
+				createdAt: '2026-10-02T00:00:00Z',
+				updatedAt: '2026-10-02T00:00:00Z',
+				fileCount: 3,
+				totalSizeBytes: 1024,
+				chunkCount: 10
+			};
+
+			vi.mocked(api.get).mockResolvedValueOnce(bindings);
+			vi.mocked(getCorpus).mockResolvedValueOnce(corpus1);
+			vi.mocked(getCorpus).mockResolvedValueOnce(corpus2);
+
+			await projectStore.loadBoundCorpora('proj-1');
+
+			expect(api.get).toHaveBeenCalledWith('/api/projects/proj-1/corpus-bindings');
+			expect(getCorpus).toHaveBeenCalledWith('c1');
+			expect(getCorpus).toHaveBeenCalledWith('c2');
+			expect(projectStore.boundCorpora).toHaveLength(2);
+			expect(projectStore.isLoadingBoundCorpora).toBe(false);
+		});
+
+		it('handles inaccessible corpus gracefully', async () => {
+			const bindings = [
+				{
+					id: 'b1',
+					projectId: 'proj-1',
+					corpusId: 'c-private',
+					createdBy: 'u2',
+					createdAt: '2026-10-01T00:00:00Z'
+				}
+			];
+
+			vi.mocked(api.get).mockResolvedValueOnce(bindings);
+			vi.mocked(getCorpus).mockRejectedValueOnce(new Error('Forbidden'));
+
+			await projectStore.loadBoundCorpora('proj-1');
+
+			expect(projectStore.boundCorpora).toEqual([]);
+			expect(projectStore.isLoadingBoundCorpora).toBe(false);
+		});
+	});
+
+	describe('unbindCorpus', () => {
+		it('calls DELETE and refreshes bound corpora', async () => {
+			vi.mocked(api.delete).mockResolvedValueOnce(undefined);
+			vi.mocked(api.get).mockResolvedValueOnce([]);
+
+			const result = await projectStore.unbindCorpus('proj-1', 'c1');
+
+			expect(api.delete).toHaveBeenCalledWith('/api/projects/proj-1/corpus-bindings/c1');
+			expect(result).toBe(true);
+		});
+	});
+
+	describe('boundCorpora clearOnLogout', () => {
+		it('resets bound corpora state', async () => {
+			const bindings = [
+				{
+					id: 'b1',
+					projectId: 'proj-1',
+					corpusId: 'c1',
+					createdBy: 'u1',
+					createdAt: '2026-10-01T00:00:00Z'
+				}
+			];
+			const corpus1 = {
+				id: 'c1',
+				ownerId: 'u1',
+				projectId: null,
+				name: 'KB',
+				description: '',
+				scope: 'TENANT_SHARED' as const,
+				enabled: true,
+				createdAt: '2026-10-01T00:00:00Z',
+				updatedAt: '2026-10-01T00:00:00Z',
+				fileCount: 1,
+				totalSizeBytes: 512,
+				chunkCount: 5
+			};
+
+			vi.mocked(api.get).mockResolvedValueOnce(bindings);
+			vi.mocked(getCorpus).mockResolvedValueOnce(corpus1);
+			await projectStore.loadBoundCorpora('proj-1');
+			expect(projectStore.boundCorpora).toHaveLength(1);
+
+			projectStore.clearOnLogout();
+			expect(projectStore.boundCorpora).toEqual([]);
+			expect(projectStore.isLoadingBoundCorpora).toBe(false);
 		});
 	});
 });
