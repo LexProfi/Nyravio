@@ -5,7 +5,7 @@
 **A workspace for AI work. Not just another chat window.**
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
-[![CI](https://img.shields.io/github/actions/workflow/status/LexProfi/Nyravio/ci.yml?branch=main&label=CI)](https://github.com/LexProfi/Nyravio/actions/workflows/ci.yml)
+[![CI](https://github.com/LexProfi/Nyravio/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LexProfi/Nyravio/actions/workflows/ci.yml)
 [![Java](https://img.shields.io/badge/Java-21-orange.svg)](https://openjdk.org/projects/jdk/21/)
 [![Spring Boot](https://img.shields.io/badge/Spring_Boot-4.1-6DB33F.svg?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
 [![Svelte](https://img.shields.io/badge/Svelte-5-FF3E00.svg?logo=svelte&logoColor=white)](https://svelte.dev)
@@ -46,7 +46,11 @@ Organize conversations into projects. Shape responses with custom instructions, 
 
 **Bring knowledge into the workflow.**
 
-Upload documents and let the RAG pipeline turn them into searchable, context-aware knowledge. Automatic chunking, embedding, and vector search bring relevant information into your conversations at the right time.
+Upload documents and let the RAG pipeline turn them into searchable, context-aware knowledge. Automatic chunking, embedding, and vector search bring relevant information into your conversations at the right time. Bind shared collections to projects so teams work from the same knowledge base.
+
+**Search across everything.**
+
+Find conversations with hybrid keyword-and-semantic search. Run semantic queries within individual knowledge collections. Enrich responses with live web search results when the model needs current information.
 
 **Connect tools, retain control.**
 
@@ -82,7 +86,10 @@ Nyravio combines a **Java 21 / Spring Boot** backend with a **TypeScript / Svelt
 
 - Multi-provider LLM abstraction with streaming (SSE), tool execution loops, and structured output support
 - Budget-aware context engine with pressure-mode compression and telemetry
-- RAG pipeline: document ingestion, chunking (3 strategies), embedding, vector search (pgvector + JVector embedded mode)
+- RAG pipeline: document ingestion, chunking (3 strategies), embedding, vector search (pgvector + JVector embedded mode), cross-scope collection binding
+- Hybrid conversational search with keyword pipeline, RRF fusion, and snippet generation
+- Web search integration via configurable provider adapters
+- Image generation with provider abstraction and tool-loop integration
 - Personal memory with keyword-scored retrieval and project scoping
 - MCP 2025-03-26 Streamable HTTP client for external tool servers
 - Trust-gated tool approval with session and persistent trust levels
@@ -93,12 +100,18 @@ Nyravio combines a **Java 21 / Spring Boot** backend with a **TypeScript / Svelt
 
 **Frontend highlights:**
 
-- Streaming chat with markdown rendering, tool call display, and context usage indicator
+- Streaming chat with markdown rendering, tool call display, context usage indicator, and knowledge sources bar
 - Model picker with capability filtering, search, and favorites
-- Project workspaces with scoped conversations and membership
-- File upload with drag-and-drop, paste, and inline image preview
+- Project workspaces with scoped conversations, membership, collections, and cross-scope knowledge binding
+- Knowledge base management: collection CRUD, file upload with drag-and-drop, ingestion status polling, semantic search, document preview, and chunk visualization
+- Web search integration with per-chat toggle and admin configuration
+- Image generation with inline thumbnail display and prompt auto-enhancement
+- Autocomplete ghost-text suggestions and follow-up suggestion chips
+- Hybrid conversational search with dedicated search modal
+- File upload with drag-and-drop, paste, progress tracking, and inline image preview
 - Command palette with fuzzy search, navigation, and keyboard shortcuts
-- Admin panel with federation, user management, model registry, tool server, and background task configuration
+- Personal memory management with project scoping
+- Admin panel: federation, user management, model registry, tool servers, background tasks, web search, image generation, and knowledge base configuration
 - Accessible, responsive design with light/dark themes and reduced motion support
 
 ## Get started
@@ -108,7 +121,7 @@ Nyravio provides a Docker-based local deployment with PostgreSQL.
 **Requirements:** Docker with Compose v2 and credentials for a supported AI model provider.
 
 ```bash
-git clone https://github.com/evacortex/nyravio.git
+git clone https://github.com/LexProfi/Nyravio.git
 cd nyravio
 
 cp .env.example .env
@@ -128,7 +141,7 @@ For configuration details, refer to [.env.example](.env.example) and the deploym
 
 **Early developer preview.**
 
-Nyravio is under active development. The current implementation includes multi-provider conversations, project workspaces, personal memory, document-backed knowledge retrieval, tool integrations with approval flows, file handling, authentication with MFA and SSO, fine-grained permissions, and a full web interface with admin controls.
+Nyravio is under active development. The current implementation includes multi-provider conversations with streaming, project workspaces with scoped knowledge and membership, document-backed RAG with semantic search, cross-scope collection binding, hybrid conversational search, web search enrichment, image generation, autocomplete suggestions, MCP tool integrations with approval flows, personal memory, file handling, authentication with MFA and SSO, fine-grained permissions, and a comprehensive admin panel.
 
 Some capabilities and deployment modes are still evolving. APIs and configuration may change before the first stable release.
 

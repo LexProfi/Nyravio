@@ -13,14 +13,27 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
+	import { corpusStore } from '#lib/corpus/store.svelte.ts';
+	import { projectStore } from '#lib/projects/store.svelte.ts';
 	import ChatComposer from '#lib/components/ChatComposer.svelte';
 	import ModelPicker from '#lib/components/ModelPicker.svelte';
+	import KnowledgeSourcesBar from '#lib/components/KnowledgeSourcesBar.svelte';
 	import { toast } from 'svelte-sonner';
 
 	let sending = $state(false);
+
+	$effect(() => {
+		const ctx = projectStore.activeContext;
+		corpusStore.loadKnowledgeSources(ctx.type === 'project' ? ctx.projectId : undefined);
+	});
+
+	onMount(() => {
+		return () => corpusStore.clearKnowledgeSources();
+	});
 
 	async function handleSend(
 		content: string,
@@ -59,6 +72,14 @@
 			<ModelPicker />
 		</div>
 	</div>
+	{#if corpusStore.knowledgeSources.length > 0 || corpusStore.isLoadingKnowledgeSources}
+		<div class="new-chat-sources">
+			<KnowledgeSourcesBar
+				sources={corpusStore.knowledgeSources}
+				loading={corpusStore.isLoadingKnowledgeSources}
+			/>
+		</div>
+	{/if}
 	<div class="new-chat-composer">
 		<ChatComposer
 			onsend={handleSend}
@@ -104,6 +125,11 @@
 		margin-top: var(--space-4);
 	}
 
+	.new-chat-sources {
+		width: 100%;
+		max-width: 640px;
+	}
+
 	.new-chat-composer {
 		width: 100%;
 		max-width: 640px;
@@ -115,6 +141,7 @@
 			padding-bottom: env(safe-area-inset-bottom, var(--space-2));
 		}
 
+		.new-chat-sources,
 		.new-chat-composer {
 			max-width: 100%;
 		}

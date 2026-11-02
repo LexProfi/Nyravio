@@ -40,6 +40,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 - **Frontend shortcuts**: Type-safe shortcut registry (9 shortcuts), platform-aware display, discovery panel, key event listener.
 - **Frontend command palette**: Fuzzy search, 3 modes (search/command/navigation), 5 built-in commands, recent items.
 - **Frontend in-chat search**: Entity-safe HTML highlighting, cumulative match navigation, scroll-to-active-match.
+- **RAG pipeline hardening**: Spec gap closure, knowledge retrieval mode-aware tool injection, shared resolver with project-scope search, Hibernate DDL-auto switched to none (Flyway-only schema management).
+- **Document ingestion enhancements**: Ingestion spec gap closure, file deletion with soft-delete cascade cleanup, collection statistics (total size, chunk count).
+- **Knowledge base frontend**: Collection CRUD, two-group layout (personal + organization), file upload with drag-and-drop, ingestion status polling, re-ingest action, semantic search with recent queries, document preview (text + image), chunk visualization with pagination.
+- **Project collections**: Project-private collection tab with create/navigate, cross-scope collection binding (link shared collections to projects), knowledge sources indicator on new-chat page.
+- **Knowledge sources bar**: Collapsible bar in chat and new-chat views showing which collections the AI draws on, with scope indicators and navigation links.
+- **Hybrid conversational search**: Keyword search pipeline with RRF fusion and snippet generation, dedicated frontend search modal with result display.
+- **Web search integration**: Configurable provider adapters (backend), admin configuration panel, per-chat toggle in chat composer.
+- **Image generation**: Provider adapter abstraction, tool handler with tool-loop integration, admin configuration panel, inline thumbnail display in chat, prompt auto-enhancement via background task.
+- **Autocomplete ghost-text**: Background task for continuation suggestions, inline ghost-text overlay in chat composer.
+- **Historical tool result hydration**: Persistent tool loop iterations with hydration on thread load.
 - **Docker deployment**: Multi-stage Dockerfile (frontend build + backend build + runtime), compose.yaml with PostgreSQL, `.env.example`.
 - **Licensing**: Third-party notice inventory, license text bundle (`licenses/third-party/`).
 - **CI**: GitHub Actions workflow for backend, frontend, and repository safety checks.
