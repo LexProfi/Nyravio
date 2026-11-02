@@ -14,7 +14,13 @@
  */
 
 export type OnboardingStep =
-	'welcome' | 'model-selection' | 'theme' | 'key-concepts' | 'first-conversation';
+	| 'welcome'
+	| 'connect-provider'
+	| 'register-model'
+	| 'model-selection'
+	| 'theme'
+	| 'key-concepts'
+	| 'first-conversation';
 
 export interface OnboardingProgress {
 	completedSteps: OnboardingStep[];
@@ -26,14 +32,23 @@ export interface OnboardingProgress {
 
 export const ONBOARDING_STEPS: OnboardingStep[] = [
 	'welcome',
+	'connect-provider',
+	'register-model',
 	'model-selection',
 	'theme',
 	'key-concepts',
 	'first-conversation'
 ];
 
+export const ADMIN_ONLY_STEPS: ReadonlySet<OnboardingStep> = new Set([
+	'connect-provider',
+	'register-model'
+]);
+
 export const STEP_LABELS: Record<OnboardingStep, string> = {
 	welcome: 'Welcome',
+	'connect-provider': 'AI provider',
+	'register-model': 'Register model',
 	'model-selection': 'Default model',
 	theme: 'Theme',
 	'key-concepts': 'Key concepts',

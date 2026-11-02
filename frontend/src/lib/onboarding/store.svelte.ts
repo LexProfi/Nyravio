@@ -14,7 +14,13 @@
  */
 
 import { chatStore } from '#lib/chat/store.svelte.ts';
-import { ONBOARDING_STEPS, type OnboardingStep, type OnboardingProgress } from './types.ts';
+import { authService } from '#lib/auth/service.svelte.ts';
+import {
+	ONBOARDING_STEPS,
+	ADMIN_ONLY_STEPS,
+	type OnboardingStep,
+	type OnboardingProgress
+} from './types.ts';
 
 const STORAGE_KEY = 'nyravio_onboarding';
 const COMPLETED_KEY = 'nyravio_onboarding_completed';
@@ -26,6 +32,22 @@ let skippedSteps: Set<OnboardingStep> = $state(new Set());
 let completedAt: string | null = $state(null);
 let dismissedAt: string | null = $state(null);
 
+function isAdmin(): boolean {
+	const role = authService.user?.role;
+	return role === 'ADMIN' || role === 'SYSTEM_ADMIN';
+}
+
+function isStepApplicable(step: OnboardingStep): boolean {
+	if (ADMIN_ONLY_STEPS.has(step)) {
+		return isAdmin();
+	}
+	return true;
+}
+
+function applicableSteps(): OnboardingStep[] {
+	return ONBOARDING_STEPS.filter(isStepApplicable);
+}
+
 function currentStep(): OnboardingStep {
 	return ONBOARDING_STEPS[currentStepIndex];
 }
@@ -35,7 +57,9 @@ function isComplete(): boolean {
 }
 
 function progress(): { current: number; total: number } {
-	return { current: currentStepIndex + 1, total: ONBOARDING_STEPS.length };
+	const steps = applicableSteps();
+	const current = steps.indexOf(ONBOARDING_STEPS[currentStepIndex]);
+	return { current: Math.max(current, 0) + 1, total: steps.length };
 }
 
 function detectFirstRun(): void {
@@ -62,23 +86,43 @@ function startWizard(): void {
 	} else {
 		currentStepIndex = 0;
 	}
+	skipToNextApplicable();
 	isActive = true;
 }
 
 function findResumeIndex(): number {
 	for (let i = 0; i < ONBOARDING_STEPS.length; i++) {
 		const step = ONBOARDING_STEPS[i];
-		if (!completedSteps.has(step) && !skippedSteps.has(step)) {
+		if (!completedSteps.has(step) && !skippedSteps.has(step) && isStepApplicable(step)) {
 			return i;
 		}
 	}
 	return 0;
 }
 
+function skipToNextApplicable(): void {
+	while (
+		currentStepIndex < ONBOARDING_STEPS.length &&
+		!isStepApplicable(ONBOARDING_STEPS[currentStepIndex])
+	) {
+		currentStepIndex++;
+	}
+	if (currentStepIndex >= ONBOARDING_STEPS.length) {
+		completeOnboarding();
+	}
+}
+
+function skipToPrevApplicable(): void {
+	while (currentStepIndex > 0 && !isStepApplicable(ONBOARDING_STEPS[currentStepIndex])) {
+		currentStepIndex--;
+	}
+}
+
 function nextStep(): void {
 	if (currentStepIndex < ONBOARDING_STEPS.length - 1) {
 		currentStepIndex++;
-		persistProgress();
+		skipToNextApplicable();
+		if (isActive) persistProgress();
 	} else {
 		completeOnboarding();
 	}
@@ -87,6 +131,7 @@ function nextStep(): void {
 function previousStep(): void {
 	if (currentStepIndex > 0) {
 		currentStepIndex--;
+		skipToPrevApplicable();
 	}
 }
 
@@ -201,6 +246,10 @@ export const onboardingStore = {
 	get skippedSteps() {
 		return skippedSteps;
 	},
+	get isAdmin() {
+		return isAdmin();
+	},
+	isStepApplicable,
 	detectFirstRun,
 	startWizard,
 	nextStep,

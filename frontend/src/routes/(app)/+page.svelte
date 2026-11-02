@@ -22,6 +22,7 @@
 	import ChatComposer from '#lib/components/ChatComposer.svelte';
 	import ModelPicker from '#lib/components/ModelPicker.svelte';
 	import KnowledgeSourcesBar from '#lib/components/KnowledgeSourcesBar.svelte';
+	import SystemReadinessBanner from '#lib/components/SystemReadinessBanner.svelte';
 	import { toast } from 'svelte-sonner';
 
 	let sending = $state(false);
@@ -65,6 +66,9 @@
 </script>
 
 <div class="new-chat">
+	{#if modelStore.models.length === 0 && !modelStore.isLoading}
+		<SystemReadinessBanner />
+	{/if}
 	<div class="new-chat-hero">
 		<h1 class="new-chat-heading">How can I help you?</h1>
 		<p class="new-chat-hint">Start a conversation with Nyravio</p>

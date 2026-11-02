@@ -16,9 +16,10 @@
 	import { fade, fly } from 'svelte/transition';
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import { onboardingStore } from './store.svelte.ts';
-	import { ONBOARDING_STEPS } from './types.ts';
 	import Button from '#lib/components/Button.svelte';
 	import WelcomeStep from './steps/WelcomeStep.svelte';
+	import ConnectProviderStep from './steps/ConnectProviderStep.svelte';
+	import RegisterModelStep from './steps/RegisterModelStep.svelte';
 	import ModelSelectionStep from './steps/ModelSelectionStep.svelte';
 	import ThemeStep from './steps/ThemeStep.svelte';
 	import KeyConceptsStep from './steps/KeyConceptsStep.svelte';
@@ -35,10 +36,10 @@
 	const transitionDuration = $derived(reducedMotionStore.active ? 0 : 200);
 	const stepTransitionDuration = $derived(reducedMotionStore.active ? 0 : 100);
 	const progressWidth = $derived(
-		((onboardingStore.currentStepIndex + 1) / ONBOARDING_STEPS.length) * 100
+		(onboardingStore.progress.current / onboardingStore.progress.total) * 100
 	);
-	const isFirstStep = $derived(onboardingStore.currentStepIndex === 0);
-	const isLastStep = $derived(onboardingStore.currentStepIndex === ONBOARDING_STEPS.length - 1);
+	const isFirstStep = $derived(onboardingStore.progress.current === 1);
+	const isLastStep = $derived(onboardingStore.progress.current === onboardingStore.progress.total);
 
 	$effect(() => {
 		if (!onboardingStore.isActive) return;
@@ -106,6 +107,10 @@
 				>
 					{#if onboardingStore.currentStep === 'welcome'}
 						<WelcomeStep oncontinue={handleStepComplete} />
+					{:else if onboardingStore.currentStep === 'connect-provider'}
+						<ConnectProviderStep oncontinue={handleStepComplete} />
+					{:else if onboardingStore.currentStep === 'register-model'}
+						<RegisterModelStep oncontinue={handleStepComplete} />
 					{:else if onboardingStore.currentStep === 'model-selection'}
 						<ModelSelectionStep oncontinue={handleStepComplete} />
 					{:else if onboardingStore.currentStep === 'theme'}
