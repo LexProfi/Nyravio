@@ -330,6 +330,10 @@
 				aria-describedby={error ? 'login-form-error' : undefined}
 			/>
 
+			<div class="forgot-password-row">
+				<a href="/forgot-password" class="forgot-password-link">Forgot password?</a>
+			</div>
+
 			<Button type="submit" variant="primary" fullWidth {loading} disabled={!canSubmit}>
 				Sign in
 			</Button>
@@ -444,6 +448,29 @@
 		color: var(--color-feedback-warning-fg);
 		font-weight: var(--font-weight-medium);
 		font-variant-numeric: tabular-nums;
+	}
+
+	.forgot-password-row {
+		display: flex;
+		justify-content: flex-end;
+		margin-top: calc(-1 * var(--space-2));
+	}
+
+	.forgot-password-link {
+		font-size: var(--font-size-xs);
+		color: var(--color-accent-text);
+		text-decoration: none;
+		padding: var(--space-0_5) var(--space-1);
+		border-radius: var(--radius-sm);
+	}
+
+	.forgot-password-link:hover {
+		text-decoration: underline;
+	}
+
+	.forgot-password-link:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 2px;
 	}
 
 	.login-footer {
