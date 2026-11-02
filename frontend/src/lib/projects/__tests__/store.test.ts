@@ -26,7 +26,12 @@ vi.mock('#lib/api/client.ts', () => ({
 	}
 }));
 
+vi.mock('#lib/corpus/api.ts', () => ({
+	listCorpora: vi.fn()
+}));
+
 const { api } = await import('#lib/api/client.ts');
+const { listCorpora } = await import('#lib/corpus/api.ts');
 const { projectStore } = await import('../store.svelte.ts');
 
 describe('projectStore', () => {
@@ -152,6 +157,101 @@ describe('projectStore', () => {
 			projectStore.clearOnLogout();
 			expect(projectStore.projectThreads).toEqual([]);
 			expect(projectStore.isLoadingProjectThreads).toBe(false);
+		});
+	});
+
+	describe('loadProjectCorpora', () => {
+		it('loads project collections via listCorpora', async () => {
+			const corpora = [
+				{
+					id: 'c1',
+					ownerId: 'u1',
+					projectId: 'proj-1',
+					name: 'KB One',
+					description: '',
+					scope: 'PROJECT_PRIVATE' as const,
+					enabled: true,
+					createdAt: '2026-10-01T00:00:00Z',
+					updatedAt: '2026-10-01T00:00:00Z',
+					fileCount: 3,
+					totalSizeBytes: 1024,
+					chunkCount: 10
+				},
+				{
+					id: 'c2',
+					ownerId: 'u1',
+					projectId: 'proj-1',
+					name: 'KB Two',
+					description: '',
+					scope: 'PROJECT_PRIVATE' as const,
+					enabled: true,
+					createdAt: '2026-10-02T00:00:00Z',
+					updatedAt: '2026-10-02T00:00:00Z',
+					fileCount: 0,
+					totalSizeBytes: 0,
+					chunkCount: 0
+				}
+			];
+			vi.mocked(listCorpora).mockResolvedValueOnce({
+				content: corpora,
+				totalElements: 2,
+				totalPages: 1,
+				number: 0,
+				size: 20
+			});
+
+			await projectStore.loadProjectCorpora('proj-1');
+
+			expect(listCorpora).toHaveBeenCalledWith({
+				scope: 'PROJECT_PRIVATE',
+				projectId: 'proj-1',
+				page: 0,
+				size: 20
+			});
+			expect(projectStore.projectCorpora).toHaveLength(2);
+			expect(projectStore.projectCorporaTotalElements).toBe(2);
+			expect(projectStore.isLoadingProjectCorpora).toBe(false);
+		});
+
+		it('handles error gracefully', async () => {
+			vi.mocked(listCorpora).mockRejectedValueOnce(new Error('Network error'));
+
+			await projectStore.loadProjectCorpora('proj-1');
+
+			expect(projectStore.projectCorpora).toEqual([]);
+			expect(projectStore.projectCorporaTotalElements).toBe(0);
+			expect(projectStore.isLoadingProjectCorpora).toBe(false);
+		});
+
+		it('resets on clearOnLogout', async () => {
+			vi.mocked(listCorpora).mockResolvedValueOnce({
+				content: [
+					{
+						id: 'c1',
+						ownerId: 'u1',
+						projectId: 'proj-1',
+						name: 'KB',
+						description: '',
+						scope: 'PROJECT_PRIVATE' as const,
+						enabled: true,
+						createdAt: '2026-10-01T00:00:00Z',
+						updatedAt: '2026-10-01T00:00:00Z',
+						fileCount: 0,
+						totalSizeBytes: 0,
+						chunkCount: 0
+					}
+				],
+				totalElements: 1,
+				totalPages: 1,
+				number: 0,
+				size: 20
+			});
+			await projectStore.loadProjectCorpora('proj-1');
+			expect(projectStore.projectCorpora).toHaveLength(1);
+
+			projectStore.clearOnLogout();
+			expect(projectStore.projectCorpora).toEqual([]);
+			expect(projectStore.projectCorporaTotalElements).toBe(0);
 		});
 	});
 });

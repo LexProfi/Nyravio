@@ -19,6 +19,8 @@
 	import { projectStore } from '#lib/projects/store.svelte.ts';
 	import { authService } from '#lib/auth/service.svelte.ts';
 	import { groupByDate, formatRelativeShort } from '#lib/chat/dateGroups.ts';
+	import { createCorpus as createCorpusApi } from '#lib/corpus/api.ts';
+	import { formatFileSize } from '#lib/upload/types.ts';
 	import SettingsTabs from '#lib/components/SettingsTabs.svelte';
 	import ProjectHeader from '#lib/components/ProjectHeader.svelte';
 	import MemberList from '#lib/components/MemberList.svelte';
@@ -40,6 +42,9 @@
 	let editDescription = $state('');
 	let editSystemPrompt = $state('');
 	let isSaving = $state(false);
+	let showCreateCollection = $state(false);
+	let newCollectionName = $state('');
+	let isCreatingCollection = $state(false);
 	const SYSTEM_PROMPT_MAX_CHARS = 32768;
 
 	const project = $derived(projectStore.projects.find((p) => p.id === data.projectId));
@@ -48,9 +53,11 @@
 
 	const projectThreads = $derived(projectStore.projectThreads);
 	const dateGroups = $derived(groupByDate(projectThreads));
+	const projectCorpora = $derived(projectStore.projectCorpora);
 
 	const tabs = [
 		{ id: 'conversations', label: 'Conversations' },
+		{ id: 'collections', label: 'Collections' },
 		{ id: 'members', label: 'Members' },
 		{ id: 'settings', label: 'Settings' }
 	];
@@ -68,6 +75,7 @@
 		}
 		projectStore.loadMembers(data.projectId);
 		projectStore.loadProjectThreads(data.projectId);
+		projectStore.loadProjectCorpora(data.projectId);
 	});
 
 	$effect(() => {
@@ -85,6 +93,31 @@
 
 	function navigateToThread(threadId: string) {
 		goto(`/chat/${threadId}`);
+	}
+
+	function navigateToCollection(id: string) {
+		goto(`/collections/${id}`);
+	}
+
+	async function handleCreateCollection() {
+		if (isCreatingCollection || !newCollectionName.trim()) return;
+		isCreatingCollection = true;
+		try {
+			const corpus = await createCorpusApi({
+				name: newCollectionName.trim(),
+				scope: 'PROJECT_PRIVATE',
+				projectId: data.projectId
+			});
+			showCreateCollection = false;
+			newCollectionName = '';
+			await projectStore.loadProjectCorpora(data.projectId);
+			toast.success('Collection created');
+			goto(`/collections/${corpus.id}`);
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Failed to create collection');
+		} finally {
+			isCreatingCollection = false;
+		}
 	}
 
 	function startNewConversation() {
@@ -213,6 +246,102 @@
 										{/each}
 									</div>
 								</div>
+							{/each}
+						</div>
+					{/if}
+				</div>
+			{:else if activeTab === 'collections'}
+				<div id="tabpanel-collections" role="tabpanel" aria-labelledby="tab-collections">
+					{#if projectStore.isLoadingProjectCorpora}
+						<div class="loading-state">
+							<Spinner size="lg" />
+						</div>
+					{:else if projectCorpora.length === 0 && !showCreateCollection}
+						<EmptyState
+							heading="No collections yet"
+							description={isOwner
+								? 'Create a collection to organize knowledge for this project.'
+								: 'This project has no collections yet.'}
+							actionLabel={isOwner ? 'New collection' : undefined}
+							onaction={isOwner ? () => (showCreateCollection = true) : undefined}
+						/>
+					{:else}
+						<div class="project-collections">
+							<div class="collections-header">
+								<span class="collections-count">
+									{projectStore.projectCorporaTotalElements}
+									collection{projectStore.projectCorporaTotalElements !== 1 ? 's' : ''}
+								</span>
+								{#if isOwner}
+									<Button variant="primary" size="sm" onclick={() => (showCreateCollection = true)}>
+										New collection
+									</Button>
+								{/if}
+							</div>
+
+							{#if showCreateCollection && isOwner}
+								<form
+									class="create-collection-form"
+									onsubmit={(e) => {
+										e.preventDefault();
+										handleCreateCollection();
+									}}
+								>
+									<Input
+										label="Collection name"
+										bind:value={newCollectionName}
+										maxlength={255}
+										placeholder="e.g. Project Knowledge Base"
+									/>
+									<div class="create-collection-actions">
+										<Button
+											type="button"
+											variant="secondary"
+											size="sm"
+											onclick={() => {
+												showCreateCollection = false;
+												newCollectionName = '';
+											}}
+										>
+											Cancel
+										</Button>
+										<Button
+											variant="primary"
+											size="sm"
+											disabled={isCreatingCollection || !newCollectionName.trim()}
+										>
+											{isCreatingCollection ? 'Creating...' : 'Create'}
+										</Button>
+									</div>
+								</form>
+							{/if}
+
+							{#each projectCorpora as corpus (corpus.id)}
+								<button
+									type="button"
+									class="collection-row"
+									onclick={() => navigateToCollection(corpus.id)}
+								>
+									<div class="collection-row-main">
+										<span class="collection-row-name">{corpus.name}</span>
+										{#if !corpus.enabled}
+											<span class="collection-row-disabled">disabled</span>
+										{/if}
+									</div>
+									<div class="collection-row-meta">
+										<span>
+											{corpus.fileCount}
+											{corpus.fileCount === 1 ? 'file' : 'files'}
+										</span>
+										<span class="meta-sep">&middot;</span>
+										<span>{formatFileSize(corpus.totalSizeBytes)}</span>
+										<span class="meta-sep">&middot;</span>
+										<span>
+											{corpus.chunkCount.toLocaleString()}
+											{corpus.chunkCount === 1 ? 'chunk' : 'chunks'}
+										</span>
+									</div>
+								</button>
 							{/each}
 						</div>
 					{/if}
@@ -622,5 +751,112 @@
 
 	.char-count.near-limit {
 		color: var(--color-feedback-warning-fg);
+	}
+
+	/* Collections tab */
+
+	.project-collections {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+
+	.collections-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding-bottom: var(--space-3);
+		border-bottom: 1px solid var(--color-border-subtle);
+	}
+
+	.collections-count {
+		font-size: var(--font-size-sm);
+		color: var(--color-text-secondary);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.create-collection-form {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+		padding: var(--space-4);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-md);
+		background: var(--color-surface-sunken);
+	}
+
+	.create-collection-actions {
+		display: flex;
+		gap: var(--space-2);
+		justify-content: flex-end;
+	}
+
+	.collection-row {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+		width: 100%;
+		padding: var(--space-2_5) var(--space-3);
+		border: none;
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: var(--color-text-primary);
+		text-align: left;
+		cursor: pointer;
+		font-family: var(--font-sans);
+		font-size: var(--font-size-sm);
+		transition: background-color var(--duration-fast) var(--ease-out);
+	}
+
+	.collection-row:hover {
+		background: var(--color-state-hover-bg);
+	}
+
+	.collection-row:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
+	}
+
+	.collection-row-main {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+
+	.collection-row-name {
+		flex: 1;
+		min-width: 0;
+		font-size: var(--font-size-sm);
+		font-weight: var(--font-weight-medium);
+		color: var(--color-text-primary);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.collection-row-disabled {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+		padding: 0 var(--space-1_5);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-sm);
+	}
+
+	.collection-row-meta {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1_5);
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+	}
+
+	.meta-sep {
+		color: var(--color-text-disabled);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.collection-row {
+			transition: none;
+		}
 	}
 </style>

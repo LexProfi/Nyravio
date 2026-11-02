@@ -17,6 +17,8 @@ import { SvelteMap } from 'svelte/reactivity';
 import { api } from '#lib/api/client.ts';
 import type { PageResponse } from '#lib/api/types.ts';
 import type { ThreadSummary } from '#lib/chat/types.ts';
+import type { Corpus } from '#lib/corpus/types.ts';
+import { listCorpora } from '#lib/corpus/api.ts';
 import type {
 	ProjectSummary,
 	ProjectMember,
@@ -35,6 +37,10 @@ let projectThreads: ThreadSummary[] = $state([]);
 let isLoadingProjectThreads: boolean = $state(false);
 let projectThreadsId: string | null = $state(null);
 let activeContext: WorkspaceContext = $state(loadContextFromStorage());
+let projectCorpora: Corpus[] = $state([]);
+let isLoadingProjectCorpora: boolean = $state(false);
+let projectCorporaTotalElements = $state(0);
+let projectCorporaId: string | null = $state(null);
 const membersCache: SvelteMap<string, ProjectMember[]> = new SvelteMap();
 
 function loadContextFromStorage(): WorkspaceContext {
@@ -159,6 +165,37 @@ async function loadMembers(projectId: string): Promise<void> {
 	}
 }
 
+async function loadProjectCorpora(projectId: string, page = 0): Promise<void> {
+	if (isLoadingProjectCorpora && projectCorporaId === projectId) return;
+	if (projectCorporaId !== projectId) {
+		projectCorpora = [];
+		projectCorporaTotalElements = 0;
+	}
+	projectCorporaId = projectId;
+	isLoadingProjectCorpora = true;
+	try {
+		const result = await listCorpora({
+			scope: 'PROJECT_PRIVATE',
+			projectId,
+			page,
+			size: 20
+		});
+		if (projectCorporaId === projectId) {
+			projectCorpora = result.content;
+			projectCorporaTotalElements = result.totalElements;
+		}
+	} catch {
+		if (projectCorporaId === projectId) {
+			projectCorpora = [];
+			projectCorporaTotalElements = 0;
+		}
+	} finally {
+		if (projectCorporaId === projectId) {
+			isLoadingProjectCorpora = false;
+		}
+	}
+}
+
 async function addMember(projectId: string, userId: string): Promise<ProjectMember> {
 	const member = await api.post<ProjectMember>(`/api/projects/${projectId}/members`, { userId });
 	const existing = membersCache.get(projectId) ?? [];
@@ -196,6 +233,10 @@ function clearOnLogout(): void {
 	projectThreads = [];
 	isLoadingProjectThreads = false;
 	projectThreadsId = null;
+	projectCorpora = [];
+	isLoadingProjectCorpora = false;
+	projectCorporaTotalElements = 0;
+	projectCorporaId = null;
 	activeContext = { type: 'personal' };
 	isLoadingProjects = false;
 	isCreating = false;
@@ -232,6 +273,15 @@ export const projectStore = {
 	get isLoadingProjectThreads() {
 		return isLoadingProjectThreads;
 	},
+	get projectCorpora() {
+		return projectCorpora;
+	},
+	get isLoadingProjectCorpora() {
+		return isLoadingProjectCorpora;
+	},
+	get projectCorporaTotalElements() {
+		return projectCorporaTotalElements;
+	},
 	loadProjects,
 	loadProjectThreads,
 	createProject,
@@ -239,6 +289,7 @@ export const projectStore = {
 	archiveProject,
 	deleteProject,
 	loadMembers,
+	loadProjectCorpora,
 	addMember,
 	removeMember,
 	setContext,
