@@ -22,8 +22,18 @@ import {
 	type OnboardingProgress
 } from './types.ts';
 
-const STORAGE_KEY = 'nyravio_onboarding';
-const COMPLETED_KEY = 'nyravio_onboarding_completed';
+const STORAGE_PREFIX = 'nyravio_onboarding';
+const COMPLETED_PREFIX = 'nyravio_onboarding_completed';
+
+function storageKey(): string {
+	const uid = authService.user?.id;
+	return uid ? `${STORAGE_PREFIX}_${uid}` : STORAGE_PREFIX;
+}
+
+function completedKey(): string {
+	const uid = authService.user?.id;
+	return uid ? `${COMPLETED_PREFIX}_${uid}` : COMPLETED_PREFIX;
+}
 
 let isActive: boolean = $state(false);
 let currentStepIndex: number = $state(0);
@@ -63,7 +73,7 @@ function progress(): { current: number; total: number } {
 }
 
 function detectFirstRun(): void {
-	const alreadyCompleted = localStorage.getItem(COMPLETED_KEY) === 'true';
+	const alreadyCompleted = localStorage.getItem(completedKey()) === 'true';
 	if (alreadyCompleted) return;
 
 	loadProgress();
@@ -163,7 +173,7 @@ function completeOnboarding(): void {
 function restartOnboarding(): void {
 	resetProgress();
 	try {
-		localStorage.removeItem(COMPLETED_KEY);
+		localStorage.removeItem(completedKey());
 	} catch {
 		// non-fatal
 	}
@@ -180,7 +190,7 @@ function resetProgress(): void {
 
 function markCompleted(): void {
 	try {
-		localStorage.setItem(COMPLETED_KEY, 'true');
+		localStorage.setItem(completedKey(), 'true');
 	} catch {
 		// non-fatal
 	}
@@ -195,7 +205,7 @@ function persistProgress(): void {
 		dismissedAt
 	};
 	try {
-		localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+		localStorage.setItem(storageKey(), JSON.stringify(data));
 	} catch {
 		// non-fatal
 	}
@@ -203,7 +213,7 @@ function persistProgress(): void {
 
 function loadProgress(): void {
 	try {
-		const stored = localStorage.getItem(STORAGE_KEY);
+		const stored = localStorage.getItem(storageKey());
 		if (!stored) return;
 		const data: OnboardingProgress = JSON.parse(stored);
 		completedSteps = new Set(data.completedSteps ?? []);
