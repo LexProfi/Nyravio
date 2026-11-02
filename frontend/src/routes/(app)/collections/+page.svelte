@@ -26,6 +26,7 @@
 	import Spinner from '#lib/components/Spinner.svelte';
 	import Button from '#lib/components/Button.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import { formatFileSize } from '#lib/upload/types.ts';
 
 	const isAdmin = $derived(
 		authService.user?.role === 'ADMIN' || authService.user?.role === 'SYSTEM_ADMIN'
@@ -354,6 +355,9 @@
 										{corpus.fileCount}
 										{corpus.fileCount === 1 ? 'file' : 'files'}
 									</span>
+									<span class="collection-card-size">
+										{formatFileSize(corpus.totalSizeBytes)}
+									</span>
 									<span class="collection-card-updated">
 										{formatUpdated(corpus.updatedAt)}
 									</span>
@@ -512,6 +516,9 @@
 										<span class="collection-card-file-count">
 											{corpus.fileCount}
 											{corpus.fileCount === 1 ? 'file' : 'files'}
+										</span>
+										<span class="collection-card-size">
+											{formatFileSize(corpus.totalSizeBytes)}
 										</span>
 										<span class="collection-card-updated">
 											{formatUpdated(corpus.updatedAt)}
@@ -1027,12 +1034,14 @@
 	}
 
 	.collection-card-file-count,
+	.collection-card-size,
 	.collection-card-updated {
 		font-size: var(--font-size-xs);
 		color: var(--color-text-tertiary);
 	}
 
 	.collection-card-meta .collection-card-file-count::before,
+	.collection-card-meta .collection-card-size::before,
 	.collection-card-meta .collection-card-updated::before {
 		content: '\00b7';
 		margin-right: var(--space-2);

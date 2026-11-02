@@ -18,6 +18,7 @@
 	import { toast } from 'svelte-sonner';
 	import * as corpusApi from '#lib/corpus/api.ts';
 	import type { Corpus } from '#lib/corpus/types.ts';
+	import { formatFileSize } from '#lib/upload/types.ts';
 	import { formatTimestamp } from '#lib/utils/time.ts';
 	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
 	import Spinner from '../Spinner.svelte';
@@ -216,6 +217,8 @@
 						{/if}
 						<div class="kb-card-meta">
 							<span>{corpus.fileCount} {corpus.fileCount === 1 ? 'file' : 'files'}</span>
+							<span class="kb-meta-sep">&middot;</span>
+							<span>{formatFileSize(corpus.totalSizeBytes)}</span>
 							<span class="kb-meta-sep">&middot;</span>
 							<span>{formatUpdated(corpus.updatedAt)}</span>
 						</div>

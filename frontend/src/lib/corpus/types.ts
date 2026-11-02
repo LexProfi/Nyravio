@@ -24,6 +24,8 @@ export interface Corpus {
 	createdAt: string;
 	updatedAt: string;
 	fileCount: number;
+	totalSizeBytes: number;
+	chunkCount: number;
 }
 
 export type CorpusScope = 'TENANT_SHARED' | 'USER_PRIVATE' | 'PROJECT_PRIVATE';

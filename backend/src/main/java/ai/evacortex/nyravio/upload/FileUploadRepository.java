@@ -49,4 +49,19 @@ public interface FileUploadRepository extends JpaRepository<FileUpload, String> 
     List<Object[]> countFilesByCorpusIds(
             @Param("corpusIds") Collection<String> corpusIds,
             @Param("tenantId") String tenantId);
+
+    long countByCorpusIdAndTenantId(String corpusId, String tenantId);
+
+    @Query("SELECT f.corpusId, COALESCE(SUM(f.fileSize), 0) FROM FileUpload f "
+            + "WHERE f.corpusId IN :corpusIds AND f.tenantId = :tenantId "
+            + "GROUP BY f.corpusId")
+    List<Object[]> sumFileSizesByCorpusIds(
+            @Param("corpusIds") Collection<String> corpusIds,
+            @Param("tenantId") String tenantId);
+
+    @Query("SELECT COALESCE(SUM(f.fileSize), 0) FROM FileUpload f "
+            + "WHERE f.corpusId = :corpusId AND f.tenantId = :tenantId")
+    long sumFileSizeByCorpusId(
+            @Param("corpusId") String corpusId,
+            @Param("tenantId") String tenantId);
 }

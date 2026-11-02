@@ -384,6 +384,65 @@ class CorpusServiceTest {
                 .hasMessageContaining("5");
     }
 
+    // --- Stats tests ---
+
+    @Test
+    void getCorpusWithStats_returnsAllStats() {
+        Corpus corpus = new Corpus(TENANT_ID, USER_ID, null,
+                "My Corpus", null, CorpusScope.USER_PRIVATE);
+        when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(corpus));
+        when(fileUploadRepository.countByCorpusIdAndTenantId(corpus.getId(), TENANT_ID))
+                .thenReturn(3L);
+        when(fileUploadRepository.sumFileSizeByCorpusId(corpus.getId(), TENANT_ID))
+                .thenReturn(15000L);
+        when(documentChunkRepository.countByCorpusId(corpus.getId()))
+                .thenReturn(42L);
+
+        CorpusResponse response = service.getCorpusWithStats(
+                TENANT_ID, USER_ID, Role.USER, corpus.getId());
+
+        assertThat(response).isNotNull();
+        assertThat(response.fileCount()).isEqualTo(3L);
+        assertThat(response.totalSizeBytes()).isEqualTo(15000L);
+        assertThat(response.chunkCount()).isEqualTo(42L);
+    }
+
+    @Test
+    void getCorpusWithStats_returnsNullWhenNotFound() {
+        when(corpusRepository.findByIdAndTenantId("bad-id", TENANT_ID))
+                .thenReturn(Optional.empty());
+
+        CorpusResponse response = service.getCorpusWithStats(
+                TENANT_ID, USER_ID, Role.USER, "bad-id");
+
+        assertThat(response).isNull();
+    }
+
+    @Test
+    void listUserCorpora_enrichesWithAllStats() {
+        Corpus corpus = new Corpus(TENANT_ID, USER_ID, null,
+                "Test", null, CorpusScope.USER_PRIVATE);
+        Page<Corpus> page = new PageImpl<>(List.of(corpus));
+        when(corpusRepository.findAllByTenantIdAndOwnerIdAndScopeOrderByCreatedAtDesc(
+                eq(TENANT_ID), eq(USER_ID), eq(CorpusScope.USER_PRIVATE), any()))
+                .thenReturn(page);
+        when(fileUploadRepository.countFilesByCorpusIds(any(), eq(TENANT_ID)))
+                .thenReturn(List.<Object[]>of(new Object[]{corpus.getId(), 5L}));
+        when(fileUploadRepository.sumFileSizesByCorpusIds(any(), eq(TENANT_ID)))
+                .thenReturn(List.<Object[]>of(new Object[]{corpus.getId(), 25000L}));
+        when(documentChunkRepository.countChunksByCorpusIds(any()))
+                .thenReturn(List.<Object[]>of(new Object[]{corpus.getId(), 100L}));
+
+        Page<CorpusResponse> result = service.listUserCorpora(
+                TENANT_ID, USER_ID, null, PageRequest.of(0, 20));
+
+        CorpusResponse response = result.getContent().get(0);
+        assertThat(response.fileCount()).isEqualTo(5L);
+        assertThat(response.totalSizeBytes()).isEqualTo(25000L);
+        assertThat(response.chunkCount()).isEqualTo(100L);
+    }
+
     // --- Cross-scope binding tests ---
 
     @Test

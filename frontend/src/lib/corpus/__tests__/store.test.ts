@@ -71,6 +71,9 @@ function makeCorpus(overrides: Record<string, unknown> = {}) {
 		enabled: true,
 		createdAt: '2026-10-27T10:00:00Z',
 		updatedAt: '2026-10-27T10:00:00Z',
+		fileCount: 0,
+		totalSizeBytes: 0,
+		chunkCount: 0,
 		...overrides
 	};
 }

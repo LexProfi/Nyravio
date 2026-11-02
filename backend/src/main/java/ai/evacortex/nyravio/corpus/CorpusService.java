@@ -124,6 +124,19 @@ public class CorpusService {
     }
 
     @Transactional(readOnly = true)
+    public CorpusResponse getCorpusWithStats(String tenantId, String userId, Role role,
+                                              String corpusId) {
+        Corpus corpus = getCorpus(tenantId, userId, role, corpusId);
+        if (corpus == null) {
+            return null;
+        }
+        long fileCount = fileUploadRepository.countByCorpusIdAndTenantId(corpusId, tenantId);
+        long totalSize = fileUploadRepository.sumFileSizeByCorpusId(corpusId, tenantId);
+        long chunkCount = documentChunkRepository.countByCorpusId(corpusId);
+        return CorpusResponse.from(corpus, fileCount, totalSize, chunkCount);
+    }
+
+    @Transactional(readOnly = true)
     public Corpus getCorpusForWrite(String tenantId, String userId, Role role,
                                      String corpusId) {
         Corpus corpus = corpusRepository.findByIdAndTenantId(corpusId, tenantId)
@@ -148,7 +161,7 @@ public class CorpusService {
             page = corpusRepository.findAllByTenantIdAndOwnerIdAndScopeOrderByCreatedAtDesc(
                     tenantId, userId, CorpusScope.USER_PRIVATE, pageable);
         }
-        return enrichWithFileCounts(page, tenantId);
+        return enrichWithStats(page, tenantId);
     }
 
     @Transactional(readOnly = true)
@@ -162,7 +175,7 @@ public class CorpusService {
             page = corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
                     tenantId, CorpusScope.TENANT_SHARED, pageable);
         }
-        return enrichWithFileCounts(page, tenantId);
+        return enrichWithStats(page, tenantId);
     }
 
     @Transactional(readOnly = true)
@@ -181,7 +194,7 @@ public class CorpusService {
             page = corpusRepository.findAllByTenantIdAndProjectIdAndScopeOrderByCreatedAtDesc(
                     tenantId, projectId, CorpusScope.PROJECT_PRIVATE, pageable);
         }
-        return enrichWithFileCounts(page, tenantId);
+        return enrichWithStats(page, tenantId);
     }
 
     @Transactional(readOnly = true)
@@ -199,7 +212,7 @@ public class CorpusService {
             page = corpusRepository.findAllByTenantIdAndScopeOrderByCreatedAtDesc(
                     tenantId, CorpusScope.TENANT_SHARED, pageable);
         }
-        return enrichWithFileCounts(page, tenantId);
+        return enrichWithStats(page, tenantId);
     }
 
     @Transactional
@@ -560,17 +573,24 @@ public class CorpusService {
         return corpusBindingRepository.findAllByProjectId(projectId);
     }
 
-    private Page<CorpusResponse> enrichWithFileCounts(Page<Corpus> page, String tenantId) {
+    private Page<CorpusResponse> enrichWithStats(Page<Corpus> page, String tenantId) {
         List<String> ids = page.getContent().stream().map(Corpus::getId).toList();
-        Map<String, Long> counts = buildFileCountMap(ids, tenantId);
-        return page.map(c -> CorpusResponse.from(c, counts.getOrDefault(c.getId(), 0L)));
+        if (ids.isEmpty()) {
+            return page.map(CorpusResponse::from);
+        }
+        Map<String, Long> fileCounts = buildCountMap(
+                fileUploadRepository.countFilesByCorpusIds(ids, tenantId));
+        Map<String, Long> sizeSums = buildCountMap(
+                fileUploadRepository.sumFileSizesByCorpusIds(ids, tenantId));
+        Map<String, Long> chunkCounts = buildCountMap(
+                documentChunkRepository.countChunksByCorpusIds(ids));
+        return page.map(c -> CorpusResponse.from(c,
+                fileCounts.getOrDefault(c.getId(), 0L),
+                sizeSums.getOrDefault(c.getId(), 0L),
+                chunkCounts.getOrDefault(c.getId(), 0L)));
     }
 
-    private Map<String, Long> buildFileCountMap(List<String> corpusIds, String tenantId) {
-        if (corpusIds.isEmpty()) {
-            return Map.of();
-        }
-        List<Object[]> rows = fileUploadRepository.countFilesByCorpusIds(corpusIds, tenantId);
+    private Map<String, Long> buildCountMap(List<Object[]> rows) {
         Map<String, Long> map = new HashMap<>(rows.size() * 2);
         for (Object[] row : rows) {
             map.put((String) row[0], (Long) row[1]);

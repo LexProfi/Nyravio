@@ -361,6 +361,25 @@
 			</div>
 		{/if}
 
+		<div class="collection-stats">
+			<div class="stat-item">
+				<span class="stat-value">{corpusStore.currentCorpus.fileCount}</span>
+				<span class="stat-label"
+					>{corpusStore.currentCorpus.fileCount === 1 ? 'file' : 'files'}</span
+				>
+			</div>
+			<div class="stat-item">
+				<span class="stat-value">{formatFileSize(corpusStore.currentCorpus.totalSizeBytes)}</span>
+				<span class="stat-label">total size</span>
+			</div>
+			<div class="stat-item">
+				<span class="stat-value">{corpusStore.currentCorpus.chunkCount.toLocaleString()}</span>
+				<span class="stat-label"
+					>{corpusStore.currentCorpus.chunkCount === 1 ? 'chunk' : 'chunks'}</span
+				>
+			</div>
+		</div>
+
 		{#if corpusStore.currentCorpus?.enabled}
 			<SemanticSearchBar {corpusId} />
 		{/if}
@@ -853,6 +872,30 @@
 		color: var(--color-text-secondary);
 		line-height: var(--leading-relaxed);
 		margin: 0;
+	}
+
+	/* Stats row */
+	.collection-stats {
+		display: flex;
+		gap: var(--space-4);
+		padding: var(--space-2) var(--space-4);
+	}
+
+	.stat-item {
+		display: flex;
+		align-items: baseline;
+		gap: var(--space-1);
+	}
+
+	.stat-value {
+		font-size: var(--font-size-sm);
+		font-weight: var(--font-weight-semibold);
+		color: var(--color-text-primary);
+	}
+
+	.stat-label {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
 	}
 
 	/* Upload progress list */

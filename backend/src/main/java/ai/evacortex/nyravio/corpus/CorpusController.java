@@ -133,12 +133,12 @@ public class CorpusController {
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        Corpus corpus = corpusService.getCorpus(
+        CorpusResponse response = corpusService.getCorpusWithStats(
                 claims.tenantId(), claims.subject(), claims.role(), corpusId);
-        if (corpus == null) {
+        if (response == null) {
             return ResponseEntity.notFound().build();
         }
-        return ResponseEntity.ok(CorpusResponse.from(corpus));
+        return ResponseEntity.ok(response);
     }
 
     @PutMapping("/{corpusId}")

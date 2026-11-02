@@ -26,14 +26,17 @@ public record CorpusResponse(
         boolean enabled,
         Instant createdAt,
         Instant updatedAt,
-        long fileCount
+        long fileCount,
+        long totalSizeBytes,
+        long chunkCount
 ) {
 
     public static CorpusResponse from(Corpus corpus) {
-        return from(corpus, 0L);
+        return from(corpus, 0L, 0L, 0L);
     }
 
-    public static CorpusResponse from(Corpus corpus, long fileCount) {
+    public static CorpusResponse from(Corpus corpus, long fileCount,
+                                       long totalSizeBytes, long chunkCount) {
         return new CorpusResponse(
                 corpus.getId(),
                 corpus.getOwnerId(),
@@ -44,7 +47,9 @@ public record CorpusResponse(
                 corpus.isEnabled(),
                 corpus.getCreatedAt(),
                 corpus.getUpdatedAt(),
-                fileCount
+                fileCount,
+                totalSizeBytes,
+                chunkCount
         );
     }
 }

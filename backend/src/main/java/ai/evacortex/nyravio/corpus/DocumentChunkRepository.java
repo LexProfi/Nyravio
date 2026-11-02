@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.corpus;
 
+import java.util.Collection;
 import java.util.List;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -36,6 +37,12 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, St
     long countByCorpusId(String corpusId);
 
     long countByFileId(String fileId);
+
+    @Query("SELECT c.corpusId, COUNT(c) FROM DocumentChunk c "
+            + "WHERE c.corpusId IN :corpusIds "
+            + "GROUP BY c.corpusId")
+    List<Object[]> countChunksByCorpusIds(
+            @Param("corpusIds") Collection<String> corpusIds);
 
     @Modifying
     @Query("DELETE FROM DocumentChunk c WHERE c.corpusId = :corpusId")
