@@ -71,6 +71,32 @@ export class RateLimitError extends HttpError {
 	}
 }
 
+export interface MfaEnrollResponse {
+	secret: string;
+	otpAuthUri: string;
+}
+
+export interface MfaLoginRequest {
+	mfaPendingToken: string;
+	totpCode?: string;
+	recoveryCode?: string;
+	trustDevice?: boolean;
+}
+
+export interface MfaRecoveryCodesResponse {
+	recoveryCodes: string[];
+}
+
+export interface TrustedDevice {
+	id: string;
+	deviceName: string;
+	userAgent: string;
+	ipAddress: string;
+	createdAt: string;
+	lastUsedAt: string;
+	expiresAt: string;
+}
+
 export interface PageResponse<T> {
 	content: T[];
 	totalElements: number;

@@ -21,7 +21,17 @@
 	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
 	import Button from '#lib/components/Button.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import MfaEnrollment from '#lib/components/MfaEnrollment.svelte';
 	import Spinner from '#lib/components/Spinner.svelte';
+
+	interface UserProfile {
+		id: string;
+		email: string;
+		displayName: string;
+		role: string;
+		mfaEnabled: boolean;
+		createdAt: string;
+	}
 
 	interface Session {
 		id: string;
@@ -44,6 +54,10 @@
 		currentPassword.length > 0 && newPassword.length >= 8 && passwordMatch && !isChangingPassword
 	);
 
+	// MFA
+	let mfaEnabled = $state(false);
+	let isLoadingProfile = $state(true);
+
 	// Sessions
 	let sessions: Session[] = $state([]);
 	let isLoadingSessions = $state(true);
@@ -52,8 +66,20 @@
 	let isRevokingAll = $state(false);
 
 	onMount(async () => {
-		await loadSessions();
+		await Promise.all([loadProfile(), loadSessions()]);
 	});
+
+	async function loadProfile() {
+		isLoadingProfile = true;
+		try {
+			const profile = await api.get<UserProfile>('/api/user/profile');
+			mfaEnabled = profile.mfaEnabled;
+		} catch {
+			// Non-critical
+		} finally {
+			isLoadingProfile = false;
+		}
+	}
 
 	async function loadSessions() {
 		isLoadingSessions = true;
@@ -194,6 +220,23 @@
 				Change password
 			</Button>
 		</form>
+	</div>
+
+	<!-- Two-Factor Authentication -->
+	<div class="settings-section">
+		<h2 class="section-title">Two-factor authentication</h2>
+		{#if isLoadingProfile}
+			<div class="tab-loading">
+				<Spinner size="sm" />
+			</div>
+		{:else}
+			<MfaEnrollment
+				{mfaEnabled}
+				onMfaChange={() => {
+					mfaEnabled = true;
+				}}
+			/>
+		{/if}
 	</div>
 
 	<!-- Active Sessions -->

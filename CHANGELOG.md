@@ -30,7 +30,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 - **Chat completion handler**: Message persistence, auto-title trigger, attachment wiring.
 - **Realtime events**: SSE-based server-to-client push, tenant-partitioned connections, event buffering with replay, heartbeat.
 - **Health and observability**: Liveness/readiness probes, Prometheus metrics with cardinality control, structured logging, lifecycle webhooks, startup validation.
-- **Frontend auth**: Access token in memory, refresh in localStorage, proactive refresh, 401 replay, CSRF header.
+- **Frontend auth**: Access token in memory, refresh in localStorage, proactive refresh, 401 replay, CSRF header, MFA/TOTP verification step on login (6-digit code, recovery code fallback, trusted device), MFA enrollment in account settings (QR code, recovery codes), trusted device management.
 - **Frontend chat**: SSE streaming client, markdown rendering, conversation list with search/pin/archive, model picker with keyboard nav, message actions (copy, rate, regenerate, edit), tool call display, context usage indicator.
 - **Frontend file upload**: Drag-and-drop, paste, progress tracking, inline image preview, attachment cards.
 - **Frontend realtime**: Event stream client with reconnection, heartbeat watchdog, notification bridge, toast integration.

@@ -18,6 +18,7 @@ import { HttpError, type LoginResponse, type LoginResult, isMfaChallenge } from 
 import { errorStore } from '#lib/errors/store.svelte.ts';
 
 const REFRESH_TOKEN_KEY = 'nyravio_rt';
+const TRUSTED_DEVICE_KEY = 'nyravio_tdt';
 const REFRESH_THRESHOLD = 0.8;
 
 export interface AuthUser {
@@ -56,6 +57,30 @@ function clearRefreshToken(): void {
 	}
 }
 
+function getStoredTrustedDeviceToken(): string | null {
+	try {
+		return localStorage.getItem(TRUSTED_DEVICE_KEY);
+	} catch {
+		return null;
+	}
+}
+
+function storeTrustedDeviceToken(token: string): void {
+	try {
+		localStorage.setItem(TRUSTED_DEVICE_KEY, token);
+	} catch {
+		// localStorage unavailable
+	}
+}
+
+function clearTrustedDeviceToken(): void {
+	try {
+		localStorage.removeItem(TRUSTED_DEVICE_KEY);
+	} catch {
+		// localStorage unavailable
+	}
+}
+
 function scheduleProactiveRefresh(): void {
 	if (refreshTimer) {
 		clearTimeout(refreshTimer);
@@ -82,6 +107,9 @@ function setSession(response: LoginResponse): void {
 		displayName: response.displayName,
 		role: response.role
 	};
+	if (response.trustedDeviceToken) {
+		storeTrustedDeviceToken(response.trustedDeviceToken);
+	}
 	scheduleProactiveRefresh();
 }
 
@@ -97,10 +125,34 @@ function clearSession(): void {
 }
 
 async function login(email: string, password: string): Promise<LoginResult> {
-	const result = await api.post<LoginResult>('/api/auth/login', { email, password }, true);
+	const trustedToken = getStoredTrustedDeviceToken();
+	const extraHeaders: Record<string, string> | undefined = trustedToken
+		? { 'X-Trusted-Device-Token': trustedToken }
+		: undefined;
+	const result = await api.post<LoginResult>(
+		'/api/auth/login',
+		{ email, password },
+		true,
+		extraHeaders
+	);
 	if (!isMfaChallenge(result)) {
 		setSession(result);
 	}
+	return result;
+}
+
+async function verifyMfa(
+	mfaPendingToken: string,
+	totpCode?: string,
+	recoveryCode?: string,
+	trustDevice?: boolean
+): Promise<LoginResponse> {
+	const result = await api.post<LoginResponse>(
+		'/api/auth/mfa/verify',
+		{ mfaPendingToken, totpCode, recoveryCode, trustDevice },
+		true
+	);
+	setSession(result);
 	return result;
 }
 
@@ -162,8 +214,10 @@ export const authService = {
 		return initialized;
 	},
 	login,
+	verifyMfa,
 	logout,
 	refresh: silentRefresh,
 	initialize,
-	createSession: setSession
+	createSession: setSession,
+	clearTrustedDeviceToken
 };

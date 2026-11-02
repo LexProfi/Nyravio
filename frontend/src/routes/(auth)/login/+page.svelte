@@ -15,8 +15,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { onDestroy, onMount } from 'svelte';
-	import { toast } from 'svelte-sonner';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import Button from '#lib/components/Button.svelte';
 	import Input from '#lib/components/Input.svelte';
 	import { authService } from '#lib/auth/service.svelte.ts';
@@ -31,6 +30,18 @@
 	let error = $state('');
 	let rateLimitSeconds = $state(0);
 	let rateLimitTimer: ReturnType<typeof setInterval> | null = null;
+
+	// MFA challenge state
+	let showMfaStep = $state(false);
+	let mfaPendingToken = $state('');
+	let totpCode = $state('');
+	let useRecoveryCode = $state(false);
+	let recoveryCode = $state('');
+	let trustDevice = $state(false);
+	let mfaError = $state('');
+	let mfaLoading = $state(false);
+
+	let totpInputRef: HTMLInputElement | undefined = $state(undefined);
 
 	onMount(async () => {
 		try {
@@ -48,6 +59,11 @@
 	);
 	const canSubmit = $derived(
 		email.length > 0 && password.length > 0 && !emailError && !loading && rateLimitSeconds === 0
+	);
+	const canSubmitMfa = $derived(
+		!mfaLoading &&
+			rateLimitSeconds === 0 &&
+			(useRecoveryCode ? recoveryCode.length > 0 : totpCode.length === 6)
 	);
 
 	function clearRateLimitTimer() {
@@ -83,8 +99,11 @@
 			password = '';
 
 			if (isMfaChallenge(result)) {
-				toast.info('Multi-factor authentication is not yet supported in this version.');
+				mfaPendingToken = result.mfaPendingToken;
+				showMfaStep = true;
 				loading = false;
+				await tick();
+				totpInputRef?.focus();
 				return;
 			}
 
@@ -109,6 +128,64 @@
 		}
 	}
 
+	async function handleMfaSubmit(e: SubmitEvent) {
+		e.preventDefault();
+		if (!canSubmitMfa) return;
+
+		mfaError = '';
+		mfaLoading = true;
+
+		try {
+			await authService.verifyMfa(
+				mfaPendingToken,
+				useRecoveryCode ? undefined : totpCode || undefined,
+				useRecoveryCode ? recoveryCode || undefined : undefined,
+				trustDevice || undefined
+			);
+			const returnUrl = getReturnUrl(page.url);
+			await goto(returnUrl, { replaceState: true });
+		} catch (err) {
+			if (err instanceof HttpError) {
+				if (err.status === 429) {
+					const retryAfter = parseInt(err.body.message.match(/\d+/)?.[0] ?? '60', 10);
+					startRateLimitCountdown(retryAfter);
+					mfaError = 'Too many attempts. Please wait before trying again.';
+				} else if (err.status === 401) {
+					mfaError = 'Invalid code. Please try again.';
+				} else {
+					mfaError = err.body.message || 'Verification failed.';
+				}
+			} else {
+				mfaError = 'Unable to connect to the server. Please try again.';
+			}
+		} finally {
+			mfaLoading = false;
+		}
+	}
+
+	function handleTotpInput(e: Event) {
+		const input = e.target as HTMLInputElement;
+		totpCode = input.value.replace(/\D/g, '').slice(0, 6);
+		input.value = totpCode;
+	}
+
+	function backToLogin() {
+		showMfaStep = false;
+		mfaPendingToken = '';
+		totpCode = '';
+		recoveryCode = '';
+		mfaError = '';
+		trustDevice = false;
+		useRecoveryCode = false;
+	}
+
+	function toggleRecoveryMode() {
+		useRecoveryCode = !useRecoveryCode;
+		mfaError = '';
+		totpCode = '';
+		recoveryCode = '';
+	}
+
 	function cycleTheme() {
 		const next =
 			themeStore.preference === 'light'
@@ -120,107 +197,192 @@
 	}
 </script>
 
-<div class="login-card">
-	<div class="login-header">
-		<h1 class="login-title">Nyravio</h1>
-		<p class="login-subtitle">Sign in to your workspace</p>
-	</div>
+{#if showMfaStep}
+	<div class="login-card">
+		<div class="login-header">
+			<h1 class="login-title">Two-factor authentication</h1>
+			<p class="login-subtitle">
+				{#if useRecoveryCode}
+					Enter one of your recovery codes
+				{:else}
+					Enter the code from your authenticator app
+				{/if}
+			</p>
+		</div>
 
-	<form onsubmit={handleSubmit} class="login-form" novalidate>
-		{#if error}
-			<div id="login-form-error" class="login-error" role="alert">
-				{error}
-			</div>
-		{/if}
-
-		{#if rateLimitSeconds > 0}
-			<div class="login-rate-limit" aria-live="polite">
-				Try again in {rateLimitSeconds}s
-			</div>
-		{/if}
-
-		<Input
-			type="email"
-			label="Email"
-			placeholder="you@example.com"
-			autocomplete="email"
-			required
-			autofocus
-			bind:value={email}
-			error={emailError}
-			disabled={loading}
-			aria-describedby={error ? 'login-form-error' : undefined}
-		/>
-
-		<Input
-			type="password"
-			label="Password"
-			placeholder="Enter your password"
-			autocomplete="current-password"
-			required
-			bind:value={password}
-			disabled={loading}
-			aria-describedby={error ? 'login-form-error' : undefined}
-		/>
-
-		<Button type="submit" variant="primary" fullWidth {loading} disabled={!canSubmit}>
-			Sign in
-		</Button>
-	</form>
-
-	<div class="login-footer">
-		<button class="theme-toggle" onclick={cycleTheme} type="button">
-			{#if themeStore.resolved === 'dark'}
-				<svg
-					width="16"
-					height="16"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					aria-hidden="true"
-				>
-					<circle cx="12" cy="12" r="5" />
-					<line x1="12" y1="1" x2="12" y2="3" /><line x1="12" y1="21" x2="12" y2="23" />
-					<line x1="4.22" y1="4.22" x2="5.64" y2="5.64" /><line
-						x1="18.36"
-						y1="18.36"
-						x2="19.78"
-						y2="19.78"
-					/>
-					<line x1="1" y1="12" x2="3" y2="12" /><line x1="21" y1="12" x2="23" y2="12" />
-					<line x1="4.22" y1="19.78" x2="5.64" y2="18.36" /><line
-						x1="18.36"
-						y1="5.64"
-						x2="19.78"
-						y2="4.22"
-					/>
-				</svg>
-			{:else}
-				<svg
-					width="16"
-					height="16"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					aria-hidden="true"
-				>
-					<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-				</svg>
+		<form onsubmit={handleMfaSubmit} class="login-form" novalidate>
+			{#if mfaError}
+				<div id="mfa-form-error" class="login-error" role="alert">
+					{mfaError}
+				</div>
 			{/if}
-			{themeStore.preference === 'system'
-				? 'System'
-				: themeStore.preference === 'dark'
-					? 'Dark'
-					: 'Light'}
-		</button>
+
+			{#if rateLimitSeconds > 0}
+				<div class="login-rate-limit" aria-live="polite">
+					Try again in {rateLimitSeconds}s
+				</div>
+			{/if}
+
+			{#if useRecoveryCode}
+				<Input
+					label="Recovery code"
+					placeholder="XXXXX-XXXXX"
+					autocomplete="off"
+					bind:value={recoveryCode}
+					disabled={mfaLoading}
+					aria-describedby={mfaError ? 'mfa-form-error' : undefined}
+				/>
+			{:else}
+				<div class="field-group">
+					<label for="totp-code" class="field-label">Authentication code</label>
+					<input
+						id="totp-code"
+						type="text"
+						inputmode="numeric"
+						autocomplete="one-time-code"
+						placeholder="000000"
+						maxlength="6"
+						class="totp-input"
+						value={totpCode}
+						oninput={handleTotpInput}
+						disabled={mfaLoading}
+						bind:this={totpInputRef}
+						aria-describedby={mfaError ? 'mfa-form-error' : undefined}
+					/>
+				</div>
+			{/if}
+
+			<label class="trust-device-label">
+				<input
+					type="checkbox"
+					class="trust-device-checkbox"
+					bind:checked={trustDevice}
+					disabled={mfaLoading}
+				/>
+				<span class="trust-device-text">Remember this device for 30 days</span>
+			</label>
+
+			<Button
+				type="submit"
+				variant="primary"
+				fullWidth
+				loading={mfaLoading}
+				disabled={!canSubmitMfa}
+			>
+				Verify
+			</Button>
+		</form>
+
+		<div class="mfa-links">
+			<button class="mfa-link" type="button" onclick={toggleRecoveryMode}>
+				{useRecoveryCode ? 'Use authenticator code' : 'Use a recovery code'}
+			</button>
+			<button class="mfa-link" type="button" onclick={backToLogin}> Back to sign in </button>
+		</div>
 	</div>
-</div>
+{:else}
+	<div class="login-card">
+		<div class="login-header">
+			<h1 class="login-title">Nyravio</h1>
+			<p class="login-subtitle">Sign in to your workspace</p>
+		</div>
+
+		<form onsubmit={handleSubmit} class="login-form" novalidate>
+			{#if error}
+				<div id="login-form-error" class="login-error" role="alert">
+					{error}
+				</div>
+			{/if}
+
+			{#if rateLimitSeconds > 0}
+				<div class="login-rate-limit" aria-live="polite">
+					Try again in {rateLimitSeconds}s
+				</div>
+			{/if}
+
+			<Input
+				type="email"
+				label="Email"
+				placeholder="you@example.com"
+				autocomplete="email"
+				required
+				autofocus
+				bind:value={email}
+				error={emailError}
+				disabled={loading}
+				aria-describedby={error ? 'login-form-error' : undefined}
+			/>
+
+			<Input
+				type="password"
+				label="Password"
+				placeholder="Enter your password"
+				autocomplete="current-password"
+				required
+				bind:value={password}
+				disabled={loading}
+				aria-describedby={error ? 'login-form-error' : undefined}
+			/>
+
+			<Button type="submit" variant="primary" fullWidth {loading} disabled={!canSubmit}>
+				Sign in
+			</Button>
+		</form>
+
+		<div class="login-footer">
+			<button class="theme-toggle" onclick={cycleTheme} type="button">
+				{#if themeStore.resolved === 'dark'}
+					<svg
+						width="16"
+						height="16"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<circle cx="12" cy="12" r="5" />
+						<line x1="12" y1="1" x2="12" y2="3" /><line x1="12" y1="21" x2="12" y2="23" />
+						<line x1="4.22" y1="4.22" x2="5.64" y2="5.64" /><line
+							x1="18.36"
+							y1="18.36"
+							x2="19.78"
+							y2="19.78"
+						/>
+						<line x1="1" y1="12" x2="3" y2="12" /><line x1="21" y1="12" x2="23" y2="12" />
+						<line x1="4.22" y1="19.78" x2="5.64" y2="18.36" /><line
+							x1="18.36"
+							y1="5.64"
+							x2="19.78"
+							y2="4.22"
+						/>
+					</svg>
+				{:else}
+					<svg
+						width="16"
+						height="16"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+					</svg>
+				{/if}
+				{themeStore.preference === 'system'
+					? 'System'
+					: themeStore.preference === 'dark'
+						? 'Dark'
+						: 'Light'}
+			</button>
+		</div>
+	</div>
+{/if}
 
 <style>
 	.login-card {
@@ -304,6 +466,89 @@
 		border-color: var(--color-border-default);
 	}
 	.theme-toggle:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 2px;
+	}
+
+	/* MFA step styles */
+	.field-group {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+
+	.field-label {
+		font-size: var(--font-size-sm);
+		font-weight: var(--font-weight-medium);
+		color: var(--color-text-secondary);
+	}
+
+	.totp-input {
+		height: var(--space-12);
+		padding: 0 var(--space-3);
+		border: 1px solid var(--color-border-default);
+		border-radius: var(--radius-md);
+		background: var(--color-surface);
+		font-size: var(--font-size-2xl);
+		font-weight: var(--font-weight-semibold);
+		color: var(--color-text-primary);
+		text-align: center;
+		letter-spacing: 0.3em;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.totp-input:focus {
+		outline: none;
+		border-color: var(--color-border-focus);
+		box-shadow: 0 0 0 1px var(--color-border-focus);
+	}
+
+	.totp-input:disabled {
+		opacity: 0.6;
+		cursor: not-allowed;
+	}
+
+	.trust-device-label {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		cursor: pointer;
+	}
+
+	.trust-device-checkbox {
+		width: var(--space-4);
+		height: var(--space-4);
+		accent-color: var(--color-accent-base);
+		cursor: pointer;
+	}
+
+	.trust-device-text {
+		font-size: var(--font-size-sm);
+		color: var(--color-text-secondary);
+	}
+
+	.mfa-links {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: var(--space-2);
+	}
+
+	.mfa-link {
+		background: none;
+		border: none;
+		color: var(--color-accent-text);
+		font-size: var(--font-size-sm);
+		cursor: pointer;
+		padding: var(--space-1) var(--space-2);
+		border-radius: var(--radius-sm);
+	}
+
+	.mfa-link:hover {
+		text-decoration: underline;
+	}
+
+	.mfa-link:focus-visible {
 		outline: 2px solid var(--color-border-focus);
 		outline-offset: 2px;
 	}

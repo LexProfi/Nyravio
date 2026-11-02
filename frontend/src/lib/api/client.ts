@@ -158,10 +158,16 @@ export async function attemptRefresh(): Promise<boolean> {
 	}
 }
 
-function request<T>(method: string, path: string, body?: unknown, skipAuth = false): Promise<T> {
+function request<T>(
+	method: string,
+	path: string,
+	body?: unknown,
+	skipAuth = false,
+	extraHeaders?: Record<string, string>
+): Promise<T> {
 	const options: RequestInit = {
 		method,
-		headers: { 'Content-Type': 'application/json' }
+		headers: { 'Content-Type': 'application/json', ...extraHeaders }
 	};
 	if (body !== undefined) {
 		options.body = JSON.stringify(body);
@@ -413,8 +419,13 @@ export const api = {
 	get<T>(path: string, skipAuth = false): Promise<T> {
 		return executeWithRetry<T>(path, { method: 'GET' }, skipAuth);
 	},
-	post<T>(path: string, body?: unknown, skipAuth = false): Promise<T> {
-		return request<T>('POST', path, body, skipAuth);
+	post<T>(
+		path: string,
+		body?: unknown,
+		skipAuth = false,
+		extraHeaders?: Record<string, string>
+	): Promise<T> {
+		return request<T>('POST', path, body, skipAuth, extraHeaders);
 	},
 	put<T>(path: string, body?: unknown): Promise<T> {
 		return request<T>('PUT', path, body);
