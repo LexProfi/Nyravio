@@ -17,6 +17,7 @@
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
 	import type { BackgroundTasksConfig } from '#lib/admin/types.ts';
+	import { modelStore } from '#lib/model/store.svelte.ts';
 	import Spinner from '../Spinner.svelte';
 	import Button from '../Button.svelte';
 
@@ -234,13 +235,14 @@
 
 				<div class="form-row">
 					<label class="form-label" for="bt-local-model">Local task model</label>
-					<input
-						id="bt-local-model"
-						class="form-input"
-						type="text"
-						placeholder="e.g. llama3.2:3b"
-						bind:value={localTaskModel}
-					/>
+					<select id="bt-local-model" class="form-input" bind:value={localTaskModel}>
+						<option value="">System default</option>
+						{#each modelStore.models as m (m.id)}
+							<option value={m.baseModelId ?? m.id}>
+								{m.displayName}{m.baseModelId ? ` (${m.baseModelId})` : ''}
+							</option>
+						{/each}
+					</select>
 					<p class="form-hint">
 						Model used for local background tasks. Leave empty to use the system default.
 					</p>
@@ -248,13 +250,14 @@
 
 				<div class="form-row">
 					<label class="form-label" for="bt-external-model">External task model</label>
-					<input
-						id="bt-external-model"
-						class="form-input"
-						type="text"
-						placeholder="e.g. gpt-4o-mini"
-						bind:value={externalTaskModel}
-					/>
+					<select id="bt-external-model" class="form-input" bind:value={externalTaskModel}>
+						<option value="">System default</option>
+						{#each modelStore.models as m (m.id)}
+							<option value={m.baseModelId ?? m.id}>
+								{m.displayName}{m.baseModelId ? ` (${m.baseModelId})` : ''}
+							</option>
+						{/each}
+					</select>
 					<p class="form-hint">
 						Model used for external API background tasks. Leave empty to use the system default.
 					</p>

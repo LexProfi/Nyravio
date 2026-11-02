@@ -16,6 +16,8 @@ package ai.evacortex.nyravio.llm;
 
 import ai.evacortex.nyravio.agent.AgentOrchestrationConfig;
 import ai.evacortex.nyravio.agent.AgentTaskOrchestrator;
+import ai.evacortex.nyravio.model.ModelRepository;
+import ai.evacortex.nyravio.model.RegisteredModel;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.io.IOException;
 import java.io.InputStream;
@@ -28,6 +30,7 @@ import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -52,6 +55,7 @@ public class CompletionService {
     private final ToolLoopOrchestrator orchestrator;
     private final AgentTaskOrchestrator agentOrchestrator;
     private final AgentOrchestrationConfig agentConfig;
+    private final ModelRepository modelRepository;
     private final HttpClient httpClient;
 
     @Autowired
@@ -62,7 +66,8 @@ public class CompletionService {
                              PromptPipeline pipeline,
                              ToolLoopOrchestrator orchestrator,
                              AgentTaskOrchestrator agentOrchestrator,
-                             AgentOrchestrationConfig agentConfig) {
+                             AgentOrchestrationConfig agentConfig,
+                             ModelRepository modelRepository) {
         this.catalogueService = catalogueService;
         this.router = router;
         this.adapters = adapterList != null
@@ -74,6 +79,7 @@ public class CompletionService {
         this.orchestrator = orchestrator;
         this.agentOrchestrator = agentOrchestrator;
         this.agentConfig = agentConfig;
+        this.modelRepository = modelRepository;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
                 .build();
@@ -89,6 +95,7 @@ public class CompletionService {
                       ToolLoopOrchestrator orchestrator,
                       AgentTaskOrchestrator agentOrchestrator,
                       AgentOrchestrationConfig agentConfig,
+                      ModelRepository modelRepository,
                       HttpClient httpClient) {
         this.catalogueService = catalogueService;
         this.router = router;
@@ -101,6 +108,7 @@ public class CompletionService {
         this.orchestrator = orchestrator;
         this.agentOrchestrator = agentOrchestrator;
         this.agentConfig = agentConfig;
+        this.modelRepository = modelRepository;
         this.httpClient = httpClient;
         log.info("CompletionService initialized with {} adapter(s): {}",
                 adapters.size(), adapters.keySet());
@@ -110,9 +118,11 @@ public class CompletionService {
         String tenantId = TenantContext.require();
         List<ProviderConnection> catalogue = catalogueService.getCatalogue();
 
-        ProviderRoute route = router.resolve(request, catalogue, tenantId)
+        ChatCompletionRequest resolved = resolveModel(request, catalogue, tenantId);
+
+        ProviderRoute route = router.resolve(resolved, catalogue, tenantId)
                 .orElseThrow(() -> new NoProviderConfiguredException(
-                        request.modelIdentifier()));
+                        resolved.modelIdentifier()));
 
         LlmAdapter adapter = adapters.get(route.connection().providerType());
         if (adapter == null) {
@@ -121,7 +131,7 @@ public class CompletionService {
         }
 
         ChatCompletionRequest prepared =
-                pipeline.applyPreDispatch(request, route);
+                pipeline.applyPreDispatch(resolved, route);
 
         log.info("Dispatching completion (model={}, provider={}, connection={})",
                 prepared.modelIdentifier(),
@@ -131,7 +141,7 @@ public class CompletionService {
         ToolDispatchContext toolContext =
                 buildToolContext(route, prepared);
 
-        boolean agentMode = isAgentMode(request) && agentConfig.isEnabled();
+        boolean agentMode = isAgentMode(resolved) && agentConfig.isEnabled();
 
         Flux<StreamEvent> raw = agentMode
                 ? agentOrchestrator.execute(
@@ -199,6 +209,69 @@ public class CompletionService {
                         "Model provider is currently unavailable"));
             }
         }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private ChatCompletionRequest resolveModel(
+            ChatCompletionRequest request,
+            List<ProviderConnection> catalogue,
+            String tenantId) {
+        String modelId = request.modelIdentifier();
+        if (modelId == null || modelId.isBlank()) {
+            return request;
+        }
+        if (modelRepository == null) {
+            return request;
+        }
+
+        // Try to find as registered model by ID
+        Optional<RegisteredModel> registered =
+                modelRepository.findByIdAndTenantId(modelId, tenantId);
+        if (registered.isEmpty()) {
+            // Also try by baseModelId for backwards compatibility
+            registered = modelRepository
+                    .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
+                            tenantId, modelId);
+        }
+        if (registered.isEmpty()) {
+            return request;
+        }
+
+        RegisteredModel model = registered.get();
+        String baseModelId = model.getBaseModelId() != null
+                ? model.getBaseModelId() : modelId;
+
+        // Build routing hints from provider connection if not already present
+        RoutingHints hints = request.routingHints();
+        if (hints == null && model.getProviderConnectionId() != null) {
+            try {
+                int connectionIndex =
+                        Integer.parseInt(model.getProviderConnectionId());
+                ProviderConnection matched = catalogue.stream()
+                        .filter(c -> c.connectionIndex() == connectionIndex)
+                        .findFirst()
+                        .orElse(null);
+                if (matched != null) {
+                    hints = new RoutingHints(
+                            connectionIndex, matched.providerType(),
+                            false, true);
+                }
+            } catch (NumberFormatException ignored) {
+                // providerConnectionId is not a numeric index
+            }
+        }
+
+        return new ChatCompletionRequest(
+                baseModelId,
+                request.messages(),
+                request.streaming(),
+                request.samplingParameters(),
+                request.maxOutputTokens(),
+                request.tools(),
+                request.responseFormat(),
+                request.thinkingBudget(),
+                hints != null ? hints : request.routingHints(),
+                request.metadata(),
+                request.auxiliaryFields());
     }
 
     private static boolean isAgentMode(ChatCompletionRequest request) {

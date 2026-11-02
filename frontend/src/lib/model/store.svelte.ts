@@ -156,14 +156,29 @@ function clearSelection(): void {
 }
 
 function resolveEffectiveModel(): string | undefined {
-	if (autoRoutingEnabled) return undefined;
 	if (selectedModelId && models.some((m) => m.id === selectedModelId)) return selectedModelId;
-	if (personalDefaultModelId && models.some((m) => m.id === personalDefaultModelId)) {
-		return personalDefaultModelId;
+	if (!autoRoutingEnabled) {
+		if (personalDefaultModelId && models.some((m) => m.id === personalDefaultModelId)) {
+			return personalDefaultModelId;
+		}
 	}
 	const tenantDefault = getDefaultModel();
 	if (tenantDefault) return tenantDefault.id;
 	return models.length > 0 ? models[0].id : undefined;
+}
+
+function resolveEffectiveModelInfo(): ModelInfo | null {
+	if (selectedModelId) {
+		const m = models.find((x) => x.id === selectedModelId);
+		if (m) return m;
+	}
+	if (!autoRoutingEnabled && personalDefaultModelId) {
+		const m = models.find((x) => x.id === personalDefaultModelId);
+		if (m) return m;
+	}
+	const tenantDefault = getDefaultModel();
+	if (tenantDefault) return tenantDefault;
+	return models.length > 0 ? models[0] : null;
 }
 
 function setAutoRouting(enabled: boolean): void {
@@ -327,6 +342,7 @@ export const modelStore = {
 	selectModel,
 	clearSelection,
 	resolveEffectiveModel,
+	resolveEffectiveModelInfo,
 	setAutoRouting,
 	setPersonalDefault,
 	clearPersonalDefault,

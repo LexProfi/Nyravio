@@ -96,6 +96,11 @@ export interface CompletionRequest {
 	model?: string;
 	messages: Array<{ role: string; content: string }>;
 	stream: true;
+	model_item?: {
+		connectionIndex?: number;
+		providerType?: string;
+		supportsStreaming?: boolean;
+	};
 	chat_id?: string;
 	file_ids?: string[];
 	auxiliary_fields?: Record<string, string>;

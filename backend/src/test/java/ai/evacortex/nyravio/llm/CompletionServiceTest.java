@@ -67,7 +67,7 @@ class CompletionServiceTest {
         CompletionService service = new CompletionService(
                 catalogueService, router, List.of(), authenticator,
                 new PromptPipeline(List.of()),
-                defaultOrchestrator(), null, null);
+                defaultOrchestrator(), null, null, null);
 
         ChatCompletionRequest request = minimalRequest();
 
@@ -88,7 +88,7 @@ class CompletionServiceTest {
         CompletionService service = new CompletionService(
                 catalogueService, router, List.of(), authenticator,
                 new PromptPipeline(List.of()),
-                defaultOrchestrator(), null, null);
+                defaultOrchestrator(), null, null, null);
 
         assertThatThrownBy(() -> service.complete(minimalRequest()))
                 .isInstanceOf(NoAdapterConfiguredException.class)
@@ -108,7 +108,7 @@ class CompletionServiceTest {
         CompletionService service = new CompletionService(
                 catalogueService, router, List.of(stub), authenticator,
                 new PromptPipeline(List.of()),
-                defaultOrchestrator(), null, null);
+                defaultOrchestrator(), null, null, null);
 
         StepVerifier.create(service.complete(minimalRequest()))
                 .expectNextMatches(event ->
@@ -124,7 +124,7 @@ class CompletionServiceTest {
         CompletionService service = new CompletionService(
                 catalogueService, router, List.of(), authenticator,
                 new PromptPipeline(List.of()),
-                defaultOrchestrator(), null, null);
+                defaultOrchestrator(), null, null, null);
 
         assertThatThrownBy(() -> service.complete(minimalRequest()))
                 .isInstanceOf(IllegalStateException.class);
@@ -135,7 +135,7 @@ class CompletionServiceTest {
         CompletionService service = new CompletionService(
                 catalogueService, router, List.of(), authenticator,
                 new PromptPipeline(List.of()),
-                defaultOrchestrator(), null, null);
+                defaultOrchestrator(), null, null, null);
         assertThat(service).isNotNull();
     }
 
@@ -144,7 +144,7 @@ class CompletionServiceTest {
         CompletionService service = new CompletionService(
                 catalogueService, router, null, authenticator,
                 new PromptPipeline(List.of()),
-                defaultOrchestrator(), null, null);
+                defaultOrchestrator(), null, null, null);
         assertThat(service).isNotNull();
     }
 

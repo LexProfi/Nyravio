@@ -334,8 +334,8 @@ describe('modelStore', () => {
 			await modelStore.loadModels();
 		});
 
-		it('returns undefined in auto mode', () => {
-			expect(modelStore.resolveEffectiveModel()).toBeUndefined();
+		it('returns default model in auto mode', () => {
+			expect(modelStore.resolveEffectiveModel()).toBe('gpt-4o');
 		});
 
 		it('returns selected model when manually selected', () => {

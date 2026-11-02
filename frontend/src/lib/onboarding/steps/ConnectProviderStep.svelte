@@ -17,6 +17,7 @@
 	import { adminApi } from '#lib/admin/api.ts';
 	import type {
 		LlmProviderType,
+		AuthStrategy,
 		ProviderConnectionRequest,
 		ProviderConnectionResponse,
 		ConnectionTestResult
@@ -32,6 +33,7 @@
 		description: string;
 		baseUrl: string;
 		needsKey: boolean;
+		authStrategy: AuthStrategy;
 	};
 
 	const PROVIDERS: ProviderOption[] = [
@@ -40,28 +42,32 @@
 			label: 'OpenAI',
 			description: 'GPT-4o, o1, and compatible APIs',
 			baseUrl: 'https://api.openai.com/v1',
-			needsKey: true
+			needsKey: true,
+			authStrategy: 'BEARER_TOKEN'
 		},
 		{
 			type: 'ANTHROPIC',
 			label: 'Anthropic',
 			description: 'Claude models',
 			baseUrl: 'https://api.anthropic.com',
-			needsKey: true
+			needsKey: true,
+			authStrategy: 'CUSTOM_HEADER'
 		},
 		{
 			type: 'GOOGLE',
 			label: 'Google AI',
 			description: 'Gemini models',
 			baseUrl: 'https://generativelanguage.googleapis.com',
-			needsKey: true
+			needsKey: true,
+			authStrategy: 'BEARER_TOKEN'
 		},
 		{
 			type: 'LOCAL',
 			label: 'Local (Ollama)',
 			description: 'Self-hosted models',
 			baseUrl: 'http://localhost:11434',
-			needsKey: false
+			needsKey: false,
+			authStrategy: 'NONE'
 		}
 	];
 
@@ -100,7 +106,7 @@
 		const req: ProviderConnectionRequest = {
 			providerType: selectedProvider.type,
 			baseUrl: baseUrl.trim(),
-			authStrategy: selectedProvider.needsKey ? 'BEARER_TOKEN' : 'NONE',
+			authStrategy: selectedProvider.authStrategy,
 			enabled: true
 		};
 		if (selectedProvider.needsKey && apiKey.trim()) {

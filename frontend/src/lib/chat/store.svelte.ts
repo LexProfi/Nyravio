@@ -255,10 +255,19 @@ async function sendMessage(
 		auxiliaryFields.web_search_enabled = 'true';
 	}
 
+	const effectiveModel = modelStore.resolveEffectiveModelInfo();
+	const modelItem: CompletionRequest['model_item'] = effectiveModel?.providerConnectionId
+		? {
+				connectionIndex: Number(effectiveModel.providerConnectionId),
+				supportsStreaming: true
+			}
+		: undefined;
+
 	const request: CompletionRequest = {
-		model: modelStore.resolveEffectiveModel(),
+		model: effectiveModel?.id,
 		messages: requestMessages,
 		stream: true as const,
+		model_item: modelItem,
 		chat_id: targetThreadId,
 		file_ids: fileIds && fileIds.length > 0 ? fileIds : undefined,
 		auxiliary_fields: Object.keys(auxiliaryFields).length > 0 ? auxiliaryFields : undefined
@@ -615,10 +624,19 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	const requestMessages = truncated.map((m) => ({ role: m.role, content: m.content }));
 	if (requestMessages.length === 0) throw new Error('No messages to regenerate from');
 
+	const regenModel = modelStore.resolveEffectiveModelInfo();
+	const regenModelItem: CompletionRequest['model_item'] = regenModel?.providerConnectionId
+		? {
+				connectionIndex: Number(regenModel.providerConnectionId),
+				supportsStreaming: true
+			}
+		: undefined;
+
 	const request: CompletionRequest = {
-		model: modelStore.resolveEffectiveModel(),
+		model: regenModel?.id,
 		messages: requestMessages,
 		stream: true as const,
+		model_item: regenModelItem,
 		chat_id: threadId
 	};
 
