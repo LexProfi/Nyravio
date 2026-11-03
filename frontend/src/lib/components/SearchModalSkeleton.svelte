@@ -17,7 +17,8 @@
 </script>
 
 <div class="search-skeleton" aria-hidden="true">
-	{#each { length: 4 } as _}
+	<!-- eslint-disable-next-line @typescript-eslint/no-unused-vars -->
+	{#each { length: 4 } as _, i (i)}
 		<div class="skeleton-row">
 			<Skeleton width="55%" height="14px" />
 			<Skeleton width="90%" height="11px" />

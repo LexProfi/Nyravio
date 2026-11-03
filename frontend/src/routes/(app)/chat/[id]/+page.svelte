@@ -89,8 +89,9 @@
 	const currentThread = $derived(chatStore.threads.find((t) => t.id === data.threadId));
 
 	$effect(() => {
+		const projectId = currentThread?.projectId;
 		if (data.threadId) {
-			corpusStore.loadKnowledgeSources(currentThread?.projectId ?? undefined);
+			untrack(() => corpusStore.loadKnowledgeSources(projectId ?? undefined));
 		}
 	});
 
@@ -105,10 +106,12 @@
 		});
 
 		chatStore.setActiveThread(threadId).then((loaded) => {
-			if (!loaded) {
-				toast.error('Chat thread not found');
-				goto('/');
-			}
+			untrack(() => {
+				if (!loaded) {
+					toast.error('Chat thread not found');
+					goto('/');
+				}
+			});
 		});
 		uploadStore.clearAll();
 		cancelAnimationFrame(searchDebounceTimer);
@@ -118,15 +121,17 @@
 
 		const capturedThreadId = threadId;
 		tick().then(() => {
-			if (data.threadId !== capturedThreadId) return;
-			const saved = scrollPositionStore.restore(capturedThreadId);
-			if (saved && !saved.wasAtBottom && messageContainer) {
-				messageContainer.scrollTop = saved.scrollTop;
-			} else {
-				scrollToBottom();
-			}
-			skipAnimation = false;
-			previousMessageCount = chatStore.messages.length;
+			untrack(() => {
+				if (data.threadId !== capturedThreadId) return;
+				const saved = scrollPositionStore.restore(capturedThreadId);
+				if (saved && !saved.wasAtBottom && messageContainer) {
+					messageContainer.scrollTop = saved.scrollTop;
+				} else {
+					scrollToBottom();
+				}
+				skipAnimation = false;
+				previousMessageCount = chatStore.messages.length;
+			});
 		});
 	});
 

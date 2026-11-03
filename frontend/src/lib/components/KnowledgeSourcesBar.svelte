@@ -14,6 +14,7 @@
  -->
 <script lang="ts">
 	import { slide } from 'svelte/transition';
+	import { resolve } from '$app/paths';
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import { SCOPE_LABELS, type CorpusScope, type KnowledgeSource } from '#lib/corpus/types.ts';
 
@@ -89,7 +90,7 @@
 				transition:slide={{ duration: slideDuration }}
 			>
 				{#each sources as source (source.id)}
-					<a href="/collections/{source.id}" class="knowledge-source-chip">
+					<a href={resolve(`/collections/${source.id}`)} class="knowledge-source-chip">
 						<span class="scope-dot {scopeClass(source.scope)}"></span>
 						<span class="source-name">{source.name}</span>
 						<span class="scope-label">{SCOPE_LABELS[source.scope]}</span>

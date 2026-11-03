@@ -150,7 +150,6 @@
 </script>
 
 {#if open}
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		class="search-backdrop"
 		onclick={handleClose}
@@ -205,7 +204,7 @@
 					aria-label="Filter by project"
 				>
 					<option value="">All projects</option>
-					{#each availableProjects as project}
+					{#each availableProjects as project (project.id)}
 						<option value={project.id}>{project.name}</option>
 					{/each}
 				</select>
@@ -244,6 +243,7 @@
 					>
 						<div class="result-title">{result.title || 'Untitled conversation'}</div>
 						<div class="result-snippet">
+							<!-- eslint-disable-next-line svelte/no-at-html-tags -->
 							{@html highlightSnippet(result.snippet, searchStore.query)}
 						</div>
 						<div class="result-meta">

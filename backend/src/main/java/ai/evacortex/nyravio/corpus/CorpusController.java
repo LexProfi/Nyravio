@@ -326,7 +326,7 @@ public class CorpusController {
                 corpusId, fileId, pageable)
                 .map(c -> new DocumentChunkResponse(
                         c.getId(), c.getChunkIndex(), c.getTextContent(),
-                        c.getTextContent() != null ? c.getTextContent().length() : 0));
+                        c.getCharLength()));
         return ResponseEntity.ok(page);
     }
 

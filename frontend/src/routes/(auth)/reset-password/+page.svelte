@@ -15,6 +15,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { onDestroy } from 'svelte';
 	import Button from '#lib/components/Button.svelte';
 	import Input from '#lib/components/Input.svelte';
@@ -108,7 +109,7 @@
 			</p>
 		</div>
 		<div class="reset-actions">
-			<a href="/forgot-password" class="back-link">Request a new link</a>
+			<a href={resolve('/forgot-password')} class="back-link">Request a new link</a>
 		</div>
 	</div>
 {:else if success}
@@ -136,7 +137,7 @@
 			</p>
 		</div>
 		<div class="reset-actions">
-			<a href="/login" class="back-link">Sign in now</a>
+			<a href={resolve('/login')} class="back-link">Sign in now</a>
 		</div>
 	</div>
 {:else}
@@ -188,7 +189,7 @@
 		</form>
 
 		<div class="reset-actions">
-			<a href="/login" class="back-link">Back to sign in</a>
+			<a href={resolve('/login')} class="back-link">Back to sign in</a>
 		</div>
 	</div>
 {/if}

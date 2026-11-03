@@ -14,7 +14,7 @@
  */
 
 // @vitest-environment jsdom
-import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/svelte';
 
 vi.mock('#lib/auth/service.svelte.ts', () => ({

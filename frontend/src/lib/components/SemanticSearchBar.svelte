@@ -128,7 +128,7 @@
 	{#if showDropdown && corpusStore.recentSearches.length > 0 && !inputValue}
 		<div class="semantic-search-recents" role="list" aria-label="Recent searches">
 			<span class="recents-label">Recent searches</span>
-			{#each corpusStore.recentSearches as q}
+			{#each corpusStore.recentSearches as q (q)}
 				<button type="button" class="recent-item" role="listitem" onclick={() => executeSearch(q)}>
 					<svg
 						width="12"
@@ -168,6 +168,7 @@
 							{RELEVANCE_LABELS[relevanceTier(hit.similarity)]}
 						</span>
 					</div>
+					<!-- eslint-disable-next-line svelte/no-at-html-tags -->
 					<p class="hit-excerpt">{@html highlightSnippet(hit.textContent, inputValue)}</p>
 				</button>
 			{/each}

@@ -15,6 +15,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Button from '#lib/components/Button.svelte';
 	import Input from '#lib/components/Input.svelte';
@@ -331,7 +332,7 @@
 			/>
 
 			<div class="forgot-password-row">
-				<a href="/forgot-password" class="forgot-password-link">Forgot password?</a>
+				<a href={resolve('/forgot-password')} class="forgot-password-link">Forgot password?</a>
 			</div>
 
 			<Button type="submit" variant="primary" fullWidth {loading} disabled={!canSubmit}>

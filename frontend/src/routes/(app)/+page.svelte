@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
@@ -29,7 +29,8 @@
 
 	$effect(() => {
 		const ctx = projectStore.activeContext;
-		corpusStore.loadKnowledgeSources(ctx.type === 'project' ? ctx.projectId : undefined);
+		const projectId = ctx.type === 'project' ? ctx.projectId : undefined;
+		untrack(() => corpusStore.loadKnowledgeSources(projectId));
 	});
 
 	onMount(() => {

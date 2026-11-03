@@ -118,7 +118,7 @@ describe('RegisterModelStep', () => {
 			id: 'm1',
 			displayName: 'GPT-4o',
 			baseModelId: 'gpt-4o'
-		} as any);
+		} as unknown as Awaited<ReturnType<typeof adminApi.createModel>>);
 
 		const oncontinue = vi.fn();
 		render(RegisterModelStep, { props: { oncontinue } });

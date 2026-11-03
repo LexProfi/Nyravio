@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import Button from '#lib/components/Button.svelte';
 	import Input from '#lib/components/Input.svelte';
 	import { api } from '#lib/api/client.ts';
@@ -72,7 +73,7 @@
 		</div>
 
 		<div class="reset-actions">
-			<a href="/login" class="back-link">Back to sign in</a>
+			<a href={resolve('/login')} class="back-link">Back to sign in</a>
 		</div>
 	</div>
 {:else}
@@ -110,7 +111,7 @@
 		</form>
 
 		<div class="reset-actions">
-			<a href="/login" class="back-link">Back to sign in</a>
+			<a href={resolve('/login')} class="back-link">Back to sign in</a>
 		</div>
 	</div>
 {/if}

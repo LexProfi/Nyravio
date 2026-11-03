@@ -16,6 +16,7 @@
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
+	import { HttpError } from '#lib/api/types.ts';
 	import type { PersonalMemoryConfig } from '#lib/admin/types.ts';
 	import Spinner from '../Spinner.svelte';
 	import Button from '../Button.svelte';
@@ -73,7 +74,7 @@
 			const entry = await adminApi.getConfig<PersonalMemoryConfig>(CONFIG_KEY);
 			applyValues(entry.value);
 		} catch (err: unknown) {
-			if (err instanceof Error && err.message.includes('404')) {
+			if (err instanceof HttpError && err.status === 404) {
 				applyValues(DEFAULTS);
 			} else {
 				loadError = err instanceof Error ? err.message : 'Failed to load configuration';

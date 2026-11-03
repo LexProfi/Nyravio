@@ -31,7 +31,6 @@
 	import ShortcutsPanel from '#lib/components/ShortcutsPanel.svelte';
 	import CommandPalette from '#lib/components/CommandPalette.svelte';
 	import SearchModal from '#lib/components/SearchModal.svelte';
-	import { searchStore } from '#lib/search/store.svelte.ts';
 	import { commandStore } from '#lib/palette/commands.svelte.ts';
 	import { paletteHistoryStore } from '#lib/palette/history.svelte.ts';
 	import { themeStore } from '#lib/theme/store.svelte.ts';

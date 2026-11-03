@@ -28,7 +28,6 @@
 	let corpora = $state<Corpus[]>([]);
 	let loading = $state(true);
 	let error = $state('');
-	let totalElements = $state(0);
 	let totalPages = $state(0);
 	let currentPage = $state(0);
 	const pageSize = 20;
@@ -57,7 +56,6 @@
 				search: searchInput || undefined
 			});
 			corpora = result.content;
-			totalElements = result.totalElements;
 			totalPages = result.totalPages;
 			currentPage = result.number;
 		} catch (err) {

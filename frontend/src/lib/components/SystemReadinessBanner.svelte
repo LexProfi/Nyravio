@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { authService } from '#lib/auth/service.svelte.ts';
 
 	const DISMISS_KEY = 'nyravio_readiness_dismissed';
@@ -47,7 +48,8 @@
 			{#if isAdmin}
 				<p class="banner-text">
 					No AI models are available yet.
-					<a href="/settings" class="banner-link">Connect a provider in Settings</a> to start chatting.
+					<a href={resolve('/settings')} class="banner-link">Connect a provider in Settings</a> to start
+					chatting.
 				</p>
 			{:else}
 				<p class="banner-text">

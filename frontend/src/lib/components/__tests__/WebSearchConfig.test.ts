@@ -16,6 +16,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/svelte';
+import { HttpError } from '#lib/api/types.ts';
 
 vi.mock('#lib/admin/api.ts', () => ({
 	adminApi: {
@@ -78,7 +79,9 @@ describe('WebSearchConfig', () => {
 	});
 
 	it('falls back to defaults on 404', async () => {
-		vi.mocked(adminApi.getConfig).mockRejectedValue(new Error('404 Not Found'));
+		vi.mocked(adminApi.getConfig).mockRejectedValue(
+			new HttpError(404, { status: 404, message: 'Not Found' })
+		);
 		render(WebSearchConfig);
 		await waitFor(() => {
 			expect(screen.getByLabelText('Web search enabled')).toBeTruthy();
