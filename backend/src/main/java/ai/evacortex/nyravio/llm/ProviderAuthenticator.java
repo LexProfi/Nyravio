@@ -41,7 +41,7 @@ public class ProviderAuthenticator {
 
     private void applyAuth(HttpRequest.Builder builder,
                            ProviderConnection connection) {
-        switch (connection.authStrategy()) {
+        switch (effectiveStrategy(connection)) {
             case BEARER_TOKEN, CLOUD_KEY_VERSIONED ->
                     builder.header(AUTHORIZATION,
                             BEARER_PREFIX + connection.credential());
@@ -50,5 +50,13 @@ public class ProviderAuthenticator {
                             connection.credential());
             case NONE -> { }
         }
+    }
+
+    private static AuthStrategy effectiveStrategy(ProviderConnection connection) {
+        if (connection.providerType() == ProviderType.ANTHROPIC
+                && connection.authStrategy() == AuthStrategy.BEARER_TOKEN) {
+            return AuthStrategy.CUSTOM_HEADER;
+        }
+        return connection.authStrategy();
     }
 }

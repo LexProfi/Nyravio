@@ -14,6 +14,7 @@
  -->
 <script lang="ts">
 	import { modelStore } from '#lib/model/store.svelte.ts';
+	import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
 	import Button from '#lib/components/Button.svelte';
 
 	let { oncontinue }: { oncontinue: () => void } = $props();
@@ -30,6 +31,8 @@
 	function handleContinue() {
 		if (selectedId) {
 			modelStore.selectModel(selectedId);
+			modelStore.setPersonalDefault(selectedId);
+			preferencesStore.update({ personalDefaultModelId: selectedId });
 		}
 		oncontinue();
 	}

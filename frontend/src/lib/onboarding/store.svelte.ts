@@ -15,6 +15,7 @@
 
 import { chatStore } from '#lib/chat/store.svelte.ts';
 import { authService } from '#lib/auth/service.svelte.ts';
+import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
 import {
 	ONBOARDING_STEPS,
 	ADMIN_ONLY_STEPS,
@@ -156,6 +157,7 @@ function skipAll(): void {
 	isActive = false;
 	persistProgress();
 	markCompleted();
+	persistDefaultPreferences();
 }
 
 function completeStep(step: OnboardingStep): void {
@@ -168,6 +170,18 @@ function completeOnboarding(): void {
 	isActive = false;
 	persistProgress();
 	markCompleted();
+	persistDefaultPreferences();
+}
+
+function persistDefaultPreferences(): void {
+	if (preferencesStore.preferences.verbosity == null) {
+		preferencesStore.update({
+			autoRoutingEnabled: true,
+			verbosity: 'BALANCED',
+			formality: 'NEUTRAL',
+			codeStyle: 'STANDARD'
+		});
+	}
 }
 
 function restartOnboarding(): void {

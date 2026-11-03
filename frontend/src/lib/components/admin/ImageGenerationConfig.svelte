@@ -217,16 +217,10 @@
 
 				<div class="form-row">
 					<label class="form-label" for="ig-provider">Default provider</label>
-					<input
-						id="ig-provider"
-						class="form-input"
-						type="text"
-						placeholder="openai"
-						bind:value={defaultProvider}
-					/>
-					<p class="form-hint">
-						Provider used for image generation requests. Must match a configured provider adapter.
-					</p>
+					<select id="ig-provider" class="form-input" bind:value={defaultProvider}>
+						<option value="openai">OpenAI (DALL·E)</option>
+					</select>
+					<p class="form-hint">Provider used for image generation requests.</p>
 				</div>
 			</div>
 

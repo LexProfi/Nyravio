@@ -95,6 +95,10 @@ public class CompletionController {
         } catch (NyravioException e) {
             log.warn("Completion request failed: {}", e.getMessage());
             return errorStream(e.getMessage());
+        } catch (Exception e) {
+            log.error("Unexpected completion error [correlationId={}]: {}",
+                    correlationId, e.getMessage(), e);
+            return errorStream("Completion failed: " + e.getMessage());
         }
 
         events = chatCompletionHandler.wrapWithPersistence(

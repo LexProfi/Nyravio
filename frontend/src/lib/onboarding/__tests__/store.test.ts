@@ -36,6 +36,22 @@ vi.mock('#lib/auth/service.svelte.ts', () => ({
 	}
 }));
 
+vi.mock('#lib/stores/preferences.svelte.ts', () => ({
+	preferencesStore: {
+		preferences: {
+			verbosity: null,
+			formality: null,
+			codeStyle: null,
+			autoRoutingEnabled: null,
+			personalDefaultModelId: null,
+			customInstructions: null,
+			preferredResponseLanguage: null,
+			maxCustomInstructionsLength: 2000
+		},
+		update: vi.fn()
+	}
+}));
+
 const { onboardingStore } = await import('../store.svelte.ts');
 
 describe('onboardingStore', () => {

@@ -166,26 +166,30 @@ async function loadThreads(): Promise<void> {
 	}
 }
 
-async function loadMessages(threadId: string, force = false): Promise<void> {
-	if (!force && messagesCache.has(threadId)) return;
+async function loadMessages(threadId: string, force = false): Promise<boolean> {
+	if (!force && messagesCache.has(threadId)) return true;
 	isLoadingMessages = true;
 	try {
 		const response = await api.get<PageResponse<ChatMessage>>(
 			`/api/threads/${threadId}/messages?page=0&size=200&sort=createdAt,asc`
 		);
 		messagesCache.set(threadId, hydrateToolResults(response.content));
+		return true;
 	} catch {
-		// do not cache failures — allow retry on next navigation
+		return false;
 	} finally {
 		isLoadingMessages = false;
 	}
 }
 
-async function setActiveThread(threadId: string): Promise<void> {
+async function setActiveThread(threadId: string): Promise<boolean> {
 	activeThreadId = threadId;
 	followUpSuggestions = [];
-	await loadMessages(threadId);
-	artifactStore.loadArtifacts(threadId);
+	const loaded = await loadMessages(threadId);
+	if (loaded) {
+		artifactStore.loadArtifacts(threadId);
+	}
+	return loaded;
 }
 
 async function createThread(projectId?: string): Promise<ThreadSummary> {

@@ -480,7 +480,10 @@
 		>
 			<div class="section-header-text">
 				<h3 class="section-title">Context Engine</h3>
-				<p class="section-desc">View context assembly telemetry and performance metrics</p>
+				<p class="section-desc">
+					Context assembly telemetry and performance metrics. Engine settings are configured in
+					application.yml.
+				</p>
 			</div>
 			<svg
 				width="16"

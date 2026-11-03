@@ -40,6 +40,7 @@
 	import { errorStore } from '#lib/errors/store.svelte.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { RateLimitError } from '#lib/api/types.ts';
+	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 
 	let { data } = $props();
@@ -103,7 +104,12 @@
 			}
 		});
 
-		chatStore.setActiveThread(threadId);
+		chatStore.setActiveThread(threadId).then((loaded) => {
+			if (!loaded) {
+				toast.error('Chat thread not found');
+				goto('/');
+			}
+		});
 		uploadStore.clearAll();
 		cancelAnimationFrame(searchDebounceTimer);
 		chatSearchStore.close();

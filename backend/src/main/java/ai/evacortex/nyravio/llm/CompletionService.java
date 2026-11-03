@@ -240,9 +240,9 @@ public class CompletionService {
         String baseModelId = model.getBaseModelId() != null
                 ? model.getBaseModelId() : modelId;
 
-        // Build routing hints from provider connection if not already present
+        // Build authoritative routing hints from model's provider connection
         RoutingHints hints = request.routingHints();
-        if (hints == null && model.getProviderConnectionId() != null) {
+        if (model.getProviderConnectionId() != null) {
             try {
                 int connectionIndex =
                         Integer.parseInt(model.getProviderConnectionId());
@@ -253,7 +253,8 @@ public class CompletionService {
                 if (matched != null) {
                     hints = new RoutingHints(
                             connectionIndex, matched.providerType(),
-                            false, true);
+                            hints != null && hints.localFirst(),
+                            hints == null || hints.supportsStreaming());
                 }
             } catch (NumberFormatException ignored) {
                 // providerConnectionId is not a numeric index

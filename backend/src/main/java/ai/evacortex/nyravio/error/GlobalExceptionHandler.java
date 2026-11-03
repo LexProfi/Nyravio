@@ -34,6 +34,7 @@ import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
@@ -170,6 +171,14 @@ public class GlobalExceptionHandler {
                                                               HttpServletRequest request) {
         return respond(HttpStatus.CONTENT_TOO_LARGE, "File size exceeds the maximum allowed limit",
                 request, null, null);
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ErrorResponse> handleNotReadable(HttpMessageNotReadableException ex,
+                                                            HttpServletRequest request) {
+        log.warn("Malformed request body [correlationId={}]: {}",
+                request.getAttribute(CorrelationFilter.ATTRIBUTE), ex.getMessage());
+        return respond(HttpStatus.BAD_REQUEST, "Malformed request body", request, null, null);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
