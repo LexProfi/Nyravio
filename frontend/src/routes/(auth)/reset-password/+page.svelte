@@ -109,7 +109,7 @@
 			</p>
 		</div>
 		<div class="reset-actions">
-			<a href={resolve('/forgot-password')} class="back-link">Request a new link</a>
+			<a href={resolve('/(auth)/forgot-password')} class="back-link">Request a new link</a>
 		</div>
 	</div>
 {:else if success}
@@ -137,7 +137,7 @@
 			</p>
 		</div>
 		<div class="reset-actions">
-			<a href={resolve('/login')} class="back-link">Sign in now</a>
+			<a href={resolve('/(auth)/login')} class="back-link">Sign in now</a>
 		</div>
 	</div>
 {:else}
@@ -189,7 +189,7 @@
 		</form>
 
 		<div class="reset-actions">
-			<a href={resolve('/login')} class="back-link">Back to sign in</a>
+			<a href={resolve('/(auth)/login')} class="back-link">Back to sign in</a>
 		</div>
 	</div>
 {/if}

@@ -73,7 +73,7 @@
 		</div>
 
 		<div class="reset-actions">
-			<a href={resolve('/login')} class="back-link">Back to sign in</a>
+			<a href={resolve('/(auth)/login')} class="back-link">Back to sign in</a>
 		</div>
 	</div>
 {:else}
@@ -111,7 +111,7 @@
 		</form>
 
 		<div class="reset-actions">
-			<a href={resolve('/login')} class="back-link">Back to sign in</a>
+			<a href={resolve('/(auth)/login')} class="back-link">Back to sign in</a>
 		</div>
 	</div>
 {/if}

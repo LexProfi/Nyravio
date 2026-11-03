@@ -90,7 +90,10 @@
 				transition:slide={{ duration: slideDuration }}
 			>
 				{#each sources as source (source.id)}
-					<a href={resolve(`/collections/${source.id}`)} class="knowledge-source-chip">
+					<a
+						href={resolve('/(app)/collections/[id]', { id: source.id })}
+						class="knowledge-source-chip"
+					>
 						<span class="scope-dot {scopeClass(source.scope)}"></span>
 						<span class="source-name">{source.name}</span>
 						<span class="scope-label">{SCOPE_LABELS[source.scope]}</span>

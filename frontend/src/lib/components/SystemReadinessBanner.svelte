@@ -48,8 +48,8 @@
 			{#if isAdmin}
 				<p class="banner-text">
 					No AI models are available yet.
-					<a href={resolve('/settings')} class="banner-link">Connect a provider in Settings</a> to start
-					chatting.
+					<a href={resolve('/(app)/settings')} class="banner-link">Connect a provider in Settings</a
+					> to start chatting.
 				</p>
 			{:else}
 				<p class="banner-text">

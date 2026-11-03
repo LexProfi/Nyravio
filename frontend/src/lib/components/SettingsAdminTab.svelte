@@ -481,8 +481,8 @@
 			<div class="section-header-text">
 				<h3 class="section-title">Context Engine</h3>
 				<p class="section-desc">
-					Context assembly telemetry and performance metrics. Engine settings are configured in
-					application.yml.
+					Context assembly telemetry and performance metrics. The engine is enabled by default and
+					manages token budgets, compression thresholds, and content prioritization.
 				</p>
 			</div>
 			<svg

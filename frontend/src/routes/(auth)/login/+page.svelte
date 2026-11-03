@@ -332,7 +332,9 @@
 			/>
 
 			<div class="forgot-password-row">
-				<a href={resolve('/forgot-password')} class="forgot-password-link">Forgot password?</a>
+				<a href={resolve('/(auth)/forgot-password')} class="forgot-password-link"
+					>Forgot password?</a
+				>
 			</div>
 
 			<Button type="submit" variant="primary" fullWidth {loading} disabled={!canSubmit}>

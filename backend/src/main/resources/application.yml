@@ -65,7 +65,7 @@ nyravio:
     discovery-timeout-seconds: 10
     connect-timeout-seconds: 5
   context-engine:
-    enabled: false
+    enabled: true
     total-context-budget: 128000
     reserved-output-budget: 4096
     recent-history-turn-limit: 20

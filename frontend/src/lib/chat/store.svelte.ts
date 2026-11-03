@@ -501,9 +501,13 @@ async function sendMessage(
 		}
 	};
 
-	streamCompletion(request, callbacks, abortController.signal).then(() => {
-		finalizeStream();
-	});
+	streamCompletion(request, callbacks, abortController.signal)
+		.then(() => {
+			finalizeStream();
+		})
+		.catch((err) => {
+			callbacks.onError(err instanceof Error ? err : new Error(String(err)));
+		});
 
 	return capturedThreadId;
 }
@@ -835,9 +839,13 @@ async function regenerateFrom(messageId: string): Promise<void> {
 		}
 	};
 
-	streamCompletion(request, callbacks, abortController.signal).then(() => {
-		finalizeRegeneration();
-	});
+	streamCompletion(request, callbacks, abortController.signal)
+		.then(() => {
+			finalizeRegeneration();
+		})
+		.catch((err) => {
+			callbacks.onError(err instanceof Error ? err : new Error(String(err)));
+		});
 }
 
 async function editAndResend(messageId: string, newContent: string): Promise<string> {
