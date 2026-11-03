@@ -102,31 +102,26 @@
 			if (prevThreadId && prevThreadId !== threadId && messageContainer) {
 				scrollPositionStore.save(prevThreadId, messageContainer.scrollTop, isAtBottom);
 			}
-		});
 
-		chatStore
-			.setActiveThread(threadId)
-			.then((loaded) => {
-				untrack(() => {
+			chatStore
+				.setActiveThread(threadId)
+				.then((loaded) => {
 					if (!loaded) {
 						toast.error('Chat thread not found');
 					}
-				});
-			})
-			.catch(() => {
-				untrack(() => {
+				})
+				.catch(() => {
 					toast.error('Failed to load chat thread');
 				});
-			});
-		uploadStore.clearAll();
-		cancelAnimationFrame(searchDebounceTimer);
-		chatSearchStore.close();
-		unreadCount = 0;
-		skipAnimation = true;
 
-		const capturedThreadId = threadId;
-		tick().then(() => {
-			untrack(() => {
+			uploadStore.clearAll();
+			cancelAnimationFrame(searchDebounceTimer);
+			chatSearchStore.close();
+			unreadCount = 0;
+			skipAnimation = true;
+
+			const capturedThreadId = threadId;
+			tick().then(() => {
 				if (data.threadId !== capturedThreadId) return;
 				const saved = scrollPositionStore.restore(capturedThreadId);
 				if (saved && !saved.wasAtBottom && messageContainer) {

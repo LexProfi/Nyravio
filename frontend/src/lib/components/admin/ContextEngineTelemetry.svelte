@@ -121,11 +121,11 @@
 		return `${(ratio * 100).toFixed(1)}%`;
 	}
 
-	function formatTokens(n: number): string {
-		return n.toLocaleString();
+	function formatTokens(n: number | null | undefined): string {
+		return (n ?? 0).toLocaleString();
 	}
 
-	function pressureColor(mode: PressureMode): string {
+	function pressureColor(mode: PressureMode | null | undefined): string {
 		switch (mode) {
 			case 'NORMAL':
 				return 'var(--color-feedback-success-fg)';
@@ -135,6 +135,8 @@
 				return 'var(--color-feedback-error-fg)';
 			case 'EMERGENCY':
 				return 'var(--color-interactive-destructive)';
+			default:
+				return 'var(--color-text-secondary)';
 		}
 	}
 
@@ -213,7 +215,7 @@
 			</tr>
 		</thead>
 		<tbody>
-			{#each items as record (record.correlationId)}
+			{#each items as record, recIdx (`${record.correlationId ?? recIdx}`)}
 				{@const isExpanded = expandedRows.has(record.correlationId)}
 				<tr
 					class="record-row"
@@ -263,7 +265,7 @@
 									>
 								</div>
 
-								{#if record.classDecisions.length > 0}
+								{#if (record.classDecisions ?? []).length > 0}
 									<table class="decisions-table">
 										<thead>
 											<tr>
@@ -276,7 +278,7 @@
 											</tr>
 										</thead>
 										<tbody>
-											{#each record.classDecisions as decision (decision.contentClass)}
+											{#each record.classDecisions ?? [] as decision, decIdx (`${decision.contentClass}-${decIdx}`)}
 												<tr class:excluded={!decision.included}>
 													<td class="cell-class">
 														{CLASS_LABELS[decision.contentClass] ?? decision.contentClass}

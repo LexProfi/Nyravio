@@ -210,6 +210,7 @@ async function refreshThreadTitle(threadId: string): Promise<void> {
 
 function appendMessage(threadId: string, message: ChatMessage): void {
 	const existing = messagesCache.get(threadId) ?? [];
+	if (existing.some((m) => m.id === message.id)) return;
 	messagesCache.set(threadId, [...existing, message]);
 }
 

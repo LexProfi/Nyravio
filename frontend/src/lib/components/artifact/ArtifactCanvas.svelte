@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { artifactStore } from '#lib/artifact/store.svelte.ts';
 	import type { ArtifactSummary, StreamingArtifact } from '#lib/artifact/store.svelte.ts';
 	import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
@@ -121,8 +121,8 @@
 			loadError = false;
 			return;
 		}
-		// Persisted artifact — check cache first
-		const cached = artifactStore.getActiveArtifactContent();
+		// Persisted artifact — check cache (untracked to avoid re-triggering on other cache writes)
+		const cached = untrack(() => artifactStore.getActiveArtifactContent());
 		if (cached !== null) {
 			loadedContent = cached;
 			loadError = false;
@@ -133,13 +133,15 @@
 		loadError = false;
 		let cancelled = false;
 		const fetchId = entry.artifactId;
-		artifactStore.loadArtifactContent(fetchId).then((result) => {
-			if (cancelled) return;
-			if (result !== null) {
-				loadedContent = result;
-			} else {
-				loadError = true;
-			}
+		untrack(() => {
+			artifactStore.loadArtifactContent(fetchId).then((result) => {
+				if (cancelled) return;
+				if (result !== null) {
+					loadedContent = result;
+				} else {
+					loadError = true;
+				}
+			});
 		});
 		return () => {
 			cancelled = true;
