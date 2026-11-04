@@ -720,7 +720,7 @@
 	.message-list {
 		flex: 1;
 		overflow-y: auto;
-		padding: var(--space-4) 0;
+		padding: var(--space-4);
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-4);
@@ -734,6 +734,21 @@
 		max-width: 768px;
 		margin: 0 auto;
 		padding: 0 var(--space-4);
+	}
+
+	/* Align composer with messages — matching horizontal padding + max-width */
+	.chat-column :global(.composer) {
+		padding-left: var(--space-4);
+		padding-right: var(--space-4);
+	}
+
+	.chat-column :global(.composer .composer-row),
+	.chat-column :global(.composer .slash-overlay),
+	.chat-column :global(.composer .system-injection-indicator),
+	.chat-column :global(.composer .attachment-strip) {
+		max-width: 768px;
+		margin-left: auto;
+		margin-right: auto;
 	}
 
 	.sr-only {

@@ -417,7 +417,7 @@
 	}
 
 	.sidebar {
-		--sidebar-width: 280px;
+		--sidebar-width: 336px;
 		display: flex;
 		flex-direction: column;
 		width: var(--sidebar-width);
