@@ -321,8 +321,8 @@
 		<svg
 			class="trigger-chevron"
 			class:open
-			width="14"
-			height="14"
+			width="12"
+			height="12"
 			viewBox="0 0 24 24"
 			fill="none"
 			stroke="currentColor"
@@ -723,30 +723,28 @@
 	.picker-trigger {
 		display: flex;
 		align-items: center;
-		gap: var(--space-1_5);
-		padding: var(--space-1_5) var(--space-2_5);
-		border: 1px solid var(--color-border-default);
+		gap: var(--space-1);
+		padding: var(--space-1) var(--space-2);
+		border: none;
 		border-radius: var(--radius-md);
-		background: var(--color-surface-elevated);
+		background: transparent;
 		color: var(--color-text-primary);
 		font-family: var(--font-sans);
-		font-size: var(--font-size-sm);
+		font-size: var(--font-size-xs);
+		font-weight: var(--font-weight-medium);
 		cursor: pointer;
-		min-height: var(--space-11);
-		max-width: 220px;
-		transition:
-			border-color var(--duration-fast) var(--ease-out),
-			background-color var(--duration-fast) var(--ease-out);
+		min-height: var(--space-8);
+		max-width: 180px;
+		transition: background-color var(--duration-fast) var(--ease-out);
 	}
 
 	.picker-trigger:hover {
-		border-color: var(--color-border-focus);
 		background: var(--color-state-hover-bg);
 	}
 
 	.picker-trigger:focus-visible {
 		outline: 2px solid var(--color-border-focus);
-		outline-offset: 2px;
+		outline-offset: -2px;
 	}
 
 	.trigger-label {
@@ -759,14 +757,15 @@
 
 	.auto-badge {
 		flex-shrink: 0;
-		font-size: 10px;
+		font-size: 9px;
 		font-weight: var(--font-weight-semibold);
 		color: var(--color-accent);
-		padding: 1px var(--space-1_5);
+		padding: 0 var(--space-1);
 		background: var(--color-accent-subtle-bg);
 		border-radius: var(--radius-full);
 		letter-spacing: var(--letter-spacing-wide);
 		text-transform: uppercase;
+		line-height: 1.5;
 	}
 
 	.trigger-chevron {
@@ -783,7 +782,7 @@
 		position: absolute;
 		top: calc(100% + var(--space-1));
 		left: 0;
-		width: 320px;
+		width: 288px;
 		max-height: 400px;
 		display: flex;
 		flex-direction: column;
