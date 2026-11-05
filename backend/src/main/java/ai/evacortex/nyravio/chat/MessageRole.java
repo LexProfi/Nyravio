@@ -14,9 +14,26 @@
  */
 package ai.evacortex.nyravio.chat;
 
+import java.util.Locale;
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonValue;
+
 public enum MessageRole {
     USER,
     ASSISTANT,
     SYSTEM,
-    TOOL
+    TOOL;
+
+    @JsonValue
+    public String toJsonValue() {
+        return name().toLowerCase(Locale.ROOT);
+    }
+
+    @JsonCreator
+    public static MessageRole fromJsonValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        return valueOf(value.toUpperCase(Locale.ROOT));
+    }
 }

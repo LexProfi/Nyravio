@@ -173,7 +173,11 @@ async function loadMessages(threadId: string, force = false): Promise<boolean> {
 		const response = await api.get<PageResponse<ChatMessage>>(
 			`/api/threads/${threadId}/messages?page=0&size=200&sort=createdAt,asc`
 		);
-		messagesCache.set(threadId, hydrateToolResults(response.content));
+		const normalized = response.content.map((m) => ({
+			...m,
+			role: m.role.toLowerCase() as ChatMessage['role']
+		}));
+		messagesCache.set(threadId, hydrateToolResults(normalized));
 		return true;
 	} catch {
 		return false;

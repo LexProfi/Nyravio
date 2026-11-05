@@ -185,9 +185,10 @@ public class CompletionService {
                             route.connection().providerType(),
                             route.connection().connectionIndex(),
                             errorBody);
+                    String detail = extractProviderErrorDetail(
+                            response.statusCode(), errorBody);
                     return Flux.just(new StreamEvent.FinishEvent(
-                            FinishReason.ERROR,
-                            "Model provider returned an error"));
+                            FinishReason.ERROR, detail));
                 }
 
                 return adapter.translateStream(route, response.body());
@@ -301,6 +302,49 @@ public class CompletionService {
         if (customHeaders != null) {
             customHeaders.forEach(builder::header);
         }
+    }
+
+    private String extractProviderErrorDetail(int statusCode,
+                                                String errorBody) {
+        String parsed = parseProviderMessage(errorBody);
+        if (parsed != null) {
+            return parsed;
+        }
+        return switch (statusCode) {
+            case 401 -> "Authentication failed — check your API key";
+            case 402 -> "Insufficient credits or payment required";
+            case 403 -> "Access denied by the model provider";
+            case 404 -> "Model or endpoint not found at the provider";
+            case 429 -> "Rate limit exceeded — please wait and try again";
+            case 500, 502, 503 -> "Model provider is temporarily unavailable";
+            default -> "Model provider returned HTTP " + statusCode;
+        };
+    }
+
+    private String parseProviderMessage(String errorBody) {
+        if (errorBody == null || errorBody.isBlank()) {
+            return null;
+        }
+        String extracted = extractJsonStringField(errorBody, "message");
+        return (extracted != null && !extracted.isBlank()) ? extracted : null;
+    }
+
+    private String extractJsonStringField(String json, String field) {
+        String key = "\"" + field + "\"";
+        int idx = json.indexOf(key);
+        if (idx < 0) return null;
+        int colon = json.indexOf(':', idx + key.length());
+        if (colon < 0) return null;
+        int quote = json.indexOf('"', colon + 1);
+        if (quote < 0) return null;
+        int end = quote + 1;
+        while (end < json.length()) {
+            char c = json.charAt(end);
+            if (c == '"') return json.substring(quote + 1, end);
+            if (c == '\\') end++; // skip escaped char
+            end++;
+        }
+        return null;
     }
 
     private String readErrorBody(InputStream body) {
