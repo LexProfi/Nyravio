@@ -573,8 +573,6 @@
 	.composer {
 		display: flex;
 		flex-direction: column;
-		border-top: 1px solid var(--color-border-subtle);
-		background: var(--color-surface);
 	}
 
 	.composer.disabled {

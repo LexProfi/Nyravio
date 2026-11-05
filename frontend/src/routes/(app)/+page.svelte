@@ -132,17 +132,17 @@
 
 	.new-chat-sources {
 		width: 100%;
-		max-width: 640px;
+		max-width: 48rem;
 	}
 
 	.new-chat-composer {
 		width: 100%;
-		max-width: 640px;
+		max-width: 48rem;
 	}
 
 	@media (max-width: 767px) {
 		.new-chat {
-			justify-content: center;
+			padding: var(--space-3);
 			padding-bottom: env(safe-area-inset-bottom, var(--space-2));
 		}
 

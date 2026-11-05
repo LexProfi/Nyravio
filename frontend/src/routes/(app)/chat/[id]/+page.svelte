@@ -465,99 +465,103 @@
 					sources={corpusStore.knowledgeSources}
 					loading={corpusStore.isLoadingKnowledgeSources}
 				/>
-				<div class="message-list" bind:this={messageContainer} role="log" aria-live="polite">
-					{#if chatStore.messages.length === 0 && !chatStore.isStreaming}
-						<div class="empty-state">Send a message to start the conversation</div>
-					{/if}
-					{#each chatStore.messages as message, msgIdx (message.id)}
-						<div in:messageTransition>
-							<ChatMessage
-								{message}
-								artifacts={artifactStore.getArtifactsForMessage(message.id)}
-								onregenerate={handleRegenerate}
-								onedit={handleEdit}
-								onartifactclick={(artifactId) => artifactStore.setActiveArtifact(artifactId)}
-								searchQuery={chatSearchStore.query}
-								matchStartIndex={chatSearchStore.getMessageMatchStart(msgIdx)}
-								activeMatchIndex={chatSearchStore.currentIndex}
-								onregenerateprompt={(prompt) => handleSend(prompt)}
-								onsuggestprompt={(prompt) => {
-									editContent = prompt;
-									editMessageId = '';
-								}}
-							/>
+				<div class="message-area">
+					<div class="message-list" bind:this={messageContainer} role="log" aria-live="polite">
+						<div class="content-column">
+							{#if chatStore.messages.length === 0 && !chatStore.isStreaming}
+								<div class="empty-state">Send a message to start the conversation</div>
+							{/if}
+							{#each chatStore.messages as message, msgIdx (message.id)}
+								<div in:messageTransition>
+									<ChatMessage
+										{message}
+										artifacts={artifactStore.getArtifactsForMessage(message.id)}
+										onregenerate={handleRegenerate}
+										onedit={handleEdit}
+										onartifactclick={(artifactId) => artifactStore.setActiveArtifact(artifactId)}
+										searchQuery={chatSearchStore.query}
+										matchStartIndex={chatSearchStore.getMessageMatchStart(msgIdx)}
+										activeMatchIndex={chatSearchStore.currentIndex}
+										onregenerateprompt={(prompt) => handleSend(prompt)}
+										onsuggestprompt={(prompt) => {
+											editContent = prompt;
+											editMessageId = '';
+										}}
+									/>
+								</div>
+							{/each}
+							{#if chatStore.isStreaming}
+								<div in:messageTransition>
+									<ChatMessage
+										isStreaming={true}
+										streamingContent={chatStore.streamingContent}
+										streamingThinking={chatStore.streamingThinking}
+										streamingToolCalls={chatStore.streamingToolCalls}
+										pendingApprovals={chatStore.pendingApprovals}
+										onapprove={chatStore.approveToolCall}
+										onreject={chatStore.rejectToolCall}
+										oncancelall={chatStore.cancelAllApprovals}
+										onregenerateprompt={(prompt) => handleSend(prompt)}
+										onsuggestprompt={(prompt) => {
+											editContent = prompt;
+											editMessageId = '';
+										}}
+									/>
+								</div>
+							{/if}
+							{#if chatStore.activeTaskId && chatStore.activeTaskState}
+								<div in:messageTransition>
+									<AgentTaskProgress
+										taskId={chatStore.activeTaskId}
+										taskState={chatStore.activeTaskState}
+										steps={chatStore.taskSteps}
+										oncancel={chatStore.cancelAgentTask}
+									/>
+								</div>
+							{/if}
+							{#if chatStore.streamingError}
+								<div class="streaming-error-container" in:messageTransition>
+									<StreamingError
+										error={chatStore.streamingError}
+										onretry={handleStreamingRetry}
+										onkeeppartial={chatStore.streamingError.phase === 'mid-stream'
+											? handleKeepPartial
+											: undefined}
+									/>
+								</div>
+							{/if}
+							{#if chatStore.pendingApprovals.length > 0}
+								<div class="sr-only" role="status" aria-live="polite" aria-atomic="true">
+									{chatStore.pendingApprovals.length} tool{chatStore.pendingApprovals.length !== 1
+										? 's'
+										: ''} awaiting approval
+								</div>
+							{/if}
+							<div class="scroll-sentinel" bind:this={scrollSentinel}></div>
 						</div>
-					{/each}
-					{#if chatStore.isStreaming}
-						<div in:messageTransition>
-							<ChatMessage
-								isStreaming={true}
-								streamingContent={chatStore.streamingContent}
-								streamingThinking={chatStore.streamingThinking}
-								streamingToolCalls={chatStore.streamingToolCalls}
-								pendingApprovals={chatStore.pendingApprovals}
-								onapprove={chatStore.approveToolCall}
-								onreject={chatStore.rejectToolCall}
-								oncancelall={chatStore.cancelAllApprovals}
-								onregenerateprompt={(prompt) => handleSend(prompt)}
-								onsuggestprompt={(prompt) => {
-									editContent = prompt;
-									editMessageId = '';
-								}}
-							/>
-						</div>
-					{/if}
-					{#if chatStore.activeTaskId && chatStore.activeTaskState}
-						<div in:messageTransition>
-							<AgentTaskProgress
-								taskId={chatStore.activeTaskId}
-								taskState={chatStore.activeTaskState}
-								steps={chatStore.taskSteps}
-								oncancel={chatStore.cancelAgentTask}
-							/>
-						</div>
-					{/if}
-					{#if chatStore.streamingError}
-						<div class="streaming-error-container" in:messageTransition>
-							<StreamingError
-								error={chatStore.streamingError}
-								onretry={handleStreamingRetry}
-								onkeeppartial={chatStore.streamingError.phase === 'mid-stream'
-									? handleKeepPartial
-									: undefined}
-							/>
-						</div>
-					{/if}
-					<div class="scroll-sentinel" bind:this={scrollSentinel}></div>
-				</div>
-
-				{#if chatStore.pendingApprovals.length > 0}
-					<div class="sr-only" role="status" aria-live="polite" aria-atomic="true">
-						{chatStore.pendingApprovals.length} tool{chatStore.pendingApprovals.length !== 1
-							? 's'
-							: ''} awaiting approval
 					</div>
-				{/if}
-
-				<ScrollToBottom visible={!isAtBottom} {unreadCount} onclick={handleScrollToBottom} />
+					<ScrollToBottom visible={!isAtBottom} {unreadCount} onclick={handleScrollToBottom} />
+				</div>
 			{/if}
 
 			<div class="chat-footer">
-				{#if chatStore.followUpSuggestions.length > 0 && !chatStore.isStreaming}
-					<SuggestionChips
-						suggestions={chatStore.followUpSuggestions}
-						onselect={(text) => handleSend(text)}
-						ondismiss={() => chatStore.dismissSuggestions()}
-					/>
-				{/if}
+				<div class="footer-inner">
+					{#if chatStore.followUpSuggestions.length > 0 && !chatStore.isStreaming}
+						<SuggestionChips
+							suggestions={chatStore.followUpSuggestions}
+							onselect={(text) => handleSend(text)}
+							ondismiss={() => chatStore.dismissSuggestions()}
+						/>
+					{/if}
 
-				<ChatComposer
-					onsend={handleSend}
-					onstop={handleStop}
-					isStreaming={chatStore.isStreaming}
-					disabled={chatStore.isLoadingMessages}
-					prefill={editContent}
-				/>
+					<ChatComposer
+						onsend={handleSend}
+						onstop={handleStop}
+						isStreaming={chatStore.isStreaming}
+						disabled={chatStore.isLoadingMessages}
+						prefill={editContent}
+					/>
+				</div>
 			</div>
 		</div>
 	{/if}
@@ -709,6 +713,29 @@
 		justify-content: center;
 	}
 
+	.message-area {
+		flex: 1;
+		min-height: 0;
+		position: relative;
+		overflow: hidden;
+	}
+
+	.message-list {
+		height: 100%;
+		overflow-y: auto;
+	}
+
+	.content-column {
+		max-width: 48rem;
+		width: 100%;
+		margin: 0 auto;
+		padding: var(--space-4) 0;
+		min-height: 100%;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+
 	.empty-state {
 		flex: 1;
 		display: flex;
@@ -719,33 +746,23 @@
 		padding: var(--space-8);
 	}
 
-	.message-list {
-		flex: 1;
-		overflow-y: auto;
-		padding: var(--space-4);
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-4);
-	}
-
 	.scroll-sentinel {
 		height: 1px;
+		flex-shrink: 0;
 	}
 
 	.streaming-error-container {
-		max-width: 768px;
-		margin: 0 auto;
 		padding: 0 var(--space-4);
 	}
 
 	.chat-footer {
-		border-top: 1px solid var(--color-border-subtle);
 		flex-shrink: 0;
+		padding: 0 0 var(--space-3);
 	}
 
-	.chat-footer :global(.composer) {
-		border-top: none;
-		max-width: 768px;
+	.footer-inner {
+		max-width: 48rem;
+		width: 100%;
 		margin: 0 auto;
 	}
 

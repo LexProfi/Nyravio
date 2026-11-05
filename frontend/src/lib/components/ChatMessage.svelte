@@ -300,11 +300,7 @@
 <style>
 	.chat-message {
 		position: relative;
-		padding: var(--space-4);
-		max-width: 768px;
-		width: 100%;
-		margin-left: auto;
-		margin-right: auto;
+		padding: var(--space-3) var(--space-4);
 	}
 
 	.chat-message:hover > :global(.message-actions),
@@ -316,13 +312,8 @@
 	.chat-message.user {
 		background: var(--color-surface-elevated);
 		border-radius: var(--radius-lg);
-		max-width: 640px;
+		max-width: 85%;
 		margin-left: auto;
-		margin-right: var(--space-4);
-	}
-
-	.chat-message.assistant {
-		/* Padding inherited from .chat-message base rule */
 	}
 
 	.tool-calls-stack {
@@ -337,6 +328,7 @@
 		line-height: var(--line-height-relaxed);
 		color: var(--color-text-primary);
 		overflow-wrap: break-word;
+		min-width: 0;
 	}
 
 	.message-content :global(p) {
@@ -503,8 +495,8 @@
 	}
 
 	@media (max-width: 767px) {
-		.chat-message.user {
-			margin-right: var(--space-2);
+		.chat-message {
+			padding: var(--space-3);
 		}
 	}
 </style>
