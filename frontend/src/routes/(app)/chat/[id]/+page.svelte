@@ -542,21 +542,23 @@
 				<ScrollToBottom visible={!isAtBottom} {unreadCount} onclick={handleScrollToBottom} />
 			{/if}
 
-			{#if chatStore.followUpSuggestions.length > 0 && !chatStore.isStreaming}
-				<SuggestionChips
-					suggestions={chatStore.followUpSuggestions}
-					onselect={(text) => handleSend(text)}
-					ondismiss={() => chatStore.dismissSuggestions()}
-				/>
-			{/if}
+			<div class="chat-footer">
+				{#if chatStore.followUpSuggestions.length > 0 && !chatStore.isStreaming}
+					<SuggestionChips
+						suggestions={chatStore.followUpSuggestions}
+						onselect={(text) => handleSend(text)}
+						ondismiss={() => chatStore.dismissSuggestions()}
+					/>
+				{/if}
 
-			<ChatComposer
-				onsend={handleSend}
-				onstop={handleStop}
-				isStreaming={chatStore.isStreaming}
-				disabled={chatStore.isLoadingMessages}
-				prefill={editContent}
-			/>
+				<ChatComposer
+					onsend={handleSend}
+					onstop={handleStop}
+					isStreaming={chatStore.isStreaming}
+					disabled={chatStore.isLoadingMessages}
+					prefill={editContent}
+				/>
+			</div>
 		</div>
 	{/if}
 
@@ -736,19 +738,15 @@
 		padding: 0 var(--space-4);
 	}
 
-	/* Align composer with messages — matching horizontal padding + max-width */
-	.chat-column :global(.composer) {
-		padding-left: var(--space-4);
-		padding-right: var(--space-4);
+	.chat-footer {
+		border-top: 1px solid var(--color-border-subtle);
+		flex-shrink: 0;
 	}
 
-	.chat-column :global(.composer .composer-row),
-	.chat-column :global(.composer .slash-overlay),
-	.chat-column :global(.composer .system-injection-indicator),
-	.chat-column :global(.composer .attachment-strip) {
+	.chat-footer :global(.composer) {
+		border-top: none;
 		max-width: 768px;
-		margin-left: auto;
-		margin-right: auto;
+		margin: 0 auto;
 	}
 
 	.sr-only {

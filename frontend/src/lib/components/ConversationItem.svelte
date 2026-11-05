@@ -246,11 +246,13 @@
 		color: var(--color-text-disabled);
 		font-variant-numeric: tabular-nums;
 		margin-left: auto;
-		padding-left: var(--space-1);
+		padding-left: var(--space-2);
+		transition: opacity var(--duration-fast) var(--ease-out);
 	}
 
 	.conversation-item-wrapper:hover .conv-time {
-		display: none;
+		opacity: 0;
+		pointer-events: none;
 	}
 
 	.active .conv-time {
@@ -263,16 +265,16 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: var(--space-11);
-		height: var(--space-11);
-		min-width: var(--space-11);
-		min-height: var(--space-11);
+		width: var(--space-7);
+		height: var(--space-7);
+		min-width: var(--space-7);
+		min-height: var(--space-7);
 		border: none;
 		background: none;
 		color: var(--color-text-tertiary);
 		cursor: pointer;
-		border-radius: var(--radius-sm);
-		margin-right: var(--space-1);
+		border-radius: var(--radius-md);
+		margin-right: var(--space-1_5);
 		transition:
 			opacity var(--duration-fast) var(--ease-out),
 			background-color var(--duration-fast) var(--ease-out);
@@ -290,7 +292,8 @@
 		}
 
 		.conversation-item-wrapper:hover .conv-time {
-			display: block;
+			opacity: 1;
+			pointer-events: auto;
 		}
 	}
 
@@ -328,7 +331,8 @@
 
 	@media (prefers-reduced-motion: reduce) {
 		.conversation-item,
-		.kebab-button {
+		.kebab-button,
+		.conv-time {
 			transition: none;
 		}
 	}

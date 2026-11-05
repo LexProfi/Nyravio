@@ -446,7 +446,7 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		padding: var(--space-3) var(--space-3) var(--space-1);
+		padding: var(--space-3) var(--space-3) var(--space-2);
 		flex-shrink: 0;
 	}
 
@@ -505,7 +505,7 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-2_5);
-		padding: var(--space-1_5) var(--space-2_5);
+		padding: var(--space-2) var(--space-3);
 		border-radius: var(--radius-md);
 		border: none;
 		background: none;
@@ -589,7 +589,7 @@
 	.footer-actions {
 		display: flex;
 		align-items: center;
-		gap: var(--space-0_5);
+		gap: var(--space-1);
 		flex-shrink: 0;
 	}
 

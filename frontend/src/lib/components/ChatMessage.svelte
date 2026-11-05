@@ -322,8 +322,7 @@
 	}
 
 	.chat-message.assistant {
-		padding-left: var(--space-4);
-		padding-right: var(--space-4);
+		/* Padding inherited from .chat-message base rule */
 	}
 
 	.tool-calls-stack {
@@ -472,8 +471,8 @@
 	.message-meta {
 		display: flex;
 		align-items: center;
-		gap: var(--space-1);
-		margin-top: var(--space-2);
+		gap: var(--space-1_5);
+		margin-top: var(--space-3);
 	}
 
 	.message-time {
