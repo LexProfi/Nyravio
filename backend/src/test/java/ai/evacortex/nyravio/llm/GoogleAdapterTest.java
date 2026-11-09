@@ -292,7 +292,7 @@ class GoogleAdapterTest {
         String sseData = sseLines(
                 chunk("{\"candidates\":[{\"content\":{\"parts\":["
                         + "{\"functionCall\":{\"name\":\"get_weather\","
-                        + "\"args\":{\"location\":\"SF\"}}]}}]}"),
+                        + "\"args\":{\"location\":\"SF\"}}}]}}]}"),
                 chunk("{\"candidates\":[{\"finishReason\":\"STOP\"}]}"));
 
         List<StreamEvent> events = adapter.translateStream(
