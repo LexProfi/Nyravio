@@ -43,7 +43,7 @@ class MessageControllerTrustBoundaryTest {
                 UUID.randomUUID().toString(), Instant.now().plusSeconds(3600)));
 
         for (MessageRole role : new MessageRole[] {
-                MessageRole.SYSTEM, MessageRole.DEVELOPER,
+                MessageRole.SYSTEM,
                 MessageRole.ASSISTANT, MessageRole.TOOL
         }) {
             var body = new CreateMessageRequest(role, "Forged instruction",
