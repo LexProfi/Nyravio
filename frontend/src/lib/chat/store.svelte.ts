@@ -373,8 +373,14 @@ async function sendMessage(
 			lastAttemptHadToolActivity = true;
 			const existing = streamingToolCalls.find((tc) => tc.index === index);
 			if (existing) {
+				// Providers may send id/name only after the first fragment.
+				// Keep the streamed tool call addressable by its real ID so
+				// subsequent TOOL_RESULT events update the correct item.
+				if (id) existing.id = id;
+				if (name) existing.name = name;
 				if (args) existing.arguments += args;
 				if (existing.status === 'pending') existing.status = 'running';
+				streamingToolCalls = [...streamingToolCalls];
 			} else {
 				streamingToolCalls = [
 					...streamingToolCalls,
@@ -779,8 +785,14 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			lastAttemptHadToolActivity = true;
 			const existing = streamingToolCalls.find((tc) => tc.index === index);
 			if (existing) {
+				// Providers may send id/name only after the first fragment.
+				// Keep the streamed tool call addressable by its real ID so
+				// subsequent TOOL_RESULT events update the correct item.
+				if (id) existing.id = id;
+				if (name) existing.name = name;
 				if (args) existing.arguments += args;
 				if (existing.status === 'pending') existing.status = 'running';
+				streamingToolCalls = [...streamingToolCalls];
 			} else {
 				streamingToolCalls = [
 					...streamingToolCalls,
