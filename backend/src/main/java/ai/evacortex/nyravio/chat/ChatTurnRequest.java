@@ -42,6 +42,9 @@ public class ChatTurnRequest {
     @Column(length = 16, nullable = false)
     private String status;
 
+    @Column(name = "active_thread_key", length = 255)
+    private String activeThreadKey;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -56,6 +59,7 @@ public class ChatTurnRequest {
         this.tenantId = tenantId;
         this.ownerId = ownerId;
         this.status = "IN_PROGRESS";
+        this.activeThreadKey = threadId;
         this.createdAt = Instant.now();
         this.updatedAt = this.createdAt;
     }
@@ -75,6 +79,7 @@ public class ChatTurnRequest {
 
     public void finish(boolean succeeded) {
         this.status = succeeded ? "COMPLETED" : "FAILED";
+        this.activeThreadKey = null;
         this.updatedAt = Instant.now();
     }
 }
