@@ -108,6 +108,20 @@ class ToolLoopOrchestratorTest {
     }
 
     @Test
+    void serializeToolCallsForHistory_normalizesEmptyArguments() {
+        String json = ToolLoopOrchestrator.serializeToolCallsForHistory(
+                List.of(new AccumulatedToolCall(0, "id", "no_args", "")));
+        assertThat(json).contains("\"arguments\":\"{}\"");
+    }
+
+    @Test
+    void serializeToolCallsForHistory_normalizesNullArguments() {
+        String json = ToolLoopOrchestrator.serializeToolCallsForHistory(
+                List.of(new AccumulatedToolCall(0, "id", "no_args", null)));
+        assertThat(json).contains("\"arguments\":\"{}\"");
+    }
+
+    @Test
     void serializeToolCallsForHistory_nullToolCallId() {
         List<AccumulatedToolCall> calls = List.of(
                 new AccumulatedToolCall(0, null, "fn", "{}"));
