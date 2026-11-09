@@ -120,8 +120,6 @@ public class ChatCompletionHandler {
                         "nyravio.verified_legacy_prefix"))
                     || "true".equals(request.auxiliaryFields().get(
                         "nyravio.prepared_user_persisted")));
-        String reservedUserId = request.auxiliaryFields() == null ? null
-                : request.auxiliaryFields().get("nyravio.prepared_user_message_id");
         String modelId = request.modelIdentifier();
         List<String> fileIds = extractFileIds(request);
         ResponseAccumulator accumulator = new ResponseAccumulator();
@@ -132,11 +130,9 @@ public class ChatCompletionHandler {
                     if (!priorUserPersisted) {
                         persistUserMessage(chatId, tenantId, ownerId,
                                 userContent, fileIds);
-                    } else if (reservedUserId != null && !fileIds.isEmpty()) {
-                        // User turn was already reserved in the history transaction.
-                        // Associate its owned attachments without creating a duplicate.
-                        persistAttachments(reservedUserId, tenantId, ownerId, fileIds);
                     }
+                    // Managed turn attachment links were committed atomically
+                    // with the reserved user message before streaming starts.
                     return artifactDetector.apply(events);
                 })
                 .doOnNext(event -> {
