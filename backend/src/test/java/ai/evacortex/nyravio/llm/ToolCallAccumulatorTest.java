@@ -73,7 +73,7 @@ class ToolCallAccumulatorTest {
     }
 
     @Test
-    void indexCappedAtMaxCalls() {
+    void outOfRangeIndexFailsClosedInsteadOfAliasingAnotherTool() {
         ToolCallAccumulator acc = new ToolCallAccumulator(4);
 
         acc.observe(new StreamEvent.ToolCallDelta(
@@ -82,9 +82,9 @@ class ToolCallAccumulatorTest {
                 FinishReason.TOOL_CALL, null));
 
         List<AccumulatedToolCall> calls = acc.getAccumulatedCalls();
-        assertThat(calls).hasSize(1);
-        assertThat(calls.get(0).index()).isEqualTo(3);
-        assertThat(calls.get(0).name()).isEqualTo("big_index");
+        assertThat(calls).isEmpty();
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.hasToolCalls()).isFalse();
     }
 
     @Test
@@ -286,8 +286,7 @@ class ToolCallAccumulatorTest {
                 FinishReason.TOOL_CALL, null));
 
         List<AccumulatedToolCall> calls = acc.getAccumulatedCalls();
-        assertThat(calls).hasSize(1);
-        assertThat(calls.get(0).toolCallId()).isEqualTo("c2");
-        assertThat(calls.get(0).name()).isEqualTo("fn2");
+        assertThat(calls).isEmpty();
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
     }
 }
