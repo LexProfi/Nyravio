@@ -197,6 +197,18 @@ public class CompletionController {
                 && "true".equals(body.auxiliaryFields().get("managed_history"));
         boolean verifiedLegacy = !managed
                 && body.chatId() != null && !body.chatId().isBlank();
+        // Project permissions must be checked BEFORE any managed turn writes.
+        String verifiedProjectId = null;
+        if (body.chatId() != null && !body.chatId().isBlank()) {
+            var thread = threadService.getThread(
+                    body.chatId(), claims.tenantId(), claims.subject());
+            verifiedProjectId = thread.getProjectId();
+            if (verifiedProjectId != null && !projectAccessPolicy.canAccess(
+                    claims.tenantId(), claims.subject(), verifiedProjectId)) {
+                throw new ForbiddenOperationException("Not authorized for this project");
+            }
+        }
+
         List<MessageEntry> messages;
         String preparedUserMessageId = null;
         String managedRequestId = null;
@@ -246,17 +258,6 @@ public class CompletionController {
 
         RoutingHints hints = extractRoutingHints(body);
 
-        String verifiedProjectId = null;
-        if (body.chatId() != null && !body.chatId().isBlank()) {
-            // Chat ownership is authoritative. A folder is NOT a project.
-            var thread = threadService.getThread(
-                    body.chatId(), claims.tenantId(), claims.subject());
-            verifiedProjectId = thread.getProjectId();
-            if (verifiedProjectId != null && !projectAccessPolicy.canAccess(
-                    claims.tenantId(), claims.subject(), verifiedProjectId)) {
-                throw new ForbiddenOperationException("Not authorized for this project");
-            }
-        }
         RequestMetadata metadata = new RequestMetadata(
                 claims.subject(), verifiedProjectId, correlationId);
 
