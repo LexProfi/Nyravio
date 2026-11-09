@@ -93,7 +93,8 @@ public class ManagedConversationHistoryService {
         this.messageAttachments = messageAttachments;
     }
 
-    public record PreparedTurn(List<MessageEntry> messages, String userMessageId) {}
+    public record PreparedTurn(List<MessageEntry> messages, String userMessageId,
+                               List<String> restoredFileIds) {}
 
     /**
      * Reserve a managed turn under an owner-scoped database row lock. Branch
@@ -203,6 +204,7 @@ public class ManagedConversationHistoryService {
             live = new ArrayList<>(live.subList(0, cutoff));
         }
 
+        List<String> restoredFileIds = List.of();
         ChatMessage persistedUser = null;
         if (!regenerate) {
             if (content == null || content.isBlank()) {
@@ -239,6 +241,12 @@ public class ManagedConversationHistoryService {
             // A tool/assistant chain is never reused as an implied user request.
             throw new IllegalArgumentException(
                     "Regeneration requires a preceding user message");
+        } else if (messageAttachments != null) {
+            // The original user turn may contain uploaded files. Never rely on
+            // browser-provided attachment IDs when replaying a stored question.
+            restoredFileIds = messageAttachments
+                    .findAllByIdMessageIdOrderByDisplayOrderAsc(live.getLast().getId())
+                    .stream().map(MessageAttachment::getFileId).toList();
         }
 
         // Acquire the request's durable idempotency claim while holding the lock.
@@ -264,7 +272,8 @@ public class ManagedConversationHistoryService {
                     msg.getContent(), msg.getToolCallId(), msg.getToolCalls()));
         }
         return new PreparedTurn(List.copyOf(sanitizeToolHistory(result)),
-                persistedUser != null ? persistedUser.getId() : null);
+                persistedUser != null ? persistedUser.getId() : null,
+                restoredFileIds);
     }
 
     @Transactional
