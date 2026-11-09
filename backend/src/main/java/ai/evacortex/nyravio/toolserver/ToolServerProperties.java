@@ -22,8 +22,17 @@ public record ToolServerProperties(
         long initTimeoutSeconds,
         long callTimeoutSeconds,
         long discoveryTimeoutSeconds,
-        long connectTimeoutSeconds
+        long connectTimeoutSeconds,
+        boolean allowPrivateNetworks
 ) {
+    // Legacy constructor for existing direct-in-process integrations and tests.
+    public ToolServerProperties(int maxServersPerTenant, long initTimeoutSeconds,
+                                long callTimeoutSeconds, long discoveryTimeoutSeconds,
+                                long connectTimeoutSeconds) {
+        this(maxServersPerTenant, initTimeoutSeconds, callTimeoutSeconds,
+                discoveryTimeoutSeconds, connectTimeoutSeconds, true);
+    }
+
 
     static final int DEFAULT_MAX_SERVERS = 50;
     static final long DEFAULT_INIT_TIMEOUT = 15;

@@ -59,6 +59,7 @@ public class HybridSearchController {
                 claims.tenantId(), claims.subject(),
                 query, projectId, fetchLimit);
 
+        // This is the count of retrieved candidates, not the global match count.
         int total = allResults.size();
         int fromIndex = Math.min(effectiveOffset, total);
         int toIndex = Math.min(effectiveOffset + effectiveLimit, total);

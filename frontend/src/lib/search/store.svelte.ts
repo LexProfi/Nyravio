@@ -90,6 +90,7 @@ export const searchStore = {
 	},
 
 	open() {
+		requestId++; // invalidate in-flight requests from previous modal session
 		isOpen = true;
 		query = '';
 		results = [];
@@ -102,6 +103,7 @@ export const searchStore = {
 	},
 
 	close() {
+		requestId++; // never allow closed modal's requests to revive results
 		isOpen = false;
 		query = '';
 		results = [];
@@ -112,6 +114,7 @@ export const searchStore = {
 	},
 
 	setQuery(q: string) {
+		requestId++; // invalidate response for old query even during debounce
 		query = q;
 		selectedIndex = 0;
 	},
@@ -152,6 +155,7 @@ export const searchStore = {
 	},
 
 	setProjectFilter(id: string | null) {
+		requestId++;
 		projectFilter = id;
 		if (query.trim().length >= MIN_QUERY_LENGTH) {
 			this.executeSearch();
@@ -198,6 +202,7 @@ export const searchStore = {
 	},
 
 	clearOnLogout() {
+		requestId++; // privacy: prevent a prior account's response reappearing
 		isOpen = false;
 		query = '';
 		results = [];

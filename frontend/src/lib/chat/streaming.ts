@@ -257,6 +257,7 @@ export async function streamCompletion(
 
 	const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
 	let buffer = '';
+	let terminalEventSeen = false;
 
 	try {
 		while (true) {
@@ -273,7 +274,10 @@ export async function streamCompletion(
 
 				if (trimmed.startsWith(DATA_PREFIX)) {
 					const data = trimmed.slice(DATA_PREFIX.length).trim();
-					if (data === DONE_SENTINEL) return;
+					if (data === DONE_SENTINEL) {
+						terminalEventSeen = true;
+						return;
+					}
 					if (data.length === 0) continue;
 
 					let chunk: StreamChunk;
@@ -293,7 +297,9 @@ export async function streamCompletion(
 			const trimmed = buffer.trim();
 			if (trimmed.startsWith(DATA_PREFIX)) {
 				const data = trimmed.slice(DATA_PREFIX.length).trim();
-				if (data !== DONE_SENTINEL && data.length > 0) {
+				if (data === DONE_SENTINEL) {
+					terminalEventSeen = true;
+				} else if (data.length > 0) {
 					try {
 						const chunk = JSON.parse(data) as StreamChunk;
 						dispatchChunk(chunk, callbacks);
@@ -302,6 +308,9 @@ export async function streamCompletion(
 					}
 				}
 			}
+		}
+		if (!signal.aborted && !terminalEventSeen) {
+			callbacks.onError(new Error('Response interrupted before completion'));
 		}
 	} catch (err) {
 		if (signal.aborted) return;

@@ -259,11 +259,9 @@
 	) {
 		if (!modelStore.selectedModelId && modelStore.models.length === 0) {
 			toast.error('No models configured. Please contact your administrator.');
-			return;
+			return false;
 		}
 		const pendingEditId = editMessageId;
-		editContent = '';
-		editMessageId = '';
 		try {
 			if (pendingEditId) {
 				await chatStore.editAndResend(pendingEditId, content);
@@ -276,12 +274,16 @@
 					webSearchEnabled
 				);
 			}
+			editContent = '';
+			editMessageId = '';
+			return true;
 		} catch (err) {
 			if (err instanceof RateLimitError) {
 				errorStore.setRateLimit(err.retryAfterMs);
 			} else {
 				toast.error(err instanceof Error ? err.message : 'Failed to send message');
 			}
+			return false;
 		}
 	}
 

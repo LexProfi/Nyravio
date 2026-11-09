@@ -30,6 +30,8 @@ import ai.evacortex.nyravio.identity.PasswordService;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.User;
 import ai.evacortex.nyravio.identity.UserRepository;
+import ai.evacortex.nyravio.project.Project;
+import ai.evacortex.nyravio.project.ProjectRepository;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.awaitility.Awaitility;
@@ -70,6 +72,9 @@ class ChatIntegrationTest {
     private AuditRepository auditRepository;
 
     @Autowired
+    private ProjectRepository projectRepository;
+
+    @Autowired
     private ObjectMapper objectMapper;
 
     private MockMvc mockMvc;
@@ -105,6 +110,7 @@ class ChatIntegrationTest {
         auditRepository.deleteAll();
         messageRepository.deleteAll();
         threadRepository.deleteAll();
+        projectRepository.deleteAll();
         userRepository.deleteAll();
     }
 
@@ -609,10 +615,14 @@ class ChatIntegrationTest {
 
     @Test
     void listThreadsFilteredByProjectId() throws Exception {
+        String projectOneId = projectRepository.save(
+                new Project("test-tenant", userId, "Project One", null)).getId();
+        String projectTwoId = projectRepository.save(
+                new Project("test-tenant", userId, "Project Two", null)).getId();
         mockMvc.perform(post("/api/threads")
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"Project Thread\",\"projectId\":\"proj-1\"}"))
+                        .content("{\"title\":\"Project Thread\",\"projectId\":\"" + projectOneId + "\"}"))
                 .andExpect(status().isCreated());
 
         mockMvc.perform(post("/api/threads")
@@ -624,16 +634,16 @@ class ChatIntegrationTest {
         mockMvc.perform(post("/api/threads")
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"Other Project Thread\",\"projectId\":\"proj-2\"}"))
+                        .content("{\"title\":\"Other Project Thread\",\"projectId\":\"" + projectTwoId + "\"}"))
                 .andExpect(status().isCreated());
 
         mockMvc.perform(get("/api/threads")
                         .header("Authorization", "Bearer " + accessToken)
-                        .param("projectId", "proj-1"))
+                        .param("projectId", projectOneId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content.length()").value(1))
                 .andExpect(jsonPath("$.content[0].title").value("Project Thread"))
-                .andExpect(jsonPath("$.content[0].projectId").value("proj-1"));
+                .andExpect(jsonPath("$.content[0].projectId").value(projectOneId));
 
         mockMvc.perform(get("/api/threads")
                         .header("Authorization", "Bearer " + accessToken))
@@ -643,10 +653,12 @@ class ChatIntegrationTest {
 
     @Test
     void listThreadsFilteredByProjectIdExcludesArchived() throws Exception {
+        String projectId = projectRepository.save(
+                new Project("test-tenant", userId, "Archive Project", null)).getId();
         MvcResult result = mockMvc.perform(post("/api/threads")
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"Archived Project Thread\",\"projectId\":\"proj-a\"}"))
+                        .content("{\"title\":\"Archived Project Thread\",\"projectId\":\"" + projectId + "\"}"))
                 .andExpect(status().isCreated())
                 .andReturn();
 
@@ -659,9 +671,32 @@ class ChatIntegrationTest {
 
         mockMvc.perform(get("/api/threads")
                         .header("Authorization", "Bearer " + accessToken)
-                        .param("projectId", "proj-a"))
+                        .param("projectId", projectId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content.length()").value(0));
+    }
+
+    @Test
+    void createThreadRejectsUnknownProject() throws Exception {
+        mockMvc.perform(post("/api/threads")
+                .header("Authorization", "Bearer " + accessToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"title\":\"Forged\",\"projectId\":\"missing-project\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void createThreadRejectsOtherUsersProject() throws Exception {
+        User other = userRepository.save(new User("test-tenant", "other-project@example.com",
+                "Other user", passwordService.hash("securePass456"), Role.USER));
+        String otherProjectId = projectRepository.save(
+                new Project("test-tenant", other.getId(), "Other's project", null)).getId();
+        mockMvc.perform(post("/api/threads")
+                .header("Authorization", "Bearer " + accessToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"title\":\"Unauthorized\",\"projectId\":\""
+                        + otherProjectId + "\"}"))
+                .andExpect(status().isForbidden());
     }
 
     @Test

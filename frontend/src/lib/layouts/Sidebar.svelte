@@ -73,6 +73,14 @@
 	const isCompact = $derived(breakpointStore.isCompact);
 	const motionDuration = $derived(reducedMotionStore.active ? 0 : 150);
 	const slideDuration = $derived(reducedMotionStore.active ? 0 : 200);
+	let sidebarEl: HTMLElement | undefined = $state();
+	let restoreFocusTo: HTMLElement | null = null;
+	$effect(() => {
+		if (!isOverlay) return;
+		restoreFocusTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		requestAnimationFrame(() => sidebarEl?.querySelector<HTMLElement>('button')?.focus());
+		return () => { restoreFocusTo?.focus(); restoreFocusTo = null; };
+	});
 
 	async function handleLogout() {
 		eventStore.clearOnLogout();
@@ -133,6 +141,17 @@
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
+		if (isOverlay && e.key === 'Tab' && sidebarEl) {
+			const elements = Array.from(sidebarEl.querySelectorAll<HTMLElement>(
+				'button:not(:disabled), input:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
+			)).filter((el) => el.getClientRects().length > 0);
+			const first = elements[0], last = elements[elements.length - 1];
+			if (first && last && (e.shiftKey ? document.activeElement === first : document.activeElement === last)) {
+				e.preventDefault();
+				(e.shiftKey ? last : first).focus();
+			}
+			return;
+		}
 		if (e.key === 'Escape' && isOverlay) {
 			onclose();
 		}
@@ -152,6 +171,7 @@
 
 {#if isVisible}
 	<nav
+		bind:this={sidebarEl}
 		class="sidebar"
 		class:sidebar-overlay={isOverlay}
 		class:sidebar-compact={isCompact && isOverlay}

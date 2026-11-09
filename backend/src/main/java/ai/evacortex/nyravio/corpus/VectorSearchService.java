@@ -18,15 +18,18 @@ import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
+import ai.evacortex.nyravio.project.ProjectAccessPolicy;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -53,11 +56,14 @@ public class VectorSearchService {
 
     private static final ExecutorService SEARCH_EXECUTOR =
             Executors.newVirtualThreadPerTaskExecutor();
+    // Limits real in-flight retrieval even if providers disregard interruption.
+    private static final Semaphore SEARCH_PERMITS = new Semaphore(64);
 
     private final EmbeddingAdapterResolver embeddingAdapterResolver;
     private final VectorIndex vectorIndex;
     private final CorpusRepository corpusRepository;
     private final CorpusBindingRepository corpusBindingRepository;
+    private final ProjectAccessPolicy projectAccessPolicy;
     private final FileUploadRepository fileUploadRepository;
     private final KnowledgeRetrievalProperties retrievalProperties;
 
@@ -65,12 +71,14 @@ public class VectorSearchService {
                                VectorIndex vectorIndex,
                                CorpusRepository corpusRepository,
                                CorpusBindingRepository corpusBindingRepository,
+                               ProjectAccessPolicy projectAccessPolicy,
                                FileUploadRepository fileUploadRepository,
                                KnowledgeRetrievalProperties retrievalProperties) {
         this.embeddingAdapterResolver = embeddingAdapterResolver;
         this.vectorIndex = vectorIndex;
         this.corpusRepository = corpusRepository;
         this.corpusBindingRepository = corpusBindingRepository;
+        this.projectAccessPolicy = projectAccessPolicy;
         this.fileUploadRepository = fileUploadRepository;
         this.retrievalProperties = retrievalProperties;
     }
@@ -119,6 +127,9 @@ public class VectorSearchService {
     public List<VectorSearchResult> search(String tenantId, String userId,
                                            String projectId, String query,
                                            String corpusId, int maxResults) {
+        if (projectId != null && !projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
+            return List.of();
+        }
         Optional<EmbeddingAdapter> adapterOpt = embeddingAdapterResolver.resolve(tenantId);
         if (adapterOpt.isEmpty()) {
             log.debug("Vector search unavailable — embedding adapter not configured");
@@ -147,28 +158,38 @@ public class VectorSearchService {
         double minRelevance = retrievalProperties.minRelevance();
         int timeoutSeconds = retrievalProperties.timeoutSeconds();
 
-        // Execute encode + search with per-turn timeout
+        // Timeouts propagate interruption; semaphore bounds in-flight work.
+        Future<List<VectorSearchResult>> pending = SEARCH_EXECUTOR.submit(() -> {
+            if (!SEARCH_PERMITS.tryAcquire()) {
+                log.warn("Vector retrieval capacity exhausted (tenant={})", tenantId);
+                return List.of();
+            }
+            try {
+                float[] queryVector = adapterOpt.get().encode(query);
+                return vectorIndex.findSimilar(tenantId, corpusIds, queryVector, effectiveMax);
+            } finally {
+                SEARCH_PERMITS.release();
+            }
+        });
         try {
-            EmbeddingAdapter adapter = adapterOpt.get();
-            List<String> finalCorpusIds = corpusIds;
-            List<VectorSearchResult> results = CompletableFuture.supplyAsync(() -> {
-                float[] queryVector = adapter.encode(query);
-                return vectorIndex.findSimilar(
-                        tenantId, finalCorpusIds, queryVector, effectiveMax);
-            }, SEARCH_EXECUTOR).orTimeout(timeoutSeconds, TimeUnit.SECONDS).join();
-
+            List<VectorSearchResult> results = pending.get(timeoutSeconds, TimeUnit.SECONDS);
             List<VectorSearchResult> filtered = results.stream()
                     .filter(r -> r.similarity() >= minRelevance)
                     .toList();
 
             return enrichWithNames(filtered);
+        } catch (TimeoutException e) {
+            pending.cancel(true);
+            log.warn("Vector search timed out after {}s for tenant={}",
+                    timeoutSeconds, tenantId);
+            return List.of();
+        } catch (InterruptedException e) {
+            pending.cancel(true);
+            Thread.currentThread().interrupt();
+            return List.of();
         } catch (Exception e) {
-            if (IngestionExceptions.hasTimeoutCause(e)) {
-                log.warn("Vector search timed out after {}s for tenant={}",
-                        timeoutSeconds, tenantId);
-            } else {
-                log.warn("Vector search failed: {}", e.getMessage());
-            }
+            pending.cancel(true);
+            log.warn("Vector search failed: {}", e.getMessage());
             return List.of();
         }
     }
@@ -224,6 +245,9 @@ public class VectorSearchService {
     @Transactional(readOnly = true)
     public List<Corpus> resolveAccessibleCorpora(String tenantId, String userId,
                                                   String projectId) {
+        if (projectId != null && !projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
+            return List.of();
+        }
         Set<String> ids = new LinkedHashSet<>();
         List<Corpus> corpora = new ArrayList<>();
 
@@ -243,6 +267,13 @@ public class VectorSearchService {
                 if (!ids.contains(binding.getCorpusId())) {
                     corpusRepository.findByIdAndTenantId(binding.getCorpusId(), tenantId)
                             .filter(Corpus::isEnabled)
+                            // Reject legacy bindings made by users without source access.
+                            .filter(c -> switch (c.getScope()) {
+                                case TENANT_SHARED -> true;
+                                case USER_PRIVATE -> binding.getCreatedBy().equals(c.getOwnerId());
+                                case PROJECT_PRIVATE -> projectAccessPolicy.canAccess(
+                                        tenantId, binding.getCreatedBy(), c.getProjectId());
+                            })
                             .ifPresent(c -> { ids.add(c.getId()); corpora.add(c); });
                 }
             }

@@ -150,7 +150,9 @@ class CompletionControllerTest {
         when(handler.wrapWithPersistence(any(), any(), any(), any()))
                 .thenAnswer(inv -> inv.getArgument(0));
         return new CompletionController(service, serializer,
-                sseProperties, handler);
+                sseProperties, handler,
+                mock(ai.evacortex.nyravio.chat.ThreadService.class),
+                mock(ai.evacortex.nyravio.project.ProjectAccessPolicy.class));
     }
 
     private CompletionService noopService() {

@@ -11,6 +11,8 @@ spring:
     enabled: true
 
 nyravio:
+  notification:
+    test-stub: true
   storage:
     base-directory: ${java.io.tmpdir}
   tenant:

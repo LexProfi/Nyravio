@@ -22,12 +22,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * Runs {@code flyway repair} before every migration to reconcile checksum
- * mismatches caused by past edits to already-applied migration files.
- * <p>
- * {@code repair()} is a safe, idempotent operation — it only updates the
- * metadata in {@code flyway_schema_history} (checksums, descriptions) and
- * marks missing migrations as deleted. It never touches actual schema objects.
+ * Database migration entry point. Never auto-repairs a deployed schema:
+ * migrations must be immutable and checksum drift must fail fast.
+ * Manual, audited repair is a separate operator-only maintenance action.
  */
 @Configuration
 class FlywayRepairConfiguration {
@@ -37,8 +34,8 @@ class FlywayRepairConfiguration {
     @Bean
     FlywayMigrationStrategy repairThenMigrate() {
         return (Flyway flyway) -> {
-            log.info("Running Flyway repair to reconcile migration checksums");
-            flyway.repair();
+            log.info("Validating and migrating schema; repair is never automatic");
+            flyway.validate();
             flyway.migrate();
         };
     }

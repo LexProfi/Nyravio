@@ -23,6 +23,7 @@ import ai.evacortex.nyravio.error.EntityNotFoundException;
 import ai.evacortex.nyravio.error.ForbiddenOperationException;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.project.ProjectMemberRepository;
+import ai.evacortex.nyravio.project.ProjectAccessPolicy;
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import ai.evacortex.nyravio.upload.FileUploadStatus;
@@ -50,6 +51,7 @@ public class CorpusService {
     private final DocumentChunkRepository documentChunkRepository;
     private final VectorIndex vectorIndex;
     private final ProjectMemberRepository projectMemberRepository;
+    private final ProjectAccessPolicy projectAccessPolicy;
     private final AuditService auditService;
     private final CorpusProperties corpusProperties;
 
@@ -61,6 +63,7 @@ public class CorpusService {
                          DocumentChunkRepository documentChunkRepository,
                          VectorIndex vectorIndex,
                          ProjectMemberRepository projectMemberRepository,
+                         ProjectAccessPolicy projectAccessPolicy,
                          AuditService auditService,
                          CorpusProperties corpusProperties) {
         this.corpusRepository = corpusRepository;
@@ -71,6 +74,7 @@ public class CorpusService {
         this.documentChunkRepository = documentChunkRepository;
         this.vectorIndex = vectorIndex;
         this.projectMemberRepository = projectMemberRepository;
+        this.projectAccessPolicy = projectAccessPolicy;
         this.auditService = auditService;
         this.corpusProperties = corpusProperties;
     }
@@ -78,7 +82,7 @@ public class CorpusService {
     @Transactional
     public Corpus createCorpus(String tenantId, String userId, Role role,
                                CreateCorpusRequest request) {
-        validateScopeForCreation(request.scope(), userId, role, request.projectId());
+        validateScopeForCreation(tenantId, request.scope(), userId, role, request.projectId());
 
         if (request.scope() == CorpusScope.USER_PRIVATE) {
             long count = corpusRepository.countByTenantIdAndOwnerIdAndScope(
@@ -182,9 +186,8 @@ public class CorpusService {
     public Page<CorpusResponse> listProjectCorpora(String tenantId, String userId,
                                                     Role role, String projectId,
                                                     String search, Pageable pageable) {
-        boolean isAdmin = role == Role.ADMIN || role == Role.SYSTEM_ADMIN;
-        if (!isAdmin && !projectMemberRepository.existsByProjectIdAndUserId(projectId, userId)) {
-            throw new ForbiddenOperationException("Not a member of this project");
+        if (!projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
+            throw new ForbiddenOperationException("Not authorized for this project");
         }
         Page<Corpus> page;
         if (search != null && !search.isBlank()) {
@@ -498,15 +501,17 @@ public class CorpusService {
     @Transactional
     public CorpusBinding createBinding(String tenantId, String userId, Role role,
                                         String projectId, String corpusId) {
-        boolean isAdmin = role == Role.ADMIN || role == Role.SYSTEM_ADMIN;
-        if (!isAdmin && !projectMemberRepository.existsByProjectIdAndUserId(projectId, userId)) {
-            throw new ForbiddenOperationException("Not a member of this project");
+        if (!projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
+            throw new ForbiddenOperationException("Not authorized for this project");
         }
 
         Corpus corpus = corpusRepository.findByIdAndTenantId(corpusId, tenantId)
                 .orElse(null);
         if (corpus == null) {
             throw new EntityNotFoundException("Collection", corpusId);
+        }
+        if (!hasReadAccess(corpus, userId, role)) {
+            throw new ForbiddenOperationException("Cannot bind a collection without read access");
         }
 
         // Prevent binding a project-private corpus to its own project (redundant)
@@ -538,9 +543,8 @@ public class CorpusService {
     @Transactional
     public void deleteBinding(String tenantId, String userId, Role role,
                               String projectId, String corpusId) {
-        boolean isAdmin = role == Role.ADMIN || role == Role.SYSTEM_ADMIN;
-        if (!isAdmin && !projectMemberRepository.existsByProjectIdAndUserId(projectId, userId)) {
-            throw new ForbiddenOperationException("Not a member of this project");
+        if (!projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
+            throw new ForbiddenOperationException("Not authorized for this project");
         }
 
         CorpusBinding binding = corpusBindingRepository
@@ -566,9 +570,8 @@ public class CorpusService {
     @Transactional(readOnly = true)
     public List<CorpusBinding> listBindings(String tenantId, String userId, Role role,
                                              String projectId) {
-        boolean isAdmin = role == Role.ADMIN || role == Role.SYSTEM_ADMIN;
-        if (!isAdmin && !projectMemberRepository.existsByProjectIdAndUserId(projectId, userId)) {
-            throw new ForbiddenOperationException("Not a member of this project");
+        if (!projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
+            throw new ForbiddenOperationException("Not authorized for this project");
         }
         return corpusBindingRepository.findAllByProjectId(projectId);
     }
@@ -598,8 +601,8 @@ public class CorpusService {
         return map;
     }
 
-    private void validateScopeForCreation(CorpusScope scope, String userId, Role role,
-                                           String projectId) {
+    private void validateScopeForCreation(String tenantId, CorpusScope scope, String userId,
+                                           Role role, String projectId) {
         switch (scope) {
             case TENANT_SHARED -> {
                 if (role != Role.ADMIN && role != Role.SYSTEM_ADMIN) {
@@ -612,8 +615,8 @@ public class CorpusService {
                     throw new IllegalArgumentException(
                             "Project ID is required for project collections");
                 }
-                if (!projectMemberRepository.existsByProjectIdAndUserId(projectId, userId)) {
-                    throw new ForbiddenOperationException("Not a member of this project");
+                if (!projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
+                    throw new ForbiddenOperationException("Not authorized for this project");
                 }
             }
             case USER_PRIVATE -> { /* No additional validation needed */ }
@@ -626,8 +629,8 @@ public class CorpusService {
             case USER_PRIVATE -> userId.equals(corpus.getOwnerId());
             case PROJECT_PRIVATE -> {
                 boolean isAdmin = role == Role.ADMIN || role == Role.SYSTEM_ADMIN;
-                yield isAdmin || projectMemberRepository.existsByProjectIdAndUserId(
-                        corpus.getProjectId(), userId);
+                yield isAdmin || projectAccessPolicy.canAccess(
+                        corpus.getTenantId(), userId, corpus.getProjectId());
             }
         };
     }
@@ -636,8 +639,8 @@ public class CorpusService {
         return switch (corpus.getScope()) {
             case TENANT_SHARED -> role == Role.ADMIN || role == Role.SYSTEM_ADMIN;
             case USER_PRIVATE -> userId.equals(corpus.getOwnerId());
-            case PROJECT_PRIVATE -> projectMemberRepository.existsByProjectIdAndUserId(
-                    corpus.getProjectId(), userId);
+            case PROJECT_PRIVATE -> projectAccessPolicy.canAccess(
+                    corpus.getTenantId(), userId, corpus.getProjectId());
         };
     }
 }

@@ -428,7 +428,7 @@ async function sendMessage(
 			};
 		},
 		onFinish() {
-			finalizeStream();
+			// Finalize only after [DONE] confirms backend persistence.
 		},
 		onError(error: Error) {
 			if (finalized) return;
@@ -506,8 +506,10 @@ async function sendMessage(
 		}
 	};
 
-	streamCompletion(request, callbacks, abortController.signal)
+	const thisStream = abortController;
+	streamCompletion(request, callbacks, thisStream.signal)
 		.then(() => {
+			if (thisStream.signal.aborted) return;
 			finalizeStream();
 		})
 		.catch((err) => {
@@ -519,7 +521,24 @@ async function sendMessage(
 
 function stopStreaming(): void {
 	if (abortController) {
-		abortController.abort();
+		const controller = abortController;
+		controller.abort();
+		// An aborted fetch resolves normally; preserve partial and close the UI state.
+		if (streamingContent) {
+			const threadId = lastSentThreadId;
+			if (threadId) {
+				appendMessage(threadId, {
+					id: crypto.randomUUID(), threadId, role: 'assistant',
+					content: streamingContent, createdAt: new Date().toISOString(),
+					thinkingContent: streamingThinking || undefined
+				});
+			}
+		}
+		streamingContent = '';
+		streamingThinking = '';
+		streamingToolCalls = [];
+		abortController = null;
+		isStreaming = false;
 	}
 	followUpSuggestions = [];
 }
@@ -792,7 +811,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			};
 		},
 		onFinish() {
-			finalizeRegeneration();
+			// Provider finish is not the durability boundary.
 		},
 		onError(error: Error) {
 			if (finalized) return;
@@ -844,8 +863,10 @@ async function regenerateFrom(messageId: string): Promise<void> {
 		}
 	};
 
-	streamCompletion(request, callbacks, abortController.signal)
+	const thisStream = abortController;
+	streamCompletion(request, callbacks, thisStream.signal)
 		.then(() => {
+			if (thisStream.signal.aborted) return;
 			finalizeRegeneration();
 		})
 		.catch((err) => {
@@ -864,8 +885,12 @@ async function editAndResend(messageId: string, newContent: string): Promise<str
 
 	const truncated = messages.slice(0, targetIdx);
 	messagesCache.set(threadId, truncated);
-
-	return sendMessage(newContent, threadId);
+	try {
+		return await sendMessage(newContent, threadId);
+	} catch (error) {
+		messagesCache.set(threadId, messages);
+		throw error;
+	}
 }
 
 function clearStreamingError(): void {
@@ -885,7 +910,12 @@ async function retryLastMessage(): Promise<string | void> {
 			messagesCache.set(lastSentThreadId, threadMessages.slice(0, -1));
 		}
 	}
-	return sendMessage(lastSentContent, lastSentThreadId, lastSentFileIds);
+	try {
+		return await sendMessage(lastSentContent, lastSentThreadId, lastSentFileIds);
+	} catch (error) {
+		if (threadMessages) messagesCache.set(lastSentThreadId, threadMessages);
+		throw error;
+	}
 }
 
 function clearOnLogout(): void {

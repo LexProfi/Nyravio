@@ -16,5 +16,7 @@ package ai.evacortex.nyravio.notification;
 
 public interface NotificationService {
 
+    boolean isAvailable();
+
     void sendPasswordResetNotification(String email, String resetToken, String tenantId);
 }

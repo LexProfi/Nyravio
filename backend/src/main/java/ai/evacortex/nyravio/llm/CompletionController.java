@@ -17,6 +17,9 @@ package ai.evacortex.nyravio.llm;
 import ai.evacortex.nyravio.error.CorrelationFilter;
 import ai.evacortex.nyravio.error.NyravioException;
 import ai.evacortex.nyravio.identity.TokenClaims;
+import ai.evacortex.nyravio.chat.ThreadService;
+import ai.evacortex.nyravio.project.ProjectAccessPolicy;
+import ai.evacortex.nyravio.error.ForbiddenOperationException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Duration;
 import java.time.Instant;
@@ -44,15 +47,21 @@ public class CompletionController {
     private final SseEventSerializer serializer;
     private final SseProperties sseProperties;
     private final ChatCompletionHandler chatCompletionHandler;
+    private final ThreadService threadService;
+    private final ProjectAccessPolicy projectAccessPolicy;
 
     public CompletionController(CompletionService completionService,
                                 SseEventSerializer serializer,
                                 SseProperties sseProperties,
-                                ChatCompletionHandler chatCompletionHandler) {
+                                ChatCompletionHandler chatCompletionHandler,
+                                ThreadService threadService,
+                                ProjectAccessPolicy projectAccessPolicy) {
         this.completionService = completionService;
         this.serializer = serializer;
         this.sseProperties = sseProperties;
         this.chatCompletionHandler = chatCompletionHandler;
+        this.threadService = threadService;
+        this.projectAccessPolicy = projectAccessPolicy;
     }
 
     @PostMapping(
@@ -86,11 +95,10 @@ public class CompletionController {
         String completionId = UUID.randomUUID().toString();
         long createdAt = Instant.now().getEpochSecond();
 
-        ChatCompletionRequest internalRequest = mapRequest(
-                body, claims, correlationId);
-
         Flux<StreamEvent> events;
+        ChatCompletionRequest internalRequest;
         try {
+            internalRequest = mapRequest(body, claims, correlationId);
             events = completionService.complete(internalRequest);
         } catch (NyravioException e) {
             log.warn("Completion request failed: {}", e.getMessage());
@@ -154,10 +162,19 @@ public class CompletionController {
 
         RoutingHints hints = extractRoutingHints(body);
 
+        String verifiedProjectId = null;
+        if (body.chatId() != null && !body.chatId().isBlank()) {
+            // Chat ownership is authoritative. A folder is NOT a project.
+            var thread = threadService.getThread(
+                    body.chatId(), claims.tenantId(), claims.subject());
+            verifiedProjectId = thread.getProjectId();
+            if (verifiedProjectId != null && !projectAccessPolicy.canAccess(
+                    claims.tenantId(), claims.subject(), verifiedProjectId)) {
+                throw new ForbiddenOperationException("Not authorized for this project");
+            }
+        }
         RequestMetadata metadata = new RequestMetadata(
-                claims.subject(),
-                body.folderId(),
-                correlationId);
+                claims.subject(), verifiedProjectId, correlationId);
 
         Map<String, String> auxiliaryFields = null;
         if (body.chatId() != null || body.sessionId() != null
@@ -184,7 +201,13 @@ public class CompletionController {
                 for (var entry : body.auxiliaryFields().entrySet()) {
                     if (entry.getKey() != null && entry.getValue() != null
                             && !entry.getKey().isBlank()) {
-                        auxiliaryFields.putIfAbsent(entry.getKey(), entry.getValue());
+                        String key = entry.getKey();
+                        if (key.equals("chat_id") || key.equals("file_ids")
+                                || key.equals("session_id") || key.equals("project_id")
+                                || key.equals("folder_id")) {
+                            continue;
+                        }
+                        auxiliaryFields.putIfAbsent(key, entry.getValue());
                     }
                 }
             }

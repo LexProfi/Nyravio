@@ -409,7 +409,7 @@ class ChatCompletionHandlerTest {
     }
 
     @Test
-    void userMessagePersistenceFailureDoesNotBlockStream() {
+    void userMessagePersistenceFailureDisallowsLostHistory() {
         ChatCompletionRequest request = requestWithChatId("Hello");
         when(messageService.createMessage(
                 eq(CHAT_ID), eq(TENANT_ID), eq(OWNER_ID),
@@ -424,8 +424,9 @@ class ChatCompletionHandlerTest {
 
         StepVerifier.create(handler.wrapWithPersistence(
                         source, request, TENANT_ID, OWNER_ID))
-                .expectNextCount(2)
-                .verifyComplete();
+                .expectErrorSatisfies(e -> assertThat(e.getMessage())
+                        .contains("Failed to save user message"))
+                .verify();
     }
 
     @Test

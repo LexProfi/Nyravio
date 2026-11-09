@@ -61,12 +61,20 @@ class McpTransport {
     private final ToolServerAuth auth;
     private final ObjectMapper objectMapper;
     private final Duration callTimeout;
+    private final boolean allowPrivateNetworks;
 
     private volatile String sessionId;
 
     McpTransport(HttpClient httpClient, String endpoint,
                  ToolServerAuth auth, ObjectMapper objectMapper,
                  Duration callTimeout) {
+        this(httpClient, endpoint, auth, objectMapper, callTimeout, true);
+    }
+
+    McpTransport(HttpClient httpClient, String endpoint,
+                 ToolServerAuth auth, ObjectMapper objectMapper,
+                 Duration callTimeout, boolean allowPrivateNetworks) {
+        this.allowPrivateNetworks = allowPrivateNetworks;
         this.httpClient = httpClient;
         this.endpoint = endpoint;
         this.auth = auth;
@@ -158,8 +166,10 @@ class McpTransport {
     private HttpResponse<InputStream> executePost(
             JsonNode body,
             Duration timeout) throws IOException, InterruptedException {
+        // Revalidate resolution for every outgoing request, not only client creation.
+        URI destination = McpEndpointPolicy.validate(endpoint, allowPrivateNetworks);
         HttpRequest.Builder builder = HttpRequest.newBuilder()
-                .uri(URI.create(endpoint))
+                .uri(destination)
                 .POST(HttpRequest.BodyPublishers.ofString(
                         objectMapper.writeValueAsString(body)))
                 .header(CONTENT_TYPE, APPLICATION_JSON)

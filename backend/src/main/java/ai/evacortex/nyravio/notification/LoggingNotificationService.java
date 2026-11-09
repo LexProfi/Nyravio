@@ -17,14 +17,26 @@ package ai.evacortex.nyravio.notification;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 @Service
+@ConditionalOnProperty(name = "nyravio.notification.smtp.enabled", havingValue = "false", matchIfMissing = true)
 public class LoggingNotificationService implements NotificationService {
+
+    @Value("${nyravio.notification.test-stub:false}")
+    private boolean testStub;
+
+    @Override
+    public boolean isAvailable() { return testStub; }
 
     private static final Logger log = LoggerFactory.getLogger(LoggingNotificationService.class);
 
     @Override
     public void sendPasswordResetNotification(String email, String resetToken, String tenantId) {
-        log.info("Password reset notification (tenant={}, email={}): token issued", tenantId, email);
+        if (!testStub) {
+            throw new IllegalStateException("Password-reset mail delivery is not configured");
+        }
+        log.info("Test-only password reset notification (tenant={}): token issued", tenantId);
     }
 }

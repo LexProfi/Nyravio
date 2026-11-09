@@ -28,6 +28,7 @@
 	} = $props();
 
 	let iframeLoaded = $state(false);
+	let previewFrame: HTMLIFrameElement | undefined = $state();
 	let iframeCrashed = $state(false);
 	let crashTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -87,6 +88,7 @@
 	});
 
 	function handleMessage(e: MessageEvent) {
+		if (!previewFrame || e.source !== previewFrame.contentWindow) return;
 		if (!e.data || typeof e.data !== 'object') return;
 		if (e.data.type === 'nyravio:rendered') {
 			iframeLoaded = true;
@@ -126,9 +128,8 @@
 
 	// Theme sync via postMessage
 	$effect(() => {
-		const iframe = document.querySelector<HTMLIFrameElement>('.preview-iframe');
-		if (iframe?.contentWindow) {
-			iframe.contentWindow.postMessage(
+		if (previewFrame?.contentWindow) {
+			previewFrame.contentWindow.postMessage(
 				{ type: 'nyravio:theme', theme: dark ? 'dark' : 'light' },
 				'*'
 			);
@@ -170,6 +171,7 @@
 		</div>
 	{:else}
 		<iframe
+			bind:this={previewFrame}
 			class="preview-iframe"
 			srcdoc={sandboxDoc}
 			sandbox="allow-scripts"

@@ -30,6 +30,9 @@ management:
       show-details: when-authorized
 
 nyravio:
+  notification:
+    smtp:
+      enabled: false # enable and configure Spring Mail to make reset links available
   observability:
     metric-prefix: nyravio
     trace-sample-rate: 0.1
@@ -64,6 +67,7 @@ nyravio:
     call-timeout-seconds: 30
     discovery-timeout-seconds: 10
     connect-timeout-seconds: 5
+    allow-private-networks: false # trusted LAN MCP hosts require an explicit opt-in
   context-engine:
     enabled: true
     total-context-budget: 128000

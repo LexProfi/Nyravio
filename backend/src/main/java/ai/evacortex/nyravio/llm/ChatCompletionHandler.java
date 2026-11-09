@@ -45,6 +45,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 @Service
 public class ChatCompletionHandler {
@@ -117,7 +119,8 @@ public class ChatCompletionHandler {
                     accumulator.observe(event);
                     toolCollector.observe(event);
                 })
-                .doOnComplete(() -> VIRTUAL_EXECUTOR.submit(() -> {
+                // Do not signal SSE completion before durable assistant persistence.
+                .concatWith(Mono.fromRunnable(() -> {
                     TenantContext.set(tenantId);
                     try {
                         persistToolIterations(toolCollector, chatId,
@@ -127,17 +130,21 @@ public class ChatCompletionHandler {
                                 ownerId, modelId);
                         persistArtifacts(accumulator, chatId, tenantId,
                                 ownerId, messageId);
-                        triggerAutoTitleIfNeeded(chatId, tenantId,
-                                ownerId, modelId);
-                        triggerFollowUpSuggestions(chatId, tenantId,
-                                ownerId, modelId);
-                    } catch (Exception e) {
-                        log.warn("Post-stream persistence failed "
-                                + "(chatId={}): {}", chatId, e.getMessage());
+                        // Title and suggestions are not part of the durability gate.
+                        VIRTUAL_EXECUTOR.submit(() -> {
+                            TenantContext.set(tenantId);
+                            try {
+                                triggerAutoTitleIfNeeded(chatId, tenantId, ownerId, modelId);
+                                triggerFollowUpSuggestions(chatId, tenantId, ownerId, modelId);
+                            } finally {
+                                TenantContext.clear();
+                            }
+                        });
                     } finally {
                         TenantContext.clear();
                     }
-                }));
+                }).subscribeOn(Schedulers.fromExecutor(VIRTUAL_EXECUTOR))
+                        .then(Mono.<StreamEvent>empty()));
     }
 
     private void persistUserMessage(String chatId, String tenantId,
@@ -152,8 +159,8 @@ public class ChatCompletionHandler {
                     null, null, null, null, null, null, null);
             persistAttachments(message.getId(), tenantId, ownerId, fileIds);
         } catch (Exception e) {
-            log.warn("Failed to persist user message (chatId={}): {}",
-                    chatId, e.getMessage());
+            log.error("Cannot start stream without persisting user message (chatId={})", chatId, e);
+            throw new IllegalStateException("Failed to save user message", e);
         }
     }
 
@@ -207,8 +214,8 @@ public class ChatCompletionHandler {
                             null, null, null);
                 }
             } catch (Exception e) {
-                log.warn("Failed to persist tool iteration "
-                        + "(chatId={}): {}", chatId, e.getMessage());
+                log.error("Failed to persist tool iteration (chatId={})", chatId, e);
+                throw new IllegalStateException("Failed to save tool history", e);
             }
         }
     }
@@ -244,8 +251,8 @@ public class ChatCompletionHandler {
                         messageId, art.artifactId(), art.type(),
                         art.title(), art.language(), art.content());
             } catch (Exception e) {
-                log.warn("Failed to persist artifact (artifactId={}): {}",
-                        art.artifactId(), e.getMessage());
+                log.error("Failed to persist artifact (artifactId={})", art.artifactId(), e);
+                throw new IllegalStateException("Failed to save artifact", e);
             }
         }
     }

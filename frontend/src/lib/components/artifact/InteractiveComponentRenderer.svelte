@@ -34,6 +34,7 @@
 	let copied = $state(false);
 	let copyTimeout: ReturnType<typeof setTimeout> | null = null;
 	let iframeLoaded = $state(false);
+	let sandboxFrame: HTMLIFrameElement | undefined = $state();
 	let iframeCrashed = $state(false);
 	let crashMessage = $state<string | null>(null);
 
@@ -131,6 +132,7 @@
 	}
 
 	function handleMessage(e: MessageEvent) {
+		if (!sandboxFrame || e.source !== sandboxFrame.contentWindow) return;
 		if (!e.data || typeof e.data !== 'object') return;
 
 		if (e.data.type === 'nyravio:rendered') {
@@ -365,6 +367,7 @@
 						</div>
 					{/if}
 					<iframe
+						bind:this={sandboxFrame}
 						class="sandbox-frame"
 						class:loaded={iframeLoaded}
 						srcdoc={sandboxDoc}
@@ -421,6 +424,7 @@
 				</div>
 			{/if}
 			<iframe
+				bind:this={sandboxFrame}
 				class="sandbox-frame"
 				class:loaded={iframeLoaded}
 				srcdoc={sandboxDoc}

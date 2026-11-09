@@ -16,6 +16,8 @@ nyravio:
     plain-allowed: true
   identity:
     signing-secret: plain:nyravio-dev-signing-secret-at-least-32-bytes-long
+  notification:
+    test-stub: true
 
 logging:
   level:

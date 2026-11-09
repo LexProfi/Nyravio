@@ -18,6 +18,8 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.project.ProjectAccessPolicy;
+import ai.evacortex.nyravio.error.ForbiddenOperationException;
 import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -39,21 +41,28 @@ public class ThreadService {
     private final MessageRepository messageRepository;
     private final ChatProperties chatProperties;
     private final AuditService auditService;
+    private final ProjectAccessPolicy projectAccessPolicy;
 
     public ThreadService(ThreadRepository threadRepository,
                          MessageRepository messageRepository,
                          ChatProperties chatProperties,
-                         AuditService auditService) {
+                         AuditService auditService,
+                         ProjectAccessPolicy projectAccessPolicy) {
         this.threadRepository = threadRepository;
         this.messageRepository = messageRepository;
         this.chatProperties = chatProperties;
         this.auditService = auditService;
+        this.projectAccessPolicy = projectAccessPolicy;
     }
 
     @Transactional
     public ChatThread createThread(String tenantId, String ownerId, String title,
                                    String projectId, String modelId,
                                    String systemPromptOverride) {
+        if (projectId != null && !projectId.isBlank()
+                && !projectAccessPolicy.canAccess(tenantId, ownerId, projectId)) {
+            throw new ForbiddenOperationException("Not authorized for this project");
+        }
         ChatThread thread = new ChatThread(tenantId, ownerId, title,
                 projectId, modelId, systemPromptOverride);
         ChatThread saved = threadRepository.save(thread);

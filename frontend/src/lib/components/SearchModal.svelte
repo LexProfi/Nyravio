@@ -25,6 +25,7 @@
 	let { open, onclose }: { open: boolean; onclose: () => void } = $props();
 
 	let inputRef: HTMLInputElement | undefined = $state();
+	let dialogRef: HTMLDivElement | undefined = $state();
 	let resultsRef: HTMLDivElement | undefined = $state();
 	let previouslyFocused: Element | null = null;
 	let debounceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -51,6 +52,17 @@
 		if (!open) return;
 
 		function handleKeydown(e: KeyboardEvent) {
+			if (e.key === 'Tab' && dialogRef) {
+				const elements = Array.from(dialogRef.querySelectorAll<HTMLElement>(
+					'button:not(:disabled), input:not(:disabled), select:not(:disabled), [href], [tabindex]:not([tabindex="-1"])'
+				)).filter((el) => el.getClientRects().length > 0);
+				const first = elements[0], last = elements[elements.length - 1];
+				if (first && last && (e.shiftKey ? document.activeElement === first : document.activeElement === last)) {
+					e.preventDefault();
+					(e.shiftKey ? last : first).focus();
+				}
+				return;
+			}
 			if (e.key === 'Escape') {
 				e.preventDefault();
 				e.stopPropagation();
@@ -160,6 +172,7 @@
 
 	<div
 		class="search-container"
+		bind:this={dialogRef}
 		role="dialog"
 		aria-modal="true"
 		aria-label="Search conversations"
@@ -227,7 +240,7 @@
 				</div>
 			{:else if showResults}
 				<div class="search-total">
-					<span>{searchStore.total} result{searchStore.total === 1 ? '' : 's'}</span>
+					<span>Showing {searchStore.results.length} result{searchStore.results.length === 1 ? '' : 's'}</span>
 				</div>
 				{#each searchStore.results as result, i (result.threadId)}
 					<!-- svelte-ignore a11y_click_events_have_key_events -->

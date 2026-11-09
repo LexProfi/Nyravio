@@ -122,6 +122,7 @@ public class McpClientCache {
         HttpClient httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(
                         properties.connectTimeoutSeconds()))
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
 
         McpTransport transport = new McpTransport(
@@ -129,7 +130,8 @@ public class McpClientCache {
                 connection.endpoint(),
                 connection.auth(),
                 objectMapper,
-                Duration.ofSeconds(properties.callTimeoutSeconds()));
+                Duration.ofSeconds(properties.callTimeoutSeconds()),
+                properties.allowPrivateNetworks());
 
         return new McpClient(transport, objectMapper,
                 Duration.ofSeconds(properties.initTimeoutSeconds()),
@@ -140,19 +142,7 @@ public class McpClientCache {
     }
 
     private void validateEndpoint(String endpoint) {
-        if (endpoint == null || endpoint.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Tool server endpoint must not be empty");
-        }
-        URI uri = URI.create(endpoint.strip());
-        String scheme = uri.getScheme();
-        if (scheme == null
-                || (!"http".equalsIgnoreCase(scheme)
-                    && !"https".equalsIgnoreCase(scheme))) {
-            throw new IllegalArgumentException(
-                    "Tool server endpoint must use http or "
-                            + "https scheme: " + endpoint);
-        }
+        McpEndpointPolicy.validate(endpoint, properties.allowPrivateNetworks());
     }
 
     private CacheKey buildKey(String tenantId,

@@ -36,7 +36,7 @@
 			fileIds?: string[],
 			systemComponent?: string,
 			webSearchEnabled?: boolean
-		) => void;
+		) => boolean | void | Promise<boolean | void>;
 		onstop?: () => void;
 		isStreaming?: boolean;
 		disabled?: boolean;
@@ -50,6 +50,7 @@
 	let fileInput: HTMLInputElement | undefined = $state(undefined);
 	let composing = $state(false);
 	let sendBtnEl: HTMLButtonElement | undefined = $state(undefined);
+	let sendPending = $state(false);
 
 	let textareaScrollTop = $state(0);
 
@@ -258,28 +259,37 @@
 		setTimeout(() => sendBtnEl?.classList.remove('shake'), 200);
 	}
 
-	function send() {
+	async function send() {
 		if (errorStore.isRateLimited) {
 			shakeSendButton();
 			return;
 		}
 		const trimmed = value.trim();
-		if (!trimmed || isStreaming || disabled || uploadStore.hasPending) return;
+		if (!trimmed || isStreaming || disabled || sendPending || uploadStore.hasPending) return;
 
 		const fileIds = uploadStore.getReadyFileIds();
-		const systemComponent = promptLibraryStore.consumePendingSystemComponent() ?? undefined;
-		onsend(
-			trimmed,
-			fileIds.length > 0 ? fileIds : undefined,
-			systemComponent,
-			webSearchEnabled ? true : undefined
-		);
-		value = '';
-		autocompleteStore.clear();
-		uploadStore.clearAll();
-		if (textarea) {
-			textarea.style.height = 'auto';
-			textarea.focus();
+		const systemComponent = promptLibraryStore.pendingSystemComponent ?? undefined;
+		sendPending = true;
+		try {
+			const accepted = await onsend(
+				trimmed, fileIds.length > 0 ? fileIds : undefined,
+				systemComponent, webSearchEnabled ? true : undefined
+			);
+			if (accepted === false) return; // keep draft and uploads for retry
+			if (value.trim() === trimmed) value = '';
+			if (systemComponent === promptLibraryStore.pendingSystemComponent) {
+				promptLibraryStore.clearPendingSystemComponent();
+			}
+			autocompleteStore.clear();
+			uploadStore.clearAll();
+			if (textarea) {
+				textarea.style.height = 'auto';
+				textarea.focus();
+			}
+		} catch (error) {
+			toast.error(error instanceof Error ? error.message : 'Failed to send message');
+		} finally {
+			sendPending = false;
 		}
 	}
 
@@ -297,6 +307,7 @@
 		value.trim().length > 0 &&
 			!isStreaming &&
 			!disabled &&
+			!sendPending &&
 			!uploadStore.hasPending &&
 			!errorStore.isRateLimited
 	);
@@ -442,7 +453,7 @@
 				onclick={() => {
 					webSearchEnabled = !webSearchEnabled;
 				}}
-				disabled={isStreaming || disabled}
+				disabled={isStreaming || disabled || sendPending}
 				aria-label={webSearchEnabled ? 'Disable web search' : 'Enable web search'}
 				aria-pressed={webSearchEnabled}
 				title={webSearchEnabled ? 'Web search enabled' : 'Enable web search'}
@@ -467,7 +478,7 @@
 				type="button"
 				class="attach-btn"
 				onclick={openFilePicker}
-				disabled={isStreaming || disabled}
+				disabled={isStreaming || disabled || sendPending}
 				aria-label="Attach files"
 			>
 				<svg

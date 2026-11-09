@@ -392,6 +392,35 @@ describe('streamCompletion', () => {
 		expect(cb.finishReasons).toEqual(['stop']);
 	});
 
+	it('does not equate a model finish reason with persistence acknowledgement', async () => {
+		const { streamCompletion } = await import('../streaming');
+		const cb = makeCallbacks();
+		fetchMock.mockResolvedValue({
+			ok: true,
+			status: 200,
+			body: makeReadableStream([
+				'data: {"choices":[{"delta":{"content":"Partial"},"finish_reason":"stop","index":0}]}'
+			])
+		});
+		await streamCompletion({ messages: [], stream: true }, cb, new AbortController().signal);
+		expect(cb.finishReasons).toEqual(['stop']);
+		expect(cb.errors).toHaveLength(1);
+	});
+
+	it('reports a truncated stream rather than displaying an incomplete answer as final', async () => {
+		const { streamCompletion } = await import('../streaming');
+		const cb = makeCallbacks();
+		fetchMock.mockResolvedValue({
+			ok: true,
+			status: 200,
+			body: makeReadableStream(['data: {"choices":[{"delta":{"content":"Partial"},"index":0}]}'])
+		});
+		await streamCompletion({ messages: [], stream: true }, cb, new AbortController().signal);
+		expect(cb.contentParts).toEqual(['Partial']);
+		expect(cb.errors).toHaveLength(1);
+		expect(cb.errors[0].message).toContain('interrupted');
+	});
+
 	it('calls onError for non-ok response', async () => {
 		const { streamCompletion } = await import('../streaming');
 		const cb = makeCallbacks();

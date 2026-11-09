@@ -59,16 +59,23 @@ class CorpusServiceTest {
     @Mock private DocumentChunkRepository documentChunkRepository;
     @Mock private VectorIndex vectorIndex;
     @Mock private ProjectMemberRepository projectMemberRepository;
+    @Mock private ai.evacortex.nyravio.project.ProjectAccessPolicy projectAccessPolicy;
     @Mock private AuditService auditService;
 
     private CorpusService service;
 
     @BeforeEach
     void setUp() {
+        org.mockito.Mockito.lenient().when(projectAccessPolicy.canAccess(
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(inv -> projectMemberRepository.existsByProjectIdAndUserId(
+                        inv.getArgument(2), inv.getArgument(1)));
         service = new CorpusService(corpusRepository, corpusBindingRepository,
                 fileUploadRepository,
                 parseJobRepository, ingestJobRepository, documentChunkRepository,
-                vectorIndex, projectMemberRepository, auditService,
+                vectorIndex, projectMemberRepository, projectAccessPolicy, auditService,
                 new CorpusProperties(0));
     }
 
@@ -371,7 +378,7 @@ class CorpusServiceTest {
         CorpusService customService = new CorpusService(
                 corpusRepository, corpusBindingRepository, fileUploadRepository,
                 parseJobRepository, ingestJobRepository, documentChunkRepository,
-                vectorIndex, projectMemberRepository, auditService, customProps);
+                vectorIndex, projectMemberRepository, projectAccessPolicy, auditService, customProps);
 
         when(corpusRepository.countByTenantIdAndOwnerIdAndScope(
                 TENANT_ID, USER_ID, CorpusScope.USER_PRIVATE)).thenReturn(5L);
@@ -447,7 +454,7 @@ class CorpusServiceTest {
 
     @Test
     void createBinding_success() {
-        Corpus corpus = new Corpus(TENANT_ID, OTHER_USER_ID, null,
+        Corpus corpus = new Corpus(TENANT_ID, USER_ID, null,
                 "External KB", null, CorpusScope.USER_PRIVATE);
         when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, USER_ID))
                 .thenReturn(true);
@@ -465,6 +472,20 @@ class CorpusServiceTest {
         assertThat(binding.getProjectId()).isEqualTo(PROJECT_ID);
         assertThat(binding.getCorpusId()).isEqualTo(corpus.getId());
         verify(auditService).record(any(AuditEntry.class));
+    }
+
+    @Test
+    void createBinding_rejectsOtherUsersPrivateCollection() {
+        Corpus corpus = new Corpus(TENANT_ID, OTHER_USER_ID, null,
+                "Secret", null, CorpusScope.USER_PRIVATE);
+        when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, USER_ID))
+                .thenReturn(true);
+        when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(corpus));
+        assertThatThrownBy(() -> service.createBinding(
+                TENANT_ID, USER_ID, Role.USER, PROJECT_ID, corpus.getId()))
+                .isInstanceOf(ForbiddenOperationException.class);
+        verify(corpusBindingRepository, never()).save(any(CorpusBinding.class));
     }
 
     @Test

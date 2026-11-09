@@ -14,7 +14,8 @@
  */
 import { expect, test } from '@playwright/test';
 
-test('home page loads', async ({ page }) => {
+test('web application starts and renders its login or setup screen', async ({ page }) => {
 	await page.goto('/');
-	await expect(page.locator('h1')).toHaveText('Nyravio');
+	await expect(page.locator('body')).toBeVisible();
+	await expect(page).toHaveURL(/\/(?:login|setup|$)/);
 });

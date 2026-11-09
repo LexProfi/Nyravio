@@ -22,6 +22,7 @@ import ai.evacortex.nyravio.error.TenantResolutionException;
 import ai.evacortex.nyravio.tenant.TenantProperties;
 import ai.evacortex.nyravio.tenant.TenantRepository;
 import ai.evacortex.nyravio.tenant.TenantStatus;
+import ai.evacortex.nyravio.notification.NotificationService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
@@ -40,15 +41,18 @@ public class PasswordResetController {
     private static final Logger log = LoggerFactory.getLogger(PasswordResetController.class);
 
     private final PasswordResetService resetService;
+    private final NotificationService notificationService;
     private final AuditService auditService;
     private final TenantProperties tenantProperties;
     private final TenantRepository tenantRepository;
 
     public PasswordResetController(PasswordResetService resetService,
-                                   AuditService auditService,
+                                    NotificationService notificationService,
+                                    AuditService auditService,
                                    TenantProperties tenantProperties,
                                    TenantRepository tenantRepository) {
         this.resetService = resetService;
+        this.notificationService = notificationService;
         this.auditService = auditService;
         this.tenantProperties = tenantProperties;
         this.tenantRepository = tenantRepository;
@@ -61,6 +65,10 @@ public class PasswordResetController {
             HttpServletRequest httpRequest) {
 
         String tenantId = resolveTenant(tenantHeader);
+        // Same response for every email, even when SMTP isn't available.
+        if (!notificationService.isAvailable()) {
+            return ResponseEntity.status(503).build();
+        }
         resetService.requestReset(request.email(), tenantId);
 
         auditService.record(AuditEntry.builder(tenantId, AuditAction.PASSWORD_RESET_REQUESTED,

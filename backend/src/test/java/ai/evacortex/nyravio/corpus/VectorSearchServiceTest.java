@@ -20,6 +20,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -46,6 +47,7 @@ class VectorSearchServiceTest {
     @Mock private VectorIndex vectorIndex;
     @Mock private CorpusRepository corpusRepository;
     @Mock private CorpusBindingRepository corpusBindingRepository;
+    @Mock private ai.evacortex.nyravio.project.ProjectAccessPolicy projectAccessPolicy;
     @Mock private FileUploadRepository fileUploadRepository;
     @Mock private EmbeddingAdapter embeddingAdapter;
 
@@ -53,11 +55,15 @@ class VectorSearchServiceTest {
 
     @BeforeEach
     void setUp() {
+        org.mockito.Mockito.lenient().when(projectAccessPolicy.canAccess(
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
         KnowledgeRetrievalProperties retrievalProps = new KnowledgeRetrievalProperties(
                 null, 0, -1.0, 0, 0, null);
         service = new VectorSearchService(
                 embeddingAdapterResolver, vectorIndex, corpusRepository,
-                corpusBindingRepository, fileUploadRepository, retrievalProps);
+                corpusBindingRepository, projectAccessPolicy, fileUploadRepository, retrievalProps);
     }
 
     @Test
@@ -226,6 +232,15 @@ class VectorSearchServiceTest {
                 TENANT_ID, USER_ID, null);
 
         assertThat(ids).containsExactly(shared.getId(), userPrivate.getId());
+    }
+
+    @Test
+    void deniedProjectLeaksNoKnowledgeSources() {
+        org.mockito.Mockito.when(projectAccessPolicy.canAccess(
+                TENANT_ID, USER_ID, "forbidden-project")).thenReturn(false);
+        assertThat(service.resolveAccessibleCorpusIds(
+                TENANT_ID, USER_ID, "forbidden-project")).isEmpty();
+        verifyNoInteractions(corpusRepository, corpusBindingRepository);
     }
 
     @Test

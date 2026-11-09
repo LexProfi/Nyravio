@@ -43,10 +43,10 @@
 		systemComponent?: string,
 		webSearchEnabled?: boolean
 	) {
-		if (sending) return;
+		if (sending) return false;
 		if (!modelStore.selectedModelId && modelStore.models.length === 0) {
 			toast.error('No models configured. Please contact your administrator.');
-			return;
+			return false;
 		}
 		sending = true;
 		try {
@@ -58,8 +58,10 @@
 				webSearchEnabled
 			);
 			goto(`/chat/${threadId}`, { replaceState: true });
+			return true;
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Failed to start conversation');
+			return false;
 		} finally {
 			sending = false;
 		}
