@@ -176,8 +176,8 @@ public class ChatCompletionHandler {
                             // A late SSE cancellation cannot undo a committed
                             // answer or reveal a partly published branch.
                             if (managedRequestId != null && managedHistory != null) {
-                                managedHistory.finishTurn(managedRequestId,
-                                        tenantId, ownerId, true);
+                                managedHistory.completeTurnOrThrow(managedRequestId,
+                                        tenantId, ownerId);
                             }
                         };
                         if (persistenceTransaction != null) {
