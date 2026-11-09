@@ -30,6 +30,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import reactor.core.publisher.SignalType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
@@ -104,14 +106,16 @@ public class CompletionController {
         long createdAt = Instant.now().getEpochSecond();
 
         Flux<StreamEvent> events;
-        ChatCompletionRequest internalRequest;
+        ChatCompletionRequest internalRequest = null;
         try {
             internalRequest = mapRequest(body, claims, correlationId);
             events = completionService.complete(internalRequest);
         } catch (NyravioException e) {
+            if (internalRequest != null) failPreparedTurn(internalRequest, claims);
             log.warn("Completion request failed: {}", e.getMessage());
             return errorStream(e.getMessage());
         } catch (Exception e) {
+            if (internalRequest != null) failPreparedTurn(internalRequest, claims);
             log.error("Unexpected completion error [correlationId={}]: {}",
                     correlationId, e.getMessage(), e);
             return errorStream("Completion failed: " + e.getMessage());
@@ -120,6 +124,29 @@ public class CompletionController {
         events = chatCompletionHandler.wrapWithPersistence(
                 events, internalRequest,
                 claims.tenantId(), claims.subject());
+
+        String managedRequestId = internalRequest.auxiliaryFields() == null
+                ? null : internalRequest.auxiliaryFields().get("nyravio.request_id");
+        if (managedRequestId != null) {
+            AtomicBoolean providerFailed = new AtomicBoolean(false);
+            events = events
+                    .doOnNext(e -> {
+                        if (e instanceof StreamEvent.FinishEvent finish
+                                && finish.reason() == FinishReason.ERROR) {
+                            providerFailed.set(true);
+                        }
+                    })
+                    .doOnComplete(() -> managedHistory.finishTurn(managedRequestId,
+                            claims.tenantId(), claims.subject(), !providerFailed.get()))
+                    .doOnError(e -> managedHistory.finishTurn(managedRequestId,
+                            claims.tenantId(), claims.subject(), false))
+                    .doFinally(signal -> {
+                        if (signal == SignalType.CANCEL) {
+                            managedHistory.finishTurn(managedRequestId,
+                                    claims.tenantId(), claims.subject(), false);
+                        }
+                    });
+        }
 
         Flux<ServerSentEvent<String>> dataEvents = events
                 .map(event -> sseData(serializer.serialize(
@@ -145,6 +172,14 @@ public class CompletionController {
                         sseProperties.streamTimeoutMinutes()));
     }
 
+    private void failPreparedTurn(ChatCompletionRequest request, TokenClaims claims) {
+        String id = request.auxiliaryFields() == null ? null
+                : request.auxiliaryFields().get("nyravio.request_id");
+        if (id != null) {
+            managedHistory.finishTurn(id, claims.tenantId(), claims.subject(), false);
+        }
+    }
+
     private Flux<ServerSentEvent<String>> errorStream(String message) {
         return Flux.just(
                 sseData(serializer.serializeError(message)),
@@ -163,6 +198,8 @@ public class CompletionController {
         boolean verifiedLegacy = !managed
                 && body.chatId() != null && !body.chatId().isBlank();
         List<MessageEntry> messages;
+        String preparedUserMessageId = null;
+        String managedRequestId = null;
         if (managed) {
             if (body.chatId() == null || body.chatId().isBlank()
                     || body.messages().size() != 1
@@ -175,8 +212,15 @@ public class CompletionController {
                     && body.fileIds() != null && !body.fileIds().isEmpty()) {
                 newContent = "[Attached files]";
             }
-            messages = managedHistory.forNewUserMessage(
-                    body.chatId(), claims.tenantId(), claims.subject(), newContent);
+            managedRequestId = body.auxiliaryFields().get("request_id");
+            var prepared = managedHistory.prepareTurn(
+                    body.chatId(), claims.tenantId(), claims.subject(), newContent,
+                    managedRequestId,
+                    body.auxiliaryFields().get("branch_action"),
+                    body.auxiliaryFields().get("branch_target_id"),
+                    body.auxiliaryFields().get("expected_head_id"));
+            messages = prepared.messages();
+            preparedUserMessageId = prepared.userMessageId();
         } else if (body.chatId() != null && !body.chatId().isBlank()) {
             // Legacy regeneration can only use a server-verified history prefix.
             // Standalone completions without a chat ID remain stateless.
@@ -224,6 +268,14 @@ public class CompletionController {
             if (verifiedLegacy) {
                 // Produced only after verification against the stored transcript.
                 auxiliaryFields.put("nyravio.verified_legacy_prefix", "true");
+            }
+            if (managed) {
+                auxiliaryFields.put("nyravio.request_id", managedRequestId);
+                auxiliaryFields.put("nyravio.prepared_user_persisted", "true");
+                if (preparedUserMessageId != null) {
+                    auxiliaryFields.put("nyravio.prepared_user_message_id",
+                            preparedUserMessageId);
+                }
             }
             if (body.chatId() != null) {
                 auxiliaryFields.put("chat_id", body.chatId());
