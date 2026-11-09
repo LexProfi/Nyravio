@@ -78,10 +78,9 @@ public class MessageController {
                 || body.finishReason() != null || body.metadata() != null) {
             return ResponseEntity.badRequest().build();
         }
-        ChatMessage message = messageService.createMessage(
+        ChatMessage message = messageService.createManualUserMessage(
                 threadId, claims.tenantId(), claims.subject(),
-                MessageRole.USER, body.content(), body.contentType(),
-                null, null, null, null, null, null, null);
+                body.content(), body.contentType());
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(MessageResponse.from(message));
     }
