@@ -129,17 +129,32 @@ public class ManagedConversationHistoryService {
             if (targetIndex < 0) {
                 throw new IllegalArgumentException("Target message is not on the active branch");
             }
-            MessageRole required = edit ? MessageRole.USER : MessageRole.ASSISTANT;
-            if (live.get(targetIndex).getRole() != required) {
+            MessageRole targetRole = live.get(targetIndex).getRole();
+            if (edit && targetRole != MessageRole.USER
+                    || regenerate && targetRole != MessageRole.ASSISTANT
+                            && targetRole != MessageRole.USER) {
                 throw new IllegalArgumentException("Branch target has the wrong message role");
+            }
+            int cutoff = targetIndex;
+            if (regenerate) {
+                if (targetRole == MessageRole.USER) {
+                    // Retry a persisted USER message after a stream interruption.
+                    cutoff = targetIndex + 1;
+                } else {
+                    // Replaying the final assistant answer must not reuse tool
+                    // executions from its previous generation.
+                    while (cutoff > 0 && live.get(cutoff - 1).getRole() != MessageRole.USER) {
+                        cutoff--;
+                    }
+                }
             }
             // Do not destroy old replies, tool calls, attachments or versions.
             // They remain persisted but are no longer part of active model context.
-            for (int i = targetIndex; i < live.size(); i++) {
+            for (int i = cutoff; i < live.size(); i++) {
                 live.get(i).setTruncated(true);
             }
-            messageRepository.saveAll(live.subList(targetIndex, live.size()));
-            live = new ArrayList<>(live.subList(0, targetIndex));
+            messageRepository.saveAll(live.subList(cutoff, live.size()));
+            live = new ArrayList<>(live.subList(0, cutoff));
         }
 
         ChatMessage persistedUser = null;
