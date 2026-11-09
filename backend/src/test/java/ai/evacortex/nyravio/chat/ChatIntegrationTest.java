@@ -401,7 +401,7 @@ class ChatIntegrationTest {
         MvcResult threadResult = mockMvc.perform(post("/api/threads")
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\\"title\\":\\"Full\\"}"))
+                        .content("{\"title\":\"Full\"}"))
                 .andExpect(status().isCreated())
                 .andReturn();
 
@@ -555,7 +555,7 @@ class ChatIntegrationTest {
         MvcResult threadResult = mockMvc.perform(post("/api/threads")
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\\"title\\":\\"Tool Call\\"}"))
+                        .content("{\"title\":\"Tool Call\"}"))
                 .andExpect(status().isCreated())
                 .andReturn();
 
