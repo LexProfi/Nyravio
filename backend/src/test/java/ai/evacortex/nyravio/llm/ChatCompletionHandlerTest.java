@@ -209,6 +209,30 @@ class ChatCompletionHandlerTest {
     }
 
     @Test
+    void managedSilentProviderEofDoesNotCommitPartialResponse() {
+        String operationId = java.util.UUID.randomUUID().toString();
+        ManagedConversationHistoryService history =
+                org.mockito.Mockito.mock(ManagedConversationHistoryService.class);
+        handler.configureManagedHistory(history);
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                MODEL_ID,
+                List.of(new MessageEntry(LlmRole.USER, "Stored question", null, null)),
+                true, null, null, null, null, null, null, null,
+                Map.of(ChatCompletionHandler.CHAT_ID_KEY, CHAT_ID,
+                        "nyravio.prepared_user_persisted", "true",
+                        "nyravio.request_id", operationId));
+
+        StepVerifier.create(handler.wrapWithPersistence(
+                Flux.just(new StreamEvent.ContentDelta("Unfinished")),
+                request, TENANT_ID, OWNER_ID))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        org.mockito.Mockito.verifyNoInteractions(messageService);
+        verify(history, never()).completeTurnOrThrow(any(), any(), any());
+    }
+
+    @Test
     void assistantMessagePersistedOnComplete() {
         ChatCompletionRequest request = requestWithChatId("Hello");
         stubUserMessageCreation();
