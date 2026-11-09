@@ -140,6 +140,7 @@ public class ManagedConversationHistoryService {
         }
 
         List<ChatMessage> live;
+        boolean partialRecentWindow = false;
         if (targetMessageId == null || targetMessageId.isBlank()) {
             // The normal hot path must not load an unbounded full transcript.
             var newest = messageRepository
@@ -147,6 +148,7 @@ public class ManagedConversationHistoryService {
                             threadId, PageRequest.of(0, MAX_HISTORY_MESSAGES));
             live = new ArrayList<>(newest.getContent());
             Collections.reverse(live);
+            partialRecentWindow = newest.hasNext();
         } else {
             // Historical branch operations may target a message outside the
             // recent window. Locate that exact server-owned message.
@@ -266,7 +268,9 @@ public class ManagedConversationHistoryService {
         List<MessageEntry> result = new ArrayList<>();
         int start = Math.max(0, live.size() - MAX_HISTORY_MESSAGES);
         // Never start the window inside a tool exchange.
-        if (start > 0) {
+        if (partialRecentWindow || start > 0) {
+            // An already-paged 1000-message slice may begin halfway through
+            // a tool chain, even though 'start' is zero in the local slice.
             while (start < live.size() && live.get(start).getRole() != MessageRole.USER) {
                 start++;
             }
