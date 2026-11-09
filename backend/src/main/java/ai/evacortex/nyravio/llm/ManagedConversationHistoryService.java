@@ -290,6 +290,41 @@ public class ManagedConversationHistoryService {
                 restoredFileIds);
     }
 
+    /**
+     * Confirmed cancellation. Unlike best-effort stream cleanup, this must not
+     * report success for an unknown request (e.g. Stop raced with admission)
+     * or for a request whose answer already committed.
+     */
+    @Transactional
+    public boolean cancelTurn(String requestId, String tenantId, String ownerId) {
+        if (requestId == null || operations == null || threadRepository == null) {
+            return false;
+        }
+        var found = operations.findById(requestId);
+        if (found.isEmpty()) return false;
+        ChatTurnRequest operation = found.get();
+        if (!tenantId.equals(operation.getTenantId())
+                || !ownerId.equals(operation.getOwnerId())) {
+            return false;
+        }
+        if (threadRepository.lockOwned(
+                operation.getThreadId(), tenantId, ownerId).isEmpty()) {
+            return false;
+        }
+        if (operations.existsByIdAndTenantIdAndOwnerIdAndStatus(
+                requestId, tenantId, ownerId, "FAILED")) {
+            return true; // Already cancelled, idempotent.
+        }
+        if (!operations.existsByIdAndTenantIdAndOwnerIdAndStatus(
+                requestId, tenantId, ownerId, "IN_PROGRESS")) {
+            return false; // Completed, or not yet durably admitted.
+        }
+        restoreFailedBranch(operation);
+        operation.finish(false);
+        operations.save(operation);
+        return true;
+    }
+
     @Transactional
     public void finishTurn(String requestId, String tenantId, String ownerId,
                            boolean succeeded) {
