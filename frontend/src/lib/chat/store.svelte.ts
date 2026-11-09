@@ -171,9 +171,9 @@ async function loadMessages(threadId: string, force = false): Promise<boolean> {
 	isLoadingMessages = true;
 	try {
 		const response = await api.get<PageResponse<ChatMessage>>(
-			`/api/threads/${threadId}/messages?page=0&size=200&sort=createdAt,asc`
+			`/api/threads/${threadId}/messages?page=0&size=200&sort=createdAt,desc`
 		);
-		const normalized = response.content.map((m) => ({
+		const normalized = [...response.content].reverse().map((m) => ({
 			...m,
 			role: m.role.toLowerCase() as ChatMessage['role']
 		}));
@@ -247,13 +247,10 @@ async function sendMessage(
 	};
 	appendMessage(targetThreadId, userMessage);
 
-	const allMessages = messagesCache.get(targetThreadId) ?? [];
-	const requestMessages = allMessages.map((m) => ({
-		role: m.role,
-		content: m.content
-	}));
+	// Persistent conversations are assembled on the server. Browser cache is display-only.
+	const requestMessages = [{ role: 'user', content }];
 
-	const auxiliaryFields: Record<string, string> = {};
+	const auxiliaryFields: Record<string, string> = { managed_history: 'true' };
 	if (systemComponent) {
 		auxiliaryFields.prompt_system_component = systemComponent;
 	}

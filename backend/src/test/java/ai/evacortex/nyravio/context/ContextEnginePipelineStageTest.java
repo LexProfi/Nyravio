@@ -79,11 +79,11 @@ class ContextEnginePipelineStageTest {
     }
 
     @Test
-    void priorityIsFive() {
+    void priorityIsAfterContextSources() {
         var stg = stage(disabledProps());
         assertThat(stg.priority())
                 .isEqualTo(ContextEnginePipelineStage.PRIORITY);
-        assertThat(stg.priority()).isEqualTo(5);
+        assertThat(stg.priority()).isEqualTo(90);
     }
 
     @Test
@@ -167,7 +167,7 @@ class ContextEnginePipelineStageTest {
     @Test
     void priorityIsLessThanReasoningStage() {
         var stg = stage(disabledProps());
-        assertThat(stg.priority()).isLessThan(15);
+        assertThat(stg.priority()).isLessThan(95);
     }
 
     @Test

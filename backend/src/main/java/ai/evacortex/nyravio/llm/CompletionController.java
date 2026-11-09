@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.corpus.AttachmentContextResolver;
 import ai.evacortex.nyravio.error.CorrelationFilter;
 import ai.evacortex.nyravio.error.NyravioException;
 import ai.evacortex.nyravio.identity.TokenClaims;
@@ -23,6 +24,7 @@ import ai.evacortex.nyravio.error.ForbiddenOperationException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -49,19 +51,25 @@ public class CompletionController {
     private final ChatCompletionHandler chatCompletionHandler;
     private final ThreadService threadService;
     private final ProjectAccessPolicy projectAccessPolicy;
+    private final ManagedConversationHistoryService managedHistory;
+    private final AttachmentContextResolver attachments;
 
     public CompletionController(CompletionService completionService,
                                 SseEventSerializer serializer,
                                 SseProperties sseProperties,
                                 ChatCompletionHandler chatCompletionHandler,
                                 ThreadService threadService,
-                                ProjectAccessPolicy projectAccessPolicy) {
+                                ProjectAccessPolicy projectAccessPolicy,
+                                ManagedConversationHistoryService managedHistory,
+                                AttachmentContextResolver attachments) {
         this.completionService = completionService;
         this.serializer = serializer;
         this.sseProperties = sseProperties;
         this.chatCompletionHandler = chatCompletionHandler;
         this.threadService = threadService;
         this.projectAccessPolicy = projectAccessPolicy;
+        this.managedHistory = managedHistory;
+        this.attachments = attachments;
     }
 
     @PostMapping(
@@ -150,9 +158,34 @@ public class CompletionController {
     private ChatCompletionRequest mapRequest(SseCompletionRequest body,
                                              TokenClaims claims,
                                              String correlationId) {
-        List<MessageEntry> messages = body.messages().stream()
-                .map(this::mapMessage)
-                .toList();
+        boolean managed = body.auxiliaryFields() != null
+                && "true".equals(body.auxiliaryFields().get("managed_history"));
+        List<MessageEntry> messages;
+        if (managed) {
+            if (body.chatId() == null || body.chatId().isBlank()
+                    || body.messages().size() != 1
+                    || !"user".equalsIgnoreCase(body.messages().getFirst().role())) {
+                throw new IllegalArgumentException(
+                        "Managed conversations require one user message and a thread ID");
+            }
+            String newContent = body.messages().getFirst().content();
+            if ((newContent == null || newContent.isBlank())
+                    && body.fileIds() != null && !body.fileIds().isEmpty()) {
+                newContent = "[Attached files]";
+            }
+            messages = managedHistory.forNewUserMessage(
+                    body.chatId(), claims.tenantId(), claims.subject(), newContent);
+        } else {
+            // Standalone OpenAI-compatible completion requests retain stateless semantics.
+            messages = body.messages().stream().map(this::mapMessage).toList();
+        }
+        if (body.fileIds() != null && !body.fileIds().isEmpty()) {
+            List<MessageEntry> sources = attachments.resolve(
+                    claims.tenantId(), claims.subject(), body.fileIds());
+            List<MessageEntry> enriched = new ArrayList<>(messages);
+            enriched.addAll(Math.max(0, enriched.size() - 1), sources);
+            messages = List.copyOf(enriched);
+        }
 
         SamplingParameters sampling = new SamplingParameters(
                 body.temperature(), body.topP(),
@@ -204,7 +237,8 @@ public class CompletionController {
                         String key = entry.getKey();
                         if (key.equals("chat_id") || key.equals("file_ids")
                                 || key.equals("session_id") || key.equals("project_id")
-                                || key.equals("folder_id")) {
+                                || key.equals("folder_id")
+                                || key.equals("nyravio.resolved_model_id")) {
                             continue;
                         }
                         auxiliaryFields.putIfAbsent(key, entry.getValue());

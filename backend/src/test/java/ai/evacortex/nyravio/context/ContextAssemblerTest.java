@@ -127,6 +127,32 @@ class ContextAssemblerTest {
                 Map.of());
     }
 
+    @Test
+    void finalValidationRejectsUnfittableCurrentRequest() {
+        var assembler = assembler(props(4150));
+        var request = request(List.of(system("Important instructions"),
+                user("X".repeat(5000))));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> assembler.ensureWithinBudget(request, route()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("context budget");
+    }
+
+    @Test
+    void finalValidationTrimsOldTurnsWithoutChangingTheLatestQuestion() {
+        var assembler = assembler(props(4600));
+        var request = request(List.of(system("System"),
+                user("old question"), assistant("A".repeat(3200)),
+                user("latest question")));
+        var validated = assembler.ensureWithinBudget(request, route());
+
+        assertThat(validated.messages()).extracting(MessageEntry::content)
+                .contains("System", "latest question")
+                .doesNotContain("old question");
+        assertThat(validated.messages().getLast().role()).isEqualTo(LlmRole.USER);
+    }
+
     // ── Classification tests ────────────────────────
 
     @Test
@@ -540,7 +566,7 @@ class ContextAssemblerTest {
     }
 
     @Test
-    void referencedTurnsBeforeRecentHistory() {
+    void referencedTurnsRetainOriginalChronology() {
         var asm = assembler(props(128_000));
         var msgs = List.of(
                 system("Sys"),
@@ -558,7 +584,7 @@ class ContextAssemblerTest {
 
         int toolResultIdx = contents.indexOf("Result");
         int q1Idx = contents.indexOf("Q1");
-        assertThat(toolResultIdx).isLessThan(q1Idx);
+        assertThat(toolResultIdx).isGreaterThan(q1Idx);
     }
 
     @Test

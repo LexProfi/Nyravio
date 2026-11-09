@@ -157,7 +157,11 @@ public class CompletionService {
                                LlmAdapter adapter) {
         return Flux.<StreamEvent>defer(() -> {
             try {
-                String body = adapter.translateRequest(request, route);
+                ChatCompletionRequest validated = pipeline.validateFinalRequest(request, route);
+                if (validated == null) {
+                    throw new IllegalStateException("Final context validation returned null");
+                }
+                String body = adapter.translateRequest(validated, route);
                 String endpoint = adapter.resolveEndpoint(route, request);
                 String url = route.connection().baseUrl() + endpoint;
 
@@ -262,6 +266,9 @@ public class CompletionService {
             }
         }
 
+        java.util.Map<String, String> safeAux = new java.util.HashMap<>(
+                request.auxiliaryFields() != null ? request.auxiliaryFields() : java.util.Map.of());
+        safeAux.put("nyravio.resolved_model_id", model.getId());
         return new ChatCompletionRequest(
                 baseModelId,
                 request.messages(),
@@ -273,7 +280,7 @@ public class CompletionService {
                 request.thinkingBudget(),
                 hints != null ? hints : request.routingHints(),
                 request.metadata(),
-                request.auxiliaryFields());
+                java.util.Map.copyOf(safeAux));
     }
 
     private static boolean isAgentMode(ChatCompletionRequest request) {
@@ -293,7 +300,12 @@ public class CompletionService {
                 meta != null ? meta.userId() : null,
                 meta != null ? meta.projectId() : null,
                 route.correlationId(),
-                chatId);
+                chatId,
+                null,
+                request.tools() == null ? java.util.Set.of()
+                        : request.tools().stream()
+                                .map(ToolDefinition::name)
+                                .collect(java.util.stream.Collectors.toUnmodifiableSet()));
     }
 
     private void applyCustomHeaders(HttpRequest.Builder builder,

@@ -51,6 +51,9 @@ public class ToolBudgetEnforcementStage implements PipelineStage {
     }
 
     @Override
+    public boolean required() { return properties.enabled(); }
+
+    @Override
     public ChatCompletionRequest preDispatch(
             ChatCompletionRequest request, ProviderRoute route) {
 

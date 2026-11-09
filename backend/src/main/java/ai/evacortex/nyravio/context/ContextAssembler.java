@@ -103,7 +103,7 @@ public class ContextAssembler {
                 buildBlocks(classified, plan, context);
         blocks = redistributeSurplus(blocks, classified, plan);
 
-        List<MessageEntry> assembled = renderWindow(blocks);
+        List<MessageEntry> assembled = renderWindow(blocks, request.messages());
 
         int totalPromptTokens =
                 TokenEstimator.estimate(assembled) + toolDescriptionTokens;
@@ -138,7 +138,9 @@ public class ContextAssembler {
                 ? request.auxiliaryFields().get("chat_id") : null;
 
         int effectiveContextBudget = resolveContextBudget(
-                route.tenantId(), request.modelIdentifier());
+                route.tenantId(), request.modelIdentifier(),
+                request.auxiliaryFields() != null
+                        ? request.auxiliaryFields().get("nyravio.resolved_model_id") : null);
 
         String currentQuery = extractLastUserMessage(
                 request.messages());
@@ -174,9 +176,26 @@ public class ContextAssembler {
         return null;
     }
 
+    int resolveContextBudget(String tenantId, String modelIdentifier) {
+        return resolveContextBudget(tenantId, modelIdentifier, null);
+    }
+
     int resolveContextBudget(String tenantId,
-                             String modelIdentifier) {
+                             String modelIdentifier, String selectedModelId) {
         int globalBudget = properties.totalContextBudget();
+        if (selectedModelId != null && modelRepository != null && tenantId != null) {
+            try {
+                var selected = modelRepository.findByIdAndTenantId(selectedModelId, tenantId);
+                if (selected.isPresent()) {
+                    Integer window = selected.get().getContextWindow();
+                    if (window != null && window > 0) {
+                        return Math.min(window, globalBudget);
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("Selected model context lookup failed: {}", e.getMessage());
+            }
+        }
 
         if (modelRepository == null
                 || tenantId == null
@@ -323,7 +342,18 @@ public class ContextAssembler {
             if (provider != null) {
                 int budget = plan.allocationFor(cc);
                 try {
-                    blocks.add(provider.provide(context, budget));
+                    ContentBlock provided = provider.provide(context, budget);
+                    if (cc == ContentClass.BASE_INSTRUCTIONS) {
+                        List<MessageEntry> inherited = classified.getOrDefault(cc, List.of());
+                        if (!inherited.isEmpty()) {
+                            List<MessageEntry> merged = new ArrayList<>(provided.messages());
+                            merged.addAll(inherited);
+                            provided = new ContentBlock(cc, List.copyOf(merged),
+                                    TokenEstimator.estimate(merged), merged.size(),
+                                    provided.confidence(), null, true);
+                        }
+                    }
+                    blocks.add(provided);
                 } catch (Exception e) {
                     blocks.add(new ContentBlock(cc, List.of(), 0,
                             0, 0.0,
@@ -602,16 +632,113 @@ public class ContextAssembler {
         return chains;
     }
 
+    /** Render source messages chronologically while keeping tool-call turns atomic.
+     * The content classes determine retention, never conversation ordering. */
     private List<MessageEntry> renderWindow(
-            List<ContentBlock> blocks) {
-
+            List<ContentBlock> blocks, List<MessageEntry> original) {
         List<MessageEntry> window = new ArrayList<>();
+        java.util.IdentityHashMap<MessageEntry, Boolean> selected =
+                new java.util.IdentityHashMap<>();
         for (ContentBlock block : blocks) {
-            if (block.included() && !block.messages().isEmpty()) {
-                window.addAll(block.messages());
+            if (!block.included() || block.messages().isEmpty()) {
+                continue;
+            }
+            switch (block.contentClass()) {
+                case CONDENSED_HISTORY, REFERENCED_TURNS,
+                        RECENT_RAW_HISTORY, CURRENT_INTERACTION -> {
+                    for (MessageEntry message : block.messages()) {
+                        selected.put(message, Boolean.TRUE);
+                    }
+                }
+                default -> window.addAll(block.messages());
+            }
+        }
+        int firstConversationMessage = scanBaseInstructions(original);
+        for (int i = firstConversationMessage; i < original.size();) {
+            MessageEntry message = original.get(i);
+            if (message.role() == LlmRole.ASSISTANT
+                    && message.toolCalls() != null
+                    && !message.toolCalls().isBlank()) {
+                int end = i + 1;
+                while (end < original.size()
+                        && original.get(end).role() == LlmRole.TOOL) {
+                    end++;
+                }
+                boolean complete = end > i + 1;
+                for (int j = i; j < end; j++) {
+                    if (!selected.containsKey(original.get(j))) {
+                        complete = false;
+                        break;
+                    }
+                }
+                if (complete) {
+                    window.addAll(original.subList(i, end));
+                }
+                i = end;
+            } else {
+                // Orphan TOOL messages cannot be sent to a model provider.
+                if (message.role() != LlmRole.TOOL && selected.containsKey(message)) {
+                    window.add(message);
+                }
+                i++;
             }
         }
         return window;
+    }
+
+    /** Enforce the actual provider prompt budget after all injections and on
+     * every model dispatch, including subsequent tool-loop iterations. */
+    public ChatCompletionRequest ensureWithinBudget(
+            ChatCompletionRequest request, ProviderRoute route) {
+        if (request.messages() == null || request.messages().isEmpty()) {
+            return request;
+        }
+        int outputReserve = Math.max(properties.reservedOutputBudget(),
+                request.maxOutputTokens() != null ? request.maxOutputTokens() : 0);
+        int budget = Math.max(0, resolveContextBudget(
+                route.tenantId(), request.modelIdentifier(),
+                request.auxiliaryFields() != null
+                        ? request.auxiliaryFields().get("nyravio.resolved_model_id") : null)
+                - outputReserve);
+        int toolTokens = TokenEstimator.estimateToolDefinitions(request.tools());
+        List<MessageEntry> messages = new ArrayList<>(request.messages());
+        int used = TokenEstimator.estimate(messages) + toolTokens;
+        if (used <= budget) {
+            return request;
+        }
+        int prefix = scanBaseInstructions(messages);
+        int current = scanCurrentInteraction(messages, prefix);
+        while (used > budget && current > prefix) {
+            int nextTurn = prefix + 1;
+            while (nextTurn < current && messages.get(nextTurn).role() != LlmRole.USER) {
+                nextTurn++;
+            }
+            messages.subList(prefix, nextTurn).clear();
+            current -= (nextTurn - prefix);
+            used = TokenEstimator.estimate(messages) + toolTokens;
+        }
+        // Preserve tool-call IDs and roles while bounding untrusted tool output.
+        for (int i = current; used > budget && i < messages.size(); i++) {
+            MessageEntry entry = messages.get(i);
+            if (entry.role() == LlmRole.TOOL && entry.content() != null) {
+                int cost = TokenEstimator.estimateMessage(entry);
+                int desired = Math.max(24, cost - (used - budget));
+                String shortened = ConversationHistoryCompressor.trimMessage(
+                        entry.content(), desired);
+                messages.set(i, new MessageEntry(entry.role(), shortened,
+                        entry.toolCallId(), entry.toolCalls()));
+                used = TokenEstimator.estimate(messages) + toolTokens;
+            }
+        }
+        if (used > budget) {
+            throw new IllegalArgumentException(
+                    "Prompt exceeds the model context budget after retaining required content");
+        }
+        return new ChatCompletionRequest(request.modelIdentifier(),
+                List.copyOf(messages), request.streaming(),
+                request.samplingParameters(), request.maxOutputTokens(),
+                request.tools(), request.responseFormat(), request.thinkingBudget(),
+                request.routingHints(), request.metadata(), request.auxiliaryFields());
     }
 
     String compressionNote(PressureMode mode) {

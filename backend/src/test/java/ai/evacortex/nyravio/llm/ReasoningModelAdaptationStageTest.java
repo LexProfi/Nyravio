@@ -26,8 +26,8 @@ class ReasoningModelAdaptationStageTest {
             new ReasoningModelAdaptationStage();
 
     @Test
-    void priorityIs15() {
-        assertThat(stage.priority()).isEqualTo(15);
+    void priorityRunsAfterContextAssembly() {
+        assertThat(stage.priority()).isEqualTo(95);
     }
 
     @Test

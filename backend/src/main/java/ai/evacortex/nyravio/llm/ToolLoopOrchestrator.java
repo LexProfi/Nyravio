@@ -382,10 +382,9 @@ public class ToolLoopOrchestrator {
                 LlmRole.ASSISTANT, null, null, toolCallsJson));
 
         for (ToolCallResult result : results) {
-            if (result instanceof ToolCallResult.SideEffectAck
-                    || result instanceof
-                            ToolCallResult.ApprovalPending) {
-                continue;
+            if (result instanceof ToolCallResult.ApprovalPending) {
+                // A pending approval cannot be presented as a completed tool call.
+                throw new IllegalStateException("Unresolved tool approval in model continuation");
             }
             String content = switch (result) {
                 case ToolCallResult.Success s -> s.content();

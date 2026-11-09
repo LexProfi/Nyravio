@@ -24,7 +24,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class ReasoningModelAdaptationStage implements PipelineStage {
 
-    private static final int PRIORITY = 15;
+    private static final int PRIORITY = 95;
     private static final List<String> REASONING_PREFIXES =
             List.of("o1", "o3");
     private static final String MAX_COMPLETION_TOKENS_KEY =

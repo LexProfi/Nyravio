@@ -152,7 +152,9 @@ class CompletionControllerTest {
         return new CompletionController(service, serializer,
                 sseProperties, handler,
                 mock(ai.evacortex.nyravio.chat.ThreadService.class),
-                mock(ai.evacortex.nyravio.project.ProjectAccessPolicy.class));
+                mock(ai.evacortex.nyravio.project.ProjectAccessPolicy.class),
+                mock(ManagedConversationHistoryService.class),
+                mock(ai.evacortex.nyravio.corpus.AttachmentContextResolver.class));
     }
 
     private CompletionService noopService() {

@@ -23,12 +23,19 @@ public record ToolDispatchContext(
         String projectId,
         String correlationId,
         String conversationId,
-        Map<String, AtomicInteger> toolInvocationCounters
+        Map<String, AtomicInteger> toolInvocationCounters,
+        java.util.Set<String> allowedToolNames
 ) {
 
     public ToolDispatchContext(String tenantId, String userId, String projectId,
                                String correlationId, String conversationId) {
-        this(tenantId, userId, projectId, correlationId, conversationId, null);
+        this(tenantId, userId, projectId, correlationId, conversationId, null, null);
+    }
+
+    public ToolDispatchContext(String tenantId, String userId, String projectId,
+                               String correlationId, String conversationId,
+                               Map<String, AtomicInteger> counters) {
+        this(tenantId, userId, projectId, correlationId, conversationId, counters, null);
     }
 
     public ToolDispatchContext {
@@ -42,6 +49,6 @@ public record ToolDispatchContext(
             Map<String, AtomicInteger> counters) {
         return new ToolDispatchContext(
                 tenantId, userId, projectId, correlationId,
-                conversationId, counters);
+                conversationId, counters, allowedToolNames);
     }
 }

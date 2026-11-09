@@ -62,6 +62,9 @@ public class DurableUserFactsProvider implements ContentProvider {
         String body = format(facts, config);
         int tokenCount = TokenEstimator.estimate(body);
 
+        if (budgetTokens <= 0) {
+            return emptyBlock("no context budget");
+        }
         if (tokenCount > budgetTokens && facts.size() > 1) {
             int reducedCount = Math.max(1, facts.size() * budgetTokens / tokenCount);
             facts = facts.subList(0, reducedCount);
@@ -69,6 +72,9 @@ public class DurableUserFactsProvider implements ContentProvider {
             tokenCount = TokenEstimator.estimate(body);
         }
 
+        if (tokenCount > budgetTokens) {
+            return emptyBlock("user facts do not fit context budget");
+        }
         MessageEntry message = new MessageEntry(
                 LlmRole.SYSTEM, body, null, null);
 

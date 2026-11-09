@@ -130,14 +130,14 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
         // Knowledge-sources instruction (spec §3.8)
         String sourcesInstruction = buildKnowledgeSourcesInstruction(corpora);
         messages.add(new MessageEntry(
-                LlmRole.SYSTEM, sourcesInstruction, null, null));
+                LlmRole.USER, sourcesInstruction, null, null));
 
         // Format retrieved chunks with attribution (spec §3.7)
         if (!results.isEmpty()) {
             String formattedChunks = formatChunksWithAttribution(
                     results, corpusNames);
             messages.add(new MessageEntry(
-                    LlmRole.SYSTEM, formattedChunks, null, null));
+                    LlmRole.USER, formattedChunks, null, null));
         }
 
         int totalTokens = TokenEstimator.estimate(messages);
@@ -204,7 +204,7 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
             int budgetTokens) {
         List<MessageEntry> messages = new ArrayList<>();
         messages.add(new MessageEntry(
-                LlmRole.SYSTEM, sourcesInstruction, null, null));
+                LlmRole.USER, sourcesInstruction, null, null));
 
         int instructionTokens = TokenEstimator.estimate(messages);
         int remainingBudget = budgetTokens - instructionTokens;
@@ -236,7 +236,7 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
         if (currentTokens > TokenEstimator.estimate(
                 "Retrieved knowledge (ranked by relevance):\n")) {
             messages.add(new MessageEntry(
-                    LlmRole.SYSTEM, sb.toString(), null, null));
+                    LlmRole.USER, sb.toString(), null, null));
         }
 
         return messages;

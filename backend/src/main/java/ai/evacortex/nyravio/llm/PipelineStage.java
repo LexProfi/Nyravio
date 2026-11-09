@@ -23,6 +23,13 @@ public interface PipelineStage {
     ChatCompletionRequest preDispatch(ChatCompletionRequest request,
                                       ProviderRoute route);
 
+    /** Fail closed when a mandatory context or safety stage fails. */
+    default boolean required() { return false; }
+
+    /** Final validation before each provider dispatch, including tool continuations. */
+    default ChatCompletionRequest beforeModelDispatch(ChatCompletionRequest request,
+                                                     ProviderRoute route) { return request; }
+
     default Optional<StreamEvent> perChunk(StreamEvent event) {
         return Optional.of(event);
     }

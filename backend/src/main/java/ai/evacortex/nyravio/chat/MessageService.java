@@ -103,7 +103,11 @@ public class MessageService {
         threadService.getThreadForOwner(threadId, tenantId, ownerId);
 
         Pageable capped = capPageSize(pageable, MAX_PAGE_SIZE, DEFAULT_PAGE_SIZE);
-        return messageRepository.findAllByThreadIdOrderByCreatedAtAsc(threadId, capped);
+        boolean newestFirst = pageable.getSort().getOrderFor("createdAt") != null
+                && pageable.getSort().getOrderFor("createdAt").isDescending();
+        return newestFirst
+                ? messageRepository.findAllByThreadIdOrderByCreatedAtDesc(threadId, capped)
+                : messageRepository.findAllByThreadIdOrderByCreatedAtAsc(threadId, capped);
     }
 
     @Transactional
@@ -193,7 +197,11 @@ public class MessageService {
     @Transactional(readOnly = true)
     public Page<ChatMessage> listMessagesByThreadId(String threadId, Pageable pageable) {
         Pageable capped = capPageSize(pageable, MAX_PAGE_SIZE, DEFAULT_PAGE_SIZE);
-        return messageRepository.findAllByThreadIdOrderByCreatedAtAsc(threadId, capped);
+        boolean newestFirst = pageable.getSort().getOrderFor("createdAt") != null
+                && pageable.getSort().getOrderFor("createdAt").isDescending();
+        return newestFirst
+                ? messageRepository.findAllByThreadIdOrderByCreatedAtDesc(threadId, capped)
+                : messageRepository.findAllByThreadIdOrderByCreatedAtAsc(threadId, capped);
     }
 
     private static Pageable capPageSize(Pageable pageable, int max, int defaultSize) {

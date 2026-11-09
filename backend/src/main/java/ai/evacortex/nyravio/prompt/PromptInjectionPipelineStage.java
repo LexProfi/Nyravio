@@ -26,7 +26,7 @@ import org.springframework.stereotype.Component;
 public class PromptInjectionPipelineStage implements PipelineStage {
 
     static final String AUX_KEY = "prompt_system_component";
-    static final int PRIORITY = 25;
+    static final int PRIORITY = 4;
 
     @Override
     public int priority() {

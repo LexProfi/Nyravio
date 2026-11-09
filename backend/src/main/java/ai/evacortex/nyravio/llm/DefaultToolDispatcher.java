@@ -80,6 +80,13 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             AccumulatedToolCall call,
             ToolDispatchContext context) {
 
+        if (context.allowedToolNames() != null
+                && !context.allowedToolNames().contains(call.name())) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(),
+                    "Tool is not authorized for the current model request"));
+        }
+
         ToolNameRouter.ParsedName parsed =
                 ToolNameRouter.parse(call.name());
 
@@ -104,8 +111,9 @@ public class DefaultToolDispatcher implements ToolDispatcher {
 
             if (h.executionType() == ToolExecutionType.SIDE_EFFECT) {
                 return h.execute(call, context)
-                        .thenApply(result -> new ToolCallResult.SideEffectAck(
-                                call.toolCallId(), call.name()));
+                        .thenApply(result -> result instanceof ToolCallResult.Success
+                                ? new ToolCallResult.SideEffectAck(call.toolCallId(), call.name())
+                                : result);
             }
             return h.execute(call, context);
         }

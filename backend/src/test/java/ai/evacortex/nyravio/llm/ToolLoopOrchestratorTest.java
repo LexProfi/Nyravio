@@ -164,6 +164,22 @@ class ToolLoopOrchestratorTest {
     }
 
     @Test
+    void sideEffectAckProducesMatchingToolResult() {
+        ChatCompletionRequest original = minimalRequest();
+        List<AccumulatedToolCall> calls = List.of(
+                new AccumulatedToolCall(0, "memory-1", "remember", "{}"));
+        List<ToolCallResult> results = List.of(
+                new ToolCallResult.SideEffectAck("memory-1", "remember"));
+
+        ChatCompletionRequest followUp = defaultOrchestrator()
+                .buildFollowUpRequest(original, calls, results);
+
+        assertThat(followUp.messages()).hasSize(3);
+        assertThat(followUp.messages().get(2).role()).isEqualTo(LlmRole.TOOL);
+        assertThat(followUp.messages().get(2).toolCallId()).isEqualTo("memory-1");
+    }
+
+    @Test
     void buildFollowUpRequest_failureResultHasErrorPrefix() {
         ChatCompletionRequest original = minimalRequest();
         List<AccumulatedToolCall> calls = List.of(
