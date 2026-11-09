@@ -153,6 +153,12 @@ public class ToolLoopOrchestrator {
             int maxCalls,
             long perCallTimeout) {
 
+        if (accumulator.hasMalformedToolCalls()) {
+            log.warn("Provider returned an invalid tool-call envelope "
+                    + "(correlationId={})", context.correlationId());
+            return Flux.just(new StreamEvent.FinishEvent(
+                    FinishReason.ERROR, "Invalid provider tool-call response"));
+        }
         if (!accumulator.hasToolCalls()) {
             return Flux.empty();
         }
