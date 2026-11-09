@@ -24,6 +24,7 @@ import { errorStore } from '#lib/errors/store.svelte.ts';
 import { projectStore } from '#lib/projects/store.svelte.ts';
 import { streamCompletion, type StreamCallbacks } from './streaming.ts';
 import { hydrateToolResults } from './hydration.ts';
+import { mergeToolCallDelta } from './tool-call-deltas.ts';
 import { artifactStore } from '#lib/artifact/store.svelte.ts';
 import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
 import { submitApprovalDecision } from '#lib/personalToolServers/approvalApi.ts';
@@ -371,29 +372,9 @@ async function sendMessage(
 			args: string | undefined
 		) {
 			lastAttemptHadToolActivity = true;
-			const existing = streamingToolCalls.find((tc) => tc.index === index);
-			if (existing) {
-				// Providers may send id/name only after the first fragment.
-				// Keep the streamed tool call addressable by its real ID so
-				// subsequent TOOL_RESULT events update the correct item.
-				if (id) existing.id = id;
-				if (name) existing.name = name;
-				if (args) existing.arguments += args;
-				if (existing.status === 'pending') existing.status = 'running';
-				streamingToolCalls = [...streamingToolCalls];
-			} else {
-				streamingToolCalls = [
-					...streamingToolCalls,
-					{
-						index,
-						id: id ?? `tc-${index}`,
-						name: name ?? 'unknown',
-						arguments: args ?? '',
-						status: 'running',
-						startedAt: Date.now()
-					}
-				];
-			}
+			streamingToolCalls = mergeToolCallDelta(
+				streamingToolCalls, index, id, name, args
+			);
 		},
 		onToolResult(toolCallId: string, content: string) {
 			const tc = streamingToolCalls.find((t) => t.id === toolCallId);
@@ -783,29 +764,9 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			args: string | undefined
 		) {
 			lastAttemptHadToolActivity = true;
-			const existing = streamingToolCalls.find((tc) => tc.index === index);
-			if (existing) {
-				// Providers may send id/name only after the first fragment.
-				// Keep the streamed tool call addressable by its real ID so
-				// subsequent TOOL_RESULT events update the correct item.
-				if (id) existing.id = id;
-				if (name) existing.name = name;
-				if (args) existing.arguments += args;
-				if (existing.status === 'pending') existing.status = 'running';
-				streamingToolCalls = [...streamingToolCalls];
-			} else {
-				streamingToolCalls = [
-					...streamingToolCalls,
-					{
-						index,
-						id: id ?? `tc-${index}`,
-						name: name ?? 'unknown',
-						arguments: args ?? '',
-						status: 'running',
-						startedAt: Date.now()
-					}
-				];
-			}
+			streamingToolCalls = mergeToolCallDelta(
+				streamingToolCalls, index, id, name, args
+			);
 		},
 		onToolResult(toolCallId: string, content: string) {
 			const tc = streamingToolCalls.find((t) => t.id === toolCallId);
