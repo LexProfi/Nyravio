@@ -187,7 +187,7 @@ public class ManagedConversationHistoryService {
         }
         for (int i = start; i < live.size(); i++) {
             ChatMessage msg = live.get(i);
-            if (msg.getRole() == MessageRole.SYSTEM || msg.getRole() == MessageRole.DEVELOPER) {
+            if (msg.getRole() == MessageRole.SYSTEM) {
                 // Legacy public message creation once accepted privileged roles.
                 // They remain in the database but cannot become trusted prompts.
                 continue;
@@ -233,8 +233,7 @@ public class ManagedConversationHistoryService {
         boolean completeFromTurnStart = !page.hasNext();
         for (ChatMessage message : persisted) {
             if (message.isTruncated()
-                    || message.getRole() == MessageRole.SYSTEM
-                    || message.getRole() == MessageRole.DEVELOPER) {
+                    || message.getRole() == MessageRole.SYSTEM) {
                 continue;
             }
             // When a long history is paged, discard the incomplete leading
