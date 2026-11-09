@@ -302,11 +302,41 @@ public class ManagedConversationHistoryService {
                     .orElseThrow(() -> new IllegalArgumentException(
                             "Thread not found or forbidden"));
         }
-        if (!"IN_PROGRESS".equals(operation.getStatus())) return;
+        if (!operations.existsByIdAndTenantIdAndOwnerIdAndStatus(
+                requestId, tenantId, ownerId, "IN_PROGRESS")) return;
         if (!succeeded) {
             restoreFailedBranch(operation);
         }
         operation.finish(succeeded);
+        operations.save(operation);
+    }
+
+    /**
+     * Called inside the final answer/tool/artifact persistence transaction.
+     * A cancelled or reclaimed request MUST NOT commit a late answer. Checking
+     * the database after acquiring the same thread lock as prepareTurn avoids
+     * trusting an outdated first-level JPA entity snapshot.
+     */
+    @Transactional
+    public void completeTurnOrThrow(String requestId, String tenantId, String ownerId) {
+        if (requestId == null || operations == null || threadRepository == null) {
+            throw new IllegalStateException("Managed completion state is unavailable");
+        }
+        ChatTurnRequest operation = operations.findById(requestId)
+                .orElseThrow(() -> new IllegalStateException("Unknown managed request"));
+        if (!tenantId.equals(operation.getTenantId())
+                || !ownerId.equals(operation.getOwnerId())) {
+            throw new IllegalStateException("Managed request is not owned by this user");
+        }
+        threadRepository.lockOwned(operation.getThreadId(), tenantId, ownerId)
+                .orElseThrow(() -> new IllegalStateException(
+                        "Conversation no longer belongs to request owner"));
+        if (!operations.existsByIdAndTenantIdAndOwnerIdAndStatus(
+                requestId, tenantId, ownerId, "IN_PROGRESS")) {
+            throw new IllegalStateException(
+                    "Managed request expired or was cancelled before persistence");
+        }
+        operation.finish(true);
         operations.save(operation);
     }
 
