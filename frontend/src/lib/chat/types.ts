@@ -141,6 +141,7 @@ export interface StreamChunk {
 		reasoning_tokens?: number;
 	};
 	error?: { message: string; type: string };
+	limit_detail?: string;
 	status?: { id: string; label: string; phase: string };
 	approval_required?: {
 		approval_id: string;
