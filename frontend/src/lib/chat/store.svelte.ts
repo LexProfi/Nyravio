@@ -68,6 +68,7 @@ let lastSentContent: string | null = null;
 let lastSentThreadId: string | null = null;
 let lastSentFileIds: string[] | undefined = undefined;
 let lastSentExpectedHeadId: string | null = null;
+let lastSentBranch: { action: 'edit'; targetId: string; expectedHeadId: string | null } | null = null;
 let lastRegenerateMessageId: string | null = null;
 
 function extractCorrelationId(error: Error): string | undefined {
@@ -302,6 +303,7 @@ async function sendMessage(
 	lastSentThreadId = targetThreadId;
 	lastSentFileIds = fileIds;
 	lastSentExpectedHeadId = expectedHeadId;
+	lastSentBranch = branch ?? null;
 	lastRegenerateMessageId = null;
 
 	const capturedThreadId = targetThreadId;
@@ -955,6 +957,20 @@ async function retryLastMessage(): Promise<string | void> {
 		throw new Error('Cannot safely retry until the server conversation reloads');
 	}
 	const threadMessages = messagesCache.get(lastSentThreadId) ?? [];
+	if (lastSentBranch) {
+		const target = threadMessages.find((m) => m.id === lastSentBranch!.targetId);
+		if (!target || target.role !== 'user') {
+			throw new Error('The edited message is no longer on the active branch');
+		}
+		const currentHead = threadMessages.at(-1)?.id ?? null;
+		if (currentHead !== lastSentBranch.expectedHeadId) {
+			throw new Error('Conversation changed after the failed edit; reload before retry');
+		}
+		if (activeThreadId !== lastSentThreadId) {
+			await setActiveThread(lastSentThreadId);
+		}
+		return editAndResend(target.id, lastSentContent);
+	}
 	const expectedIndex = lastSentExpectedHeadId
 		? threadMessages.findIndex((m) => m.id === lastSentExpectedHeadId)
 		: -1;
@@ -1009,6 +1025,7 @@ function clearOnLogout(): void {
 	lastSentThreadId = null;
 	lastSentFileIds = undefined;
 	lastSentExpectedHeadId = null;
+	lastSentBranch = null;
 	lastRegenerateMessageId = null;
 	followUpSuggestions = [];
 	pendingApprovals = [];
