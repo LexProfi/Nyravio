@@ -342,6 +342,88 @@ class ManagedConversationHistoryServiceTest {
     }
 
     @Test
+    void failedRegenerationRestoresPreviouslyActiveAssistantResponse() {
+        ChatMessage previous = new ChatMessage("thread", "tenant",
+                MessageRole.ASSISTANT, "Previous good answer", "text/plain");
+        previous.setTruncated(true);
+        var fixture = managedFixture(List.of());
+        String requestId = UUID.randomUUID().toString();
+        ChatTurnRequest operation = new ChatTurnRequest(
+                requestId, "thread", "tenant", "user");
+        operation.rememberReplacedBranch(List.of(previous.getId()), null);
+        when(fixture.operations().findById(requestId)).thenReturn(Optional.of(operation));
+        when(fixture.messages().findByIdAndThreadId(previous.getId(), "thread"))
+                .thenReturn(Optional.of(previous));
+
+        fixture.service().finishTurn(requestId, "tenant", "user", false);
+
+        assertThat(previous.isTruncated()).isFalse();
+        assertThat(operation.getStatus()).isEqualTo("FAILED");
+        verify(fixture.messages()).saveAll(any());
+        verify(fixture.operations()).save(operation);
+    }
+
+    @Test
+    void failedEditRestoresOldBranchAndArchivesReplacement() {
+        ChatMessage oldQuestion = new ChatMessage("thread", "tenant",
+                MessageRole.USER, "Original", "text/plain");
+        oldQuestion.setTruncated(true);
+        ChatMessage replacement = new ChatMessage("thread", "tenant",
+                MessageRole.USER, "Failed edit", "text/plain");
+        String requestId = UUID.randomUUID().toString();
+        ChatTurnRequest operation = new ChatTurnRequest(
+                requestId, "thread", "tenant", "user");
+        operation.rememberReplacedBranch(
+                List.of(oldQuestion.getId()), replacement.getId());
+        var fixture = managedFixture(List.of());
+        when(fixture.operations().findById(requestId)).thenReturn(Optional.of(operation));
+        when(fixture.messages().findByIdAndThreadId(oldQuestion.getId(), "thread"))
+                .thenReturn(Optional.of(oldQuestion));
+        when(fixture.messages().findByIdAndThreadId(replacement.getId(), "thread"))
+                .thenReturn(Optional.of(replacement));
+
+        fixture.service().finishTurn(requestId, "tenant", "user", false);
+
+        assertThat(oldQuestion.isTruncated()).isFalse();
+        assertThat(replacement.isTruncated()).isTrue();
+        assertThat(operation.getStatus()).isEqualTo("FAILED");
+        verify(fixture.messages()).save(replacement);
+    }
+
+    @Test
+    void successfulRegenerationLeavesPreviousBranchArchived() {
+        ChatMessage oldAnswer = new ChatMessage("thread", "tenant",
+                MessageRole.ASSISTANT, "Old", "text/plain");
+        oldAnswer.setTruncated(true);
+        String requestId = UUID.randomUUID().toString();
+        ChatTurnRequest operation = new ChatTurnRequest(
+                requestId, "thread", "tenant", "user");
+        operation.rememberReplacedBranch(List.of(oldAnswer.getId()), null);
+        var fixture = managedFixture(List.of());
+        when(fixture.operations().findById(requestId)).thenReturn(Optional.of(operation));
+
+        fixture.service().finishTurn(requestId, "tenant", "user", true);
+
+        assertThat(oldAnswer.isTruncated()).isTrue();
+        assertThat(operation.getStatus()).isEqualTo("COMPLETED");
+        verify(fixture.messages(), never()).findByIdAndThreadId(any(), any());
+    }
+
+    @Test
+    void newUserTurnSurvivesFailedNormalGenerationForRetry() {
+        String requestId = UUID.randomUUID().toString();
+        ChatTurnRequest operation = new ChatTurnRequest(
+                requestId, "thread", "tenant", "user");
+        var fixture = managedFixture(List.of());
+        when(fixture.operations().findById(requestId)).thenReturn(Optional.of(operation));
+
+        fixture.service().finishTurn(requestId, "tenant", "user", false);
+
+        assertThat(operation.getStatus()).isEqualTo("FAILED");
+        org.mockito.Mockito.verifyNoInteractions(fixture.messages());
+    }
+
+    @Test
     void managedUserAttachmentsAreLinkedDuringTurnReservation() {
         ThreadService threads = mock(ThreadService.class);
         ThreadRepository threadRepo = mock(ThreadRepository.class);
