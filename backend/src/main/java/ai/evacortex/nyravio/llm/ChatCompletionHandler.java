@@ -40,6 +40,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -133,8 +134,16 @@ public class ChatCompletionHandler {
         ResponseAccumulator accumulator = new ResponseAccumulator();
         ToolHistoryCollector toolCollector = new ToolHistoryCollector(
                 toolExecutionProperties.maxCallsPerResponse());
+        AtomicBoolean subscribed = new AtomicBoolean(false);
 
         return Flux.defer(() -> {
+                    // An SSE response is a one-shot command, not a replayable
+                    // cold observable. A second subscription would rerun the
+                    // provider/tool loop and corrupt the shared accumulators.
+                    if (!subscribed.compareAndSet(false, true)) {
+                        return Flux.<StreamEvent>error(new IllegalStateException(
+                                "Conversation completion cannot be subscribed twice"));
+                    }
                     if (!priorUserPersisted) {
                         persistUserMessage(chatId, tenantId, ownerId,
                                 userContent, fileIds);
