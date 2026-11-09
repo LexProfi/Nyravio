@@ -1,0 +1,80 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+package ai.evacortex.nyravio.chat;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.PrePersist;
+import jakarta.persistence.Table;
+import java.time.Instant;
+
+/** Durable idempotency and lifecycle record for one managed LLM operation. */
+@Entity
+@Table(name = "chat_turn_requests")
+public class ChatTurnRequest {
+    @Id
+    @Column(length = 36, nullable = false)
+    private String id;
+
+    @Column(name = "thread_id", length = 255, nullable = false)
+    private String threadId;
+
+    @Column(name = "tenant_id", length = 128, nullable = false)
+    private String tenantId;
+
+    @Column(name = "owner_id", length = 255, nullable = false)
+    private String ownerId;
+
+    @Column(length = 16, nullable = false)
+    private String status;
+
+    @Column(name = "created_at", nullable = false)
+    private Instant createdAt;
+
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
+    protected ChatTurnRequest() {}
+
+    public ChatTurnRequest(String id, String threadId, String tenantId, String ownerId) {
+        this.id = id;
+        this.threadId = threadId;
+        this.tenantId = tenantId;
+        this.ownerId = ownerId;
+        this.status = "IN_PROGRESS";
+        this.createdAt = Instant.now();
+        this.updatedAt = this.createdAt;
+    }
+
+    @PrePersist
+    void initializeTimestamp() {
+        if (createdAt == null) createdAt = Instant.now();
+        if (updatedAt == null) updatedAt = createdAt;
+    }
+
+    public String getId() { return id; }
+    public String getThreadId() { return threadId; }
+    public String getTenantId() { return tenantId; }
+    public String getOwnerId() { return ownerId; }
+    public String getStatus() { return status; }
+    public Instant getUpdatedAt() { return updatedAt; }
+
+    public void finish(boolean succeeded) {
+        this.status = succeeded ? "COMPLETED" : "FAILED";
+        this.updatedAt = Instant.now();
+    }
+}
