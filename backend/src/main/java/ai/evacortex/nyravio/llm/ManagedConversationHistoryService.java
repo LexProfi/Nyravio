@@ -15,11 +15,21 @@
 package ai.evacortex.nyravio.llm;
 
 import ai.evacortex.nyravio.chat.ChatMessage;
+import ai.evacortex.nyravio.chat.ChatThread;
+import ai.evacortex.nyravio.chat.ChatTurnRequest;
+import ai.evacortex.nyravio.chat.ChatTurnRequestRepository;
+import ai.evacortex.nyravio.chat.MessageRole;
+import ai.evacortex.nyravio.chat.MessageService;
+import ai.evacortex.nyravio.chat.ThreadRepository;
 import ai.evacortex.nyravio.chat.MessageRepository;
 import ai.evacortex.nyravio.chat.ThreadService;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,11 +45,151 @@ public class ManagedConversationHistoryService {
 
     private final ThreadService threadService;
     private final MessageRepository messageRepository;
+    private final ThreadRepository threadRepository;
+    private final ChatTurnRequestRepository operations;
+    private final MessageService messageService;
 
+    private static final Duration ABANDONED_REQUEST_AGE = Duration.ofHours(1);
+
+    /** Retained for focused unit tests of legacy history restoration. */
     public ManagedConversationHistoryService(ThreadService threadService,
                                              MessageRepository messageRepository) {
+        this(threadService, messageRepository, null, null, null);
+    }
+
+    @Autowired
+    public ManagedConversationHistoryService(ThreadService threadService,
+                                             MessageRepository messageRepository,
+                                             ThreadRepository threadRepository,
+                                             ChatTurnRequestRepository operations,
+                                             MessageService messageService) {
         this.threadService = threadService;
         this.messageRepository = messageRepository;
+        this.threadRepository = threadRepository;
+        this.operations = operations;
+        this.messageService = messageService;
+    }
+
+    public record PreparedTurn(List<MessageEntry> messages, String userMessageId) {}
+
+    /**
+     * Reserve a managed turn under an owner-scoped database row lock. Branch
+     * changes and the new user turn are committed together. A duplicate
+     * request ID is ALWAYS refused: side-effect tools must never replay.
+     */
+    @Transactional
+    public PreparedTurn prepareTurn(String threadId, String tenantId, String ownerId,
+                                    String content, String requestId, String action,
+                                    String targetMessageId, String expectedHeadId) {
+        if (requestId == null || !requestId.equals(UUID.fromString(requestId).toString())) {
+            throw new IllegalArgumentException("A canonical UUID request_id is required");
+        }
+        if (threadRepository == null || operations == null || messageService == null) {
+            throw new IllegalStateException("Managed turn persistence is unavailable");
+        }
+        ChatThread thread = threadRepository.lockOwned(threadId, tenantId, ownerId)
+                .orElseThrow(() -> new IllegalArgumentException("Thread not found or forbidden"));
+        if (operations.existsById(requestId)) {
+            throw new IllegalStateException("Duplicate request_id; refresh conversation before retry");
+        }
+        var active = operations.findFirstByThreadIdAndStatusOrderByCreatedAtDesc(
+                threadId, "IN_PROGRESS");
+        if (active.isPresent()) {
+            if (active.get().getUpdatedAt().isAfter(Instant.now().minus(ABANDONED_REQUEST_AGE))) {
+                throw new IllegalStateException("A generation is already active in this conversation");
+            }
+            // Never replay an abandoned request; a new request ID is required.
+            active.get().finish(false);
+            operations.save(active.get());
+        }
+
+        List<ChatMessage> live = messageRepository
+                .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(threadId);
+        String actualHead = live.isEmpty() ? null : live.getLast().getId();
+        if (!java.util.Objects.equals(expectedHeadId, actualHead)) {
+            throw new IllegalStateException("Conversation changed; reload it before sending");
+        }
+        boolean regenerate = "regenerate".equals(action);
+        boolean edit = "edit".equals(action);
+        if (action != null && !action.isBlank() && !regenerate && !edit) {
+            throw new IllegalArgumentException("Unknown managed branch action");
+        }
+        if ((edit || regenerate) != (targetMessageId != null && !targetMessageId.isBlank())) {
+            throw new IllegalArgumentException("A branch action requires a target message ID");
+        }
+
+        if (edit || regenerate) {
+            int targetIndex = -1;
+            for (int i = 0; i < live.size(); i++) {
+                if (live.get(i).getId().equals(targetMessageId)) {
+                    targetIndex = i;
+                    break;
+                }
+            }
+            if (targetIndex < 0) {
+                throw new IllegalArgumentException("Target message is not on the active branch");
+            }
+            MessageRole required = edit ? MessageRole.USER : MessageRole.ASSISTANT;
+            if (live.get(targetIndex).getRole() != required) {
+                throw new IllegalArgumentException("Branch target has the wrong message role");
+            }
+            // Do not destroy old replies, tool calls, attachments or versions.
+            // They remain persisted but are no longer part of active model context.
+            for (int i = targetIndex; i < live.size(); i++) {
+                live.get(i).setTruncated(true);
+            }
+            messageRepository.saveAll(live.subList(targetIndex, live.size()));
+            live = new ArrayList<>(live.subList(0, targetIndex));
+        }
+
+        ChatMessage persistedUser = null;
+        if (!regenerate) {
+            if (content == null || content.isBlank()) {
+                throw new IllegalArgumentException("A new user message is required");
+            }
+            persistedUser = messageService.createMessage(threadId, tenantId, ownerId,
+                    MessageRole.USER, content, null, null, null, null, null,
+                    null, null, null);
+            live.add(persistedUser);
+        } else if (live.isEmpty() || live.getLast().getRole() != MessageRole.USER) {
+            // Regeneration must continue directly after a persisted user turn.
+            // A tool/assistant chain is never reused as an implied user request.
+            throw new IllegalArgumentException(
+                    "Regeneration requires a preceding user message");
+        }
+
+        // Acquire the request's durable idempotency claim while holding the lock.
+        operations.saveAndFlush(new ChatTurnRequest(requestId, threadId, tenantId, ownerId));
+        thread.setUpdatedAt(Instant.now());
+        threadRepository.save(thread);
+        List<MessageEntry> result = new ArrayList<>();
+        int start = Math.max(0, live.size() - MAX_HISTORY_MESSAGES);
+        // Never start the window inside a tool exchange.
+        if (start > 0) {
+            while (start < live.size() && live.get(start).getRole() != MessageRole.USER) {
+                start++;
+            }
+        }
+        for (int i = start; i < live.size(); i++) {
+            ChatMessage msg = live.get(i);
+            result.add(new MessageEntry(LlmRole.valueOf(msg.getRole().name()),
+                    msg.getContent(), msg.getToolCallId(), msg.getToolCalls()));
+        }
+        return new PreparedTurn(List.copyOf(sanitizeToolHistory(result)),
+                persistedUser != null ? persistedUser.getId() : null);
+    }
+
+    @Transactional
+    public void finishTurn(String requestId, String tenantId, String ownerId,
+                           boolean succeeded) {
+        if (requestId == null || operations == null) return;
+        operations.findById(requestId).ifPresent(operation -> {
+            if (!operation.getTenantId().equals(tenantId)
+                    || !operation.getOwnerId().equals(ownerId)
+                    || !"IN_PROGRESS".equals(operation.getStatus())) return;
+            operation.finish(succeeded);
+            operations.save(operation);
+        });
     }
 
     @Transactional(readOnly = true)
@@ -53,8 +203,9 @@ public class ManagedConversationHistoryService {
         // Enforce tenant AND owner before accessing messages by thread ID.
         threadService.getThread(threadId, tenantId, userId);
 
-        var page = messageRepository.findAllByThreadIdOrderByCreatedAtDesc(
-                threadId, PageRequest.of(0, MAX_HISTORY_MESSAGES));
+        var page = messageRepository
+                .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
+                        threadId, PageRequest.of(0, MAX_HISTORY_MESSAGES));
         List<ChatMessage> persisted = new ArrayList<>(page.getContent());
         Collections.reverse(persisted);
 
