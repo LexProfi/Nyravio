@@ -65,8 +65,16 @@ public final class ToolCallAccumulator {
 
     /** Invalid provider frames must not be treated as a successful tool turn. */
     public boolean hasMalformedToolCalls() {
-        return finishReason == FinishReason.TOOL_CALL
-                && (hasMalformedSlots() || slots.stream().noneMatch(s -> s != null));
+        boolean hasAnySlot = slots.stream().anyMatch(s -> s != null);
+        // A provider may report STOP/LENGTH after emitting tool-call deltas.
+        // That is not a completed text response: fail closed, otherwise its
+        // tool requests silently disappear and the chat can claim success.
+        if (hasAnySlot && finishReason != FinishReason.TOOL_CALL) {
+            return true;
+        }
+        return (finishReason == FinishReason.TOOL_CALL && !hasAnySlot)
+                || (hasAnySlot && hasMalformedSlots())
+                || invalidToolCallSeen;
     }
 
     private boolean hasMalformedSlots() {
