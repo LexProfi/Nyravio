@@ -24,6 +24,13 @@ import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.chat.ChatMessage;
 import ai.evacortex.nyravio.chat.ChatThread;
+import ai.evacortex.nyravio.chat.MessageAttachment;
+import ai.evacortex.nyravio.chat.MessageAttachmentRepository;
+import ai.evacortex.nyravio.upload.FileUpload;
+import ai.evacortex.nyravio.upload.FileUploadRepository;
+import ai.evacortex.nyravio.upload.FileUploadStatus;
+import org.springframework.data.domain.Page;
+import static org.mockito.Mockito.anyCollection;
 import ai.evacortex.nyravio.chat.ChatTurnRequest;
 import ai.evacortex.nyravio.chat.ChatTurnRequestRepository;
 import ai.evacortex.nyravio.chat.MessageService;
@@ -288,5 +295,50 @@ class ManagedConversationHistoryServiceTest {
                 null, null, null))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("already active");
+    }
+
+    @Test
+    void managedUserAttachmentsAreLinkedDuringTurnReservation() {
+        ThreadService threads = mock(ThreadService.class);
+        ThreadRepository threadRepo = mock(ThreadRepository.class);
+        MessageRepository messages = mock(MessageRepository.class);
+        ChatTurnRequestRepository operations = mock(ChatTurnRequestRepository.class);
+        MessageService messageService = mock(MessageService.class);
+        FileUploadRepository uploads = mock(FileUploadRepository.class);
+        MessageAttachmentRepository attachments = mock(MessageAttachmentRepository.class);
+        when(threadRepo.lockOwned("thread", "tenant", "user"))
+                .thenReturn(Optional.of(mock(ChatThread.class)));
+        when(operations.findFirstByThreadIdAndStatusOrderByCreatedAtDesc(
+                "thread", "IN_PROGRESS")).thenReturn(Optional.empty());
+        when(messages.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
+                eq("thread"), any(Pageable.class))).thenReturn(Page.empty());
+        ChatMessage saved = new ChatMessage("thread", "tenant", MessageRole.USER,
+                "Question", "text/plain");
+        when(messageService.createMessage(eq("thread"), eq("tenant"), eq("user"),
+                eq(MessageRole.USER), eq("Question"), any(), any(), any(), any(),
+                any(), any(), any(), any())).thenReturn(saved);
+        FileUpload file = mock(FileUpload.class);
+        when(file.getId()).thenReturn("upload-1");
+        when(uploads.findAllByIdInAndTenantIdAndOwnerIdAndStatus(
+                anyCollection(), eq("tenant"), eq("user"), eq(FileUploadStatus.READY)))
+                .thenReturn(List.of(file));
+        var service = new ManagedConversationHistoryService(threads, messages,
+                threadRepo, operations, messageService, uploads, attachments);
+
+        var prepared = service.prepareTurn("thread", "tenant", "user",
+                "Question", UUID.randomUUID().toString(), null, null, null,
+                List.of("upload-1"));
+
+        assertThat(prepared.userMessageId()).isEqualTo(saved.getId());
+        var captured = org.mockito.ArgumentCaptor.forClass(Iterable.class);
+        verify(attachments).saveAll(captured.capture());
+        @SuppressWarnings("unchecked")
+        Iterable<MessageAttachment> links = (Iterable<MessageAttachment>) captured.getValue();
+        assertThat(links).hasSize(1)
+                .first()
+                .satisfies(link -> {
+                    assertThat(link.getMessageId()).isEqualTo(saved.getId());
+                    assertThat(link.getFileId()).isEqualTo("upload-1");
+                });
     }
 }
