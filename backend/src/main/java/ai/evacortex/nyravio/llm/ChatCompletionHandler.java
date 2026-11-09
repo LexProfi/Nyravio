@@ -44,6 +44,9 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -71,6 +74,14 @@ public class ChatCompletionHandler {
     private final ArtifactDetectionOperator artifactDetector;
     private final EventPublisher eventPublisher;
     private final ToolExecutionProperties toolExecutionProperties;
+    private TransactionTemplate persistenceTransaction;
+
+    /** Spring supplies the transaction boundary; tests constructing the handler directly
+     * may omit it when they mock persistence. */
+    @Autowired
+    public void configurePersistenceTransaction(PlatformTransactionManager manager) {
+        this.persistenceTransaction = new TransactionTemplate(manager);
+    }
 
     public ChatCompletionHandler(MessageService messageService,
                                  MessageRepository messageRepository,
@@ -105,8 +116,12 @@ public class ChatCompletionHandler {
 
         String userContent = extractLastUserContent(request.messages());
         boolean priorUserPersisted = request.auxiliaryFields() != null
-                && "true".equals(request.auxiliaryFields().get(
-                        "nyravio.verified_legacy_prefix"));
+                && ("true".equals(request.auxiliaryFields().get(
+                        "nyravio.verified_legacy_prefix"))
+                    || "true".equals(request.auxiliaryFields().get(
+                        "nyravio.prepared_user_persisted")));
+        String reservedUserId = request.auxiliaryFields() == null ? null
+                : request.auxiliaryFields().get("nyravio.prepared_user_message_id");
         String modelId = request.modelIdentifier();
         List<String> fileIds = extractFileIds(request);
         ResponseAccumulator accumulator = new ResponseAccumulator();
@@ -117,6 +132,10 @@ public class ChatCompletionHandler {
                     if (!priorUserPersisted) {
                         persistUserMessage(chatId, tenantId, ownerId,
                                 userContent, fileIds);
+                    } else if (reservedUserId != null && !fileIds.isEmpty()) {
+                        // User turn was already reserved in the history transaction.
+                        // Associate its owned attachments without creating a duplicate.
+                        persistAttachments(reservedUserId, tenantId, ownerId, fileIds);
                     }
                     return artifactDetector.apply(events);
                 })
@@ -128,13 +147,21 @@ public class ChatCompletionHandler {
                 .concatWith(Mono.fromRunnable(() -> {
                     TenantContext.set(tenantId);
                     try {
-                        persistToolIterations(toolCollector, chatId,
-                                tenantId, ownerId, modelId);
-                        String messageId = persistAssistantMessage(
-                                accumulator, chatId, tenantId,
-                                ownerId, modelId);
-                        persistArtifacts(accumulator, chatId, tenantId,
-                                ownerId, messageId);
+                        Runnable persistFinal = () -> {
+                            persistToolIterations(toolCollector, chatId,
+                                    tenantId, ownerId, modelId);
+                            String messageId = persistAssistantMessage(
+                                    accumulator, chatId, tenantId,
+                                    ownerId, modelId);
+                            persistArtifacts(accumulator, chatId, tenantId,
+                                    ownerId, messageId);
+                        };
+                        if (persistenceTransaction != null) {
+                            // One rollback boundary for assistant, tool history and artifacts.
+                            persistenceTransaction.executeWithoutResult(tx -> persistFinal.run());
+                        } else {
+                            persistFinal.run();
+                        }
                         // Title and suggestions are not part of the durability gate.
                         VIRTUAL_EXECUTOR.submit(() -> {
                             TenantContext.set(tenantId);
