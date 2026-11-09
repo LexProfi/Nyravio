@@ -138,17 +138,23 @@ public class CompletionController {
                 ? null : internalRequest.auxiliaryFields().get("nyravio.request_id");
         if (managedRequestId != null) {
             AtomicBoolean providerFailed = new AtomicBoolean(false);
+            AtomicBoolean terminalFinishReceived = new AtomicBoolean(false);
             events = events
                     .doOnNext(e -> {
-                        if (e instanceof StreamEvent.FinishEvent finish
-                                && (finish.reason() == FinishReason.ERROR
+                        if (e instanceof StreamEvent.FinishEvent finish) {
+                            if (finish.reason() != FinishReason.TOOL_CALL) {
+                                terminalFinishReceived.set(true);
+                            }
+                            if (finish.reason() == FinishReason.ERROR
                                     || finish.reason() == FinishReason.LIMIT_REACHED
-                                    || finish.reason() == FinishReason.CONTENT_FILTER)) {
-                            providerFailed.set(true);
+                                    || finish.reason() == FinishReason.CONTENT_FILTER) {
+                                providerFailed.set(true);
+                            }
                         }
                     })
                     .doOnComplete(() -> managedHistory.finishTurn(managedRequestId,
-                            claims.tenantId(), claims.subject(), !providerFailed.get()))
+                            claims.tenantId(), claims.subject(),
+                            terminalFinishReceived.get() && !providerFailed.get()))
                     .doOnError(e -> managedHistory.finishTurn(managedRequestId,
                             claims.tenantId(), claims.subject(), false))
                     .doFinally(signal -> {
