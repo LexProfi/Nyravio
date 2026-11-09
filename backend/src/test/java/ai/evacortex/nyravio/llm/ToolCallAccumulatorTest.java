@@ -314,6 +314,33 @@ class ToolCallAccumulatorTest {
     }
 
     @Test
+    void cannotReplaceEstablishedToolIdAfterArgumentsHaveStreamed() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(4);
+        acc.observe(new StreamEvent.ToolCallDelta(
+                0, "first_id", "read_file", "{\"path\":"));
+        acc.observe(new StreamEvent.ToolCallDelta(
+                0, "different_id", null, "\"secret\"}"));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.getAccumulatedCalls()).isEmpty();
+    }
+
+    @Test
+    void cannotSwitchToolNameWhileReusingAnIndex() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(4);
+        acc.observe(new StreamEvent.ToolCallDelta(
+                0, "call_1", "read_file", "{\"path\":\"x\"}"));
+        acc.observe(new StreamEvent.ToolCallDelta(
+                0, null, "delete_file", ""));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.hasToolCalls()).isFalse();
+        assertThat(acc.getAccumulatedCalls()).isEmpty();
+    }
+
+    @Test
     void singleMaxCallSlot() {
         ToolCallAccumulator acc = new ToolCallAccumulator(1);
 
