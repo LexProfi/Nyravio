@@ -159,10 +159,26 @@ class CompletionControllerTest {
                 .getStatusCode().value()).isEqualTo(401);
         org.mockito.Mockito.verifyNoInteractions(history);
 
+        when(history.cancelTurn(requestId, "test-tenant", "user-1"))
+                .thenReturn(true);
         assertThat(controller.cancelTurn(requestId, requestWithClaims())
                 .getStatusCode().value()).isEqualTo(204);
-        org.mockito.Mockito.verify(history).finishTurn(
-                requestId, "test-tenant", "user-1", false);
+        org.mockito.Mockito.verify(history).cancelTurn(
+                requestId, "test-tenant", "user-1");
+    }
+
+    @Test
+    void cancelTurnReturnsConflictWhenRequestCannotBeSafelyCancelled() {
+        ManagedConversationHistoryService history = mock(ManagedConversationHistoryService.class);
+        CompletionController controller = new CompletionController(noopService(),
+                serializer, sseProperties, mock(ChatCompletionHandler.class),
+                mock(ai.evacortex.nyravio.chat.ThreadService.class),
+                mock(ai.evacortex.nyravio.project.ProjectAccessPolicy.class),
+                history, mock(ai.evacortex.nyravio.corpus.AttachmentContextResolver.class));
+
+        String requestId = UUID.randomUUID().toString();
+        assertThat(controller.cancelTurn(requestId, requestWithClaims())
+                .getStatusCode().value()).isEqualTo(409);
     }
 
     @Test
