@@ -288,6 +288,25 @@ class GoogleAdapterTest {
     }
 
     @Test
+    void finishReasonInSeparateSseFrameStillTriggersToolLoop() {
+        String sseData = sseLines(
+                chunk("{\"candidates\":[{\"content\":{\"parts\":["
+                        + "{\"functionCall\":{\"name\":\"get_weather\","
+                        + "\"args\":{\"location\":\"SF\"}}]}}]}"),
+                chunk("{\"candidates\":[{\"finishReason\":\"STOP\"}]}"));
+
+        List<StreamEvent> events = adapter.translateStream(
+                testRoute(), toStream(sseData)).collectList().block();
+
+        assertThat(events).hasSize(2);
+        assertThat(events.get(0)).isInstanceOf(StreamEvent.ToolCallDelta.class);
+        assertThat(((StreamEvent.ToolCallDelta) events.get(0)).name())
+                .isEqualTo("get_weather");
+        assertThat(events.get(1)).isEqualTo(
+                new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+    }
+
+    @Test
     void separateGeminiIterationsCannotReuseToolIds() {
         String sseData = sseLines(chunk(
                 "{\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":"
