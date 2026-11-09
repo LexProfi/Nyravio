@@ -28,6 +28,16 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
 
     Page<ChatMessage> findAllByThreadIdOrderByCreatedAtDesc(String threadId, Pageable pageable);
 
+    /** Query the live branch before applying pagination. */
+    Page<ChatMessage> findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
+            String threadId, Pageable pageable);
+
+    Page<ChatMessage> findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
+            String threadId, Pageable pageable);
+
+    List<ChatMessage> findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
+            String threadId);
+
     long countByThreadIdAndTenantId(String threadId, String tenantId);
 
     void deleteAllByThreadId(String threadId);
