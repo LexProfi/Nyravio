@@ -433,7 +433,8 @@ public class ToolLoopOrchestrator {
             sb.append("\",\"type\":\"function\",\"function\":{\"name\":\"");
             sb.append(escapeJson(call.name()));
             sb.append("\",\"arguments\":\"");
-            sb.append(escapeJson(call.arguments()));
+            sb.append(escapeJson(call.arguments() == null
+                    || call.arguments().isBlank() ? "{}" : call.arguments()));
             sb.append("\"}}");
         }
         sb.append("]");
