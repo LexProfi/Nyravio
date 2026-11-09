@@ -247,7 +247,7 @@ public class MessageService {
 
     @Transactional
     public void clearActiveGenerations(String tenantId, String threadId) {
-        messageRepository.clearActiveGenerations(threadId);
+        messageRepository.clearActiveGenerations(threadId, tenantId);
     }
 
     @Transactional(readOnly = true)
