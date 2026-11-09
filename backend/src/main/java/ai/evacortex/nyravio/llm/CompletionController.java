@@ -88,7 +88,12 @@ public class CompletionController {
         if (claims == null) {
             return ResponseEntity.status(401).build();
         }
-        managedHistory.finishTurn(requestId, claims.tenantId(), claims.subject(), false);
+        if (!managedHistory.cancelTurn(
+                requestId, claims.tenantId(), claims.subject())) {
+            // Not admitted yet, already committed, or not owned by caller.
+            // Do not claim an unconfirmed rollback.
+            return ResponseEntity.status(409).build();
+        }
         return ResponseEntity.noContent().build();
     }
 
