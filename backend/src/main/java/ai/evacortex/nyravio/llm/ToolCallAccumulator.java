@@ -15,13 +15,17 @@
 package ai.evacortex.nyravio.llm;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 public final class ToolCallAccumulator {
 
     private final int maxCalls;
     private final List<MutableSlot> slots;
     private FinishReason finishReason;
+    private boolean invalidToolCallSeen;
+    private static final int MAX_TOOL_ARGUMENT_CHARS = 262_144;
 
     public ToolCallAccumulator(int maxCalls) {
         if (maxCalls <= 0) {
@@ -43,12 +47,39 @@ public final class ToolCallAccumulator {
     }
 
     public List<AccumulatedToolCall> getAccumulatedCalls() {
+        // Do not execute a valid-looking prefix if any other streamed
+        // tool slot is malformed: providers expect a complete atomic batch.
+        if (hasMalformedSlots()) {
+            return List.of();
+        }
         return slots.stream()
-                .filter(s -> s != null && s.name != null)
+                .filter(s -> s != null)
                 .map(s -> new AccumulatedToolCall(
                         s.index, s.toolCallId, s.name,
                         s.arguments.toString()))
                 .toList();
+    }
+
+    /** Invalid provider frames must not be treated as a successful tool turn. */
+    public boolean hasMalformedToolCalls() {
+        return finishReason == FinishReason.TOOL_CALL
+                && (hasMalformedSlots() || slots.stream().noneMatch(s -> s != null));
+    }
+
+    private boolean hasMalformedSlots() {
+        if (invalidToolCallSeen) return true;
+        Set<String> ids = new HashSet<>();
+        for (MutableSlot slot : slots) {
+            if (slot == null) continue;
+            if (slot.toolCallId == null || slot.toolCallId.isBlank()
+                    || slot.toolCallId.length() > 255
+                    || slot.name == null || slot.name.isBlank()
+                    || slot.name.length() > 256
+                    || !ids.add(slot.toolCallId)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public FinishReason finishReason() {
@@ -57,11 +88,18 @@ public final class ToolCallAccumulator {
 
     public boolean hasToolCalls() {
         return finishReason == FinishReason.TOOL_CALL
+                && !hasMalformedToolCalls()
                 && !getAccumulatedCalls().isEmpty();
     }
 
     private void accumulate(StreamEvent.ToolCallDelta delta) {
-        int idx = Math.min(delta.index(), maxCalls - 1);
+        int idx = delta.index();
+        if (idx < 0 || idx >= maxCalls) {
+            // Clamping indices silently merges distinct calls and can
+            // dispatch the wrong arguments to a side-effect tool.
+            invalidToolCallSeen = true;
+            return;
+        }
 
         while (slots.size() <= idx) {
             slots.add(null);
@@ -80,6 +118,11 @@ public final class ToolCallAccumulator {
             slot.name = delta.name();
         }
         if (delta.argumentFragment() != null) {
+            if ((long) slot.arguments.length() + delta.argumentFragment().length()
+                    > MAX_TOOL_ARGUMENT_CHARS) {
+                invalidToolCallSeen = true;
+                return;
+            }
             slot.arguments.append(delta.argumentFragment());
         }
     }
