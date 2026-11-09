@@ -61,6 +61,7 @@ let taskSteps: TaskStepInfo[] = $state([]);
 let followUpSuggestions: string[] = $state([]);
 let abortController: AbortController | null = null;
 let activeManagedRequestId: string | null = null;
+let activeManagedThreadId: string | null = null;
 let titleUpdateSubscribed = false;
 let titleUpdateUnsubscribe: (() => void) | null = null;
 let suggestionsUnsubscribe: (() => void) | null = null;
@@ -307,6 +308,7 @@ async function sendMessage(
 	lastSentFileIds = fileIds;
 	lastSentExpectedHeadId = expectedHeadId;
 	activeManagedRequestId = auxiliaryFields.request_id;
+	activeManagedThreadId = targetThreadId;
 	lastSentBranch = branch ?? null;
 	lastRegenerateMessageId = null;
 	lastAttemptHadToolActivity = false;
@@ -525,6 +527,7 @@ async function sendMessage(
 				isStreaming = false;
 				abortController = null;
 				activeManagedRequestId = null;
+				activeManagedThreadId = null;
 			});
 		}
 	};
@@ -548,7 +551,7 @@ function stopStreaming(): void {
 		// server has committed the cancellation/branch rollback.
 		abortController.abort();
 		const requestId = activeManagedRequestId;
-		const threadId = activeThreadId ?? lastSentThreadId;
+		const threadId = activeManagedThreadId;
 		streamingContent = '';
 		streamingThinking = '';
 		streamingToolCalls = [];
@@ -567,6 +570,7 @@ function stopStreaming(): void {
 				isStreaming = false;
 				abortController = null;
 				activeManagedRequestId = null;
+				activeManagedThreadId = null;
 			});
 	}
 	followUpSuggestions = [];
@@ -719,6 +723,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	abortController = new AbortController();
 	lastRegenerateMessageId = messageId;
 	activeManagedRequestId = request.auxiliary_fields?.request_id ?? null;
+	activeManagedThreadId = threadId;
 	lastAttemptHadToolActivity = false;
 
 	let finalized = false;
@@ -902,6 +907,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 				isStreaming = false;
 				abortController = null;
 				activeManagedRequestId = null;
+				activeManagedThreadId = null;
 			});
 		}
 	};
@@ -1027,6 +1033,7 @@ function clearOnLogout(): void {
 	activeTaskState = null;
 	taskSteps = [];
 	activeManagedRequestId = null;
+	activeManagedThreadId = null;
 	threads = [];
 	archivedThreads = [];
 	activeThreadId = null;
