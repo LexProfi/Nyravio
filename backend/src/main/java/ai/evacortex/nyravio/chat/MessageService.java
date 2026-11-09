@@ -120,8 +120,8 @@ public class MessageService {
                 .filter(m -> m.getTenantId().equals(tenantId))
                 .orElseThrow(MessageNotFoundException::new);
 
-        if (message.getRole() != MessageRole.USER) {
-            throw new IllegalArgumentException("Only user messages can be edited");
+        if (message.getRole() != MessageRole.USER || message.isTruncated()) {
+            throw new IllegalArgumentException("Only active user messages can be edited");
         }
 
         if (newContent != null && newContent.length() > chatProperties.maxEditContentLength()) {
