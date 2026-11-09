@@ -143,6 +143,18 @@ public class ChatCompletionHandler {
                 .concatWith(Mono.fromRunnable(() -> {
                     TenantContext.set(tenantId);
                     try {
+                        FinishReason finalReason = accumulator.getFinishReason();
+                        if (finalReason == FinishReason.ERROR
+                                || finalReason == FinishReason.LIMIT_REACHED
+                                || finalReason == FinishReason.CONTENT_FILTER) {
+                            // A failed provider/tool loop must not publish a
+                            // partial assistant branch as a completed answer.
+                            // Managed-history failure handling restores the
+                            // previous branch separately.
+                            log.warn("Skipping assistant persistence after incomplete "
+                                    + "generation (chatId={}, reason={})", chatId, finalReason);
+                            return;
+                        }
                         Runnable persistFinal = () -> {
                             persistToolIterations(toolCollector, chatId,
                                     tenantId, ownerId, modelId);
