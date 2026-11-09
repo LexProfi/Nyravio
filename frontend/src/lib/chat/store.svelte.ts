@@ -476,8 +476,10 @@ async function sendMessage(
 					streamingContent = '';
 					streamingThinking = '';
 					streamingToolCalls = [];
-					isStreaming = false;
-					abortController = null;
+					void loadMessages(capturedThreadId, true).finally(() => {
+						isStreaming = false;
+						abortController = null;
+					});
 					return;
 				}
 				const correlationId = extractCorrelationId(error);
@@ -554,7 +556,7 @@ function stopStreaming(): void {
 		streamingThinking = '';
 		streamingToolCalls = [];
 		abortController = null;
-		const threadId = lastSentThreadId;
+		const threadId = activeThreadId ?? lastSentThreadId;
 		if (threadId) {
 			void loadMessages(threadId, true).finally(() => { isStreaming = false; });
 		} else {
@@ -855,8 +857,10 @@ async function regenerateFrom(messageId: string): Promise<void> {
 					streamingContent = '';
 					streamingThinking = '';
 					streamingToolCalls = [];
-					isStreaming = false;
-					abortController = null;
+					void loadMessages(capturedThreadId, true).finally(() => {
+						isStreaming = false;
+						abortController = null;
+					});
 					return;
 				}
 				const correlationId = extractCorrelationId(error);
