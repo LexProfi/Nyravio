@@ -196,10 +196,22 @@ public class CompletionController {
         // cancels the upstream managed request even while keep-alives flow.
         Duration maximumStreamAge = Duration.ofMinutes(
                 sseProperties.streamTimeoutMinutes());
+        AtomicBoolean normallyCompleted = new AtomicBoolean(false);
         return Flux.merge(dataEvents, keepAlive)
-                .takeUntil(sse -> "[DONE]".equals(sse.data()))
+                .takeUntil(sse -> {
+                    boolean done = "[DONE]".equals(sse.data());
+                    if (done) normallyCompleted.set(true);
+                    return done;
+                })
                 .take(maximumStreamAge)
-                .timeout(maximumStreamAge);
+                // The absolute cap cancels upstream (including an active
+                // managed generation), then explicitly informs the client.
+                .concatWith(Flux.defer(() -> normallyCompleted.get()
+                        ? Flux.empty()
+                        : Flux.just(
+                                sseData(serializer.serializeError(
+                                        "Response exceeded the maximum stream duration")),
+                                sseData("[DONE]"))));
     }
 
     private void failPreparedTurn(ChatCompletionRequest request, TokenClaims claims) {
