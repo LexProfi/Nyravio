@@ -102,12 +102,10 @@ class ManagedConversationHistoryServiceTest {
                 MessageRole.ASSISTANT, "One reply", "text/plain");
         ChatMessage second = new ChatMessage("thread", "tenant",
                 MessageRole.USER, "Two", "text/plain");
-        ChatMessage secondReply = new ChatMessage("thread", "tenant",
-                MessageRole.ASSISTANT, "Two reply", "text/plain");
-        when(repository.findAllByThreadIdOrderByCreatedAtDesc(
+        when(repository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
                 eq("thread"), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(
-                        secondReply, second, firstReply, first)));
+                        second, firstReply, first)));
         var service = new ManagedConversationHistoryService(threads, repository);
         var submitted = List.of(
                 new MessageEntry(LlmRole.USER, "One", null, null),
@@ -118,6 +116,28 @@ class ManagedConversationHistoryServiceTest {
                 "thread", "tenant", "user", submitted);
         assertThat(canonical).hasSize(3);
         assertThat(canonical.getLast().content()).isEqualTo("Two");
+    }
+
+    @Test
+    void legacyRegenerationRejectsRewindPastActiveAssistantHead() {
+        ThreadService threads = mock(ThreadService.class);
+        MessageRepository repository = mock(MessageRepository.class);
+        when(threads.getThread("thread", "tenant", "user"))
+                .thenReturn(mock(ChatThread.class));
+        ChatMessage previous = new ChatMessage("thread", "tenant",
+                MessageRole.USER, "Question", "text/plain");
+        ChatMessage answer = new ChatMessage("thread", "tenant",
+                MessageRole.ASSISTANT, "Answer", "text/plain");
+        when(repository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
+                eq("thread"), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(answer, previous)));
+        var service = new ManagedConversationHistoryService(threads, repository);
+
+        assertThatThrownBy(() -> service.forVerifiedLegacyPrefix(
+                "thread", "tenant", "user",
+                List.of(new MessageEntry(LlmRole.USER, "Question", null, null))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("pending last user");
     }
 
     @Test
