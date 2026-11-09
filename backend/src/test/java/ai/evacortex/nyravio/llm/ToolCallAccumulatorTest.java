@@ -341,6 +341,32 @@ class ToolCallAccumulatorTest {
     }
 
     @Test
+    void invalidJsonArgumentsRejectEntireToolBatch() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(4);
+        acc.observe(new StreamEvent.ToolCallDelta(
+                0, "good", "read", "{\"path\":\"x\"}"));
+        acc.observe(new StreamEvent.ToolCallDelta(
+                1, "bad", "delete", "{\"path\":"));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.getAccumulatedCalls()).isEmpty();
+        assertThat(acc.hasToolCalls()).isFalse();
+    }
+
+    @Test
+    void nonObjectJsonArgumentsCannotExecuteTool() {
+        for (String arguments : List.of("null", "[]", "\"unexpected\"")) {
+            ToolCallAccumulator acc = new ToolCallAccumulator(4);
+            acc.observe(new StreamEvent.ToolCallDelta(
+                    0, "call", "write", arguments));
+            acc.observe(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+            assertThat(acc.hasMalformedToolCalls()).isTrue();
+            assertThat(acc.getAccumulatedCalls()).isEmpty();
+        }
+    }
+
+    @Test
     void singleMaxCallSlot() {
         ToolCallAccumulator acc = new ToolCallAccumulator(1);
 
