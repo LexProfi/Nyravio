@@ -462,6 +462,46 @@ class ManagedConversationHistoryServiceTest {
     }
 
     @Test
+    void acknowledgedCancellationRestoresPreviousBranchAndIsIdempotent() {
+        String requestId = UUID.randomUUID().toString();
+        ChatTurnRequest operation = new ChatTurnRequest(
+                requestId, "thread", "tenant", "user");
+        ChatMessage previous = new ChatMessage("thread", "tenant",
+                MessageRole.ASSISTANT, "Old good response", "text/plain");
+        previous.setTruncated(true);
+        operation.rememberReplacedBranch(List.of(previous.getId()), null);
+        var fixture = managedFixture(List.of());
+        when(fixture.operations().findById(requestId)).thenReturn(Optional.of(operation));
+        when(fixture.operations().existsByIdAndTenantIdAndOwnerIdAndStatus(
+                requestId, "tenant", "user", "IN_PROGRESS"))
+                .thenReturn(true);
+        when(fixture.messages().findByIdAndThreadId(previous.getId(), "thread"))
+                .thenReturn(Optional.of(previous));
+
+        assertThat(fixture.service().cancelTurn(requestId, "tenant", "user"))
+                .isTrue();
+        assertThat(previous.isTruncated()).isFalse();
+        assertThat(operation.getStatus()).isEqualTo("FAILED");
+        verify(fixture.operations()).save(operation);
+    }
+
+    @Test
+    void cancellationDoesNotPretendToSucceedForNonexistentOrCommittedTurn() {
+        var fixture = managedFixture(List.of());
+        assertThat(fixture.service().cancelTurn(
+                UUID.randomUUID().toString(), "tenant", "user")).isFalse();
+
+        String requestId = UUID.randomUUID().toString();
+        ChatTurnRequest completed = new ChatTurnRequest(
+                requestId, "thread", "tenant", "user");
+        completed.finish(true);
+        when(fixture.operations().findById(requestId)).thenReturn(Optional.of(completed));
+        assertThat(fixture.service().cancelTurn(requestId, "tenant", "user"))
+                .isFalse();
+        verify(fixture.operations(), never()).save(completed);
+    }
+
+    @Test
     void lateCompletionAfterCancellationIsRejectedBeforeCommit() {
         String requestId = UUID.randomUUID().toString();
         ChatTurnRequest request = new ChatTurnRequest(
