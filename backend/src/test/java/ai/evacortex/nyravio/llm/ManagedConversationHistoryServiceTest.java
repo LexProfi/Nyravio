@@ -47,7 +47,7 @@ class ManagedConversationHistoryServiceTest {
         ChatMessage previousResult = new ChatMessage(
                 "thread", "tenant", MessageRole.TOOL, "tool result", "text/plain");
         previousResult.setToolCallId("call-1");
-        when(repository.findAllByThreadIdOrderByCreatedAtDesc(
+        when(repository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
                 eq("thread"), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(previousResult, previousTool, previousUser)));
 
