@@ -155,6 +155,60 @@ class ChatCompletionHandlerTest {
     }
 
     @Test
+    void managedSuccessfulAnswerCommitsRequestStatusWithPersistence() {
+        String operationId = java.util.UUID.randomUUID().toString();
+        ManagedConversationHistoryService history =
+                org.mockito.Mockito.mock(ManagedConversationHistoryService.class);
+        handler.configureManagedHistory(history);
+        stubAssistantMessageCreation();
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                MODEL_ID,
+                List.of(new MessageEntry(LlmRole.USER, "Stored question", null, null)),
+                true, null, null, null, null, null, null, null,
+                Map.of(ChatCompletionHandler.CHAT_ID_KEY, CHAT_ID,
+                        "nyravio.prepared_user_persisted", "true",
+                        "nyravio.request_id", operationId));
+
+        StepVerifier.create(handler.wrapWithPersistence(Flux.just(
+                new StreamEvent.ContentDelta("Answer"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null)),
+                request, TENANT_ID, OWNER_ID))
+                .expectNextCount(2)
+                .verifyComplete();
+
+        verify(history).completeTurnOrThrow(operationId, TENANT_ID, OWNER_ID);
+        verify(messageService, never()).createMessage(
+                eq(CHAT_ID), eq(TENANT_ID), eq(OWNER_ID), eq(MessageRole.USER),
+                any(), any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void erroredProviderFinishDoesNotPersistPartialManagedAssistant() {
+        String operationId = java.util.UUID.randomUUID().toString();
+        ManagedConversationHistoryService history =
+                org.mockito.Mockito.mock(ManagedConversationHistoryService.class);
+        handler.configureManagedHistory(history);
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                MODEL_ID,
+                List.of(new MessageEntry(LlmRole.USER, "Stored question", null, null)),
+                true, null, null, null, null, null, null, null,
+                Map.of(ChatCompletionHandler.CHAT_ID_KEY, CHAT_ID,
+                        "nyravio.prepared_user_persisted", "true",
+                        "nyravio.request_id", operationId));
+
+        StepVerifier.create(handler.wrapWithPersistence(Flux.just(
+                new StreamEvent.ContentDelta("Partial"),
+                new StreamEvent.FinishEvent(FinishReason.ERROR, "provider failure")),
+                request, TENANT_ID, OWNER_ID))
+                .expectNextCount(2)
+                .verifyComplete();
+
+        org.mockito.Mockito.verifyNoInteractions(messageService);
+        org.mockito.Mockito.verify(history, never()).completeTurnOrThrow(
+                any(), any(), any());
+    }
+
+    @Test
     void assistantMessagePersistedOnComplete() {
         ChatCompletionRequest request = requestWithChatId("Hello");
         stubUserMessageCreation();
