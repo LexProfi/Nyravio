@@ -353,6 +353,7 @@ async function sendMessage(
 			isStreaming = false;
 			abortController = null;
 			activeManagedRequestId = null;
+			activeManagedThreadId = null;
 		});
 		const thread = threads.find((t) => t.id === capturedThreadId);
 		if (!thread?.title) {
@@ -485,6 +486,7 @@ async function sendMessage(
 						isStreaming = false;
 						abortController = null;
 						activeManagedRequestId = null;
+						activeManagedThreadId = null;
 					});
 					return;
 				}
@@ -764,6 +766,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			isStreaming = false;
 			abortController = null;
 			activeManagedRequestId = null;
+			activeManagedThreadId = null;
 		});
 	}
 
@@ -869,6 +872,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 						isStreaming = false;
 						abortController = null;
 						activeManagedRequestId = null;
+						activeManagedThreadId = null;
 					});
 					return;
 				}
