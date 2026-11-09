@@ -21,6 +21,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.List;
 
 /** Durable idempotency and lifecycle record for one managed LLM operation. */
 @Entity
@@ -44,6 +45,12 @@ public class ChatTurnRequest {
 
     @Column(name = "active_thread_key", length = 255)
     private String activeThreadKey;
+
+    @Column(name = "replaced_message_ids", columnDefinition = "TEXT")
+    private String replacedMessageIds;
+
+    @Column(name = "replacement_user_message_id", length = 255)
+    private String replacementUserMessageId;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
@@ -76,6 +83,22 @@ public class ChatTurnRequest {
     public String getOwnerId() { return ownerId; }
     public String getStatus() { return status; }
     public Instant getUpdatedAt() { return updatedAt; }
+
+    /** IDs are server-generated UUIDs, so a comma cannot be part of an ID. */
+    public void rememberReplacedBranch(List<String> messageIds, String replacementUserId) {
+        this.replacedMessageIds = messageIds == null || messageIds.isEmpty()
+                ? null : String.join(",", messageIds);
+        this.replacementUserMessageId = replacementUserId;
+    }
+
+    public List<String> replacedMessageIds() {
+        return replacedMessageIds == null || replacedMessageIds.isBlank()
+                ? List.of() : List.of(replacedMessageIds.split(","));
+    }
+
+    public String replacementUserMessageId() {
+        return replacementUserMessageId;
+    }
 
     public void finish(boolean succeeded) {
         this.status = succeeded ? "COMPLETED" : "FAILED";
