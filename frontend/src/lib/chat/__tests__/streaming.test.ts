@@ -202,6 +202,31 @@ describe('dispatchChunk', () => {
 		expect(cb.errors[0].message).toBe('Server error');
 	});
 
+	it('treats provider content filtering as a failed generation', () => {
+		const cb = makeCallbacks();
+		const result = dispatchChunk(
+			{ choices: [{ delta: {}, index: 0, finish_reason: 'content_filter' }] }, cb
+		);
+		expect(result).toBe(false);
+		expect(cb.finishReasons).toEqual([]);
+		expect(cb.errors).toHaveLength(1);
+		expect(cb.errors[0].message).toContain('blocked');
+	});
+
+	it('reports execution limits as failures instead of persisting ghost replies', () => {
+		const cb = makeCallbacks();
+		const result = dispatchChunk(
+			{
+				limit_detail: 'Tool loop reached 10 iterations',
+				choices: [{ delta: {}, index: 0, finish_reason: 'limit_reached' }]
+			},
+			cb
+		);
+		expect(result).toBe(false);
+		expect(cb.finishReasons).toEqual([]);
+		expect(cb.errors[0].message).toContain('10 iterations');
+	});
+
 	it('returns true for empty choices', () => {
 		const cb = makeCallbacks();
 		const chunk: StreamChunk = { choices: [] };
