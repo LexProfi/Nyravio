@@ -259,6 +259,30 @@ class ManagedConversationHistoryServiceTest {
     }
 
     @Test
+    void regenerationReusesOriginalUserAttachmentReferences() {
+        ChatMessage question = new ChatMessage("thread", "tenant", MessageRole.USER,
+                "Summarize the attached document", "text/plain");
+        ChatMessage answer = new ChatMessage("thread", "tenant", MessageRole.ASSISTANT,
+                "Old summary", "text/plain");
+        var fixture = managedFixture(List.of(question, answer));
+        MessageAttachmentRepository attachments = mock(MessageAttachmentRepository.class);
+        when(attachments.findAllByIdMessageIdOrderByDisplayOrderAsc(question.getId()))
+                .thenReturn(List.of(new MessageAttachment(
+                        question.getId(), "stored-file-1", 0)));
+        var service = new ManagedConversationHistoryService(mock(ThreadService.class),
+                fixture.messages(), fixture.threadRepo(), fixture.operations(),
+                fixture.messageService(), mock(FileUploadRepository.class), attachments);
+
+        var prepared = service.prepareTurn("thread", "tenant", "user",
+                "[Regenerate]", UUID.randomUUID().toString(),
+                "regenerate", answer.getId(), answer.getId(), List.of());
+
+        assertThat(prepared.restoredFileIds()).containsExactly("stored-file-1");
+        assertThat(prepared.messages()).extracting(MessageEntry::content)
+                .containsExactly("Summarize the attached document");
+    }
+
+    @Test
     void retryPersistedUserDoesNotAppendAnotherUserMessage() {
         ChatMessage question = new ChatMessage("thread", "tenant", MessageRole.USER,
                 "Persisted but interrupted", "text/plain");
