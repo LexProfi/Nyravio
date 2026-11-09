@@ -102,6 +102,14 @@ public class ThreadService {
                 .orElseThrow(ThreadNotFoundException::new);
     }
 
+    /** Acquire the same lock used by server-managed chat operations. */
+    @Transactional
+    public ChatThread lockThreadForOwner(String threadId, String tenantId,
+                                         String ownerId) {
+        return threadRepository.lockOwned(threadId, tenantId, ownerId)
+                .orElseThrow(ThreadNotFoundException::new);
+    }
+
     @Transactional
     public ChatThread updateThread(String threadId, String tenantId, String ownerId,
                                    String title, Boolean pinned, Boolean archived,
