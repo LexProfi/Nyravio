@@ -132,7 +132,7 @@ class ManagedConversationHistoryServiceTest {
         assertThatThrownBy(() -> service.forVerifiedLegacyPrefix(
                 "thread", "tenant", "user", forged))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("does not match");
+                .hasMessageContaining("Privileged roles");
     }
 
     @Test
