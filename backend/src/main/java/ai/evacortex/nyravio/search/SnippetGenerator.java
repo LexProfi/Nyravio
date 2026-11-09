@@ -34,7 +34,7 @@ class SnippetGenerator {
     String generate(String threadId, String query,
                     int messageFetchLimit, int snippetMaxLength) {
         List<ChatMessage> messages = messageRepository
-                .findAllByThreadIdOrderByCreatedAtAsc(
+                .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
                         threadId, PageRequest.of(0, messageFetchLimit))
                 .getContent();
 
