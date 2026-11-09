@@ -242,9 +242,16 @@ class GoogleAdapterTest {
 
         StepVerifier.create(adapter.translateStream(
                         testRoute(), toStream(sseData)))
-                .expectNext(new StreamEvent.ToolCallDelta(
-                        0, "google_call_0", "get_weather",
-                        "{\"location\":\"SF\"}"))
+                .assertNext(event -> {
+                    assertThat(event).isInstanceOf(StreamEvent.ToolCallDelta.class);
+                    var call = (StreamEvent.ToolCallDelta) event;
+                    assertThat(call.index()).isZero();
+                    assertThat(call.toolCallId())
+                            .matches("google_call_[a-f0-9]{32}_0");
+                    assertThat(call.name()).isEqualTo("get_weather");
+                    assertThat(call.argumentFragment())
+                            .isEqualTo("{\"location\":\"SF\"}");
+                })
                 .expectNext(new StreamEvent.FinishEvent(
                         FinishReason.TOOL_CALL, null))
                 .verifyComplete();
@@ -264,17 +271,36 @@ class GoogleAdapterTest {
                 .doOnNext(accumulator::observe)
                 .collectList().block();
 
-        assertThat(events).contains(
-                new StreamEvent.ToolCallDelta(
-                        0, "google_call_0", "get_weather", "{\"city\":\"SF\"}"),
-                new StreamEvent.ToolCallDelta(
-                        1, "google_call_1", "get_time", "{\"city\":\"SF\"}"));
+        List<StreamEvent.ToolCallDelta> calls = events.stream()
+                .filter(StreamEvent.ToolCallDelta.class::isInstance)
+                .map(StreamEvent.ToolCallDelta.class::cast).toList();
+        assertThat(calls).hasSize(2);
+        assertThat(calls.get(0).toolCallId())
+                .matches("google_call_[a-f0-9]{32}_0");
+        assertThat(calls.get(1).toolCallId())
+                .matches("google_call_[a-f0-9]{32}_1");
+        assertThat(calls.get(0).toolCallId().substring(0, 44))
+                .isEqualTo(calls.get(1).toolCallId().substring(0, 44));
+        assertThat(calls.get(0).name()).isEqualTo("get_weather");
+        assertThat(calls.get(1).name()).isEqualTo("get_time");
         assertThat(accumulator.hasMalformedToolCalls()).isFalse();
         assertThat(accumulator.getAccumulatedCalls()).hasSize(2);
-        assertThat(accumulator.getAccumulatedCalls().get(0).toolCallId())
-                .isEqualTo("google_call_0");
-        assertThat(accumulator.getAccumulatedCalls().get(1).toolCallId())
-                .isEqualTo("google_call_1");
+    }
+
+    @Test
+    void separateGeminiIterationsCannotReuseToolIds() {
+        String sseData = sseLines(chunk(
+                "{\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":"
+                        + "{\"name\":\"get_time\",\"args\":{}}]},\"finishReason\":\"STOP\"}]}"));
+        String first = adapter.translateStream(testRoute(), toStream(sseData))
+                .filter(StreamEvent.ToolCallDelta.class::isInstance)
+                .map(event -> ((StreamEvent.ToolCallDelta) event).toolCallId())
+                .blockFirst();
+        String second = adapter.translateStream(testRoute(), toStream(sseData))
+                .filter(StreamEvent.ToolCallDelta.class::isInstance)
+                .map(event -> ((StreamEvent.ToolCallDelta) event).toolCallId())
+                .blockFirst();
+        assertThat(first).isNotEqualTo(second);
     }
 
     @Test
