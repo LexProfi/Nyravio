@@ -106,6 +106,24 @@ class CompletionControllerTest {
     }
 
     @Test
+    void unexpectedBackendFailureDoesNotLeakInternalDetailsToClient() {
+        CompletionService service = mock(CompletionService.class);
+        when(service.complete(any())).thenThrow(
+                new IllegalStateException("jdbc://internal-db password=secret"));
+        CompletionController controller = controllerWith(service);
+
+        List<ServerSentEvent<String>> events = controller
+                .complete(minimalRequest(), requestWithClaims())
+                .collectList().block();
+
+        assertThat(events).hasSize(2);
+        assertContainsError(events.get(0), "Completion failed");
+        assertThat(events.get(0).data()).doesNotContain("password=secret");
+        assertThat(events.get(0).data()).doesNotContain("jdbc://internal-db");
+        assertThat(events.get(1).data()).isEqualTo("[DONE]");
+    }
+
+    @Test
     void happyPathStreamsContentAndFinish() {
         CompletionService service = stubService(Flux.just(
                 new StreamEvent.ContentDelta("Hello"),
