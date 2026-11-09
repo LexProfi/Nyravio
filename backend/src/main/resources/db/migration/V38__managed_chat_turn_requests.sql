@@ -26,6 +26,7 @@ CREATE TABLE chat_turn_requests (
 CREATE INDEX idx_chat_turn_requests_running
     ON chat_turn_requests(thread_id, status);
 
+-- Portable index for the active-branch query. Keep the predicate column
+-- in the key instead of relying on a PostgreSQL-only partial-index WHERE.
 CREATE INDEX idx_chat_messages_active_thread
-    ON chat_messages(thread_id, created_at, id)
-    WHERE truncated = FALSE;
+    ON chat_messages(thread_id, truncated, created_at, id);
