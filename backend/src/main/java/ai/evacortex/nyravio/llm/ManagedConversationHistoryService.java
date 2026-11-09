@@ -130,7 +130,9 @@ public class ManagedConversationHistoryService {
             if (active.get().getUpdatedAt().isAfter(Instant.now().minus(ABANDONED_REQUEST_AGE))) {
                 throw new IllegalStateException("A generation is already active in this conversation");
             }
-            // Never replay an abandoned request; a new request ID is required.
+            // A process crash may leave an interrupted branch active in the DB.
+            // Restore its predecessor before admitting another request.
+            restoreFailedBranch(active.get());
             active.get().finish(false);
             operations.saveAndFlush(active.get());
             // Force the unique active_thread_key to be cleared before
@@ -167,6 +169,7 @@ public class ManagedConversationHistoryService {
             throw new IllegalArgumentException("Regeneration cannot attach new files");
         }
 
+        List<String> replacedMessageIds = new ArrayList<>();
         if (edit || regenerate) {
             int targetIndex = -1;
             for (int i = 0; i < live.size(); i++) {
@@ -200,6 +203,7 @@ public class ManagedConversationHistoryService {
             // Do not destroy old replies, tool calls, attachments or versions.
             // They remain persisted but are no longer part of active model context.
             for (int i = cutoff; i < live.size(); i++) {
+                replacedMessageIds.add(live.get(i).getId());
                 live.get(i).setTruncated(true);
             }
             messageRepository.saveAll(live.subList(cutoff, live.size()));
@@ -252,7 +256,11 @@ public class ManagedConversationHistoryService {
         }
 
         // Acquire the request's durable idempotency claim while holding the lock.
-        operations.saveAndFlush(new ChatTurnRequest(requestId, threadId, tenantId, ownerId));
+        ChatTurnRequest operation = new ChatTurnRequest(
+                requestId, threadId, tenantId, ownerId);
+        operation.rememberReplacedBranch(replacedMessageIds,
+                edit && persistedUser != null ? persistedUser.getId() : null);
+        operations.saveAndFlush(operation);
         thread.setUpdatedAt(Instant.now());
         threadRepository.save(thread);
         List<MessageEntry> result = new ArrayList<>();
@@ -282,13 +290,56 @@ public class ManagedConversationHistoryService {
     public void finishTurn(String requestId, String tenantId, String ownerId,
                            boolean succeeded) {
         if (requestId == null || operations == null) return;
-        operations.findById(requestId).ifPresent(operation -> {
-            if (!operation.getTenantId().equals(tenantId)
-                    || !operation.getOwnerId().equals(ownerId)
-                    || !"IN_PROGRESS".equals(operation.getStatus())) return;
-            operation.finish(succeeded);
-            operations.save(operation);
-        });
+        var existing = operations.findById(requestId);
+        if (existing.isEmpty()) return;
+        ChatTurnRequest operation = existing.get();
+        if (!operation.getTenantId().equals(tenantId)
+                || !operation.getOwnerId().equals(ownerId)) return;
+        // Match lock ordering with prepareTurn. This also prevents an
+        // unsuccessful operation from restoring messages over a newer turn.
+        if (threadRepository != null) {
+            threadRepository.lockOwned(operation.getThreadId(), tenantId, ownerId)
+                    .orElseThrow(() -> new IllegalArgumentException(
+                            "Thread not found or forbidden"));
+        }
+        if (!"IN_PROGRESS".equals(operation.getStatus())) return;
+        if (!succeeded) {
+            restoreFailedBranch(operation);
+        }
+        operation.finish(succeeded);
+        operations.save(operation);
+    }
+
+    /**
+     * Compensate only the exact messages archived by this request. A failed
+     * edit's replacement user turn is itself archived, not deleted.
+     * Ordinary failed sends keep their user turn for a safe retry.
+     */
+    private void restoreFailedBranch(ChatTurnRequest operation) {
+        if (messageRepository == null) return;
+        List<ChatMessage> restore = new ArrayList<>();
+        for (String id : operation.replacedMessageIds()) {
+            messageRepository.findByIdAndThreadId(id, operation.getThreadId())
+                    .filter(message -> message.getTenantId().equals(operation.getTenantId()))
+                    .ifPresent(message -> {
+                        if (message.isTruncated()) {
+                            message.setTruncated(false);
+                            restore.add(message);
+                        }
+                    });
+        }
+        if (!restore.isEmpty()) {
+            messageRepository.saveAll(restore);
+        }
+        if (operation.replacementUserMessageId() != null) {
+            messageRepository.findByIdAndThreadId(
+                            operation.replacementUserMessageId(), operation.getThreadId())
+                    .filter(message -> message.getTenantId().equals(operation.getTenantId()))
+                    .ifPresent(message -> {
+                        message.setTruncated(true);
+                        messageRepository.save(message);
+                    });
+        }
     }
 
     @Transactional(readOnly = true)
