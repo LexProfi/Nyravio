@@ -16,8 +16,8 @@
 import type { ToolCallInfo } from './types.ts';
 
 /**
- * Merge a streamed tool call fragment without losing an id/name that arrives
- * after its arguments. Both initial generation and regeneration use this.
+ * Reconcile fragments from one streaming tool-call index. Providers may send
+ * id/name after their first argument fragment, so neither should be immutable.
  */
 export function mergeToolCallDelta(
 	calls: readonly ToolCallInfo[],
@@ -30,24 +30,28 @@ export function mergeToolCallDelta(
 	if (!Number.isSafeInteger(index) || index < 0) {
 		return [...calls];
 	}
-	const existingIndex = calls.findIndex((call) => call.index === index);
-	if (existingIndex < 0) {
-		return [...calls, {
+
+	const updated = [...calls];
+	const at = updated.findIndex((call) => call.index === index);
+	if (at === -1) {
+		updated.push({
 			index,
 			id: id || `tc-${index}`,
 			name: name || 'unknown',
 			arguments: argumentsFragment ?? '',
 			status: 'running',
 			startedAt
-		}];
+		});
+		return updated;
 	}
-	return calls.map((call, position) => position === existingIndex
-		? {
-			...call,
-			id: id || call.id,
-			name: name || call.name,
-			arguments: call.arguments + (argumentsFragment ?? ''),
-			status: call.status === 'pending' ? 'running' : call.status
-		}
-		: call);
+
+	const original = updated[at];
+	updated[at] = {
+		...original,
+		id: id || original.id,
+		name: name || original.name,
+		arguments: original.arguments + (argumentsFragment ?? ''),
+		status: original.status === 'pending' ? 'running' : original.status
+	};
+	return updated;
 }
