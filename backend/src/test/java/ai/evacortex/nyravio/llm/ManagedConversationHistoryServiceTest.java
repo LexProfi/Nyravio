@@ -299,6 +299,36 @@ class ManagedConversationHistoryServiceTest {
     }
 
     @Test
+    void pagedLatestHistoryDoesNotStartWithOrphanToolTurn() {
+        ChatMessage olderAssistant = new ChatMessage("thread", "tenant",
+                MessageRole.ASSISTANT, "Orphan old assistant", "text/plain");
+        ChatMessage tool = new ChatMessage("thread", "tenant",
+                MessageRole.TOOL, "Orphan tool", "text/plain");
+        tool.setToolCallId("older-tool");
+        ChatMessage latestAssistant = new ChatMessage("thread", "tenant",
+                MessageRole.ASSISTANT, "Latest old answer", "text/plain");
+        ChatMessage newUser = new ChatMessage("thread", "tenant",
+                MessageRole.USER, "Fresh question", "text/plain");
+        var fixture = managedFixture(List.of());
+        when(fixture.messages().findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
+                eq("thread"), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(
+                        List.of(latestAssistant, tool, olderAssistant),
+                        org.springframework.data.domain.PageRequest.of(0, 3), 4));
+        when(fixture.messageService().createMessage(
+                eq("thread"), eq("tenant"), eq("user"), eq(MessageRole.USER),
+                eq("Fresh question"), any(), any(), any(), any(), any(),
+                any(), any(), any())).thenReturn(newUser);
+
+        var prepared = fixture.service().prepareTurn("thread", "tenant", "user",
+                "Fresh question", UUID.randomUUID().toString(),
+                null, null, latestAssistant.getId());
+
+        assertThat(prepared.messages()).extracting(MessageEntry::content)
+                .containsExactly("Fresh question");
+    }
+
+    @Test
     void duplicateOperationIdIsNotReplayed() {
         var fixture = managedFixture(List.of());
         String requestId = UUID.randomUUID().toString();
