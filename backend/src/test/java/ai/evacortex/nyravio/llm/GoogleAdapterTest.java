@@ -308,6 +308,26 @@ class GoogleAdapterTest {
     }
 
     @Test
+    void noArgumentToolHistoryIsSerializedAsEmptyGeminiArgsObject() throws Exception {
+        String calls = ToolLoopOrchestrator.serializeToolCallsForHistory(
+                List.of(new AccumulatedToolCall(
+                        0, "google_call_0", "get_time", "")));
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "gemini-1.5-pro",
+                List.of(new MessageEntry(LlmRole.USER, "Time?", null, null),
+                        new MessageEntry(LlmRole.ASSISTANT, null, null, calls),
+                        new MessageEntry(LlmRole.TOOL, "Noon", "google_call_0", null)),
+                true, null, null, null, null, null, null, null, null);
+        JsonNode json = objectMapper.readTree(
+                adapter.translateRequest(request, testRoute()));
+        JsonNode call = json.get("contents").get(1).get("parts").get(0)
+                .get("functionCall");
+        assertThat(call.get("name").asString()).isEqualTo("get_time");
+        assertThat(call.get("args").isObject()).isTrue();
+        assertThat(call.get("args").isEmpty()).isTrue();
+    }
+
+    @Test
     void translateStreamFinishReasonMaxTokens() {
         String sseData = sseLines(
                 chunk("{\"candidates\":[{\"content\":"
