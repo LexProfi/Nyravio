@@ -243,11 +243,68 @@ class GoogleAdapterTest {
         StepVerifier.create(adapter.translateStream(
                         testRoute(), toStream(sseData)))
                 .expectNext(new StreamEvent.ToolCallDelta(
-                        0, null, "get_weather",
+                        0, "google_call_0", "get_weather",
                         "{\"location\":\"SF\"}"))
                 .expectNext(new StreamEvent.FinishEvent(
                         FinishReason.TOOL_CALL, null))
                 .verifyComplete();
+    }
+
+    @Test
+    void geminiToolCallsHaveStableUniqueIdentifiersAcrossChunks() {
+        String sseData = sseLines(
+                chunk("{\"candidates\":[{\"content\":{\"parts\":["
+                        + "{\"functionCall\":{\"name\":\"get_weather\",\"args\":{\"city\":\"SF\"}}}]}}]}"),
+                chunk("{\"candidates\":[{\"content\":{\"parts\":["
+                        + "{\"functionCall\":{\"name\":\"get_time\",\"args\":{\"city\":\"SF\"}}}]},"
+                        + "\"finishReason\":\"STOP\"}]}"));
+        ToolCallAccumulator accumulator = new ToolCallAccumulator(4);
+        List<StreamEvent> events = adapter.translateStream(
+                testRoute(), toStream(sseData))
+                .doOnNext(accumulator::observe)
+                .collectList().block();
+
+        assertThat(events).contains(
+                new StreamEvent.ToolCallDelta(
+                        0, "google_call_0", "get_weather", "{\"city\":\"SF\"}"),
+                new StreamEvent.ToolCallDelta(
+                        1, "google_call_1", "get_time", "{\"city\":\"SF\"}"));
+        assertThat(accumulator.hasMalformedToolCalls()).isFalse();
+        assertThat(accumulator.getAccumulatedCalls()).hasSize(2);
+        assertThat(accumulator.getAccumulatedCalls().get(0).toolCallId())
+                .isEqualTo("google_call_0");
+        assertThat(accumulator.getAccumulatedCalls().get(1).toolCallId())
+                .isEqualTo("google_call_1");
+    }
+
+    @Test
+    void translatesToolLoopOpenAiHistoryBackIntoGeminiCallsAndResponses()
+            throws Exception {
+        String serialized = ToolLoopOrchestrator.serializeToolCallsForHistory(
+                List.of(new AccumulatedToolCall(0, "google_call_0",
+                        "get_weather", "{\"location\":\"SF\"}")));
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "gemini-1.5-pro",
+                List.of(
+                        new MessageEntry(LlmRole.USER,
+                                "Weather?", null, null),
+                        new MessageEntry(LlmRole.ASSISTANT,
+                                null, null, serialized),
+                        new MessageEntry(LlmRole.TOOL,
+                                "Sunny 72F", "google_call_0", null)),
+                true, null, null, null, null, null, null, null, null);
+        JsonNode json = objectMapper.readTree(
+                adapter.translateRequest(request, testRoute()));
+        JsonNode call = json.get("contents").get(1).get("parts").get(0)
+                .get("functionCall");
+        JsonNode response = json.get("contents").get(2).get("parts").get(0)
+                .get("functionResponse");
+
+        assertThat(call.get("name").asString()).isEqualTo("get_weather");
+        assertThat(call.get("args").get("location").asString()).isEqualTo("SF");
+        assertThat(response.get("name").asString()).isEqualTo("get_weather");
+        assertThat(response.get("response").get("content").asString())
+                .isEqualTo("Sunny 72F");
     }
 
     @Test
