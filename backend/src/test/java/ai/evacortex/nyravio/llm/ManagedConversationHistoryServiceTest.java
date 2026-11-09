@@ -24,6 +24,15 @@ import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.chat.ChatMessage;
 import ai.evacortex.nyravio.chat.ChatThread;
+import ai.evacortex.nyravio.chat.ChatTurnRequest;
+import ai.evacortex.nyravio.chat.ChatTurnRequestRepository;
+import ai.evacortex.nyravio.chat.MessageService;
+import ai.evacortex.nyravio.chat.ThreadRepository;
+import java.util.ArrayList;
+import java.util.Optional;
+import java.util.UUID;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.anyString;
 import ai.evacortex.nyravio.chat.MessageRepository;
 import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.chat.ThreadService;
@@ -139,5 +148,145 @@ class ManagedConversationHistoryServiceTest {
                 .isInstanceOf(IllegalArgumentException.class);
         verify(threads).getThread("private", "tenant", "intruder");
         org.mockito.Mockito.verifyNoInteractions(repository);
+    }
+
+    private record ManagedFixture(ThreadRepository threadRepo,
+            MessageRepository messages, ChatTurnRequestRepository operations,
+            MessageService messageService, ManagedConversationHistoryService service) {}
+
+    private ManagedFixture managedFixture(List<ChatMessage> active) {
+        ThreadService threads = mock(ThreadService.class);
+        ThreadRepository threadRepo = mock(ThreadRepository.class);
+        MessageRepository messages = mock(MessageRepository.class);
+        ChatTurnRequestRepository operations = mock(ChatTurnRequestRepository.class);
+        MessageService messageService = mock(MessageService.class);
+        when(threadRepo.lockOwned("thread", "tenant", "user"))
+                .thenReturn(Optional.of(mock(ChatThread.class)));
+        when(operations.findFirstByThreadIdAndStatusOrderByCreatedAtDesc(
+                "thread", "IN_PROGRESS")).thenReturn(Optional.empty());
+        when(messages.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
+                "thread")).thenReturn(new ArrayList<>(active));
+        return new ManagedFixture(threadRepo, messages, operations, messageService,
+                new ManagedConversationHistoryService(threads, messages,
+                        threadRepo, operations, messageService));
+    }
+
+    @Test
+    void editTruncatesOldBranchWithoutDeletingMessages() {
+        ChatMessage user1 = new ChatMessage("thread", "tenant", MessageRole.USER,
+                "First", "text/plain");
+        ChatMessage answer1 = new ChatMessage("thread", "tenant", MessageRole.ASSISTANT,
+                "Old answer", "text/plain");
+        ChatMessage user2 = new ChatMessage("thread", "tenant", MessageRole.USER,
+                "Next", "text/plain");
+        ChatMessage answer2 = new ChatMessage("thread", "tenant", MessageRole.ASSISTANT,
+                "Later answer", "text/plain");
+        var fixture = managedFixture(List.of(user1, answer1, user2, answer2));
+        ChatMessage replacement = new ChatMessage("thread", "tenant", MessageRole.USER,
+                "Changed", "text/plain");
+        when(fixture.messageService().createMessage(
+                eq("thread"), eq("tenant"), eq("user"), eq(MessageRole.USER),
+                eq("Changed"), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(replacement);
+
+        var result = fixture.service().prepareTurn("thread", "tenant", "user",
+                "Changed", UUID.randomUUID().toString(), "edit", user2.getId(),
+                answer2.getId());
+
+        assertThat(result.messages()).extracting(MessageEntry::content)
+                .containsExactly("First", "Old answer", "Changed");
+        assertThat(result.userMessageId()).isEqualTo(replacement.getId());
+        assertThat(user2.isTruncated()).isTrue();
+        assertThat(answer2.isTruncated()).isTrue();
+        assertThat(user1.isTruncated()).isFalse();
+        verify(fixture.operations()).saveAndFlush(any(ChatTurnRequest.class));
+    }
+
+    @Test
+    void regenerateToolAnswerDropsItsPreviousToolChain() {
+        ChatMessage question = new ChatMessage("thread", "tenant", MessageRole.USER,
+                "Question", "text/plain");
+        ChatMessage toolCall = new ChatMessage("thread", "tenant", MessageRole.ASSISTANT,
+                null, "text/plain");
+        toolCall.setToolCalls("[{\\"id\\":\\"c-1\\"}]");
+        ChatMessage toolResult = new ChatMessage("thread", "tenant", MessageRole.TOOL,
+                "Old tool data", "text/plain");
+        toolResult.setToolCallId("c-1");
+        ChatMessage answer = new ChatMessage("thread", "tenant", MessageRole.ASSISTANT,
+                "Old answer", "text/plain");
+        var fixture = managedFixture(List.of(question, toolCall, toolResult, answer));
+
+        var result = fixture.service().prepareTurn("thread", "tenant", "user",
+                "[Regenerate]", UUID.randomUUID().toString(), "regenerate",
+                answer.getId(), answer.getId());
+
+        assertThat(result.userMessageId()).isNull();
+        assertThat(result.messages()).extracting(MessageEntry::content)
+                .containsExactly("Question");
+        assertThat(toolCall.isTruncated()).isTrue();
+        assertThat(toolResult.isTruncated()).isTrue();
+        assertThat(answer.isTruncated()).isTrue();
+        verify(fixture.messageService(), never()).createMessage(
+                any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void retryPersistedUserDoesNotAppendAnotherUserMessage() {
+        ChatMessage question = new ChatMessage("thread", "tenant", MessageRole.USER,
+                "Persisted but interrupted", "text/plain");
+        var fixture = managedFixture(List.of(question));
+        var result = fixture.service().prepareTurn("thread", "tenant", "user",
+                "[Regenerate]", UUID.randomUUID().toString(), "regenerate",
+                question.getId(), question.getId());
+        assertThat(result.messages()).extracting(MessageEntry::content)
+                .containsExactly("Persisted but interrupted");
+        assertThat(result.userMessageId()).isNull();
+        verify(fixture.messageService(), never()).createMessage(
+                any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void duplicateOperationIdIsNotReplayed() {
+        var fixture = managedFixture(List.of());
+        String requestId = UUID.randomUUID().toString();
+        when(fixture.operations().existsById(requestId)).thenReturn(true);
+        assertThatThrownBy(() -> fixture.service().prepareTurn(
+                "thread", "tenant", "user", "New", requestId,
+                null, null, null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Duplicate request_id");
+        verify(fixture.messageService(), never()).createMessage(
+                any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void staleHeadFailsWithoutMutatingPreviousBranch() {
+        ChatMessage existing = new ChatMessage("thread", "tenant",
+                MessageRole.USER, "Current", "text/plain");
+        var fixture = managedFixture(List.of(existing));
+        assertThatThrownBy(() -> fixture.service().prepareTurn(
+                "thread", "tenant", "user", "New", UUID.randomUUID().toString(),
+                "edit", existing.getId(), "wrong-head"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Conversation changed");
+        assertThat(existing.isTruncated()).isFalse();
+        verify(fixture.operations(), never()).saveAndFlush(any(ChatTurnRequest.class));
+    }
+
+    @Test
+    void concurrentOperationFailsBeforeHistoryChanges() {
+        var fixture = managedFixture(List.of());
+        ChatTurnRequest existing = new ChatTurnRequest(UUID.randomUUID().toString(),
+                "thread", "tenant", "user");
+        when(fixture.operations().findFirstByThreadIdAndStatusOrderByCreatedAtDesc(
+                "thread", "IN_PROGRESS")).thenReturn(Optional.of(existing));
+        assertThatThrownBy(() -> fixture.service().prepareTurn(
+                "thread", "tenant", "user", "New", UUID.randomUUID().toString(),
+                null, null, null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("already active");
     }
 }
