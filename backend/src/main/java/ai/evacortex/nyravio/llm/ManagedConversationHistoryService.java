@@ -132,7 +132,9 @@ public class ManagedConversationHistoryService {
             }
             // Never replay an abandoned request; a new request ID is required.
             active.get().finish(false);
-            operations.save(active.get());
+            operations.saveAndFlush(active.get());
+            // Force the unique active_thread_key to be cleared before
+            // Hibernate inserts the next request in the same transaction.
         }
 
         List<ChatMessage> live;
