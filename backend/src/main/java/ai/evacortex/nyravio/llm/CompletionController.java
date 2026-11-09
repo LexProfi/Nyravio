@@ -141,7 +141,9 @@ public class CompletionController {
             if (internalRequest != null) failPreparedTurn(internalRequest, claims);
             log.error("Unexpected completion error [correlationId={}]: {}",
                     correlationId, e.getMessage(), e);
-            return errorStream("Completion failed: " + e.getMessage());
+            // Do not expose internal database, provider or credential details
+            // through the public SSE endpoint. Correlate with server logs.
+            return errorStream("Completion failed. Reference: " + correlationId);
         }
 
         try {
