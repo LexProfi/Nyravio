@@ -141,7 +141,9 @@ public class CompletionController {
             events = events
                     .doOnNext(e -> {
                         if (e instanceof StreamEvent.FinishEvent finish
-                                && finish.reason() == FinishReason.ERROR) {
+                                && (finish.reason() == FinishReason.ERROR
+                                    || finish.reason() == FinishReason.LIMIT_REACHED
+                                    || finish.reason() == FinishReason.CONTENT_FILTER)) {
                             providerFailed.set(true);
                         }
                     })
