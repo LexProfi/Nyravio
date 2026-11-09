@@ -18,6 +18,8 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 public final class ToolCallAccumulator {
 
@@ -26,6 +28,7 @@ public final class ToolCallAccumulator {
     private FinishReason finishReason;
     private boolean invalidToolCallSeen;
     private static final int MAX_TOOL_ARGUMENT_CHARS = 262_144;
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     public ToolCallAccumulator(int maxCalls) {
         if (maxCalls <= 0) {
@@ -76,6 +79,19 @@ public final class ToolCallAccumulator {
                     || slot.name == null || slot.name.isBlank()
                     || slot.name.length() > 256
                     || !ids.add(slot.toolCallId)) {
+                return true;
+            }
+            // Validate the complete argument payload before any built-in,
+            // external or side-effect tool receives it. An object is required
+            // by the function-call contract; a malformed or truncated JSON
+            // fragment must fail the entire provider-level batch.
+            try {
+                JsonNode arguments = JSON.readTree(slot.arguments.isEmpty()
+                        ? "{}" : slot.arguments.toString());
+                if (arguments == null || !arguments.isObject()) {
+                    return true;
+                }
+            } catch (Exception malformed) {
                 return true;
             }
         }
