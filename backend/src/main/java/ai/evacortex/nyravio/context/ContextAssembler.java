@@ -19,6 +19,7 @@ import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.RequestMetadata;
+import ai.evacortex.nyravio.llm.ToolCallIntegrity;
 import ai.evacortex.nyravio.model.ModelRepository;
 import ai.evacortex.nyravio.model.RegisteredModel;
 import java.util.ArrayList;
@@ -265,7 +266,14 @@ public class ContextAssembler {
 
         for (int i = messages.size() - 1; i >= fromIndex; i--) {
             if (messages.get(i).role() == LlmRole.USER) {
-                return i;
+                // Attached source messages immediately preceding the latest
+                // question belong to the same non-droppable interaction.
+                int start = i;
+                while (start > fromIndex
+                        && messages.get(start - 1).role() == LlmRole.USER) {
+                    start--;
+                }
+                return start;
             }
         }
         return messages.size();
@@ -355,6 +363,10 @@ public class ContextAssembler {
                     }
                     blocks.add(provided);
                 } catch (Exception e) {
+                    if (cc == ContentClass.BASE_INSTRUCTIONS) {
+                        throw new IllegalStateException(
+                                "Required system instruction provider failed", e);
+                    }
                     blocks.add(new ContentBlock(cc, List.of(), 0,
                             0, 0.0,
                             "error: " + e.getMessage(), false));
@@ -671,7 +683,8 @@ public class ContextAssembler {
                         break;
                     }
                 }
-                if (complete) {
+                if (complete && ToolCallIntegrity.complete(
+                        message, original.subList(i + 1, end))) {
                     window.addAll(original.subList(i, end));
                 }
                 i = end;

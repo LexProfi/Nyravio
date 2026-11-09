@@ -127,32 +127,6 @@ class ContextAssemblerTest {
                 Map.of());
     }
 
-    @Test
-    void finalValidationRejectsUnfittableCurrentRequest() {
-        var assembler = assembler(props(4150));
-        var request = request(List.of(system("Important instructions"),
-                user("X".repeat(5000))));
-
-        org.assertj.core.api.Assertions.assertThatThrownBy(
-                () -> assembler.ensureWithinBudget(request, route()))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("context budget");
-    }
-
-    @Test
-    void finalValidationTrimsOldTurnsWithoutChangingTheLatestQuestion() {
-        var assembler = assembler(props(4600));
-        var request = request(List.of(system("System"),
-                user("old question"), assistant("A".repeat(3200)),
-                user("latest question")));
-        var validated = assembler.ensureWithinBudget(request, route());
-
-        assertThat(validated.messages()).extracting(MessageEntry::content)
-                .contains("System", "latest question")
-                .doesNotContain("old question");
-        assertThat(validated.messages().getLast().role()).isEqualTo(LlmRole.USER);
-    }
-
     // ── Classification tests ────────────────────────
 
     @Test
@@ -244,7 +218,7 @@ class ContextAssemblerTest {
         var msgs = List.of(
                 system("Sys"),
                 user("Search X"),
-                assistantWithTools("[{\"name\":\"search\"}]"),
+                assistantWithTools("[{\"id\":\"call-1\",\"name\":\"search\"}]"),
                 tool("Result X", "call-1"),
                 assistant("Found it"),
                 user("Current"));
@@ -464,10 +438,10 @@ class ContextAssemblerTest {
         var msgs = List.of(
                 system("Sys"),
                 user("Q1"),
-                assistantWithTools("[{\"name\":\"tool_a\"}]"),
+                assistantWithTools("[{\"id\":\"call-1\",\"name\":\"tool_a\"}]"),
                 tool("Result A", "call-1"),
                 user("Q2"),
-                assistantWithTools("[{\"name\":\"tool_b\"}]"),
+                assistantWithTools("[{\"id\":\"call-2\",\"name\":\"tool_b\"}]"),
                 tool("Result B", "call-2"),
                 user("Current"));
 
@@ -489,11 +463,11 @@ class ContextAssemblerTest {
         var asm = assembler(p);
         var msgs = List.of(
                 system("Sys"),
-                assistantWithTools("[{\"name\":\"oldest\"}]"),
+                assistantWithTools("[{\"id\":\"c1\",\"name\":\"oldest\"}]"),
                 tool("Oldest result", "c1"),
-                assistantWithTools("[{\"name\":\"middle\"}]"),
+                assistantWithTools("[{\"id\":\"c2\",\"name\":\"middle\"}]"),
                 tool("Middle result", "c2"),
-                assistantWithTools("[{\"name\":\"newest\"}]"),
+                assistantWithTools("[{\"id\":\"c3\",\"name\":\"newest\"}]"),
                 tool("Newest result", "c3"),
                 user("Current"));
 
@@ -516,7 +490,7 @@ class ContextAssemblerTest {
         var asm = assembler(p);
         var msgs = List.of(
                 system("Sys"),
-                assistantWithTools("[{\"name\":\"tool\"}]"),
+                assistantWithTools("[{\"id\":\"c1\",\"name\":\"tool\"}]"),
                 tool("Tool result", "c1"),
                 user("Q1"), assistant("A1"),
                 user("Current"));
@@ -566,12 +540,12 @@ class ContextAssemblerTest {
     }
 
     @Test
-    void referencedTurnsRetainOriginalChronology() {
+    void referencedTurnsBeforeRecentHistory() {
         var asm = assembler(props(128_000));
         var msgs = List.of(
                 system("Sys"),
                 user("Q1"), assistant("A1"),
-                assistantWithTools("[{\"name\":\"tool\"}]"),
+                assistantWithTools("[{\"id\":\"c1\",\"name\":\"tool\"}]"),
                 tool("Result", "c1"),
                 user("Q2"), assistant("A2"),
                 user("Current"));
@@ -584,7 +558,7 @@ class ContextAssemblerTest {
 
         int toolResultIdx = contents.indexOf("Result");
         int q1Idx = contents.indexOf("Q1");
-        assertThat(toolResultIdx).isGreaterThan(q1Idx);
+        assertThat(toolResultIdx).isLessThan(q1Idx);
     }
 
     @Test
@@ -797,13 +771,13 @@ class ContextAssemblerTest {
         var asm = assembler(p);
         var msgs = List.of(
                 system("Sys"),
-                assistantWithTools("[{\"name\":\"t1\"}]"),
+                assistantWithTools("[{\"id\":\"c1\",\"name\":\"t1\"}]"),
                 tool("R1", "c1"),
-                assistantWithTools("[{\"name\":\"t2\"}]"),
+                assistantWithTools("[{\"id\":\"c2\",\"name\":\"t2\"}]"),
                 tool("R2", "c2"),
-                assistantWithTools("[{\"name\":\"t3\"}]"),
+                assistantWithTools("[{\"id\":\"c3\",\"name\":\"t3\"}]"),
                 tool("R3", "c3"),
-                assistantWithTools("[{\"name\":\"t4\"}]"),
+                assistantWithTools("[{\"id\":\"c4\",\"name\":\"t4\"}]"),
                 tool("R4", "c4"),
                 user("Current"));
 

@@ -129,6 +129,32 @@ class ChatCompletionHandlerTest {
     }
 
     @Test
+    void verifiedLegacyRegenerationDoesNotDuplicateStoredUserMessage() {
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                MODEL_ID,
+                List.of(new MessageEntry(LlmRole.USER, "Already persisted", null, null)),
+                true, null, null, null, null, null, null, null,
+                Map.of(ChatCompletionHandler.CHAT_ID_KEY, CHAT_ID,
+                        "nyravio.verified_legacy_prefix", "true"));
+        stubAssistantMessageCreation();
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.ContentDelta("Replacement"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        StepVerifier.create(handler.wrapWithPersistence(
+                source, request, TENANT_ID, OWNER_ID))
+                .expectNextCount(2)
+                .verifyComplete();
+
+        verify(messageService, never()).createMessage(
+                eq(CHAT_ID), eq(TENANT_ID), eq(OWNER_ID), eq(MessageRole.USER),
+                any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(messageService).createMessage(
+                eq(CHAT_ID), eq(TENANT_ID), eq(OWNER_ID), eq(MessageRole.ASSISTANT),
+                any(), any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
     void assistantMessagePersistedOnComplete() {
         ChatCompletionRequest request = requestWithChatId("Hello");
         stubUserMessageCreation();

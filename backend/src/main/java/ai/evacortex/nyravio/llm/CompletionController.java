@@ -160,6 +160,8 @@ public class CompletionController {
                                              String correlationId) {
         boolean managed = body.auxiliaryFields() != null
                 && "true".equals(body.auxiliaryFields().get("managed_history"));
+        boolean verifiedLegacy = !managed
+                && body.chatId() != null && !body.chatId().isBlank();
         List<MessageEntry> messages;
         if (managed) {
             if (body.chatId() == null || body.chatId().isBlank()
@@ -175,8 +177,13 @@ public class CompletionController {
             }
             messages = managedHistory.forNewUserMessage(
                     body.chatId(), claims.tenantId(), claims.subject(), newContent);
+        } else if (body.chatId() != null && !body.chatId().isBlank()) {
+            // Legacy regeneration can only use a server-verified history prefix.
+            // Standalone completions without a chat ID remain stateless.
+            messages = managedHistory.forVerifiedLegacyPrefix(
+                    body.chatId(), claims.tenantId(), claims.subject(),
+                    body.messages().stream().map(this::mapMessage).toList());
         } else {
-            // Standalone OpenAI-compatible completion requests retain stateless semantics.
             messages = body.messages().stream().map(this::mapMessage).toList();
         }
         if (body.fileIds() != null && !body.fileIds().isEmpty()) {
@@ -214,6 +221,10 @@ public class CompletionController {
                 || (body.fileIds() != null && !body.fileIds().isEmpty())
                 || (body.auxiliaryFields() != null && !body.auxiliaryFields().isEmpty())) {
             auxiliaryFields = new HashMap<>();
+            if (verifiedLegacy) {
+                // Produced only after verification against the stored transcript.
+                auxiliaryFields.put("nyravio.verified_legacy_prefix", "true");
+            }
             if (body.chatId() != null) {
                 auxiliaryFields.put("chat_id", body.chatId());
             }
@@ -238,7 +249,7 @@ public class CompletionController {
                         if (key.equals("chat_id") || key.equals("file_ids")
                                 || key.equals("session_id") || key.equals("project_id")
                                 || key.equals("folder_id")
-                                || key.equals("nyravio.resolved_model_id")) {
+                                || key.startsWith("nyravio.")) {
                             continue;
                         }
                         auxiliaryFields.putIfAbsent(key, entry.getValue());

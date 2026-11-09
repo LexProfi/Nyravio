@@ -78,7 +78,94 @@ public class ManagedConversationHistoryService {
                     message.getToolCallId(),
                     message.getToolCalls()));
         }
-        history.add(new MessageEntry(LlmRole.USER, newContent, null, null));
-        return List.copyOf(history);
+        List<MessageEntry> safeHistory = sanitizeToolHistory(history);
+        safeHistory.add(new MessageEntry(LlmRole.USER, newContent, null, null));
+        return List.copyOf(safeHistory);
     }
+
+    /**
+     * A persisted conversation may contain an incomplete tool execution after
+     * cancellation or a process crash. Never send unmatched tool results or
+     * tool-call declarations to providers that require exact pairing.
+     */
+    /**
+     * Compatibility path for regeneration clients that still send a truncated
+     * visible transcript. It must correspond to a contiguous sequence of
+     * actual persisted messages. Never trust roles, text or tool metadata
+     * supplied in a request as the authoritative source of chat history.
+     */
+    @Transactional(readOnly = true)
+    public List<MessageEntry> forVerifiedLegacyPrefix(
+            String threadId, String tenantId, String userId,
+            List<MessageEntry> supplied) {
+        if (supplied == null || supplied.isEmpty()
+                || supplied.getLast().role() != LlmRole.USER) {
+            throw new IllegalArgumentException(
+                    "Legacy regeneration requires a persisted user question");
+        }
+        threadService.getThread(threadId, tenantId, userId);
+        var page = messageRepository.findAllByThreadIdOrderByCreatedAtDesc(
+                threadId, PageRequest.of(0, MAX_HISTORY_MESSAGES));
+        List<ChatMessage> stored = new ArrayList<>(page.getContent());
+        Collections.reverse(stored);
+
+        List<Integer> visible = new ArrayList<>();
+        for (int i = 0; i < stored.size(); i++) {
+            ChatMessage message = stored.get(i);
+            if (message.isTruncated()
+                    || message.getRole() == ai.evacortex.nyravio.chat.MessageRole.TOOL
+                    || (message.getRole() == ai.evacortex.nyravio.chat.MessageRole.ASSISTANT
+                        && message.getToolCalls() != null
+                        && !message.getToolCalls().isBlank())) {
+                continue;
+            }
+            visible.add(i);
+        }
+
+        int end = -1;
+        for (int start = 0; start + supplied.size() <= visible.size(); start++) {
+            boolean match = true;
+            for (int j = 0; j < supplied.size(); j++) {
+                ChatMessage original = stored.get(visible.get(start + j));
+                MessageEntry incoming = supplied.get(j);
+                if (incoming.role() != LlmRole.valueOf(original.getRole().name())
+                        || !java.util.Objects.equals(incoming.content(),
+                                original.getContent())
+                        || incoming.toolCalls() != null
+                        || incoming.toolCallId() != null) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) {
+                end = visible.get(start + supplied.size() - 1) + 1;
+            }
+        }
+        if (end < 0) {
+            throw new IllegalArgumentException(
+                    "Client transcript does not match stored conversation history");
+        }
+
+        List<MessageEntry> prefix = new ArrayList<>();
+        boolean started = !page.hasNext();
+        for (ChatMessage message : stored.subList(0, end)) {
+            if (message.isTruncated()) {
+                continue;
+            }
+            if (!started) {
+                if (message.getRole() != ai.evacortex.nyravio.chat.MessageRole.USER) {
+                    continue;
+                }
+                started = true;
+            }
+            prefix.add(new MessageEntry(LlmRole.valueOf(message.getRole().name()),
+                    message.getContent(), message.getToolCallId(), message.getToolCalls()));
+        }
+        return List.copyOf(sanitizeToolHistory(prefix));
+    }
+
+    static List<MessageEntry> sanitizeToolHistory(List<MessageEntry> history) {
+        return ToolCallIntegrity.sanitize(history);
+    }
+
 }

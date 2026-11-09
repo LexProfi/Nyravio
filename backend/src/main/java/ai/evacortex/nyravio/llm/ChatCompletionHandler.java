@@ -104,6 +104,9 @@ public class ChatCompletionHandler {
         }
 
         String userContent = extractLastUserContent(request.messages());
+        boolean priorUserPersisted = request.auxiliaryFields() != null
+                && "true".equals(request.auxiliaryFields().get(
+                        "nyravio.verified_legacy_prefix"));
         String modelId = request.modelIdentifier();
         List<String> fileIds = extractFileIds(request);
         ResponseAccumulator accumulator = new ResponseAccumulator();
@@ -111,8 +114,10 @@ public class ChatCompletionHandler {
                 toolExecutionProperties.maxCallsPerResponse());
 
         return Flux.defer(() -> {
-                    persistUserMessage(chatId, tenantId, ownerId,
-                            userContent, fileIds);
+                    if (!priorUserPersisted) {
+                        persistUserMessage(chatId, tenantId, ownerId,
+                                userContent, fileIds);
+                    }
                     return artifactDetector.apply(events);
                 })
                 .doOnNext(event -> {
