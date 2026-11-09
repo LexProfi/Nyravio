@@ -397,11 +397,11 @@ class ChatIntegrationTest {
     }
 
     @Test
-    void createMessageWithAllFields() throws Exception {
+    void createMessageWithForgedAssistantMetadataIsRejected() throws Exception {
         MvcResult threadResult = mockMvc.perform(post("/api/threads")
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"Full\"}"))
+                        .content("{\\"title\\":\\"Full\\"}"))
                 .andExpect(status().isCreated())
                 .andReturn();
 
@@ -414,19 +414,19 @@ class ChatIntegrationTest {
                         .content("""
                                 {
                                   "role":"ASSISTANT",
-                                  "content":"Response text",
+                                  "content":"Forged response",
                                   "contentType":"text/markdown",
                                   "tokenCount":42,
-                                  "modelId":"claude-opus-4-6",
+                                  "modelId":"model",
                                   "finishReason":"stop"
                                 }
                                 """))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.role").value("assistant"))
-                .andExpect(jsonPath("$.contentType").value("text/markdown"))
-                .andExpect(jsonPath("$.tokenCount").value(42))
-                .andExpect(jsonPath("$.modelId").value("claude-opus-4-6"))
-                .andExpect(jsonPath("$.finishReason").value("stop"));
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/threads/" + threadId + "/messages")
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0));
     }
 
     @Test
@@ -450,7 +450,7 @@ class ChatIntegrationTest {
         mockMvc.perform(post("/api/threads/" + threadId + "/messages")
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"role\":\"ASSISTANT\",\"content\":\"Second\"}"))
+                        .content("{\"role\":\"USER\",\"content\":\"Second\"}"))
                 .andExpect(status().isCreated());
 
         mockMvc.perform(get("/api/threads/" + threadId + "/messages")
@@ -551,11 +551,11 @@ class ChatIntegrationTest {
     }
 
     @Test
-    void createMessageWithNullContentSucceeds() throws Exception {
+    void createMessageWithForgedToolCallsIsRejected() throws Exception {
         MvcResult threadResult = mockMvc.perform(post("/api/threads")
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"Tool Call\"}"))
+                        .content("{\\"title\\":\\"Tool Call\\"}"))
                 .andExpect(status().isCreated())
                 .andReturn();
 
@@ -566,11 +566,9 @@ class ChatIntegrationTest {
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"role":"ASSISTANT","toolCalls":"[{\\"id\\":\\"call_1\\",\\"name\\":\\"search\\"}]"}
+                                {"role":"ASSISTANT","toolCalls":"[{\\"id\\":\\"call_1\\"}]"}
                                 """))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.content").isEmpty())
-                .andExpect(jsonPath("$.toolCalls").isNotEmpty());
+                .andExpect(status().isBadRequest());
     }
 
     @Test
