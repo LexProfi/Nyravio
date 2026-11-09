@@ -48,6 +48,7 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
             String threadId, String parentMessageId);
 
     @Modifying
-    @Query("UPDATE ChatMessage m SET m.activeGeneration = false WHERE m.threadId = :threadId")
-    int clearActiveGenerations(String threadId);
+    @Query("UPDATE ChatMessage m SET m.activeGeneration = false "
+            + "WHERE m.threadId = :threadId AND m.tenantId = :tenantId")
+    int clearActiveGenerations(String threadId, String tenantId);
 }
