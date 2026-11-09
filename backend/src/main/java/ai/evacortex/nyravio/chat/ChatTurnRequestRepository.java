@@ -21,4 +21,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface ChatTurnRequestRepository extends JpaRepository<ChatTurnRequest, String> {
     Optional<ChatTurnRequest> findFirstByThreadIdAndStatusOrderByCreatedAtDesc(
             String threadId, String status);
+
+    /** Database-authoritative check after acquiring the conversation row lock. */
+    boolean existsByIdAndTenantIdAndOwnerIdAndStatus(
+            String id, String tenantId, String ownerId, String status);
 }
