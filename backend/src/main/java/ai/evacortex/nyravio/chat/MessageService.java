@@ -22,6 +22,7 @@ import java.time.Instant;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -42,6 +43,7 @@ public class MessageService {
     private final ThreadService threadService;
     private final ChatProperties chatProperties;
     private final AuditService auditService;
+    private ChatTurnRequestRepository turnRequests;
 
     public MessageService(MessageRepository messageRepository,
                           MessageVersionRepository versionRepository,
@@ -53,6 +55,35 @@ public class MessageService {
         this.threadService = threadService;
         this.chatProperties = chatProperties;
         this.auditService = auditService;
+    }
+
+    @Autowired
+    public void configureTurnRequests(ChatTurnRequestRepository turnRequests) {
+        this.turnRequests = turnRequests;
+    }
+
+    /**
+     * Public user-message creation must coordinate with the managed turn lock.
+     * Internal LLM persistence continues to use createMessage().
+     */
+    @Transactional
+    public ChatMessage createManualUserMessage(String threadId, String tenantId,
+                                                String ownerId, String content,
+                                                String contentType) {
+        threadService.lockThreadForOwner(threadId, tenantId, ownerId);
+        rejectConcurrentTurn(threadId);
+        return createMessage(threadId, tenantId, ownerId,
+                MessageRole.USER, content, contentType,
+                null, null, null, null, null, null, null);
+    }
+
+    private void rejectConcurrentTurn(String threadId) {
+        if (turnRequests != null && turnRequests
+                .findFirstByThreadIdAndStatusOrderByCreatedAtDesc(
+                        threadId, "IN_PROGRESS").isPresent()) {
+            throw new IllegalStateException(
+                    "Conversation is generating; retry the edit after completion");
+        }
     }
 
     @Transactional
@@ -115,6 +146,7 @@ public class MessageService {
                                    String threadId, String messageId,
                                    String newContent) {
         threadService.lockThreadForOwner(threadId, tenantId, ownerId);
+        rejectConcurrentTurn(threadId);
 
         ChatMessage message = messageRepository.findByIdAndThreadId(messageId, threadId)
                 .filter(m -> m.getTenantId().equals(tenantId))
