@@ -249,6 +249,18 @@ public class CompletionController {
                     body.fileIds());
             messages = prepared.messages();
             preparedUserMessageId = prepared.userMessageId();
+            if (!prepared.restoredFileIds().isEmpty()) {
+                // Resolve only server-owned files from the original USER turn.
+                // A failed extraction must release the reserved operation.
+                try {
+                    sources = attachments.resolve(claims.tenantId(),
+                            claims.subject(), prepared.restoredFileIds());
+                } catch (RuntimeException restoreFailure) {
+                    managedHistory.finishTurn(managedRequestId,
+                            claims.tenantId(), claims.subject(), false);
+                    throw restoreFailure;
+                }
+            }
         } else if (body.chatId() != null && !body.chatId().isBlank()) {
             // Legacy regeneration can only use a server-verified history prefix.
             // Standalone completions without a chat ID remain stateless.
