@@ -269,6 +269,31 @@ class ToolLoopOrchestratorTest {
     }
 
     @Test
+    void invalidToolCallBatchProducesErrorWithoutExecutingSideEffects() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolDispatcher dispatcher = (call, ctx) -> {
+            executions.incrementAndGet();
+            return CompletableFuture.completedFuture(new ToolCallResult.Success(
+                    call.toolCallId(), call.name(), "executed"));
+        };
+        ToolLoopOrchestrator orchestrator =
+                new ToolLoopOrchestrator(dispatcher, defaultProperties());
+
+        List<StreamEvent> events = orchestrator.execute(minimalRequest(),
+                null, null, minimalContext(),
+                (req, rt, adapter) -> Flux.just(
+                        new StreamEvent.ToolCallDelta(0, "same-id", "effect_a", "{}"),
+                        new StreamEvent.ToolCallDelta(1, "same-id", "effect_b", "{}"),
+                        new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null)))
+                .collectList().block(BLOCK_TIMEOUT);
+
+        assertThat(executions.get()).isZero();
+        assertThat(events).anyMatch(event -> event instanceof StreamEvent.FinishEvent finish
+                && finish.reason() == FinishReason.ERROR);
+        assertThat(events).noneMatch(event -> event instanceof StreamEvent.ToolResultEvent);
+    }
+
+    @Test
     void singleToolCallIteration() {
         AtomicInteger turn = new AtomicInteger(0);
 
