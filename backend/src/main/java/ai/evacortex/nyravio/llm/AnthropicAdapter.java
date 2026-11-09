@@ -341,7 +341,9 @@ public class AnthropicAdapter implements LlmAdapter {
                 if (input == null) {
                     JsonNode encoded = fn.get("arguments");
                     if (encoded != null && encoded.isString()) {
-                        input = objectMapper.readTree(encoded.asString());
+                        input = encoded.asString().isBlank()
+                                ? objectMapper.createObjectNode()
+                                : objectMapper.readTree(encoded.asString());
                     } else if (encoded != null) {
                         input = encoded;
                     }
