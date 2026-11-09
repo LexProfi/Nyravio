@@ -192,6 +192,19 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 	}
 
 	if (choice.finish_reason) {
+		// The server deliberately does not persist managed responses on these
+		// terminal outcomes. Treating them as success would finalize a ghost
+		// assistant message in the browser that disappears after DB reload.
+		if (choice.finish_reason === 'limit_reached') {
+			callbacks.onError(new Error(
+				chunk.limit_detail || 'The tool execution or response limit was reached'
+			));
+			return false;
+		}
+		if (choice.finish_reason === 'content_filter') {
+			callbacks.onError(new Error('The model provider blocked this response'));
+			return false;
+		}
 		callbacks.onFinish(choice.finish_reason);
 	}
 
