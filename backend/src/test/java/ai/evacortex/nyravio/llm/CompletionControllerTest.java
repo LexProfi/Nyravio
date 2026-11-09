@@ -155,6 +155,9 @@ class CompletionControllerTest {
                 controller.complete(minimalRequest(), requestWithClaims())
                         .filter(sse -> sse.data() != null))
                 .thenAwait(Duration.ofSeconds(65))
+                .assertNext(sse -> assertContainsError(sse,
+                        "maximum stream duration"))
+                .assertNext(sse -> assertThat(sse.data()).isEqualTo("[DONE]"))
                 .verifyComplete();
     }
 
