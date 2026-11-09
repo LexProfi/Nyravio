@@ -167,6 +167,14 @@ public class ChatCompletionHandler {
                             return;
                         }
                         Runnable persistFinal = () -> {
+                            // Acquire the thread lock in the same order as
+                            // prepareTurn, BEFORE modifying messages/artifacts.
+                            // Status, tool history and assistant will commit or
+                            // roll back together under the transaction template.
+                            if (managedRequestId != null && managedHistory != null) {
+                                managedHistory.completeTurnOrThrow(managedRequestId,
+                                        tenantId, ownerId);
+                            }
                             persistToolIterations(toolCollector, chatId,
                                     tenantId, ownerId, modelId);
                             String messageId = persistAssistantMessage(
@@ -174,14 +182,6 @@ public class ChatCompletionHandler {
                                     ownerId, modelId);
                             persistArtifacts(accumulator, chatId, tenantId,
                                     ownerId, messageId);
-                            // Commit the assistant, tool outputs, artifacts and
-                            // request success as ONE database transaction.
-                            // A late SSE cancellation cannot undo a committed
-                            // answer or reveal a partly published branch.
-                            if (managedRequestId != null && managedHistory != null) {
-                                managedHistory.completeTurnOrThrow(managedRequestId,
-                                        tenantId, ownerId);
-                            }
                         };
                         if (persistenceTransaction != null) {
                             // One rollback boundary for assistant, tool history and artifacts.
