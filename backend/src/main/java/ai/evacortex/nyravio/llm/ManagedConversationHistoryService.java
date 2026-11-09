@@ -16,6 +16,13 @@ package ai.evacortex.nyravio.llm;
 
 import ai.evacortex.nyravio.chat.ChatMessage;
 import ai.evacortex.nyravio.chat.ChatThread;
+import ai.evacortex.nyravio.chat.MessageAttachment;
+import ai.evacortex.nyravio.chat.MessageAttachmentRepository;
+import ai.evacortex.nyravio.upload.FileUpload;
+import ai.evacortex.nyravio.upload.FileUploadRepository;
+import ai.evacortex.nyravio.upload.FileUploadStatus;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import ai.evacortex.nyravio.chat.ChatTurnRequest;
 import ai.evacortex.nyravio.chat.ChatTurnRequestRepository;
 import ai.evacortex.nyravio.chat.MessageRole;
@@ -48,13 +55,25 @@ public class ManagedConversationHistoryService {
     private final ThreadRepository threadRepository;
     private final ChatTurnRequestRepository operations;
     private final MessageService messageService;
+    private final FileUploadRepository fileUploads;
+    private final MessageAttachmentRepository messageAttachments;
 
     private static final Duration ABANDONED_REQUEST_AGE = Duration.ofHours(1);
 
     /** Retained for focused unit tests of legacy history restoration. */
     public ManagedConversationHistoryService(ThreadService threadService,
                                              MessageRepository messageRepository) {
-        this(threadService, messageRepository, null, null, null);
+        this(threadService, messageRepository, null, null, null, null, null);
+    }
+
+    /** Constructor retained for unit tests with no attachments. */
+    public ManagedConversationHistoryService(ThreadService threadService,
+                                             MessageRepository messageRepository,
+                                             ThreadRepository threadRepository,
+                                             ChatTurnRequestRepository operations,
+                                             MessageService messageService) {
+        this(threadService, messageRepository, threadRepository, operations,
+                messageService, null, null);
     }
 
     @Autowired
@@ -62,12 +81,16 @@ public class ManagedConversationHistoryService {
                                              MessageRepository messageRepository,
                                              ThreadRepository threadRepository,
                                              ChatTurnRequestRepository operations,
-                                             MessageService messageService) {
+                                             MessageService messageService,
+                                             FileUploadRepository fileUploads,
+                                             MessageAttachmentRepository messageAttachments) {
         this.threadService = threadService;
         this.messageRepository = messageRepository;
         this.threadRepository = threadRepository;
         this.operations = operations;
         this.messageService = messageService;
+        this.fileUploads = fileUploads;
+        this.messageAttachments = messageAttachments;
     }
 
     public record PreparedTurn(List<MessageEntry> messages, String userMessageId) {}
@@ -77,10 +100,18 @@ public class ManagedConversationHistoryService {
      * changes and the new user turn are committed together. A duplicate
      * request ID is ALWAYS refused: side-effect tools must never replay.
      */
-    @Transactional
     public PreparedTurn prepareTurn(String threadId, String tenantId, String ownerId,
                                     String content, String requestId, String action,
                                     String targetMessageId, String expectedHeadId) {
+        return prepareTurn(threadId, tenantId, ownerId, content, requestId, action,
+                targetMessageId, expectedHeadId, List.of());
+    }
+
+    @Transactional
+    public PreparedTurn prepareTurn(String threadId, String tenantId, String ownerId,
+                                    String content, String requestId, String action,
+                                    String targetMessageId, String expectedHeadId,
+                                    List<String> fileIds) {
         if (requestId == null || !requestId.equals(UUID.fromString(requestId).toString())) {
             throw new IllegalArgumentException("A canonical UUID request_id is required");
         }
@@ -128,6 +159,9 @@ public class ManagedConversationHistoryService {
         }
         if ((edit || regenerate) != (targetMessageId != null && !targetMessageId.isBlank())) {
             throw new IllegalArgumentException("A branch action requires a target message ID");
+        }
+        if (regenerate && fileIds != null && !fileIds.isEmpty()) {
+            throw new IllegalArgumentException("Regeneration cannot attach new files");
         }
 
         if (edit || regenerate) {
@@ -177,6 +211,28 @@ public class ManagedConversationHistoryService {
             persistedUser = messageService.createMessage(threadId, tenantId, ownerId,
                     MessageRole.USER, content, null, null, null, null, null,
                     null, null, null);
+            if (fileIds != null && !fileIds.isEmpty()) {
+                if (fileUploads == null || messageAttachments == null) {
+                    throw new IllegalStateException("Attachment persistence is unavailable");
+                }
+                Set<String> ids = new LinkedHashSet<>(fileIds);
+                if (ids.size() != fileIds.size() || ids.contains(null)
+                        || ids.stream().anyMatch(String::isBlank)) {
+                    throw new IllegalArgumentException("Duplicate or invalid attachment ID");
+                }
+                List<FileUpload> accessible = fileUploads
+                        .findAllByIdInAndTenantIdAndOwnerIdAndStatus(
+                                ids, tenantId, ownerId, FileUploadStatus.READY);
+                if (accessible.size() != ids.size()) {
+                    throw new IllegalArgumentException("Attachment not owned by this user");
+                }
+                List<MessageAttachment> links = new ArrayList<>();
+                int order = 0;
+                for (String fileId : ids) {
+                    links.add(new MessageAttachment(persistedUser.getId(), fileId, order++));
+                }
+                messageAttachments.saveAll(links);
+            }
             live.add(persistedUser);
         } else if (live.isEmpty() || live.getLast().getRole() != MessageRole.USER) {
             // Regeneration must continue directly after a persisted user turn.
