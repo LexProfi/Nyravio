@@ -271,7 +271,7 @@ class ToolCallAccumulatorTest {
                 FinishReason.TOOL_CALL, null));
 
         assertThat(acc.getAccumulatedCalls().get(0).arguments())
-                .isEmpty();
+                .isEqualTo("{}");
     }
 
     @Test
