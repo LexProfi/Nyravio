@@ -283,6 +283,53 @@ class ManagedConversationHistoryServiceTest {
     }
 
     @Test
+    void editingUserTextPreservesServerOwnedOriginalAttachments() {
+        ChatMessage original = new ChatMessage("thread", "tenant",
+                MessageRole.USER, "Old document question", "text/plain");
+        ChatMessage answer = new ChatMessage("thread", "tenant",
+                MessageRole.ASSISTANT, "Old answer", "text/plain");
+        var fixture = managedFixture(List.of(original, answer));
+        MessageAttachmentRepository attachments = mock(MessageAttachmentRepository.class);
+        FileUploadRepository uploads = mock(FileUploadRepository.class);
+        when(attachments.findAllByIdMessageIdOrderByDisplayOrderAsc(original.getId()))
+                .thenReturn(List.of(new MessageAttachment(
+                        original.getId(), "upload-1", 0)));
+        FileUpload file = mock(FileUpload.class);
+        when(file.getId()).thenReturn("upload-1");
+        when(uploads.findAllByIdInAndTenantIdAndOwnerIdAndStatus(
+                anyCollection(), eq("tenant"), eq("user"), eq(FileUploadStatus.READY)))
+                .thenReturn(List.of(file));
+        ChatMessage replacement = new ChatMessage("thread", "tenant",
+                MessageRole.USER, "Revised document question", "text/plain");
+        when(fixture.messageService().createMessage(
+                eq("thread"), eq("tenant"), eq("user"), eq(MessageRole.USER),
+                eq("Revised document question"), any(), any(), any(),
+                any(), any(), any(), any(), any()))
+                .thenReturn(replacement);
+        var service = new ManagedConversationHistoryService(mock(ThreadService.class),
+                fixture.messages(), fixture.threadRepo(), fixture.operations(),
+                fixture.messageService(), uploads, attachments);
+
+        var prepared = service.prepareTurn("thread", "tenant", "user",
+                "Revised document question", UUID.randomUUID().toString(),
+                "edit", original.getId(), answer.getId(), List.of());
+
+        assertThat(prepared.restoredFileIds()).containsExactly("upload-1");
+        assertThat(prepared.userMessageId()).isEqualTo(replacement.getId());
+        verify(uploads).findAllByIdInAndTenantIdAndOwnerIdAndStatus(
+                anyCollection(), eq("tenant"), eq("user"), eq(FileUploadStatus.READY));
+        var linksCaptor = org.mockito.ArgumentCaptor.forClass(Iterable.class);
+        verify(attachments).saveAll(linksCaptor.capture());
+        @SuppressWarnings("unchecked")
+        Iterable<MessageAttachment> newLinks =
+                (Iterable<MessageAttachment>) linksCaptor.getValue();
+        assertThat(newLinks).hasSize(1).first().satisfies(link -> {
+            assertThat(link.getMessageId()).isEqualTo(replacement.getId());
+            assertThat(link.getFileId()).isEqualTo("upload-1");
+        });
+    }
+
+    @Test
     void retryPersistedUserDoesNotAppendAnotherUserMessage() {
         ChatMessage question = new ChatMessage("thread", "tenant", MessageRole.USER,
                 "Persisted but interrupted", "text/plain");
