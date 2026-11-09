@@ -146,6 +146,26 @@ class CompletionControllerTest {
     }
 
     @Test
+    void cancelTurnRequiresAuthenticatedOwnerAndDoesNotGuessRequestOwnership() {
+        ManagedConversationHistoryService history = mock(ManagedConversationHistoryService.class);
+        CompletionController controller = new CompletionController(noopService(),
+                serializer, sseProperties, mock(ChatCompletionHandler.class),
+                mock(ai.evacortex.nyravio.chat.ThreadService.class),
+                mock(ai.evacortex.nyravio.project.ProjectAccessPolicy.class),
+                history, mock(ai.evacortex.nyravio.corpus.AttachmentContextResolver.class));
+
+        String requestId = UUID.randomUUID().toString();
+        assertThat(controller.cancelTurn(requestId, requestWithoutClaims())
+                .getStatusCode().value()).isEqualTo(401);
+        org.mockito.Mockito.verifyNoInteractions(history);
+
+        assertThat(controller.cancelTurn(requestId, requestWithClaims())
+                .getStatusCode().value()).isEqualTo(204);
+        org.mockito.Mockito.verify(history).finishTurn(
+                requestId, "test-tenant", "user-1", false);
+    }
+
+    @Test
     void keepAliveDoesNotExtendAbsoluteSseStreamDeadline() {
         CompletionController controller = controllerWith(
                 stubService(Flux.never()), new SseProperties(1, 1));
