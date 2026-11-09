@@ -121,9 +121,18 @@ public class CompletionController {
             return errorStream("Completion failed: " + e.getMessage());
         }
 
-        events = chatCompletionHandler.wrapWithPersistence(
-                events, internalRequest,
-                claims.tenantId(), claims.subject());
+        try {
+            events = chatCompletionHandler.wrapWithPersistence(
+                    events, internalRequest,
+                    claims.tenantId(), claims.subject());
+        } catch (RuntimeException e) {
+            // Handler construction happens after the managed request has been
+            // reserved. Failing here must not strand the conversation lock.
+            failPreparedTurn(internalRequest, claims);
+            log.error("Unable to initialize managed stream [correlationId={}]",
+                    correlationId, e);
+            return errorStream("Could not initialize response stream");
+        }
 
         String managedRequestId = internalRequest.auxiliaryFields() == null
                 ? null : internalRequest.auxiliaryFields().get("nyravio.request_id");
