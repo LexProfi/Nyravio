@@ -249,7 +249,7 @@ class ToolCallAccumulatorTest {
     }
 
     @Test
-    void emptyArgumentsResultsInEmptyString() {
+    void emptyArgumentsResultsInJsonObject() {
         ToolCallAccumulator acc = new ToolCallAccumulator(DEFAULT_MAX_CALLS);
 
         acc.observe(new StreamEvent.ToolCallDelta(
