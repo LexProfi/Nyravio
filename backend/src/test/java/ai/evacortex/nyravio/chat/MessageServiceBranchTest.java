@@ -122,6 +122,20 @@ class MessageServiceBranchTest {
     }
 
     @Test
+    void clearingActiveGenerationsIsAlwaysTenantScoped() {
+        MessageRepository repository = mock(MessageRepository.class);
+        MessageService service = new MessageService(repository,
+                mock(MessageVersionRepository.class),
+                mock(ThreadService.class),
+                mock(ChatProperties.class),
+                mock(AuditService.class));
+
+        service.clearActiveGenerations("tenant-a", "thread-a");
+
+        verify(repository).clearActiveGenerations("thread-a", "tenant-a");
+    }
+
+    @Test
     void archivedQuestionCannotBeEdited() {
         MessageRepository repository = mock(MessageRepository.class);
         ThreadService threads = mock(ThreadService.class);
