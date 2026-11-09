@@ -187,6 +187,11 @@ public class ManagedConversationHistoryService {
         }
         for (int i = start; i < live.size(); i++) {
             ChatMessage msg = live.get(i);
+            if (msg.getRole() == MessageRole.SYSTEM || msg.getRole() == MessageRole.DEVELOPER) {
+                // Legacy public message creation once accepted privileged roles.
+                // They remain in the database but cannot become trusted prompts.
+                continue;
+            }
             result.add(new MessageEntry(LlmRole.valueOf(msg.getRole().name()),
                     msg.getContent(), msg.getToolCallId(), msg.getToolCalls()));
         }
@@ -227,7 +232,9 @@ public class ManagedConversationHistoryService {
         List<MessageEntry> history = new ArrayList<>(persisted.size() + 1);
         boolean completeFromTurnStart = !page.hasNext();
         for (ChatMessage message : persisted) {
-            if (message.isTruncated()) {
+            if (message.isTruncated()
+                    || message.getRole() == MessageRole.SYSTEM
+                    || message.getRole() == MessageRole.DEVELOPER) {
                 continue;
             }
             // When a long history is paged, discard the incomplete leading
@@ -268,6 +275,10 @@ public class ManagedConversationHistoryService {
                 || supplied.getLast().role() != LlmRole.USER) {
             throw new IllegalArgumentException(
                     "Legacy regeneration requires a persisted user question");
+        }
+        if (supplied.stream().anyMatch(m -> m.role() == LlmRole.SYSTEM
+                || m.role() == LlmRole.DEVELOPER)) {
+            throw new IllegalArgumentException("Privileged roles are not accepted in chat history");
         }
         threadService.getThread(threadId, tenantId, userId);
         var page = messageRepository.findAllByThreadIdOrderByCreatedAtDesc(
