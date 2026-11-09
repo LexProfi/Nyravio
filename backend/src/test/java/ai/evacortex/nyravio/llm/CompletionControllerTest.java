@@ -145,12 +145,30 @@ class CompletionControllerTest {
         assertThat(events.get(events.size() - 1).data()).isEqualTo("[DONE]");
     }
 
+    @Test
+    void keepAliveDoesNotExtendAbsoluteSseStreamDeadline() {
+        CompletionController controller = controllerWith(
+                stubService(Flux.never()), new SseProperties(1, 1));
+        // Stream pings every second but must still end at the absolute
+        // one-minute deadline. Filter comments to avoid 60 no-op assertions.
+        StepVerifier.withVirtualTime(() ->
+                controller.complete(minimalRequest(), requestWithClaims())
+                        .filter(sse -> sse.data() != null))
+                .thenAwait(Duration.ofSeconds(65))
+                .verifyComplete();
+    }
+
     private CompletionController controllerWith(CompletionService service) {
+        return controllerWith(service, sseProperties);
+    }
+
+    private CompletionController controllerWith(CompletionService service,
+                                                SseProperties properties) {
         ChatCompletionHandler handler = mock(ChatCompletionHandler.class);
         when(handler.wrapWithPersistence(any(), any(), any(), any()))
                 .thenAnswer(inv -> inv.getArgument(0));
         return new CompletionController(service, serializer,
-                sseProperties, handler,
+                properties, handler,
                 mock(ai.evacortex.nyravio.chat.ThreadService.class),
                 mock(ai.evacortex.nyravio.project.ProjectAccessPolicy.class),
                 mock(ManagedConversationHistoryService.class),
