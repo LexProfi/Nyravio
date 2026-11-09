@@ -209,6 +209,12 @@ public class CompletionController {
             }
         }
 
+        // Extraction and ownership failures must occur before reserving a
+        // user turn or altering the active branch.
+        List<MessageEntry> sources = body.fileIds() != null && !body.fileIds().isEmpty()
+                ? attachments.resolve(claims.tenantId(), claims.subject(), body.fileIds())
+                : List.of();
+
         List<MessageEntry> messages;
         String preparedUserMessageId = null;
         String managedRequestId = null;
@@ -230,7 +236,8 @@ public class CompletionController {
                     managedRequestId,
                     body.auxiliaryFields().get("branch_action"),
                     body.auxiliaryFields().get("branch_target_id"),
-                    body.auxiliaryFields().get("expected_head_id"));
+                    body.auxiliaryFields().get("expected_head_id"),
+                    body.fileIds());
             messages = prepared.messages();
             preparedUserMessageId = prepared.userMessageId();
         } else if (body.chatId() != null && !body.chatId().isBlank()) {
@@ -245,9 +252,7 @@ public class CompletionController {
         // Mapping failures after reservation must release the durable operation.
         // A failed duplicate reservation must NEVER release someone else's operation.
         try {
-        if (body.fileIds() != null && !body.fileIds().isEmpty()) {
-            List<MessageEntry> sources = attachments.resolve(
-                    claims.tenantId(), claims.subject(), body.fileIds());
+        if (!sources.isEmpty()) {
             List<MessageEntry> enriched = new ArrayList<>(messages);
             enriched.addAll(Math.max(0, enriched.size() - 1), sources);
             messages = List.copyOf(enriched);
