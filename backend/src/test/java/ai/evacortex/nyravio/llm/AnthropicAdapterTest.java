@@ -242,6 +242,24 @@ class AnthropicAdapterTest {
     }
 
     @Test
+    void noArgumentToolHistoryIsSerializedAsEmptyAnthropicInputObject() throws Exception {
+        String calls = ToolLoopOrchestrator.serializeToolCallsForHistory(
+                List.of(new AccumulatedToolCall(0, "call_0", "get_time", "")));
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "claude-3-opus-20240229",
+                List.of(new MessageEntry(LlmRole.USER, "Time?", null, null),
+                        new MessageEntry(LlmRole.ASSISTANT, null, null, calls),
+                        new MessageEntry(LlmRole.TOOL, "Noon", "call_0", null)),
+                true, null, null, null, null, null, null, null, null);
+        JsonNode json = objectMapper.readTree(
+                adapter.translateRequest(request, testRoute()));
+        JsonNode input = json.get("messages").get(1).get("content").get(0)
+                .get("input");
+        assertThat(input.isObject()).isTrue();
+        assertThat(input.isEmpty()).isTrue();
+    }
+
+    @Test
     void translateStreamContentDeltas() {
         String sseData = sseEvents(
                 event("content_block_delta",
