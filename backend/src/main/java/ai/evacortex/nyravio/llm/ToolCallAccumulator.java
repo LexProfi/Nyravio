@@ -56,7 +56,7 @@ public final class ToolCallAccumulator {
                 .filter(s -> s != null)
                 .map(s -> new AccumulatedToolCall(
                         s.index, s.toolCallId, s.name,
-                        s.arguments.toString()))
+                        s.arguments.isEmpty() ? "{}" : s.arguments.toString()))
                 .toList();
     }
 
