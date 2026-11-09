@@ -62,6 +62,66 @@ class MessageServiceBranchTest {
     }
 
     @Test
+    void directUserAppendRejectedWhileManagedCompletionIsActive() {
+        MessageRepository messages = mock(MessageRepository.class);
+        ThreadService threads = mock(ThreadService.class);
+        ChatTurnRequestRepository turns = mock(ChatTurnRequestRepository.class);
+        when(turns.findFirstByThreadIdAndStatusOrderByCreatedAtDesc(
+                "thread", "IN_PROGRESS"))
+                .thenReturn(Optional.of(new ChatTurnRequest(
+                        java.util.UUID.randomUUID().toString(), "thread", "tenant", "owner")));
+        MessageService service = new MessageService(messages,
+                mock(MessageVersionRepository.class), threads,
+                mock(ChatProperties.class), mock(AuditService.class));
+        service.configureTurnRequests(turns);
+
+        assertThatThrownBy(() -> service.createManualUserMessage(
+                "thread", "tenant", "owner", "Concurrent", null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("generating");
+        verify(threads).lockThreadForOwner("thread", "tenant", "owner");
+        org.mockito.Mockito.verifyNoInteractions(messages);
+    }
+
+    @Test
+    void directEditRejectedWhileManagedCompletionIsActive() {
+        MessageRepository messages = mock(MessageRepository.class);
+        ThreadService threads = mock(ThreadService.class);
+        ChatTurnRequestRepository turns = mock(ChatTurnRequestRepository.class);
+        when(turns.findFirstByThreadIdAndStatusOrderByCreatedAtDesc(
+                "thread", "IN_PROGRESS"))
+                .thenReturn(Optional.of(new ChatTurnRequest(
+                        java.util.UUID.randomUUID().toString(), "thread", "tenant", "owner")));
+        MessageService service = new MessageService(messages,
+                mock(MessageVersionRepository.class), threads,
+                mock(ChatProperties.class), mock(AuditService.class));
+        service.configureTurnRequests(turns);
+
+        assertThatThrownBy(() -> service.editMessage(
+                "tenant", "owner", "thread", "msg", "Concurrent"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("generating");
+        org.mockito.Mockito.verifyNoInteractions(messages);
+    }
+
+    @Test
+    void sharedThreadListingExcludesArchivedBranchAtQueryTime() {
+        MessageRepository messages = mock(MessageRepository.class);
+        MessageService service = new MessageService(messages,
+                mock(MessageVersionRepository.class), mock(ThreadService.class),
+                mock(ChatProperties.class), mock(AuditService.class));
+        when(messages.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
+                org.mockito.ArgumentMatchers.eq("thread"), any()))
+                .thenReturn(org.springframework.data.domain.Page.empty());
+
+        assertThat(service.listMessagesByThreadId("thread",
+                org.springframework.data.domain.PageRequest.of(0, 50)))
+                .isEmpty();
+        verify(messages).findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
+                org.mockito.ArgumentMatchers.eq("thread"), any());
+    }
+
+    @Test
     void archivedQuestionCannotBeEdited() {
         MessageRepository repository = mock(MessageRepository.class);
         ThreadService threads = mock(ThreadService.class);
