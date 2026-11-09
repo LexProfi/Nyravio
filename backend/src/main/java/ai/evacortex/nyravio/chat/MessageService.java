@@ -70,6 +70,9 @@ public class MessageService {
     public ChatMessage createManualUserMessage(String threadId, String tenantId,
                                                 String ownerId, String content,
                                                 String contentType) {
+        if (content == null || content.isBlank()) {
+            throw new IllegalArgumentException("User message cannot be empty");
+        }
         threadService.lockThreadForOwner(threadId, tenantId, ownerId);
         rejectConcurrentTurn(threadId);
         return createMessage(threadId, tenantId, ownerId,
@@ -156,7 +159,10 @@ public class MessageService {
             throw new IllegalArgumentException("Only active user messages can be edited");
         }
 
-        if (newContent != null && newContent.length() > chatProperties.maxEditContentLength()) {
+        if (newContent == null || newContent.isBlank()) {
+            throw new IllegalArgumentException("Edited user message cannot be empty");
+        }
+        if (newContent.length() > chatProperties.maxEditContentLength()) {
             throw new IllegalArgumentException(
                     "Edit content exceeds maximum length of "
                             + chatProperties.maxEditContentLength());
