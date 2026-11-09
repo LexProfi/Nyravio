@@ -106,8 +106,8 @@ public class MessageService {
         boolean newestFirst = pageable.getSort().getOrderFor("createdAt") != null
                 && pageable.getSort().getOrderFor("createdAt").isDescending();
         return newestFirst
-                ? messageRepository.findAllByThreadIdOrderByCreatedAtDesc(threadId, capped)
-                : messageRepository.findAllByThreadIdOrderByCreatedAtAsc(threadId, capped);
+                ? messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(threadId, capped)
+                : messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(threadId, capped);
     }
 
     @Transactional
