@@ -70,6 +70,7 @@ let lastSentFileIds: string[] | undefined = undefined;
 let lastSentExpectedHeadId: string | null = null;
 let lastSentBranch: { action: 'edit'; targetId: string; expectedHeadId: string | null } | null = null;
 let lastRegenerateMessageId: string | null = null;
+let lastAttemptHadToolActivity = false;
 
 function extractCorrelationId(error: Error): string | undefined {
 	if (error instanceof HttpError) {
@@ -305,6 +306,7 @@ async function sendMessage(
 	lastSentExpectedHeadId = expectedHeadId;
 	lastSentBranch = branch ?? null;
 	lastRegenerateMessageId = null;
+	lastAttemptHadToolActivity = false;
 
 	const capturedThreadId = targetThreadId;
 	let finalized = false;
@@ -368,6 +370,7 @@ async function sendMessage(
 			name: string | undefined,
 			args: string | undefined
 		) {
+			lastAttemptHadToolActivity = true;
 			const existing = streamingToolCalls.find((tc) => tc.index === index);
 			if (existing) {
 				if (args) existing.arguments += args;
@@ -396,6 +399,7 @@ async function sendMessage(
 			}
 		},
 		onApprovalRequired(request) {
+			lastAttemptHadToolActivity = true;
 			const approval: ApprovalRequest = {
 				approvalId: request.approvalId,
 				toolName: request.toolName,
@@ -714,6 +718,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	isStreaming = true;
 	abortController = new AbortController();
 	lastRegenerateMessageId = messageId;
+	lastAttemptHadToolActivity = false;
 
 	let finalized = false;
 	const capturedThreadId = threadId;
@@ -771,6 +776,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			name: string | undefined,
 			args: string | undefined
 		) {
+			lastAttemptHadToolActivity = true;
 			const existing = streamingToolCalls.find((tc) => tc.index === index);
 			if (existing) {
 				if (args) existing.arguments += args;
@@ -799,6 +805,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			}
 		},
 		onApprovalRequired(request) {
+			lastAttemptHadToolActivity = true;
 			const approval: ApprovalRequest = {
 				approvalId: request.approvalId,
 				toolName: request.toolName,
@@ -940,6 +947,12 @@ function clearStreamingError(): void {
 }
 
 async function retryLastMessage(): Promise<string | void> {
+	// Stream cancellation cannot undo an external MCP action that already ran.
+	// Block one-click replay after observed tool activity; the user must first
+	// inspect the external state and intentionally issue a new instruction.
+	if (lastAttemptHadToolActivity) {
+		throw new Error('The interrupted request may have executed tools. Verify external changes before sending a new instruction.');
+	}
 	streamingError = null;
 	if (lastRegenerateMessageId) {
 		const threadId = activeThreadId;
@@ -1027,6 +1040,7 @@ function clearOnLogout(): void {
 	lastSentExpectedHeadId = null;
 	lastSentBranch = null;
 	lastRegenerateMessageId = null;
+	lastAttemptHadToolActivity = false;
 	followUpSuggestions = [];
 	pendingApprovals = [];
 	messagesCache.clear();
