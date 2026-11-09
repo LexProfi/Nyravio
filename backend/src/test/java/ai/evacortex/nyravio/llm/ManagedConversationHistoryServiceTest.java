@@ -352,6 +352,8 @@ class ManagedConversationHistoryServiceTest {
                 requestId, "thread", "tenant", "user");
         operation.rememberReplacedBranch(List.of(previous.getId()), null);
         when(fixture.operations().findById(requestId)).thenReturn(Optional.of(operation));
+        when(fixture.operations().existsByIdAndTenantIdAndOwnerIdAndStatus(
+                requestId, "tenant", "user", "IN_PROGRESS")).thenReturn(true);
         when(fixture.messages().findByIdAndThreadId(previous.getId(), "thread"))
                 .thenReturn(Optional.of(previous));
 
@@ -377,6 +379,8 @@ class ManagedConversationHistoryServiceTest {
                 List.of(oldQuestion.getId()), replacement.getId());
         var fixture = managedFixture(List.of());
         when(fixture.operations().findById(requestId)).thenReturn(Optional.of(operation));
+        when(fixture.operations().existsByIdAndTenantIdAndOwnerIdAndStatus(
+                requestId, "tenant", "user", "IN_PROGRESS")).thenReturn(true);
         when(fixture.messages().findByIdAndThreadId(oldQuestion.getId(), "thread"))
                 .thenReturn(Optional.of(oldQuestion));
         when(fixture.messages().findByIdAndThreadId(replacement.getId(), "thread"))
@@ -401,6 +405,8 @@ class ManagedConversationHistoryServiceTest {
         operation.rememberReplacedBranch(List.of(oldAnswer.getId()), null);
         var fixture = managedFixture(List.of());
         when(fixture.operations().findById(requestId)).thenReturn(Optional.of(operation));
+        when(fixture.operations().existsByIdAndTenantIdAndOwnerIdAndStatus(
+                requestId, "tenant", "user", "IN_PROGRESS")).thenReturn(true);
 
         fixture.service().finishTurn(requestId, "tenant", "user", true);
 
@@ -416,10 +422,46 @@ class ManagedConversationHistoryServiceTest {
                 requestId, "thread", "tenant", "user");
         var fixture = managedFixture(List.of());
         when(fixture.operations().findById(requestId)).thenReturn(Optional.of(operation));
+        when(fixture.operations().existsByIdAndTenantIdAndOwnerIdAndStatus(
+                requestId, "tenant", "user", "IN_PROGRESS")).thenReturn(true);
 
         fixture.service().finishTurn(requestId, "tenant", "user", false);
 
         assertThat(operation.getStatus()).isEqualTo("FAILED");
+        org.mockito.Mockito.verifyNoInteractions(fixture.messages());
+    }
+
+    @Test
+    void lateCompletionAfterCancellationIsRejectedBeforeCommit() {
+        String requestId = UUID.randomUUID().toString();
+        ChatTurnRequest request = new ChatTurnRequest(
+                requestId, "thread", "tenant", "user");
+        request.finish(false);
+        var fixture = managedFixture(List.of());
+        when(fixture.operations().findById(requestId)).thenReturn(Optional.of(request));
+
+        assertThatThrownBy(() -> fixture.service().completeTurnOrThrow(
+                requestId, "tenant", "user"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("expired or was cancelled");
+        assertThat(request.getStatus()).isEqualTo("FAILED");
+        verify(fixture.operations(), never()).save(request);
+    }
+
+    @Test
+    void activeCompletionCommitsRequestStatusWithoutRestoringOldBranch() {
+        String requestId = UUID.randomUUID().toString();
+        ChatTurnRequest request = new ChatTurnRequest(
+                requestId, "thread", "tenant", "user");
+        var fixture = managedFixture(List.of());
+        when(fixture.operations().findById(requestId)).thenReturn(Optional.of(request));
+        when(fixture.operations().existsByIdAndTenantIdAndOwnerIdAndStatus(
+                requestId, "tenant", "user", "IN_PROGRESS")).thenReturn(true);
+
+        fixture.service().completeTurnOrThrow(requestId, "tenant", "user");
+
+        assertThat(request.getStatus()).isEqualTo("COMPLETED");
+        verify(fixture.operations()).save(request);
         org.mockito.Mockito.verifyNoInteractions(fixture.messages());
     }
 
