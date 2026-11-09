@@ -18,9 +18,12 @@ import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.StringJoiner;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -73,6 +76,9 @@ public class GoogleAdapter implements LlmAdapter {
     public Flux<StreamEvent> translateStream(ProviderRoute route,
                                              InputStream responseStream) {
         return Flux.create(sink -> {
+            // Gemini provides a tool name but no call ID. Assign unique IDs
+            // for each call in the provider stream, including parallel calls.
+            AtomicInteger callSequence = new AtomicInteger();
             try (BufferedReader reader = new BufferedReader(
                     new InputStreamReader(responseStream,
                             StandardCharsets.UTF_8))) {
@@ -89,7 +95,7 @@ public class GoogleAdapter implements LlmAdapter {
                     }
                     String payload =
                             line.substring(DATA_PREFIX.length()).trim();
-                    parseAndEmit(payload, sink);
+                    parseAndEmit(payload, sink, callSequence);
                 }
             } catch (Exception e) {
                 if (!sink.isCancelled()) {
@@ -106,10 +112,11 @@ public class GoogleAdapter implements LlmAdapter {
 
     private void parseAndEmit(
             String json,
-            reactor.core.publisher.FluxSink<StreamEvent> sink) {
+            reactor.core.publisher.FluxSink<StreamEvent> sink,
+            AtomicInteger callSequence) {
         try {
             JsonNode chunk = objectMapper.readTree(json);
-            emitCandidateEvents(chunk, sink);
+            emitCandidateEvents(chunk, sink, callSequence);
             emitUsage(chunk, sink);
         } catch (Exception e) {
             log.warn("Malformed SSE chunk from GOOGLE provider, "
@@ -119,7 +126,8 @@ public class GoogleAdapter implements LlmAdapter {
 
     private void emitCandidateEvents(
             JsonNode chunk,
-            reactor.core.publisher.FluxSink<StreamEvent> sink) {
+            reactor.core.publisher.FluxSink<StreamEvent> sink,
+            AtomicInteger callSequence) {
         JsonNode candidates = chunk.get("candidates");
         if (candidates == null || !candidates.isArray()
                 || candidates.isEmpty()) {
@@ -127,13 +135,14 @@ public class GoogleAdapter implements LlmAdapter {
         }
         JsonNode candidate = candidates.get(0);
 
-        boolean hasFunctionCall = emitParts(candidate, sink);
+        boolean hasFunctionCall = emitParts(candidate, sink, callSequence);
         emitFinishReason(candidate, sink, hasFunctionCall);
     }
 
     private boolean emitParts(
             JsonNode candidate,
-            reactor.core.publisher.FluxSink<StreamEvent> sink) {
+            reactor.core.publisher.FluxSink<StreamEvent> sink,
+            AtomicInteger callSequence) {
         JsonNode content = candidate.get("content");
         if (content == null) {
             return false;
@@ -143,7 +152,6 @@ public class GoogleAdapter implements LlmAdapter {
             return false;
         }
         boolean hasFunctionCall = false;
-        int fcIndex = 0;
         for (JsonNode part : parts) {
             if (part.has("text")) {
                 sink.next(new StreamEvent.ContentDelta(
@@ -154,9 +162,9 @@ public class GoogleAdapter implements LlmAdapter {
                         ? fc.get("name").asString() : null;
                 String args = fc.has("args")
                         ? fc.get("args").toString() : null;
+                int index = callSequence.getAndIncrement();
                 sink.next(new StreamEvent.ToolCallDelta(
-                        fcIndex, null, name, args));
-                fcIndex++;
+                        index, "google_call_" + index, name, args));
                 hasFunctionCall = true;
             }
         }
@@ -224,14 +232,18 @@ public class GoogleAdapter implements LlmAdapter {
         if (messages == null) {
             return;
         }
+        Map<String, String> functionNamesByCallId = new HashMap<>();
         for (MessageEntry entry : messages) {
             if (entry.role() == LlmRole.SYSTEM
                     || entry.role() == LlmRole.DEVELOPER) {
                 continue;
             }
             if (entry.role() == LlmRole.TOOL) {
-                buildFunctionResponse(contents, entry);
+                buildFunctionResponse(contents, entry, functionNamesByCallId);
                 continue;
+            }
+            if (entry.toolCalls() != null) {
+                rememberFunctionNames(entry.toolCalls(), functionNamesByCallId);
             }
             ObjectNode msg = contents.addObject();
             msg.put("role", mapRole(entry.role()));
@@ -247,7 +259,8 @@ public class GoogleAdapter implements LlmAdapter {
     }
 
     private void buildFunctionResponse(ArrayNode contents,
-                                       MessageEntry entry) {
+                                       MessageEntry entry,
+                                       Map<String, String> functionNamesByCallId) {
         ObjectNode msg = contents.addObject();
         msg.put("role", "user");
         ArrayNode parts = msg.putArray("parts");
@@ -255,7 +268,8 @@ public class GoogleAdapter implements LlmAdapter {
         ObjectNode functionResponse =
                 frPart.putObject("functionResponse");
         if (entry.toolCallId() != null) {
-            functionResponse.put("name", entry.toolCallId());
+            functionResponse.put("name", functionNamesByCallId
+                    .getOrDefault(entry.toolCallId(), entry.toolCallId()));
         }
         ObjectNode response = functionResponse.putObject("response");
         if (entry.content() != null) {
@@ -263,27 +277,64 @@ public class GoogleAdapter implements LlmAdapter {
         }
     }
 
+    /**
+     * Tool-loop history uses OpenAI-compatible function{name,arguments}.
+     * Gemini requires functionCall{name,args}. Legacy Gemini-shaped input
+     * remains supported.
+     */
     private void appendFunctionCalls(ArrayNode parts,
                                      String toolCallsJson) {
         try {
             JsonNode calls = objectMapper.readTree(toolCallsJson);
-            if (calls.isArray()) {
-                for (JsonNode call : calls) {
-                    ObjectNode fcPart = parts.addObject();
-                    ObjectNode functionCall =
-                            fcPart.putObject("functionCall");
-                    if (call.has("name")) {
-                        functionCall.put("name",
-                                call.get("name").asString());
+            if (calls == null || !calls.isArray()) return;
+            for (JsonNode call : calls) {
+                JsonNode fn = call.has("function") ? call.get("function") : call;
+                JsonNode nameNode = fn.get("name");
+                if (nameNode == null || !nameNode.isString()
+                        || nameNode.asString().isBlank()) {
+                    throw new IllegalArgumentException("Missing Gemini function name");
+                }
+                JsonNode args = fn.get("args");
+                if (args == null) {
+                    JsonNode encoded = fn.get("arguments");
+                    if (encoded != null && encoded.isString()) {
+                        args = objectMapper.readTree(encoded.asString());
+                    } else if (encoded != null) {
+                        args = encoded;
                     }
-                    if (call.has("args")) {
-                        functionCall.set("args", call.get("args"));
-                    }
+                }
+                if (args != null && !args.isObject()) {
+                    throw new IllegalArgumentException(
+                            "Gemini function arguments must be a JSON object");
+                }
+                ObjectNode functionCall = parts.addObject().putObject("functionCall");
+                functionCall.put("name", nameNode.asString());
+                functionCall.set("args", args != null
+                        ? args : objectMapper.createObjectNode());
+            }
+        } catch (Exception e) {
+            // Never send a half-translated function to the provider.
+            throw new IllegalArgumentException(
+                    "Cannot translate stored function calls for Gemini", e);
+        }
+    }
+
+    private void rememberFunctionNames(String toolCallsJson,
+                                       Map<String, String> namesById) {
+        try {
+            JsonNode calls = objectMapper.readTree(toolCallsJson);
+            if (calls == null || !calls.isArray()) return;
+            for (JsonNode call : calls) {
+                JsonNode id = call.get("id");
+                JsonNode fn = call.has("function") ? call.get("function") : call;
+                JsonNode name = fn.get("name");
+                if (id != null && id.isString() && name != null && name.isString()) {
+                    namesById.put(id.asString(), name.asString());
                 }
             }
         } catch (Exception e) {
-            log.warn("Failed to parse tool_calls JSON: {}",
-                    e.getMessage());
+            throw new IllegalArgumentException(
+                    "Cannot resolve stored Gemini function-call identities", e);
         }
     }
 
