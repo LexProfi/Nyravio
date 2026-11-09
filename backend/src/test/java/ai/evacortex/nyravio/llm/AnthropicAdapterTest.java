@@ -203,6 +203,45 @@ class AnthropicAdapterTest {
     }
 
     @Test
+    void translatesCanonicalParallelToolCallsToAnthropicBlocksAndGroupedResults()
+            throws Exception {
+        String serialized = ToolLoopOrchestrator.serializeToolCallsForHistory(
+                List.of(
+                        new AccumulatedToolCall(
+                                0, "c1", "get_weather", "{\"city\":\"SF\"}"),
+                        new AccumulatedToolCall(
+                                1, "c2", "get_time", "{\"city\":\"SF\"}")));
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "claude-3-opus-20240229",
+                List.of(
+                        new MessageEntry(LlmRole.USER, "Weather and time?", null, null),
+                        new MessageEntry(LlmRole.ASSISTANT, null, null, serialized),
+                        new MessageEntry(LlmRole.TOOL, "Sunny", "c1", null),
+                        new MessageEntry(LlmRole.TOOL, "Noon", "c2", null)),
+                true, null, null, null, null, null,
+                null, null, null);
+
+        JsonNode messages = objectMapper.readTree(
+                adapter.translateRequest(request, testRoute())).get("messages");
+        assertThat(messages).hasSize(3);
+        JsonNode uses = messages.get(1).get("content");
+        JsonNode results = messages.get(2).get("content");
+        assertThat(uses).hasSize(2);
+        assertThat(uses.get(0).get("type").asString()).isEqualTo("tool_use");
+        assertThat(uses.get(0).get("id").asString()).isEqualTo("c1");
+        assertThat(uses.get(0).get("name").asString()).isEqualTo("get_weather");
+        assertThat(uses.get(0).get("input").get("city").asString()).isEqualTo("SF");
+        assertThat(uses.get(1).get("id").asString()).isEqualTo("c2");
+
+        assertThat(messages.get(2).get("role").asString()).isEqualTo("user");
+        assertThat(results).hasSize(2);
+        assertThat(results.get(0).get("tool_use_id").asString()).isEqualTo("c1");
+        assertThat(results.get(0).get("content").asString()).isEqualTo("Sunny");
+        assertThat(results.get(1).get("tool_use_id").asString()).isEqualTo("c2");
+        assertThat(results.get(1).get("content").asString()).isEqualTo("Noon");
+    }
+
+    @Test
     void translateStreamContentDeltas() {
         String sseData = sseEvents(
                 event("content_block_delta",
