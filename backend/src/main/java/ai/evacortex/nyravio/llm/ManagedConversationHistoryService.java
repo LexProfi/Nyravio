@@ -348,15 +348,25 @@ public class ManagedConversationHistoryService {
             throw new IllegalArgumentException("Privileged roles are not accepted in chat history");
         }
         threadService.getThread(threadId, tenantId, userId);
-        var page = messageRepository.findAllByThreadIdOrderByCreatedAtDesc(
-                threadId, PageRequest.of(0, MAX_HISTORY_MESSAGES));
+        var page = messageRepository
+                .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
+                        threadId, PageRequest.of(0, MAX_HISTORY_MESSAGES));
         List<ChatMessage> stored = new ArrayList<>(page.getContent());
         Collections.reverse(stored);
+
+        // Legacy callers are not allowed to branch by replaying an arbitrary
+        // substring of browser-provided text. Older turns require the explicit
+        // server-owned branch_target_id protocol.
+        if (stored.isEmpty() || stored.getLast().getRole() != MessageRole.USER) {
+            throw new IllegalArgumentException(
+                    "Legacy regeneration requires a pending last user turn");
+        }
 
         List<Integer> visible = new ArrayList<>();
         for (int i = 0; i < stored.size(); i++) {
             ChatMessage message = stored.get(i);
             if (message.isTruncated()
+                    || message.getRole() == MessageRole.SYSTEM
                     || message.getRole() == ai.evacortex.nyravio.chat.MessageRole.TOOL
                     || (message.getRole() == ai.evacortex.nyravio.chat.MessageRole.ASSISTANT
                         && message.getToolCalls() != null
@@ -385,15 +395,15 @@ public class ManagedConversationHistoryService {
                 end = visible.get(start + supplied.size() - 1) + 1;
             }
         }
-        if (end < 0) {
+        if (end < 0 || end != stored.size()) {
             throw new IllegalArgumentException(
-                    "Client transcript does not match stored conversation history");
+                    "Legacy prefix must end at the current active user message");
         }
 
         List<MessageEntry> prefix = new ArrayList<>();
         boolean started = !page.hasNext();
         for (ChatMessage message : stored.subList(0, end)) {
-            if (message.isTruncated()) {
+            if (message.isTruncated() || message.getRole() == MessageRole.SYSTEM) {
                 continue;
             }
             if (!started) {
