@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.StringJoiner;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -80,6 +81,9 @@ public class GoogleAdapter implements LlmAdapter {
             // Gemini provides a tool name but no call ID. Assign unique IDs
             // for each call in the provider stream, including parallel calls.
             AtomicInteger callSequence = new AtomicInteger();
+            // Gemini can report functionCall parts in one SSE frame and the
+            // finishReason in a later frame. Keep turn state until termination.
+            AtomicBoolean pendingFunctionCalls = new AtomicBoolean(false);
             // A new stream/iteration must not reuse IDs from an older one.
             String callIdPrefix = "google_call_"
                     + UUID.randomUUID().toString().replace("-", "") + "_";
@@ -99,7 +103,8 @@ public class GoogleAdapter implements LlmAdapter {
                     }
                     String payload =
                             line.substring(DATA_PREFIX.length()).trim();
-                    parseAndEmit(payload, sink, callSequence, callIdPrefix);
+                    parseAndEmit(payload, sink, callSequence, callIdPrefix,
+                            pendingFunctionCalls);
                 }
             } catch (Exception e) {
                 if (!sink.isCancelled()) {
@@ -118,10 +123,12 @@ public class GoogleAdapter implements LlmAdapter {
             String json,
             reactor.core.publisher.FluxSink<StreamEvent> sink,
             AtomicInteger callSequence,
-            String callIdPrefix) {
+            String callIdPrefix,
+            AtomicBoolean pendingFunctionCalls) {
         try {
             JsonNode chunk = objectMapper.readTree(json);
-            emitCandidateEvents(chunk, sink, callSequence, callIdPrefix);
+            emitCandidateEvents(chunk, sink, callSequence, callIdPrefix,
+                    pendingFunctionCalls);
             emitUsage(chunk, sink);
         } catch (Exception e) {
             log.warn("Malformed SSE chunk from GOOGLE provider, "
@@ -133,7 +140,8 @@ public class GoogleAdapter implements LlmAdapter {
             JsonNode chunk,
             reactor.core.publisher.FluxSink<StreamEvent> sink,
             AtomicInteger callSequence,
-            String callIdPrefix) {
+            String callIdPrefix,
+            AtomicBoolean pendingFunctionCalls) {
         JsonNode candidates = chunk.get("candidates");
         if (candidates == null || !candidates.isArray()
                 || candidates.isEmpty()) {
@@ -141,8 +149,10 @@ public class GoogleAdapter implements LlmAdapter {
         }
         JsonNode candidate = candidates.get(0);
 
-        boolean hasFunctionCall = emitParts(candidate, sink, callSequence, callIdPrefix);
-        emitFinishReason(candidate, sink, hasFunctionCall);
+        if (emitParts(candidate, sink, callSequence, callIdPrefix)) {
+            pendingFunctionCalls.set(true);
+        }
+        emitFinishReason(candidate, sink, pendingFunctionCalls);
     }
 
     private boolean emitParts(
@@ -181,13 +191,14 @@ public class GoogleAdapter implements LlmAdapter {
     private void emitFinishReason(
             JsonNode candidate,
             reactor.core.publisher.FluxSink<StreamEvent> sink,
-            boolean hasFunctionCall) {
+            AtomicBoolean pendingFunctionCalls) {
         JsonNode finishReason = candidate.get("finishReason");
         if (finishReason == null || finishReason.isNull()) {
             return;
         }
         FinishReason mapped = mapFinishReason(finishReason.asString());
-        if (hasFunctionCall && mapped == FinishReason.STOP) {
+        if (pendingFunctionCalls.getAndSet(false)
+                && mapped == FinishReason.STOP) {
             mapped = FinishReason.TOOL_CALL;
         }
         sink.next(new StreamEvent.FinishEvent(mapped, null));
