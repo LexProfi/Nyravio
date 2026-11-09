@@ -275,6 +275,45 @@ class ToolCallAccumulatorTest {
     }
 
     @Test
+    void negativeToolIndexFailsClosedWithoutIndexException() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(4);
+        acc.observe(new StreamEvent.ToolCallDelta(-1, "bad", "delete", "{}"));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.getAccumulatedCalls()).isEmpty();
+    }
+
+    @Test
+    void duplicateToolCallIdsFailClosedInsteadOfExecutingTwice() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(4);
+        acc.observe(new StreamEvent.ToolCallDelta(0, "same", "first", "{}"));
+        acc.observe(new StreamEvent.ToolCallDelta(1, "same", "second", "{}"));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.hasToolCalls()).isFalse();
+        assertThat(acc.getAccumulatedCalls()).isEmpty();
+    }
+
+    @Test
+    void missingToolCallIdFailsClosed() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(4);
+        acc.observe(new StreamEvent.ToolCallDelta(0, null, "delete", "{}"));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.getAccumulatedCalls()).isEmpty();
+    }
+
+    @Test
+    void oversizedToolArgumentsFailClosedBeforeExecution() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(4);
+        acc.observe(new StreamEvent.ToolCallDelta(0, "sideeffect", "write",
+                "x".repeat(270_000)));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.getAccumulatedCalls()).isEmpty();
+    }
+
+    @Test
     void singleMaxCallSlot() {
         ToolCallAccumulator acc = new ToolCallAccumulator(1);
 
