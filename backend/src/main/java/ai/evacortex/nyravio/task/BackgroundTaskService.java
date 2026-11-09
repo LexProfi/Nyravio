@@ -174,7 +174,7 @@ public class BackgroundTaskService {
         }
 
         List<ChatMessage> recentDesc = messageRepository
-                .findAllByThreadIdOrderByCreatedAtDesc(
+                .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
                         threadId,
                         PageRequest.of(0, FOLLOW_UP_CONTEXT_PAGE_SIZE))
                 .getContent();
