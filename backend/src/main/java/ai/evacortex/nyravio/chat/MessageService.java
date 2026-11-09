@@ -114,7 +114,7 @@ public class MessageService {
     public ChatMessage editMessage(String tenantId, String ownerId,
                                    String threadId, String messageId,
                                    String newContent) {
-        threadService.getThreadForOwner(threadId, tenantId, ownerId);
+        threadService.lockThreadForOwner(threadId, tenantId, ownerId);
 
         ChatMessage message = messageRepository.findByIdAndThreadId(messageId, threadId)
                 .filter(m -> m.getTenantId().equals(tenantId))
