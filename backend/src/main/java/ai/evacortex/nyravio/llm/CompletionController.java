@@ -242,6 +242,9 @@ public class CompletionController {
         } else {
             messages = body.messages().stream().map(this::mapMessage).toList();
         }
+        // Mapping failures after reservation must release the durable operation.
+        // A failed duplicate reservation must NEVER release someone else's operation.
+        try {
         if (body.fileIds() != null && !body.fileIds().isEmpty()) {
             List<MessageEntry> sources = attachments.resolve(
                     claims.tenantId(), claims.subject(), body.fileIds());
@@ -315,6 +318,13 @@ public class CompletionController {
                 body.model(), messages, true, sampling,
                 body.maxTokens(), tools, null, null,
                 hints, metadata, auxiliaryFields);
+        } catch (RuntimeException failure) {
+            if (managedRequestId != null) {
+                managedHistory.finishTurn(managedRequestId, claims.tenantId(),
+                        claims.subject(), false);
+            }
+            throw failure;
+        }
     }
 
     private MessageEntry mapMessage(SseCompletionRequest.SseMessage msg) {
