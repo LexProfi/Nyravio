@@ -298,7 +298,9 @@ public class GoogleAdapter implements LlmAdapter {
                 if (args == null) {
                     JsonNode encoded = fn.get("arguments");
                     if (encoded != null && encoded.isString()) {
-                        args = objectMapper.readTree(encoded.asString());
+                        args = encoded.asString().isBlank()
+                                ? objectMapper.createObjectNode()
+                                : objectMapper.readTree(encoded.asString());
                     } else if (encoded != null) {
                         args = encoded;
                     }
