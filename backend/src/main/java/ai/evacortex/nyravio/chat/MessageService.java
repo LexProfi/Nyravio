@@ -217,9 +217,12 @@ public class MessageService {
         Pageable capped = capPageSize(pageable, MAX_PAGE_SIZE, DEFAULT_PAGE_SIZE);
         boolean newestFirst = pageable.getSort().getOrderFor("createdAt") != null
                 && pageable.getSort().getOrderFor("createdAt").isDescending();
+        // Shared threads must expose exactly the same active branch as their owner.
+        // Filtering after pagination can disclose archived alternatives and
+        // produces inconsistent totalPages/totalElements metadata.
         return newestFirst
-                ? messageRepository.findAllByThreadIdOrderByCreatedAtDesc(threadId, capped)
-                : messageRepository.findAllByThreadIdOrderByCreatedAtAsc(threadId, capped);
+                ? messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(threadId, capped)
+                : messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(threadId, capped);
     }
 
     private static Pageable capPageSize(Pageable pageable, int max, int defaultSize) {
