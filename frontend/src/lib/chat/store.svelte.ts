@@ -67,6 +67,7 @@ let taskEventsSubscribed = false;
 let lastSentContent: string | null = null;
 let lastSentThreadId: string | null = null;
 let lastSentFileIds: string[] | undefined = undefined;
+let lastSentExpectedHeadId: string | null = null;
 let lastRegenerateMessageId: string | null = null;
 
 function extractCorrelationId(error: Error): string | undefined {
@@ -223,7 +224,8 @@ async function sendMessage(
 	threadId?: string,
 	fileIds?: string[],
 	systemComponent?: string,
-	webSearchEnabled?: boolean
+	webSearchEnabled?: boolean,
+	branch?: { action: 'edit'; targetId: string; expectedHeadId: string | null }
 ): Promise<string> {
 	if (isStreaming) throw new Error('A message is already being streamed');
 	followUpSuggestions = [];
@@ -238,6 +240,8 @@ async function sendMessage(
 		activeThreadId = targetThreadId;
 	}
 
+	const expectedHeadId = branch ? branch.expectedHeadId
+		: (messagesCache.get(targetThreadId)?.at(-1)?.id ?? null);
 	const userMessage: ChatMessage = {
 		id: crypto.randomUUID(),
 		threadId: targetThreadId,
@@ -250,7 +254,15 @@ async function sendMessage(
 	// Persistent conversations are assembled on the server. Browser cache is display-only.
 	const requestMessages = [{ role: 'user', content }];
 
-	const auxiliaryFields: Record<string, string> = { managed_history: 'true' };
+	const auxiliaryFields: Record<string, string> = {
+		managed_history: 'true',
+		request_id: crypto.randomUUID()
+	};
+	if (expectedHeadId) auxiliaryFields.expected_head_id = expectedHeadId;
+	if (branch) {
+		auxiliaryFields.branch_action = branch.action;
+		auxiliaryFields.branch_target_id = branch.targetId;
+	}
 	if (systemComponent) {
 		auxiliaryFields.prompt_system_component = systemComponent;
 	}
@@ -289,6 +301,7 @@ async function sendMessage(
 	lastSentContent = content;
 	lastSentThreadId = targetThreadId;
 	lastSentFileIds = fileIds;
+	lastSentExpectedHeadId = expectedHeadId;
 	lastRegenerateMessageId = null;
 
 	const capturedThreadId = targetThreadId;
@@ -325,8 +338,12 @@ async function sendMessage(
 			taskSteps = [];
 		}
 		artifactStore.finalizeStreamingArtifacts(capturedThreadId);
-		isStreaming = false;
-		abortController = null;
+		// Replace temporary IDs with server-authored message IDs before accepting
+		// another send, edit or regeneration from this thread.
+		void loadMessages(capturedThreadId, true).finally(() => {
+			isStreaming = false;
+			abortController = null;
+		});
 		const thread = threads.find((t) => t.id === capturedThreadId);
 		if (!thread?.title) {
 			refreshThreadTitle(capturedThreadId);
@@ -500,6 +517,7 @@ async function sendMessage(
 			}
 			isStreaming = false;
 			abortController = null;
+			void loadMessages(capturedThreadId, true);
 		}
 	};
 
@@ -645,13 +663,15 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	if (targetIdx < 0) throw new Error('Message not found');
 
 	const target = messages[targetIdx];
-	if (target.role !== 'assistant') throw new Error('Can only regenerate assistant messages');
-
-	const truncated = messages.slice(0, targetIdx);
+	if (target.role !== 'assistant' && target.role !== 'user') {
+		throw new Error('Can only regenerate from user or assistant messages');
+	}
+	const expectedHeadId = messages.at(-1)?.id ?? null;
+	const truncated = messages.slice(0, target.role === 'user' ? targetIdx + 1 : targetIdx);
 	messagesCache.set(threadId, truncated);
 
-	const requestMessages = truncated.map((m) => ({ role: m.role, content: m.content }));
-	if (requestMessages.length === 0) throw new Error('No messages to regenerate from');
+	// The server identifies the immutable branch by message ID, never client text.
+	const requestMessages = [{ role: 'user', content: '[Regenerate]' }];
 
 	const regenModel = modelStore.resolveEffectiveModelInfo();
 	const regenModelItem: CompletionRequest['model_item'] = regenModel?.providerConnectionId
@@ -666,7 +686,14 @@ async function regenerateFrom(messageId: string): Promise<void> {
 		messages: requestMessages,
 		stream: true as const,
 		model_item: regenModelItem,
-		chat_id: threadId
+		chat_id: threadId,
+		auxiliary_fields: {
+			managed_history: 'true',
+			request_id: crypto.randomUUID(),
+			branch_action: 'regenerate',
+			branch_target_id: messageId,
+			...(expectedHeadId ? { expected_head_id: expectedHeadId } : {})
+		}
 	};
 
 	streamingContent = '';
@@ -712,8 +739,10 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			taskSteps = [];
 		}
 		artifactStore.finalizeStreamingArtifacts(capturedThreadId);
-		isStreaming = false;
-		abortController = null;
+		void loadMessages(capturedThreadId, true).finally(() => {
+			isStreaming = false;
+			abortController = null;
+		});
 	}
 
 	const callbacks: StreamCallbacks = {
@@ -880,10 +909,12 @@ async function editAndResend(messageId: string, newContent: string): Promise<str
 	const targetIdx = messages.findIndex((m) => m.id === messageId);
 	if (targetIdx < 0) throw new Error('Message not found');
 
+	const expectedHeadId = messages.at(-1)?.id ?? null;
 	const truncated = messages.slice(0, targetIdx);
 	messagesCache.set(threadId, truncated);
 	try {
-		return await sendMessage(newContent, threadId);
+		return await sendMessage(newContent, threadId, undefined, undefined, undefined,
+			{ action: 'edit', targetId: messageId, expectedHeadId });
 	} catch (error) {
 		messagesCache.set(threadId, messages);
 		throw error;
@@ -900,19 +931,19 @@ async function retryLastMessage(): Promise<string | void> {
 		return regenerateFrom(lastRegenerateMessageId);
 	}
 	if (!lastSentContent || !lastSentThreadId) return;
-	const threadMessages = messagesCache.get(lastSentThreadId);
-	if (threadMessages && threadMessages.length > 0) {
-		const lastMsg = threadMessages[threadMessages.length - 1];
-		if (lastMsg.role === 'user' && lastMsg.content === lastSentContent) {
-			messagesCache.set(lastSentThreadId, threadMessages.slice(0, -1));
+	await loadMessages(lastSentThreadId, true);
+	const threadMessages = messagesCache.get(lastSentThreadId) ?? [];
+	const lastMsg = threadMessages.at(-1);
+	// If the server already saved the turn before a stream failure, regenerate
+	// it instead of appending a duplicate USER message.
+	if (lastMsg?.role === 'user' && lastMsg.content === lastSentContent
+		&& lastMsg.id !== lastSentExpectedHeadId) {
+		if (activeThreadId !== lastSentThreadId) {
+			await setActiveThread(lastSentThreadId);
 		}
+		return regenerateFrom(lastMsg.id);
 	}
-	try {
-		return await sendMessage(lastSentContent, lastSentThreadId, lastSentFileIds);
-	} catch (error) {
-		if (threadMessages) messagesCache.set(lastSentThreadId, threadMessages);
-		throw error;
-	}
+	return sendMessage(lastSentContent, lastSentThreadId, lastSentFileIds);
 }
 
 function clearOnLogout(): void {
@@ -944,6 +975,7 @@ function clearOnLogout(): void {
 	lastSentContent = null;
 	lastSentThreadId = null;
 	lastSentFileIds = undefined;
+	lastSentExpectedHeadId = null;
 	lastRegenerateMessageId = null;
 	followUpSuggestions = [];
 	pendingApprovals = [];
