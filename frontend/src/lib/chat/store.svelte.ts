@@ -450,6 +450,13 @@ async function sendMessage(
 				}
 			}
 			const wasAborted = abortController?.signal.aborted ?? false;
+			if (wasAborted) {
+				// stopStreaming owns the cancellation acknowledgment and reload.
+				streamingContent = '';
+				streamingThinking = '';
+				streamingToolCalls = [];
+				return;
+			}
 			if (wasAborted && streamingContent) {
 				const failedToolCalls = streamingToolCalls.length > 0 ? [...streamingToolCalls] : undefined;
 				const partialMessage: ChatMessage = {
@@ -475,6 +482,7 @@ async function sendMessage(
 					void loadMessages(capturedThreadId, true).finally(() => {
 						isStreaming = false;
 						abortController = null;
+						activeManagedRequestId = null;
 					});
 					return;
 				}
@@ -535,30 +543,31 @@ async function sendMessage(
 }
 
 function stopStreaming(): void {
-	if (abortController) {
-		const controller = abortController;
-		controller.abort();
-		// An aborted fetch resolves normally; preserve partial and close the UI state.
-		if (streamingContent) {
-			const threadId = lastSentThreadId;
-			if (threadId) {
-				appendMessage(threadId, {
-					id: crypto.randomUUID(), threadId, role: 'assistant',
-					content: streamingContent, createdAt: new Date().toISOString(),
-					thinkingContent: streamingThinking || undefined
-				});
-			}
-		}
+	if (abortController && !abortController.signal.aborted) {
+		// Keep the aborted signal visible to stream callbacks until the
+		// server has committed the cancellation/branch rollback.
+		abortController.abort();
+		const requestId = activeManagedRequestId;
+		const threadId = activeThreadId ?? lastSentThreadId;
 		streamingContent = '';
 		streamingThinking = '';
 		streamingToolCalls = [];
-		abortController = null;
-		const threadId = activeThreadId ?? lastSentThreadId;
-		if (threadId) {
-			void loadMessages(threadId, true).finally(() => { isStreaming = false; });
-		} else {
-			isStreaming = false;
-		}
+		const acknowledgement = requestId
+			? api.post<void>(`/api/chat/turns/${encodeURIComponent(requestId)}/cancel`, {})
+			: Promise.resolve();
+		void acknowledgement
+			.catch(() => {
+				streamingError = {
+					phase: 'mid-stream',
+					message: 'Cancellation could not be confirmed with the server. Reload the conversation before continuing.'
+				};
+			})
+			.then(() => threadId ? loadMessages(threadId, true) : Promise.resolve())
+			.finally(() => {
+				isStreaming = false;
+				abortController = null;
+				activeManagedRequestId = null;
+			});
 	}
 	followUpSuggestions = [];
 }
@@ -749,6 +758,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 		void loadMessages(capturedThreadId, true).finally(() => {
 			isStreaming = false;
 			abortController = null;
+			activeManagedRequestId = null;
 		});
 	}
 
@@ -838,6 +848,12 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			if (finalized) return;
 			finalized = true;
 			const wasAborted = abortController?.signal.aborted ?? false;
+			if (wasAborted) {
+				streamingContent = '';
+				streamingThinking = '';
+				streamingToolCalls = [];
+				return;
+			}
 			if (!wasAborted) {
 				if (error instanceof RateLimitError) {
 					errorStore.setRateLimit(error.retryAfterMs);
@@ -847,6 +863,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 					void loadMessages(capturedThreadId, true).finally(() => {
 						isStreaming = false;
 						abortController = null;
+						activeManagedRequestId = null;
 					});
 					return;
 				}
