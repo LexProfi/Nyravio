@@ -190,10 +190,16 @@ public class CompletionController {
                 .map(i -> ServerSentEvent.<String>builder()
                         .comment("ping").build());
 
+        // Flux.timeout(Duration) measures the gap BETWEEN emissions. The ping
+        // stream emits more frequently than that gap, so the old timeout
+        // could never stop a hung provider/tool approval. The absolute cap
+        // cancels the upstream managed request even while keep-alives flow.
+        Duration maximumStreamAge = Duration.ofMinutes(
+                sseProperties.streamTimeoutMinutes());
         return Flux.merge(dataEvents, keepAlive)
                 .takeUntil(sse -> "[DONE]".equals(sse.data()))
-                .timeout(Duration.ofMinutes(
-                        sseProperties.streamTimeoutMinutes()));
+                .take(maximumStreamAge)
+                .timeout(maximumStreamAge);
     }
 
     private void failPreparedTurn(ChatCompletionRequest request, TokenClaims claims) {
