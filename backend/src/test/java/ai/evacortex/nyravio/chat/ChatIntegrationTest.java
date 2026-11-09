@@ -384,7 +384,7 @@ class ChatIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").isNotEmpty())
                 .andExpect(jsonPath("$.threadId").value(threadId))
-                .andExpect(jsonPath("$.role").value("USER"))
+                .andExpect(jsonPath("$.role").value("user"))
                 .andExpect(jsonPath("$.content").value("Hello!"))
                 .andExpect(jsonPath("$.contentType").value("text/plain"))
                 .andExpect(jsonPath("$.createdAt").isNotEmpty());
@@ -416,7 +416,7 @@ class ChatIntegrationTest {
                                 }
                                 """))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.role").value("ASSISTANT"))
+                .andExpect(jsonPath("$.role").value("assistant"))
                 .andExpect(jsonPath("$.contentType").value("text/markdown"))
                 .andExpect(jsonPath("$.tokenCount").value(42))
                 .andExpect(jsonPath("$.modelId").value("claude-opus-4-6"))
