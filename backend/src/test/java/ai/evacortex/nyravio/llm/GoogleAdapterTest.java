@@ -291,7 +291,7 @@ class GoogleAdapterTest {
     void separateGeminiIterationsCannotReuseToolIds() {
         String sseData = sseLines(chunk(
                 "{\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":"
-                        + "{\"name\":\"get_time\",\"args\":{}}]},\"finishReason\":\"STOP\"}]}"));
+                        + "{\"name\":\"get_time\",\"args\":{}}}]},\"finishReason\":\"STOP\"}]}"));
         String first = adapter.translateStream(testRoute(), toStream(sseData))
                 .filter(StreamEvent.ToolCallDelta.class::isInstance)
                 .map(event -> ((StreamEvent.ToolCallDelta) event).toolCallId())
