@@ -208,7 +208,7 @@ class ManagedConversationHistoryServiceTest {
                 "Question", "text/plain");
         ChatMessage toolCall = new ChatMessage("thread", "tenant", MessageRole.ASSISTANT,
                 null, "text/plain");
-        toolCall.setToolCalls("[{\\"id\\":\\"c-1\\"}]");
+        toolCall.setToolCalls("[{\"id\":\"c-1\"}]");
         ChatMessage toolResult = new ChatMessage("thread", "tenant", MessageRole.TOOL,
                 "Old tool data", "text/plain");
         toolResult.setToolCallId("c-1");
