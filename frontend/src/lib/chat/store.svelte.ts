@@ -515,9 +515,10 @@ async function sendMessage(
 				streamingThinking = '';
 				streamingToolCalls = [];
 			}
-			isStreaming = false;
-			abortController = null;
-			void loadMessages(capturedThreadId, true);
+			void loadMessages(capturedThreadId, true).finally(() => {
+				isStreaming = false;
+				abortController = null;
+			});
 		}
 	};
 
@@ -553,7 +554,12 @@ function stopStreaming(): void {
 		streamingThinking = '';
 		streamingToolCalls = [];
 		abortController = null;
-		isStreaming = false;
+		const threadId = lastSentThreadId;
+		if (threadId) {
+			void loadMessages(threadId, true).finally(() => { isStreaming = false; });
+		} else {
+			isStreaming = false;
+		}
 	}
 	followUpSuggestions = [];
 }
@@ -884,8 +890,10 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			streamingContent = '';
 			streamingThinking = '';
 			streamingToolCalls = [];
-			isStreaming = false;
-			abortController = null;
+			void loadMessages(capturedThreadId, true).finally(() => {
+				isStreaming = false;
+				abortController = null;
+			});
 		}
 	};
 
@@ -928,20 +936,41 @@ function clearStreamingError(): void {
 async function retryLastMessage(): Promise<string | void> {
 	streamingError = null;
 	if (lastRegenerateMessageId) {
-		return regenerateFrom(lastRegenerateMessageId);
+		const threadId = activeThreadId;
+		if (!threadId) return;
+		if (!(await loadMessages(threadId, true))) throw new Error('Failed to reload conversation');
+		const current = messagesCache.get(threadId) ?? [];
+		const target = current.find((m) => m.id === lastRegenerateMessageId);
+		if (target) return regenerateFrom(target.id);
+		const lastUser = [...current].reverse().find((m) => m.role === 'user');
+		if (!lastUser) throw new Error('No persisted user turn to regenerate');
+		return regenerateFrom(lastUser.id);
 	}
 	if (!lastSentContent || !lastSentThreadId) return;
-	await loadMessages(lastSentThreadId, true);
+	if (!(await loadMessages(lastSentThreadId, true))) {
+		throw new Error('Cannot safely retry until the server conversation reloads');
+	}
 	const threadMessages = messagesCache.get(lastSentThreadId) ?? [];
-	const lastMsg = threadMessages.at(-1);
-	// If the server already saved the turn before a stream failure, regenerate
-	// it instead of appending a duplicate USER message.
-	if (lastMsg?.role === 'user' && lastMsg.content === lastSentContent
-		&& lastMsg.id !== lastSentExpectedHeadId) {
+	const expectedIndex = lastSentExpectedHeadId
+		? threadMessages.findIndex((m) => m.id === lastSentExpectedHeadId)
+		: -1;
+	if (lastSentExpectedHeadId && expectedIndex < 0) {
+		throw new Error('Conversation head is outside the loaded history; reload before retry');
+	}
+	const subsequent = threadMessages.slice(expectedIndex + 1);
+	const savedUserIndex = subsequent.findIndex(
+		(m) => m.role === 'user' && m.content === lastSentContent
+	);
+	if (savedUserIndex >= 0) {
 		if (activeThreadId !== lastSentThreadId) {
 			await setActiveThread(lastSentThreadId);
 		}
-		return regenerateFrom(lastMsg.id);
+		const generatedReply = subsequent.slice(savedUserIndex + 1)
+			.find((m) => m.role === 'assistant');
+		return regenerateFrom(generatedReply?.id ?? subsequent[savedUserIndex].id);
+	}
+	if (subsequent.length > 0) {
+		throw new Error('Conversation changed during the failed request; reload before retry');
 	}
 	return sendMessage(lastSentContent, lastSentThreadId, lastSentFileIds);
 }
