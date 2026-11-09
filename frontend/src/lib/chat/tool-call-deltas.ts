@@ -20,34 +20,34 @@ import type { ToolCallInfo } from './types.ts';
  * after its arguments. Both initial generation and regeneration use this.
  */
 export function mergeToolCallDelta(
-    calls: readonly ToolCallInfo[],
-    index: number,
-    id?: string,
-    name?: string,
-    argumentsFragment?: string,
-    startedAt = Date.now()
+	calls: readonly ToolCallInfo[],
+	index: number,
+	id?: string,
+	name?: string,
+	argumentsFragment?: string,
+	startedAt = Date.now()
 ): ToolCallInfo[] {
-    if (!Number.isSafeInteger(index) || index < 0) {
-        return [...calls];
-    }
-    const existingIndex = calls.findIndex((call) => call.index === index);
-    if (existingIndex < 0) {
-        return [...calls, {
-            index,
-            id: id || `tc-${index}`,
-            name: name || 'unknown',
-            arguments: argumentsFragment ?? '',
-            status: 'running',
-            startedAt
-        }];
-    }
-    return calls.map((call, position) => position === existingIndex
-        ? {
-            ...call,
-            id: id || call.id,
-            name: name || call.name,
-            arguments: call.arguments + (argumentsFragment ?? ''),
-            status: call.status === 'pending' ? 'running' : call.status
-        }
-        : call);
+	if (!Number.isSafeInteger(index) || index < 0) {
+		return [...calls];
+	}
+	const existingIndex = calls.findIndex((call) => call.index === index);
+	if (existingIndex < 0) {
+		return [...calls, {
+			index,
+			id: id || `tc-${index}`,
+			name: name || 'unknown',
+			arguments: argumentsFragment ?? '',
+			status: 'running',
+			startedAt
+		}];
+	}
+	return calls.map((call, position) => position === existingIndex
+		? {
+			...call,
+			id: id || call.id,
+			name: name || call.name,
+			arguments: call.arguments + (argumentsFragment ?? ''),
+			status: call.status === 'pending' ? 'running' : call.status
+		}
+		: call);
 }
