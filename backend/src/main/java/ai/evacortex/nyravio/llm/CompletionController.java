@@ -35,8 +35,10 @@ import reactor.core.publisher.SignalType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
@@ -72,6 +74,22 @@ public class CompletionController {
         this.projectAccessPolicy = projectAccessPolicy;
         this.managedHistory = managedHistory;
         this.attachments = attachments;
+    }
+
+    /**
+     * Explicit cancellation is idempotent and owner-scoped. The reply is sent
+     * only AFTER the managed conversation rollback transaction commits.
+     * It provides a reliable frontend reconciliation boundary after SSE abort.
+     */
+    @PostMapping("/api/chat/turns/{requestId}/cancel")
+    public ResponseEntity<Void> cancelTurn(@PathVariable String requestId,
+                                           HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(401).build();
+        }
+        managedHistory.finishTurn(requestId, claims.tenantId(), claims.subject(), false);
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping(
