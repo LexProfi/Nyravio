@@ -152,6 +152,13 @@ public class CompletionController {
                             }
                         }
                     })
+                    // A silent EOF is not a valid successful completion. Emit
+                    // an SSE error instead of [DONE] for a response that was
+                    // deliberately not committed to the managed transcript.
+                    .concatWith(Flux.defer(() -> terminalFinishReceived.get()
+                            ? Flux.<StreamEvent>empty()
+                            : Flux.<StreamEvent>error(new IllegalStateException(
+                                    "Provider stream ended without a final completion status"))))
                     .doOnComplete(() -> managedHistory.finishTurn(managedRequestId,
                             claims.tenantId(), claims.subject(),
                             terminalFinishReceived.get() && !providerFailed.get()))
