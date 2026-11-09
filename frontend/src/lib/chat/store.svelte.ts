@@ -319,6 +319,9 @@ async function sendMessage(
 	function finalizeStream() {
 		if (finalized) return;
 		finalized = true;
+		// The server emitted [DONE] after the durable answer commit. Stop
+		// must no longer cancel this request while UI reconciliation runs.
+		abortController = null;
 		const completedToolCalls = streamingToolCalls.map((tc) => ({
 			...tc,
 			status: tc.status === 'failed' ? tc.status : ('completed' as const),
@@ -734,6 +737,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	function finalizeRegeneration() {
 		if (finalized) return;
 		finalized = true;
+		abortController = null;
 		const completedToolCalls = streamingToolCalls.map((tc) => ({
 			...tc,
 			status: tc.status === 'failed' ? tc.status : ('completed' as const),
