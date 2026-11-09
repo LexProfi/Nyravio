@@ -103,8 +103,20 @@ public class ManagedConversationHistoryService {
             operations.save(active.get());
         }
 
-        List<ChatMessage> live = messageRepository
-                .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(threadId);
+        List<ChatMessage> live;
+        if (targetMessageId == null || targetMessageId.isBlank()) {
+            // The normal hot path must not load an unbounded full transcript.
+            var newest = messageRepository
+                    .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
+                            threadId, PageRequest.of(0, MAX_HISTORY_MESSAGES));
+            live = new ArrayList<>(newest.getContent());
+            Collections.reverse(live);
+        } else {
+            // Historical branch operations may target a message outside the
+            // recent window. Locate that exact server-owned message.
+            live = messageRepository
+                    .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(threadId);
+        }
         String actualHead = live.isEmpty() ? null : live.getLast().getId();
         if (!java.util.Objects.equals(expectedHeadId, actualHead)) {
             throw new IllegalStateException("Conversation changed; reload it before sending");
