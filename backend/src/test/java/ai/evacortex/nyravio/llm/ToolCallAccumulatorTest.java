@@ -147,6 +147,18 @@ class ToolCallAccumulatorTest {
         acc.observe(new StreamEvent.FinishEvent(
                 FinishReason.STOP, null));
 
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.hasToolCalls()).isFalse();
+    }
+
+    @Test
+    void truncatedProviderToolCallCannotBeAcceptedAsOrdinaryTextAnswer() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(4);
+        acc.observe(new StreamEvent.ToolCallDelta(
+                0, "id", "delete_file", "{\"path\":"));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.LENGTH, null));
+
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
         assertThat(acc.hasToolCalls()).isFalse();
     }
 
