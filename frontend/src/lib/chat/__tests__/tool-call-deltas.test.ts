@@ -24,8 +24,11 @@ describe('mergeToolCallDelta', () => {
 		const complete = mergeToolCallDelta(early, 0, 'call_42', 'search', '"hello"}', 200);
 		expect(complete).toHaveLength(1);
 		expect(complete[0]).toMatchObject({
-			index: 0, id: 'call_42', name: 'search',
-			arguments: '{"q":"hello"}', startedAt: 100
+			index: 0,
+			id: 'call_42',
+			name: 'search',
+			arguments: '{"q":"hello"}',
+			startedAt: 100
 		});
 		expect(early[0].id).toBe('tc-0'); // input remains immutable
 	});
