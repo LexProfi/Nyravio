@@ -112,9 +112,23 @@ public final class ToolCallAccumulator {
         }
 
         if (delta.toolCallId() != null) {
+            // The provider may supply a tool ID late, but it cannot replace
+            // an already established identity with a different one.
+            if (slot.toolCallId != null
+                    && !slot.toolCallId.equals(delta.toolCallId())) {
+                invalidToolCallSeen = true;
+                return;
+            }
             slot.toolCallId = delta.toolCallId();
         }
         if (delta.name() != null) {
+            if (slot.name != null && !slot.name.equals(delta.name())) {
+                // The same index must never switch to a different tool once
+                // arguments have been streamed; this can invoke a wrong
+                // side-effect handler with the previous tool's arguments.
+                invalidToolCallSeen = true;
+                return;
+            }
             slot.name = delta.name();
         }
         if (delta.argumentFragment() != null) {
