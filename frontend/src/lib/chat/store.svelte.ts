@@ -60,6 +60,7 @@ let activeTaskState: string | null = $state(null);
 let taskSteps: TaskStepInfo[] = $state([]);
 let followUpSuggestions: string[] = $state([]);
 let abortController: AbortController | null = null;
+let activeManagedRequestId: string | null = null;
 let titleUpdateSubscribed = false;
 let titleUpdateUnsubscribe: (() => void) | null = null;
 let suggestionsUnsubscribe: (() => void) | null = null;
@@ -305,6 +306,7 @@ async function sendMessage(
 	lastSentThreadId = targetThreadId;
 	lastSentFileIds = fileIds;
 	lastSentExpectedHeadId = expectedHeadId;
+	activeManagedRequestId = auxiliaryFields.request_id;
 	lastSentBranch = branch ?? null;
 	lastRegenerateMessageId = null;
 	lastAttemptHadToolActivity = false;
@@ -348,6 +350,7 @@ async function sendMessage(
 		void loadMessages(capturedThreadId, true).finally(() => {
 			isStreaming = false;
 			abortController = null;
+			activeManagedRequestId = null;
 		});
 		const thread = threads.find((t) => t.id === capturedThreadId);
 		if (!thread?.title) {
@@ -513,6 +516,7 @@ async function sendMessage(
 			void loadMessages(capturedThreadId, true).finally(() => {
 				isStreaming = false;
 				abortController = null;
+				activeManagedRequestId = null;
 			});
 		}
 	};
@@ -705,6 +709,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	isStreaming = true;
 	abortController = new AbortController();
 	lastRegenerateMessageId = messageId;
+	activeManagedRequestId = request.auxiliary_fields?.request_id ?? null;
 	lastAttemptHadToolActivity = false;
 
 	let finalized = false;
@@ -879,6 +884,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			void loadMessages(capturedThreadId, true).finally(() => {
 				isStreaming = false;
 				abortController = null;
+				activeManagedRequestId = null;
 			});
 		}
 	};
@@ -1003,6 +1009,7 @@ function clearOnLogout(): void {
 	activeTaskId = null;
 	activeTaskState = null;
 	taskSteps = [];
+	activeManagedRequestId = null;
 	threads = [];
 	archivedThreads = [];
 	activeThreadId = null;
