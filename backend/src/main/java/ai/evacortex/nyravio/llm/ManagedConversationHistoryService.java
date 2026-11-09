@@ -172,6 +172,7 @@ public class ManagedConversationHistoryService {
         }
 
         List<String> replacedMessageIds = new ArrayList<>();
+        List<String> inheritedEditFileIds = List.of();
         if (edit || regenerate) {
             int targetIndex = -1;
             for (int i = 0; i < live.size(); i++) {
@@ -188,6 +189,16 @@ public class ManagedConversationHistoryService {
                     || regenerate && targetRole != MessageRole.ASSISTANT
                             && targetRole != MessageRole.USER) {
                 throw new IllegalArgumentException("Branch target has the wrong message role");
+            }
+            if (edit && (fileIds == null || fileIds.isEmpty())
+                    && messageAttachments != null) {
+                // The edit UI changes only the user's text. Carry forward the
+                // original server-owned attachments unless replacements were
+                // explicitly supplied; otherwise edited document questions
+                // silently lose their evidence.
+                inheritedEditFileIds = messageAttachments
+                        .findAllByIdMessageIdOrderByDisplayOrderAsc(targetMessageId)
+                        .stream().map(MessageAttachment::getFileId).toList();
             }
             int cutoff = targetIndex;
             if (regenerate) {
@@ -212,7 +223,9 @@ public class ManagedConversationHistoryService {
             live = new ArrayList<>(live.subList(0, cutoff));
         }
 
-        List<String> restoredFileIds = List.of();
+        List<String> restoredFileIds = inheritedEditFileIds;
+        List<String> effectiveFileIds = inheritedEditFileIds.isEmpty()
+                ? fileIds : inheritedEditFileIds;
         ChatMessage persistedUser = null;
         if (!regenerate) {
             if (content == null || content.isBlank()) {
@@ -221,12 +234,12 @@ public class ManagedConversationHistoryService {
             persistedUser = messageService.createMessage(threadId, tenantId, ownerId,
                     MessageRole.USER, content, null, null, null, null, null,
                     null, null, null);
-            if (fileIds != null && !fileIds.isEmpty()) {
+            if (effectiveFileIds != null && !effectiveFileIds.isEmpty()) {
                 if (fileUploads == null || messageAttachments == null) {
                     throw new IllegalStateException("Attachment persistence is unavailable");
                 }
-                Set<String> ids = new LinkedHashSet<>(fileIds);
-                if (ids.size() != fileIds.size() || ids.contains(null)
+                Set<String> ids = new LinkedHashSet<>(effectiveFileIds);
+                if (ids.size() != effectiveFileIds.size() || ids.contains(null)
                         || ids.stream().anyMatch(String::isBlank)) {
                     throw new IllegalArgumentException("Duplicate or invalid attachment ID");
                 }
