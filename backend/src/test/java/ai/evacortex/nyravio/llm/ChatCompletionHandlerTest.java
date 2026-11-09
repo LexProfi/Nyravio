@@ -96,6 +96,31 @@ class ChatCompletionHandlerTest {
     }
 
     @Test
+    void secondSubscriptionCannotReplayStatefulCompletionOrItsTools() {
+        ChatCompletionRequest request = requestWithChatId("Hello");
+        stubUserMessageCreation();
+        stubAssistantMessageCreation();
+
+        Flux<StreamEvent> wrapped = handler.wrapWithPersistence(
+                Flux.just(new StreamEvent.ContentDelta("Answer"),
+                        new StreamEvent.FinishEvent(FinishReason.STOP, null)),
+                request, TENANT_ID, OWNER_ID);
+
+        StepVerifier.create(wrapped)
+                .expectNextCount(2)
+                .verifyComplete();
+        StepVerifier.create(wrapped)
+                .expectErrorMatches(error -> error instanceof IllegalStateException
+                        && error.getMessage().contains("subscribed twice"))
+                .verify();
+
+        org.mockito.Mockito.verify(messageService,
+                org.mockito.Mockito.times(2)).createMessage(
+                any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
     void userMessagePersistedBeforeStream() {
         ChatCompletionRequest request = requestWithChatId("Tell me about Java");
         stubUserMessageCreation();
