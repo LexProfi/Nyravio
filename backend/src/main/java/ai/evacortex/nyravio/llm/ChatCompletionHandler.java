@@ -75,6 +75,12 @@ public class ChatCompletionHandler {
     private final EventPublisher eventPublisher;
     private final ToolExecutionProperties toolExecutionProperties;
     private TransactionTemplate persistenceTransaction;
+    private ManagedConversationHistoryService managedHistory;
+
+    @Autowired
+    public void configureManagedHistory(ManagedConversationHistoryService history) {
+        this.managedHistory = history;
+    }
 
     /** Spring supplies the transaction boundary; tests constructing the handler directly
      * may omit it when they mock persistence. */
@@ -121,6 +127,8 @@ public class ChatCompletionHandler {
                     || "true".equals(request.auxiliaryFields().get(
                         "nyravio.prepared_user_persisted")));
         String modelId = request.modelIdentifier();
+        String managedRequestId = request.auxiliaryFields() == null ? null
+                : request.auxiliaryFields().get("nyravio.request_id");
         List<String> fileIds = extractFileIds(request);
         ResponseAccumulator accumulator = new ResponseAccumulator();
         ToolHistoryCollector toolCollector = new ToolHistoryCollector(
@@ -163,6 +171,14 @@ public class ChatCompletionHandler {
                                     ownerId, modelId);
                             persistArtifacts(accumulator, chatId, tenantId,
                                     ownerId, messageId);
+                            // Commit the assistant, tool outputs, artifacts and
+                            // request success as ONE database transaction.
+                            // A late SSE cancellation cannot undo a committed
+                            // answer or reveal a partly published branch.
+                            if (managedRequestId != null && managedHistory != null) {
+                                managedHistory.finishTurn(managedRequestId,
+                                        tenantId, ownerId, true);
+                            }
                         };
                         if (persistenceTransaction != null) {
                             // One rollback boundary for assistant, tool history and artifacts.
@@ -171,15 +187,22 @@ public class ChatCompletionHandler {
                             persistFinal.run();
                         }
                         // Title and suggestions are not part of the durability gate.
-                        VIRTUAL_EXECUTOR.submit(() -> {
-                            TenantContext.set(tenantId);
-                            try {
-                                triggerAutoTitleIfNeeded(chatId, tenantId, ownerId, modelId);
-                                triggerFollowUpSuggestions(chatId, tenantId, ownerId, modelId);
-                            } finally {
-                                TenantContext.clear();
-                            }
-                        });
+                        try {
+                            VIRTUAL_EXECUTOR.submit(() -> {
+                                TenantContext.set(tenantId);
+                                try {
+                                    triggerAutoTitleIfNeeded(chatId, tenantId, ownerId, modelId);
+                                    triggerFollowUpSuggestions(chatId, tenantId, ownerId, modelId);
+                                } finally {
+                                    TenantContext.clear();
+                                }
+                            });
+                        } catch (RuntimeException e) {
+                            // Metadata enrichment is best-effort. Do not emit a
+                            // false stream failure after the answer committed.
+                            log.warn("Post-completion enrichment unavailable: {}",
+                                    e.getMessage());
+                        }
                     } finally {
                         TenantContext.clear();
                     }
