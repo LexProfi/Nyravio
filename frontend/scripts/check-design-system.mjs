@@ -97,12 +97,12 @@ const files = [
 	'src/routes/(app)/chat/[id]/+page.svelte'
 ];
 
-const globals = new Set([...tokens.matchAll(/--[\w-]+(?=\\s*:)/g)].map(([name]) => name));
+const globals = new Set([...tokens.matchAll(/--[\w-]+(?=\s*:)/g)].map(([name]) => name));
 for (const file of files) {
 	const source = read(file);
 	const styles = source.includes('<style>') ? source.slice(source.indexOf('<style>')) : '';
-	const local = new Set([...styles.matchAll(/--[\w-]+(?=\\s*:)/g)].map(([name]) => name));
-	for (const [, name] of styles.matchAll(/var\\((--[\w-]+)/g)) {
+	const local = new Set([...styles.matchAll(/--[\w-]+(?=\s*:)/g)].map(([name]) => name));
+	for (const [, name] of styles.matchAll(/var\((--[\w-]+)/g)) {
 		if (!/^(--color-|--font-|--space-|--radius-|--tracking-|--shadow-|--duration-|--ease-|--z-|--line-height-|--leading-)/.test(name)) continue;
 		assert(globals.has(name) || local.has(name), `${file}: undefined ${name}`);
 	}
