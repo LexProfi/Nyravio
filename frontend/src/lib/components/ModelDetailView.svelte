@@ -206,7 +206,7 @@
 		font-weight: var(--font-weight-medium);
 		color: var(--color-text-tertiary);
 		text-transform: uppercase;
-		letter-spacing: var(--letter-spacing-wide);
+		letter-spacing: var(--tracking-wide);
 	}
 
 	.capability-list {
@@ -247,7 +247,7 @@
 	}
 
 	.personal-default-indicator {
-		color: var(--color-success);
+		color: var(--color-feedback-success-fg);
 	}
 
 	.set-default-link {
@@ -282,7 +282,7 @@
 		border: none;
 		border-radius: var(--radius-md);
 		background: var(--color-accent-base);
-		color: var(--color-accent-contrast);
+		color: var(--color-accent-text);
 		font-family: var(--font-sans);
 		font-size: var(--font-size-sm);
 		font-weight: var(--font-weight-medium);
