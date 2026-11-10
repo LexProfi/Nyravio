@@ -1230,7 +1230,7 @@
 
 	.save-btn {
 		background: var(--color-accent-base);
-		color: var(--color-text-on-accent);
+		color: var(--color-accent-text);
 		border-color: var(--color-accent-base);
 	}
 
