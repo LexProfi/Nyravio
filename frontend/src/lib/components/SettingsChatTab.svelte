@@ -23,6 +23,7 @@
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import Spinner from './Spinner.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
+	import SettingsRadioGroup from './SettingsRadioGroup.svelte';
 
 	let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 	let pendingUpdate: Record<string, unknown> | null = null;
@@ -216,70 +217,37 @@
 		<fieldset class="settings-section">
 			<legend class="section-label">Verbosity</legend>
 			<p class="section-description">How detailed should responses be?</p>
-			<div class="radio-group" role="radiogroup" aria-label="Verbosity">
-				{#each [{ value: 'CONCISE', label: 'Concise', desc: 'Short, to-the-point responses' }, { value: 'BALANCED', label: 'Balanced', desc: 'Default level of detail' }, { value: 'DETAILED', label: 'Detailed', desc: 'Thorough explanations and examples' }] as option (option.value)}
-					<label class="radio-option" class:selected={prefs.verbosity === option.value}>
-						<input
-							type="radio"
-							name="verbosity"
-							value={option.value}
-							checked={prefs.verbosity === option.value}
-							onchange={() => handleVerbosityChange(option.value as Verbosity)}
-						/>
-						<span class="radio-indicator"></span>
-						<span class="radio-content">
-							<span class="radio-label">{option.label}</span>
-							<span class="radio-desc">{option.desc}</span>
-						</span>
-					</label>
-				{/each}
-			</div>
+			<SettingsRadioGroup
+			name="verbosity"
+			label="Verbosity"
+			value={prefs.verbosity}
+			options={[{ value: 'CONCISE', label: 'Concise', desc: 'Short, to-the-point responses' }, { value: 'BALANCED', label: 'Balanced', desc: 'Default level of detail' }, { value: 'DETAILED', label: 'Detailed', desc: 'Thorough explanations and examples' }]}
+			onchange={(value) => handleVerbosityChange(value as Verbosity)}
+		/>
 		</fieldset>
 
 		<fieldset class="settings-section">
 			<legend class="section-label">Formality</legend>
 			<p class="section-description">What tone should the AI use?</p>
-			<div class="radio-group" role="radiogroup" aria-label="Formality">
-				{#each [{ value: 'CASUAL', label: 'Casual', desc: 'Conversational and friendly' }, { value: 'NEUTRAL', label: 'Neutral', desc: 'Default natural tone' }, { value: 'FORMAL', label: 'Formal', desc: 'Professional and structured' }] as option (option.value)}
-					<label class="radio-option" class:selected={prefs.formality === option.value}>
-						<input
-							type="radio"
-							name="formality"
-							value={option.value}
-							checked={prefs.formality === option.value}
-							onchange={() => handleFormalityChange(option.value as Formality)}
-						/>
-						<span class="radio-indicator"></span>
-						<span class="radio-content">
-							<span class="radio-label">{option.label}</span>
-							<span class="radio-desc">{option.desc}</span>
-						</span>
-					</label>
-				{/each}
-			</div>
+			<SettingsRadioGroup
+			name="formality"
+			label="Formality"
+			value={prefs.formality}
+			options={[{ value: 'CASUAL', label: 'Casual', desc: 'Conversational and friendly' }, { value: 'NEUTRAL', label: 'Neutral', desc: 'Default natural tone' }, { value: 'FORMAL', label: 'Formal', desc: 'Professional and structured' }]}
+			onchange={(value) => handleFormalityChange(value as Formality)}
+		/>
 		</fieldset>
 
 		<fieldset class="settings-section">
 			<legend class="section-label">Code style</legend>
 			<p class="section-description">How should code responses be formatted?</p>
-			<div class="radio-group" role="radiogroup" aria-label="Code style">
-				{#each [{ value: 'MINIMAL', label: 'Minimal', desc: 'Omit comments unless requested' }, { value: 'STANDARD', label: 'Standard', desc: 'Default code formatting' }, { value: 'VERBOSE', label: 'Verbose', desc: 'Include thorough comments' }] as option (option.value)}
-					<label class="radio-option" class:selected={prefs.codeStyle === option.value}>
-						<input
-							type="radio"
-							name="codeStyle"
-							value={option.value}
-							checked={prefs.codeStyle === option.value}
-							onchange={() => handleCodeStyleChange(option.value as CodeStyle)}
-						/>
-						<span class="radio-indicator"></span>
-						<span class="radio-content">
-							<span class="radio-label">{option.label}</span>
-							<span class="radio-desc">{option.desc}</span>
-						</span>
-					</label>
-				{/each}
-			</div>
+			<SettingsRadioGroup
+			name="codeStyle"
+			label="Code style"
+			value={prefs.codeStyle}
+			options={[{ value: 'MINIMAL', label: 'Minimal', desc: 'Omit comments unless requested' }, { value: 'STANDARD', label: 'Standard', desc: 'Default code formatting' }, { value: 'VERBOSE', label: 'Verbose', desc: 'Include thorough comments' }]}
+			onchange={(value) => handleCodeStyleChange(value as CodeStyle)}
+		/>
 		</fieldset>
 
 		<fieldset class="settings-section">
@@ -408,96 +376,6 @@
 		color: var(--color-feedback-warning-fg);
 	}
 
-	.radio-group {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-1_5);
-	}
-
-	.radio-option {
-		display: flex;
-		align-items: flex-start;
-		gap: var(--space-3);
-		padding: var(--space-2_5) var(--space-3);
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-md);
-		cursor: pointer;
-		transition:
-			border-color var(--duration-fast) var(--ease-out),
-			background-color var(--duration-fast) var(--ease-out);
-	}
-
-	.radio-option:hover {
-		border-color: var(--color-border-default);
-		background: var(--color-state-hover-bg);
-	}
-
-	.radio-option.selected {
-		border-color: var(--color-accent);
-		background: var(--color-accent-subtle-bg);
-	}
-
-	.radio-option input[type='radio'] {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		padding: 0;
-		margin: -1px;
-		overflow: hidden;
-		clip: rect(0, 0, 0, 0);
-		white-space: nowrap;
-		border: 0;
-	}
-
-	.radio-option:has(input:focus-visible) {
-		outline: 2px solid var(--color-border-focus);
-		outline-offset: 2px;
-	}
-
-	.radio-indicator {
-		flex-shrink: 0;
-		width: var(--space-4);
-		height: var(--space-4);
-		border-radius: var(--radius-full);
-		border: 2px solid var(--color-border-default);
-		margin-top: var(--space-0_5);
-		position: relative;
-		transition:
-			border-color var(--duration-fast) var(--ease-out),
-			background-color var(--duration-fast) var(--ease-out);
-	}
-
-	.radio-option.selected .radio-indicator {
-		border-color: var(--color-accent);
-	}
-
-	.radio-option.selected .radio-indicator::after {
-		content: '';
-		position: absolute;
-		top: 3px;
-		left: 3px;
-		width: calc(var(--space-4) - 10px);
-		height: calc(var(--space-4) - 10px);
-		border-radius: var(--radius-full);
-		background: var(--color-accent);
-	}
-
-	.radio-content {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-0_5);
-	}
-
-	.radio-label {
-		font-size: var(--font-size-sm);
-		font-weight: var(--font-weight-medium);
-		color: var(--color-text-primary);
-	}
-
-	.radio-desc {
-		font-size: var(--font-size-xs);
-		color: var(--color-text-tertiary);
-	}
 
 	.language-input {
 		max-width: 200px;
