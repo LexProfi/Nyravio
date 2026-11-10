@@ -583,7 +583,7 @@
 
 	.toolbar-btn.active {
 		background: var(--color-accent-subtle-bg);
-		color: var(--color-accent-text);
+		color: var(--color-accent-emphasis);
 	}
 
 	.heading-btn {
@@ -630,7 +630,7 @@
 	}
 
 	.heading-menu-item.active {
-		color: var(--color-accent-text);
+		color: var(--color-accent-emphasis);
 		font-weight: var(--font-weight-medium);
 	}
 

@@ -703,7 +703,7 @@
 		flex-direction: column;
 		align-items: center;
 		gap: var(--space-2);
-		color: var(--color-accent-text);
+		color: var(--color-accent-emphasis);
 		font-size: var(--font-size-lg);
 		font-weight: var(--font-weight-medium);
 	}

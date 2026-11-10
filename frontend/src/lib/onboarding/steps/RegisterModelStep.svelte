@@ -317,7 +317,7 @@
 	.suggestion-chip.active {
 		border-color: var(--color-accent);
 		background: var(--color-accent-subtle-bg);
-		color: var(--color-accent-text);
+		color: var(--color-accent-emphasis);
 	}
 
 	.suggestion-chip:focus-visible {

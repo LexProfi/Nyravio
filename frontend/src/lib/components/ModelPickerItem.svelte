@@ -363,7 +363,7 @@
 
 	.personal-default-label {
 		font-size: var(--font-size-xs);
-		color: var(--color-success);
+		color: var(--color-feedback-success-fg);
 		font-weight: var(--font-weight-medium);
 	}
 
@@ -388,7 +388,7 @@
 	}
 
 	.set-default-btn:hover {
-		color: var(--color-success);
+		color: var(--color-feedback-success-fg);
 	}
 
 	.set-default-btn:focus-visible {
