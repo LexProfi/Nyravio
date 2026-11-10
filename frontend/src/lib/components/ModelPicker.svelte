@@ -763,7 +763,7 @@
 		padding: 0 var(--space-1);
 		background: var(--color-accent-subtle-bg);
 		border-radius: var(--radius-full);
-		letter-spacing: var(--letter-spacing-wide);
+		letter-spacing: var(--tracking-wide);
 		text-transform: uppercase;
 		line-height: 1.5;
 	}
@@ -994,7 +994,7 @@
 		font-weight: var(--font-weight-medium);
 		color: var(--color-text-tertiary);
 		text-transform: uppercase;
-		letter-spacing: var(--letter-spacing-wide);
+		letter-spacing: var(--tracking-wide);
 		user-select: none;
 	}
 
