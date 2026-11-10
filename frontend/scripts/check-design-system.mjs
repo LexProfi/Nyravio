@@ -23,7 +23,7 @@ assert(themeMap.length >= 59, `Unexpected Tailwind theme binding count: ${themeM
 for (const [, publicName, sourceName] of themeMap) {
 	assert(sourceName === `--nyr-${publicName.slice(2)}`, `Wrong theme source for ${publicName}`);
 	assert(tokens.includes(`${publicName}: var(${sourceName});`), `Missing public token: ${publicName}`);
-	assert(new RegExp(`\\b${sourceName}:\\s*[^;]+;`).test(tokens), `Missing source: ${sourceName}`);
+	assert(tokens.split('\n').some((line) => line.trim().startsWith(`${sourceName}:`)), `Missing source: ${sourceName}`);
 }
 
 for (const css of [app, tokens]) {
