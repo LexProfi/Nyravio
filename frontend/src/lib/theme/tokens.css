@@ -217,6 +217,9 @@
 	--space-20: 5rem;
 	--space-24: 6rem;
 
+	/* Shared reading and composer measure: consistent across all chat states. */
+	--chat-content-width: 48rem;
+
 	--radius-sm: 0.25rem;
 	--radius-md: 0.5rem;
 	--radius-lg: 0.75rem;

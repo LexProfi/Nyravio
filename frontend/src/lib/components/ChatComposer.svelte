@@ -584,6 +584,8 @@
 	.composer {
 		display: flex;
 		flex-direction: column;
+		position: relative;
+		min-width: 0;
 	}
 
 	.composer.disabled {
@@ -593,8 +595,18 @@
 	.composer-row {
 		display: flex;
 		align-items: flex-end;
-		gap: var(--space-2);
-		padding: var(--space-3) var(--space-4);
+		gap: var(--space-1_5);
+		padding: var(--space-1_5) var(--space-2);
+		background: var(--color-surface-elevated);
+		border: 1px solid var(--color-border-default);
+		border-radius: var(--radius-xl);
+		box-shadow: var(--shadow-sm);
+		transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+	}
+
+	.composer-row:focus-within {
+		border-color: var(--color-border-focus);
+		box-shadow: 0 0 0 1px var(--color-border-focus);
 	}
 
 	.composer-input {
@@ -617,19 +629,16 @@
 	textarea {
 		width: 100%;
 		min-height: var(--space-10);
-		padding: var(--space-2_5) var(--space-3);
-		border: 1px solid var(--color-border-default);
-		border-radius: var(--radius-lg);
-		background: var(--color-surface-elevated);
+		padding: var(--space-2_5) var(--space-2);
+		border: 0;
+		border-radius: var(--radius-md);
+		background: transparent;
 		color: var(--color-text-primary);
 		font-family: var(--font-sans);
 		font-size: var(--font-size-base);
 		line-height: var(--line-height-normal);
 		resize: none;
 		overflow-y: auto;
-		transition:
-			border-color var(--duration-fast) var(--ease-out),
-			box-shadow var(--duration-fast) var(--ease-out);
 	}
 
 	textarea.has-ghost-text {
@@ -644,8 +653,7 @@
 
 	textarea:focus {
 		outline: none;
-		border-color: var(--color-border-focus);
-		box-shadow: 0 0 0 1px var(--color-border-focus);
+		box-shadow: none;
 	}
 
 	.composer-actions {
@@ -813,10 +821,16 @@
 
 	/* Slash-command overlay */
 	.slash-overlay {
-		position: relative;
-		max-height: 20rem;
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: calc(100% + var(--space-2));
+		z-index: var(--z-dropdown);
+		max-height: min(20rem, 45dvh);
 		overflow-y: auto;
-		border-bottom: 1px solid var(--color-border-default);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-lg);
+		box-shadow: var(--shadow-lg);
 		background: var(--color-surface-elevated);
 	}
 
@@ -1079,8 +1093,7 @@
 	}
 
 	@media (max-width: 767px) {
-		.composer-row {
-			padding: var(--space-2) var(--space-3);
-		}
+		.composer-row { padding: var(--space-1_5); }
+		.attach-btn, .web-search-btn, .send-btn, .stop-btn { width: var(--space-10); height: var(--space-10); }
 	}
 </style>
