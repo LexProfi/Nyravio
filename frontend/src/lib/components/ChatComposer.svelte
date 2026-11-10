@@ -744,7 +744,7 @@
 
 	.send-btn {
 		background: var(--color-accent-base);
-		color: var(--color-text-inverse);
+		color: var(--color-accent-text);
 	}
 
 	.send-btn:hover:not(:disabled) {
@@ -768,7 +768,7 @@
 
 	.stop-btn {
 		background: var(--color-interactive-destructive);
-		color: var(--color-text-inverse);
+		color: var(--color-accent-text);
 	}
 
 	.stop-btn:hover {
@@ -873,7 +873,7 @@
 		color: oklch(0.35 0.08 200);
 	}
 
-	:global([data-theme='dark']) .slash-badge-project {
+	:global(:root.dark) .slash-badge-project {
 		background: oklch(0.28 0.04 200);
 		color: oklch(0.78 0.06 200);
 	}
@@ -883,7 +883,7 @@
 		color: oklch(0.35 0.1 250);
 	}
 
-	:global([data-theme='dark']) .slash-badge-tenant {
+	:global(:root.dark) .slash-badge-tenant {
 		background: oklch(0.28 0.06 250);
 		color: oklch(0.78 0.08 250);
 	}
@@ -1071,7 +1071,7 @@
 	.variable-form-submit {
 		border: none;
 		background: var(--color-accent-base);
-		color: var(--color-text-inverse);
+		color: var(--color-accent-text);
 	}
 
 	.variable-form-submit:hover {

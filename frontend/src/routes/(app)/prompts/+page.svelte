@@ -645,7 +645,7 @@
 		color: oklch(0.35 0.08 200);
 	}
 
-	:global([data-theme='dark']) .badge-project {
+	:global(:root.dark) .badge-project {
 		background: oklch(0.28 0.04 200);
 		color: oklch(0.78 0.06 200);
 	}
@@ -655,7 +655,7 @@
 		color: oklch(0.35 0.1 250);
 	}
 
-	:global([data-theme='dark']) .badge-tenant {
+	:global(:root.dark) .badge-tenant {
 		background: oklch(0.28 0.06 250);
 		color: oklch(0.78 0.08 250);
 	}
@@ -665,7 +665,7 @@
 		color: oklch(0.4 0.12 80);
 	}
 
-	:global([data-theme='dark']) .badge-featured {
+	:global(:root.dark) .badge-featured {
 		background: oklch(0.3 0.06 80);
 		color: oklch(0.82 0.08 80);
 	}
