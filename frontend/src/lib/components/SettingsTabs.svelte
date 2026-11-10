@@ -86,6 +86,8 @@
 <style>
 	.settings-tabs {
 		display: flex;
+		overflow-x: auto;
+		scrollbar-width: thin;
 		gap: var(--space-1);
 		border-bottom: 1px solid var(--color-border-subtle);
 		margin-bottom: var(--space-6);
@@ -96,6 +98,8 @@
 	}
 
 	.tab-button {
+		flex-shrink: 0;
+		white-space: nowrap;
 		padding: var(--space-2_5) var(--space-4);
 		border: none;
 		background: none;
