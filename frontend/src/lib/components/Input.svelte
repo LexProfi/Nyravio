@@ -152,6 +152,7 @@
 
 	.input-field {
 		flex: 1;
+		min-width: 0;
 		height: var(--space-10);
 		padding: 0 var(--space-3);
 		background: transparent;

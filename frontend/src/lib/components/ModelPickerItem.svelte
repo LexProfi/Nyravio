@@ -266,7 +266,7 @@
 
 	.picker-item.active {
 		background: var(--color-accent-subtle-bg);
-		color: var(--color-accent);
+		color: var(--color-accent-emphasis);
 	}
 
 	.picker-item:focus-visible {
@@ -310,7 +310,7 @@
 		width: 24px;
 		height: 24px;
 		border-radius: var(--radius-sm);
-		color: var(--color-text-disabled);
+		color: var(--color-text-tertiary);
 		cursor: pointer;
 		transition:
 			color var(--duration-fast) var(--ease-out),
@@ -413,8 +413,7 @@
 	}
 
 	.active .item-desc {
-		color: var(--color-accent);
-		opacity: 0.7;
+		color: var(--color-text-secondary);
 	}
 
 	.item-meta-row {
@@ -429,7 +428,7 @@
 	}
 
 	.cost-tier-badge {
-		font-size: 10px;
+		font-size: var(--font-size-xs);
 		color: var(--color-text-secondary);
 		padding: 1px var(--space-1);
 		background: var(--color-surface-sunken);
@@ -442,6 +441,10 @@
 		flex-wrap: wrap;
 		gap: var(--space-1);
 		margin-top: var(--space-0_5);
+	}
+
+	@media (hover: none) {
+		.set-default-btn { opacity: 1; }
 	}
 
 	@media (prefers-reduced-motion: reduce) {

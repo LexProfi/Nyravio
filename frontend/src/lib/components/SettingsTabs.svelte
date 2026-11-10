@@ -53,6 +53,7 @@
 			onchange(enabledTabs[nextIndex].id);
 			const el = document.getElementById(`tab-${enabledTabs[nextIndex].id}`);
 			el?.focus();
+			el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 		}
 	}
 </script>
@@ -101,6 +102,7 @@
 		flex-shrink: 0;
 		white-space: nowrap;
 		padding: var(--space-2_5) var(--space-4);
+		min-height: var(--space-11);
 		border: none;
 		background: none;
 		font-family: var(--font-sans);
@@ -121,8 +123,8 @@
 	}
 
 	.tab-button.active {
-		color: var(--color-accent);
-		border-bottom-color: var(--color-accent);
+		color: var(--color-accent-emphasis);
+		border-bottom-color: var(--color-accent-emphasis);
 	}
 
 	.tab-button:disabled {

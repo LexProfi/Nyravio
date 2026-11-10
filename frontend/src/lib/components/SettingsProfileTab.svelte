@@ -202,7 +202,7 @@
 
 	.field-hint {
 		font-size: var(--font-size-xs);
-		color: var(--color-text-disabled);
+		color: var(--color-text-tertiary);
 	}
 
 	.field-value {

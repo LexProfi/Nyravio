@@ -648,7 +648,7 @@
 	}
 
 	textarea::placeholder {
-		color: var(--color-text-disabled);
+		color: var(--color-text-tertiary);
 	}
 
 	textarea:focus {
@@ -837,7 +837,7 @@
 	.slash-empty {
 		padding: var(--space-3) var(--space-4);
 		font-size: var(--font-size-sm);
-		color: var(--color-text-disabled);
+		color: var(--color-text-tertiary);
 		text-align: center;
 	}
 
@@ -867,7 +867,7 @@
 
 	.slash-item-vars {
 		font-size: 0.6875rem;
-		color: var(--color-text-disabled);
+		color: var(--color-text-tertiary);
 	}
 
 	.slash-item-badge {
@@ -1037,7 +1037,7 @@
 
 	.variable-form-help {
 		font-size: var(--font-size-xs);
-		color: var(--color-text-disabled);
+		color: var(--color-text-tertiary);
 	}
 
 	.variable-form-field input {

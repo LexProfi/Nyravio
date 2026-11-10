@@ -747,11 +747,11 @@
 		background: transparent;
 		color: var(--color-text-primary);
 		font-family: var(--font-sans);
-		font-size: var(--font-size-xs);
+		font-size: var(--font-size-sm);
 		font-weight: var(--font-weight-medium);
 		cursor: pointer;
-		min-height: var(--space-8);
-		max-width: 180px;
+		min-height: var(--space-10);
+		max-width: 220px;
 		transition: background-color var(--duration-fast) var(--ease-out);
 	}
 
@@ -774,9 +774,9 @@
 
 	.auto-badge {
 		flex-shrink: 0;
-		font-size: 9px;
+		font-size: var(--font-size-xs);
 		font-weight: var(--font-weight-semibold);
-		color: var(--color-accent);
+		color: var(--color-accent-emphasis);
 		padding: 0 var(--space-1);
 		background: var(--color-accent-subtle-bg);
 		border-radius: var(--radius-full);
