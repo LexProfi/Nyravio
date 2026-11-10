@@ -16,7 +16,7 @@ const assert = (condition, message) => {
 	if (!condition) errors.push(message);
 };
 
-const themeMap = [...app.matchAll(/^\s*(--[\\w-]+): var\((--nyr-[\\w-]+)\);$/gm)];
+const themeMap = [...app.matchAll(/^\s*(--[\w-]+): var\((--nyr-[\w-]+)\);$/gm)];
 assert(app.includes('@theme inline {'), 'Tailwind theme must use inline semantic aliases');
 assert(themeMap.length >= 59, `Unexpected Tailwind theme binding count: ${themeMap.length}`);
 
@@ -27,7 +27,7 @@ for (const [, publicName, sourceName] of themeMap) {
 }
 
 for (const css of [app, tokens]) {
-	for (const match of css.matchAll(/^\s*(--[\\w-]+): var\(\1\);$/gm)) {
+	for (const match of css.matchAll(/^\s*(--[\w-]+): var\(\1\);$/gm)) {
 		errors.push(`Circular custom property: ${match[1]}`);
 	}
 }
@@ -42,8 +42,8 @@ for (const [, publicName, sourceName] of themeMap) {
 }
 
 function color(section, name) {
-	const escaped = name.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&');
-	const match = section.match(new RegExp(`${escaped}: oklch\\(([\\d.]+) ([\\d.]+) ([\\d.]+)\\)`));
+	const line = section.split('\n').find((entry) => entry.trim().startsWith(`${name}: oklch(`));
+	const match = line?.match(/oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)/);
 	return match ? match.slice(1).map(Number) : null;
 }
 
@@ -97,12 +97,12 @@ const files = [
 	'src/routes/(app)/chat/[id]/+page.svelte'
 ];
 
-const globals = new Set([...tokens.matchAll(/--[\\w-]+(?=\\s*:)/g)].map(([name]) => name));
+const globals = new Set([...tokens.matchAll(/--[\w-]+(?=\\s*:)/g)].map(([name]) => name));
 for (const file of files) {
 	const source = read(file);
 	const styles = source.includes('<style>') ? source.slice(source.indexOf('<style>')) : '';
-	const local = new Set([...styles.matchAll(/--[\\w-]+(?=\\s*:)/g)].map(([name]) => name));
-	for (const [, name] of styles.matchAll(/var\\((--[\\w-]+)/g)) {
+	const local = new Set([...styles.matchAll(/--[\w-]+(?=\\s*:)/g)].map(([name]) => name));
+	for (const [, name] of styles.matchAll(/var\\((--[\w-]+)/g)) {
 		if (!/^(--color-|--font-|--space-|--radius-|--tracking-|--shadow-|--duration-|--ease-|--z-|--line-height-|--leading-)/.test(name)) continue;
 		assert(globals.has(name) || local.has(name), `${file}: undefined ${name}`);
 	}
