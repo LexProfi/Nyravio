@@ -40,10 +40,14 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -71,6 +75,20 @@ public class ChatCompletionHandler {
     private final ArtifactDetectionOperator artifactDetector;
     private final EventPublisher eventPublisher;
     private final ToolExecutionProperties toolExecutionProperties;
+    private TransactionTemplate persistenceTransaction;
+    private ManagedConversationHistoryService managedHistory;
+
+    @Autowired
+    public void configureManagedHistory(ManagedConversationHistoryService history) {
+        this.managedHistory = history;
+    }
+
+    /** Spring supplies the transaction boundary; tests constructing the handler directly
+     * may omit it when they mock persistence. */
+    @Autowired
+    public void configurePersistenceTransaction(PlatformTransactionManager manager) {
+        this.persistenceTransaction = new TransactionTemplate(manager);
+    }
 
     public ChatCompletionHandler(MessageService messageService,
                                  MessageRepository messageRepository,
@@ -104,15 +122,34 @@ public class ChatCompletionHandler {
         }
 
         String userContent = extractLastUserContent(request.messages());
+        boolean priorUserPersisted = request.auxiliaryFields() != null
+                && ("true".equals(request.auxiliaryFields().get(
+                        "nyravio.verified_legacy_prefix"))
+                    || "true".equals(request.auxiliaryFields().get(
+                        "nyravio.prepared_user_persisted")));
         String modelId = request.modelIdentifier();
+        String managedRequestId = request.auxiliaryFields() == null ? null
+                : request.auxiliaryFields().get("nyravio.request_id");
         List<String> fileIds = extractFileIds(request);
         ResponseAccumulator accumulator = new ResponseAccumulator();
         ToolHistoryCollector toolCollector = new ToolHistoryCollector(
                 toolExecutionProperties.maxCallsPerResponse());
+        AtomicBoolean subscribed = new AtomicBoolean(false);
 
         return Flux.defer(() -> {
-                    persistUserMessage(chatId, tenantId, ownerId,
-                            userContent, fileIds);
+                    // An SSE response is a one-shot command, not a replayable
+                    // cold observable. A second subscription would rerun the
+                    // provider/tool loop and corrupt the shared accumulators.
+                    if (!subscribed.compareAndSet(false, true)) {
+                        return Flux.<StreamEvent>error(new IllegalStateException(
+                                "Conversation completion cannot be subscribed twice"));
+                    }
+                    if (!priorUserPersisted) {
+                        persistUserMessage(chatId, tenantId, ownerId,
+                                userContent, fileIds);
+                    }
+                    // Managed turn attachment links were committed atomically
+                    // with the reserved user message before streaming starts.
                     return artifactDetector.apply(events);
                 })
                 .doOnNext(event -> {
@@ -123,23 +160,61 @@ public class ChatCompletionHandler {
                 .concatWith(Mono.fromRunnable(() -> {
                     TenantContext.set(tenantId);
                     try {
-                        persistToolIterations(toolCollector, chatId,
-                                tenantId, ownerId, modelId);
-                        String messageId = persistAssistantMessage(
-                                accumulator, chatId, tenantId,
-                                ownerId, modelId);
-                        persistArtifacts(accumulator, chatId, tenantId,
-                                ownerId, messageId);
-                        // Title and suggestions are not part of the durability gate.
-                        VIRTUAL_EXECUTOR.submit(() -> {
-                            TenantContext.set(tenantId);
-                            try {
-                                triggerAutoTitleIfNeeded(chatId, tenantId, ownerId, modelId);
-                                triggerFollowUpSuggestions(chatId, tenantId, ownerId, modelId);
-                            } finally {
-                                TenantContext.clear();
+                        FinishReason finalReason = accumulator.getFinishReason();
+                        if (finalReason == FinishReason.ERROR
+                                || finalReason == FinishReason.LIMIT_REACHED
+                                || finalReason == FinishReason.CONTENT_FILTER
+                                || (managedRequestId != null
+                                    && (finalReason == null
+                                        || finalReason == FinishReason.TOOL_CALL))) {
+                            // A failed provider/tool loop must not publish a
+                            // partial assistant branch as a completed answer.
+                            // Managed-history failure handling restores the
+                            // previous branch separately.
+                            log.warn("Skipping assistant persistence after incomplete "
+                                    + "generation (chatId={}, reason={})", chatId, finalReason);
+                            return;
+                        }
+                        Runnable persistFinal = () -> {
+                            // Acquire the thread lock in the same order as
+                            // prepareTurn, BEFORE modifying messages/artifacts.
+                            // Status, tool history and assistant will commit or
+                            // roll back together under the transaction template.
+                            if (managedRequestId != null && managedHistory != null) {
+                                managedHistory.completeTurnOrThrow(managedRequestId,
+                                        tenantId, ownerId);
                             }
-                        });
+                            persistToolIterations(toolCollector, chatId,
+                                    tenantId, ownerId, modelId);
+                            String messageId = persistAssistantMessage(
+                                    accumulator, chatId, tenantId,
+                                    ownerId, modelId);
+                            persistArtifacts(accumulator, chatId, tenantId,
+                                    ownerId, messageId);
+                        };
+                        if (persistenceTransaction != null) {
+                            // One rollback boundary for assistant, tool history and artifacts.
+                            persistenceTransaction.executeWithoutResult(tx -> persistFinal.run());
+                        } else {
+                            persistFinal.run();
+                        }
+                        // Title and suggestions are not part of the durability gate.
+                        try {
+                            VIRTUAL_EXECUTOR.submit(() -> {
+                                TenantContext.set(tenantId);
+                                try {
+                                    triggerAutoTitleIfNeeded(chatId, tenantId, ownerId, modelId);
+                                    triggerFollowUpSuggestions(chatId, tenantId, ownerId, modelId);
+                                } finally {
+                                    TenantContext.clear();
+                                }
+                            });
+                        } catch (RuntimeException e) {
+                            // Metadata enrichment is best-effort. Do not emit a
+                            // false stream failure after the answer committed.
+                            log.warn("Post-completion enrichment unavailable: {}",
+                                    e.getMessage());
+                        }
                     } finally {
                         TenantContext.clear();
                     }

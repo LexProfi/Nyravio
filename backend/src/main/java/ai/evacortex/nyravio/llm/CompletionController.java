@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.corpus.AttachmentContextResolver;
 import ai.evacortex.nyravio.error.CorrelationFilter;
 import ai.evacortex.nyravio.error.NyravioException;
 import ai.evacortex.nyravio.identity.TokenClaims;
@@ -23,16 +24,21 @@ import ai.evacortex.nyravio.error.ForbiddenOperationException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import reactor.core.publisher.SignalType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
@@ -49,19 +55,46 @@ public class CompletionController {
     private final ChatCompletionHandler chatCompletionHandler;
     private final ThreadService threadService;
     private final ProjectAccessPolicy projectAccessPolicy;
+    private final ManagedConversationHistoryService managedHistory;
+    private final AttachmentContextResolver attachments;
 
     public CompletionController(CompletionService completionService,
                                 SseEventSerializer serializer,
                                 SseProperties sseProperties,
                                 ChatCompletionHandler chatCompletionHandler,
                                 ThreadService threadService,
-                                ProjectAccessPolicy projectAccessPolicy) {
+                                ProjectAccessPolicy projectAccessPolicy,
+                                ManagedConversationHistoryService managedHistory,
+                                AttachmentContextResolver attachments) {
         this.completionService = completionService;
         this.serializer = serializer;
         this.sseProperties = sseProperties;
         this.chatCompletionHandler = chatCompletionHandler;
         this.threadService = threadService;
         this.projectAccessPolicy = projectAccessPolicy;
+        this.managedHistory = managedHistory;
+        this.attachments = attachments;
+    }
+
+    /**
+     * Explicit cancellation is idempotent and owner-scoped. The reply is sent
+     * only AFTER the managed conversation rollback transaction commits.
+     * It provides a reliable frontend reconciliation boundary after SSE abort.
+     */
+    @PostMapping("/api/chat/turns/{requestId}/cancel")
+    public ResponseEntity<Void> cancelTurn(@PathVariable String requestId,
+                                           HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(401).build();
+        }
+        if (!managedHistory.cancelTurn(
+                requestId, claims.tenantId(), claims.subject())) {
+            // Not admitted yet, already committed, or not owned by caller.
+            // Do not claim an unconfirmed rollback.
+            return ResponseEntity.status(409).build();
+        }
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping(
@@ -96,22 +129,73 @@ public class CompletionController {
         long createdAt = Instant.now().getEpochSecond();
 
         Flux<StreamEvent> events;
-        ChatCompletionRequest internalRequest;
+        ChatCompletionRequest internalRequest = null;
         try {
             internalRequest = mapRequest(body, claims, correlationId);
             events = completionService.complete(internalRequest);
         } catch (NyravioException e) {
+            if (internalRequest != null) failPreparedTurn(internalRequest, claims);
             log.warn("Completion request failed: {}", e.getMessage());
             return errorStream(e.getMessage());
         } catch (Exception e) {
+            if (internalRequest != null) failPreparedTurn(internalRequest, claims);
             log.error("Unexpected completion error [correlationId={}]: {}",
                     correlationId, e.getMessage(), e);
-            return errorStream("Completion failed: " + e.getMessage());
+            // Do not expose internal database, provider or credential details
+            // through the public SSE endpoint. Correlate with server logs.
+            return errorStream("Completion failed. Reference: " + correlationId);
         }
 
-        events = chatCompletionHandler.wrapWithPersistence(
-                events, internalRequest,
-                claims.tenantId(), claims.subject());
+        try {
+            events = chatCompletionHandler.wrapWithPersistence(
+                    events, internalRequest,
+                    claims.tenantId(), claims.subject());
+        } catch (RuntimeException e) {
+            // Handler construction happens after the managed request has been
+            // reserved. Failing here must not strand the conversation lock.
+            failPreparedTurn(internalRequest, claims);
+            log.error("Unable to initialize managed stream [correlationId={}]",
+                    correlationId, e);
+            return errorStream("Could not initialize response stream");
+        }
+
+        String managedRequestId = internalRequest.auxiliaryFields() == null
+                ? null : internalRequest.auxiliaryFields().get("nyravio.request_id");
+        if (managedRequestId != null) {
+            AtomicBoolean providerFailed = new AtomicBoolean(false);
+            AtomicBoolean terminalFinishReceived = new AtomicBoolean(false);
+            events = events
+                    .doOnNext(e -> {
+                        if (e instanceof StreamEvent.FinishEvent finish) {
+                            if (finish.reason() != FinishReason.TOOL_CALL) {
+                                terminalFinishReceived.set(true);
+                            }
+                            if (finish.reason() == FinishReason.ERROR
+                                    || finish.reason() == FinishReason.LIMIT_REACHED
+                                    || finish.reason() == FinishReason.CONTENT_FILTER) {
+                                providerFailed.set(true);
+                            }
+                        }
+                    })
+                    // A silent EOF is not a valid successful completion. Emit
+                    // an SSE error instead of [DONE] for a response that was
+                    // deliberately not committed to the managed transcript.
+                    .concatWith(Flux.defer(() -> terminalFinishReceived.get()
+                            ? Flux.<StreamEvent>empty()
+                            : Flux.<StreamEvent>error(new IllegalStateException(
+                                    "Provider stream ended without a final completion status"))))
+                    .doOnComplete(() -> managedHistory.finishTurn(managedRequestId,
+                            claims.tenantId(), claims.subject(),
+                            terminalFinishReceived.get() && !providerFailed.get()))
+                    .doOnError(e -> managedHistory.finishTurn(managedRequestId,
+                            claims.tenantId(), claims.subject(), false))
+                    .doFinally(signal -> {
+                        if (signal == SignalType.CANCEL) {
+                            managedHistory.finishTurn(managedRequestId,
+                                    claims.tenantId(), claims.subject(), false);
+                        }
+                    });
+        }
 
         Flux<ServerSentEvent<String>> dataEvents = events
                 .map(event -> sseData(serializer.serialize(
@@ -131,10 +215,36 @@ public class CompletionController {
                 .map(i -> ServerSentEvent.<String>builder()
                         .comment("ping").build());
 
+        // Flux.timeout(Duration) measures the gap BETWEEN emissions. The ping
+        // stream emits more frequently than that gap, so the old timeout
+        // could never stop a hung provider/tool approval. The absolute cap
+        // cancels the upstream managed request even while keep-alives flow.
+        Duration maximumStreamAge = Duration.ofMinutes(
+                sseProperties.streamTimeoutMinutes());
+        AtomicBoolean normallyCompleted = new AtomicBoolean(false);
         return Flux.merge(dataEvents, keepAlive)
-                .takeUntil(sse -> "[DONE]".equals(sse.data()))
-                .timeout(Duration.ofMinutes(
-                        sseProperties.streamTimeoutMinutes()));
+                .takeUntil(sse -> {
+                    boolean done = "[DONE]".equals(sse.data());
+                    if (done) normallyCompleted.set(true);
+                    return done;
+                })
+                .take(maximumStreamAge)
+                // The absolute cap cancels upstream (including an active
+                // managed generation), then explicitly informs the client.
+                .concatWith(Flux.defer(() -> normallyCompleted.get()
+                        ? Flux.empty()
+                        : Flux.just(
+                                sseData(serializer.serializeError(
+                                        "Response exceeded the maximum stream duration")),
+                                sseData("[DONE]"))));
+    }
+
+    private void failPreparedTurn(ChatCompletionRequest request, TokenClaims claims) {
+        String id = request.auxiliaryFields() == null ? null
+                : request.auxiliaryFields().get("nyravio.request_id");
+        if (id != null) {
+            managedHistory.finishTurn(id, claims.tenantId(), claims.subject(), false);
+        }
     }
 
     private Flux<ServerSentEvent<String>> errorStream(String message) {
@@ -150,9 +260,82 @@ public class CompletionController {
     private ChatCompletionRequest mapRequest(SseCompletionRequest body,
                                              TokenClaims claims,
                                              String correlationId) {
-        List<MessageEntry> messages = body.messages().stream()
-                .map(this::mapMessage)
-                .toList();
+        boolean managed = body.auxiliaryFields() != null
+                && "true".equals(body.auxiliaryFields().get("managed_history"));
+        boolean verifiedLegacy = !managed
+                && body.chatId() != null && !body.chatId().isBlank();
+        // Project permissions must be checked BEFORE any managed turn writes.
+        String verifiedProjectId = null;
+        if (body.chatId() != null && !body.chatId().isBlank()) {
+            var thread = threadService.getThread(
+                    body.chatId(), claims.tenantId(), claims.subject());
+            verifiedProjectId = thread.getProjectId();
+            if (verifiedProjectId != null && !projectAccessPolicy.canAccess(
+                    claims.tenantId(), claims.subject(), verifiedProjectId)) {
+                throw new ForbiddenOperationException("Not authorized for this project");
+            }
+        }
+
+        // Extraction and ownership failures must occur before reserving a
+        // user turn or altering the active branch.
+        List<MessageEntry> sources = body.fileIds() != null && !body.fileIds().isEmpty()
+                ? attachments.resolve(claims.tenantId(), claims.subject(), body.fileIds())
+                : List.of();
+
+        List<MessageEntry> messages;
+        String preparedUserMessageId = null;
+        String managedRequestId = null;
+        if (managed) {
+            if (body.chatId() == null || body.chatId().isBlank()
+                    || body.messages().size() != 1
+                    || !"user".equalsIgnoreCase(body.messages().getFirst().role())) {
+                throw new IllegalArgumentException(
+                        "Managed conversations require one user message and a thread ID");
+            }
+            String newContent = body.messages().getFirst().content();
+            if ((newContent == null || newContent.isBlank())
+                    && body.fileIds() != null && !body.fileIds().isEmpty()) {
+                newContent = "[Attached files]";
+            }
+            managedRequestId = body.auxiliaryFields().get("request_id");
+            var prepared = managedHistory.prepareTurn(
+                    body.chatId(), claims.tenantId(), claims.subject(), newContent,
+                    managedRequestId,
+                    body.auxiliaryFields().get("branch_action"),
+                    body.auxiliaryFields().get("branch_target_id"),
+                    body.auxiliaryFields().get("expected_head_id"),
+                    body.fileIds());
+            messages = prepared.messages();
+            preparedUserMessageId = prepared.userMessageId();
+            if (!prepared.restoredFileIds().isEmpty()) {
+                // Resolve only server-owned files from the original USER turn.
+                // A failed extraction must release the reserved operation.
+                try {
+                    sources = attachments.resolve(claims.tenantId(),
+                            claims.subject(), prepared.restoredFileIds());
+                } catch (RuntimeException restoreFailure) {
+                    managedHistory.finishTurn(managedRequestId,
+                            claims.tenantId(), claims.subject(), false);
+                    throw restoreFailure;
+                }
+            }
+        } else if (body.chatId() != null && !body.chatId().isBlank()) {
+            // Legacy regeneration can only use a server-verified history prefix.
+            // Standalone completions without a chat ID remain stateless.
+            messages = managedHistory.forVerifiedLegacyPrefix(
+                    body.chatId(), claims.tenantId(), claims.subject(),
+                    body.messages().stream().map(this::mapMessage).toList());
+        } else {
+            messages = body.messages().stream().map(this::mapMessage).toList();
+        }
+        // Mapping failures after reservation must release the durable operation.
+        // A failed duplicate reservation must NEVER release someone else's operation.
+        try {
+        if (!sources.isEmpty()) {
+            List<MessageEntry> enriched = new ArrayList<>(messages);
+            enriched.addAll(Math.max(0, enriched.size() - 1), sources);
+            messages = List.copyOf(enriched);
+        }
 
         SamplingParameters sampling = new SamplingParameters(
                 body.temperature(), body.topP(),
@@ -162,17 +345,6 @@ public class CompletionController {
 
         RoutingHints hints = extractRoutingHints(body);
 
-        String verifiedProjectId = null;
-        if (body.chatId() != null && !body.chatId().isBlank()) {
-            // Chat ownership is authoritative. A folder is NOT a project.
-            var thread = threadService.getThread(
-                    body.chatId(), claims.tenantId(), claims.subject());
-            verifiedProjectId = thread.getProjectId();
-            if (verifiedProjectId != null && !projectAccessPolicy.canAccess(
-                    claims.tenantId(), claims.subject(), verifiedProjectId)) {
-                throw new ForbiddenOperationException("Not authorized for this project");
-            }
-        }
         RequestMetadata metadata = new RequestMetadata(
                 claims.subject(), verifiedProjectId, correlationId);
 
@@ -181,6 +353,18 @@ public class CompletionController {
                 || (body.fileIds() != null && !body.fileIds().isEmpty())
                 || (body.auxiliaryFields() != null && !body.auxiliaryFields().isEmpty())) {
             auxiliaryFields = new HashMap<>();
+            if (verifiedLegacy) {
+                // Produced only after verification against the stored transcript.
+                auxiliaryFields.put("nyravio.verified_legacy_prefix", "true");
+            }
+            if (managed) {
+                auxiliaryFields.put("nyravio.request_id", managedRequestId);
+                auxiliaryFields.put("nyravio.prepared_user_persisted", "true");
+                if (preparedUserMessageId != null) {
+                    auxiliaryFields.put("nyravio.prepared_user_message_id",
+                            preparedUserMessageId);
+                }
+            }
             if (body.chatId() != null) {
                 auxiliaryFields.put("chat_id", body.chatId());
             }
@@ -204,7 +388,8 @@ public class CompletionController {
                         String key = entry.getKey();
                         if (key.equals("chat_id") || key.equals("file_ids")
                                 || key.equals("session_id") || key.equals("project_id")
-                                || key.equals("folder_id")) {
+                                || key.equals("folder_id")
+                                || key.startsWith("nyravio.")) {
                             continue;
                         }
                         auxiliaryFields.putIfAbsent(key, entry.getValue());
@@ -217,6 +402,13 @@ public class CompletionController {
                 body.model(), messages, true, sampling,
                 body.maxTokens(), tools, null, null,
                 hints, metadata, auxiliaryFields);
+        } catch (RuntimeException failure) {
+            if (managedRequestId != null) {
+                managedHistory.finishTurn(managedRequestId, claims.tenantId(),
+                        claims.subject(), false);
+            }
+            throw failure;
+        }
     }
 
     private MessageEntry mapMessage(SseCompletionRequest.SseMessage msg) {

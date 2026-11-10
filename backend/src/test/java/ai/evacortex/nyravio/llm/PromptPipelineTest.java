@@ -173,6 +173,22 @@ class PromptPipelineTest {
     }
 
     @Test
+    void requiredStageFailureIsNotSuppressed() {
+        PipelineStage required = new PipelineStage() {
+            @Override public int priority() { return 1; }
+            @Override public boolean required() { return true; }
+            @Override public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                throw new IllegalStateException("integrity failure");
+            }
+        };
+        PromptPipeline pipeline = new PromptPipeline(List.of(required));
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> pipeline.applyPreDispatch(minimalRequest("gpt-4o"), testRoute()))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     void stageReturningNullIsSkipped() {
         PipelineStage nullStage = new PipelineStage() {
             @Override

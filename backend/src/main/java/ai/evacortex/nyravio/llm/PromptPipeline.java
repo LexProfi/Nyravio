@@ -51,6 +51,10 @@ public class PromptPipeline {
                 ChatCompletionRequest result =
                         stage.preDispatch(current, route);
                 if (result == null) {
+                    if (stage.required()) {
+                        throw new IllegalStateException("Required pipeline stage returned null: "
+                                + stage.getClass().getSimpleName());
+                    }
                     log.warn("Pipeline stage {} (priority {}) returned "
                                     + "null, skipping",
                             stage.getClass().getSimpleName(),
@@ -59,10 +63,31 @@ public class PromptPipeline {
                 }
                 current = result;
             } catch (Exception e) {
+                if (stage.required()) {
+                    throw new IllegalStateException("Required pipeline stage failed: "
+                            + stage.getClass().getSimpleName(), e);
+                }
                 log.warn("Pipeline stage {} (priority {}) threw {}, "
                                 + "skipping",
                         stage.getClass().getSimpleName(),
                         stage.priority(), e.getMessage());
+            }
+        }
+        return current;
+    }
+
+    /** Revalidate the final prompt on every tool-loop dispatch. */
+    public ChatCompletionRequest validateFinalRequest(
+            ChatCompletionRequest request, ProviderRoute route) {
+        ChatCompletionRequest current = request;
+        for (PipelineStage stage : stages) {
+            if (stage.required()) {
+                ChatCompletionRequest next = stage.beforeModelDispatch(current, route);
+                if (next == null) {
+                    throw new IllegalStateException("Required validation returned null: "
+                            + stage.getClass().getSimpleName());
+                }
+                current = next;
             }
         }
         return current;

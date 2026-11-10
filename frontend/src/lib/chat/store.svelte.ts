@@ -24,6 +24,7 @@ import { errorStore } from '#lib/errors/store.svelte.ts';
 import { projectStore } from '#lib/projects/store.svelte.ts';
 import { streamCompletion, type StreamCallbacks } from './streaming.ts';
 import { hydrateToolResults } from './hydration.ts';
+import { mergeToolCallDelta } from './tool-call-deltas.ts';
 import { artifactStore } from '#lib/artifact/store.svelte.ts';
 import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
 import { submitApprovalDecision } from '#lib/personalToolServers/approvalApi.ts';
@@ -59,6 +60,8 @@ let activeTaskState: string | null = $state(null);
 let taskSteps: TaskStepInfo[] = $state([]);
 let followUpSuggestions: string[] = $state([]);
 let abortController: AbortController | null = null;
+let activeManagedRequestId: string | null = null;
+let activeManagedThreadId: string | null = null;
 let titleUpdateSubscribed = false;
 let titleUpdateUnsubscribe: (() => void) | null = null;
 let suggestionsUnsubscribe: (() => void) | null = null;
@@ -67,7 +70,10 @@ let taskEventsSubscribed = false;
 let lastSentContent: string | null = null;
 let lastSentThreadId: string | null = null;
 let lastSentFileIds: string[] | undefined = undefined;
+let lastSentExpectedHeadId: string | null = null;
+let lastSentBranch: { action: 'edit'; targetId: string; expectedHeadId: string | null } | null = null;
 let lastRegenerateMessageId: string | null = null;
+let lastAttemptHadToolActivity = false;
 
 function extractCorrelationId(error: Error): string | undefined {
 	if (error instanceof HttpError) {
@@ -171,9 +177,9 @@ async function loadMessages(threadId: string, force = false): Promise<boolean> {
 	isLoadingMessages = true;
 	try {
 		const response = await api.get<PageResponse<ChatMessage>>(
-			`/api/threads/${threadId}/messages?page=0&size=200&sort=createdAt,asc`
+			`/api/threads/${threadId}/messages?page=0&size=200&sort=createdAt,desc`
 		);
-		const normalized = response.content.map((m) => ({
+		const normalized = [...response.content].reverse().map((m) => ({
 			...m,
 			role: m.role.toLowerCase() as ChatMessage['role']
 		}));
@@ -223,7 +229,8 @@ async function sendMessage(
 	threadId?: string,
 	fileIds?: string[],
 	systemComponent?: string,
-	webSearchEnabled?: boolean
+	webSearchEnabled?: boolean,
+	branch?: { action: 'edit'; targetId: string; expectedHeadId: string | null }
 ): Promise<string> {
 	if (isStreaming) throw new Error('A message is already being streamed');
 	followUpSuggestions = [];
@@ -238,6 +245,8 @@ async function sendMessage(
 		activeThreadId = targetThreadId;
 	}
 
+	const expectedHeadId = branch ? branch.expectedHeadId
+		: (messagesCache.get(targetThreadId)?.at(-1)?.id ?? null);
 	const userMessage: ChatMessage = {
 		id: crypto.randomUUID(),
 		threadId: targetThreadId,
@@ -247,13 +256,18 @@ async function sendMessage(
 	};
 	appendMessage(targetThreadId, userMessage);
 
-	const allMessages = messagesCache.get(targetThreadId) ?? [];
-	const requestMessages = allMessages.map((m) => ({
-		role: m.role,
-		content: m.content
-	}));
+	// Persistent conversations are assembled on the server. Browser cache is display-only.
+	const requestMessages = [{ role: 'user', content }];
 
-	const auxiliaryFields: Record<string, string> = {};
+	const auxiliaryFields: Record<string, string> = {
+		managed_history: 'true',
+		request_id: crypto.randomUUID()
+	};
+	if (expectedHeadId) auxiliaryFields.expected_head_id = expectedHeadId;
+	if (branch) {
+		auxiliaryFields.branch_action = branch.action;
+		auxiliaryFields.branch_target_id = branch.targetId;
+	}
 	if (systemComponent) {
 		auxiliaryFields.prompt_system_component = systemComponent;
 	}
@@ -292,7 +306,12 @@ async function sendMessage(
 	lastSentContent = content;
 	lastSentThreadId = targetThreadId;
 	lastSentFileIds = fileIds;
+	lastSentExpectedHeadId = expectedHeadId;
+	activeManagedRequestId = auxiliaryFields.request_id;
+	activeManagedThreadId = targetThreadId;
+	lastSentBranch = branch ?? null;
 	lastRegenerateMessageId = null;
+	lastAttemptHadToolActivity = false;
 
 	const capturedThreadId = targetThreadId;
 	let finalized = false;
@@ -300,6 +319,9 @@ async function sendMessage(
 	function finalizeStream() {
 		if (finalized) return;
 		finalized = true;
+		// The server emitted [DONE] after the durable answer commit. Stop
+		// must no longer cancel this request while UI reconciliation runs.
+		abortController = null;
 		const completedToolCalls = streamingToolCalls.map((tc) => ({
 			...tc,
 			status: tc.status === 'failed' ? tc.status : ('completed' as const),
@@ -328,8 +350,14 @@ async function sendMessage(
 			taskSteps = [];
 		}
 		artifactStore.finalizeStreamingArtifacts(capturedThreadId);
-		isStreaming = false;
-		abortController = null;
+		// Replace temporary IDs with server-authored message IDs before accepting
+		// another send, edit or regeneration from this thread.
+		void loadMessages(capturedThreadId, true).finally(() => {
+			isStreaming = false;
+			abortController = null;
+			activeManagedRequestId = null;
+			activeManagedThreadId = null;
+		});
 		const thread = threads.find((t) => t.id === capturedThreadId);
 		if (!thread?.title) {
 			refreshThreadTitle(capturedThreadId);
@@ -352,23 +380,10 @@ async function sendMessage(
 			name: string | undefined,
 			args: string | undefined
 		) {
-			const existing = streamingToolCalls.find((tc) => tc.index === index);
-			if (existing) {
-				if (args) existing.arguments += args;
-				if (existing.status === 'pending') existing.status = 'running';
-			} else {
-				streamingToolCalls = [
-					...streamingToolCalls,
-					{
-						index,
-						id: id ?? `tc-${index}`,
-						name: name ?? 'unknown',
-						arguments: args ?? '',
-						status: 'running',
-						startedAt: Date.now()
-					}
-				];
-			}
+			lastAttemptHadToolActivity = true;
+			streamingToolCalls = mergeToolCallDelta(
+				streamingToolCalls, index, id, name, args
+			);
 		},
 		onToolResult(toolCallId: string, content: string) {
 			const tc = streamingToolCalls.find((t) => t.id === toolCallId);
@@ -380,6 +395,7 @@ async function sendMessage(
 			}
 		},
 		onApprovalRequired(request) {
+			lastAttemptHadToolActivity = true;
 			const approval: ApprovalRequest = {
 				approvalId: request.approvalId,
 				toolName: request.toolName,
@@ -440,6 +456,13 @@ async function sendMessage(
 				}
 			}
 			const wasAborted = abortController?.signal.aborted ?? false;
+			if (wasAborted) {
+				// stopStreaming owns the cancellation acknowledgment and reload.
+				streamingContent = '';
+				streamingThinking = '';
+				streamingToolCalls = [];
+				return;
+			}
 			if (wasAborted && streamingContent) {
 				const failedToolCalls = streamingToolCalls.length > 0 ? [...streamingToolCalls] : undefined;
 				const partialMessage: ChatMessage = {
@@ -462,8 +485,12 @@ async function sendMessage(
 					streamingContent = '';
 					streamingThinking = '';
 					streamingToolCalls = [];
-					isStreaming = false;
-					abortController = null;
+					void loadMessages(capturedThreadId, true).finally(() => {
+						isStreaming = false;
+						abortController = null;
+						activeManagedRequestId = null;
+						activeManagedThreadId = null;
+					});
 					return;
 				}
 				const correlationId = extractCorrelationId(error);
@@ -501,8 +528,12 @@ async function sendMessage(
 				streamingThinking = '';
 				streamingToolCalls = [];
 			}
-			isStreaming = false;
-			abortController = null;
+			void loadMessages(capturedThreadId, true).finally(() => {
+				isStreaming = false;
+				abortController = null;
+				activeManagedRequestId = null;
+				activeManagedThreadId = null;
+			});
 		}
 	};
 
@@ -520,25 +551,32 @@ async function sendMessage(
 }
 
 function stopStreaming(): void {
-	if (abortController) {
-		const controller = abortController;
-		controller.abort();
-		// An aborted fetch resolves normally; preserve partial and close the UI state.
-		if (streamingContent) {
-			const threadId = lastSentThreadId;
-			if (threadId) {
-				appendMessage(threadId, {
-					id: crypto.randomUUID(), threadId, role: 'assistant',
-					content: streamingContent, createdAt: new Date().toISOString(),
-					thinkingContent: streamingThinking || undefined
-				});
-			}
-		}
+	if (abortController && !abortController.signal.aborted) {
+		// Keep the aborted signal visible to stream callbacks until the
+		// server has committed the cancellation/branch rollback.
+		abortController.abort();
+		const requestId = activeManagedRequestId;
+		const threadId = activeManagedThreadId;
 		streamingContent = '';
 		streamingThinking = '';
 		streamingToolCalls = [];
-		abortController = null;
-		isStreaming = false;
+		const acknowledgement = requestId
+			? api.post<void>(`/api/chat/turns/${encodeURIComponent(requestId)}/cancel`, {})
+			: Promise.resolve();
+		void acknowledgement
+			.catch(() => {
+				streamingError = {
+					phase: 'mid-stream',
+					message: 'Cancellation could not be confirmed with the server. Reload the conversation before continuing.'
+				};
+			})
+			.then(() => threadId ? loadMessages(threadId, true) : Promise.resolve())
+			.finally(() => {
+				isStreaming = false;
+				abortController = null;
+				activeManagedRequestId = null;
+				activeManagedThreadId = null;
+			});
 	}
 	followUpSuggestions = [];
 }
@@ -648,13 +686,15 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	if (targetIdx < 0) throw new Error('Message not found');
 
 	const target = messages[targetIdx];
-	if (target.role !== 'assistant') throw new Error('Can only regenerate assistant messages');
-
-	const truncated = messages.slice(0, targetIdx);
+	if (target.role !== 'assistant' && target.role !== 'user') {
+		throw new Error('Can only regenerate from user or assistant messages');
+	}
+	const expectedHeadId = messages.at(-1)?.id ?? null;
+	const truncated = messages.slice(0, target.role === 'user' ? targetIdx + 1 : targetIdx);
 	messagesCache.set(threadId, truncated);
 
-	const requestMessages = truncated.map((m) => ({ role: m.role, content: m.content }));
-	if (requestMessages.length === 0) throw new Error('No messages to regenerate from');
+	// The server identifies the immutable branch by message ID, never client text.
+	const requestMessages = [{ role: 'user', content: '[Regenerate]' }];
 
 	const regenModel = modelStore.resolveEffectiveModelInfo();
 	const regenModelItem: CompletionRequest['model_item'] = regenModel?.providerConnectionId
@@ -669,7 +709,14 @@ async function regenerateFrom(messageId: string): Promise<void> {
 		messages: requestMessages,
 		stream: true as const,
 		model_item: regenModelItem,
-		chat_id: threadId
+		chat_id: threadId,
+		auxiliary_fields: {
+			managed_history: 'true',
+			request_id: crypto.randomUUID(),
+			branch_action: 'regenerate',
+			branch_target_id: messageId,
+			...(expectedHeadId ? { expected_head_id: expectedHeadId } : {})
+		}
 	};
 
 	streamingContent = '';
@@ -680,6 +727,9 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	isStreaming = true;
 	abortController = new AbortController();
 	lastRegenerateMessageId = messageId;
+	activeManagedRequestId = request.auxiliary_fields?.request_id ?? null;
+	activeManagedThreadId = threadId;
+	lastAttemptHadToolActivity = false;
 
 	let finalized = false;
 	const capturedThreadId = threadId;
@@ -687,6 +737,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	function finalizeRegeneration() {
 		if (finalized) return;
 		finalized = true;
+		abortController = null;
 		const completedToolCalls = streamingToolCalls.map((tc) => ({
 			...tc,
 			status: tc.status === 'failed' ? tc.status : ('completed' as const),
@@ -715,8 +766,12 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			taskSteps = [];
 		}
 		artifactStore.finalizeStreamingArtifacts(capturedThreadId);
-		isStreaming = false;
-		abortController = null;
+		void loadMessages(capturedThreadId, true).finally(() => {
+			isStreaming = false;
+			abortController = null;
+			activeManagedRequestId = null;
+			activeManagedThreadId = null;
+		});
 	}
 
 	const callbacks: StreamCallbacks = {
@@ -735,23 +790,10 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			name: string | undefined,
 			args: string | undefined
 		) {
-			const existing = streamingToolCalls.find((tc) => tc.index === index);
-			if (existing) {
-				if (args) existing.arguments += args;
-				if (existing.status === 'pending') existing.status = 'running';
-			} else {
-				streamingToolCalls = [
-					...streamingToolCalls,
-					{
-						index,
-						id: id ?? `tc-${index}`,
-						name: name ?? 'unknown',
-						arguments: args ?? '',
-						status: 'running',
-						startedAt: Date.now()
-					}
-				];
-			}
+			lastAttemptHadToolActivity = true;
+			streamingToolCalls = mergeToolCallDelta(
+				streamingToolCalls, index, id, name, args
+			);
 		},
 		onToolResult(toolCallId: string, content: string) {
 			const tc = streamingToolCalls.find((t) => t.id === toolCallId);
@@ -763,6 +805,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			}
 		},
 		onApprovalRequired(request) {
+			lastAttemptHadToolActivity = true;
 			const approval: ApprovalRequest = {
 				approvalId: request.approvalId,
 				toolName: request.toolName,
@@ -817,14 +860,24 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			if (finalized) return;
 			finalized = true;
 			const wasAborted = abortController?.signal.aborted ?? false;
+			if (wasAborted) {
+				streamingContent = '';
+				streamingThinking = '';
+				streamingToolCalls = [];
+				return;
+			}
 			if (!wasAborted) {
 				if (error instanceof RateLimitError) {
 					errorStore.setRateLimit(error.retryAfterMs);
 					streamingContent = '';
 					streamingThinking = '';
 					streamingToolCalls = [];
-					isStreaming = false;
-					abortController = null;
+					void loadMessages(capturedThreadId, true).finally(() => {
+						isStreaming = false;
+						abortController = null;
+						activeManagedRequestId = null;
+						activeManagedThreadId = null;
+					});
 					return;
 				}
 				const correlationId = extractCorrelationId(error);
@@ -858,8 +911,12 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			streamingContent = '';
 			streamingThinking = '';
 			streamingToolCalls = [];
-			isStreaming = false;
-			abortController = null;
+			void loadMessages(capturedThreadId, true).finally(() => {
+				isStreaming = false;
+				abortController = null;
+				activeManagedRequestId = null;
+				activeManagedThreadId = null;
+			});
 		}
 	};
 
@@ -883,10 +940,12 @@ async function editAndResend(messageId: string, newContent: string): Promise<str
 	const targetIdx = messages.findIndex((m) => m.id === messageId);
 	if (targetIdx < 0) throw new Error('Message not found');
 
+	const expectedHeadId = messages.at(-1)?.id ?? null;
 	const truncated = messages.slice(0, targetIdx);
 	messagesCache.set(threadId, truncated);
 	try {
-		return await sendMessage(newContent, threadId);
+		return await sendMessage(newContent, threadId, undefined, undefined, undefined,
+			{ action: 'edit', targetId: messageId, expectedHeadId });
 	} catch (error) {
 		messagesCache.set(threadId, messages);
 		throw error;
@@ -898,24 +957,65 @@ function clearStreamingError(): void {
 }
 
 async function retryLastMessage(): Promise<string | void> {
+	// Stream cancellation cannot undo an external MCP action that already ran.
+	// Block one-click replay after observed tool activity; the user must first
+	// inspect the external state and intentionally issue a new instruction.
+	if (lastAttemptHadToolActivity) {
+		throw new Error('The interrupted request may have executed tools. Verify external changes before sending a new instruction.');
+	}
 	streamingError = null;
 	if (lastRegenerateMessageId) {
-		return regenerateFrom(lastRegenerateMessageId);
+		const threadId = activeThreadId;
+		if (!threadId) return;
+		if (!(await loadMessages(threadId, true))) throw new Error('Failed to reload conversation');
+		const current = messagesCache.get(threadId) ?? [];
+		const target = current.find((m) => m.id === lastRegenerateMessageId);
+		if (target) return regenerateFrom(target.id);
+		const lastUser = [...current].reverse().find((m) => m.role === 'user');
+		if (!lastUser) throw new Error('No persisted user turn to regenerate');
+		return regenerateFrom(lastUser.id);
 	}
 	if (!lastSentContent || !lastSentThreadId) return;
-	const threadMessages = messagesCache.get(lastSentThreadId);
-	if (threadMessages && threadMessages.length > 0) {
-		const lastMsg = threadMessages[threadMessages.length - 1];
-		if (lastMsg.role === 'user' && lastMsg.content === lastSentContent) {
-			messagesCache.set(lastSentThreadId, threadMessages.slice(0, -1));
+	if (!(await loadMessages(lastSentThreadId, true))) {
+		throw new Error('Cannot safely retry until the server conversation reloads');
+	}
+	const threadMessages = messagesCache.get(lastSentThreadId) ?? [];
+	if (lastSentBranch) {
+		const target = threadMessages.find((m) => m.id === lastSentBranch!.targetId);
+		if (!target || target.role !== 'user') {
+			throw new Error('The edited message is no longer on the active branch');
 		}
+		const currentHead = threadMessages.at(-1)?.id ?? null;
+		if (currentHead !== lastSentBranch.expectedHeadId) {
+			throw new Error('Conversation changed after the failed edit; reload before retry');
+		}
+		if (activeThreadId !== lastSentThreadId) {
+			await setActiveThread(lastSentThreadId);
+		}
+		return editAndResend(target.id, lastSentContent);
 	}
-	try {
-		return await sendMessage(lastSentContent, lastSentThreadId, lastSentFileIds);
-	} catch (error) {
-		if (threadMessages) messagesCache.set(lastSentThreadId, threadMessages);
-		throw error;
+	const expectedIndex = lastSentExpectedHeadId
+		? threadMessages.findIndex((m) => m.id === lastSentExpectedHeadId)
+		: -1;
+	if (lastSentExpectedHeadId && expectedIndex < 0) {
+		throw new Error('Conversation head is outside the loaded history; reload before retry');
 	}
+	const subsequent = threadMessages.slice(expectedIndex + 1);
+	const savedUserIndex = subsequent.findIndex(
+		(m) => m.role === 'user' && m.content === lastSentContent
+	);
+	if (savedUserIndex >= 0) {
+		if (activeThreadId !== lastSentThreadId) {
+			await setActiveThread(lastSentThreadId);
+		}
+		const generatedReply = subsequent.slice(savedUserIndex + 1)
+			.find((m) => m.role === 'assistant');
+		return regenerateFrom(generatedReply?.id ?? subsequent[savedUserIndex].id);
+	}
+	if (subsequent.length > 0) {
+		throw new Error('Conversation changed during the failed request; reload before retry');
+	}
+	return sendMessage(lastSentContent, lastSentThreadId, lastSentFileIds);
 }
 
 function clearOnLogout(): void {
@@ -940,6 +1040,8 @@ function clearOnLogout(): void {
 	activeTaskId = null;
 	activeTaskState = null;
 	taskSteps = [];
+	activeManagedRequestId = null;
+	activeManagedThreadId = null;
 	threads = [];
 	archivedThreads = [];
 	activeThreadId = null;
@@ -947,7 +1049,10 @@ function clearOnLogout(): void {
 	lastSentContent = null;
 	lastSentThreadId = null;
 	lastSentFileIds = undefined;
+	lastSentExpectedHeadId = null;
+	lastSentBranch = null;
 	lastRegenerateMessageId = null;
+	lastAttemptHadToolActivity = false;
 	followUpSuggestions = [];
 	pendingApprovals = [];
 	messagesCache.clear();

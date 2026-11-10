@@ -106,6 +106,24 @@ class CompletionControllerTest {
     }
 
     @Test
+    void unexpectedBackendFailureDoesNotLeakInternalDetailsToClient() {
+        CompletionService service = mock(CompletionService.class);
+        when(service.complete(any())).thenThrow(
+                new IllegalStateException("jdbc://internal-db password=secret"));
+        CompletionController controller = controllerWith(service);
+
+        List<ServerSentEvent<String>> events = controller
+                .complete(minimalRequest(), requestWithClaims())
+                .collectList().block();
+
+        assertThat(events).hasSize(2);
+        assertContainsError(events.get(0), "Completion failed");
+        assertThat(events.get(0).data()).doesNotContain("password=secret");
+        assertThat(events.get(0).data()).doesNotContain("jdbc://internal-db");
+        assertThat(events.get(1).data()).isEqualTo("[DONE]");
+    }
+
+    @Test
     void happyPathStreamsContentAndFinish() {
         CompletionService service = stubService(Flux.just(
                 new StreamEvent.ContentDelta("Hello"),
@@ -145,14 +163,73 @@ class CompletionControllerTest {
         assertThat(events.get(events.size() - 1).data()).isEqualTo("[DONE]");
     }
 
+    @Test
+    void cancelTurnRequiresAuthenticatedOwnerAndDoesNotGuessRequestOwnership() {
+        ManagedConversationHistoryService history = mock(ManagedConversationHistoryService.class);
+        CompletionController controller = new CompletionController(noopService(),
+                serializer, sseProperties, mock(ChatCompletionHandler.class),
+                mock(ai.evacortex.nyravio.chat.ThreadService.class),
+                mock(ai.evacortex.nyravio.project.ProjectAccessPolicy.class),
+                history, mock(ai.evacortex.nyravio.corpus.AttachmentContextResolver.class));
+
+        String requestId = UUID.randomUUID().toString();
+        assertThat(controller.cancelTurn(requestId, requestWithoutClaims())
+                .getStatusCode().value()).isEqualTo(401);
+        org.mockito.Mockito.verifyNoInteractions(history);
+
+        when(history.cancelTurn(requestId, "test-tenant", "user-1"))
+                .thenReturn(true);
+        assertThat(controller.cancelTurn(requestId, requestWithClaims())
+                .getStatusCode().value()).isEqualTo(204);
+        org.mockito.Mockito.verify(history).cancelTurn(
+                requestId, "test-tenant", "user-1");
+    }
+
+    @Test
+    void cancelTurnReturnsConflictWhenRequestCannotBeSafelyCancelled() {
+        ManagedConversationHistoryService history = mock(ManagedConversationHistoryService.class);
+        CompletionController controller = new CompletionController(noopService(),
+                serializer, sseProperties, mock(ChatCompletionHandler.class),
+                mock(ai.evacortex.nyravio.chat.ThreadService.class),
+                mock(ai.evacortex.nyravio.project.ProjectAccessPolicy.class),
+                history, mock(ai.evacortex.nyravio.corpus.AttachmentContextResolver.class));
+
+        String requestId = UUID.randomUUID().toString();
+        assertThat(controller.cancelTurn(requestId, requestWithClaims())
+                .getStatusCode().value()).isEqualTo(409);
+    }
+
+    @Test
+    void keepAliveDoesNotExtendAbsoluteSseStreamDeadline() {
+        CompletionController controller = controllerWith(
+                stubService(Flux.never()), new SseProperties(1, 1));
+        // Stream pings every second but must still end at the absolute
+        // one-minute deadline. Filter comments to avoid 60 no-op assertions.
+        StepVerifier.withVirtualTime(() ->
+                controller.complete(minimalRequest(), requestWithClaims())
+                        .filter(sse -> sse.data() != null))
+                .thenAwait(Duration.ofSeconds(65))
+                .assertNext(sse -> assertContainsError(sse,
+                        "maximum stream duration"))
+                .assertNext(sse -> assertThat(sse.data()).isEqualTo("[DONE]"))
+                .verifyComplete();
+    }
+
     private CompletionController controllerWith(CompletionService service) {
+        return controllerWith(service, sseProperties);
+    }
+
+    private CompletionController controllerWith(CompletionService service,
+                                                SseProperties properties) {
         ChatCompletionHandler handler = mock(ChatCompletionHandler.class);
         when(handler.wrapWithPersistence(any(), any(), any(), any()))
                 .thenAnswer(inv -> inv.getArgument(0));
         return new CompletionController(service, serializer,
-                sseProperties, handler,
+                properties, handler,
                 mock(ai.evacortex.nyravio.chat.ThreadService.class),
-                mock(ai.evacortex.nyravio.project.ProjectAccessPolicy.class));
+                mock(ai.evacortex.nyravio.project.ProjectAccessPolicy.class),
+                mock(ManagedConversationHistoryService.class),
+                mock(ai.evacortex.nyravio.corpus.AttachmentContextResolver.class));
     }
 
     private CompletionService noopService() {

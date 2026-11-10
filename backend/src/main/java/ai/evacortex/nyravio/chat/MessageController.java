@@ -70,12 +70,17 @@ public class MessageController {
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        ChatMessage message = messageService.createMessage(
+        // Only the trusted server-side LLM lifecycle may create assistant,
+        // system and tool messages. Otherwise the chat history can be forged.
+        if (body.role() != MessageRole.USER || body.toolCalls() != null
+                || body.toolCallId() != null || body.parentMessageId() != null
+                || body.tokenCount() != null || body.modelId() != null
+                || body.finishReason() != null || body.metadata() != null) {
+            return ResponseEntity.badRequest().build();
+        }
+        ChatMessage message = messageService.createManualUserMessage(
                 threadId, claims.tenantId(), claims.subject(),
-                body.role(), body.content(), body.contentType(),
-                body.toolCalls(), body.toolCallId(),
-                body.parentMessageId(), body.tokenCount(),
-                body.modelId(), body.finishReason(), body.metadata());
+                body.content(), body.contentType());
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(MessageResponse.from(message));
     }

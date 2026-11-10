@@ -153,13 +153,13 @@ class BackgroundTaskServiceTest {
 
         assertThat(title).isNull();
         verify(messageRepository, never())
-                .findAllByThreadIdOrderByCreatedAtAsc(any(), any());
+                .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(any(), any());
     }
 
     @Test
     void syncTitleNoMessagesReturnsNull() {
         setupDefaultConfig();
-        when(messageRepository.findAllByThreadIdOrderByCreatedAtAsc(
+        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
                 eq(THREAD_ID), any(Pageable.class)))
                 .thenReturn(Page.empty());
 
@@ -441,7 +441,7 @@ class BackgroundTaskServiceTest {
     @Test
     void syncTitleDoesNotPublishEventWhenNull() {
         setupDefaultConfig();
-        when(messageRepository.findAllByThreadIdOrderByCreatedAtAsc(
+        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
                 eq(THREAD_ID), any(Pageable.class)))
                 .thenReturn(Page.empty());
 
@@ -496,7 +496,7 @@ class BackgroundTaskServiceTest {
 
         assertThat(result).isEmpty();
         verify(messageRepository, never())
-                .findAllByThreadIdOrderByCreatedAtDesc(any(), any());
+                .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(any(), any());
     }
 
     @Test
@@ -514,7 +514,7 @@ class BackgroundTaskServiceTest {
     @Test
     void followUpNoMessagesReturnsEmpty() {
         setupDefaultConfig();
-        when(messageRepository.findAllByThreadIdOrderByCreatedAtDesc(
+        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
                 eq(THREAD_ID), any(Pageable.class)))
                 .thenReturn(Page.empty());
 
@@ -969,7 +969,7 @@ class BackgroundTaskServiceTest {
 
     private void setupMessages(ChatMessage... msgs) {
         Page<ChatMessage> page = new PageImpl<>(List.of(msgs));
-        when(messageRepository.findAllByThreadIdOrderByCreatedAtAsc(
+        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
                 eq(THREAD_ID), any(Pageable.class)))
                 .thenReturn(page);
     }
@@ -978,7 +978,7 @@ class BackgroundTaskServiceTest {
         List<ChatMessage> reversed = new java.util.ArrayList<>(List.of(msgs));
         java.util.Collections.reverse(reversed);
         Page<ChatMessage> descPage = new PageImpl<>(reversed);
-        when(messageRepository.findAllByThreadIdOrderByCreatedAtDesc(
+        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
                 eq(THREAD_ID), any(Pageable.class)))
                 .thenReturn(descPage);
     }

@@ -32,8 +32,8 @@ class PromptInjectionPipelineStageTest {
     private final PromptInjectionPipelineStage stage = new PromptInjectionPipelineStage();
 
     @Test
-    void priorityIs25() {
-        assertThat(stage.priority()).isEqualTo(25);
+    void priorityRunsBeforeContextAssembly() {
+        assertThat(stage.priority()).isEqualTo(4);
     }
 
     @Test

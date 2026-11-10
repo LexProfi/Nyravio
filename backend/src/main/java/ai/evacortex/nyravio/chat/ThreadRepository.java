@@ -17,6 +17,10 @@ package ai.evacortex.nyravio.chat;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -24,6 +28,12 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface ThreadRepository extends JpaRepository<ChatThread, String> {
 
     Optional<ChatThread> findByIdAndTenantIdAndOwnerId(String id, String tenantId, String ownerId);
+
+    /** Serialize managed turns for a thread across browser tabs and servers. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT t FROM ChatThread t WHERE t.id = :id AND t.tenantId = :tenantId AND t.ownerId = :ownerId")
+    Optional<ChatThread> lockOwned(@Param("id") String id,
+            @Param("tenantId") String tenantId, @Param("ownerId") String ownerId);
 
     Page<ChatThread> findAllByTenantIdAndOwnerIdAndArchivedFalseOrderByUpdatedAtDesc(
             String tenantId, String ownerId, Pageable pageable);

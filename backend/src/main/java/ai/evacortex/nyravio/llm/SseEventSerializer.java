@@ -215,7 +215,9 @@ public class SseEventSerializer {
                                    String completionId, String model,
                                    long createdAt) {
         if (finish.reason() == FinishReason.ERROR) {
-            return serializeError(finish.errorDetail());
+            // Provider exceptions can contain internal URLs, tokens and credentials.
+            // Preserve raw diagnostics in server logs, not the public SSE channel.
+            return serializeError("Model provider response failed");
         }
         ObjectNode root = chunkEnvelope(completionId, model, createdAt);
         ObjectNode deltaNode = objectMapper.createObjectNode();
@@ -230,7 +232,16 @@ public class SseEventSerializer {
         addChoice(root, deltaNode, reason);
         if (finish.reason() == FinishReason.LIMIT_REACHED
                 && finish.errorDetail() != null) {
-            root.put("limit_detail", finish.errorDetail());
+            String detail = finish.errorDetail();
+            // Only locally generated, bounded limit labels are safe to expose.
+            // Provider/tool error strings must never be reflected to the client.
+            if (detail.matches("Iteration limit reached \\(\\d{1,6}\\)( before tool dispatch)?")) {
+                root.put("limit_detail", detail);
+            } else if (detail.startsWith("Wall-clock timeout exceeded")) {
+                root.put("limit_detail", "Wall-clock timeout exceeded");
+            } else {
+                root.put("limit_detail", "Response limit reached");
+            }
         }
         return root.toString();
     }

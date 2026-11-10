@@ -218,7 +218,7 @@ class ContextAssemblerTest {
         var msgs = List.of(
                 system("Sys"),
                 user("Search X"),
-                assistantWithTools("[{\"name\":\"search\"}]"),
+                assistantWithTools("[{\"id\":\"call-1\",\"name\":\"search\"}]"),
                 tool("Result X", "call-1"),
                 assistant("Found it"),
                 user("Current"));
@@ -438,10 +438,10 @@ class ContextAssemblerTest {
         var msgs = List.of(
                 system("Sys"),
                 user("Q1"),
-                assistantWithTools("[{\"name\":\"tool_a\"}]"),
+                assistantWithTools("[{\"id\":\"call-1\",\"name\":\"tool_a\"}]"),
                 tool("Result A", "call-1"),
                 user("Q2"),
-                assistantWithTools("[{\"name\":\"tool_b\"}]"),
+                assistantWithTools("[{\"id\":\"call-2\",\"name\":\"tool_b\"}]"),
                 tool("Result B", "call-2"),
                 user("Current"));
 
@@ -463,11 +463,11 @@ class ContextAssemblerTest {
         var asm = assembler(p);
         var msgs = List.of(
                 system("Sys"),
-                assistantWithTools("[{\"name\":\"oldest\"}]"),
+                assistantWithTools("[{\"id\":\"c1\",\"name\":\"oldest\"}]"),
                 tool("Oldest result", "c1"),
-                assistantWithTools("[{\"name\":\"middle\"}]"),
+                assistantWithTools("[{\"id\":\"c2\",\"name\":\"middle\"}]"),
                 tool("Middle result", "c2"),
-                assistantWithTools("[{\"name\":\"newest\"}]"),
+                assistantWithTools("[{\"id\":\"c3\",\"name\":\"newest\"}]"),
                 tool("Newest result", "c3"),
                 user("Current"));
 
@@ -490,7 +490,7 @@ class ContextAssemblerTest {
         var asm = assembler(p);
         var msgs = List.of(
                 system("Sys"),
-                assistantWithTools("[{\"name\":\"tool\"}]"),
+                assistantWithTools("[{\"id\":\"c1\",\"name\":\"tool\"}]"),
                 tool("Tool result", "c1"),
                 user("Q1"), assistant("A1"),
                 user("Current"));
@@ -545,7 +545,7 @@ class ContextAssemblerTest {
         var msgs = List.of(
                 system("Sys"),
                 user("Q1"), assistant("A1"),
-                assistantWithTools("[{\"name\":\"tool\"}]"),
+                assistantWithTools("[{\"id\":\"c1\",\"name\":\"tool\"}]"),
                 tool("Result", "c1"),
                 user("Q2"), assistant("A2"),
                 user("Current"));
@@ -771,13 +771,13 @@ class ContextAssemblerTest {
         var asm = assembler(p);
         var msgs = List.of(
                 system("Sys"),
-                assistantWithTools("[{\"name\":\"t1\"}]"),
+                assistantWithTools("[{\"id\":\"c1\",\"name\":\"t1\"}]"),
                 tool("R1", "c1"),
-                assistantWithTools("[{\"name\":\"t2\"}]"),
+                assistantWithTools("[{\"id\":\"c2\",\"name\":\"t2\"}]"),
                 tool("R2", "c2"),
-                assistantWithTools("[{\"name\":\"t3\"}]"),
+                assistantWithTools("[{\"id\":\"c3\",\"name\":\"t3\"}]"),
                 tool("R3", "c3"),
-                assistantWithTools("[{\"name\":\"t4\"}]"),
+                assistantWithTools("[{\"id\":\"c4\",\"name\":\"t4\"}]"),
                 tool("R4", "c4"),
                 user("Current"));
 

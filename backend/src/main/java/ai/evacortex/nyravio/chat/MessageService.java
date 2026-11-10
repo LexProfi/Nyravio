@@ -22,6 +22,7 @@ import java.time.Instant;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -42,6 +43,7 @@ public class MessageService {
     private final ThreadService threadService;
     private final ChatProperties chatProperties;
     private final AuditService auditService;
+    private ChatTurnRequestRepository turnRequests;
 
     public MessageService(MessageRepository messageRepository,
                           MessageVersionRepository versionRepository,
@@ -53,6 +55,38 @@ public class MessageService {
         this.threadService = threadService;
         this.chatProperties = chatProperties;
         this.auditService = auditService;
+    }
+
+    @Autowired
+    public void configureTurnRequests(ChatTurnRequestRepository turnRequests) {
+        this.turnRequests = turnRequests;
+    }
+
+    /**
+     * Public user-message creation must coordinate with the managed turn lock.
+     * Internal LLM persistence continues to use createMessage().
+     */
+    @Transactional
+    public ChatMessage createManualUserMessage(String threadId, String tenantId,
+                                                String ownerId, String content,
+                                                String contentType) {
+        if (content == null || content.isBlank()) {
+            throw new IllegalArgumentException("User message cannot be empty");
+        }
+        threadService.lockThreadForOwner(threadId, tenantId, ownerId);
+        rejectConcurrentTurn(threadId);
+        return createMessage(threadId, tenantId, ownerId,
+                MessageRole.USER, content, contentType,
+                null, null, null, null, null, null, null);
+    }
+
+    private void rejectConcurrentTurn(String threadId) {
+        if (turnRequests != null && turnRequests
+                .findFirstByThreadIdAndStatusOrderByCreatedAtDesc(
+                        threadId, "IN_PROGRESS").isPresent()) {
+            throw new IllegalStateException(
+                    "Conversation is generating; retry the edit after completion");
+        }
     }
 
     @Transactional
@@ -103,24 +137,32 @@ public class MessageService {
         threadService.getThreadForOwner(threadId, tenantId, ownerId);
 
         Pageable capped = capPageSize(pageable, MAX_PAGE_SIZE, DEFAULT_PAGE_SIZE);
-        return messageRepository.findAllByThreadIdOrderByCreatedAtAsc(threadId, capped);
+        boolean newestFirst = pageable.getSort().getOrderFor("createdAt") != null
+                && pageable.getSort().getOrderFor("createdAt").isDescending();
+        return newestFirst
+                ? messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(threadId, capped)
+                : messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(threadId, capped);
     }
 
     @Transactional
     public ChatMessage editMessage(String tenantId, String ownerId,
                                    String threadId, String messageId,
                                    String newContent) {
-        threadService.getThreadForOwner(threadId, tenantId, ownerId);
+        threadService.lockThreadForOwner(threadId, tenantId, ownerId);
+        rejectConcurrentTurn(threadId);
 
         ChatMessage message = messageRepository.findByIdAndThreadId(messageId, threadId)
                 .filter(m -> m.getTenantId().equals(tenantId))
                 .orElseThrow(MessageNotFoundException::new);
 
-        if (message.getRole() != MessageRole.USER) {
-            throw new IllegalArgumentException("Only user messages can be edited");
+        if (message.getRole() != MessageRole.USER || message.isTruncated()) {
+            throw new IllegalArgumentException("Only active user messages can be edited");
         }
 
-        if (newContent != null && newContent.length() > chatProperties.maxEditContentLength()) {
+        if (newContent == null || newContent.isBlank()) {
+            throw new IllegalArgumentException("Edited user message cannot be empty");
+        }
+        if (newContent.length() > chatProperties.maxEditContentLength()) {
             throw new IllegalArgumentException(
                     "Edit content exceeds maximum length of "
                             + chatProperties.maxEditContentLength());
@@ -131,6 +173,24 @@ public class MessageService {
                 messageId, message.getContent(), nextVersion);
         versionRepository.save(version);
 
+        // A direct API edit also invalidates dependent assistant and tool turns.
+        // Older messages and versions are retained for audit/branch recovery.
+        List<ChatMessage> active = messageRepository
+                .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(threadId);
+        int editIndex = -1;
+        for (int i = 0; i < active.size(); i++) {
+            if (active.get(i).getId().equals(messageId)) {
+                editIndex = i;
+                break;
+            }
+        }
+        if (editIndex < 0) {
+            throw new IllegalArgumentException("Message is no longer on active branch");
+        }
+        for (int i = editIndex + 1; i < active.size(); i++) {
+            active.get(i).setTruncated(true);
+        }
+        messageRepository.saveAll(active.subList(editIndex + 1, active.size()));
         message.setContent(newContent);
         message.setEdited(true);
         message.setEditCount(message.getEditCount() + 1);
@@ -187,13 +247,20 @@ public class MessageService {
 
     @Transactional
     public void clearActiveGenerations(String tenantId, String threadId) {
-        messageRepository.clearActiveGenerations(threadId);
+        messageRepository.clearActiveGenerations(threadId, tenantId);
     }
 
     @Transactional(readOnly = true)
     public Page<ChatMessage> listMessagesByThreadId(String threadId, Pageable pageable) {
         Pageable capped = capPageSize(pageable, MAX_PAGE_SIZE, DEFAULT_PAGE_SIZE);
-        return messageRepository.findAllByThreadIdOrderByCreatedAtAsc(threadId, capped);
+        boolean newestFirst = pageable.getSort().getOrderFor("createdAt") != null
+                && pageable.getSort().getOrderFor("createdAt").isDescending();
+        // Shared threads must expose exactly the same active branch as their owner.
+        // Filtering after pagination can disclose archived alternatives and
+        // produces inconsistent totalPages/totalElements metadata.
+        return newestFirst
+                ? messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(threadId, capped)
+                : messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(threadId, capped);
     }
 
     private static Pageable capPageSize(Pageable pageable, int max, int defaultSize) {

@@ -130,20 +130,22 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
         // Knowledge-sources instruction (spec §3.8)
         String sourcesInstruction = buildKnowledgeSourcesInstruction(corpora);
         messages.add(new MessageEntry(
-                LlmRole.SYSTEM, sourcesInstruction, null, null));
+                LlmRole.USER, sourcesInstruction, null, null));
 
         // Format retrieved chunks with attribution (spec §3.7)
         if (!results.isEmpty()) {
             String formattedChunks = formatChunksWithAttribution(
                     results, corpusNames);
             messages.add(new MessageEntry(
-                    LlmRole.SYSTEM, formattedChunks, null, null));
+                    LlmRole.USER, formattedChunks, null, null));
         }
 
         int totalTokens = TokenEstimator.estimate(messages);
 
         // Budget-aware trimming: if over budget, reduce chunks
-        if (totalTokens > budgetTokens && results.size() > 1) {
+        if (totalTokens > budgetTokens) {
+            // A single large retrieval result must be subject to the same
+            // budget as a multi-result retrieval.
             messages = trimToBudget(results, corpusNames,
                     sourcesInstruction, budgetTokens);
             totalTokens = TokenEstimator.estimate(messages);
@@ -157,8 +159,8 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
                 results.isEmpty() ? 0.0
                         : results.getFirst().similarity(),
                 totalTokens > budgetTokens
-                        ? "trimmed to budget" : null,
-                true);
+                        ? "budget exceeded" : null,
+                !messages.isEmpty());
     }
 
     /**
@@ -204,42 +206,69 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
             int budgetTokens) {
         List<MessageEntry> messages = new ArrayList<>();
         messages.add(new MessageEntry(
-                LlmRole.SYSTEM, sourcesInstruction, null, null));
-
-        int instructionTokens = TokenEstimator.estimate(messages);
-        int remainingBudget = budgetTokens - instructionTokens;
-
-        if (remainingBudget <= 0) {
-            return messages;
+                LlmRole.USER, sourcesInstruction, null, null));
+        // Optional RAG context must never overflow the compulsory user/system
+        // budget. Even the collection-names instruction may be too large.
+        if (budgetTokens <= 0 || TokenEstimator.estimate(messages) > budgetTokens) {
+            return List.of();
         }
 
-        // Add chunks one at a time, highest relevance first
-        StringBuilder sb = new StringBuilder(
-                "Retrieved knowledge (ranked by relevance):\n");
-        int currentTokens = TokenEstimator.estimate(sb.toString());
-
+        final String header = "Retrieved knowledge (ranked by relevance):\n";
+        StringBuilder chunks = new StringBuilder(header);
+        boolean selected = false;
         for (VectorSearchResult r : results) {
             String corpusName = corpusNames.getOrDefault(
                     r.corpusId(), r.corpusId());
             String chunk = String.format(
                     "\n" + properties.attributionTemplate(),
                     corpusName, r.fileId(), r.textContent());
-            int chunkTokens = TokenEstimator.estimate(chunk);
-
-            if (currentTokens + chunkTokens > remainingBudget) {
-                break;
+            String candidate = chunks.toString() + chunk;
+            if (fitsWithIntro(messages.getFirst(), candidate, budgetTokens)) {
+                chunks.append(chunk);
+                selected = true;
+                continue;
             }
-            sb.append(chunk);
-            currentTokens += chunkTokens;
+            // Keep a bounded prefix of the best candidate, rather than
+            // discarding the only relevant chunk or exceeding the budget.
+            if (!selected) {
+                String trimmed = fitChunkPrefix(messages.getFirst(),
+                        chunks.toString(), chunk, budgetTokens);
+                if (!trimmed.isEmpty()) {
+                    chunks.append(trimmed);
+                    selected = true;
+                }
+            }
+            break;
         }
-
-        if (currentTokens > TokenEstimator.estimate(
-                "Retrieved knowledge (ranked by relevance):\n")) {
-            messages.add(new MessageEntry(
-                    LlmRole.SYSTEM, sb.toString(), null, null));
+        if (selected) {
+            messages.add(new MessageEntry(LlmRole.USER, chunks.toString(), null, null));
         }
-
         return messages;
+    }
+
+    private boolean fitsWithIntro(MessageEntry intro, String text, int budget) {
+        return TokenEstimator.estimate(List.of(intro,
+                new MessageEntry(LlmRole.USER, text, null, null))) <= budget;
+    }
+
+    private String fitChunkPrefix(MessageEntry intro, String header,
+                                  String chunk, int budget) {
+        // Binary search against the same estimator used by the final assembler.
+        // An empty or tiny remainder must not produce an orphan header message.
+        if (chunk.isEmpty()) return "";
+        int low = 0;
+        int high = chunk.length();
+        String marker = " [truncated]";
+        while (low < high) {
+            int mid = low + (high - low + 1) / 2;
+            String candidate = header + chunk.substring(0, mid) + marker;
+            if (fitsWithIntro(intro, candidate, budget)) {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        return low >= 16 ? chunk.substring(0, low) + marker : "";
     }
 
     private ContentBlock emptyBlock(String reason) {

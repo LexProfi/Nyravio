@@ -76,7 +76,7 @@ public class WebSearchPipelineStage implements PipelineStage {
 
             String contextBlock = formatContextBlock(query, results);
             MessageEntry entry = new MessageEntry(
-                    LlmRole.SYSTEM, contextBlock, null, null);
+                    LlmRole.USER, contextBlock, null, null);
             List<MessageEntry> newMessages =
                     MessageInsertion.insertAfterLastSystem(
                             request.messages(), entry);

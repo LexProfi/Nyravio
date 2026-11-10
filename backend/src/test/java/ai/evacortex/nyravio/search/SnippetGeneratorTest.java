@@ -152,7 +152,7 @@ class SnippetGeneratorTest {
     }
 
     private void mockMessages(List<ChatMessage> messages) {
-        when(messageRepository.findAllByThreadIdOrderByCreatedAtAsc(eq(THREAD_ID), any()))
+        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(eq(THREAD_ID), any()))
                 .thenReturn(new PageImpl<>(messages));
     }
 }

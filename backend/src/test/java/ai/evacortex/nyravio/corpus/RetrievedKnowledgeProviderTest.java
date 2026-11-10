@@ -25,6 +25,7 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.context.AssemblyContext;
 import ai.evacortex.nyravio.context.ContentBlock;
 import ai.evacortex.nyravio.context.ContentClass;
+import ai.evacortex.nyravio.context.TokenEstimator;
 import ai.evacortex.nyravio.llm.LlmRole;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -178,8 +179,8 @@ class RetrievedKnowledgeProviderTest {
         assertThat(block.confidence()).isEqualTo(0.85);
 
         assertThat(block.messages()).hasSize(2);
-        assertThat(block.messages().get(0).role()).isEqualTo(LlmRole.SYSTEM);
-        assertThat(block.messages().get(1).role()).isEqualTo(LlmRole.SYSTEM);
+        assertThat(block.messages().get(0).role()).isEqualTo(LlmRole.USER);
+        assertThat(block.messages().get(1).role()).isEqualTo(LlmRole.USER);
 
         String instruction = block.messages().get(0).content();
         assertThat(instruction).contains("Engineering Wiki");
@@ -353,6 +354,46 @@ class RetrievedKnowledgeProviderTest {
         assertThat(block.messages()).isNotEmpty();
         assertThat(block.messages().get(0).content())
                 .contains(RetrievedKnowledgeProvider.KNOWLEDGE_SOURCES_HEADER);
+    }
+
+
+    @Test
+    void singleOversizedRetrievalResultIsBoundedByBudget() {
+        when(vectorSearchService.isAvailable(TENANT)).thenReturn(true);
+        Corpus corpus = createCorpus("Docs");
+        when(vectorSearchService.resolveAccessibleCorpora(TENANT, USER, null))
+                .thenReturn(List.of(corpus));
+        when(vectorSearchService.search(
+                eq(TENANT), eq(USER), isNull(), eq(QUERY), isNull(), eq(5)))
+                .thenReturn(List.of(new VectorSearchResult(
+                        "only", "document", corpus.getId(), 0,
+                        "This is a relevant fact. ".repeat(1000), 0.92)));
+
+        int budget = 180;
+        ContentBlock block = provider.provide(globalContext(), budget);
+
+        assertThat(block.included()).isTrue();
+        assertThat(TokenEstimator.estimate(block.messages()))
+                .isLessThanOrEqualTo(budget);
+        assertThat(block.messages().getLast().content())
+                .contains("This is a relevant fact");
+    }
+
+    @Test
+    void noRetrievalInstructionIsEmittedWhenBudgetIsTooSmall() {
+        when(vectorSearchService.isAvailable(TENANT)).thenReturn(true);
+        Corpus corpus = createCorpus("Long Collection Name");
+        when(vectorSearchService.resolveAccessibleCorpora(TENANT, USER, null))
+                .thenReturn(List.of(corpus));
+        when(vectorSearchService.search(
+                eq(TENANT), eq(USER), isNull(), eq(QUERY), isNull(), eq(5)))
+                .thenReturn(List.of());
+
+        ContentBlock block = provider.provide(globalContext(), 1);
+
+        assertThat(block.included()).isFalse();
+        assertThat(block.messages()).isEmpty();
+        assertThat(block.tokenCount()).isZero();
     }
 
     private AssemblyContext globalContext() {

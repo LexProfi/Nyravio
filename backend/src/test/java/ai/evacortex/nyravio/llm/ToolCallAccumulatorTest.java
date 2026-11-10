@@ -73,7 +73,7 @@ class ToolCallAccumulatorTest {
     }
 
     @Test
-    void indexCappedAtMaxCalls() {
+    void outOfRangeIndexFailsClosedInsteadOfAliasingAnotherTool() {
         ToolCallAccumulator acc = new ToolCallAccumulator(4);
 
         acc.observe(new StreamEvent.ToolCallDelta(
@@ -82,9 +82,9 @@ class ToolCallAccumulatorTest {
                 FinishReason.TOOL_CALL, null));
 
         List<AccumulatedToolCall> calls = acc.getAccumulatedCalls();
-        assertThat(calls).hasSize(1);
-        assertThat(calls.get(0).index()).isEqualTo(3);
-        assertThat(calls.get(0).name()).isEqualTo("big_index");
+        assertThat(calls).isEmpty();
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.hasToolCalls()).isFalse();
     }
 
     @Test
@@ -139,6 +139,34 @@ class ToolCallAccumulatorTest {
     }
 
     @Test
+    void duplicatedFinishCannotOverrideEarlierTerminalStatus() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(4);
+        acc.observe(new StreamEvent.ToolCallDelta(
+                0, "side-effect-1", "delete_file", "{}"));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.STOP, null));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+
+        assertThat(acc.finishReason()).isEqualTo(FinishReason.STOP);
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.hasToolCalls()).isFalse();
+        assertThat(acc.getAccumulatedCalls()).isEmpty();
+    }
+
+    @Test
+    void lateArgumentFragmentsAfterFinishInvalidateToolBatch() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(4);
+        acc.observe(new StreamEvent.ToolCallDelta(
+                0, "side-effect-1", "delete_file", "{}"));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+        acc.observe(new StreamEvent.ToolCallDelta(
+                0, null, null, "{\"path\":\"should-not-execute\"}"));
+
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.hasToolCalls()).isFalse();
+        assertThat(acc.getAccumulatedCalls()).isEmpty();
+    }
+
+    @Test
     void hasToolCallsFalseWithStopFinishReason() {
         ToolCallAccumulator acc = new ToolCallAccumulator(DEFAULT_MAX_CALLS);
 
@@ -147,6 +175,18 @@ class ToolCallAccumulatorTest {
         acc.observe(new StreamEvent.FinishEvent(
                 FinishReason.STOP, null));
 
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.hasToolCalls()).isFalse();
+    }
+
+    @Test
+    void truncatedProviderToolCallCannotBeAcceptedAsOrdinaryTextAnswer() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(4);
+        acc.observe(new StreamEvent.ToolCallDelta(
+                0, "id", "delete_file", "{\"path\":"));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.LENGTH, null));
+
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
         assertThat(acc.hasToolCalls()).isFalse();
     }
 
@@ -249,7 +289,7 @@ class ToolCallAccumulatorTest {
     }
 
     @Test
-    void emptyArgumentsResultsInEmptyString() {
+    void emptyArgumentsResultsInJsonObject() {
         ToolCallAccumulator acc = new ToolCallAccumulator(DEFAULT_MAX_CALLS);
 
         acc.observe(new StreamEvent.ToolCallDelta(
@@ -258,7 +298,7 @@ class ToolCallAccumulatorTest {
                 FinishReason.TOOL_CALL, null));
 
         assertThat(acc.getAccumulatedCalls().get(0).arguments())
-                .isEmpty();
+                .isEqualTo("{}");
     }
 
     @Test
@@ -271,7 +311,99 @@ class ToolCallAccumulatorTest {
                 FinishReason.TOOL_CALL, null));
 
         assertThat(acc.getAccumulatedCalls().get(0).arguments())
-                .isEmpty();
+                .isEqualTo("{}");
+    }
+
+    @Test
+    void negativeToolIndexFailsClosedWithoutIndexException() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(4);
+        acc.observe(new StreamEvent.ToolCallDelta(-1, "bad", "delete", "{}"));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.getAccumulatedCalls()).isEmpty();
+    }
+
+    @Test
+    void duplicateToolCallIdsFailClosedInsteadOfExecutingTwice() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(4);
+        acc.observe(new StreamEvent.ToolCallDelta(0, "same", "first", "{}"));
+        acc.observe(new StreamEvent.ToolCallDelta(1, "same", "second", "{}"));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.hasToolCalls()).isFalse();
+        assertThat(acc.getAccumulatedCalls()).isEmpty();
+    }
+
+    @Test
+    void missingToolCallIdFailsClosed() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(4);
+        acc.observe(new StreamEvent.ToolCallDelta(0, null, "delete", "{}"));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.getAccumulatedCalls()).isEmpty();
+    }
+
+    @Test
+    void oversizedToolArgumentsFailClosedBeforeExecution() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(4);
+        acc.observe(new StreamEvent.ToolCallDelta(0, "sideeffect", "write",
+                "x".repeat(270_000)));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.getAccumulatedCalls()).isEmpty();
+    }
+
+    @Test
+    void cannotReplaceEstablishedToolIdAfterArgumentsHaveStreamed() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(4);
+        acc.observe(new StreamEvent.ToolCallDelta(
+                0, "first_id", "read_file", "{\"path\":"));
+        acc.observe(new StreamEvent.ToolCallDelta(
+                0, "different_id", null, "\"secret\"}"));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.getAccumulatedCalls()).isEmpty();
+    }
+
+    @Test
+    void cannotSwitchToolNameWhileReusingAnIndex() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(4);
+        acc.observe(new StreamEvent.ToolCallDelta(
+                0, "call_1", "read_file", "{\"path\":\"x\"}"));
+        acc.observe(new StreamEvent.ToolCallDelta(
+                0, null, "delete_file", ""));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.hasToolCalls()).isFalse();
+        assertThat(acc.getAccumulatedCalls()).isEmpty();
+    }
+
+    @Test
+    void invalidJsonArgumentsRejectEntireToolBatch() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(4);
+        acc.observe(new StreamEvent.ToolCallDelta(
+                0, "good", "read", "{\"path\":\"x\"}"));
+        acc.observe(new StreamEvent.ToolCallDelta(
+                1, "bad", "delete", "{\"path\":"));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.getAccumulatedCalls()).isEmpty();
+        assertThat(acc.hasToolCalls()).isFalse();
+    }
+
+    @Test
+    void nonObjectJsonArgumentsCannotExecuteTool() {
+        for (String arguments : List.of("null", "[]", "\"unexpected\"")) {
+            ToolCallAccumulator acc = new ToolCallAccumulator(4);
+            acc.observe(new StreamEvent.ToolCallDelta(
+                    0, "call", "write", arguments));
+            acc.observe(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+            assertThat(acc.hasMalformedToolCalls()).isTrue();
+            assertThat(acc.getAccumulatedCalls()).isEmpty();
+        }
     }
 
     @Test
@@ -286,8 +418,7 @@ class ToolCallAccumulatorTest {
                 FinishReason.TOOL_CALL, null));
 
         List<AccumulatedToolCall> calls = acc.getAccumulatedCalls();
-        assertThat(calls).hasSize(1);
-        assertThat(calls.get(0).toolCallId()).isEqualTo("c2");
-        assertThat(calls.get(0).name()).isEqualTo("fn2");
+        assertThat(calls).isEmpty();
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
     }
 }

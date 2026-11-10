@@ -96,6 +96,31 @@ class ChatCompletionHandlerTest {
     }
 
     @Test
+    void secondSubscriptionCannotReplayStatefulCompletionOrItsTools() {
+        ChatCompletionRequest request = requestWithChatId("Hello");
+        stubUserMessageCreation();
+        stubAssistantMessageCreation();
+
+        Flux<StreamEvent> wrapped = handler.wrapWithPersistence(
+                Flux.just(new StreamEvent.ContentDelta("Answer"),
+                        new StreamEvent.FinishEvent(FinishReason.STOP, null)),
+                request, TENANT_ID, OWNER_ID);
+
+        StepVerifier.create(wrapped)
+                .expectNextCount(2)
+                .verifyComplete();
+        StepVerifier.create(wrapped)
+                .expectErrorMatches(error -> error instanceof IllegalStateException
+                        && error.getMessage().contains("subscribed twice"))
+                .verify();
+
+        org.mockito.Mockito.verify(messageService,
+                org.mockito.Mockito.times(2)).createMessage(
+                any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
     void userMessagePersistedBeforeStream() {
         ChatCompletionRequest request = requestWithChatId("Tell me about Java");
         stubUserMessageCreation();
@@ -126,6 +151,110 @@ class ChatCompletionHandlerTest {
         List<String> contents = contentCaptor.getAllValues();
         int userIdx = roleCaptor.getAllValues().indexOf(MessageRole.USER);
         assertThat(contents.get(userIdx)).isEqualTo("Tell me about Java");
+    }
+
+    @Test
+    void verifiedLegacyRegenerationDoesNotDuplicateStoredUserMessage() {
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                MODEL_ID,
+                List.of(new MessageEntry(LlmRole.USER, "Already persisted", null, null)),
+                true, null, null, null, null, null, null, null,
+                Map.of(ChatCompletionHandler.CHAT_ID_KEY, CHAT_ID,
+                        "nyravio.verified_legacy_prefix", "true"));
+        stubAssistantMessageCreation();
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.ContentDelta("Replacement"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        StepVerifier.create(handler.wrapWithPersistence(
+                source, request, TENANT_ID, OWNER_ID))
+                .expectNextCount(2)
+                .verifyComplete();
+
+        verify(messageService, never()).createMessage(
+                eq(CHAT_ID), eq(TENANT_ID), eq(OWNER_ID), eq(MessageRole.USER),
+                any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(messageService).createMessage(
+                eq(CHAT_ID), eq(TENANT_ID), eq(OWNER_ID), eq(MessageRole.ASSISTANT),
+                any(), any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void managedSuccessfulAnswerCommitsRequestStatusWithPersistence() {
+        String operationId = java.util.UUID.randomUUID().toString();
+        ManagedConversationHistoryService history =
+                org.mockito.Mockito.mock(ManagedConversationHistoryService.class);
+        handler.configureManagedHistory(history);
+        stubAssistantMessageCreation();
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                MODEL_ID,
+                List.of(new MessageEntry(LlmRole.USER, "Stored question", null, null)),
+                true, null, null, null, null, null, null, null,
+                Map.of(ChatCompletionHandler.CHAT_ID_KEY, CHAT_ID,
+                        "nyravio.prepared_user_persisted", "true",
+                        "nyravio.request_id", operationId));
+
+        StepVerifier.create(handler.wrapWithPersistence(Flux.just(
+                new StreamEvent.ContentDelta("Answer"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null)),
+                request, TENANT_ID, OWNER_ID))
+                .expectNextCount(2)
+                .verifyComplete();
+
+        verify(history).completeTurnOrThrow(operationId, TENANT_ID, OWNER_ID);
+        verify(messageService, never()).createMessage(
+                eq(CHAT_ID), eq(TENANT_ID), eq(OWNER_ID), eq(MessageRole.USER),
+                any(), any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void erroredProviderFinishDoesNotPersistPartialManagedAssistant() {
+        String operationId = java.util.UUID.randomUUID().toString();
+        ManagedConversationHistoryService history =
+                org.mockito.Mockito.mock(ManagedConversationHistoryService.class);
+        handler.configureManagedHistory(history);
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                MODEL_ID,
+                List.of(new MessageEntry(LlmRole.USER, "Stored question", null, null)),
+                true, null, null, null, null, null, null, null,
+                Map.of(ChatCompletionHandler.CHAT_ID_KEY, CHAT_ID,
+                        "nyravio.prepared_user_persisted", "true",
+                        "nyravio.request_id", operationId));
+
+        StepVerifier.create(handler.wrapWithPersistence(Flux.just(
+                new StreamEvent.ContentDelta("Partial"),
+                new StreamEvent.FinishEvent(FinishReason.ERROR, "provider failure")),
+                request, TENANT_ID, OWNER_ID))
+                .expectNextCount(2)
+                .verifyComplete();
+
+        org.mockito.Mockito.verifyNoInteractions(messageService);
+        org.mockito.Mockito.verify(history, never()).completeTurnOrThrow(
+                any(), any(), any());
+    }
+
+    @Test
+    void managedSilentProviderEofDoesNotCommitPartialResponse() {
+        String operationId = java.util.UUID.randomUUID().toString();
+        ManagedConversationHistoryService history =
+                org.mockito.Mockito.mock(ManagedConversationHistoryService.class);
+        handler.configureManagedHistory(history);
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                MODEL_ID,
+                List.of(new MessageEntry(LlmRole.USER, "Stored question", null, null)),
+                true, null, null, null, null, null, null, null,
+                Map.of(ChatCompletionHandler.CHAT_ID_KEY, CHAT_ID,
+                        "nyravio.prepared_user_persisted", "true",
+                        "nyravio.request_id", operationId));
+
+        StepVerifier.create(handler.wrapWithPersistence(
+                Flux.just(new StreamEvent.ContentDelta("Unfinished")),
+                request, TENANT_ID, OWNER_ID))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        org.mockito.Mockito.verifyNoInteractions(messageService);
+        verify(history, never()).completeTurnOrThrow(any(), any(), any());
     }
 
     @Test

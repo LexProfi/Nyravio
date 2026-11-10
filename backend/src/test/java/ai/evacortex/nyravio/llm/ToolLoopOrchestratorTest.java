@@ -108,6 +108,20 @@ class ToolLoopOrchestratorTest {
     }
 
     @Test
+    void serializeToolCallsForHistory_normalizesEmptyArguments() {
+        String json = ToolLoopOrchestrator.serializeToolCallsForHistory(
+                List.of(new AccumulatedToolCall(0, "id", "no_args", "")));
+        assertThat(json).contains("\"arguments\":\"{}\"");
+    }
+
+    @Test
+    void serializeToolCallsForHistory_normalizesNullArguments() {
+        String json = ToolLoopOrchestrator.serializeToolCallsForHistory(
+                List.of(new AccumulatedToolCall(0, "id", "no_args", null)));
+        assertThat(json).contains("\"arguments\":\"{}\"");
+    }
+
+    @Test
     void serializeToolCallsForHistory_nullToolCallId() {
         List<AccumulatedToolCall> calls = List.of(
                 new AccumulatedToolCall(0, null, "fn", "{}"));
@@ -164,6 +178,22 @@ class ToolLoopOrchestratorTest {
     }
 
     @Test
+    void sideEffectAckProducesMatchingToolResult() {
+        ChatCompletionRequest original = minimalRequest();
+        List<AccumulatedToolCall> calls = List.of(
+                new AccumulatedToolCall(0, "memory-1", "remember", "{}"));
+        List<ToolCallResult> results = List.of(
+                new ToolCallResult.SideEffectAck("memory-1", "remember"));
+
+        ChatCompletionRequest followUp = defaultOrchestrator()
+                .buildFollowUpRequest(original, calls, results);
+
+        assertThat(followUp.messages()).hasSize(3);
+        assertThat(followUp.messages().get(2).role()).isEqualTo(LlmRole.TOOL);
+        assertThat(followUp.messages().get(2).toolCallId()).isEqualTo("memory-1");
+    }
+
+    @Test
     void buildFollowUpRequest_failureResultHasErrorPrefix() {
         ChatCompletionRequest original = minimalRequest();
         List<AccumulatedToolCall> calls = List.of(
@@ -198,6 +228,99 @@ class ToolLoopOrchestratorTest {
                 .isEqualTo("res_a");
         assertThat(followUp.messages().get(3).content())
                 .isEqualTo("Error: err_b");
+    }
+
+    @Test
+    void coldToolLoopStartsWallClockBudgetOnlyAtSubscription() throws Exception {
+        AtomicInteger providerCalls = new AtomicInteger();
+        AtomicInteger toolExecutions = new AtomicInteger();
+        ToolDispatcher dispatcher = (call, ctx) -> {
+            toolExecutions.incrementAndGet();
+            return CompletableFuture.completedFuture(new ToolCallResult.Success(
+                    call.toolCallId(), call.name(), "ok"));
+        };
+        ToolLoopOrchestrator orchestrator = new ToolLoopOrchestrator(dispatcher,
+                new ToolExecutionProperties(64, 10, 30, 1));
+
+        Flux<StreamEvent> prepared = orchestrator.execute(minimalRequest(),
+                null, null, minimalContext(), (req, rt, adapter) -> {
+                    int turn = providerCalls.getAndIncrement();
+                    if (turn == 0) {
+                        return Flux.just(new StreamEvent.ToolCallDelta(
+                                0, "c1", "read", "{}"),
+                                new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+                    }
+                    return Flux.just(new StreamEvent.FinishEvent(
+                            FinishReason.STOP, null));
+                });
+        assertThat(providerCalls.get()).isZero();
+        Thread.sleep(1250);
+        List<StreamEvent> events = prepared.collectList().block(EXTENDED_BLOCK_TIMEOUT);
+
+        assertThat(providerCalls.get()).isEqualTo(2);
+        assertThat(toolExecutions.get()).isEqualTo(1);
+        assertThat(events.get(events.size() - 1)).isEqualTo(
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+    }
+
+    @Test
+    void secondSubscriptionCannotReplaySideEffectingToolLoop() {
+        AtomicInteger providerCalls = new AtomicInteger();
+        AtomicInteger sideEffects = new AtomicInteger();
+        ToolDispatcher dispatcher = (call, ctx) -> {
+            sideEffects.incrementAndGet();
+            return CompletableFuture.completedFuture(new ToolCallResult.Success(
+                    call.toolCallId(), call.name(), "done"));
+        };
+        ToolLoopOrchestrator orchestrator = new ToolLoopOrchestrator(
+                dispatcher, defaultProperties());
+        Flux<StreamEvent> once = orchestrator.execute(minimalRequest(),
+                null, null, minimalContext(), (req, rt, adapter) -> {
+                    if (providerCalls.getAndIncrement() == 0) {
+                        return Flux.just(new StreamEvent.ToolCallDelta(
+                                0, "side-effect", "write", "{}"),
+                                new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+                    }
+                    return Flux.just(new StreamEvent.FinishEvent(FinishReason.STOP, null));
+                });
+
+        assertThat(once.collectList().block(BLOCK_TIMEOUT)).isNotEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> once.collectList().block(BLOCK_TIMEOUT))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("single-use");
+        assertThat(providerCalls.get()).isEqualTo(2);
+        assertThat(sideEffects.get()).isEqualTo(1);
+    }
+
+    @Test
+    void toolExceptionsDoNotLeakConnectorSecretsToToolResults() {
+        for (boolean asynchronous : List.of(false, true)) {
+            ToolDispatcher dispatcher = (call, ctx) -> {
+                if (asynchronous) {
+                    return CompletableFuture.failedFuture(new IllegalStateException(
+                            "postgres://internal:password=DO_NOT_LEAK"));
+                }
+                throw new IllegalStateException(
+                        "postgres://internal:password=DO_NOT_LEAK");
+            };
+            ToolLoopOrchestrator orchestrator = new ToolLoopOrchestrator(
+                    dispatcher, defaultProperties());
+            AtomicInteger turn = new AtomicInteger();
+            List<StreamEvent> events = orchestrator.execute(minimalRequest(),
+                    null, null, minimalContext(), (req, rt, adapter) -> {
+                        if (turn.getAndIncrement() == 0) {
+                            return Flux.just(new StreamEvent.ToolCallDelta(
+                                    0, "tool", "lookup", "{}"),
+                                    new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+                        }
+                        return Flux.just(new StreamEvent.FinishEvent(FinishReason.STOP, null));
+                    }).collectList().block(BLOCK_TIMEOUT);
+            assertThat(events).anyMatch(event -> event instanceof StreamEvent.ToolResultEvent);
+            assertThat(events.stream().filter(event -> event instanceof StreamEvent.ToolResultEvent)
+                    .map(event -> ((StreamEvent.ToolResultEvent) event).content()).toList())
+                    .allMatch(content -> !content.contains("DO_NOT_LEAK"));
+        }
     }
 
     @Test
@@ -250,6 +373,189 @@ class ToolLoopOrchestratorTest {
                 .isEqualTo(new StreamEvent.ContentDelta("B"));
         assertThat(events.get(2))
                 .isEqualTo(new StreamEvent.ContentDelta("C"));
+    }
+
+    @Test
+    void invalidToolCallBatchProducesErrorWithoutExecutingSideEffects() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolDispatcher dispatcher = (call, ctx) -> {
+            executions.incrementAndGet();
+            return CompletableFuture.completedFuture(new ToolCallResult.Success(
+                    call.toolCallId(), call.name(), "executed"));
+        };
+        ToolLoopOrchestrator orchestrator =
+                new ToolLoopOrchestrator(dispatcher, defaultProperties());
+
+        List<StreamEvent> events = orchestrator.execute(minimalRequest(),
+                null, null, minimalContext(),
+                (req, rt, adapter) -> Flux.just(
+                        new StreamEvent.ToolCallDelta(0, "same-id", "effect_a", "{}"),
+                        new StreamEvent.ToolCallDelta(1, "same-id", "effect_b", "{}"),
+                        new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null)))
+                .collectList().block(BLOCK_TIMEOUT);
+
+        assertThat(executions.get()).isZero();
+        assertThat(events).anyMatch(event -> event instanceof StreamEvent.FinishEvent finish
+                && finish.reason() == FinishReason.ERROR);
+        assertThat(events).noneMatch(event -> event instanceof StreamEvent.ToolResultEvent);
+    }
+
+    @Test
+    void malformedToolArgumentsCannotExecuteEvenAnOtherwiseValidTool() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolDispatcher dispatcher = (call, ctx) -> {
+            executions.incrementAndGet();
+            return CompletableFuture.completedFuture(
+                    new ToolCallResult.Success(call.toolCallId(), call.name(), "executed"));
+        };
+        ToolLoopOrchestrator orchestrator =
+                new ToolLoopOrchestrator(dispatcher, defaultProperties());
+        List<StreamEvent> events = orchestrator.execute(minimalRequest(),
+                null, null, minimalContext(),
+                (request, route, adapter) -> Flux.just(
+                        new StreamEvent.ToolCallDelta(
+                                0, "safe-call", "read", "{\"q\":\"ok\"}"),
+                        new StreamEvent.ToolCallDelta(
+                                1, "broken-call", "write", "{\"q\":"),
+                        new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null)))
+                .collectList().block(BLOCK_TIMEOUT);
+
+        assertThat(executions.get()).isZero();
+        assertThat(events).anyMatch(event -> event instanceof StreamEvent.FinishEvent finish
+                && finish.reason() == FinishReason.ERROR);
+        assertThat(events).noneMatch(
+                event -> event instanceof StreamEvent.ToolResultEvent);
+    }
+
+    @Test
+    void toolCallWithStopInsteadOfToolFinishFailsWithoutDispatch() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolDispatcher dispatcher = (call, ctx) -> {
+            executions.incrementAndGet();
+            return CompletableFuture.completedFuture(new ToolCallResult.Success(
+                    call.toolCallId(), call.name(), "executed"));
+        };
+        ToolLoopOrchestrator orchestrator =
+                new ToolLoopOrchestrator(dispatcher, defaultProperties());
+
+        List<StreamEvent> events = orchestrator.execute(minimalRequest(),
+                null, null, minimalContext(),
+                (req, rt, adapter) -> Flux.just(
+                        new StreamEvent.ToolCallDelta(
+                                0, "call", "delete_file", "{\"path\":\"x\"}"),
+                        new StreamEvent.FinishEvent(FinishReason.STOP, null)))
+                .collectList().block(BLOCK_TIMEOUT);
+
+        assertThat(executions.get()).isZero();
+        assertThat(events).anyMatch(event -> event instanceof StreamEvent.FinishEvent finish
+                && finish.reason() == FinishReason.ERROR);
+        assertThat(events).noneMatch(event -> event instanceof StreamEvent.ToolResultEvent);
+    }
+
+    @Test
+    void finalIterationDoesNotDispatchSideEffectWithoutFollowUpBudget() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolDispatcher dispatcher = (call, ctx) -> {
+            executions.incrementAndGet();
+            return CompletableFuture.completedFuture(new ToolCallResult.Success(
+                    call.toolCallId(), call.name(), "executed"));
+        };
+        ToolLoopOrchestrator orchestrator = new ToolLoopOrchestrator(
+                dispatcher, new ToolExecutionProperties(64, 1, 30, 120));
+        List<StreamEvent> events = orchestrator.execute(minimalRequest(),
+                null, null, minimalContext(),
+                (req, rt, adapter) -> Flux.just(
+                        new StreamEvent.ToolCallDelta(
+                                0, "call-1", "side_effect", "{}"),
+                        new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null)))
+                .collectList().block(BLOCK_TIMEOUT);
+
+        assertThat(executions.get()).isZero();
+        assertThat(events).anyMatch(event -> event instanceof StreamEvent.FinishEvent finish
+                && finish.reason() == FinishReason.LIMIT_REACHED);
+        assertThat(events).noneMatch(event -> event instanceof StreamEvent.ToolResultEvent);
+    }
+
+    @Test
+    void providerTimeoutBeforeToolFinishPreventsLateSideEffectExecution() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolDispatcher dispatcher = (call, ctx) -> {
+            executions.incrementAndGet();
+            return CompletableFuture.completedFuture(new ToolCallResult.Success(
+                    call.toolCallId(), call.name(), "executed"));
+        };
+        ToolLoopOrchestrator orchestrator = new ToolLoopOrchestrator(
+                dispatcher, new ToolExecutionProperties(64, 10, 30, 1));
+        List<StreamEvent> events = orchestrator.execute(minimalRequest(),
+                null, null, minimalContext(),
+                (req, rt, adapter) -> Flux.just(
+                        new StreamEvent.ToolCallDelta(
+                                0, "call-1", "side_effect", "{}"),
+                        new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null))
+                        .delaySubscription(Duration.ofMillis(1250)))
+                .collectList().block(EXTENDED_BLOCK_TIMEOUT);
+
+        assertThat(executions.get()).isZero();
+        assertThat(events).anyMatch(event -> event instanceof StreamEvent.FinishEvent finish
+                && finish.reason() == FinishReason.LIMIT_REACHED);
+        assertThat(events).noneMatch(event -> event instanceof StreamEvent.ToolResultEvent);
+    }
+
+    @Test
+    void expiredBatchDoesNotStartSecondSideEffectAfterSlowFirstDispatch() {
+        AtomicInteger secondExecutions = new AtomicInteger();
+        ToolDispatcher dispatcher = (call, ctx) -> {
+            if ("first".equals(call.name())) {
+                try {
+                    Thread.sleep(1250);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(interrupted);
+                }
+            } else {
+                secondExecutions.incrementAndGet();
+            }
+            return CompletableFuture.completedFuture(new ToolCallResult.Success(
+                    call.toolCallId(), call.name(), "done"));
+        };
+        ToolLoopOrchestrator orchestrator = new ToolLoopOrchestrator(
+                dispatcher, new ToolExecutionProperties(64, 10, 30, 1));
+        List<StreamEvent> events = orchestrator.execute(minimalRequest(),
+                null, null, minimalContext(),
+                (req, rt, adapter) -> Flux.just(
+                        new StreamEvent.ToolCallDelta(0, "c1", "first", "{}"),
+                        new StreamEvent.ToolCallDelta(1, "c2", "second", "{}"),
+                        new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null)))
+                .collectList().block(EXTENDED_BLOCK_TIMEOUT);
+
+        assertThat(secondExecutions.get()).isZero();
+        assertThat(events).anyMatch(event -> event instanceof StreamEvent.FinishEvent finish
+                && finish.reason() == FinishReason.LIMIT_REACHED);
+    }
+
+    @Test
+    void duplicateFinishReasonDoesNotDispatchToolOrSideEffect() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolDispatcher dispatcher = (call, ctx) -> {
+            executions.incrementAndGet();
+            return CompletableFuture.completedFuture(new ToolCallResult.Success(
+                    call.toolCallId(), call.name(), "executed"));
+        };
+        ToolLoopOrchestrator orchestrator =
+                new ToolLoopOrchestrator(dispatcher, defaultProperties());
+        List<StreamEvent> events = orchestrator.execute(minimalRequest(),
+                null, null, minimalContext(),
+                (req, rt, adapter) -> Flux.just(
+                        new StreamEvent.ToolCallDelta(
+                                0, "tool-1", "delete_file", "{}"),
+                        new StreamEvent.FinishEvent(FinishReason.STOP, null),
+                        new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null)))
+                .collectList().block(BLOCK_TIMEOUT);
+
+        assertThat(executions.get()).isZero();
+        assertThat(events).anyMatch(event -> event instanceof StreamEvent.FinishEvent finish
+                && finish.reason() == FinishReason.ERROR);
+        assertThat(events).noneMatch(event -> event instanceof StreamEvent.ToolResultEvent);
     }
 
     @Test

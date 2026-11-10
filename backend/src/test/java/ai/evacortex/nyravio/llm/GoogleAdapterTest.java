@@ -242,12 +242,193 @@ class GoogleAdapterTest {
 
         StepVerifier.create(adapter.translateStream(
                         testRoute(), toStream(sseData)))
-                .expectNext(new StreamEvent.ToolCallDelta(
-                        0, null, "get_weather",
-                        "{\"location\":\"SF\"}"))
+                .assertNext(event -> {
+                    assertThat(event).isInstanceOf(StreamEvent.ToolCallDelta.class);
+                    var call = (StreamEvent.ToolCallDelta) event;
+                    assertThat(call.index()).isZero();
+                    assertThat(call.toolCallId())
+                            .matches("google_call_[a-f0-9]{32}_0");
+                    assertThat(call.name()).isEqualTo("get_weather");
+                    assertThat(call.argumentFragment())
+                            .isEqualTo("{\"location\":\"SF\"}");
+                })
                 .expectNext(new StreamEvent.FinishEvent(
                         FinishReason.TOOL_CALL, null))
                 .verifyComplete();
+    }
+
+    @Test
+    void geminiToolCallsHaveStableUniqueIdentifiersAcrossChunks() {
+        String sseData = sseLines(
+                chunk("{\"candidates\":[{\"content\":{\"parts\":["
+                        + "{\"functionCall\":{\"name\":\"get_weather\",\"args\":{\"city\":\"SF\"}}}]}}]}"),
+                chunk("{\"candidates\":[{\"content\":{\"parts\":["
+                        + "{\"functionCall\":{\"name\":\"get_time\",\"args\":{\"city\":\"SF\"}}}]},"
+                        + "\"finishReason\":\"STOP\"}]}"));
+        ToolCallAccumulator accumulator = new ToolCallAccumulator(4);
+        List<StreamEvent> events = adapter.translateStream(
+                testRoute(), toStream(sseData))
+                .doOnNext(accumulator::observe)
+                .collectList().block();
+
+        List<StreamEvent.ToolCallDelta> calls = events.stream()
+                .filter(StreamEvent.ToolCallDelta.class::isInstance)
+                .map(StreamEvent.ToolCallDelta.class::cast).toList();
+        assertThat(calls).hasSize(2);
+        assertThat(calls.get(0).toolCallId())
+                .matches("google_call_[a-f0-9]{32}_0");
+        assertThat(calls.get(1).toolCallId())
+                .matches("google_call_[a-f0-9]{32}_1");
+        assertThat(calls.get(0).toolCallId().substring(0, 44))
+                .isEqualTo(calls.get(1).toolCallId().substring(0, 44));
+        assertThat(calls.get(0).name()).isEqualTo("get_weather");
+        assertThat(calls.get(1).name()).isEqualTo("get_time");
+        assertThat(accumulator.hasMalformedToolCalls()).isFalse();
+        assertThat(accumulator.getAccumulatedCalls()).hasSize(2);
+    }
+
+    @Test
+    void finishReasonInSeparateSseFrameStillTriggersToolLoop() {
+        String sseData = sseLines(
+                chunk("{\"candidates\":[{\"content\":{\"parts\":["
+                        + "{\"functionCall\":{\"name\":\"get_weather\","
+                        + "\"args\":{\"location\":\"SF\"}}}]}}]}"),
+                chunk("{\"candidates\":[{\"finishReason\":\"STOP\"}]}"));
+
+        List<StreamEvent> events = adapter.translateStream(
+                testRoute(), toStream(sseData)).collectList().block();
+
+        assertThat(events).hasSize(2);
+        assertThat(events.get(0)).isInstanceOf(StreamEvent.ToolCallDelta.class);
+        assertThat(((StreamEvent.ToolCallDelta) events.get(0)).name())
+                .isEqualTo("get_weather");
+        assertThat(events.get(1)).isEqualTo(
+                new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+    }
+
+    @Test
+    void separateGeminiIterationsCannotReuseToolIds() {
+        String sseData = sseLines(chunk(
+                "{\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":"
+                        + "{\"name\":\"get_time\",\"args\":{}}}]},\"finishReason\":\"STOP\"}]}"));
+        String first = adapter.translateStream(testRoute(), toStream(sseData))
+                .filter(StreamEvent.ToolCallDelta.class::isInstance)
+                .map(event -> ((StreamEvent.ToolCallDelta) event).toolCallId())
+                .blockFirst();
+        String second = adapter.translateStream(testRoute(), toStream(sseData))
+                .filter(StreamEvent.ToolCallDelta.class::isInstance)
+                .map(event -> ((StreamEvent.ToolCallDelta) event).toolCallId())
+                .blockFirst();
+        assertThat(first).isNotEqualTo(second);
+    }
+
+    @Test
+    void translatesToolLoopOpenAiHistoryBackIntoGeminiCallsAndResponses()
+            throws Exception {
+        String serialized = ToolLoopOrchestrator.serializeToolCallsForHistory(
+                List.of(new AccumulatedToolCall(0, "google_call_0",
+                        "get_weather", "{\"location\":\"SF\"}")));
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "gemini-1.5-pro",
+                List.of(
+                        new MessageEntry(LlmRole.USER,
+                                "Weather?", null, null),
+                        new MessageEntry(LlmRole.ASSISTANT,
+                                null, null, serialized),
+                        new MessageEntry(LlmRole.TOOL,
+                                "Sunny 72F", "google_call_0", null)),
+                true, null, null, null, null, null, null, null, null);
+        JsonNode json = objectMapper.readTree(
+                adapter.translateRequest(request, testRoute()));
+        JsonNode call = json.get("contents").get(1).get("parts").get(0)
+                .get("functionCall");
+        JsonNode response = json.get("contents").get(2).get("parts").get(0)
+                .get("functionResponse");
+
+        assertThat(call.get("name").asString()).isEqualTo("get_weather");
+        assertThat(call.get("args").get("location").asString()).isEqualTo("SF");
+        assertThat(response.get("name").asString()).isEqualTo("get_weather");
+        assertThat(response.get("response").get("content").asString())
+                .isEqualTo("Sunny 72F");
+    }
+
+    @Test
+    void noArgumentToolHistoryIsSerializedAsEmptyGeminiArgsObject() throws Exception {
+        String calls = ToolLoopOrchestrator.serializeToolCallsForHistory(
+                List.of(new AccumulatedToolCall(
+                        0, "google_call_0", "get_time", "")));
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "gemini-1.5-pro",
+                List.of(new MessageEntry(LlmRole.USER, "Time?", null, null),
+                        new MessageEntry(LlmRole.ASSISTANT, null, null, calls),
+                        new MessageEntry(LlmRole.TOOL, "Noon", "google_call_0", null)),
+                true, null, null, null, null, null, null, null, null);
+        JsonNode json = objectMapper.readTree(
+                adapter.translateRequest(request, testRoute()));
+        JsonNode call = json.get("contents").get(1).get("parts").get(0)
+                .get("functionCall");
+        assertThat(call.get("name").asString()).isEqualTo("get_time");
+        assertThat(call.get("args").isObject()).isTrue();
+        assertThat(call.get("args").isEmpty()).isTrue();
+    }
+
+    @Test
+    void parallelToolResponsesShareSingleGeminiUserMessage() throws Exception {
+        String calls = ToolLoopOrchestrator.serializeToolCallsForHistory(
+                List.of(new AccumulatedToolCall(0, "call-weather", "weather", "{}"),
+                        new AccumulatedToolCall(1, "call-clock", "clock", "{}")));
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "gemini-1.5-pro",
+                List.of(new MessageEntry(LlmRole.USER, "Weather and time?", null, null),
+                        new MessageEntry(LlmRole.ASSISTANT, null, null, calls),
+                        new MessageEntry(LlmRole.TOOL, "Sunny", "call-weather", null),
+                        new MessageEntry(LlmRole.TOOL, "Noon", "call-clock", null)),
+                true, null, null, null, null, null, null, null, null);
+
+        JsonNode contents = objectMapper.readTree(
+                adapter.translateRequest(request, testRoute())).get("contents");
+        assertThat(contents).hasSize(3);
+        assertThat(contents.get(1).get("role").asString()).isEqualTo("model");
+        assertThat(contents.get(2).get("role").asString()).isEqualTo("user");
+        JsonNode parts = contents.get(2).get("parts");
+        assertThat(parts).hasSize(2);
+        assertThat(parts.get(0).get("functionResponse").get("name").asString())
+                .isEqualTo("weather");
+        assertThat(parts.get(0).get("functionResponse").get("response")
+                .get("content").asString()).isEqualTo("Sunny");
+        assertThat(parts.get(1).get("functionResponse").get("name").asString())
+                .isEqualTo("clock");
+        assertThat(parts.get(1).get("functionResponse").get("response")
+                .get("content").asString()).isEqualTo("Noon");
+    }
+
+    @Test
+    void separateGeminiToolIterationsDoNotShareFunctionResponseGroups()
+            throws Exception {
+        String first = ToolLoopOrchestrator.serializeToolCallsForHistory(
+                List.of(new AccumulatedToolCall(0, "call-a", "first", "{}")));
+        String second = ToolLoopOrchestrator.serializeToolCallsForHistory(
+                List.of(new AccumulatedToolCall(0, "call-b", "second", "{}")));
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "gemini-1.5-pro",
+                List.of(new MessageEntry(LlmRole.USER, "Initial", null, null),
+                        new MessageEntry(LlmRole.ASSISTANT, null, null, first),
+                        new MessageEntry(LlmRole.TOOL, "Result A", "call-a", null),
+                        new MessageEntry(LlmRole.ASSISTANT, "Acknowledged", null, null),
+                        new MessageEntry(LlmRole.USER, "Next", null, null),
+                        new MessageEntry(LlmRole.ASSISTANT, null, null, second),
+                        new MessageEntry(LlmRole.TOOL, "Result B", "call-b", null)),
+                true, null, null, null, null, null, null, null, null);
+
+        JsonNode contents = objectMapper.readTree(
+                adapter.translateRequest(request, testRoute())).get("contents");
+        assertThat(contents).hasSize(7);
+        assertThat(contents.get(2).get("parts")).hasSize(1);
+        assertThat(contents.get(2).get("parts").get(0)
+                .get("functionResponse").get("name").asString()).isEqualTo("first");
+        assertThat(contents.get(6).get("parts")).hasSize(1);
+        assertThat(contents.get(6).get("parts").get(0)
+                .get("functionResponse").get("name").asString()).isEqualTo("second");
     }
 
     @Test

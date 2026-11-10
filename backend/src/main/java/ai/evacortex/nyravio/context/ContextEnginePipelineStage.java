@@ -22,7 +22,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class ContextEnginePipelineStage implements PipelineStage {
 
-    static final int PRIORITY = 5;
+    static final int PRIORITY = 90;
 
     private final ContextEngineProperties properties;
     private final ContextAssembler assembler;
@@ -37,6 +37,15 @@ public class ContextEnginePipelineStage implements PipelineStage {
     @Override
     public int priority() {
         return PRIORITY;
+    }
+
+    @Override
+    public boolean required() { return properties.enabled(); }
+
+    @Override
+    public ChatCompletionRequest beforeModelDispatch(
+            ChatCompletionRequest request, ProviderRoute route) {
+        return properties.enabled() ? assembler.ensureWithinBudget(request, route) : request;
     }
 
     @Override

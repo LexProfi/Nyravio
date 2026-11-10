@@ -220,9 +220,21 @@ class SseEventSerializerTest {
         JsonNode node = objectMapper.readTree(json);
 
         assertThat(node.has("choices")).isFalse();
-        assertThat(node.get("error").get("message").asString()).isEqualTo("Provider timeout");
+        assertThat(node.get("error").get("message").asString()).isEqualTo("Model provider response failed");
         assertThat(node.get("error").get("type").asString()).isEqualTo("provider_error");
         assertThat(node.get("error").get("code").isNull()).isTrue();
+    }
+
+    @Test
+    void providerFailureDetailsNeverReachPublicSse() throws Exception {
+        String secret = "jdbc://internal-db?password=DO_NOT_LEAK";
+        String json = serializer.serialize(new StreamEvent.FinishEvent(
+                FinishReason.ERROR, secret), COMPLETION_ID, MODEL, CREATED_AT);
+        assertThat(json).doesNotContain("DO_NOT_LEAK");
+        assertThat(json).doesNotContain("internal-db");
+        JsonNode response = objectMapper.readTree(json);
+        assertThat(response.get("error").get("message").asString())
+                .isEqualTo("Model provider response failed");
     }
 
     @Test
@@ -280,6 +292,18 @@ class SseEventSerializerTest {
         assertThat(node.get("limit_detail").asString())
                 .isEqualTo("Iteration limit reached (25)");
         assertThat(node.has("error")).isFalse();
+    }
+
+    @Test
+    void untrustedLimitDetailNeverLeaksProviderSecrets() throws Exception {
+        String json = serializer.serialize(new StreamEvent.FinishEvent(
+                FinishReason.LIMIT_REACHED,
+                "Iteration limit reached (25) password=DO_NOT_LEAK"),
+                COMPLETION_ID, MODEL, CREATED_AT);
+        assertThat(json).doesNotContain("DO_NOT_LEAK");
+        JsonNode response = objectMapper.readTree(json);
+        assertThat(response.get("limit_detail").asString())
+                .isEqualTo("Response limit reached");
     }
 
     @Test

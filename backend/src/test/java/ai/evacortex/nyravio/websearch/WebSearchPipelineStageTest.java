@@ -134,7 +134,7 @@ class WebSearchPipelineStageTest {
                 .isEqualTo(request.messages().size() + 1);
 
         MessageEntry injected = result.messages().get(1);
-        assertThat(injected.role()).isEqualTo(LlmRole.SYSTEM);
+        assertThat(injected.role()).isEqualTo(LlmRole.USER);
         assertThat(injected.content())
                 .contains("--- Web Search Results ---");
         assertThat(injected.content()).contains("[1] Result A");

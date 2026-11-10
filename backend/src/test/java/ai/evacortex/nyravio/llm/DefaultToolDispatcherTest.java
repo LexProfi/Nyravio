@@ -33,6 +33,7 @@ import ai.evacortex.nyravio.toolserver.PersonalToolRegistry;
 import ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService;
 import ai.evacortex.nyravio.toolserver.ToolApprovalService;
 import ai.evacortex.nyravio.toolserver.ToolTrustService;
+import ai.evacortex.nyravio.toolserver.TrustLevel;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -371,7 +372,104 @@ class DefaultToolDispatcherTest {
         assertThat(result)
                 .isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
-                .isEqualTo("something went wrong");
+                .isEqualTo("External tool returned an error");
+    }
+
+    @Test
+    void externalMcpErrorWithoutContentDoesNotEvictConnection() {
+        McpClient mcpClient = mock(McpClient.class);
+        when(externalToolRegistry.resolveClient(
+                eq("test-tenant"), eq("myserver")))
+                .thenReturn(Optional.of(mcpClient));
+        when(mcpClient.callTool(eq("search"), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        new McpJsonRpc.ToolCallResult(null, true)));
+
+        ToolCallResult result = dispatcher.dispatch(new AccumulatedToolCall(
+                0, "c1", "myserver::search", "{}"), context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .isEqualTo("External tool returned an error");
+        verify(externalToolRegistry, never()).evict(
+                eq("test-tenant"), eq("myserver"));
+    }
+
+    @Test
+    void personalMcpErrorDoesNotLeakDiagnosticContent() {
+        McpClient mcpClient = mock(McpClient.class);
+        String qualifiedName = "personal::MyServer::search";
+        when(trustService.getEffectiveTrust(
+                "test-tenant", "user-1", null, qualifiedName))
+                .thenReturn(TrustLevel.ALWAYS);
+        when(personalToolRegistry.resolveClient(
+                eq("test-tenant"), eq("user-1"), eq("MyServer")))
+                .thenReturn(Optional.of(mcpClient));
+        when(mcpClient.callTool(eq("search"), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        new McpJsonRpc.ToolCallResult(
+                                List.of(new McpJsonRpc.ToolCallContent(
+                                        "text", "token=VERY_SECRET")), true)));
+
+        ToolCallResult result = dispatcher.dispatch(new AccumulatedToolCall(
+                0, "c1", qualifiedName, "{}"), context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .isEqualTo("Personal tool returned an error")
+                .doesNotContain("VERY_SECRET");
+        verify(personalToolRegistry, never()).evict(
+                eq("test-tenant"), eq("user-1"), eq("MyServer"));
+    }
+
+    @Test
+    void externalMcpResultIsBoundedBeforeModelContinuation() {
+        McpClient mcpClient = mock(McpClient.class);
+        when(externalToolRegistry.resolveClient(
+                eq("test-tenant"), eq("myserver")))
+                .thenReturn(Optional.of(mcpClient));
+        when(mcpClient.callTool(eq("search"), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        new McpJsonRpc.ToolCallResult(
+                                List.of(new McpJsonRpc.ToolCallContent(
+                                        "text", "Z".repeat(
+                                                McpToolOutputLimiter.MAX_RESULT_CHARS + 10))),
+                                false)));
+        ToolCallResult result = dispatcher.dispatch(
+                new AccumulatedToolCall(0, "c1", "myserver::search", "{}"),
+                context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        assertThat(((ToolCallResult.Success) result).content())
+                .isEqualTo("Z".repeat(McpToolOutputLimiter.MAX_RESULT_CHARS)
+                        + McpToolOutputLimiter.TRUNCATION_NOTICE);
+    }
+
+    @Test
+    void personalMcpResultIsBoundedBeforeModelContinuation() {
+        McpClient mcpClient = mock(McpClient.class);
+        String qualifiedName = "personal::MyServer::search";
+        when(trustService.getEffectiveTrust(
+                "test-tenant", "user-1", null, qualifiedName))
+                .thenReturn(TrustLevel.ALWAYS);
+        when(personalToolRegistry.resolveClient(
+                eq("test-tenant"), eq("user-1"), eq("MyServer")))
+                .thenReturn(Optional.of(mcpClient));
+        when(mcpClient.callTool(eq("search"), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        new McpJsonRpc.ToolCallResult(
+                                List.of(new McpJsonRpc.ToolCallContent(
+                                        "text", "Q".repeat(
+                                                McpToolOutputLimiter.MAX_RESULT_CHARS + 10))),
+                                false)));
+        ToolCallResult result = dispatcher.dispatch(
+                new AccumulatedToolCall(0, "c1", qualifiedName, "{}"),
+                context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        assertThat(((ToolCallResult.Success) result).content())
+                .isEqualTo("Q".repeat(McpToolOutputLimiter.MAX_RESULT_CHARS)
+                        + McpToolOutputLimiter.TRUNCATION_NOTICE);
     }
 
     @Test
@@ -408,7 +506,8 @@ class DefaultToolDispatcherTest {
         assertThat(result)
                 .isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
-                .contains("connection refused");
+                .contains("External tool execution failed")
+                .doesNotContain("connection refused");
     }
 
     @Test

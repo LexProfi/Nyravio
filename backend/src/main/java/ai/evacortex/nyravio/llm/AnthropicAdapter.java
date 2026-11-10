@@ -86,6 +86,16 @@ public class AnthropicAdapter implements LlmAdapter {
     public Flux<StreamEvent> translateStream(ProviderRoute route,
                                              InputStream responseStream) {
         return Flux.create(sink -> {
+            // Cancelling a Reactor subscription must also interrupt a blocking
+            // SSE read. Checking isCancelled() after readLine() is too late
+            // when a provider stops sending bytes.
+            sink.onCancel(() -> {
+                try {
+                    responseStream.close();
+                } catch (java.io.IOException ignored) {
+                    // The upstream may have closed the socket already.
+                }
+            });
             try (BufferedReader reader = new BufferedReader(
                     new InputStreamReader(responseStream,
                             StandardCharsets.UTF_8))) {
@@ -272,48 +282,96 @@ public class AnthropicAdapter implements LlmAdapter {
     private void buildMessages(ObjectNode root,
                                List<MessageEntry> messages) {
         ArrayNode messagesArray = root.putArray("messages");
-        if (messages == null) {
-            return;
-        }
+        if (messages == null) return;
+        ArrayNode toolResultBlocks = null;
         for (MessageEntry entry : messages) {
             if (entry.role() == LlmRole.SYSTEM
                     || entry.role() == LlmRole.DEVELOPER) {
                 continue;
             }
             if (entry.role() == LlmRole.TOOL) {
-                buildToolResultMessage(messagesArray, entry);
+                // Anthropic requires results of parallel tool_use calls in a
+                // single subsequent USER message, with one tool_result block
+                // per call. Reusing this array preserves the provider contract.
+                if (toolResultBlocks == null) {
+                    ObjectNode user = messagesArray.addObject();
+                    user.put("role", "user");
+                    toolResultBlocks = user.putArray("content");
+                }
+                ObjectNode block = toolResultBlocks.addObject();
+                block.put("type", "tool_result");
+                if (entry.toolCallId() != null) {
+                    block.put("tool_use_id", entry.toolCallId());
+                }
+                if (entry.content() != null) {
+                    block.put("content", entry.content());
+                }
                 continue;
             }
+            toolResultBlocks = null;
             ObjectNode msg = messagesArray.addObject();
-            msg.put("role",
-                    entry.role().name().toLowerCase(Locale.ROOT));
-            if (entry.content() != null) {
-                msg.put("content", entry.content());
-            }
+            msg.put("role", entry.role() == LlmRole.ASSISTANT
+                    ? "assistant" : "user");
             if (entry.toolCalls() != null) {
-                try {
-                    msg.set("content",
-                            objectMapper.readTree(entry.toolCalls()));
-                } catch (Exception e) {
-                    log.warn("Failed to parse tool_calls JSON: {}",
-                            e.getMessage());
+                ArrayNode blocks = msg.putArray("content");
+                if (entry.content() != null && !entry.content().isBlank()) {
+                    ObjectNode text = blocks.addObject();
+                    text.put("type", "text");
+                    text.put("text", entry.content());
                 }
+                appendAnthropicToolUses(blocks, entry.toolCalls());
+            } else {
+                msg.put("content", entry.content() == null
+                        ? "" : entry.content());
             }
         }
     }
 
-    private void buildToolResultMessage(ArrayNode messagesArray,
-                                        MessageEntry entry) {
-        ObjectNode msg = messagesArray.addObject();
-        msg.put("role", "user");
-        ArrayNode content = msg.putArray("content");
-        ObjectNode block = content.addObject();
-        block.put("type", "tool_result");
-        if (entry.toolCallId() != null) {
-            block.put("tool_use_id", entry.toolCallId());
-        }
-        if (entry.content() != null) {
-            block.put("content", entry.content());
+    /**
+     * Tool-loop history uses OpenAI-compatible function{name,arguments};
+     * native Anthropic tool_use blocks are accepted for legacy transcripts.
+     */
+    private void appendAnthropicToolUses(ArrayNode blocks, String callsJson) {
+        try {
+            JsonNode calls = objectMapper.readTree(callsJson);
+            if (calls == null || !calls.isArray() || calls.isEmpty()) {
+                throw new IllegalArgumentException("Missing stored tool calls");
+            }
+            for (JsonNode call : calls) {
+                JsonNode id = call.get("id");
+                JsonNode fn = call.has("function") ? call.get("function") : call;
+                JsonNode name = fn.get("name");
+                if (id == null || !id.isString() || id.asString().isBlank()
+                        || name == null || !name.isString()
+                        || name.asString().isBlank()) {
+                    throw new IllegalArgumentException(
+                            "Stored tool call needs both ID and function name");
+                }
+                JsonNode input = fn.get("input");
+                if (input == null) {
+                    JsonNode encoded = fn.get("arguments");
+                    if (encoded != null && encoded.isString()) {
+                        input = encoded.asString().isBlank()
+                                ? objectMapper.createObjectNode()
+                                : objectMapper.readTree(encoded.asString());
+                    } else if (encoded != null) {
+                        input = encoded;
+                    }
+                }
+                if (input != null && !input.isObject()) {
+                    throw new IllegalArgumentException(
+                            "Stored tool arguments must be a JSON object");
+                }
+                ObjectNode block = blocks.addObject();
+                block.put("type", "tool_use");
+                block.put("id", id.asString());
+                block.put("name", name.asString());
+                block.set("input", input != null
+                        ? input : objectMapper.createObjectNode());
+            }
+        } catch (Exception e) {
+            throw new IllegalArgumentException(
+                    "Cannot translate stored tool history for Anthropic", e);
         }
     }
 
