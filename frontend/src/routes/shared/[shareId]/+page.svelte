@@ -132,7 +132,7 @@
 
 	.shared-badge {
 		font-size: var(--font-size-xs);
-		color: var(--color-accent-text);
+		color: var(--color-accent-emphasis);
 		background: var(--color-accent-subtle-bg);
 		padding: var(--space-0_5) var(--space-2);
 		border-radius: var(--radius-full);
@@ -180,7 +180,7 @@
 
 	.shared-cta {
 		font-size: var(--font-size-sm);
-		color: var(--color-accent-text);
+		color: var(--color-accent-emphasis);
 		text-decoration: none;
 	}
 

@@ -184,7 +184,7 @@
 
 	.back-link {
 		font-size: var(--font-size-sm);
-		color: var(--color-accent-text);
+		color: var(--color-link);
 		text-decoration: none;
 		padding: var(--space-1) var(--space-2);
 		border-radius: var(--radius-sm);

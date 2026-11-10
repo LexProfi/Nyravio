@@ -865,7 +865,7 @@
 	.category-tag-active {
 		background: var(--color-accent-subtle-bg);
 		border-color: var(--color-accent-base);
-		color: var(--color-accent-text);
+		color: var(--color-accent-emphasis);
 	}
 
 	.category-tag-count {
@@ -966,7 +966,7 @@
 
 	.memory-selection-count {
 		font-size: var(--font-size-sm);
-		color: var(--color-accent-text);
+		color: var(--color-accent-emphasis);
 		font-weight: var(--font-weight-medium);
 		margin-right: auto;
 	}
@@ -1069,7 +1069,7 @@
 
 	.memory-card-category {
 		font-size: var(--font-size-xs);
-		color: var(--color-accent-text);
+		color: var(--color-accent-emphasis);
 		background: var(--color-accent-subtle-bg);
 		padding: var(--space-0_5) var(--space-2);
 		border-radius: var(--radius-full);
@@ -1087,7 +1087,7 @@
 	}
 
 	.source-manual {
-		color: var(--color-accent-text);
+		color: var(--color-accent-emphasis);
 		background: var(--color-accent-subtle-bg);
 	}
 
