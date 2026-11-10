@@ -62,39 +62,19 @@
 		ondetail?.(model.id);
 	}
 
-	function handlePinKeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter' || e.key === ' ') {
-			e.stopPropagation();
-			e.preventDefault();
-			ontogglepin?.(model.id);
-		}
-	}
 
-	function handleDetailKeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter' || e.key === ' ') {
-			e.stopPropagation();
-			e.preventDefault();
-			ondetail?.(model.id);
-		}
-	}
 
 	function handleSetDefaultClick(e: MouseEvent) {
 		e.stopPropagation();
 		onsetdefault?.(model.id);
 	}
 
-	function handleSetDefaultKeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter' || e.key === ' ') {
-			e.stopPropagation();
-			e.preventDefault();
-			onsetdefault?.(model.id);
-		}
-	}
 </script>
 
-<button
-	type="button"
-	class="picker-item"
+<div class="picker-item-shell" class:active class:focused>
+	<button
+		type="button"
+		class="picker-item"
 	class:active
 	class:focused
 	id="model-option-{model.id}"
@@ -110,109 +90,7 @@
 				{model.displayName}
 			{/if}
 		</span>
-		<span class="item-indicators">
-			{#if ontogglepin}
-				<span
-					class="pin-toggle"
-					class:pinned={isPinned}
-					role="button"
-					tabindex={0}
-					aria-label={isPinned ? 'Unpin model' : 'Pin model'}
-					onclick={handlePinClick}
-					onkeydown={handlePinKeydown}
-				>
-					<svg
-						width="14"
-						height="14"
-						viewBox="0 0 24 24"
-						fill={isPinned ? 'currentColor' : 'none'}
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						aria-hidden="true"
-					>
-						<polygon
-							points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
-						/>
-					</svg>
-				</span>
-			{:else if isPinned}
-				<svg
-					class="pin-icon"
-					width="12"
-					height="12"
-					viewBox="0 0 24 24"
-					fill="currentColor"
-					stroke="currentColor"
-					stroke-width="2"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					role="img"
-					aria-label="Pinned"
-				>
-					<polygon
-						points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
-					/>
-				</svg>
-			{/if}
-			{#if ondetail}
-				<span
-					class="info-btn"
-					role="button"
-					tabindex={0}
-					aria-label="Model details"
-					onclick={handleDetailClick}
-					onkeydown={handleDetailKeydown}
-				>
-					<svg
-						width="14"
-						height="14"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						aria-hidden="true"
-					>
-						<circle cx="12" cy="12" r="10" />
-						<line x1="12" y1="16" x2="12" y2="12" />
-						<line x1="12" y1="8" x2="12.01" y2="8" />
-					</svg>
-				</span>
-			{/if}
-			{#if isPersonalDefault}
-				<span class="personal-default-label">Your default</span>
-			{:else if onsetdefault}
-				<span
-					class="set-default-btn"
-					role="button"
-					tabindex={0}
-					aria-label="Set as default model"
-					onclick={handleSetDefaultClick}
-					onkeydown={handleSetDefaultKeydown}
-				>
-					<svg
-						width="14"
-						height="14"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						aria-hidden="true"
-					>
-						<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-						<polyline points="22 4 12 14.01 9 11.01" />
-					</svg>
-				</span>
-			{/if}
-			{#if model.defaultModel}
-				<span class="default-label">Default</span>
-			{/if}
-		</span>
+
 	</div>
 	<div class="item-meta">
 		{#if model.shortDescription}
@@ -236,10 +114,120 @@
 			{/each}
 		</div>
 	{/if}
-</button>
+	</button>
+	<div class="item-indicators">
+			{#if ontogglepin}
+				<button
+					type="button"
+					class="pin-toggle"
+					class:pinned={isPinned}
+					aria-label={isPinned ? 'Unpin model' : 'Pin model'}
+					onclick={handlePinClick}
+				>
+					<svg
+						width="14"
+						height="14"
+						viewBox="0 0 24 24"
+						fill={isPinned ? 'currentColor' : 'none'}
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<polygon
+							points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
+						/>
+					</svg>
+				</button>
+			{:else if isPinned}
+				<svg
+					class="pin-icon"
+					width="12"
+					height="12"
+					viewBox="0 0 24 24"
+					fill="currentColor"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					role="img"
+					aria-label="Pinned"
+				>
+					<polygon
+						points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
+					/>
+				</svg>
+			{/if}
+			{#if ondetail}
+				<button
+					type="button"
+					class="info-btn"
+					aria-label="Model details"
+					onclick={handleDetailClick}
+				>
+					<svg
+						width="14"
+						height="14"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<circle cx="12" cy="12" r="10" />
+						<line x1="12" y1="16" x2="12" y2="12" />
+						<line x1="12" y1="8" x2="12.01" y2="8" />
+					</svg>
+				</button>
+			{/if}
+			{#if isPersonalDefault}
+				<span class="personal-default-label">Your default</span>
+			{:else if onsetdefault}
+				<button
+					type="button"
+					class="set-default-btn"
+					aria-label="Set as default model"
+					onclick={handleSetDefaultClick}
+				>
+					<svg
+						width="14"
+						height="14"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+						<polyline points="22 4 12 14.01 9 11.01" />
+					</svg>
+				</button>
+			{/if}
+			{#if model.defaultModel}
+				<span class="default-label">Default</span>
+			{/if}
+	</div>
+</div>
 
 <style>
+	.picker-item-shell {
+		display: flex;
+		align-items: flex-start;
+		width: 100%;
+		border-radius: var(--radius-md);
+	}
+
+	.picker-item-shell:hover, .picker-item-shell:focus-within { background: var(--color-state-hover-bg); }
+	.picker-item-shell.active { background: var(--color-accent-subtle-bg); }
+
 	.picker-item {
+		flex: 1;
+		min-width: 0;
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-1);
@@ -297,6 +285,7 @@
 	}
 
 	.item-indicators {
+		margin: var(--space-2_5) var(--space-2) 0 0;
 		display: flex;
 		align-items: center;
 		gap: var(--space-1_5);
@@ -382,8 +371,9 @@
 			opacity var(--duration-fast) var(--ease-out);
 	}
 
-	.picker-item:hover .set-default-btn,
-	.picker-item.focused .set-default-btn {
+	.picker-item-shell:hover .set-default-btn,
+	.picker-item-shell:focus-within .set-default-btn,
+	.picker-item-shell.focused .set-default-btn {
 		opacity: 1;
 	}
 
