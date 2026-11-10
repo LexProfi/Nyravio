@@ -34,9 +34,12 @@ class FlywayRepairConfiguration {
     @Bean
     FlywayMigrationStrategy repairThenMigrate() {
         return (Flyway flyway) -> {
-            log.info("Validating and migrating schema; repair is never automatic");
-            flyway.validate();
+            // Flyway validates applied migrations during migrate(), before
+            // applying any pending migrations. A separate validate() here would
+            // reject every new migration as pending and prevent application startup.
+            log.info("Migrating and validating schema; repair is never automatic");
             flyway.migrate();
+            flyway.validate();
         };
     }
 }
