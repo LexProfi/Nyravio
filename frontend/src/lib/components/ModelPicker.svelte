@@ -34,6 +34,7 @@
 	import CapabilityBadge from './CapabilityBadge.svelte';
 
 	let open = $state(false);
+	let showAdvanced = $state(false);
 	let search = $state('');
 	let focusedIndex = $state(-2);
 	let searchInput: HTMLInputElement | undefined = $state(undefined);
@@ -47,14 +48,14 @@
 	const pinnedIds = $derived(modelStore.pinnedModelIds);
 
 	const favoriteModels: ModelInfo[] = $derived.by(() => {
-		if (pinnedIds.size === 0) return [];
+		if (pinnedIds.size === 0 || search.trim() || activeFilters.size > 0 || groupingMode !== 'flat') return [];
 		return modelStore.models.filter((m) => pinnedIds.has(m.id));
 	});
 
 	const mainModels: ModelInfo[] = $derived.by(() => {
 		const searched = filterModels(modelStore.models, search);
 		const capFiltered = filterByCapabilities(searched, activeFilters);
-		return capFiltered;
+		return favoriteModels.length ? capFiltered.filter((m) => !pinnedIds.has(m.id)) : capFiltered;
 	});
 
 	const sortedMainModels: ModelInfo[] = $derived.by(() => {
@@ -67,12 +68,14 @@
 		return groupModelsByCapability(mainModels);
 	});
 
-	const flatList: ModelInfo[] = $derived.by(() => {
+	const displayList: ModelInfo[] = $derived.by(() => {
 		if (groupingMode === 'capability' && groupedModels) {
 			return groupedModels.flatMap((g) => g.models);
 		}
 		return sortedMainModels;
 	});
+
+	const flatList: ModelInfo[] = $derived([...favoriteModels, ...displayList]);
 
 	const detailModel: ModelInfo | null = $derived.by(() => {
 		if (!detailModelId) return null;
@@ -89,6 +92,7 @@
 		} else {
 			open = true;
 			search = '';
+			showAdvanced = false;
 			focusedIndex = NO_FOCUS;
 			activeFilters.clear();
 			detailModelId = null;
@@ -99,6 +103,7 @@
 	function close() {
 		open = false;
 		search = '';
+		showAdvanced = false;
 		focusedIndex = NO_FOCUS;
 		activeFilters.clear();
 		detailModelId = null;
@@ -387,6 +392,11 @@
 							aria-label="Search models"
 						/>
 					</div>
+					<button type="button" class="advanced-toggle" aria-expanded={showAdvanced} onclick={() => (showAdvanced = !showAdvanced)}>
+						<span>Filters &amp; sorting</span>
+						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
+					</button>
+					{#if showAdvanced}
 					<div class="filter-row">
 						<div class="filter-buttons" role="group" aria-label="Capability filters">
 							{#each CAPABILITY_FILTER_LIST as cap (cap)}
@@ -427,6 +437,7 @@
 							onclick={() => setGrouping('capability')}>By Capability</button
 						>
 					</div>
+					{/if}
 					<div
 						class="picker-list"
 						role="listbox"
@@ -479,7 +490,7 @@
 									<ModelPickerItem
 										{model}
 										active={model.id === activeModelId}
-										focused={false}
+										focused={flatList.indexOf(model) === focusedIndex}
 										userPinned={pinnedIds.has(model.id)}
 										highlightQuery={search}
 										onselect={() => selectModel(model.id)}
@@ -516,11 +527,11 @@
 									No models match your search
 								</div>
 							{:else}
-								{#each flatList as model, i (model.id)}
+								{#each displayList as model, i (model.id)}
 									<ModelPickerItem
 										{model}
 										active={model.id === activeModelId}
-										focused={i === focusedIndex}
+										focused={flatList.indexOf(model) === focusedIndex}
 										userPinned={pinnedIds.has(model.id)}
 										highlightQuery={search}
 										onselect={() => selectModel(model.id)}
@@ -563,6 +574,11 @@
 							aria-label="Search models"
 						/>
 					</div>
+					<button type="button" class="advanced-toggle" aria-expanded={showAdvanced} onclick={() => (showAdvanced = !showAdvanced)}>
+						<span>Filters &amp; sorting</span>
+						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
+					</button>
+					{#if showAdvanced}
 					<div class="filter-row">
 						<div class="filter-buttons" role="group" aria-label="Capability filters">
 							{#each CAPABILITY_FILTER_LIST as cap (cap)}
@@ -603,6 +619,7 @@
 							onclick={() => setGrouping('capability')}>By Capability</button
 						>
 					</div>
+					{/if}
 					<div
 						class="picker-list"
 						role="listbox"
@@ -655,7 +672,7 @@
 									<ModelPickerItem
 										{model}
 										active={model.id === activeModelId}
-										focused={false}
+										focused={flatList.indexOf(model) === focusedIndex}
 										userPinned={pinnedIds.has(model.id)}
 										highlightQuery={search}
 										onselect={() => selectModel(model.id)}
@@ -692,11 +709,11 @@
 									No models match your search
 								</div>
 							{:else}
-								{#each flatList as model, i (model.id)}
+								{#each displayList as model, i (model.id)}
 									<ModelPickerItem
 										{model}
 										active={model.id === activeModelId}
-										focused={i === focusedIndex}
+										focused={flatList.indexOf(model) === focusedIndex}
 										userPinned={pinnedIds.has(model.id)}
 										highlightQuery={search}
 										onselect={() => selectModel(model.id)}
@@ -782,8 +799,8 @@
 		position: absolute;
 		top: calc(100% + var(--space-1));
 		left: 0;
-		width: 288px;
-		max-height: 400px;
+		width: min(21rem, calc(100vw - 1rem));
+		max-height: min(32rem, 70dvh);
 		display: flex;
 		flex-direction: column;
 		background: var(--color-surface-elevated);
@@ -883,6 +900,27 @@
 		border-color: var(--color-border-focus);
 		box-shadow: 0 0 0 1px var(--color-border-focus);
 	}
+
+	.advanced-toggle {
+		width: calc(100% - var(--space-6));
+		margin: 0 var(--space-3) var(--space-1);
+		padding: var(--space-2) var(--space-3);
+		border: 0;
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: var(--color-text-secondary);
+		font-size: var(--font-size-xs);
+		font-weight: var(--font-weight-medium);
+		text-align: left;
+		cursor: pointer;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+
+	.advanced-toggle:hover { background: var(--color-state-hover-bg); color: var(--color-text-primary); }
+	.advanced-toggle:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+	.advanced-toggle[aria-expanded='true'] svg { transform: rotate(180deg); }
 
 	.filter-row {
 		display: flex;
