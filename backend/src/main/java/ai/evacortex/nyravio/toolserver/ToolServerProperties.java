@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.toolserver;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 @ConfigurationProperties(prefix = "nyravio.tool-server")
 public record ToolServerProperties(
@@ -40,6 +41,7 @@ public record ToolServerProperties(
     static final long DEFAULT_DISCOVERY_TIMEOUT = 10;
     static final long DEFAULT_CONNECT_TIMEOUT = 5;
 
+    @ConstructorBinding
     public ToolServerProperties {
         if (maxServersPerTenant <= 0) {
             maxServersPerTenant = DEFAULT_MAX_SERVERS;
