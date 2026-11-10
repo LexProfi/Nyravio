@@ -507,7 +507,7 @@
 		font-weight: 600;
 		color: var(--color-text-secondary);
 		text-transform: uppercase;
-		letter-spacing: var(--letter-spacing-wide);
+		letter-spacing: var(--tracking-wide);
 		flex: 1;
 	}
 
