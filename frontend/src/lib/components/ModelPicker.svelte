@@ -185,6 +185,8 @@
 
 	function handleKeydown(e: KeyboardEvent) {
 		if (!open || detailModelId) return;
+		// Enter belongs to focused controls (filters, favorites, details), not the listbox.
+		if (e.key === 'Enter' && (e.target as HTMLElement)?.closest('button:not([role="option"])')) return;
 
 		switch (e.key) {
 			case 'Escape':

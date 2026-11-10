@@ -222,7 +222,7 @@
 		border-radius: var(--radius-md);
 	}
 
-	.picker-item-shell:hover, .picker-item-shell:focus-within { background: var(--color-state-hover-bg); }
+	.picker-item-shell:hover, .picker-item-shell:focus-within, .picker-item-shell.focused { background: var(--color-state-hover-bg); }
 	.picker-item-shell.active { background: var(--color-accent-subtle-bg); }
 
 	.picker-item {
@@ -283,6 +283,8 @@
 		border-radius: 2px;
 		padding: 0 1px;
 	}
+
+	.pin-toggle, .info-btn, .set-default-btn { border: 0; background: transparent; padding: 0; font: inherit; }
 
 	.item-indicators {
 		margin: var(--space-2_5) var(--space-2) 0 0;
@@ -431,6 +433,10 @@
 		flex-wrap: wrap;
 		gap: var(--space-1);
 		margin-top: var(--space-0_5);
+	}
+
+	@media (pointer: coarse) {
+		.pin-toggle, .info-btn, .set-default-btn { width: var(--space-10); height: var(--space-10); }
 	}
 
 	@media (hover: none) {

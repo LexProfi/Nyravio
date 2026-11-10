@@ -53,7 +53,7 @@
 			onchange(enabledTabs[nextIndex].id);
 			const el = document.getElementById(`tab-${enabledTabs[nextIndex].id}`);
 			el?.focus();
-			el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+			el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
 		}
 	}
 </script>

@@ -334,48 +334,28 @@
 
 	{#if promptLibraryStore.pendingSystemComponent}
 		<div class="system-injection-indicator">
-			<span
-				class="system-injection-badge"
-				role="button"
-				tabindex="0"
-				onclick={() => {
-					showSystemPreview = !showSystemPreview;
-				}}
-				onkeydown={(e: KeyboardEvent) => {
-					if (e.key === 'Enter' || e.key === ' ') {
-						e.preventDefault();
-						showSystemPreview = !showSystemPreview;
-					}
-				}}
-				aria-label="System prompt attached"
-				aria-expanded={showSystemPreview}
-			>
-				<svg
-					width="14"
-					height="14"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					aria-hidden="true"
-				>
-					<path d="M12 2L2 7l10 5 10-5-10-5z" /><path d="M2 17l10 5 10-5" /><path
-						d="M2 12l10 5 10-5"
-					/>
-				</svg>
-				System prompt attached
+			<div class="system-injection-badge">
 				<button
+					type="button"
+					class="system-injection-toggle"
+					onclick={() => (showSystemPreview = !showSystemPreview)}
+					aria-expanded={showSystemPreview}
+				>
+					<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+						<path d="M12 2L2 7l10 5 10-5-10-5z" /><path d="M2 17l10 5 10-5" /><path d="M2 12l10 5 10-5" />
+					</svg>
+					<span>System prompt attached</span>
+				</button>
+				<button
+					type="button"
 					class="system-injection-remove"
-					onclick={(e: MouseEvent) => {
-						e.stopPropagation();
+					onclick={() => {
 						promptLibraryStore.clearPendingSystemComponent();
 						showSystemPreview = false;
 					}}
 					aria-label="Remove system prompt"
-				>
-					&times;
-				</button>
-			</span>
+				>&times;</button>
+			</div>
 			{#if showSystemPreview}
 				<div class="system-injection-preview">
 					<pre>{promptLibraryStore.pendingSystemComponent}</pre>
@@ -920,6 +900,9 @@
 		cursor: pointer;
 	}
 
+	.system-injection-toggle { display: inline-flex; align-items: center; gap: var(--space-1); padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+	.system-injection-toggle:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+
 	.system-injection-badge:hover {
 		background: var(--color-surface-sunken);
 	}
@@ -928,8 +911,8 @@
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		width: 1rem;
-		height: 1rem;
+		width: var(--space-8);
+		height: var(--space-8);
 		border: none;
 		border-radius: var(--radius-full);
 		background: transparent;
@@ -938,6 +921,8 @@
 		cursor: pointer;
 		line-height: 1;
 	}
+
+	.system-injection-remove:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
 
 	.system-injection-remove:hover {
 		color: var(--color-text-primary);
@@ -998,8 +983,8 @@
 	}
 
 	.variable-form-close {
-		width: 1.5rem;
-		height: 1.5rem;
+		width: var(--space-10);
+		height: var(--space-10);
 		display: flex;
 		align-items: center;
 		justify-content: center;
