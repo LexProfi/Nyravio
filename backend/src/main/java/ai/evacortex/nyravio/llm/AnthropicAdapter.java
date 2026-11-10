@@ -86,6 +86,16 @@ public class AnthropicAdapter implements LlmAdapter {
     public Flux<StreamEvent> translateStream(ProviderRoute route,
                                              InputStream responseStream) {
         return Flux.create(sink -> {
+            // Cancelling a Reactor subscription must also interrupt a blocking
+            // SSE read. Checking isCancelled() after readLine() is too late
+            // when a provider stops sending bytes.
+            sink.onCancel(() -> {
+                try {
+                    responseStream.close();
+                } catch (java.io.IOException ignored) {
+                    // The upstream may have closed the socket already.
+                }
+            });
             try (BufferedReader reader = new BufferedReader(
                     new InputStreamReader(responseStream,
                             StandardCharsets.UTF_8))) {

@@ -45,7 +45,9 @@ public final class ToolCallIntegrity {
             for (JsonNode call : calls) {
                 JsonNode node = call.get("id");
                 if (node == null || !node.isString() || node.asString().isBlank()
-                        || !expected.add(node.asString())) {
+                        || node.asString().length() > 255
+                        || !expected.add(node.asString())
+                        || !validFunctionCall(call)) {
                     return false;
                 }
             }
@@ -58,6 +60,43 @@ public final class ToolCallIntegrity {
             }
             return expected.equals(actual);
         } catch (Exception invalidJson) {
+            return false;
+        }
+    }
+
+    /**
+     * The ID alone is insufficient: the replay must translate to a real
+     * function invocation on every supported provider. Accept canonical
+     * OpenAI history and the native/legacy shapes our adapters support.
+     */
+    private static boolean validFunctionCall(JsonNode call) {
+        if (call == null || !call.isObject()) return false;
+        JsonNode type = call.get("type");
+        if (type != null && (!type.isString()
+                || !("function".equals(type.asString())
+                || "tool_use".equals(type.asString())))) return false;
+        if (type != null && "function".equals(type.asString())
+                && !call.has("function")) return false;
+        JsonNode fn = call.has("function") ? call.get("function") : call;
+        if (fn == null || !fn.isObject()) return false;
+        JsonNode name = fn.get("name");
+        if (name == null || !name.isString() || name.asString().isBlank()
+                || name.asString().length() > 256) return false;
+
+        // Gemini uses args, Anthropic input, OpenAI arguments. Missing input
+        // denotes {} for legacy no-argument tools; present input must be an
+        // object, not a scalar, list, or truncated JSON fragment.
+        JsonNode args = fn.get("args");
+        if (args == null) args = fn.get("input");
+        if (args == null) args = fn.get("arguments");
+        if (args == null) return true;
+        if (args.isObject()) return true;
+        if (!args.isString()) return false;
+        if (args.asString().isBlank()) return true;
+        try {
+            JsonNode decoded = JSON.readTree(args.asString());
+            return decoded != null && decoded.isObject();
+        } catch (Exception invalid) {
             return false;
         }
     }

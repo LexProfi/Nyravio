@@ -59,7 +59,7 @@ class ManagedConversationHistoryServiceTest {
                 "thread", "tenant", MessageRole.USER, "Find data", "text/plain");
         ChatMessage previousTool = new ChatMessage(
                 "thread", "tenant", MessageRole.ASSISTANT, null, "text/plain");
-        previousTool.setToolCalls("[{\"id\":\"call-1\"}]");
+        previousTool.setToolCalls("[{\"id\":\"call-1\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{}\"}}]");
         ChatMessage previousResult = new ChatMessage(
                 "thread", "tenant", MessageRole.TOOL, "tool result", "text/plain");
         previousResult.setToolCallId("call-1");
@@ -82,7 +82,7 @@ class ManagedConversationHistoryServiceTest {
     void dropsIncompleteToolGroupsButRetainsConversation() {
         var user = new MessageEntry(LlmRole.USER, "Question", null, null);
         var call = new MessageEntry(LlmRole.ASSISTANT, null, null,
-                "[{\"id\":\"tool-a\"},{\"id\":\"tool-b\"}]");
+                "[{\"id\":\"tool-a\",\"function\":{\"name\":\"first\"}},{\"id\":\"tool-b\",\"function\":{\"name\":\"second\"}}]");
         var result = new MessageEntry(LlmRole.TOOL, "partial", "tool-a", null);
         var answer = new MessageEntry(LlmRole.ASSISTANT, "Previous reply", null, null);
         var safe = ManagedConversationHistoryService.sanitizeToolHistory(
@@ -235,7 +235,7 @@ class ManagedConversationHistoryServiceTest {
                 "Question", "text/plain");
         ChatMessage toolCall = new ChatMessage("thread", "tenant", MessageRole.ASSISTANT,
                 null, "text/plain");
-        toolCall.setToolCalls("[{\"id\":\"c-1\"}]");
+        toolCall.setToolCalls("[{\"id\":\"c-1\",\"function\":{\"name\":\"lookup\"}}]");
         ChatMessage toolResult = new ChatMessage("thread", "tenant", MessageRole.TOOL,
                 "Old tool data", "text/plain");
         toolResult.setToolCallId("c-1");

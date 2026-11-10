@@ -9,11 +9,20 @@ cd "$ROOT"
 [[ -f backend/gradlew && -f frontend/package-lock.json ]] || { echo 'FAIL: incomplete checkout' >&2; exit 1; }
 git fetch --quiet origin main
 git diff --check origin/main...HEAD
+
+# Materialize both security checks first. Using 'grep -q' directly after
+# a Git producer under pipefail can return SIGPIPE (141) even after a match,
+# turning an explicit rejection into a false negative. A failed git log or
+# diff must also block the merge rather than silently skip a security check.
+REVIEW_TMP="$(mktemp -d "${TMPDIR:-/tmp}/nyravio-merge-gate.XXXXXXXX")"
+trap 'rm -rf -- "$REVIEW_TMP"' EXIT
 [[ -z "$(git ls-files .internal spec CLAUDE.md)" ]] || { echo 'FAIL: private files tracked' >&2; exit 1; }
-if git log --format='%B' origin/main..HEAD | grep -qiE '(^|[[:space:]])Co-authored-by:'; then
+git log --format='%B' origin/main..HEAD > "$REVIEW_TMP/commit-messages"
+if grep -qiE '(^|[[:space:]])Co-authored-by:' "$REVIEW_TMP/commit-messages"; then
     echo 'FAIL: co-author trailer in feature branch' >&2; exit 1
 fi
-if git diff --name-only origin/main...HEAD | grep -qE '(^|/)(CONTRIBUTORS|AUTHORS)(\.|$)'; then
+git diff --name-only origin/main...HEAD > "$REVIEW_TMP/changed-files"
+if grep -qE '(^|/)(CONTRIBUTORS|AUTHORS)(\.|$)' "$REVIEW_TMP/changed-files"; then
     echo 'FAIL: author/contributor registry changed' >&2; exit 1
 fi
 if ! git merge-tree --write-tree origin/main HEAD >/dev/null; then

@@ -78,6 +78,16 @@ public class GoogleAdapter implements LlmAdapter {
     public Flux<StreamEvent> translateStream(ProviderRoute route,
                                              InputStream responseStream) {
         return Flux.create(sink -> {
+            // Cancelling a Reactor subscription must also interrupt a blocking
+            // SSE read. Checking isCancelled() after readLine() is too late
+            // when a provider stops sending bytes.
+            sink.onCancel(() -> {
+                try {
+                    responseStream.close();
+                } catch (java.io.IOException ignored) {
+                    // The upstream may have closed the socket already.
+                }
+            });
             // Gemini provides a tool name but no call ID. Assign unique IDs
             // for each call in the provider stream, including parallel calls.
             AtomicInteger callSequence = new AtomicInteger();
@@ -251,15 +261,27 @@ public class GoogleAdapter implements LlmAdapter {
             return;
         }
         Map<String, String> functionNamesByCallId = new HashMap<>();
+        ArrayNode pendingFunctionResponses = null;
         for (MessageEntry entry : messages) {
             if (entry.role() == LlmRole.SYSTEM
                     || entry.role() == LlmRole.DEVELOPER) {
                 continue;
             }
             if (entry.role() == LlmRole.TOOL) {
-                buildFunctionResponse(contents, entry, functionNamesByCallId);
+                // Gemini accepts the responses to parallel function calls as
+                // parts of ONE user content message, not separate user turns.
+                if (pendingFunctionResponses == null) {
+                    ObjectNode responseMessage = contents.addObject();
+                    responseMessage.put("role", "user");
+                    pendingFunctionResponses = responseMessage.putArray("parts");
+                }
+                appendFunctionResponse(pendingFunctionResponses, entry,
+                        functionNamesByCallId);
                 continue;
             }
+            // A new visible turn begins a new response group; never merge
+            // function results across separate model tool-call iterations.
+            pendingFunctionResponses = null;
             if (entry.toolCalls() != null) {
                 rememberFunctionNames(entry.toolCalls(), functionNamesByCallId);
             }
@@ -276,12 +298,9 @@ public class GoogleAdapter implements LlmAdapter {
         }
     }
 
-    private void buildFunctionResponse(ArrayNode contents,
-                                       MessageEntry entry,
-                                       Map<String, String> functionNamesByCallId) {
-        ObjectNode msg = contents.addObject();
-        msg.put("role", "user");
-        ArrayNode parts = msg.putArray("parts");
+    private void appendFunctionResponse(ArrayNode parts,
+                                        MessageEntry entry,
+                                        Map<String, String> functionNamesByCallId) {
         ObjectNode frPart = parts.addObject();
         ObjectNode functionResponse =
                 frPart.putObject("functionResponse");

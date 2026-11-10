@@ -41,10 +41,25 @@ public final class ToolCallAccumulator {
 
     public void observe(StreamEvent event) {
         switch (event) {
-            case StreamEvent.ToolCallDelta delta ->
+            case StreamEvent.ToolCallDelta delta -> {
+                // A function-call envelope is immutable after its terminal
+                // provider event. Late argument fragments are an invalid
+                // provider sequence, not a second executable instruction.
+                if (finishReason != null) {
+                    invalidToolCallSeen = true;
+                } else {
                     accumulate(delta);
-            case StreamEvent.FinishEvent finish ->
-                    this.finishReason = finish.reason();
+                }
+            }
+            case StreamEvent.FinishEvent finish -> {
+                // A second finish event must never replace STOP/ERROR with
+                // TOOL_CALL and trigger an external side-effect action.
+                if (finishReason != null || finish.reason() == null) {
+                    invalidToolCallSeen = true;
+                } else {
+                    finishReason = finish.reason();
+                }
+            }
             default -> {}
         }
     }

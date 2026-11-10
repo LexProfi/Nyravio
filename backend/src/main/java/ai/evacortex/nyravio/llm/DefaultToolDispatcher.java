@@ -34,7 +34,6 @@ import ai.evacortex.nyravio.toolserver.TrustLevel;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
-import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -166,8 +165,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             return CompletableFuture.completedFuture(
                     new ToolCallResult.Failure(
                             call.toolCallId(), call.name(),
-                            "Invalid tool arguments: "
-                                    + e.getMessage()));
+                            "Invalid tool arguments"));
         }
 
         return clientOpt.get()
@@ -176,15 +174,17 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     auditExternalCall(context, call.name(),
                             parsed.serverPrefix());
 
-                    String content = mcpResult.content().stream()
-                            .map(McpJsonRpc.ToolCallContent::text)
-                            .collect(Collectors.joining("\n"));
-
+                    // MCP errors may contain server URLs, tokens or stack traces.
+                    // Error payloads are untrusted and must not enter SSE or
+                    // the next model prompt. Check the flag before content():
+                    // some failed MCP responses have no content array.
                     if (mcpResult.isError()) {
                         return new ToolCallResult.Failure(
                                 call.toolCallId(), call.name(),
-                                content);
+                                "External tool returned an error");
                     }
+                    String content =
+                            McpToolOutputLimiter.join(mcpResult.content());
                     return new ToolCallResult.Success(
                             call.toolCallId(), call.name(),
                             content);
@@ -200,8 +200,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                             parsed.serverPrefix());
                     return new ToolCallResult.Failure(
                             call.toolCallId(), call.name(),
-                            "External tool execution failed: "
-                                    + ex.getMessage());
+                            "External tool execution failed");
                 });
     }
 
@@ -340,8 +339,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             return CompletableFuture.completedFuture(
                     new ToolCallResult.Failure(
                             call.toolCallId(), call.name(),
-                            "Invalid tool arguments: "
-                                    + e.getMessage()));
+                            "Invalid tool arguments"));
         }
 
         return clientOpt.get()
@@ -351,15 +349,15 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                             personalServerName,
                             AuditAction.PERSONAL_TOOL_EXECUTED);
 
-                    String content = mcpResult.content().stream()
-                            .map(McpJsonRpc.ToolCallContent::text)
-                            .collect(Collectors.joining("\n"));
-
+                    // Never relay a personal MCP server's diagnostic payload
+                    // to the browser, other tools, or the model context.
                     if (mcpResult.isError()) {
                         return new ToolCallResult.Failure(
                                 call.toolCallId(), call.name(),
-                                content);
+                                "Personal tool returned an error");
                     }
+                    String content =
+                            McpToolOutputLimiter.join(mcpResult.content());
                     return new ToolCallResult.Success(
                             call.toolCallId(), call.name(),
                             content);
@@ -374,8 +372,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                             personalServerName);
                     return new ToolCallResult.Failure(
                             call.toolCallId(), call.name(),
-                            "Personal tool execution failed: "
-                                    + ex.getMessage());
+                            "Personal tool execution failed");
                 });
     }
 

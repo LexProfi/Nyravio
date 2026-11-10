@@ -23,6 +23,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -83,17 +84,28 @@ public class ToolLoopOrchestrator {
                 ? limits.wallClockTimeoutSeconds()
                 : properties.wallClockTimeoutSeconds();
 
-        Instant deadline = Instant.now().plus(
-                Duration.ofSeconds(wallClock));
+        // Tool execution is a command, not a replayable observable. Even a
+        // stateless completion without chat persistence must not re-execute
+        // external side-effects on a second subscription to this publisher.
+        AtomicBoolean subscribed = new AtomicBoolean();
+        return Flux.defer(() -> {
+            if (!subscribed.compareAndSet(false, true)) {
+                return Flux.error(new IllegalStateException(
+                        "Tool-loop execution is single-use"));
+            }
+            // Start the wall-clock budget when the first subscriber arrives.
+            Instant deadline = Instant.now().plus(
+                    Duration.ofSeconds(wallClock));
 
-        ToolDispatchContext effectiveContext = context.toolInvocationCounters() != null
-                ? context
-                : context.withToolInvocationCounters(
-                        new ConcurrentHashMap<String, AtomicInteger>());
+            ToolDispatchContext effectiveContext = context.toolInvocationCounters() != null
+                    ? context
+                    : context.withToolInvocationCounters(
+                            new ConcurrentHashMap<String, AtomicInteger>());
 
-        return executeIteration(request, route, adapter,
-                effectiveContext, dispatchFn, 0, deadline,
-                maxIter, maxCalls, perCallTimeout);
+            return executeIteration(request, route, adapter,
+                    effectiveContext, dispatchFn, 0, deadline,
+                    maxIter, maxCalls, perCallTimeout);
+        });
     }
 
     private Flux<StreamEvent> executeIteration(
@@ -162,6 +174,23 @@ public class ToolLoopOrchestrator {
         if (!accumulator.hasToolCalls()) {
             return Flux.empty();
         }
+        // A provider can take longer than the entire tool-loop deadline to
+        // produce its function arguments. Never begin a new external action
+        // after that deadline, even if the iteration started in time.
+        if (!Instant.now().isBefore(deadline)) {
+            return Flux.just(new StreamEvent.FinishEvent(
+                    FinishReason.LIMIT_REACHED,
+                    "Wall-clock timeout exceeded before tool dispatch"));
+        }
+        // Reserve one final model turn to interpret tool results. Running a
+        // side-effect tool on the last permitted turn would strand its result
+        // without a chance to generate a final answer.
+        if (iteration + 1 >= maxIter) {
+            return Flux.just(new StreamEvent.FinishEvent(
+                    FinishReason.LIMIT_REACHED,
+                    "Iteration limit reached (" + maxIter
+                            + ") before tool dispatch"));
+        }
 
         List<AccumulatedToolCall> calls =
                 accumulator.getAccumulatedCalls();
@@ -178,7 +207,7 @@ public class ToolLoopOrchestrator {
                         null, StatusPhase.STARTED));
 
         Flux<StreamEvent> dispatchAndRecurse =
-                dispatchInitialCalls(calls, context, perCallTimeout)
+                dispatchInitialCalls(calls, context, perCallTimeout, deadline)
                 .flatMapMany(initialResults -> {
                     Flux<StreamEvent> approvalEvents =
                             emitApprovalRequired(initialResults);
@@ -230,19 +259,47 @@ public class ToolLoopOrchestrator {
                             resolveAndContinue);
                 });
 
-        return Flux.concat(statusEvents, dispatchAndRecurse);
+        // A scheduler can begin the dispatch worker after the checked
+        // deadline. Preserve the typed terminal status, not a generic 500,
+        // when that worker refuses to start any external operation.
+        return Flux.concat(statusEvents, dispatchAndRecurse
+                .onErrorResume(ToolLoopDeadlineExceeded.class,
+                        ignored -> Flux.just(new StreamEvent.FinishEvent(
+                                FinishReason.LIMIT_REACHED,
+                                "Wall-clock timeout exceeded before tool dispatch"))));
+    }
+
+    /** A typed deadline failure, distinct from an external tool failure. */
+    private static final class ToolLoopDeadlineExceeded extends RuntimeException {
+        ToolLoopDeadlineExceeded() {
+            super("Tool-loop deadline exceeded before dispatch");
+        }
     }
 
     private Mono<List<ToolCallResult>> dispatchInitialCalls(
             List<AccumulatedToolCall> calls,
             ToolDispatchContext context,
-            long perCallTimeout) {
+            long perCallTimeout,
+            Instant deadline) {
 
         return Mono.fromCallable(() -> {
+            if (!Instant.now().isBefore(deadline)) {
+                throw new ToolLoopDeadlineExceeded();
+            }
             List<CompletableFuture<ToolCallResult>> futures =
                     calls.stream()
-                            .map(call -> dispatchWithTimeout(
-                                    call, context, perCallTimeout))
+                            .map(call -> {
+                                // A synchronous dispatcher may block before
+                                // returning its future. Check every member
+                                // before starting its external operation.
+                                if (!Instant.now().isBefore(deadline)) {
+                                    // A prior synchronous dispatch may have
+                                    // consumed the remaining time. No later
+                                    // side-effect in this batch may start.
+                                    throw new ToolLoopDeadlineExceeded();
+                                }
+                                return dispatchWithTimeout(call, context, perCallTimeout);
+                            })
                             .toList();
 
             CompletableFuture.allOf(
@@ -337,10 +394,14 @@ public class ToolLoopOrchestrator {
         try {
             return dispatcher.dispatch(call, context)
                     .orTimeout(perCallTimeout, TimeUnit.SECONDS)
-                    .exceptionally(ex -> new ToolCallResult.Failure(
-                            call.toolCallId(), call.name(),
-                            "Tool execution failed: "
-                                    + ex.getMessage()));
+                    .exceptionally(ex -> {
+                        // Never return connector internals, credentials, or
+                        // private URLs to the browser or the LLM as tool data.
+                        log.warn("Tool '{}' failed (correlationId={}): {}",
+                                call.name(), context.correlationId(), ex.toString());
+                        return new ToolCallResult.Failure(
+                                call.toolCallId(), call.name(), "Tool execution failed");
+                    });
         } catch (Exception e) {
             log.warn("Tool dispatch threw for '{}' "
                     + "(correlationId={}): {}",
@@ -349,8 +410,7 @@ public class ToolLoopOrchestrator {
             return CompletableFuture.completedFuture(
                     new ToolCallResult.Failure(
                             call.toolCallId(), call.name(),
-                            "Tool dispatch failed: "
-                                    + e.getMessage()));
+                            "Tool dispatch failed"));
         }
     }
 

@@ -101,6 +101,10 @@ public class ManagedConversationHistoryService {
      * changes and the new user turn are committed together. A duplicate
      * request ID is ALWAYS refused: side-effect tools must never replay.
      */
+    // This public overload is itself a Spring entry point. Without a
+    // transaction, its call to the longer overload is self-invocation and
+    // bypasses @Transactional, leaving the pessimistic lock unprotected.
+    @Transactional
     public PreparedTurn prepareTurn(String threadId, String tenantId, String ownerId,
                                     String content, String requestId, String action,
                                     String targetMessageId, String expectedHeadId) {

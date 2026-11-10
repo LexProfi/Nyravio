@@ -139,6 +139,34 @@ class ToolCallAccumulatorTest {
     }
 
     @Test
+    void duplicatedFinishCannotOverrideEarlierTerminalStatus() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(4);
+        acc.observe(new StreamEvent.ToolCallDelta(
+                0, "side-effect-1", "delete_file", "{}"));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.STOP, null));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+
+        assertThat(acc.finishReason()).isEqualTo(FinishReason.STOP);
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.hasToolCalls()).isFalse();
+        assertThat(acc.getAccumulatedCalls()).isEmpty();
+    }
+
+    @Test
+    void lateArgumentFragmentsAfterFinishInvalidateToolBatch() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(4);
+        acc.observe(new StreamEvent.ToolCallDelta(
+                0, "side-effect-1", "delete_file", "{}"));
+        acc.observe(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+        acc.observe(new StreamEvent.ToolCallDelta(
+                0, null, null, "{\"path\":\"should-not-execute\"}"));
+
+        assertThat(acc.hasMalformedToolCalls()).isTrue();
+        assertThat(acc.hasToolCalls()).isFalse();
+        assertThat(acc.getAccumulatedCalls()).isEmpty();
+    }
+
+    @Test
     void hasToolCallsFalseWithStopFinishReason() {
         ToolCallAccumulator acc = new ToolCallAccumulator(DEFAULT_MAX_CALLS);
 
