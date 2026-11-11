@@ -59,6 +59,7 @@ final class McpPinnedHttpClient implements AutoCloseable {
         URI uri = McpEndpointPolicy.validate(endpoint, allowPrivateNetworks);
         this.expectedHost = uri.getHost();
         this.allowPrivateNetworks = allowPrivateNetworks;
+        final boolean plaintextTransport = "http".equalsIgnoreCase(uri.getScheme());
         long connectMs = Math.max(1, connectTimeout.toMillis());
         DnsResolver checkedResolver = new DnsResolver() {
             @Override
@@ -70,10 +71,19 @@ final class McpPinnedHttpClient implements AutoCloseable {
                 if (resolved.length == 0) {
                     throw new UnknownHostException("Empty MCP DNS answer");
                 }
-                if (!McpPinnedHttpClient.this.allowPrivateNetworks) {
-                    for (InetAddress address : resolved) {
+                for (InetAddress address : resolved) {
+                    if (!McpPinnedHttpClient.this.allowPrivateNetworks) {
                         if (McpEndpointPolicy.isForbiddenAddress(address)) {
                             throw new UnknownHostException("Prohibited MCP destination");
+                        }
+                    } else if (plaintextTransport) {
+                        byte[] bytes = address.getAddress();
+                        boolean privateV6 = address instanceof java.net.Inet6Address
+                                && (bytes[0] & 0xfe) == 0xfc;
+                        if (!(address.isLoopbackAddress()
+                                || address.isSiteLocalAddress() || privateV6)) {
+                            throw new UnknownHostException(
+                                    "Plaintext MCP HTTP is restricted to trusted private destinations");
                         }
                     }
                 }
