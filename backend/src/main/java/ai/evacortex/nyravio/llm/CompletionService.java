@@ -347,7 +347,12 @@ public class CompletionService {
                 request.tools() == null ? java.util.Set.of()
                         : request.tools().stream()
                                 .map(ToolDefinition::name)
-                                .collect(java.util.stream.Collectors.toUnmodifiableSet()));
+                                .collect(java.util.stream.Collectors.toUnmodifiableSet()),
+                null,
+                request.auxiliaryFields() != null
+                        && request.auxiliaryFields().containsKey("nyravio.request_id")
+                        ? request.auxiliaryFields().get("nyravio.request_id")
+                        : route.correlationId());
     }
 
     private void applyCustomHeaders(HttpRequest.Builder builder,
