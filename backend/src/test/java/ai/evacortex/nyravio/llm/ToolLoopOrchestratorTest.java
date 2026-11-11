@@ -861,7 +861,10 @@ class ToolLoopOrchestratorTest {
                                         0, "c1", "fn", "{}"),
                                 new StreamEvent.FinishEvent(
                                         FinishReason.TOOL_CALL, null));
-                    }
+                        assertThat(events).anyMatch(e ->
+                e instanceof StreamEvent.FinishEvent finish
+                && finish.reason() == FinishReason.LIMIT_REACHED);
+    }
                     return Flux.just(
                             new StreamEvent.FinishEvent(
                                     FinishReason.STOP, null));
@@ -876,7 +879,7 @@ class ToolLoopOrchestratorTest {
         assertThat(events).anyMatch(e ->
                 e instanceof StreamEvent.ToolResultEvent tre
                 && tre.content().contains(
-                        "Tool execution failed"));
+                        "UNKNOWN: tool timed out"));
     }
 
     @Test

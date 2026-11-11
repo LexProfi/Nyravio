@@ -127,6 +127,15 @@ public class ToolLoopOrchestrator {
             int maxCalls,
             long perCallTimeout) {
 
+        // An ambiguous remote timeout cancels the request-wide execution.
+        // Never start another provider turn after that cancellation.
+        if (context.executionControl() != null
+                && !context.executionControl().isActive()) {
+            return Flux.just(new StreamEvent.FinishEvent(
+                    FinishReason.LIMIT_REACHED,
+                    "Tool execution cancelled or deadline exceeded"));
+        }
+
         if (iteration >= maxIter) {
             log.warn("Tool loop iteration limit reached ({}) "
                     + "(correlationId={})",
