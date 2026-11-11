@@ -220,7 +220,7 @@
 			<SettingsRadioGroup
 			name="verbosity"
 			label="Verbosity"
-			value={prefs.verbosity}
+			value={prefs.verbosity ?? 'BALANCED'}
 			options={[{ value: 'CONCISE', label: 'Concise', desc: 'Short, to-the-point responses' }, { value: 'BALANCED', label: 'Balanced', desc: 'Default level of detail' }, { value: 'DETAILED', label: 'Detailed', desc: 'Thorough explanations and examples' }]}
 			onchange={(value) => handleVerbosityChange(value as Verbosity)}
 		/>
@@ -232,7 +232,7 @@
 			<SettingsRadioGroup
 			name="formality"
 			label="Formality"
-			value={prefs.formality}
+			value={prefs.formality ?? 'NEUTRAL'}
 			options={[{ value: 'CASUAL', label: 'Casual', desc: 'Conversational and friendly' }, { value: 'NEUTRAL', label: 'Neutral', desc: 'Default natural tone' }, { value: 'FORMAL', label: 'Formal', desc: 'Professional and structured' }]}
 			onchange={(value) => handleFormalityChange(value as Formality)}
 		/>
@@ -244,7 +244,7 @@
 			<SettingsRadioGroup
 			name="codeStyle"
 			label="Code style"
-			value={prefs.codeStyle}
+			value={prefs.codeStyle ?? 'STANDARD'}
 			options={[{ value: 'MINIMAL', label: 'Minimal', desc: 'Omit comments unless requested' }, { value: 'STANDARD', label: 'Standard', desc: 'Default code formatting' }, { value: 'VERBOSE', label: 'Verbose', desc: 'Include thorough comments' }]}
 			onchange={(value) => handleCodeStyleChange(value as CodeStyle)}
 		/>

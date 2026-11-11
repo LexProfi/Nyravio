@@ -26,9 +26,9 @@ const { loadMock, updateMock, resetMock } = vi.hoisted(() => ({
 
 const MOCK_PREFS = {
 	customInstructions: 'Be helpful',
-	verbosity: 'BALANCED' as const,
-	formality: 'NEUTRAL' as const,
-	codeStyle: 'STANDARD' as const,
+	verbosity: 'BALANCED' as 'BALANCED' | 'CONCISE' | 'DETAILED' | null,
+	formality: 'NEUTRAL' as 'CASUAL' | 'NEUTRAL' | 'FORMAL' | null,
+	codeStyle: 'STANDARD' as 'MINIMAL' | 'STANDARD' | 'VERBOSE' | null,
 	preferredResponseLanguage: null,
 	maxCustomInstructionsLength: 2000
 };
@@ -60,6 +60,9 @@ vi.mock('#lib/stores/preferences.svelte.ts', () => ({
 }));
 
 beforeEach(() => {
+	MOCK_PREFS.verbosity = 'BALANCED';
+	MOCK_PREFS.formality = 'NEUTRAL';
+	MOCK_PREFS.codeStyle = 'STANDARD';
 	vi.clearAllMocks();
 });
 
@@ -92,6 +95,17 @@ describe('SettingsChatTab', () => {
 		expect(screen.getByText('Minimal')).toBeTruthy();
 		expect(screen.getByText('Standard')).toBeTruthy();
 		expect(screen.getByText('Verbose')).toBeTruthy();
+	});
+
+	it('shows effective defaults when nullable preferences are unset', () => {
+		MOCK_PREFS.verbosity = null;
+		MOCK_PREFS.formality = null;
+		MOCK_PREFS.codeStyle = null;
+		render(SettingsChatTab);
+		const selected = (screen.getAllByRole('radio') as HTMLInputElement[])
+			.filter((radio) => radio.checked)
+			.map((radio) => radio.value);
+		expect(selected).toEqual(['BALANCED', 'NEUTRAL', 'STANDARD']);
 	});
 
 	it('renders response language input', () => {
