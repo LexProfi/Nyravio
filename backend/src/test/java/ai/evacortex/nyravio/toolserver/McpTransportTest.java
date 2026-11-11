@@ -82,7 +82,31 @@ class McpTransportTest {
             throws Exception {
         when(httpClient.send(any(HttpRequest.class),
                 any(HttpResponse.BodyHandler.class)))
-                .thenReturn(response);
+                .thenAnswer(inv -> withRequestId(response, inv.getArgument(0)));
+    }
+
+    /**
+     * Test fixtures use a placeholder ID. Wire the actual dynamically
+     * generated JSON-RPC request ID to preserve protocol correlation.
+     */
+    @SuppressWarnings("unchecked")
+    private HttpResponse<InputStream> withRequestId(
+            HttpResponse<InputStream> original, HttpRequest request)
+            throws Exception {
+        String raw = new String(original.body().readAllBytes(),
+                StandardCharsets.UTF_8);
+        JsonNode sent = objectMapper.readTree(extractRequestBody(request));
+        JsonNode requestId = sent.get("id");
+        if (requestId != null) {
+            raw = raw.replace("\\"id\\":\\"1\\"",
+                    "\\"id\\":\\"" + requestId.asString() + "\\"");
+        }
+        HttpResponse<InputStream> response = mock(HttpResponse.class);
+        when(response.statusCode()).thenReturn(original.statusCode());
+        when(response.headers()).thenReturn(original.headers());
+        when(response.body()).thenReturn(new ByteArrayInputStream(
+                raw.getBytes(StandardCharsets.UTF_8)));
+        return response;
     }
 
     @Test
@@ -202,7 +226,7 @@ class McpTransportTest {
                 ArgumentCaptor.forClass(HttpRequest.class);
         when(httpClient.send(captor.capture(),
                 any(HttpResponse.BodyHandler.class)))
-                .thenReturn(response);
+                .thenAnswer(inv -> withRequestId(response, inv.getArgument(0)));
 
         McpTransport transport = createTransport(
                 new ToolServerAuth(
@@ -228,7 +252,7 @@ class McpTransportTest {
                 ArgumentCaptor.forClass(HttpRequest.class);
         when(httpClient.send(captor.capture(),
                 any(HttpResponse.BodyHandler.class)))
-                .thenReturn(response);
+                .thenAnswer(inv -> withRequestId(response, inv.getArgument(0)));
 
         McpTransport transport = createTransport(
                 new ToolServerAuth(
@@ -256,7 +280,7 @@ class McpTransportTest {
                 ArgumentCaptor.forClass(HttpRequest.class);
         when(httpClient.send(captor.capture(),
                 any(HttpResponse.BodyHandler.class)))
-                .thenReturn(response);
+                .thenAnswer(inv -> withRequestId(response, inv.getArgument(0)));
 
         McpTransport transport = createTransport(
                 new ToolServerAuth(AuthStrategy.NONE, null, null));
@@ -361,7 +385,7 @@ class McpTransportTest {
                 ArgumentCaptor.forClass(HttpRequest.class);
         when(httpClient.send(captor.capture(),
                 any(HttpResponse.BodyHandler.class)))
-                .thenReturn(response);
+                .thenAnswer(inv -> withRequestId(response, inv.getArgument(0)));
 
         transport.sendRequest("test/method", null).join();
 
@@ -460,7 +484,7 @@ class McpTransportTest {
 
         when(httpClient.send(any(HttpRequest.class),
                 any(HttpResponse.BodyHandler.class)))
-                .thenReturn(response);
+                .thenAnswer(inv -> withRequestId(response, inv.getArgument(0)));
 
         assertThatThrownBy(() ->
                 transport.sendRequest("test/method", null).join())
