@@ -431,7 +431,7 @@ public class PersonalToolServerService {
 
     @Scheduled(initialDelay = 30_000, fixedDelay = 3_600_000)
     @Transactional
-    void rotateStoredCredentials() {
+    public void rotateStoredCredentials() {
         if (credentialCipher == null || !credentialCipher.configured()) {
             return;
         }
