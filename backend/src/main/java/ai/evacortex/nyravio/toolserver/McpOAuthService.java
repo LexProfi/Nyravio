@@ -86,8 +86,9 @@ public class McpOAuthService {
                 || !server.isEnabled()) {
             throw new IllegalStateException("MCP OAuth connection not enabled");
         }
-        URI resource = McpEndpointPolicy.validate(
-                server.getEndpoint(), network.allowPrivateNetworks());
+        // The resource receives bearer tokens later. Validate it against
+        // the same HTTPS/loopback-only policy as discovery and token URLs.
+        URI resource = secureUri(server.getEndpoint());
         String resourceUri = resource.toString();
 
         JsonNode protectedResource = protectedResourceMetadata(resource);
