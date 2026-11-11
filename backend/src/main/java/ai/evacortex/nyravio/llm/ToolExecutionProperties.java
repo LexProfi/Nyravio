@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.llm;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 @ConfigurationProperties(prefix = "nyravio.tool-execution")
 public record ToolExecutionProperties(
@@ -37,6 +38,7 @@ public record ToolExecutionProperties(
     static final long DEFAULT_PER_CALL_TIMEOUT = 30;
     static final long DEFAULT_WALL_CLOCK_TIMEOUT = 120;
 
+    @ConstructorBinding
     public ToolExecutionProperties {
         if (maxCallsPerResponse <= 0) {
             maxCallsPerResponse = DEFAULT_MAX_CALLS;
