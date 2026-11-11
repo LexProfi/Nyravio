@@ -17,7 +17,6 @@ package ai.evacortex.nyravio.toolserver;
 import ai.evacortex.nyravio.llm.AuthStrategy;
 import jakarta.annotation.PreDestroy;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -148,14 +147,13 @@ public class McpClientCache {
             ToolServerConnection connection) {
         validateEndpoint(connection.endpoint());
 
-        HttpClient httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(
-                        properties.connectTimeoutSeconds()))
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
+        // DNS resolution and filtering happen inside the HTTP connector.
+        McpPinnedHttpClient pinned = new McpPinnedHttpClient(
+                connection.endpoint(), properties.allowPrivateNetworks(),
+                Duration.ofSeconds(properties.connectTimeoutSeconds()));
 
         McpTransport transport = new McpTransport(
-                httpClient,
+                pinned,
                 connection.endpoint(),
                 connection.auth(),
                 objectMapper,
