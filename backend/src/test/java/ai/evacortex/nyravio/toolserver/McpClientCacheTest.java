@@ -117,6 +117,27 @@ class McpClientCacheTest {
     }
 
     @Test
+    void personalClientsWithIdenticalConnectionIdsCannotShareSessions() {
+        ToolServerConnection connection = connection(
+                "same-connection", "SharedDisplayName",
+                "http://localhost:8080/mcp",
+                new ToolServerAuth(AuthStrategy.BEARER_TOKEN, "same-secret", null));
+
+        McpClient alice = cache.getOrCreatePersonal("tenant-1", "alice", connection);
+        McpClient bob = cache.getOrCreatePersonal("tenant-1", "bob", connection);
+
+        assertThat(alice).isNotSameAs(bob);
+        assertThat(cache.getOrCreatePersonal("tenant-1", "alice", connection))
+                .isSameAs(alice);
+
+        cache.evictPersonal("tenant-1", "alice", "same-connection");
+        assertThat(cache.getOrCreatePersonal("tenant-1", "alice", connection))
+                .isNotSameAs(alice);
+        assertThat(cache.getOrCreatePersonal("tenant-1", "bob", connection))
+                .isSameAs(bob);
+    }
+
+    @Test
     void evictRemovesClient() {
         ToolServerConnection conn = connection(
                 "srv-1", "Server1",
