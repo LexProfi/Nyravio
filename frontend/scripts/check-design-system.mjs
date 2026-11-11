@@ -3,7 +3,7 @@
  * Copyright (c) 2026 Aleksandr Listopad. SPDX-License-Identifier: Apache-2.0
  * No third-party packages: usable locally and in CI.
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -78,57 +78,29 @@ for (const [name, section] of [['light', light], ['dark', dark]]) {
 	assert(ratio(onAccent, accent) >= 4.5, `${name}: accent buttons fall below 4.5:1`);
 }
 
-const files = [
-	'src/lib/components/Button.svelte',
-	'src/lib/components/ChatComposer.svelte',
-	'src/lib/components/ChatMessage.svelte',
-	'src/lib/components/CodeBlock.svelte',
-	'src/lib/components/GhostText.svelte',
-	'src/lib/components/Input.svelte',
-	'src/lib/components/MessageAttachmentCard.svelte',
-	'src/lib/components/ModelDetailView.svelte',
-	'src/lib/components/ModelPicker.svelte',
-	'src/lib/components/ModelPickerItem.svelte',
-	'src/lib/components/SemanticSearchBar.svelte',
-	'src/lib/components/SettingsAccessibilityTab.svelte',
-	'src/lib/components/SettingsAccountTab.svelte',
-	'src/lib/components/SettingsChatTab.svelte',
-	'src/lib/components/SettingsDisplayTab.svelte',
-	'src/lib/components/SettingsProfileTab.svelte',
-	'src/lib/components/SettingsRadioGroup.svelte',
-	'src/lib/components/SettingsTabs.svelte',
-	'src/lib/components/artifact/ArtifactCanvas.svelte',
-	'src/lib/components/artifact/ChartArtifactRenderer.svelte',
-	'src/lib/components/artifact/CodeArtifactRenderer.svelte',
-	'src/lib/components/artifact/DiagramArtifactRenderer.svelte',
-	'src/lib/components/artifact/InteractiveComponentRenderer.svelte',
-	'src/lib/components/artifact/MarkdownArtifactRenderer.svelte',
-	'src/lib/components/artifact/MultiFileRenderer.svelte',
-	'src/lib/components/artifact/RichDocumentEditor.svelte',
-	'src/lib/components/artifact/RichDocumentToolbar.svelte',
-	'src/lib/components/artifact/VectorGraphicRenderer.svelte',
-	'src/lib/layouts/AppHeader.svelte',
-	'src/lib/onboarding/steps/RegisterModelStep.svelte',
-	'src/routes/(app)/+page.svelte',
-	'src/routes/(app)/chat/[id]/+page.svelte',
-	'src/routes/(app)/collections/+page.svelte',
-	'src/routes/(app)/collections/[id]/+page.svelte',
-	'src/routes/(app)/memory/+page.svelte',
-	'src/routes/(app)/prompts/+page.svelte',
-	'src/routes/(auth)/forgot-password/+page.svelte',
-	'src/routes/(auth)/login/+page.svelte',
-	'src/routes/(auth)/reset-password/+page.svelte',
-	'src/routes/shared/[shareId]/+page.svelte'
+function collectStyleSources(dir) {
+	const files = [];
+	for (const entry of readdirSync(resolve(root, dir), { withFileTypes: true })) {
+		const file = dir + '/' + entry.name;
+		if (entry.isDirectory()) {
+			files.push(...collectStyleSources(file));
+		} else if (entry.isFile() && (file.endsWith('.svelte') || file.endsWith('.css'))) {
+			files.push(file);
+		}
+	}
+	return files;
+}
 
-];
+// All view components, not only the components changed in a particular pull request.
+const files = collectStyleSources('src').filter((file) => file !== 'src/lib/theme/tokens.css');
 
-const globals = new Set([...tokens.matchAll(/--[\w-]+(?=\s*:)/g)].map(([name]) => name));
+const globals = new Set([tokens, app].flatMap((css) => [...css.matchAll(/--[\w-]+(?=\s*:)/g)].map(([name]) => name)));
 for (const file of files) {
 	const source = read(file);
 	const styles = source.includes('<style>') ? source.slice(source.indexOf('<style>')) : '';
-	const local = new Set([...styles.matchAll(/--[\w-]+(?=\s*:)/g)].map(([name]) => name));
+	const local = new Set([...source.matchAll(/--[\w-]+(?=\s*:)/g)].map(([name]) => name));
 	for (const [, name] of styles.matchAll(/var\((--[\w-]+)/g)) {
-		if (!/^(--color-|--font-|--space-|--radius-|--tracking-|--shadow-|--duration-|--ease-|--z-|--line-height-|--leading-)/.test(name)) continue;
+		if (name.startsWith('--shiki-')) continue; // Runtime style vars injected by Shiki
 		assert(globals.has(name) || local.has(name), `${file}: undefined ${name}`);
 	}
 }
@@ -137,6 +109,20 @@ for (const file of ['src/lib/components/ChatComposer.svelte', 'src/routes/(app)/
 	assert(!read(file).includes("[data-theme='dark']"), `${file}: obsolete dark-theme selector`);
 }
 
+const radioGroup = read('src/lib/components/SettingsRadioGroup.svelte');
+assert(radioGroup.includes('class="radio-indicator"'), 'Settings must use a real native radio indicator');
+assert(radioGroup.includes('.radio-indicator:checked'), 'Settings must render checked state directly');
+assert(!radioGroup.includes('position: absolute;'), 'Settings radios must remain in normal document flow');
+const display = read('src/lib/components/SettingsDisplayTab.svelte');
+assert(display.includes('<section class="settings-section">'), 'Settings sections must avoid unstable fieldset flex layout');
+assert(!display.includes('<fieldset class="settings-section">'), 'Display must not use fieldset flex layout');
+const settingsPage = read('src/routes/(app)/settings/+page.svelte');
+assert(settingsPage.includes('scrollbar-gutter: stable;'), 'Settings page scrollbar must not shift grid width');
+const chatMessage = read('src/lib/components/ChatMessage.svelte');
+assert(chatMessage.includes('width: fit-content;'), 'User chat bubble should hug its message content');
+const chatPage = read('src/routes/(app)/chat/[id]/+page.svelte');
+assert(chatPage.includes('class="message-row"'), 'Chat messages need a shrink-safe row container');
+assert(chatPage.includes('gap: var(--space-2);'), 'Chat messages must have consistent rhythm');
 assert(read('src/lib/components/ModelPickerItem.svelte').includes('class="picker-item-shell"'), 'Missing separated model controls');
 const settingsTabsSource = read('src/lib/components/SettingsTabs.svelte');
 const settingsTabsStyle = settingsTabsSource.match(/\.settings-tabs\s*\{([^}]+)\}/)?.[1] ?? '';
