@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.toolserver;
 
 import java.time.Instant;
+import ai.evacortex.nyravio.llm.ToolNameRouter;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -48,19 +49,27 @@ public class ToolApprovalService {
 
     private final ToolTrustService trustService;
     private final DurableToolApprovals durable;
+    private final PersonalToolRegistry personalRegistry;
 
     private final Map<String, PendingApproval> pending =
             new ConcurrentHashMap<>();
 
     @Autowired
     public ToolApprovalService(ToolTrustService trustService,
-                               DurableToolApprovals durable) {
+                               DurableToolApprovals durable,
+                               PersonalToolRegistry personalRegistry) {
         this.trustService = trustService;
         this.durable = durable;
+        this.personalRegistry = personalRegistry;
+    }
+
+    public ToolApprovalService(ToolTrustService trustService,
+                               DurableToolApprovals durable) {
+        this(trustService, durable, null);
     }
 
     public ToolApprovalService(ToolTrustService trustService) {
-        this(trustService, null);
+        this(trustService, null, null);
     }
 
     /**
@@ -92,7 +101,7 @@ public class ToolApprovalService {
                 request.toolDescription(),
                 request.arguments(),
                 request.serverDisplayName(),
-                request.personal());
+                request.personal(), request.connectionFingerprint());
 
         if (durable != null) {
             durable.create(approvalId, enriched,
@@ -128,12 +137,37 @@ public class ToolApprovalService {
         PendingApproval approval = pending.get(approvalId);
         ApprovalRequest source;
         if (durable != null) {
+            // Verify immutable connection identity BEFORE accepting a late
+            // approval; an endpoint/credential replacement must not inherit
+            // a previous request's trust or execute a newly named tool.
+            if (decision.decision() == ApprovalDecision.APPROVED) {
+                DurableToolApprovals.Row pendingRow = durable.get(approvalId);
+                if (pendingRow != null && pendingRow.personal()
+                        && callerUserId.equals(pendingRow.user())
+                        && (callerTenantId == null
+                            || callerTenantId.equals(pendingRow.tenant()))) {
+                    String prefix = ToolNameRouter.parse(pendingRow.tool()).serverPrefix();
+                    String serverName = PersonalToolRegistry.extractServerName(prefix);
+                    String current = personalRegistry != null
+                            ? personalRegistry.fingerprint(
+                                    pendingRow.tenant(), pendingRow.user(), serverName)
+                                    .orElse(null)
+                            : null;
+                    if (pendingRow.connectionFingerprint() == null
+                            || !pendingRow.connectionFingerprint().equals(current)) {
+                        durable.cancel(approvalId);
+                        throw new IllegalStateException(
+                                "MCP connection changed; approval was cancelled");
+                    }
+                }
+            }
             // DB CAS is the only authoritative decision across replicas.
             DurableToolApprovals.Row row = durable.decide(
                     approvalId, callerTenantId, callerUserId, decision.decision());
             source = new ApprovalRequest(
                     row.id(), row.conversation(), row.tenant(), row.user(),
-                    row.tool(), null, null, null, row.personal());
+                    row.tool(), null, null, null, row.personal(),
+                    row.connectionFingerprint());
             pending.remove(approvalId);
         } else {
             if (approval == null) {
@@ -163,14 +197,22 @@ public class ToolApprovalService {
             String tenantId = source.tenantId();
             String userId = source.userId();
 
+            String fingerprint = source.connectionFingerprint();
             if (grant == TrustLevel.SESSION) {
-                trustService.grantSessionTrust(
-                        conversationId, toolName);
+                if (fingerprint == null) {
+                    trustService.grantSessionTrust(conversationId, toolName);
+                } else {
+                    trustService.grantSessionTrust(conversationId, toolName, fingerprint);
+                }
             } else if (grant == TrustLevel.ALWAYS) {
-                trustService.grantPersistentTrust(
-                        tenantId, userId, toolName, grant);
-                trustService.grantSessionTrust(
-                        conversationId, toolName);
+                if (fingerprint == null) {
+                    trustService.grantPersistentTrust(tenantId, userId, toolName, grant);
+                    trustService.grantSessionTrust(conversationId, toolName);
+                } else {
+                    trustService.grantPersistentTrust(
+                            tenantId, userId, toolName, grant, fingerprint);
+                    trustService.grantSessionTrust(conversationId, toolName, fingerprint);
+                }
             }
         }
 
