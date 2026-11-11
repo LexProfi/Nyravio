@@ -77,23 +77,30 @@ public class ToolExecutionLedger {
             });
             return new Reservation(id, true, State.RESERVED);
         } catch (DataIntegrityViolationException collision) {
+            // A duplicate may reuse the original tool-call ID OR issue a new
+            // ID with identical command arguments (common after ambiguous
+            // timeouts). Reject both without dispatching another side effect.
             List<String[]> existing = jdbc.query(
-                    "SELECT payload_hash, state, tool_name FROM tool_execution_ledger "
-                            + "WHERE id = ? AND tenant_id = ? AND actor_id = ?",
+                    "SELECT id, payload_hash, state, tool_name FROM tool_execution_ledger "
+                            + "WHERE tenant_id = ? AND actor_id = ? "
+                            + "AND (id = ? OR (execution_id = ? AND tool_name = ? "
+                            + "AND payload_hash = ?))",
                     (rs, row) -> new String[] {
-                            rs.getString(1), rs.getString(2), rs.getString(3)
-                    }, id, context.tenantId(), context.userId());
+                            rs.getString(1), rs.getString(2),
+                            rs.getString(3), rs.getString(4)
+                    }, context.tenantId(), context.userId(), id,
+                    executionId, call.name(), payloadHash);
             if (existing.size() != 1) {
                 throw new IllegalStateException("Tool execution reservation collision", collision);
             }
             String[] row = existing.getFirst();
-            if (!payloadHash.equals(row[0]) || !call.name().equals(row[2])) {
+            if (!payloadHash.equals(row[1]) || !call.name().equals(row[3])) {
                 throw new SecurityException("Tool execution ID reused with different payload");
             }
             // Never invoke the remote tool again even if the first attempt
             // completed. Only callers with an explicit reconciliation flow
             // may deal with UNKNOWN.
-            return new Reservation(id, false, State.valueOf(row[1]));
+            return new Reservation(row[0], false, State.valueOf(row[2]));
         }
     }
 
@@ -134,6 +141,20 @@ public class ToolExecutionLedger {
                              String reasonCode) {
         transactions.executeWithoutResult(status -> recordEvent(context, call,
                 null, State.DENIED, reasonCode));
+    }
+
+    /**
+     * Append-only audit for every dispatch outcome, including policy denials,
+     * non-mutating tool calls and approval checkpoints. No raw arguments,
+     * secrets, URLs or provider diagnostics are stored.
+     */
+    public void recordOutcome(ToolDispatchContext context,
+                              AccumulatedToolCall call, String outcome) {
+        if (outcome == null || !outcome.matches("[A-Z_]{1,48}")) {
+            throw new IllegalArgumentException("Invalid tool audit outcome");
+        }
+        transactions.executeWithoutResult(status -> recordEvent(context, call,
+                null, State.DENIED, outcome));
     }
 
     public void recordApproval(ToolDispatchContext context, AccumulatedToolCall call,
