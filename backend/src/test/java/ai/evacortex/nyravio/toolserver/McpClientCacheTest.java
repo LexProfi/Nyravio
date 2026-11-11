@@ -104,6 +104,19 @@ class McpClientCacheTest {
     }
 
     @Test
+    void differentConnectionsWithSameEndpointAndCredentialsAreIsolated() {
+        ToolServerAuth auth = new ToolServerAuth(
+                AuthStrategy.BEARER_TOKEN, "shared-token", null);
+        ToolServerConnection first = connection(
+                "connection-a", "First", "http://localhost:8080/mcp", auth);
+        ToolServerConnection second = connection(
+                "connection-b", "Second", "http://localhost:8080/mcp", auth);
+
+        assertThat(cache.getOrCreate("tenant-1", first))
+                .isNotSameAs(cache.getOrCreate("tenant-1", second));
+    }
+
+    @Test
     void evictRemovesClient() {
         ToolServerConnection conn = connection(
                 "srv-1", "Server1",
