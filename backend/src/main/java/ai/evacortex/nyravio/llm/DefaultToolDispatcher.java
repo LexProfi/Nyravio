@@ -275,9 +275,12 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     "Tool request has expired or been cancelled"));
         }
 
-        return clientOpt.get()
-                .callTool(parsed.localName(), arguments)
-                .<ToolCallResult>thenApply(mcpResult -> {
+        CompletableFuture<McpJsonRpc.ToolCallResult> remote =
+                context.executionControl() != null
+                ? clientOpt.get().callTool(parsed.localName(), arguments,
+                        context.executionControl())
+                : clientOpt.get().callTool(parsed.localName(), arguments);
+        return remote.<ToolCallResult>thenApply(mcpResult -> {
                     auditExternalCall(context, call.name(),
                             parsed.serverPrefix());
 
@@ -469,9 +472,12 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     "Tool request has expired or been cancelled"));
         }
 
-        return clientOpt.get()
-                .callTool(parsed.localName(), arguments)
-                .<ToolCallResult>thenApply(mcpResult -> {
+        CompletableFuture<McpJsonRpc.ToolCallResult> remote =
+                context.executionControl() != null
+                ? clientOpt.get().callTool(parsed.localName(), arguments,
+                        context.executionControl())
+                : clientOpt.get().callTool(parsed.localName(), arguments);
+        return remote.<ToolCallResult>thenApply(mcpResult -> {
                     auditPersonalCall(context, call.name(),
                             personalServerName,
                             AuditAction.PERSONAL_TOOL_EXECUTED);
