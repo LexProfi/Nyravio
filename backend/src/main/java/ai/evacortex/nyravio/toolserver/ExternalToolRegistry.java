@@ -158,6 +158,23 @@ public class ExternalToolRegistry {
         }
     }
 
+    /** Resolves only servers visible to this user at the moment of invocation. */
+    public Optional<ToolServerConnection> findAuthorizedServer(
+            String tenantId, String userId, String serverPrefix) {
+        try {
+            return loadCatalogue(tenantId).stream()
+                    .filter(server -> server.enabled()
+                            && server.protocol() == ToolServerProtocol.STRUCTURED)
+                    .filter(server -> serverPrefix.equals(server.displayName()))
+                    .filter(server -> canAccess(server, tenantId, userId))
+                    .findFirst();
+        } catch (RuntimeException e) {
+            log.warn("Shared MCP policy lookup failed (tenant={}): {}",
+                    tenantId, e.getMessage());
+            return Optional.empty();
+        }
+    }
+
     private List<ToolServerConnection> loadCatalogue(String tenantId) {
         String previous = TenantContext.get();
         if (previous != null && !previous.equals(tenantId)) {
