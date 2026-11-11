@@ -235,7 +235,8 @@ public class ToolLoopOrchestrator {
 
                     Flux<StreamEvent> resolveAndContinue =
                             resolveApprovalsAsync(
-                                    initialResults, perCallTimeout)
+                                    initialResults, perCallTimeout,
+                                    context.executionControl(), deadline)
                             .flatMapMany(results -> {
                                 Flux<StreamEvent> resultEvents =
                                         emitToolResults(results);
@@ -341,7 +342,7 @@ public class ToolLoopOrchestrator {
 
     private Mono<List<ToolCallResult>> resolveApprovalsAsync(
             List<ToolCallResult> initialResults,
-            long perCallTimeout) {
+            long perCallTimeout, ExecutionControl control, Instant deadline) {
         boolean hasPending = initialResults.stream()
                 .anyMatch(r -> r instanceof
                         ToolCallResult.ApprovalPending);
@@ -349,13 +350,13 @@ public class ToolLoopOrchestrator {
             return Mono.just(initialResults);
         }
         return Mono.fromCallable(() ->
-                resolveApprovals(initialResults, perCallTimeout))
+                resolveApprovals(initialResults, perCallTimeout, control, deadline))
                 .subscribeOn(Schedulers.boundedElastic());
     }
 
     private List<ToolCallResult> resolveApprovals(
             List<ToolCallResult> results,
-            long perCallTimeout) {
+            long perCallTimeout, ExecutionControl control, Instant deadline) {
 
         boolean hasPending = results.stream()
                 .anyMatch(r -> r instanceof
@@ -373,13 +374,29 @@ public class ToolLoopOrchestrator {
                         + "(approvalId={})",
                         ap.toolName(), ap.approvalId());
                 try {
-                    ToolCallResult finalResult =
-                            ap.resolvedFuture()
-                                    .orTimeout(
-                                            perCallTimeout + 130,
-                                            TimeUnit.SECONDS)
-                                    .join();
+                    long remainingMillis = java.time.Duration.between(
+                            Instant.now(), deadline).toMillis();
+                    if (remainingMillis <= 0 || control != null && !control.isActive()) {
+                        if (control != null) control.cancel();
+                        throw new ToolLoopDeadlineExceeded();
+                    }
+                    long permittedMillis = Math.min(remainingMillis,
+                            TimeUnit.SECONDS.toMillis(perCallTimeout + 130));
+                    ToolCallResult finalResult = ap.resolvedFuture()
+                            .get(Math.max(1, permittedMillis), TimeUnit.MILLISECONDS);
+                    if (control != null && !control.isActive()) {
+                        throw new ToolLoopDeadlineExceeded();
+                    }
                     resolved.add(finalResult);
+                } catch (ToolLoopDeadlineExceeded overdue) {
+                    throw overdue;
+                } catch (java.util.concurrent.TimeoutException e) {
+                    if (control != null) control.cancel();
+                    throw new ToolLoopDeadlineExceeded();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    if (control != null) control.cancel();
+                    throw new ToolLoopDeadlineExceeded();
                 } catch (Exception e) {
                     log.warn("Approval future failed for '{}': {}",
                             ap.toolName(), e.getMessage());
@@ -403,10 +420,23 @@ public class ToolLoopOrchestrator {
             return dispatcher.dispatch(call, context)
                     .orTimeout(perCallTimeout, TimeUnit.SECONDS)
                     .exceptionally(ex -> {
-                        // Never return connector internals, credentials, or
-                        // private URLs to the browser or the LLM as tool data.
-                        log.warn("Tool '{}' failed (correlationId={}): {}",
-                                call.name(), context.correlationId(), ex.toString());
+                        // A timed-out mutating HTTP call may have committed on
+                        // the remote side. Cancel the entire execution and
+                        // never silently retry under a new tool-call ID.
+                        Throwable root = ex instanceof java.util.concurrent.CompletionException
+                                && ex.getCause() != null ? ex.getCause() : ex;
+                        if (root instanceof java.util.concurrent.TimeoutException) {
+                            if (context.executionControl() != null) {
+                                context.executionControl().cancel();
+                            }
+                            return new ToolCallResult.Failure(
+                                    call.toolCallId(), call.name(),
+                                    "UNKNOWN: tool timed out; remote side effects may have completed");
+                        }
+                        // Never return connector internals, credentials or
+                        // remote diagnostic payloads as tool data.
+                        log.warn("Tool '{}' failed (correlationId={})",
+                                call.name(), context.correlationId());
                         return new ToolCallResult.Failure(
                                 call.toolCallId(), call.name(), "Tool execution failed");
                     });
