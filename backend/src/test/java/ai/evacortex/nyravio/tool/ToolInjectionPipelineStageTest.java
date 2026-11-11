@@ -89,7 +89,7 @@ class ToolInjectionPipelineStageTest {
 
     private static ExternalToolRegistry emptyExternalRegistry() {
         ExternalToolRegistry reg = mock(ExternalToolRegistry.class);
-        when(reg.getToolDefinitions(any()))
+        when(reg.getToolDefinitions(any(), any()))
                 .thenReturn(Collections.emptyList());
         return reg;
     }
@@ -226,7 +226,7 @@ class ToolInjectionPipelineStageTest {
     }
 
     @Test
-    void mergesWithCallerTools() {
+    void clientToolCannotGrantExecutableCapability() {
         var callerTool = new ToolDefinition(
                 "custom_tool", "Custom", "{}");
         var stg = stage(true, List.of(stubHandler("remember")));
@@ -235,10 +235,10 @@ class ToolInjectionPipelineStageTest {
         ChatCompletionRequest result =
                 stg.preDispatch(request, ROUTE);
 
-        assertThat(result.tools()).hasSize(2);
+        assertThat(result.tools()).hasSize(1);
         assertThat(result.tools())
                 .extracting(ToolDefinition::name)
-                .containsExactly("remember", "custom_tool");
+                .containsExactly("remember");
     }
 
     @Test
@@ -299,10 +299,10 @@ class ToolInjectionPipelineStageTest {
         ChatCompletionRequest result =
                 stg.preDispatch(request, ROUTE);
 
-        assertThat(result.tools()).hasSize(3);
+        assertThat(result.tools()).hasSize(2);
         assertThat(result.tools())
                 .extracting(ToolDefinition::name)
-                .containsExactly("remember", "forget", "unique");
+                .containsExactly("remember", "forget");
         assertThat(result.tools().get(0).description())
                 .isEqualTo("Desc remember");
         assertThat(result.tools().get(1).description())
@@ -352,7 +352,7 @@ class ToolInjectionPipelineStageTest {
     @Test
     void externalToolsInjected() {
         ExternalToolRegistry extReg = mock(ExternalToolRegistry.class);
-        when(extReg.getToolDefinitions("test-tenant"))
+        when(extReg.getToolDefinitions("test-tenant", null))
                 .thenReturn(List.of(
                         new ToolDefinition(
                                 "srv::search", "Search", "{}"),
@@ -373,7 +373,7 @@ class ToolInjectionPipelineStageTest {
     @Test
     void builtInPrecedenceOverExternal() {
         ExternalToolRegistry extReg = mock(ExternalToolRegistry.class);
-        when(extReg.getToolDefinitions("test-tenant"))
+        when(extReg.getToolDefinitions("test-tenant", null))
                 .thenReturn(List.of(
                         new ToolDefinition(
                                 "remember", "External ver", "{}")));
@@ -392,7 +392,7 @@ class ToolInjectionPipelineStageTest {
     @Test
     void externalPrecedenceOverCaller() {
         ExternalToolRegistry extReg = mock(ExternalToolRegistry.class);
-        when(extReg.getToolDefinitions("test-tenant"))
+        when(extReg.getToolDefinitions("test-tenant", null))
                 .thenReturn(List.of(
                         new ToolDefinition(
                                 "shared_tool", "External ver",
@@ -427,7 +427,7 @@ class ToolInjectionPipelineStageTest {
     @Test
     void externalToolsDisabledWhenInjectionDisabled() {
         ExternalToolRegistry extReg = mock(ExternalToolRegistry.class);
-        when(extReg.getToolDefinitions("test-tenant"))
+        when(extReg.getToolDefinitions("test-tenant", null))
                 .thenReturn(List.of(
                         new ToolDefinition(
                                 "srv::search", "Search", "{}")));
@@ -443,7 +443,7 @@ class ToolInjectionPipelineStageTest {
     @Test
     void mixedBuiltInExternalCallerMerged() {
         ExternalToolRegistry extReg = mock(ExternalToolRegistry.class);
-        when(extReg.getToolDefinitions("test-tenant"))
+        when(extReg.getToolDefinitions("test-tenant", null))
                 .thenReturn(List.of(
                         new ToolDefinition(
                                 "srv::search", "Ext search",
@@ -467,7 +467,7 @@ class ToolInjectionPipelineStageTest {
     @Test
     void externalToolRegistryFailureGraceful() {
         ExternalToolRegistry extReg = mock(ExternalToolRegistry.class);
-        when(extReg.getToolDefinitions("test-tenant"))
+        when(extReg.getToolDefinitions("test-tenant", null))
                 .thenThrow(new RuntimeException("catalogue down"));
         var stg = stage(true,
                 List.of(stubHandler("remember")), extReg);
@@ -484,7 +484,7 @@ class ToolInjectionPipelineStageTest {
     @Test
     void tenantIdExtractedFromRoute() {
         ExternalToolRegistry extReg = mock(ExternalToolRegistry.class);
-        when(extReg.getToolDefinitions("test-tenant"))
+        when(extReg.getToolDefinitions("test-tenant", null))
                 .thenReturn(Collections.emptyList());
         var stg = stage(true,
                 List.of(stubHandler("remember")), extReg);
@@ -492,7 +492,7 @@ class ToolInjectionPipelineStageTest {
 
         stg.preDispatch(request, ROUTE);
 
-        verify(extReg).getToolDefinitions("test-tenant");
+        verify(extReg).getToolDefinitions("test-tenant", null);
     }
 
     // --- Knowledge retrieval mode-aware tool filtering ---
