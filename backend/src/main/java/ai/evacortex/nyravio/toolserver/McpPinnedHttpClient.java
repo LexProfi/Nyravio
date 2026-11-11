@@ -129,22 +129,17 @@ final class McpPinnedHttpClient implements AutoCloseable {
                 .setResponseTimeout(Timeout.ofMilliseconds(
                         Math.max(1, timeout.toMillis())))
                 .build());
+        // Atomic cancellation registration before starting I/O; the network
+        // call must not block the cancellation monitor.
         if (control != null) {
-            control.onCancel(post::cancel);
+            control.startIfActive(() -> {
+                control.onCancel(post::cancel);
+                return post;
+            });
         }
         ClassicHttpResponse response;
         try {
-            if (control == null) {
-                response = client.executeOpen(null, post, null);
-            } else {
-                response = control.startIfActive(() -> {
-                    try {
-                        return client.executeOpen(null, post, null);
-                    } catch (IOException e) {
-                        throw new McpTransportException("Pinned MCP network call failed", e);
-                    }
-                });
-            }
+            response = client.executeOpen(null, post, null);
         } catch (RuntimeException e) {
             post.cancel();
             throw e;
