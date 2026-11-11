@@ -32,64 +32,94 @@ final class McpToolOutputLimiter {
      * Images, audio and resources are represented by provenance/metadata,
      * never their raw base64 payload or a fetched remote URL.
      */
+    /**
+     * A plain text provider receives a bounded description of each MCP block.
+     * Only text/structured JSON and embedded resource text are admitted as
+     * payloads; base64 and opaque metadata never enter the model prompt.
+     * resource_link is a reference, not an instruction to fetch the URI.
+     */
     static String normalize(McpJsonRpc.ToolCallResult result) {
-        if (result == null) {
-            return "";
-        }
-        java.util.List<McpJsonRpc.ToolCallContent> blocks =
-                new java.util.ArrayList<>();
+        if (result == null) return "";
+        List<McpJsonRpc.ToolCallContent> safe = new java.util.ArrayList<>();
         if (result.content() != null) {
             for (McpJsonRpc.ToolCallContent block : result.content()) {
                 if (block == null) continue;
-                String type = block.type() != null ? block.type() : "text";
+                String type = block.type() == null ? "unknown" : block.type();
+                var raw = block.raw();
                 if ("text".equals(type)) {
-                    blocks.add(new McpJsonRpc.ToolCallContent(type, block.text()));
-                } else {
-                    var raw = block.raw();
-                    StringBuilder description = new StringBuilder("[MCP ");
-                    description.append(type).append(" content");
-                    if (raw != null) {
-                        var mime = raw.get("mimeType");
-                        if (mime != null && mime.isString()) {
-                            description.append(", MIME=").append(mime.asString());
-                        }
-                        var uri = raw.get("uri");
-                        if (uri != null && uri.isString()) {
-                            String value = uri.asString();
-                            if (value.length() <= 512) {
-                                description.append(", uri=").append(value);
-                            }
+                    safe.add(new McpJsonRpc.ToolCallContent(type,
+                            block.text() == null ? "" : block.text()));
+                    continue;
+                }
+                var payload = raw != null && "resource".equals(type)
+                        ? raw.path("resource") : raw;
+                StringBuilder description = new StringBuilder("[MCP ");
+                description.append(type).append(" content");
+                if (payload != null) {
+                    var mime = payload.get("mimeType");
+                    if (mime != null && mime.isString()
+                            && mime.asString().length() < 128) {
+                        description.append(", MIME=").append(mime.asString());
+                    }
+                    var uri = payload.get("uri");
+                    if (uri != null && uri.isString()) {
+                        String value = uri.asString();
+                        if (value.length() <= 512) {
+                            description.append(", uri=").append(value);
                         }
                     }
-                    description.append("]");
-                    blocks.add(new McpJsonRpc.ToolCallContent(type,
-                            description.toString()));
+                }
+                description.append(']');
+                safe.add(new McpJsonRpc.ToolCallContent("metadata",
+                        description.toString()));
+                if ("resource".equals(type) && payload != null) {
+                    var embeddedText = payload.get("text");
+                    if (embeddedText != null && embeddedText.isString()) {
+                        safe.add(new McpJsonRpc.ToolCallContent("resource_text",
+                                embeddedText.asString()));
+                    }
                 }
             }
         }
         if (result.structuredContent() != null
                 && !result.structuredContent().isNull()) {
-            String structured = result.structuredContent().toString();
-            // Preserve structured content text when it fits; otherwise make
-            // the truncation explicit rather than generating invalid JSON.
-            blocks.add(new McpJsonRpc.ToolCallContent("structuredContent",
-                    structured));
+            safe.add(new McpJsonRpc.ToolCallContent("structuredContent",
+                    result.structuredContent().toString()));
         }
-        return join(blocks);
+        return join(safe);
     }
 
-    /** Provider-native material is retained only within the byte-size cap. */
+    /** Bound individual blocks AND aggregate JSON material before LLM use. */
     static McpJsonRpc.ToolCallResult boundedRich(
             McpJsonRpc.ToolCallResult result) {
         if (result == null) return null;
-        if (result.content() == null || result.content().size() > 64) {
+        List<McpJsonRpc.ToolCallContent> blocks = result.content();
+        if (blocks != null && blocks.size() > 64) {
             throw new IllegalArgumentException("MCP content block count exceeded");
         }
-        for (McpJsonRpc.ToolCallContent block : result.content()) {
-            if (block == null || block.raw() == null) continue;
-            if (block.raw().toString().length() > 1024 * 1024) {
-                throw new IllegalArgumentException("MCP content block size exceeded");
+        long total = 0;
+        if (result.structuredContent() != null) {
+            total = result.structuredContent().toString()
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        }
+        if (blocks != null) {
+            for (McpJsonRpc.ToolCallContent block : blocks) {
+                if (block == null) continue;
+                if (block.raw() != null) {
+                    long count = block.raw().toString()
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+                    if (count > 1024 * 1024) {
+                        throw new IllegalArgumentException("MCP content block size exceeded");
+                    }
+                    total += count;
+                } else if (block.text() != null) {
+                    total += block.text().getBytes(
+                            java.nio.charset.StandardCharsets.UTF_8).length;
+                }
             }
+        }
+        if (total > 2L * 1024 * 1024) {
+            throw new IllegalArgumentException("MCP total result byte limit exceeded");
         }
         return result;
     }
