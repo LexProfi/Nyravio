@@ -138,13 +138,19 @@ public class McpClientCache {
                 return existing;
             }
             if (cache.size() >= MAX_TOTAL_CLIENTS) {
-                // Remove the longest-idle entry. Never reject requests only
-                // because stale connections consumed every cache slot.
+                // Never evict an actively used client just to admit a new
+                // connection. A bounded cache may refuse under saturation.
+                long now = System.nanoTime();
                 CacheKey victim = lastUsed.entrySet().stream()
+                        .filter(e -> now - e.getValue() >= IDLE_NANOS)
                         .min(Comparator.comparingLong(Map.Entry::getValue))
                         .map(Map.Entry::getKey).orElse(null);
                 if (victim != null) {
                     closeEntry(victim);
+                }
+                if (cache.size() >= MAX_TOTAL_CLIENTS) {
+                    throw new IllegalStateException(
+                            "MCP client capacity exhausted; retry after an idle connection expires");
                 }
             }
             McpClient client = createClient(connection);
@@ -210,10 +216,12 @@ public class McpClientCache {
     }
 
     private void closeEntry(CacheKey key) {
-        McpClient removed = cache.remove(key);
-        lastUsed.remove(key);
-        if (removed != null) {
-            removed.close();
+        synchronized (capacityLock) {
+            McpClient removed = cache.remove(key);
+            lastUsed.remove(key);
+            if (removed != null) {
+                removed.close();
+            }
         }
     }
 
