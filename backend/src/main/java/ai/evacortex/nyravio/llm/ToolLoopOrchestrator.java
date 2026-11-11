@@ -471,7 +471,9 @@ public class ToolLoopOrchestrator {
             };
             messages.add(new MessageEntry(
                     LlmRole.TOOL, content,
-                    result.toolCallId(), null));
+                    result.toolCallId(), null,
+                    result instanceof ToolCallResult.Success success
+                            ? success.richContent() : null));
         }
 
         return new ChatCompletionRequest(

@@ -359,11 +359,15 @@ public class McpClient {
                         .asString(DEFAULT_CONTENT_TYPE);
                 String text = item.path(FIELD_TEXT).asString("");
                 contentList.add(
-                        new McpJsonRpc.ToolCallContent(type, text));
+                        new McpJsonRpc.ToolCallContent(type, text, item.deepCopy()));
             }
         }
 
+        JsonNode structured = result.get("structuredContent");
+        String resultType = result.path("resultType").asString(null);
         return new McpJsonRpc.ToolCallResult(
-                Collections.unmodifiableList(contentList), isError);
+                Collections.unmodifiableList(contentList), isError,
+                structured != null ? structured.deepCopy() : null,
+                resultType);
     }
 }
