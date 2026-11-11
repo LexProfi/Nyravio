@@ -1027,7 +1027,7 @@
 	}
 
 	.scope-dot.scope-personal {
-		background-color: var(--color-interactive-accent);
+		background-color: var(--color-accent-base);
 	}
 
 	.scope-label {

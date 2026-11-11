@@ -212,7 +212,7 @@
 	.file-tabs {
 		display: flex;
 		align-items: stretch;
-		border-bottom: 1px solid var(--color-border);
+		border-bottom: 1px solid var(--color-border-subtle);
 		background: var(--color-surface);
 		min-height: 34px;
 	}
@@ -236,7 +236,7 @@
 		padding: var(--space-1) var(--space-2);
 		padding-right: var(--space-1);
 		border: none;
-		border-right: 1px solid var(--color-border);
+		border-right: 1px solid var(--color-border-subtle);
 		border-bottom: 2px solid transparent;
 		background: none;
 		color: var(--color-text-secondary);
@@ -250,7 +250,7 @@
 	}
 
 	.file-tab:hover {
-		background: var(--color-state-hover);
+		background: var(--color-state-hover-bg);
 		color: var(--color-text-primary);
 	}
 
@@ -283,7 +283,7 @@
 		width: 6px;
 		height: 6px;
 		border-radius: 50%;
-		background: var(--color-feedback-warning);
+		background: var(--color-feedback-warning-icon);
 		flex-shrink: 0;
 	}
 
@@ -311,7 +311,7 @@
 	}
 
 	.tab-close:hover {
-		background: var(--color-state-hover);
+		background: var(--color-state-hover-bg);
 		color: var(--color-text-primary);
 	}
 
@@ -320,7 +320,7 @@
 		flex-shrink: 0;
 		display: flex;
 		align-items: center;
-		border-left: 1px solid var(--color-border);
+		border-left: 1px solid var(--color-border-subtle);
 	}
 
 	.overflow-trigger {
@@ -336,7 +336,7 @@
 	}
 
 	.overflow-trigger:hover {
-		background: var(--color-state-hover);
+		background: var(--color-state-hover-bg);
 		color: var(--color-text-primary);
 	}
 
@@ -346,7 +346,7 @@
 		right: 0;
 		z-index: var(--z-dropdown, 100);
 		background: var(--color-surface-elevated);
-		border: 1px solid var(--color-border);
+		border: 1px solid var(--color-border-subtle);
 		border-radius: var(--radius-md);
 		box-shadow: var(--shadow-lg);
 		padding: var(--space-1) 0;
@@ -370,7 +370,7 @@
 	}
 
 	.overflow-item:hover {
-		background: var(--color-state-hover);
+		background: var(--color-state-hover-bg);
 	}
 
 	.overflow-item.active {

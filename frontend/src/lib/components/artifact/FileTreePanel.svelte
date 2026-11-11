@@ -212,14 +212,14 @@
 		padding-right: var(--space-2);
 		cursor: pointer;
 		border-radius: var(--radius-sm);
-		margin: 0 var(--space-0-5);
+		margin: 0 var(--space-0_5);
 		font-size: var(--font-size-sm);
 		color: var(--color-text-secondary);
 		transition: background-color 0.1s ease;
 	}
 
 	.tree-item:hover {
-		background: var(--color-state-hover);
+		background: var(--color-state-hover-bg);
 		color: var(--color-text-primary);
 	}
 

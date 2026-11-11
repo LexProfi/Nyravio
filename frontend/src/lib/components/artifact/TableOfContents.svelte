@@ -89,7 +89,7 @@
 		width: 200px;
 		min-width: 200px;
 		border-right: 1px solid var(--color-border-subtle);
-		background: var(--color-surface-default);
+		background: var(--color-surface);
 		display: flex;
 		flex-direction: column;
 		overflow: hidden;

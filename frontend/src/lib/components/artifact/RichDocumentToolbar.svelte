@@ -523,7 +523,7 @@
 		border-bottom: 1px solid var(--color-border-subtle);
 		background: var(--color-surface);
 		flex-shrink: 0;
-		animation: fade-in var(--fade-duration) ease-out;
+		animation: fade-in var(--duration-fast) ease-out;
 	}
 
 	@keyframes fade-in {

@@ -548,8 +548,8 @@
 	.modified-badge {
 		font-size: 10px;
 		padding: 1px 6px;
-		background: var(--color-warning-subtle-bg);
-		color: var(--color-warning-text);
+		background: var(--color-feedback-warning-bg);
+		color: var(--color-feedback-warning-fg);
 		border-radius: var(--radius-full);
 		font-weight: var(--font-weight-normal);
 	}
@@ -565,7 +565,7 @@
 		padding: var(--space-1) var(--space-2);
 		border: 1px solid var(--color-border-subtle);
 		border-radius: var(--radius-sm);
-		background: var(--color-surface-bg);
+		background: var(--color-surface);
 		color: var(--color-text-primary);
 		font-size: var(--font-size-xs);
 		font-family: var(--font-sans);
@@ -666,8 +666,8 @@
 		align-items: center;
 		gap: var(--space-2);
 		padding: var(--space-2) var(--space-3);
-		background: var(--color-danger-subtle-bg);
-		color: var(--color-danger-text);
+		background: var(--color-feedback-error-bg);
+		color: var(--color-feedback-error-fg);
 		border-radius: var(--radius-md);
 		font-size: var(--font-size-sm);
 		margin-bottom: var(--space-3);
@@ -695,8 +695,8 @@
 
 	.truncation-notice {
 		font-size: var(--font-size-xs);
-		color: var(--color-warning-text);
-		background: var(--color-warning-subtle-bg);
+		color: var(--color-feedback-warning-fg);
+		background: var(--color-feedback-warning-bg);
 		padding: var(--space-1_5) var(--space-3);
 		flex-shrink: 0;
 	}
@@ -809,7 +809,7 @@
 		padding: 2px var(--space-1);
 		border: 1px solid var(--color-border-subtle);
 		border-radius: var(--radius-sm);
-		background: var(--color-surface-bg);
+		background: var(--color-surface);
 		color: var(--color-text-primary);
 		font-size: 11px;
 		font-family: var(--font-sans);
@@ -848,7 +848,7 @@
 		margin: -1px;
 		border: 2px solid var(--color-accent-base);
 		border-radius: 0;
-		background: var(--color-surface-bg);
+		background: var(--color-surface);
 		color: var(--color-text-primary);
 		font-size: inherit;
 		font-family: inherit;
