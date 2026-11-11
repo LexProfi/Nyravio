@@ -178,6 +178,9 @@ vi.mock('#lib/model/store.svelte.ts', () => {
 			syncFromPreferences: vi.fn(),
 			loadModels: vi.fn(),
 			clearOnLogout: vi.fn(),
+			_testPinModel(id: string) {
+				_pinnedModelIds.add(id);
+			},
 			_resetTestState() {
 				_selectedModelId = null;
 				_isLoading = false;
@@ -233,6 +236,38 @@ describe('ModelPicker', () => {
 		expect(searchInput.getAttribute('aria-controls')).toBe('model-picker-options');
 		expect(searchInput.getAttribute('aria-expanded')).toBe('true');
 		expect(screen.getByRole('listbox').id).toBe('model-picker-options');
+	});
+
+	it('hides advanced capability filters and grouping until requested', async () => {
+		render(ModelPicker);
+		await fireEvent.click(screen.getByLabelText('Select model'));
+		expect(screen.queryByText('By Capability')).toBeNull();
+		const disclosure = screen.getByRole('button', { name: /Filters & sorting/ });
+		expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+		await fireEvent.click(disclosure);
+		expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+		expect(screen.getByText('By Capability')).toBeTruthy();
+	});
+
+	it('shows pinned favorites only once in the model list', async () => {
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any -- test-only hook
+		(modelStore as Record<string, any>)._testPinModel('claude-sonnet');
+		render(ModelPicker);
+		await fireEvent.click(screen.getByLabelText('Select model'));
+		expect(screen.getByText('Favorites')).toBeTruthy();
+		const claudeOptions = screen
+			.getAllByRole('option')
+			.filter((el) => el.textContent?.includes('Claude Sonnet'));
+		expect(claudeOptions).toHaveLength(1);
+	});
+
+	it('uses a nonmodal desktop dialog with accessible search', async () => {
+		render(ModelPicker);
+		await fireEvent.click(screen.getByLabelText('Select model'));
+		const dialog = screen.getByRole('dialog', { name: 'Model picker' });
+		expect(dialog.getAttribute('aria-modal')).toBe('false');
+		const input = screen.getByRole('combobox');
+		expect(input.getAttribute('aria-controls')).toBe('model-picker-options');
 	});
 
 	it('opens dropdown on trigger click', async () => {
