@@ -34,6 +34,21 @@ class McpPinnedHttpClientTest {
     }
 
     @Test
+    void lanModeStillRejectsPublicPlaintextHttpDestinations() throws Exception {
+        String publicEndpoint = "http://8.8.8.8:80/mcp";
+        try (var client = new McpPinnedHttpClient(
+                publicEndpoint, true, Duration.ofSeconds(2))) {
+            var request = HttpRequest.newBuilder(URI.create(publicEndpoint))
+                    .GET().build();
+            // DNS resolution returns the literal address; policy blocks it
+            // before a TCP socket can be opened, even with LAN opt-in.
+            assertThatThrownBy(() -> client.send(
+                    request, "", Duration.ofSeconds(2), null))
+                    .isInstanceOf(IOException.class);
+        }
+    }
+
+    @Test
     void endpointHostCannotChangeAfterPolicyValidation() throws Exception {
         startServer();
         String pinned = url("127.0.0.1");
