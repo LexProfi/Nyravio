@@ -79,7 +79,7 @@ public class ToolInjectionPipelineStage implements PipelineStage {
             ChatCompletionRequest request, ProviderRoute route) {
 
         if (!properties.enabled()) {
-            return request;
+            return withoutCallerToolDefinitions(request);
         }
 
         List<ToolDefinition> builtIn = filterByWebSearchMode(
@@ -89,18 +89,19 @@ public class ToolInjectionPipelineStage implements PipelineStage {
         List<ToolDefinition> external = loadExternalTools(route);
         List<ToolDefinition> personal = loadPersonalTools(
                 route, request);
-        List<ToolDefinition> callerTools = request.tools();
+        // Client-supplied definitions are not server-granted capabilities.
+        List<ToolDefinition> callerTools = List.of();
 
         if (builtIn.isEmpty() && external.isEmpty()
                 && personal.isEmpty()) {
-            return request;
+            return withoutCallerToolDefinitions(request);
         }
 
         List<ToolDefinition> merged = mergeTools(
                 builtIn, external, personal, callerTools);
 
         if (merged.isEmpty()) {
-            return request;
+            return withoutCallerToolDefinitions(request);
         }
 
         return new ChatCompletionRequest(
@@ -114,6 +115,20 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                 request.thinkingBudget(),
                 request.routingHints(),
                 request.metadata(),
+                request.auxiliaryFields());
+    }
+
+    private ChatCompletionRequest withoutCallerToolDefinitions(
+            ChatCompletionRequest request) {
+        if (request.tools() == null || request.tools().isEmpty()) {
+            return request;
+        }
+        return new ChatCompletionRequest(
+                request.modelIdentifier(), request.messages(),
+                request.streaming(), request.samplingParameters(),
+                request.maxOutputTokens(), List.of(),
+                request.responseFormat(), request.thinkingBudget(),
+                request.routingHints(), request.metadata(),
                 request.auxiliaryFields());
     }
 
