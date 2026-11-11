@@ -108,6 +108,13 @@ public class ToolApprovalService {
     public void submitDecision(String approvalId,
                                ApprovalDecisionRequest decision,
                                String callerUserId) {
+        submitDecision(approvalId, decision, callerUserId, null);
+    }
+
+    public void submitDecision(String approvalId,
+                               ApprovalDecisionRequest decision,
+                               String callerUserId,
+                               String callerTenantId) {
 
         PendingApproval approval = pending.get(approvalId);
         if (approval == null) {
@@ -116,7 +123,9 @@ public class ToolApprovalService {
                             + approvalId);
         }
 
-        if (!approval.request().userId().equals(callerUserId)) {
+        if (!approval.request().userId().equals(callerUserId)
+                || callerTenantId != null
+                && !approval.request().tenantId().equals(callerTenantId)) {
             throw new IllegalStateException(
                     "Caller does not own this approval");
         }
