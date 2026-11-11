@@ -235,7 +235,7 @@
 	}
 
 	.editor-container :global(.ProseMirror a) {
-		color: var(--color-accent-text);
+		color: var(--color-link);
 		text-decoration: underline;
 		cursor: pointer;
 	}

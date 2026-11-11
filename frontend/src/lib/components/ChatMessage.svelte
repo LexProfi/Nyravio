@@ -373,7 +373,7 @@
 	}
 
 	.message-content :global(a) {
-		color: var(--color-accent-text);
+		color: var(--color-link);
 		text-decoration: underline;
 		text-decoration-color: var(--color-border-subtle);
 		text-underline-offset: 2px;
@@ -381,7 +381,7 @@
 	}
 
 	.message-content :global(a:hover) {
-		text-decoration-color: var(--color-accent-text);
+		text-decoration-color: var(--color-link);
 	}
 
 	.message-content :global(blockquote) {

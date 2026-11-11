@@ -1230,7 +1230,7 @@
 
 	.save-btn {
 		background: var(--color-accent-base);
-		color: var(--color-text-on-accent);
+		color: var(--color-accent-text);
 		border-color: var(--color-accent-base);
 	}
 
@@ -1340,7 +1340,7 @@
 
 	.minimized-item.active {
 		background: var(--color-accent-subtle-bg);
-		color: var(--color-accent-text);
+		color: var(--color-accent-emphasis);
 	}
 
 	/* Loading skeleton shimmer */
@@ -1498,7 +1498,7 @@
 	.truncation-expand-btn {
 		border: none;
 		background: none;
-		color: var(--color-accent-text);
+		color: var(--color-link);
 		font-size: var(--font-size-xs);
 		cursor: pointer;
 		text-decoration: underline;

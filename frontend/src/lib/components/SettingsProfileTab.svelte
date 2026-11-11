@@ -202,7 +202,7 @@
 
 	.field-hint {
 		font-size: var(--font-size-xs);
-		color: var(--color-text-disabled);
+		color: var(--color-text-tertiary);
 	}
 
 	.field-value {
@@ -213,7 +213,7 @@
 	.role-badge {
 		display: inline-block;
 		font-size: var(--font-size-xs);
-		color: var(--color-accent-text);
+		color: var(--color-accent-emphasis);
 		background: var(--color-accent-subtle-bg);
 		padding: var(--space-0_5) var(--space-2);
 		border-radius: var(--radius-full);

@@ -361,7 +361,7 @@
 	}
 
 	.relevance-medium {
-		color: var(--color-accent-text);
+		color: var(--color-accent-emphasis);
 		background: var(--color-accent-subtle-bg);
 	}
 

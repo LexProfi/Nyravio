@@ -447,7 +447,7 @@
 
 	.session-badge {
 		font-size: var(--font-size-xs);
-		color: var(--color-accent-text);
+		color: var(--color-accent-emphasis);
 		background: var(--color-accent-subtle-bg);
 		padding: var(--space-0_5) var(--space-1_5);
 		border-radius: var(--radius-full);

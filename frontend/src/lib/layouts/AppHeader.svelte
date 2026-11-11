@@ -14,6 +14,7 @@
  -->
 <script lang="ts">
 	import ModelPicker from '#lib/components/ModelPicker.svelte';
+	import { page } from '$app/state';
 	import ContextUsageIndicator from '#lib/components/ContextUsageIndicator.svelte';
 	import ActiveTaskIndicator from '#lib/components/ActiveTaskIndicator.svelte';
 	import ConnectionIndicator from '#lib/notifications/ConnectionIndicator.svelte';
@@ -116,7 +117,9 @@
 		<span class="header-title">Nyravio</span>
 	{/if}
 
-	<ModelPicker />
+	{#if page.url.pathname !== '/'}
+		<ModelPicker />
+	{/if}
 
 	<ContextUsageIndicator usage={chatStore.lastUsage} {contextWindow} />
 

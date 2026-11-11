@@ -551,7 +551,7 @@
 		width: 100%;
 		height: 100%;
 		border: none;
-		background: var(--color-surface-bg);
+		background: var(--color-surface);
 		opacity: 0;
 		transition: opacity var(--duration-fast) var(--ease-out);
 	}
@@ -566,7 +566,7 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		background: var(--color-surface-bg);
+		background: var(--color-surface);
 		z-index: 1;
 	}
 
@@ -596,8 +596,8 @@
 		align-items: flex-start;
 		gap: var(--space-2);
 		padding: var(--space-2) var(--space-3);
-		background: var(--color-warning-subtle-bg);
-		color: var(--color-warning-text);
+		background: var(--color-feedback-warning-bg);
+		color: var(--color-feedback-warning-fg);
 		border-radius: var(--radius-md);
 		font-size: var(--font-size-sm);
 		margin-bottom: var(--space-3);
@@ -645,7 +645,7 @@
 	}
 
 	.edit-btn {
-		color: var(--color-accent-text);
+		color: var(--color-accent-emphasis);
 	}
 
 	.edit-btn:hover {

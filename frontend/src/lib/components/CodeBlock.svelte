@@ -273,7 +273,7 @@
 		border: none;
 		border-top: 1px solid var(--color-border-subtle);
 		background: var(--color-surface);
-		color: var(--color-accent-text);
+		color: var(--color-link);
 		font-size: var(--font-size-sm);
 		cursor: pointer;
 		font-family: var(--font-sans);

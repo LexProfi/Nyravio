@@ -957,7 +957,7 @@
 		font-weight: var(--font-weight-medium);
 		color: var(--color-text-primary);
 		text-decoration: none;
-		line-height: var(--leading-normal);
+		line-height: var(--line-height-normal);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -984,7 +984,7 @@
 	}
 
 	.scope-personal {
-		color: var(--color-accent-text);
+		color: var(--color-accent-emphasis);
 		background: var(--color-accent-subtle-bg);
 	}
 

@@ -574,7 +574,7 @@
 	}
 
 	.edit-btn {
-		color: var(--color-accent-text);
+		color: var(--color-accent-emphasis);
 	}
 
 	.edit-btn:hover {

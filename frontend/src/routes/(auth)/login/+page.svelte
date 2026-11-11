@@ -461,7 +461,7 @@
 
 	.forgot-password-link {
 		font-size: var(--font-size-xs);
-		color: var(--color-accent-text);
+		color: var(--color-link);
 		text-decoration: none;
 		padding: var(--space-0_5) var(--space-1);
 		border-radius: var(--radius-sm);
@@ -573,7 +573,7 @@
 	.mfa-link {
 		background: none;
 		border: none;
-		color: var(--color-accent-text);
+		color: var(--color-link);
 		font-size: var(--font-size-sm);
 		cursor: pointer;
 		padding: var(--space-1) var(--space-2);

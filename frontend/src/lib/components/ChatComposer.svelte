@@ -334,48 +334,28 @@
 
 	{#if promptLibraryStore.pendingSystemComponent}
 		<div class="system-injection-indicator">
-			<span
-				class="system-injection-badge"
-				role="button"
-				tabindex="0"
-				onclick={() => {
-					showSystemPreview = !showSystemPreview;
-				}}
-				onkeydown={(e: KeyboardEvent) => {
-					if (e.key === 'Enter' || e.key === ' ') {
-						e.preventDefault();
-						showSystemPreview = !showSystemPreview;
-					}
-				}}
-				aria-label="System prompt attached"
-				aria-expanded={showSystemPreview}
-			>
-				<svg
-					width="14"
-					height="14"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					aria-hidden="true"
-				>
-					<path d="M12 2L2 7l10 5 10-5-10-5z" /><path d="M2 17l10 5 10-5" /><path
-						d="M2 12l10 5 10-5"
-					/>
-				</svg>
-				System prompt attached
+			<div class="system-injection-badge">
 				<button
+					type="button"
+					class="system-injection-toggle"
+					onclick={() => (showSystemPreview = !showSystemPreview)}
+					aria-expanded={showSystemPreview}
+				>
+					<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+						<path d="M12 2L2 7l10 5 10-5-10-5z" /><path d="M2 17l10 5 10-5" /><path d="M2 12l10 5 10-5" />
+					</svg>
+					<span>System prompt attached</span>
+				</button>
+				<button
+					type="button"
 					class="system-injection-remove"
-					onclick={(e: MouseEvent) => {
-						e.stopPropagation();
+					onclick={() => {
 						promptLibraryStore.clearPendingSystemComponent();
 						showSystemPreview = false;
 					}}
 					aria-label="Remove system prompt"
-				>
-					&times;
-				</button>
-			</span>
+				>&times;</button>
+			</div>
 			{#if showSystemPreview}
 				<div class="system-injection-preview">
 					<pre>{promptLibraryStore.pendingSystemComponent}</pre>
@@ -584,6 +564,8 @@
 	.composer {
 		display: flex;
 		flex-direction: column;
+		position: relative;
+		min-width: 0;
 	}
 
 	.composer.disabled {
@@ -593,8 +575,18 @@
 	.composer-row {
 		display: flex;
 		align-items: flex-end;
-		gap: var(--space-2);
-		padding: var(--space-3) var(--space-4);
+		gap: var(--space-1_5);
+		padding: var(--space-1_5) var(--space-2);
+		background: var(--color-surface-elevated);
+		border: 1px solid var(--color-border-default);
+		border-radius: var(--radius-xl);
+		box-shadow: var(--shadow-sm);
+		transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+	}
+
+	.composer-row:focus-within {
+		border-color: var(--color-border-focus);
+		box-shadow: 0 0 0 1px var(--color-border-focus);
 	}
 
 	.composer-input {
@@ -617,19 +609,16 @@
 	textarea {
 		width: 100%;
 		min-height: var(--space-10);
-		padding: var(--space-2_5) var(--space-3);
-		border: 1px solid var(--color-border-default);
-		border-radius: var(--radius-lg);
-		background: var(--color-surface-elevated);
+		padding: var(--space-2_5) var(--space-2);
+		border: 0;
+		border-radius: var(--radius-md);
+		background: transparent;
 		color: var(--color-text-primary);
 		font-family: var(--font-sans);
 		font-size: var(--font-size-base);
 		line-height: var(--line-height-normal);
 		resize: none;
 		overflow-y: auto;
-		transition:
-			border-color var(--duration-fast) var(--ease-out),
-			box-shadow var(--duration-fast) var(--ease-out);
 	}
 
 	textarea.has-ghost-text {
@@ -639,13 +628,12 @@
 	}
 
 	textarea::placeholder {
-		color: var(--color-text-disabled);
+		color: var(--color-text-tertiary);
 	}
 
 	textarea:focus {
 		outline: none;
-		border-color: var(--color-border-focus);
-		box-shadow: 0 0 0 1px var(--color-border-focus);
+		box-shadow: none;
 	}
 
 	.composer-actions {
@@ -744,7 +732,7 @@
 
 	.send-btn {
 		background: var(--color-accent-base);
-		color: var(--color-text-inverse);
+		color: var(--color-accent-text);
 	}
 
 	.send-btn:hover:not(:disabled) {
@@ -768,7 +756,7 @@
 
 	.stop-btn {
 		background: var(--color-interactive-destructive);
-		color: var(--color-text-inverse);
+		color: var(--color-accent-text);
 	}
 
 	.stop-btn:hover {
@@ -813,17 +801,23 @@
 
 	/* Slash-command overlay */
 	.slash-overlay {
-		position: relative;
-		max-height: 20rem;
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: calc(100% + var(--space-2));
+		z-index: var(--z-dropdown);
+		max-height: min(20rem, 45dvh);
 		overflow-y: auto;
-		border-bottom: 1px solid var(--color-border-default);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-lg);
+		box-shadow: var(--shadow-lg);
 		background: var(--color-surface-elevated);
 	}
 
 	.slash-empty {
 		padding: var(--space-3) var(--space-4);
 		font-size: var(--font-size-sm);
-		color: var(--color-text-disabled);
+		color: var(--color-text-tertiary);
 		text-align: center;
 	}
 
@@ -853,7 +847,7 @@
 
 	.slash-item-vars {
 		font-size: 0.6875rem;
-		color: var(--color-text-disabled);
+		color: var(--color-text-tertiary);
 	}
 
 	.slash-item-badge {
@@ -873,7 +867,7 @@
 		color: oklch(0.35 0.08 200);
 	}
 
-	:global([data-theme='dark']) .slash-badge-project {
+	:global(:root.dark) .slash-badge-project {
 		background: oklch(0.28 0.04 200);
 		color: oklch(0.78 0.06 200);
 	}
@@ -883,7 +877,7 @@
 		color: oklch(0.35 0.1 250);
 	}
 
-	:global([data-theme='dark']) .slash-badge-tenant {
+	:global(:root.dark) .slash-badge-tenant {
 		background: oklch(0.28 0.06 250);
 		color: oklch(0.78 0.08 250);
 	}
@@ -906,6 +900,9 @@
 		cursor: pointer;
 	}
 
+	.system-injection-toggle { display: inline-flex; align-items: center; gap: var(--space-1); padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+	.system-injection-toggle:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+
 	.system-injection-badge:hover {
 		background: var(--color-surface-sunken);
 	}
@@ -914,8 +911,8 @@
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		width: 1rem;
-		height: 1rem;
+		width: var(--space-8);
+		height: var(--space-8);
 		border: none;
 		border-radius: var(--radius-full);
 		background: transparent;
@@ -924,6 +921,8 @@
 		cursor: pointer;
 		line-height: 1;
 	}
+
+	.system-injection-remove:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
 
 	.system-injection-remove:hover {
 		color: var(--color-text-primary);
@@ -984,8 +983,8 @@
 	}
 
 	.variable-form-close {
-		width: 1.5rem;
-		height: 1.5rem;
+		width: var(--space-10);
+		height: var(--space-10);
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -1023,7 +1022,7 @@
 
 	.variable-form-help {
 		font-size: var(--font-size-xs);
-		color: var(--color-text-disabled);
+		color: var(--color-text-tertiary);
 	}
 
 	.variable-form-field input {
@@ -1071,7 +1070,7 @@
 	.variable-form-submit {
 		border: none;
 		background: var(--color-accent-base);
-		color: var(--color-text-inverse);
+		color: var(--color-accent-text);
 	}
 
 	.variable-form-submit:hover {
@@ -1079,8 +1078,7 @@
 	}
 
 	@media (max-width: 767px) {
-		.composer-row {
-			padding: var(--space-2) var(--space-3);
-		}
+		.composer-row { padding: var(--space-1_5); }
+		.attach-btn, .web-search-btn, .send-btn, .stop-btn { width: var(--space-10); height: var(--space-10); }
 	}
 </style>

@@ -59,7 +59,7 @@
 	let searchTriggerElement: Element | null = null;
 
 	const canvasMode = $derived(artifactStore.canvasMode);
-	const isDesktop = $derived(breakpointStore.isExpanded || breakpointStore.isWide);
+	const isDesktop = $derived(breakpointStore.isWide);
 	const canvasVisible = $derived(
 		canvasMode !== 'hidden' && !(canvasMode === 'minimized' && !isDesktop)
 	);
@@ -628,7 +628,7 @@
 		flex-direction: column;
 		height: 100%;
 		position: relative;
-		min-width: 320px;
+		min-width: 0;
 		flex: 1;
 	}
 
@@ -703,7 +703,7 @@
 		flex-direction: column;
 		align-items: center;
 		gap: var(--space-2);
-		color: var(--color-accent-text);
+		color: var(--color-accent-emphasis);
 		font-size: var(--font-size-lg);
 		font-weight: var(--font-weight-medium);
 	}
@@ -728,10 +728,10 @@
 	}
 
 	.content-column {
-		max-width: 48rem;
+		max-width: var(--chat-content-width);
 		width: 100%;
 		margin: 0 auto;
-		padding: var(--space-4) 0;
+		padding: var(--space-4) var(--space-3);
 		min-height: 100%;
 		display: flex;
 		flex-direction: column;
@@ -759,13 +759,14 @@
 
 	.chat-footer {
 		flex-shrink: 0;
-		padding: 0 0 var(--space-3);
+		padding: 0 0 max(var(--space-2), env(safe-area-inset-bottom));
 	}
 
 	.footer-inner {
-		max-width: 48rem;
+		max-width: var(--chat-content-width);
 		width: 100%;
 		margin: 0 auto;
+		padding: 0 var(--space-3);
 	}
 
 	.sr-only {

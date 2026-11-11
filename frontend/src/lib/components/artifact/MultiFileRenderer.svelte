@@ -487,7 +487,7 @@
 		display: flex;
 		flex-direction: column;
 		flex-shrink: 0;
-		border-right: 1px solid var(--color-border);
+		border-right: 1px solid var(--color-border-subtle);
 		background: var(--color-surface);
 		min-width: 120px;
 		overflow: hidden;
@@ -497,8 +497,8 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-1);
-		padding: var(--space-1-5) var(--space-2);
-		border-bottom: 1px solid var(--color-border);
+		padding: var(--space-1_5) var(--space-2);
+		border-bottom: 1px solid var(--color-border-subtle);
 		flex-shrink: 0;
 	}
 
@@ -507,14 +507,14 @@
 		font-weight: 600;
 		color: var(--color-text-secondary);
 		text-transform: uppercase;
-		letter-spacing: var(--letter-spacing-wide);
+		letter-spacing: var(--tracking-wide);
 		flex: 1;
 	}
 
 	.tree-count {
 		font-size: var(--font-size-xs);
 		color: var(--color-text-tertiary);
-		background: var(--color-state-hover);
+		background: var(--color-state-hover-bg);
 		padding: 0 var(--space-1);
 		border-radius: var(--radius-full);
 		line-height: 1.6;
@@ -537,13 +537,13 @@
 
 	.tree-collapse-btn:hover,
 	.tree-expand-btn:hover {
-		background: var(--color-state-hover);
+		background: var(--color-state-hover-bg);
 		color: var(--color-text-primary);
 	}
 
 	.tree-footer {
 		padding: var(--space-1) var(--space-2);
-		border-top: 1px solid var(--color-border);
+		border-top: 1px solid var(--color-border-subtle);
 		flex-shrink: 0;
 	}
 
@@ -566,7 +566,7 @@
 	.resize-line {
 		width: 2px;
 		height: 100%;
-		background: var(--color-border);
+		background: var(--color-border-subtle);
 		border-radius: 1px;
 		transition:
 			width 0.1s ease,
@@ -602,10 +602,10 @@
 	.content-actions {
 		display: flex;
 		align-items: center;
-		gap: var(--space-0-5);
+		gap: var(--space-0_5);
 		padding: 0 var(--space-1);
 		flex-shrink: 0;
-		border-bottom: 1px solid var(--color-border);
+		border-bottom: 1px solid var(--color-border-subtle);
 	}
 
 	.action-btn {
@@ -622,7 +622,7 @@
 	}
 
 	.action-btn:hover {
-		background: var(--color-state-hover);
+		background: var(--color-state-hover-bg);
 		color: var(--color-text-primary);
 	}
 

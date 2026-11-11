@@ -598,8 +598,8 @@
 		align-items: center;
 		gap: var(--space-2);
 		padding: var(--space-2) var(--space-3);
-		background: var(--color-danger-subtle-bg);
-		color: var(--color-danger-text);
+		background: var(--color-feedback-error-bg);
+		color: var(--color-feedback-error-fg);
 		border-radius: var(--radius-md);
 		font-size: var(--font-size-sm);
 		margin-bottom: var(--space-3);
@@ -629,8 +629,8 @@
 
 	.downsample-notice {
 		font-size: var(--font-size-xs);
-		color: var(--color-warning-text);
-		background: var(--color-warning-subtle-bg);
+		color: var(--color-feedback-warning-fg);
+		background: var(--color-feedback-warning-bg);
 		padding: var(--space-1_5) var(--space-3);
 		border-radius: var(--radius-sm);
 		margin-bottom: var(--space-3);
@@ -653,7 +653,7 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		background: var(--color-surface-bg);
+		background: var(--color-surface);
 		opacity: 0.8;
 	}
 
@@ -680,7 +680,7 @@
 	}
 
 	.edit-btn {
-		color: var(--color-accent-text);
+		color: var(--color-accent-emphasis);
 	}
 
 	.edit-btn:hover {

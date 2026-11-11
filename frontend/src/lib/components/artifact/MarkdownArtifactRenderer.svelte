@@ -487,7 +487,7 @@
 	}
 
 	.markdown-content :global(a) {
-		color: var(--color-accent-text);
+		color: var(--color-link);
 		text-decoration: underline;
 	}
 
@@ -552,7 +552,7 @@
 	}
 
 	.edit-btn {
-		color: var(--color-accent-text);
+		color: var(--color-link);
 	}
 
 	.edit-btn:hover {

@@ -173,7 +173,7 @@
 	}
 
 	.card-download:hover:not(:disabled) {
-		color: var(--color-accent-text);
+		color: var(--color-accent-emphasis);
 		background: var(--color-surface-sunken);
 	}
 

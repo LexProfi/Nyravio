@@ -84,7 +84,7 @@
 	}
 
 	.btn-sm {
-		height: var(--space-8);
+		height: 2.25rem;
 		padding: 0 var(--space-3);
 		font-size: var(--font-size-sm);
 	}
@@ -143,6 +143,10 @@
 	}
 	.btn-destructive:active:not(:disabled) {
 		background-color: var(--color-interactive-destructive-active);
+	}
+
+	@media (pointer: coarse) {
+		.btn { min-height: var(--space-11); }
 	}
 
 	.btn-full {
