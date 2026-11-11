@@ -14,6 +14,10 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.Map;
+import java.util.TreeMap;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -35,6 +39,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class ToolExecutionLedger {
     private static final Logger log = LoggerFactory.getLogger(ToolExecutionLedger.class);
+    private static final ObjectMapper FINGERPRINT_MAPPER = new ObjectMapper();
 
     public enum State {
         RESERVED, STARTED, SUCCEEDED, FAILED, DENIED, CANCELLED, UNKNOWN
@@ -62,7 +67,7 @@ public class ToolExecutionLedger {
         }
         String id = sha256(context.tenantId(), context.userId(),
                 executionId, call.toolCallId());
-        String payloadHash = sha256(call.name(), call.arguments());
+        String payloadHash = sha256(call.name(), canonicalArgs(call.arguments()));
         try {
             transactions.executeWithoutResult(status -> {
                 Instant now = Instant.now();
@@ -200,6 +205,47 @@ public class ToolExecutionLedger {
                 UUID.randomUUID().toString(), context.tenantId(), context.userId(),
                 executionId, call.toolCallId(), call.name(),
                 outcome.name(), eventType, Timestamp.from(Instant.now()));
+    }
+
+    /**
+     * JSON object ordering and insignificant whitespace must not turn one
+     * tool action into multiple fingerprint identities. Array order remains
+     * significant; malformed JSON stays stable as an exact raw string.
+     */
+    static String canonicalArgs(String raw) {
+        if (raw == null || raw.isBlank()) return "{}";
+        try {
+            JsonNode value = FINGERPRINT_MAPPER.readTree(raw);
+            if (value == null) return raw;
+            return canonicalNode(value);
+        } catch (RuntimeException notJson) {
+            return raw;
+        }
+    }
+
+    private static String canonicalNode(JsonNode value) {
+        if (value.isObject()) {
+            Map<String, String> sorted = new TreeMap<>();
+            for (var entry : value.properties()) {
+                sorted.put(entry.getKey(), canonicalNode(entry.getValue()));
+            }
+            StringBuilder builder = new StringBuilder("{");
+            for (var entry : sorted.entrySet()) {
+                if (builder.length() > 1) builder.append(',');
+                builder.append(FINGERPRINT_MAPPER.writeValueAsString(entry.getKey()))
+                        .append(':').append(entry.getValue());
+            }
+            return builder.append('}').toString();
+        }
+        if (value.isArray()) {
+            StringBuilder builder = new StringBuilder("[");
+            for (JsonNode item : value) {
+                if (builder.length() > 1) builder.append(',');
+                builder.append(canonicalNode(item));
+            }
+            return builder.append(']').toString();
+        }
+        return value.toString();
     }
 
     private static String sha256(String... values) {
