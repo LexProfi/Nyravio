@@ -215,7 +215,8 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                                 ? new ToolCallResult.SideEffectAck(call.toolCallId(), call.name())
                                 : result));
             }
-            return h.execute(call, context);
+            return executeReadOnly(call, context,
+                    () -> h.execute(call, context));
         }
 
         log.info("Built-in tool '{}' — no handler "
@@ -616,6 +617,46 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                             "Personal tool execution failed");
                 });
         });
+    }
+
+    /**
+     * Enforces the same request-wide concurrency, estimated cost and output
+     * budgets for read-only built-in tools. At-most-once persistence is only
+     * necessary for actions with potential side effects.
+     */
+    private CompletableFuture<ToolCallResult> executeReadOnly(
+            AccumulatedToolCall call, ToolDispatchContext context,
+            Supplier<CompletableFuture<ToolCallResult>> operation) {
+        ExecutionControl control = context.executionControl();
+        if (control == null) {
+            return operation.get();
+        }
+        final ExecutionControl.Permit permit;
+        try {
+            permit = control.reserveOperation(1);
+        } catch (RuntimeException exhausted) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(), "Tool resource budget exhausted"));
+        }
+        try {
+            CompletableFuture<ToolCallResult> started = control.startIfActive(operation);
+            return started.handle((result, error) -> {
+                if (error != null || !control.isActive()) {
+                    return new ToolCallResult.Failure(
+                            call.toolCallId(), call.name(), "Tool execution cancelled or failed");
+                }
+                if (result instanceof ToolCallResult.Success success
+                        && !control.reserveResultBytes(estimateResultBytes(success))) {
+                    return new ToolCallResult.Failure(
+                            call.toolCallId(), call.name(), "Tool result volume budget exceeded");
+                }
+                return result;
+            }).whenComplete((result, error) -> permit.close());
+        } catch (RuntimeException startFailure) {
+            permit.close();
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(), "Tool execution could not start"));
+        }
     }
 
     /**
