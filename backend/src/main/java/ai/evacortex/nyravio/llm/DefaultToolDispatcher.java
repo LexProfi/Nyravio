@@ -79,6 +79,13 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             AccumulatedToolCall call,
             ToolDispatchContext context) {
 
+        if (context.executionControl() != null
+                && !context.executionControl().isActive()) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(),
+                    "Tool request has expired or been cancelled"));
+        }
+
         if (context.allowedToolNames() != null
                 && !context.allowedToolNames().contains(call.name())) {
             return CompletableFuture.completedFuture(new ToolCallResult.Failure(
@@ -166,6 +173,13 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     new ToolCallResult.Failure(
                             call.toolCallId(), call.name(),
                             "Invalid tool arguments"));
+        }
+
+        if (context.executionControl() != null
+                && !context.executionControl().isActive()) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(),
+                    "Tool request has expired or been cancelled"));
         }
 
         return clientOpt.get()
@@ -257,10 +271,16 @@ public class DefaultToolDispatcher implements ToolDispatcher {
 
         ToolApprovalService.PendingApprovalHandle handle =
                 approvalService.requestApproval(approvalReq);
+        if (context.executionControl() != null) {
+            context.executionControl().onCancel(
+                    () -> approvalService.cancelApproval(handle.approvalId()));
+        }
 
         CompletableFuture<ToolCallResult> resolvedFuture =
                 handle.future().thenCompose(decision -> {
-                    if (decision == ApprovalDecision.APPROVED) {
+                    if (decision == ApprovalDecision.APPROVED
+                            && (context.executionControl() == null
+                                || context.executionControl().isActive())) {
                         auditPersonalCall(context, call.name(),
                                 personalServerName,
                                 AuditAction.PERSONAL_TOOL_APPROVED);
@@ -306,6 +326,13 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             ToolNameRouter.ParsedName parsed,
             String personalServerName) {
 
+        if (context.executionControl() != null
+                && !context.executionControl().isActive()) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(),
+                    "Tool request has expired or been cancelled"));
+        }
+
         Optional<McpClient> clientOpt =
                 personalToolRegistry.resolveClient(
                         context.tenantId(), context.userId(),
@@ -340,6 +367,13 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     new ToolCallResult.Failure(
                             call.toolCallId(), call.name(),
                             "Invalid tool arguments"));
+        }
+
+        if (context.executionControl() != null
+                && !context.executionControl().isActive()) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(),
+                    "Tool request has expired or been cancelled"));
         }
 
         return clientOpt.get()
