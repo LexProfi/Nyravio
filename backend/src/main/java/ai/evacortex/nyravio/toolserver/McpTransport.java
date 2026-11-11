@@ -30,6 +30,9 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
@@ -57,6 +60,10 @@ class McpTransport {
 
     private static final ExecutorService VIRTUAL_EXECUTOR =
             Executors.newVirtualThreadPerTaskExecutor();
+    private static final ScheduledExecutorService RESPONSE_WATCHDOG =
+            Executors.newSingleThreadScheduledExecutor(r ->
+                    Thread.ofPlatform().daemon(true)
+                            .name("mcp-response-deadline").unstarted(r));
 
     private final HttpClient httpClient;
     private final String endpoint;
@@ -100,7 +107,7 @@ class McpTransport {
             try {
                 HttpResponse<InputStream> response =
                         executePost(body, timeout);
-                return handleResponse(response, requestId);
+                return handleResponse(response, requestId, timeout);
             } catch (McpTransportException e) {
                 throw e;
             } catch (InterruptedException e) {
@@ -250,6 +257,30 @@ class McpTransport {
     }
 
     private JsonNode handleResponse(
+            HttpResponse<InputStream> response,
+            String requestId,
+            Duration timeout) {
+        InputStream body = response.body();
+        // JDK BodyHandlers.ofInputStream completes at headers. Enforce a
+        // second deadline over body consumption, including SSE streams.
+        long millis = Math.max(1, timeout.toMillis());
+        ScheduledFuture<?> watchdog = RESPONSE_WATCHDOG.schedule(() -> {
+            try {
+                if (body != null) {
+                    body.close();
+                }
+            } catch (IOException ignored) {
+                // The parser will report the failing or closed stream.
+            }
+        }, millis, TimeUnit.MILLISECONDS);
+        try {
+            return decodeResponse(response, requestId);
+        } finally {
+            watchdog.cancel(false);
+        }
+    }
+
+    private JsonNode decodeResponse(
             HttpResponse<InputStream> response,
             String requestId) {
         int status = response.statusCode();
