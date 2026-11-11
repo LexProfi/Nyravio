@@ -474,7 +474,7 @@
 								<div class="empty-state">Send a message to start the conversation</div>
 							{/if}
 							{#each chatStore.messages as message, msgIdx (message.id)}
-								<div in:messageTransition>
+								<div class="message-row" in:messageTransition>
 									<ChatMessage
 										{message}
 										artifacts={artifactStore.getArtifactsForMessage(message.id)}
@@ -493,7 +493,7 @@
 								</div>
 							{/each}
 							{#if chatStore.isStreaming}
-								<div in:messageTransition>
+								<div class="message-row" in:messageTransition>
 									<ChatMessage
 										isStreaming={true}
 										streamingContent={chatStore.streamingContent}
@@ -512,7 +512,7 @@
 								</div>
 							{/if}
 							{#if chatStore.activeTaskId && chatStore.activeTaskState}
-								<div in:messageTransition>
+								<div class="message-row" in:messageTransition>
 									<AgentTaskProgress
 										taskId={chatStore.activeTaskId}
 										taskState={chatStore.activeTaskState}
@@ -724,18 +724,27 @@
 
 	.message-list {
 		height: 100%;
+		min-width: 0;
 		overflow-y: auto;
+		overscroll-behavior-y: contain;
+		scroll-padding-bottom: var(--space-6);
 	}
 
 	.content-column {
-		max-width: var(--chat-content-width);
 		width: 100%;
-		margin: 0 auto;
-		padding: var(--space-4) var(--space-3);
+		max-width: var(--chat-content-width);
+		min-width: 0;
 		min-height: 100%;
+		margin: 0 auto;
+		padding: var(--space-5) var(--space-4) var(--space-6);
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-1);
+		gap: var(--space-2);
+	}
+
+	.message-row {
+		width: 100%;
+		min-width: 0;
 	}
 
 	.empty-state {
@@ -763,10 +772,11 @@
 	}
 
 	.footer-inner {
-		max-width: var(--chat-content-width);
 		width: 100%;
+		max-width: var(--chat-content-width);
+		min-width: 0;
 		margin: 0 auto;
-		padding: 0 var(--space-3);
+		padding: 0 var(--space-4);
 	}
 
 	.sr-only {

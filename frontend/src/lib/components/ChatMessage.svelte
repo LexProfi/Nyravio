@@ -300,6 +300,8 @@
 <style>
 	.chat-message {
 		position: relative;
+		min-width: 0;
+		max-width: 100%;
 		padding: var(--space-3) var(--space-4);
 	}
 
@@ -310,10 +312,11 @@
 	}
 
 	.chat-message.user {
+		width: fit-content;
+		max-width: min(88%, 40rem);
+		margin-left: auto;
 		background: var(--color-surface-elevated);
 		border-radius: var(--radius-lg);
-		max-width: 85%;
-		margin-left: auto;
 	}
 
 	.tool-calls-stack {
@@ -327,7 +330,7 @@
 		font-size: var(--font-size-base);
 		line-height: var(--line-height-relaxed);
 		color: var(--color-text-primary);
-		overflow-wrap: break-word;
+		overflow-wrap: anywhere;
 		min-width: 0;
 	}
 
@@ -348,6 +351,27 @@
 		margin: var(--space-4) 0 var(--space-2) 0;
 		font-weight: var(--font-weight-semibold);
 		color: var(--color-text-primary);
+	}
+
+	.message-content :global(h1:first-child),
+	.message-content :global(h2:first-child),
+	.message-content :global(h3:first-child),
+	.message-content :global(h4:first-child),
+	.message-content :global(h5:first-child),
+	.message-content :global(h6:first-child) {
+		margin-top: 0;
+	}
+
+	.message-content :global(img) {
+		max-width: 100%;
+		height: auto;
+	}
+
+	.message-content :global(table) {
+		display: block;
+		width: max-content;
+		max-width: 100%;
+		overflow-x: auto;
 	}
 
 	.message-content :global(h1) {

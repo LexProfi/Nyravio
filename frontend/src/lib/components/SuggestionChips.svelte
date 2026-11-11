@@ -76,9 +76,9 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-2);
-		max-width: 768px;
-		margin: 0 auto;
-		padding: 0 var(--space-4) var(--space-2);
+		max-width: 100%;
+		min-width: 0;
+		padding: 0 0 var(--space-2);
 		align-items: center;
 	}
 

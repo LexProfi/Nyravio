@@ -135,11 +135,13 @@
 	}
 
 	.new-chat-sources {
+		min-width: 0;
 		width: 100%;
 		max-width: var(--chat-content-width);
 	}
 
 	.new-chat-composer {
+		min-width: 0;
 		width: 100%;
 		max-width: var(--chat-content-width);
 	}

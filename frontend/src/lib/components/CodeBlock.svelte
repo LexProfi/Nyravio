@@ -174,6 +174,8 @@
 <style>
 	.code-block {
 		position: relative;
+		min-width: 0;
+		max-width: 100%;
 		border: 1px solid var(--color-border-subtle);
 		border-radius: var(--radius-md);
 		background: var(--color-surface-sunken);
