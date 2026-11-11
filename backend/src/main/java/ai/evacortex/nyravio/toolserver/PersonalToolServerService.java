@@ -174,6 +174,8 @@ public class PersonalToolServerService {
                 .resourceId(serverId)
                 .build());
 
+        clientCache.evictPersonal(tenantId, userId, serverId);
+
         log.info("Personal tool server updated "
                         + "(id={}, name={}, user={}, tenant={})",
                 serverId, server.getDisplayName(),
@@ -192,6 +194,7 @@ public class PersonalToolServerService {
                 .orElseThrow(ToolServerNotFoundException::new);
 
         repository.delete(server);
+        clientCache.evictPersonal(tenantId, userId, serverId);
 
         auditService.record(AuditEntry.builder(tenantId,
                         AuditAction.PERSONAL_TOOL_SERVER_DELETED,

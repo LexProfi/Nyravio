@@ -130,7 +130,7 @@ public class PersonalToolRegistry {
             ToolServerConnection conn =
                     toConnection(serverOpt.get());
             McpClient client =
-                    clientCache.getOrCreate(tenantId, conn);
+                    clientCache.getOrCreatePersonal(tenantId, userId, conn);
             ensureReady(client);
             return Optional.of(client);
         } catch (Exception e) {
@@ -156,8 +156,7 @@ public class PersonalToolRegistry {
                             s.getDisplayName()))
                     .findFirst()
                     .ifPresent(server ->
-                            clientCache.evict(tenantId,
-                                    toConnection(server)));
+                            clientCache.evictPersonal(tenantId, userId, server.getId()));
         } catch (Exception e) {
             log.warn("Failed to evict personal MCP client "
                     + "for server '{}' (tenant={}, user={}): {}",
@@ -211,7 +210,7 @@ public class PersonalToolRegistry {
         try {
             ToolServerConnection conn = toConnection(server);
             McpClient client =
-                    clientCache.getOrCreate(tenantId, conn);
+                    clientCache.getOrCreatePersonal(tenantId, userId, conn);
             ensureReady(client);
 
             List<McpJsonRpc.ToolInfo> tools =

@@ -55,7 +55,21 @@ public class McpClientCache {
 
     public McpClient getOrCreate(String tenantId,
                                  ToolServerConnection connection) {
-        CacheKey key = buildKey(tenantId, connection);
+        return getOrCreateScoped(tenantId, "SHARED", tenantId, connection);
+    }
+
+    public McpClient getOrCreatePersonal(String tenantId, String userId,
+                                         ToolServerConnection connection) {
+        if (userId == null || userId.isBlank()) {
+            throw new IllegalArgumentException("Personal MCP owner required");
+        }
+        return getOrCreateScoped(tenantId, "PERSONAL", userId, connection);
+    }
+
+    private McpClient getOrCreateScoped(String tenantId, String ownerType,
+                                        String ownerId,
+                                        ToolServerConnection connection) {
+        CacheKey key = buildKey(tenantId, ownerType, ownerId, connection);
         McpClient existing = cache.get(key);
         if (existing != null) {
             return existing;
@@ -70,15 +84,30 @@ public class McpClientCache {
         });
     }
 
-    public void evict(String tenantId,
-                      ToolServerConnection connection) {
-        CacheKey key = buildKey(tenantId, connection);
-        McpClient removed = cache.remove(key);
-        if (removed != null) {
-            removed.close();
-            log.info("Evicted MCP client for server '{}' "
-                            + "(tenant={})",
-                    connection.displayName(), tenantId);
+    public void evict(String tenantId, ToolServerConnection connection) {
+        evictConnection(tenantId, "SHARED", tenantId, connection.id());
+    }
+
+    public void evictPersonal(String tenantId, String userId,
+                              String connectionId) {
+        evictConnection(tenantId, "PERSONAL", userId, connectionId);
+    }
+
+    private void evictConnection(String tenantId, String ownerType,
+                                 String ownerId, String connectionId) {
+        if (connectionId == null) {
+            return;
+        }
+        for (CacheKey key : cache.keySet()) {
+            if (key.tenantId().equals(tenantId)
+                    && key.ownerType().equals(ownerType)
+                    && key.ownerId().equals(ownerId)
+                    && connectionId.equals(key.connectionId())) {
+                McpClient removed = cache.remove(key);
+                if (removed != null) {
+                    removed.close();
+                }
+            }
         }
     }
 
@@ -145,12 +174,14 @@ public class McpClientCache {
         McpEndpointPolicy.validate(endpoint, properties.allowPrivateNetworks());
     }
 
-    private CacheKey buildKey(String tenantId,
-                              ToolServerConnection connection) {
+    private CacheKey buildKey(String tenantId, String ownerType,
+                              String ownerId, ToolServerConnection connection) {
         String normalizedEndpoint = normalizeEndpoint(
                 connection.endpoint());
         String credentialHash = hashCredential(connection.auth());
-        return new CacheKey(tenantId, connection.id(),
+        return new CacheKey(tenantId, ownerType, ownerId, connection.id(),
+                connection.updatedAt() != null
+                        ? connection.updatedAt().toEpochMilli() : 0L,
                 normalizedEndpoint, credentialHash,
                 connection.auth() == null ? "NONE" : String.valueOf(connection.auth().strategy()),
                 connection.auth() == null ? "" : String.valueOf(connection.auth().headerName()));
@@ -199,7 +230,8 @@ public class McpClientCache {
         }
     }
 
-    record CacheKey(String tenantId, String connectionId,
+    record CacheKey(String tenantId, String ownerType, String ownerId,
+                    String connectionId, long configurationVersion,
                     String normalizedEndpoint, String credentialHash,
                     String authStrategy, String authHeaderName) {}
 }
