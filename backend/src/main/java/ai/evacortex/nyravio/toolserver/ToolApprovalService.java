@@ -109,7 +109,7 @@ public class ToolApprovalService {
                                ApprovalDecisionRequest decision,
                                String callerUserId) {
 
-        PendingApproval approval = pending.remove(approvalId);
+        PendingApproval approval = pending.get(approvalId);
         if (approval == null) {
             throw new IllegalArgumentException(
                     "Approval not found or already resolved: "
@@ -117,12 +117,16 @@ public class ToolApprovalService {
         }
 
         if (!approval.request().userId().equals(callerUserId)) {
-            pending.put(approvalId, approval);
             throw new IllegalStateException(
                     "Caller does not own this approval");
         }
 
+        if (!pending.remove(approvalId, approval)) {
+            throw new IllegalArgumentException("Approval already resolved: " + approvalId);
+        }
+
         if (decision.decision() == ApprovalDecision.APPROVED
+                && approval.request().personal()
                 && decision.trustLevelGrant() != null) {
 
             TrustLevel grant = decision.trustLevelGrant();
@@ -150,6 +154,14 @@ public class ToolApprovalService {
                 + "decision={}, trustGrant={}",
                 approvalId, decision.decision(),
                 decision.trustLevelGrant());
+    }
+
+    /** Cancels an approval when the execution owning it terminates. */
+    public void cancelApproval(String approvalId) {
+        PendingApproval approval = pending.remove(approvalId);
+        if (approval != null) {
+            approval.future().complete(ApprovalDecision.CANCELLED);
+        }
     }
 
     /**

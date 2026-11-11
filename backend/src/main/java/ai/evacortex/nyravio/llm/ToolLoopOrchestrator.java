@@ -37,6 +37,8 @@ public class ToolLoopOrchestrator {
     private static final Logger log =
             LoggerFactory.getLogger(ToolLoopOrchestrator.class);
 
+    private static final String TOTAL_CALLS_KEY = "__total_request_tool_calls__";
+
     private final ToolDispatcher dispatcher;
     private final ToolExecutionProperties properties;
 
@@ -97,14 +99,17 @@ public class ToolLoopOrchestrator {
             Instant deadline = Instant.now().plus(
                     Duration.ofSeconds(wallClock));
 
-            ToolDispatchContext effectiveContext = context.toolInvocationCounters() != null
+            ExecutionControl control = new ExecutionControl(deadline);
+            ToolDispatchContext effectiveContext = (context.toolInvocationCounters() != null
                     ? context
                     : context.withToolInvocationCounters(
-                            new ConcurrentHashMap<String, AtomicInteger>());
+                            new ConcurrentHashMap<String, AtomicInteger>()))
+                    .withExecutionControl(control);
 
             return executeIteration(request, route, adapter,
                     effectiveContext, dispatchFn, 0, deadline,
-                    maxIter, maxCalls, perCallTimeout);
+                    maxIter, maxCalls, perCallTimeout)
+                    .doFinally(signal -> control.cancel());
         });
     }
 
@@ -195,6 +200,20 @@ public class ToolLoopOrchestrator {
         List<AccumulatedToolCall> calls =
                 accumulator.getAccumulatedCalls();
 
+        AtomicInteger cumulative = context.toolInvocationCounters()
+                .computeIfAbsent(TOTAL_CALLS_KEY, ignored -> new AtomicInteger());
+        while (true) {
+            int used = cumulative.get();
+            if (calls.size() > maxCalls - used) {
+                return Flux.just(new StreamEvent.FinishEvent(
+                        FinishReason.LIMIT_REACHED,
+                        "Request-wide tool call limit reached (" + maxCalls + ")"));
+            }
+            if (cumulative.compareAndSet(used, used + calls.size())) {
+                break;
+            }
+        }
+
         log.info("Tool loop iteration {} — dispatching {} "
                 + "tool call(s) (correlationId={})",
                 iteration, calls.size(),
@@ -283,7 +302,9 @@ public class ToolLoopOrchestrator {
             Instant deadline) {
 
         return Mono.fromCallable(() -> {
-            if (!Instant.now().isBefore(deadline)) {
+            if (!Instant.now().isBefore(deadline)
+                    || (context.executionControl() != null
+                        && !context.executionControl().isActive())) {
                 throw new ToolLoopDeadlineExceeded();
             }
             List<CompletableFuture<ToolCallResult>> futures =
@@ -292,7 +313,9 @@ public class ToolLoopOrchestrator {
                                 // A synchronous dispatcher may block before
                                 // returning its future. Check every member
                                 // before starting its external operation.
-                                if (!Instant.now().isBefore(deadline)) {
+                                if (!Instant.now().isBefore(deadline)
+                                        || (context.executionControl() != null
+                                            && !context.executionControl().isActive())) {
                                     // A prior synchronous dispatch may have
                                     // consumed the remaining time. No later
                                     // side-effect in this batch may start.
