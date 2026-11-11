@@ -221,6 +221,22 @@ class McpClientTest {
     }
 
     @Test
+    void modernZeroTtlNeverReusesStaleDiscoveryResponse() {
+        stubInitialize();
+        var uncached = buildToolsListResponse("first");
+        uncached.put("ttlMs", 0);
+        var changed = buildToolsListResponse("second");
+        changed.put("ttlMs", 0);
+        when(transport.sendRequest(eq("tools/list"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(uncached))
+                .thenReturn(CompletableFuture.completedFuture(changed));
+
+        assertThat(client.listTools().join().get(0).name()).isEqualTo("first");
+        assertThat(client.listTools().join().get(0).name()).isEqualTo("second");
+        verify(transport, times(2)).sendRequest(eq("tools/list"), any(), any());
+    }
+
+    @Test
     void listToolsCachesPreviousResult() {
         stubInitialize();
         when(transport.sendRequest(eq("tools/list"), any(), any()))
