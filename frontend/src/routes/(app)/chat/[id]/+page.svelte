@@ -632,6 +632,11 @@
 		flex: 1;
 	}
 
+	/* Preserve a usable composer when the artifact divider is dragged. */
+	.chat-page-wrapper.split .chat-column {
+		min-width: min(22rem, 50%);
+	}
+
 	.chat-column.hidden-by-maximized {
 		display: none;
 	}
@@ -777,6 +782,16 @@
 		min-width: 0;
 		margin: 0 auto;
 		padding: 0 var(--space-4);
+	}
+
+	@media (max-width: 767px) {
+		.content-column {
+			padding: var(--space-3) var(--space-3) var(--space-5);
+		}
+
+		.footer-inner {
+			padding: 0 var(--space-3);
+		}
 	}
 
 	.sr-only {
