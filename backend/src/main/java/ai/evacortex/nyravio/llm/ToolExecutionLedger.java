@@ -1,0 +1,230 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ * Copyright (c) 2026 Aleksandr Listopad. Developed by EvaCortex Lab.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.llm;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * Database-backed at-most-once dispatch ledger. The unique primary key
+ * coordinates concurrent replicas and survives restart and SSE replay.
+ *
+ * A network action that has entered STARTED is never automatically retried,
+ * because a timeout cannot prove that the remote side effect did not occur.
+ * No user arguments or secrets are persisted: only a SHA-256 fingerprint.
+ */
+@Service
+public class ToolExecutionLedger {
+    private static final Logger log = LoggerFactory.getLogger(ToolExecutionLedger.class);
+
+    public enum State {
+        RESERVED, STARTED, SUCCEEDED, FAILED, DENIED, CANCELLED, UNKNOWN
+    }
+
+    public record Reservation(String id, boolean created, State state) {}
+
+    private final JdbcTemplate jdbc;
+    private final TransactionTemplate transactions;
+
+    public ToolExecutionLedger(JdbcTemplate jdbc, PlatformTransactionManager manager) {
+        this.jdbc = jdbc;
+        this.transactions = new TransactionTemplate(manager);
+        this.transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    public Reservation reserve(ToolDispatchContext context, AccumulatedToolCall call) {
+        Objects.requireNonNull(context);
+        Objects.requireNonNull(call);
+        String executionId = context.executionId();
+        if (executionId == null || executionId.isBlank()
+                || context.userId() == null || context.userId().isBlank()
+                || call.toolCallId() == null || call.toolCallId().isBlank()) {
+            throw new IllegalArgumentException("Verified execution, user and tool-call IDs required");
+        }
+        String id = sha256(context.tenantId(), context.userId(),
+                executionId, call.toolCallId());
+        String payloadHash = sha256(call.name(), call.arguments());
+        try {
+            transactions.executeWithoutResult(status -> {
+                Instant now = Instant.now();
+                jdbc.update("INSERT INTO tool_execution_ledger "
+                        + "(id, tenant_id, actor_id, execution_id, tool_call_id, "
+                        + "tool_name, payload_hash, state, created_at, updated_at) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, 'RESERVED', ?, ?)",
+                        id, context.tenantId(), context.userId(),
+                        executionId, call.toolCallId(), call.name(),
+                        payloadHash, Timestamp.from(now), Timestamp.from(now));
+                recordEvent(context, call, id, State.RESERVED, "RESERVED");
+            });
+            return new Reservation(id, true, State.RESERVED);
+        } catch (DataIntegrityViolationException collision) {
+            List<String[]> existing = jdbc.query(
+                    "SELECT payload_hash, state, tool_name FROM tool_execution_ledger "
+                            + "WHERE id = ? AND tenant_id = ? AND actor_id = ?",
+                    (rs, row) -> new String[] {
+                            rs.getString(1), rs.getString(2), rs.getString(3)
+                    }, id, context.tenantId(), context.userId());
+            if (existing.size() != 1) {
+                throw new IllegalStateException("Tool execution reservation collision", collision);
+            }
+            String[] row = existing.getFirst();
+            if (!payloadHash.equals(row[0]) || !call.name().equals(row[2])) {
+                throw new SecurityException("Tool execution ID reused with different payload");
+            }
+            // Never invoke the remote tool again even if the first attempt
+            // completed. Only callers with an explicit reconciliation flow
+            // may deal with UNKNOWN.
+            return new Reservation(id, false, State.valueOf(row[1]));
+        }
+    }
+
+    public boolean markStarted(ToolDispatchContext context, AccumulatedToolCall call,
+                               Reservation reservation) {
+        return transition(context, call, reservation.id(), State.STARTED, "DISPATCH",
+                State.RESERVED);
+    }
+
+    public void markSucceeded(ToolDispatchContext context, AccumulatedToolCall call,
+                              Reservation reservation) {
+        transition(context, call, reservation.id(), State.SUCCEEDED, "RESULT",
+                State.STARTED);
+    }
+
+    public void markFailed(ToolDispatchContext context, AccumulatedToolCall call,
+                           Reservation reservation) {
+        // A server returned an explicit protocol-level error. If the caller
+        // cannot establish whether it executed the side effect, use UNKNOWN.
+        transition(context, call, reservation.id(), State.FAILED, "REMOTE_ERROR",
+                State.STARTED);
+    }
+
+    public void markUnknown(ToolDispatchContext context, AccumulatedToolCall call,
+                            Reservation reservation) {
+        transition(context, call, reservation.id(), State.UNKNOWN, "UNDETERMINED",
+                State.STARTED);
+    }
+
+    public void markCancelledBeforeDispatch(ToolDispatchContext context,
+                                             AccumulatedToolCall call,
+                                             Reservation reservation) {
+        transition(context, call, reservation.id(), State.CANCELLED,
+                "CANCELLED_BEFORE_DISPATCH", State.RESERVED);
+    }
+
+    public void recordDenied(ToolDispatchContext context, AccumulatedToolCall call,
+                             String reasonCode) {
+        transactions.executeWithoutResult(status -> recordEvent(context, call,
+                null, State.DENIED, reasonCode));
+    }
+
+    public void recordApproval(ToolDispatchContext context, AccumulatedToolCall call,
+                               String decision) {
+        transactions.executeWithoutResult(status -> recordEvent(context, call,
+                null, State.RESERVED, decision));
+    }
+
+    public State currentState(String executionId) {
+        return State.valueOf(jdbc.queryForObject(
+                "SELECT state FROM tool_execution_ledger WHERE id = ?",
+                String.class, executionId));
+    }
+
+    private boolean transition(ToolDispatchContext context, AccumulatedToolCall call,
+                               String id, State next, String event, State prior) {
+        return Boolean.TRUE.equals(transactions.execute(status -> {
+            Instant now = Instant.now();
+            int changed = jdbc.update(
+                    "UPDATE tool_execution_ledger SET state = ?, updated_at = ?, "
+                            + "started_at = CASE WHEN ? = 'STARTED' THEN ? ELSE started_at END, "
+                            + "finished_at = CASE WHEN ? IN ('STARTED','RESERVED') "
+                            + "THEN finished_at ELSE ? END "
+                            + "WHERE id = ? AND tenant_id = ? AND actor_id = ? AND state = ?",
+                    next.name(), Timestamp.from(now), next.name(), Timestamp.from(now),
+                    next.name(), Timestamp.from(now), id, context.tenantId(),
+                    context.userId(), prior.name());
+            if (changed == 1) {
+                recordEvent(context, call, id, next, event);
+            }
+            return changed == 1;
+        }));
+    }
+
+    private void recordEvent(ToolDispatchContext context, AccumulatedToolCall call,
+                             String executionId, State outcome, String eventType) {
+        jdbc.update("INSERT INTO tool_execution_events "
+                        + "(id, tenant_id, actor_id, execution_id, tool_call_id, "
+                        + "tool_name, outcome, event_type, recorded_at) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                UUID.randomUUID().toString(), context.tenantId(), context.userId(),
+                executionId, call.toolCallId(), call.name(),
+                outcome.name(), eventType, Timestamp.from(Instant.now()));
+    }
+
+    private static String sha256(String... values) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            for (String value : values) {
+                digest.update((value == null ? "" : value).getBytes(StandardCharsets.UTF_8));
+                digest.update((byte) 0);
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    @Scheduled(fixedDelay = 60_000)
+    public void reconcileOrphanedExecutions() {
+        // STARTED actions remain UNKNOWN, never retryable. RESERVED actions
+        // never crossed the start checkpoint and may safely be cancelled.
+        Instant cutoff = Instant.now().minusSeconds(600);
+        for (String[] row : jdbc.query(
+                "SELECT id, state, tenant_id, actor_id, tool_call_id, tool_name "
+                        + "FROM tool_execution_ledger WHERE updated_at < ? "
+                        + "AND state IN ('RESERVED','STARTED')",
+                (rs, i) -> new String[] {rs.getString(1), rs.getString(2),
+                        rs.getString(3), rs.getString(4), rs.getString(5),
+                        rs.getString(6)}, Timestamp.from(cutoff))) {
+            try {
+                transactions.executeWithoutResult(status -> {
+                    String next = "STARTED".equals(row[1]) ? "UNKNOWN" : "CANCELLED";
+                    int changed = jdbc.update(
+                            "UPDATE tool_execution_ledger SET state = ?, updated_at = ?, "
+                                    + "finished_at = ? WHERE id = ? AND state = ?",
+                            next, Timestamp.from(Instant.now()), Timestamp.from(Instant.now()),
+                            row[0], row[1]);
+                    if (changed == 1) {
+                        jdbc.update("INSERT INTO tool_execution_events "
+                                        + "(id, tenant_id, actor_id, execution_id, "
+                                        + "tool_call_id, tool_name, outcome, event_type, recorded_at) "
+                                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                UUID.randomUUID().toString(), row[2], row[3],
+                                row[0], row[4], row[5], next,
+                                "RECOVERY", Timestamp.from(Instant.now()));
+                    }
+                });
+            } catch (RuntimeException problem) {
+                log.error("MCP orphaned execution reconciliation failed", problem);
+            }
+        }
+    }
+}
