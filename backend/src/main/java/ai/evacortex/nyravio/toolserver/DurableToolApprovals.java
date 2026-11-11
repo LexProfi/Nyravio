@@ -19,7 +19,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class DurableToolApprovals {
     public record Row(String id, String tenant, String user, String conversation,
-                      String tool, boolean personal, String state, Instant expires) {
+                      String tool, boolean personal, String state, Instant expires,
+                      String connectionFingerprint) {
         ApprovalDecision decision() {
             return switch (state) {
                 case "APPROVED" -> ApprovalDecision.APPROVED;
@@ -43,10 +44,12 @@ public class DurableToolApprovals {
         tx.executeWithoutResult(status -> {
             jdbc.update("INSERT INTO tool_approval_requests "
                             + "(id, tenant_id, user_id, conversation_id, tool_name, personal, "
-                            + "status, expires_at, created_at) VALUES (?,?,?,?,?,?,'PENDING',?,?)",
+                            + "status, expires_at, created_at, connection_fingerprint) "
+                            + "VALUES (?,?,?,?,?,?,'PENDING',?,?,?)",
                     id, req.tenantId(), req.userId(), req.conversationId(),
                     req.qualifiedToolName(), req.personal(),
-                    Timestamp.from(deadline), Timestamp.from(Instant.now()));
+                    Timestamp.from(deadline), Timestamp.from(Instant.now()),
+                    req.connectionFingerprint());
             event(id, req.tenantId(), req.userId(), "PENDING");
         });
     }
@@ -89,11 +92,13 @@ public class DurableToolApprovals {
 
     public Row get(String id) {
         List<Row> rows = jdbc.query(
-                "SELECT id,tenant_id,user_id,conversation_id,tool_name,personal,status,expires_at "
+                "SELECT id,tenant_id,user_id,conversation_id,tool_name,personal,status,"
+                        + "expires_at,connection_fingerprint "
                         + "FROM tool_approval_requests WHERE id=?",
                 (rs, i) -> new Row(rs.getString(1), rs.getString(2), rs.getString(3),
                         rs.getString(4), rs.getString(5), rs.getBoolean(6),
-                        rs.getString(7), rs.getTimestamp(8).toInstant()), id);
+                        rs.getString(7), rs.getTimestamp(8).toInstant(),
+                        rs.getString(9)), id);
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
