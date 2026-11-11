@@ -41,6 +41,10 @@ public class McpClient {
     private static final String METHOD_TOOLS_LIST = "tools/list";
     private static final String METHOD_TOOLS_CALL = "tools/call";
     private static final int MAX_PAGINATION_PAGES = 100;
+    private static final int MAX_DISCOVERED_TOOLS = 4096;
+    private static final int MAX_TOOL_NAME_CHARS = 128;
+    private static final int MAX_TOOL_DESCRIPTION_CHARS = 8192;
+    private static final int MAX_TOOL_SCHEMA_CHARS = 65536;
     private static final String UNKNOWN_VALUE = "unknown";
     private static final String DEFAULT_CONTENT_TYPE = "text";
     private static final String FIELD_PROTOCOL_VERSION =
@@ -158,6 +162,36 @@ public class McpClient {
     }
 
     private void doInitialize() {
+        // Probe the 2026 stateless era before falling back to legacy MCP.
+        // This must be a distinct protocol adapter: changing the version
+        // string in initialize would not negotiate the modern lifecycle.
+        transport.setModernProtocol(true);
+        try {
+            JsonNode discovery = transport.sendRequest(
+                    "server/discover", objectMapper.createObjectNode(),
+                    initTimeout).join();
+            JsonNode versions = discovery.path("supportedVersions");
+            if (versions.isArray()) {
+                for (JsonNode version : versions) {
+                    if ("2026-07-28".equals(version.asString())) {
+                        JsonNode info = discovery.path("_meta")
+                                .path("io.modelcontextprotocol/serverInfo");
+                        serverName = info.path(FIELD_NAME)
+                                .asString(UNKNOWN_VALUE);
+                        serverVersion = info.path(FIELD_VERSION)
+                                .asString(UNKNOWN_VALUE);
+                        initialized = true;
+                        log.info("Modern MCP server discovered: {} v{}",
+                                serverName, serverVersion);
+                        return;
+                    }
+                }
+            }
+        } catch (RuntimeException modernUnsupported) {
+            log.debug("MCP modern discovery not supported; trying legacy lifecycle");
+        }
+        transport.setModernProtocol(false);
+
         ObjectNode params = objectMapper.createObjectNode();
         params.put(FIELD_PROTOCOL_VERSION,
                 McpJsonRpc.MCP_PROTOCOL_VERSION);
@@ -191,6 +225,9 @@ public class McpClient {
     private CompletableFuture<List<McpJsonRpc.ToolInfo>>
             doListTools() {
         return fetchAllTools(null, 0).thenApply(tools -> {
+            if (tools.size() > MAX_DISCOVERED_TOOLS) {
+                throw new McpTransportException("MCP tool discovery exceeds tool limit");
+            }
             List<McpJsonRpc.ToolInfo> immutable =
                     Collections.unmodifiableList(tools);
             cachedTools = immutable;
@@ -202,10 +239,10 @@ public class McpClient {
     private CompletableFuture<List<McpJsonRpc.ToolInfo>>
             fetchAllTools(String cursor, int page) {
         if (page >= MAX_PAGINATION_PAGES) {
-            log.warn("Tool list pagination exceeded {} pages, "
-                    + "truncating", MAX_PAGINATION_PAGES);
-            return CompletableFuture.completedFuture(
-                    Collections.emptyList());
+            return CompletableFuture.failedFuture(
+                    new McpTransportException(
+                            "MCP tools/list exceeded pagination limit "
+                                    + MAX_PAGINATION_PAGES));
         }
 
         ObjectNode params = objectMapper.createObjectNode();
@@ -245,12 +282,19 @@ public class McpClient {
         List<McpJsonRpc.ToolInfo> tools = new ArrayList<>();
         for (JsonNode toolNode : toolsNode) {
             String name = toolNode.path(FIELD_NAME).asString(null);
-            if (name == null || name.isEmpty()) {
+            if (name == null || name.isBlank()
+                    || name.length() > MAX_TOOL_NAME_CHARS) {
                 continue;
             }
             String description =
                     toolNode.path(FIELD_DESCRIPTION).asString("");
             JsonNode inputSchema = toolNode.get(FIELD_INPUT_SCHEMA);
+            if (description.length() > MAX_TOOL_DESCRIPTION_CHARS
+                    || inputSchema != null
+                    && inputSchema.toString().length() > MAX_TOOL_SCHEMA_CHARS) {
+                log.warn("Skipping MCP tool with oversized metadata");
+                continue;
+            }
             tools.add(new McpJsonRpc.ToolInfo(
                     name, description, inputSchema));
         }
