@@ -67,7 +67,8 @@ public class GoogleAdapter implements LlmAdapter {
         ObjectNode root = objectMapper.createObjectNode();
 
         buildSystemInstruction(root, request.messages());
-        buildContents(root, request.messages());
+        buildContents(root, request.messages(),
+                supportsMultimodalFunctionResults(request.modelIdentifier()));
         buildGenerationConfig(root, request);
         buildTools(root, request.tools());
 
@@ -255,7 +256,8 @@ public class GoogleAdapter implements LlmAdapter {
     }
 
     private void buildContents(ObjectNode root,
-                               List<MessageEntry> messages) {
+                               List<MessageEntry> messages,
+                               boolean supportsMultimodalResults) {
         ArrayNode contents = root.putArray("contents");
         if (messages == null) {
             return;
@@ -276,7 +278,7 @@ public class GoogleAdapter implements LlmAdapter {
                     pendingFunctionResponses = responseMessage.putArray("parts");
                 }
                 appendFunctionResponse(pendingFunctionResponses, entry,
-                        functionNamesByCallId);
+                        functionNamesByCallId, supportsMultimodalResults);
                 continue;
             }
             // A new visible turn begins a new response group; never merge
@@ -300,7 +302,8 @@ public class GoogleAdapter implements LlmAdapter {
 
     private void appendFunctionResponse(ArrayNode parts,
                                         MessageEntry entry,
-                                        Map<String, String> functionNamesByCallId) {
+                                        Map<String, String> functionNamesByCallId,
+                                        boolean supportsMultimodalResults) {
         ObjectNode frPart = parts.addObject();
         ObjectNode functionResponse =
                 frPart.putObject("functionResponse");
@@ -318,18 +321,33 @@ public class GoogleAdapter implements LlmAdapter {
                 && rich.structuredContent().isObject()) {
             response.set("structuredContent", rich.structuredContent().deepCopy());
         }
-        if (rich.content() == null) return;
+        // Multimodal function response parts are supported only by Gemini 3+
+        // (preview). Keep a textual fallback for older Gemini models.
+        if (!supportsMultimodalResults || rich.content() == null) return;
         ArrayNode richParts = functionResponse.putArray("parts");
         for (var item : rich.content()) {
-            if (item == null || item.raw() == null
-                    || !"image".equals(item.type())) {
+            if (item == null || item.raw() == null) continue;
+            var raw = item.raw();
+            String mime;
+            String data;
+            if ("image".equals(item.type())) {
+                mime = raw.path("mimeType").asString("");
+                data = raw.path("data").asString("");
+                if (!(mime.equals("image/jpeg") || mime.equals("image/png")
+                        || mime.equals("image/webp"))) {
+                    continue;
+                }
+            } else if ("resource".equals(item.type())) {
+                var embedded = raw.path("resource");
+                mime = embedded.path("mimeType").asString("");
+                data = embedded.path("blob").asString("");
+                if (!"application/pdf".equals(mime)) continue;
+            } else {
+                // Audio has no documented native functionResponse MIME
+                // support; it remains available in the bounded text fallback.
                 continue;
             }
-            String mime = item.raw().path("mimeType").asString("");
-            String data = item.raw().path("data").asString("");
-            if (!(mime.equals("image/jpeg") || mime.equals("image/png")
-                    || mime.equals("image/webp") || mime.equals("image/gif"))
-                    || data.isBlank() || data.length() > 1_000_000
+            if (data.isBlank() || data.length() > 1_000_000
                     || !data.matches("[A-Za-z0-9+/]*={0,2}")) {
                 continue;
             }
@@ -340,6 +358,14 @@ public class GoogleAdapter implements LlmAdapter {
         if (richParts.isEmpty()) {
             functionResponse.remove("parts");
         }
+    }
+
+    private static boolean supportsMultimodalFunctionResults(String modelId) {
+        if (modelId == null) return false;
+        java.util.regex.Matcher matched = java.util.regex.Pattern
+                .compile("(?i)gemini-(\\d+)")
+                .matcher(modelId);
+        return matched.find() && Integer.parseInt(matched.group(1)) >= 3;
     }
 
     /**
