@@ -27,6 +27,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -77,6 +78,7 @@ class McpTransport {
 
     private volatile String sessionId;
     private volatile boolean modernProtocol;
+    private volatile String legacyProtocolVersion;
 
     McpTransport(HttpClient httpClient, String endpoint,
                  ToolServerAuth auth, ObjectMapper objectMapper,
@@ -254,6 +256,13 @@ class McpTransport {
         sessionId = null;
     }
 
+    void setLegacyProtocolVersion(String selected) {
+        if (!List.of("2025-03-26", "2025-06-18", "2025-11-25").contains(selected)) {
+            throw new IllegalArgumentException("Unsupported MCP legacy protocol");
+        }
+        this.legacyProtocolVersion = selected;
+    }
+
     boolean isModernProtocol() {
         return modernProtocol;
     }
@@ -322,6 +331,9 @@ class McpTransport {
                 }
             }
         } else {
+            if (legacyProtocolVersion != null) {
+                builder.header("MCP-Protocol-Version", legacyProtocolVersion);
+            }
             applySessionId(builder);
         }
 

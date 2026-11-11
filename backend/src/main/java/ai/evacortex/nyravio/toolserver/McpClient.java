@@ -39,6 +39,8 @@ public class McpClient {
     private static final String CLIENT_NAME = "nyravio";
     private static final String CLIENT_VERSION = "1.0.0";
     private static final String METHOD_INITIALIZE = "initialize";
+    private static final List<String> LEGACY_VERSIONS =
+            List.of("2025-11-25", "2025-06-18", "2025-03-26");
     private static final String METHOD_INITIALIZED =
             "notifications/initialized";
     private static final String METHOD_TOOLS_LIST = "tools/list";
@@ -223,19 +225,38 @@ public class McpClient {
         }
         transport.setModernProtocol(false);
 
-        ObjectNode params = objectMapper.createObjectNode();
-        params.put(FIELD_PROTOCOL_VERSION,
-                McpJsonRpc.MCP_PROTOCOL_VERSION);
-        params.set(FIELD_CAPABILITIES,
-                objectMapper.createObjectNode());
-
-        ObjectNode clientInfo = objectMapper.createObjectNode();
-        clientInfo.put(FIELD_NAME, CLIENT_NAME);
-        clientInfo.put(FIELD_VERSION, CLIENT_VERSION);
-        params.set(FIELD_CLIENT_INFO, clientInfo);
-
-        JsonNode result = transport.sendRequest(
-                METHOD_INITIALIZE, params, initTimeout).join();
+        // Prefer recent legacy versions and negotiate down for older hosts.
+        JsonNode result = null;
+        RuntimeException rejected = null;
+        String negotiated = null;
+        for (String candidate : LEGACY_VERSIONS) {
+            ObjectNode params = objectMapper.createObjectNode();
+            params.put(FIELD_PROTOCOL_VERSION, candidate);
+            params.set(FIELD_CAPABILITIES, objectMapper.createObjectNode());
+            ObjectNode clientInfo = objectMapper.createObjectNode();
+            clientInfo.put(FIELD_NAME, CLIENT_NAME);
+            clientInfo.put(FIELD_VERSION, CLIENT_VERSION);
+            params.set(FIELD_CLIENT_INFO, clientInfo);
+            try {
+                JsonNode attempt = transport.sendRequest(
+                        METHOD_INITIALIZE, params, initTimeout).join();
+                String selected = attempt.path(FIELD_PROTOCOL_VERSION).asString("");
+                if (!LEGACY_VERSIONS.contains(selected)) {
+                    throw new IllegalStateException(
+                            "MCP server selected unsupported legacy protocol");
+                }
+                result = attempt;
+                negotiated = selected;
+                break;
+            } catch (RuntimeException failedVersion) {
+                rejected = failedVersion;
+            }
+        }
+        if (result == null) {
+            throw new McpTransportException(
+                    "MCP legacy protocol negotiation failed", rejected);
+        }
+        transport.setLegacyProtocolVersion(negotiated);
 
         JsonNode serverInfo = result.get(FIELD_SERVER_INFO);
         if (serverInfo != null) {
