@@ -21,6 +21,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.llm.AuthStrategy;
+import ai.evacortex.nyravio.llm.ExecutionControl;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.net.http.HttpClient;
@@ -29,6 +30,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.concurrent.CompletableFuture;
 import java.util.Optional;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Flow;
@@ -108,6 +111,47 @@ class McpTransportTest {
         when(response.body()).thenReturn(new ByteArrayInputStream(
                 raw.getBytes(StandardCharsets.UTF_8)));
         return response;
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void cancellationAbortsInFlightMcpHttpRequest() {
+        CompletableFuture<HttpResponse<InputStream>> network =
+                new CompletableFuture<>();
+        when(httpClient.sendAsync(any(HttpRequest.class),
+                any(HttpResponse.BodyHandler.class))).thenReturn(network);
+        McpTransport transport = createTransport(
+                new ToolServerAuth(AuthStrategy.NONE, null, null));
+        ExecutionControl control =
+                new ExecutionControl(Instant.now().plusSeconds(60));
+
+        CompletableFuture<JsonNode> result = transport.sendRequest(
+                "tools/call", objectMapper.createObjectNode(),
+                Duration.ofSeconds(30), control);
+        control.cancel();
+
+        assertThat(network.isCancelled()).isTrue();
+        assertThat(result.isCancelled() || result.isCompletedExceptionally())
+                .isTrue();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void cancelledExecutionCannotStartNewNetworkRequest() {
+        ExecutionControl control =
+                new ExecutionControl(Instant.now().plusSeconds(60));
+        control.cancel();
+        McpTransport transport = createTransport(
+                new ToolServerAuth(AuthStrategy.NONE, null, null));
+
+        assertThatThrownBy(() -> transport.sendRequest(
+                "tools/call", objectMapper.createObjectNode(),
+                Duration.ofSeconds(30), control).join())
+                .isInstanceOf(CompletionException.class)
+                .hasCauseInstanceOf(McpTransportException.class);
+        org.mockito.Mockito.verify(httpClient, org.mockito.Mockito.never())
+                .sendAsync(any(HttpRequest.class),
+                        any(HttpResponse.BodyHandler.class));
     }
 
     @Test
