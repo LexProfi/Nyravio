@@ -149,12 +149,14 @@ public class ToolExecutionLedger {
      * secrets, URLs or provider diagnostics are stored.
      */
     public void recordOutcome(ToolDispatchContext context,
-                              AccumulatedToolCall call, String outcome) {
-        if (outcome == null || !outcome.matches("[A-Z_]{1,48}")) {
+                              AccumulatedToolCall call,
+                              State outcome, String reasonCode) {
+        if (outcome == null || reasonCode == null
+                || !reasonCode.matches("[A-Z_]{1,48}")) {
             throw new IllegalArgumentException("Invalid tool audit outcome");
         }
         transactions.executeWithoutResult(status -> recordEvent(context, call,
-                null, State.DENIED, outcome));
+                null, outcome, reasonCode));
     }
 
     public void recordApproval(ToolDispatchContext context, AccumulatedToolCall call,
