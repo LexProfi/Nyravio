@@ -150,8 +150,10 @@ public class McpClientCache {
         String normalizedEndpoint = normalizeEndpoint(
                 connection.endpoint());
         String credentialHash = hashCredential(connection.auth());
-        return new CacheKey(tenantId, normalizedEndpoint,
-                credentialHash);
+        return new CacheKey(tenantId, connection.id(),
+                normalizedEndpoint, credentialHash,
+                connection.auth() == null ? "NONE" : String.valueOf(connection.auth().strategy()),
+                connection.auth() == null ? "" : String.valueOf(connection.auth().headerName()));
     }
 
     static String normalizeEndpoint(String endpoint) {
@@ -197,6 +199,7 @@ public class McpClientCache {
         }
     }
 
-    record CacheKey(String tenantId, String normalizedEndpoint,
-                    String credentialHash) {}
+    record CacheKey(String tenantId, String connectionId,
+                    String normalizedEndpoint, String credentialHash,
+                    String authStrategy, String authHeaderName) {}
 }
