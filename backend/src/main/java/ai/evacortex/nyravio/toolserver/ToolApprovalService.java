@@ -20,6 +20,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -46,12 +47,20 @@ public class ToolApprovalService {
     static final long APPROVAL_TIMEOUT_SECONDS = 120;
 
     private final ToolTrustService trustService;
+    private final DurableToolApprovals durable;
 
     private final Map<String, PendingApproval> pending =
             new ConcurrentHashMap<>();
 
-    public ToolApprovalService(ToolTrustService trustService) {
+    @Autowired
+    public ToolApprovalService(ToolTrustService trustService,
+                               DurableToolApprovals durable) {
         this.trustService = trustService;
+        this.durable = durable;
+    }
+
+    public ToolApprovalService(ToolTrustService trustService) {
+        this(trustService, null);
     }
 
     /**
@@ -67,16 +76,12 @@ public class ToolApprovalService {
         CompletableFuture<ApprovalDecision> future =
                 new CompletableFuture<>();
 
-        future.orTimeout(APPROVAL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                .whenComplete((decision, ex) -> {
-                    if (ex != null) {
-                        pending.remove(approvalId);
-                        log.info("Approval timed out: approvalId={},"
-                                + " tool={}",
-                                approvalId,
-                                request.qualifiedToolName());
-                    }
-                });
+        if (durable == null) {
+            future.orTimeout(APPROVAL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    .whenComplete((decision, ex) -> {
+                        if (ex != null) pending.remove(approvalId);
+                    });
+        }
 
         ApprovalRequest enriched = new ApprovalRequest(
                 approvalId,
@@ -89,6 +94,10 @@ public class ToolApprovalService {
                 request.serverDisplayName(),
                 request.personal());
 
+        if (durable != null) {
+            durable.create(approvalId, enriched,
+                    Instant.now().plusSeconds(APPROVAL_TIMEOUT_SECONDS));
+        }
         pending.put(approvalId, new PendingApproval(
                 future, enriched, Instant.now()));
 
@@ -117,34 +126,42 @@ public class ToolApprovalService {
                                String callerTenantId) {
 
         PendingApproval approval = pending.get(approvalId);
-        if (approval == null) {
-            throw new IllegalArgumentException(
-                    "Approval not found or already resolved: "
-                            + approvalId);
-        }
-
-        if (!approval.request().userId().equals(callerUserId)
-                || callerTenantId != null
-                && !approval.request().tenantId().equals(callerTenantId)) {
-            throw new IllegalStateException(
-                    "Caller does not own this approval");
-        }
-
-        if (!pending.remove(approvalId, approval)) {
-            throw new IllegalArgumentException("Approval already resolved: " + approvalId);
+        ApprovalRequest source;
+        if (durable != null) {
+            // DB CAS is the only authoritative decision across replicas.
+            DurableToolApprovals.Row row = durable.decide(
+                    approvalId, callerTenantId, callerUserId, decision.decision());
+            source = new ApprovalRequest(
+                    row.id(), row.conversation(), row.tenant(), row.user(),
+                    row.tool(), null, null, null, row.personal());
+            pending.remove(approvalId);
+        } else {
+            if (approval == null) {
+                throw new IllegalArgumentException(
+                        "Approval not found or already resolved: " + approvalId);
+            }
+            if (!approval.request().userId().equals(callerUserId)
+                    || callerTenantId != null
+                    && !approval.request().tenantId().equals(callerTenantId)) {
+                throw new IllegalStateException("Caller does not own this approval");
+            }
+            if (!pending.remove(approvalId, approval)) {
+                throw new IllegalArgumentException("Approval already resolved: " + approvalId);
+            }
+            source = approval.request();
         }
 
         if (decision.decision() == ApprovalDecision.APPROVED
-                && approval.request().personal()
+                && source.personal()
                 && decision.trustLevelGrant() != null) {
 
             TrustLevel grant = decision.trustLevelGrant();
             String conversationId =
-                    approval.request().conversationId();
+                    source.conversationId();
             String toolName =
-                    approval.request().qualifiedToolName();
-            String tenantId = approval.request().tenantId();
-            String userId = approval.request().userId();
+                    source.qualifiedToolName();
+            String tenantId = source.tenantId();
+            String userId = source.userId();
 
             if (grant == TrustLevel.SESSION) {
                 trustService.grantSessionTrust(
@@ -157,7 +174,9 @@ public class ToolApprovalService {
             }
         }
 
-        approval.future().complete(decision.decision());
+        if (approval != null) {
+            approval.future().complete(decision.decision());
+        }
 
         log.info("Approval decision submitted: approvalId={}, "
                 + "decision={}, trustGrant={}",
@@ -167,6 +186,7 @@ public class ToolApprovalService {
 
     /** Cancels an approval when the execution owning it terminates. */
     public void cancelApproval(String approvalId) {
+        if (durable != null) durable.cancel(approvalId);
         PendingApproval approval = pending.remove(approvalId);
         if (approval != null) {
             approval.future().complete(ApprovalDecision.CANCELLED);
@@ -177,6 +197,12 @@ public class ToolApprovalService {
      * Cancels all pending approvals for a conversation.
      */
     public void cancelAllForConversation(String conversationId) {
+        if (conversationId == null) return;
+        if (durable != null) {
+            for (String id : durable.pendingForConversation(conversationId)) {
+                cancelApproval(id);
+            }
+        }
         pending.entrySet().removeIf(entry -> {
             PendingApproval approval = entry.getValue();
             if (conversationId.equals(
@@ -200,8 +226,25 @@ public class ToolApprovalService {
      * Scheduled cleanup: auto-deny approvals that somehow survived
      * past the timeout (belt-and-suspenders alongside orTimeout).
      */
+    @Scheduled(fixedDelay = 500)
+    void synchronizeDecisions() {
+        if (durable == null) return;
+        durable.expire();
+        for (Map.Entry<String, PendingApproval> item : pending.entrySet()) {
+            DurableToolApprovals.Row row = durable.get(item.getKey());
+            if (row != null && row.decision() != null
+                    && pending.remove(item.getKey(), item.getValue())) {
+                item.getValue().future().complete(row.decision());
+            }
+        }
+    }
+
     @Scheduled(fixedDelay = 60_000)
     void cleanupExpired() {
+        if (durable != null) {
+            synchronizeDecisions();
+            return;
+        }
         Instant cutoff = Instant.now().minusSeconds(
                 APPROVAL_TIMEOUT_SECONDS + 30);
         pending.entrySet().removeIf(entry -> {
