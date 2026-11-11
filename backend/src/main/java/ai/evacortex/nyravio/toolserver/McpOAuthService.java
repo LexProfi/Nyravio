@@ -279,14 +279,33 @@ public class McpOAuthService {
         String encryptedRefresh = refresh == null || refresh.isBlank() ? null
                 : cipher.encrypt(refresh, tenant, "OAUTH_REFRESH", user, conn);
         tx.executeWithoutResult(status -> {
-            jdbc.update("DELETE FROM mcp_oauth_tokens WHERE tenant_id=? "
-                    + "AND user_id=? AND connection_id=?",tenant,user,conn);
-            jdbc.update("INSERT INTO mcp_oauth_tokens (tenant_id,user_id,connection_id,"
-                            + "resource,issuer,token_endpoint,access_enc,refresh_enc,expires_at) "
-                            + "VALUES (?,?,?,?,?,?,?,?,?)",
-                    tenant,user,conn,resource,issuer,tokenEndpoint,
-                    encryptedAccess,encryptedRefresh,
-                    Timestamp.from(Instant.now().plusSeconds(lifetime)));
+            Instant expiry = Instant.now().plusSeconds(lifetime);
+            if (previousRefresh != null) {
+                // Refresh MUST NOT resurrect a revoked token. Replacing the
+                // row via DELETE+INSERT previously raced with revoke().
+                int changed = jdbc.update(
+                        "UPDATE mcp_oauth_tokens SET access_enc=?, refresh_enc=?, "
+                                + "expires_at=?, refresh_locked_until=NULL "
+                                + "WHERE tenant_id=? AND user_id=? AND connection_id=? "
+                                + "AND resource=? AND issuer=? "
+                                + "AND refresh_locked_until>?",
+                        encryptedAccess, encryptedRefresh, Timestamp.from(expiry),
+                        tenant, user, conn, resource, issuer,
+                        Timestamp.from(Instant.now()));
+                if (changed != 1) {
+                    throw new IllegalStateException(
+                            "OAuth token was revoked or refresh lease expired");
+                }
+            } else {
+                // A new authorization flow replaces only its own identity.
+                jdbc.update("DELETE FROM mcp_oauth_tokens WHERE tenant_id=? "
+                        + "AND user_id=? AND connection_id=?", tenant, user, conn);
+                jdbc.update("INSERT INTO mcp_oauth_tokens (tenant_id,user_id,connection_id,"
+                                + "resource,issuer,token_endpoint,access_enc,refresh_enc,expires_at) "
+                                + "VALUES (?,?,?,?,?,?,?,?,?)",
+                        tenant, user, conn, resource, issuer, tokenEndpoint,
+                        encryptedAccess, encryptedRefresh, Timestamp.from(expiry));
+            }
         });
     }
 
