@@ -88,6 +88,7 @@
 	.settings-tabs {
 		display: flex;
 		overflow-x: auto;
+		overflow-y: hidden;
 		scrollbar-width: thin;
 		gap: var(--space-1);
 		border-bottom: 1px solid var(--color-border-subtle);
@@ -112,7 +113,6 @@
 		cursor: pointer;
 		position: relative;
 		border-bottom: 2px solid transparent;
-		margin-bottom: -1px;
 		transition:
 			color var(--duration-fast) var(--ease-out),
 			border-color var(--duration-fast) var(--ease-out);

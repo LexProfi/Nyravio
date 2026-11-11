@@ -138,7 +138,12 @@ for (const file of ['src/lib/components/ChatComposer.svelte', 'src/routes/(app)/
 }
 
 assert(read('src/lib/components/ModelPickerItem.svelte').includes('class="picker-item-shell"'), 'Missing separated model controls');
-assert(read('src/lib/components/SettingsTabs.svelte').includes('overflow-x: auto'), 'Tabs must overflow safely');
+const settingsTabsSource = read('src/lib/components/SettingsTabs.svelte');
+const settingsTabsStyle = settingsTabsSource.match(/\.settings-tabs\s*\{([^}]+)\}/)?.[1] ?? '';
+const settingsTabButtonStyle = settingsTabsSource.match(/\.tab-button\s*\{([^}]+)\}/)?.[1] ?? '';
+assert(/overflow-x:\s*auto;/.test(settingsTabsStyle), 'Settings tabs must remain horizontally scrollable');
+assert(/overflow-y:\s*hidden;/.test(settingsTabsStyle), 'Settings tabs must not scroll vertically');
+assert(!/margin-bottom:\s*-\d/.test(settingsTabButtonStyle), 'Settings tab underline must not overflow its container');
 assert(read('src/routes/(app)/chat/[id]/+page.svelte').includes('breakpointStore.isWide'), 'Canvas must not cramp medium screens');
 assert(read('src/routes/(app)/+page.svelte').includes('var(--chat-content-width)'), 'New-chat width must match conversation');
 
