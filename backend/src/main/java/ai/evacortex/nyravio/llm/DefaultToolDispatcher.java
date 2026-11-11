@@ -28,12 +28,14 @@ import ai.evacortex.nyravio.toolserver.McpClient;
 import ai.evacortex.nyravio.toolserver.McpJsonRpc;
 import ai.evacortex.nyravio.toolserver.PersonalToolRegistry;
 import ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService;
+import ai.evacortex.nyravio.toolserver.SharedToolPolicy;
 import ai.evacortex.nyravio.toolserver.ToolApprovalService;
 import ai.evacortex.nyravio.toolserver.ToolTrustService;
 import ai.evacortex.nyravio.toolserver.TrustLevel;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -54,6 +56,29 @@ public class DefaultToolDispatcher implements ToolDispatcher {
     private final PersonalToolServerConfigService configService;
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
+    private final SharedToolPolicy sharedToolPolicy;
+
+    @Autowired
+    public DefaultToolDispatcher(
+            BuiltInToolRegistry registry,
+            ExternalToolRegistry externalToolRegistry,
+            PersonalToolRegistry personalToolRegistry,
+            ToolTrustService trustService,
+            ToolApprovalService approvalService,
+            PersonalToolServerConfigService configService,
+            AuditService auditService,
+            ObjectMapper objectMapper,
+            SharedToolPolicy sharedToolPolicy) {
+        this.registry = registry;
+        this.externalToolRegistry = externalToolRegistry;
+        this.personalToolRegistry = personalToolRegistry;
+        this.trustService = trustService;
+        this.approvalService = approvalService;
+        this.configService = configService;
+        this.auditService = auditService;
+        this.objectMapper = objectMapper;
+        this.sharedToolPolicy = sharedToolPolicy;
+    }
 
     public DefaultToolDispatcher(
             BuiltInToolRegistry registry,
@@ -64,14 +89,9 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             PersonalToolServerConfigService configService,
             AuditService auditService,
             ObjectMapper objectMapper) {
-        this.registry = registry;
-        this.externalToolRegistry = externalToolRegistry;
-        this.personalToolRegistry = personalToolRegistry;
-        this.trustService = trustService;
-        this.approvalService = approvalService;
-        this.configService = configService;
-        this.auditService = auditService;
-        this.objectMapper = objectMapper;
+        this(registry, externalToolRegistry, personalToolRegistry,
+                trustService, approvalService, configService, auditService,
+                objectMapper, null);
     }
 
     @Override
@@ -138,6 +158,79 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             AccumulatedToolCall call,
             ToolDispatchContext context,
             ToolNameRouter.ParsedName parsed) {
+
+        if (sharedToolPolicy == null) {
+            return executeExternalTool(call, context, parsed, false);
+        }
+
+        SharedToolPolicy.Decision decision = sharedToolPolicy.decide(
+                context.tenantId(), context.userId(), parsed.serverPrefix());
+        if (decision == SharedToolPolicy.Decision.DENY) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(), "Shared tool access denied"));
+        }
+        if (decision == SharedToolPolicy.Decision.ALLOW) {
+            return executeExternalTool(call, context, parsed, false);
+        }
+        if (context.userId() == null || context.userId().isBlank()
+                || context.executionControl() != null
+                && !context.executionControl().isActive()) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(),
+                    "Shared tool approval is not available"));
+        }
+
+        ApprovalRequest request = new ApprovalRequest(
+                null, context.conversationId(), context.tenantId(),
+                context.userId(), call.name(), null, call.arguments(),
+                parsed.serverPrefix(), false);
+        ToolApprovalService.PendingApprovalHandle handle =
+                approvalService.requestApproval(request);
+        if (context.executionControl() != null) {
+            context.executionControl().onCancel(
+                    () -> approvalService.cancelApproval(handle.approvalId()));
+        }
+        CompletableFuture<ToolCallResult> resolved = handle.future()
+                .thenCompose(decisionResult -> {
+                    if (decisionResult != ApprovalDecision.APPROVED
+                            || context.executionControl() != null
+                            && !context.executionControl().isActive()) {
+                        return CompletableFuture.completedFuture(
+                                new ToolCallResult.Failure(
+                                        call.toolCallId(), call.name(),
+                                        "Shared tool approval denied or cancelled"));
+                    }
+                    return executeExternalTool(call, context, parsed, true);
+                });
+
+        ApprovalRequest enriched = new ApprovalRequest(
+                handle.approvalId(), context.conversationId(),
+                context.tenantId(), context.userId(), call.name(),
+                null, call.arguments(), parsed.serverPrefix(), false);
+        return CompletableFuture.completedFuture(
+                new ToolCallResult.ApprovalPending(
+                        call.toolCallId(), call.name(), handle.approvalId(),
+                        enriched, resolved));
+    }
+
+    private CompletableFuture<ToolCallResult> executeExternalTool(
+            AccumulatedToolCall call,
+            ToolDispatchContext context,
+            ToolNameRouter.ParsedName parsed,
+            boolean approved) {
+
+        if (sharedToolPolicy != null) {
+            SharedToolPolicy.Decision policy = sharedToolPolicy.decide(
+                    context.tenantId(), context.userId(), parsed.serverPrefix());
+            if (policy == SharedToolPolicy.Decision.DENY
+                    || policy == SharedToolPolicy.Decision.REQUIRE_APPROVAL
+                        && !approved) {
+                return CompletableFuture.completedFuture(
+                        new ToolCallResult.Failure(
+                                call.toolCallId(), call.name(),
+                                "Shared tool authorization revoked"));
+            }
+        }
 
         Optional<McpClient> clientOpt =
                 externalToolRegistry.resolveClient(
