@@ -295,6 +295,56 @@ class McpTransportTest {
     }
 
     @Test
+    void jsonRpcResponseFromAnotherRequestIsRejected() throws Exception {
+        String wrong = "{\"jsonrpc\":\"2.0\",\"result\":{},\"id\":\"not-this-request\"}";
+        setupHttpClient(mockResponse(200, "application/json", wrong));
+        McpTransport transport = createTransport(
+                new ToolServerAuth(AuthStrategy.NONE, null, null));
+
+        assertThatThrownBy(() ->
+                transport.sendRequest("tools/list", null).join())
+                .isInstanceOf(CompletionException.class)
+                .hasCauseInstanceOf(McpTransportException.class)
+                .hasMessageContaining("mismatched");
+    }
+
+    @Test
+    void oversizedMcpResponseIsRejectedBeforeJsonParsing() throws Exception {
+        String huge = "{\"jsonrpc\":\"2.0\",\"result\":{\"payload\":\""
+                + "x".repeat(2 * 1024 * 1024) + "\"},\"id\":\"1\"}";
+        setupHttpClient(mockResponse(200, "application/json", huge));
+        McpTransport transport = createTransport(
+                new ToolServerAuth(AuthStrategy.NONE, null, null));
+
+        assertThatThrownBy(() ->
+                transport.sendRequest("tools/list", null).join())
+                .isInstanceOf(CompletionException.class)
+                .hasCauseInstanceOf(McpTransportException.class)
+                .hasMessageContaining("byte limit");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void multilineSseResponseSupportsEventFrames() throws Exception {
+        when(httpClient.send(any(HttpRequest.class),
+                any(HttpResponse.BodyHandler.class)))
+                .thenAnswer(inv -> {
+                    HttpRequest req = inv.getArgument(0);
+                    String id = objectMapper.readTree(
+                            extractRequestBody(req)).path("id").asString();
+                    String body = "event: message\n"
+                            + "data: {\"jsonrpc\":\"2.0\",\n"
+                            + "data: \"id\":\"" + id + "\",\"result\":{\"ok\":true}}\n\n";
+                    return mockResponse(200, "text/event-stream", body);
+                });
+        McpTransport transport = createTransport(
+                new ToolServerAuth(AuthStrategy.NONE, null, null));
+
+        assertThat(transport.sendRequest("tools/list", null)
+                .join().path("ok").asBoolean()).isTrue();
+    }
+
+    @Test
     void sendRequestHttpErrorThrows() throws Exception {
         String errorBody = "Internal Server Error";
         HttpResponse<InputStream> response =
