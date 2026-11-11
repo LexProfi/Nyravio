@@ -367,9 +367,31 @@ public class McpOAuthService {
 
     private URI secureUri(String url) {
         URI uri = McpEndpointPolicy.validate(url, network.allowPrivateNetworks());
-        if (!"https".equalsIgnoreCase(uri.getScheme())
-                && !network.allowPrivateNetworks()) {
-            throw new IllegalStateException("MCP OAuth requires HTTPS");
+        if (!"https".equalsIgnoreCase(uri.getScheme())) {
+            if (!network.allowPrivateNetworks()) {
+                throw new IllegalStateException("MCP OAuth requires HTTPS");
+            }
+            // The LAN opt-in is not permission to send OAuth codes and
+            // bearer tokens over plaintext HTTP to a public internet host.
+            try {
+                java.net.InetAddress[] addresses =
+                        java.net.InetAddress.getAllByName(uri.getHost());
+                if (addresses.length == 0) {
+                    throw new IllegalStateException("OAuth HTTP host did not resolve");
+                }
+                for (java.net.InetAddress address : addresses) {
+                    byte[] raw = address.getAddress();
+                    boolean uniqueLocalV6 = address instanceof java.net.Inet6Address
+                            && (raw[0] & 0xfe) == 0xfc;
+                    if (!(address.isLoopbackAddress()
+                            || address.isSiteLocalAddress() || uniqueLocalV6)) {
+                        throw new IllegalStateException(
+                                "Plain HTTP OAuth is only allowed for explicit private/loopback hosts");
+                    }
+                }
+            } catch (java.net.UnknownHostException e) {
+                throw new IllegalStateException("OAuth HTTP host did not resolve", e);
+            }
         }
         return uri;
     }
