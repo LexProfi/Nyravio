@@ -14,6 +14,8 @@
  */
 package ai.evacortex.nyravio.toolserver;
 
+import ai.evacortex.nyravio.llm.ExecutionControl;
+
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -124,6 +126,24 @@ public class McpClient {
             String name, JsonNode arguments) {
         return ensureInitialized()
                 .thenCompose(v -> doCallTool(name, arguments));
+    }
+
+    public CompletableFuture<McpJsonRpc.ToolCallResult> callTool(
+            String name, JsonNode arguments, ExecutionControl control) {
+        if (control == null) {
+            return callTool(name, arguments);
+        }
+        if (!control.isActive()) {
+            return CompletableFuture.failedFuture(
+                    new McpTransportException("MCP tool execution cancelled"));
+        }
+        return ensureInitialized().thenCompose(v -> {
+            if (!control.isActive()) {
+                return CompletableFuture.failedFuture(
+                        new McpTransportException("MCP tool execution cancelled"));
+            }
+            return doCallTool(name, arguments, control);
+        });
     }
 
     public List<McpJsonRpc.ToolInfo> getCachedTools() {
@@ -303,6 +323,12 @@ public class McpClient {
 
     private CompletableFuture<McpJsonRpc.ToolCallResult>
             doCallTool(String name, JsonNode arguments) {
+        return doCallTool(name, arguments, null);
+    }
+
+    private CompletableFuture<McpJsonRpc.ToolCallResult>
+            doCallTool(String name, JsonNode arguments,
+                       ExecutionControl control) {
         ObjectNode params = objectMapper.createObjectNode();
         params.put(FIELD_NAME, name);
         if (arguments != null && !arguments.isNull()) {
@@ -312,9 +338,11 @@ public class McpClient {
                     objectMapper.createObjectNode());
         }
 
-        return transport.sendRequest(
-                METHOD_TOOLS_CALL, params, callTimeout)
-                .thenApply(this::parseToolCallResult);
+        CompletableFuture<JsonNode> response = control == null
+                ? transport.sendRequest(METHOD_TOOLS_CALL, params, callTimeout)
+                : transport.sendRequest(METHOD_TOOLS_CALL, params,
+                        callTimeout, control);
+        return response.thenApply(this::parseToolCallResult);
     }
 
     private McpJsonRpc.ToolCallResult parseToolCallResult(
