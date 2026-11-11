@@ -23,5 +23,16 @@ public record ApprovalRequest(
         String toolDescription,
         String arguments,
         String serverDisplayName,
-        boolean personal
-) {}
+        boolean personal,
+        String connectionFingerprint
+) {
+    public ApprovalRequest(String approvalId, String conversationId,
+                           String tenantId, String userId,
+                           String qualifiedToolName, String toolDescription,
+                           String arguments, String serverDisplayName,
+                           boolean personal) {
+        this(approvalId, conversationId, tenantId, userId,
+                qualifiedToolName, toolDescription, arguments,
+                serverDisplayName, personal, null);
+    }
+}
