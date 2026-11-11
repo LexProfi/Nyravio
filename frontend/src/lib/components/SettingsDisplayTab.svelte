@@ -136,6 +136,7 @@
 
 <style>
 	.display-settings {
+		min-width: 0;
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-6);

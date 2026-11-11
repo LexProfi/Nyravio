@@ -126,12 +126,18 @@
 <style>
 	.settings-page {
 		height: 100%;
+		min-width: 0;
+		overflow-x: hidden;
 		overflow-y: auto;
+		scrollbar-gutter: stable;
+		overscroll-behavior-y: contain;
 		padding: var(--space-6) var(--space-4);
 	}
 
 	.settings-container {
-		max-width: 720px;
+		width: 100%;
+		min-width: 0;
+		max-width: 45rem;
 		margin: 0 auto;
 	}
 
@@ -174,6 +180,7 @@
 	}
 
 	.settings-panel {
+		min-width: 0;
 		min-height: 200px;
 	}
 

@@ -315,7 +315,7 @@
 	--space-24: 6rem;
 
 	/* Shared reading and composer measure. */
-	--chat-content-width: 48rem;
+	--chat-content-width: 46rem;
 
 	--nyr-radius-sm: 0.25rem;
 	--radius-sm: var(--nyr-radius-sm);
