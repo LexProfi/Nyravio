@@ -51,10 +51,6 @@ public record PersonalToolServerResponse(
         if (credential == null || credential.isEmpty()) {
             return null;
         }
-        if (credential.length() <= 4) {
-            return "***";
-        }
-        return "***" + credential.substring(
-                credential.length() - 4);
+        return "***";
     }
 }

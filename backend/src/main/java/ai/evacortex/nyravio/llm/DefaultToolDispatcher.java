@@ -375,10 +375,8 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                 })
                 .exceptionally(ex -> {
                     log.warn("External tool '{}' failed "
-                                    + "(correlationId={}): {}",
-                            call.name(),
-                            context.correlationId(),
-                            ex.getMessage());
+                                    + "(correlationId={})",
+                            call.name(), context.correlationId());
                     externalToolRegistry.evict(
                             context.tenantId(),
                             parsed.serverPrefix());
@@ -607,9 +605,8 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                 })
                 .exceptionally(ex -> {
                     log.warn("Personal tool '{}' failed "
-                            + "(correlationId={}): {}",
-                            call.name(), context.correlationId(),
-                            ex.getMessage());
+                            + "(correlationId={})",
+                            call.name(), context.correlationId());
                     personalToolRegistry.evict(
                             context.tenantId(), context.userId(),
                             personalServerName);

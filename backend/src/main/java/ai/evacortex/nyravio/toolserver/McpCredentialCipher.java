@@ -90,6 +90,9 @@ public class McpCredentialCipher {
         }
         requireKey();
         if (!stored.startsWith(PREFIX)) {
+            if (stored.startsWith("enc:")) {
+                throw new IllegalStateException("Unknown MCP credential ciphertext format");
+            }
             // Legacy plaintext is accepted only for one-time migration with
             // a configured key. No new writes may store it unencrypted.
             return stored;
