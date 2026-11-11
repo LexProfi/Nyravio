@@ -68,6 +68,7 @@ class McpTransport {
                             .name("mcp-response-deadline").unstarted(r));
 
     private final HttpClient httpClient;
+    private final McpPinnedHttpClient pinnedClient;
     private final String endpoint;
     private final ToolServerAuth auth;
     private final ObjectMapper objectMapper;
@@ -88,10 +89,23 @@ class McpTransport {
                  Duration callTimeout, boolean allowPrivateNetworks) {
         this.allowPrivateNetworks = allowPrivateNetworks;
         this.httpClient = httpClient;
+        this.pinnedClient = null;
         this.endpoint = endpoint;
         this.auth = auth;
         this.objectMapper = objectMapper;
         this.callTimeout = callTimeout;
+    }
+
+    McpTransport(McpPinnedHttpClient pinnedClient, String endpoint,
+                 ToolServerAuth auth, ObjectMapper objectMapper,
+                 Duration callTimeout, boolean allowPrivateNetworks) {
+        this.pinnedClient = java.util.Objects.requireNonNull(pinnedClient);
+        this.httpClient = null;
+        this.endpoint = endpoint;
+        this.auth = auth;
+        this.objectMapper = objectMapper;
+        this.callTimeout = callTimeout;
+        this.allowPrivateNetworks = allowPrivateNetworks;
     }
 
     CompletableFuture<JsonNode> sendRequest(String method,
@@ -134,6 +148,21 @@ class McpTransport {
             ExecutionControl control) {
         if (control == null) {
             return sendRequest(method, params, timeout);
+        }
+        if (pinnedClient != null) {
+            return CompletableFuture.supplyAsync(() -> {
+                String requestId = UUID.randomUUID().toString();
+                ObjectNode body = buildRequestBody(method, params, requestId);
+                try {
+                    HttpRequest req = buildPost(body, timeout);
+                    HttpResponse<InputStream> response = pinnedClient.send(
+                            req, objectMapper.writeValueAsString(body), timeout, control);
+                    return handleResponse(response, requestId, timeout);
+                } catch (Exception failure) {
+                    throw failure instanceof RuntimeException re ? re
+                            : new McpTransportException("Pinned MCP call failed", failure);
+                }
+            }, VIRTUAL_EXECUTOR);
         }
         try {
             String requestId = UUID.randomUUID().toString();
@@ -201,7 +230,15 @@ class McpTransport {
     }
 
     void close() {
-        httpClient.close();
+        if (pinnedClient != null) {
+            try {
+                pinnedClient.close();
+            } catch (IOException failure) {
+                log.warn("MCP HTTP client failed to close: {}", failure.getMessage());
+            }
+        } else {
+            httpClient.close();
+        }
     }
 
     void updateSessionId(String newSessionId) {
@@ -251,8 +288,12 @@ class McpTransport {
     private HttpResponse<InputStream> executePost(
             JsonNode body,
             Duration timeout) throws IOException, InterruptedException {
-        return httpClient.send(buildPost(body, timeout),
-                HttpResponse.BodyHandlers.ofInputStream());
+        HttpRequest request = buildPost(body, timeout);
+        if (pinnedClient != null) {
+            return pinnedClient.send(request, objectMapper.writeValueAsString(body),
+                    timeout, null);
+        }
+        return httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
     }
 
     private HttpRequest buildPost(JsonNode body, Duration timeout)
