@@ -27,6 +27,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,6 +45,7 @@ public class PersonalToolServerService {
     private final AuditService auditService;
     private final PersonalToolServerConfigService configService;
     private final ToolTrustService trustService;
+    private final McpCredentialCipher credentialCipher;
 
     @Autowired
     public PersonalToolServerService(
@@ -52,13 +54,26 @@ public class PersonalToolServerService {
             ToolServerProperties properties,
             AuditService auditService,
             PersonalToolServerConfigService configService,
-            ToolTrustService trustService) {
+            ToolTrustService trustService,
+            McpCredentialCipher credentialCipher) {
         this.repository = repository;
         this.clientCache = clientCache;
         this.properties = properties;
         this.auditService = auditService;
         this.configService = configService;
         this.trustService = trustService;
+        this.credentialCipher = credentialCipher;
+    }
+
+    public PersonalToolServerService(
+            PersonalToolServerRepository repository,
+            McpClientCache clientCache,
+            ToolServerProperties properties,
+            AuditService auditService,
+            PersonalToolServerConfigService configService,
+            ToolTrustService trustService) {
+        this(repository, clientCache, properties, auditService,
+                configService, trustService, null);
     }
 
     public PersonalToolServerService(
@@ -68,7 +83,7 @@ public class PersonalToolServerService {
             AuditService auditService,
             PersonalToolServerConfigService configService) {
         this(repository, clientCache, properties, auditService,
-                configService, null);
+                configService, null, null);
     }
 
     @Transactional(readOnly = true)
@@ -107,12 +122,16 @@ public class PersonalToolServerService {
                 request.protocol(),
                 request.endpoint().strip(),
                 request.authStrategy(),
-                request.authCredential(),
+                null,
                 request.authHeaderName(),
                 request.enabled(),
                 request.description() != null
                         ? request.description().strip() : null);
 
+        if (request.authCredential() != null) {
+            server.setAuthCredential(protectCredential(
+                    request.authCredential(), tenantId, userId, server.getId()));
+        }
         try {
             server = repository.save(server);
         } catch (DataIntegrityViolationException e) {
@@ -169,7 +188,8 @@ public class PersonalToolServerService {
             server.setAuthHeaderName(null);
         } else {
             if (request.authCredential() != null) {
-                server.setAuthCredential(request.authCredential());
+                server.setAuthCredential(protectCredential(
+                        request.authCredential(), tenantId, userId, serverId));
             }
             server.setAuthHeaderName(request.authHeaderName());
         }
@@ -350,7 +370,7 @@ public class PersonalToolServerService {
             PersonalToolServer server) {
         ToolServerAuth auth = new ToolServerAuth(
                 server.getAuthStrategy(),
-                server.getAuthCredential(),
+                unprotectCredential(server),
                 server.getAuthHeaderName());
 
         return new ToolServerConnection(
@@ -367,6 +387,41 @@ public class PersonalToolServerService {
                 server.getUpdatedAt(),
                 server.getUserId(),
                 HealthStatus.UNKNOWN, null);
+    }
+
+    private String protectCredential(String secret, String tenant,
+                                     String user, String connection) {
+        return credentialCipher == null
+                ? secret
+                : credentialCipher.encrypt(secret, tenant, "PERSONAL", user, connection);
+    }
+
+    private String unprotectCredential(PersonalToolServer server) {
+        return credentialCipher == null
+                ? server.getAuthCredential()
+                : credentialCipher.decrypt(server.getAuthCredential(),
+                        server.getTenantId(), "PERSONAL",
+                        server.getUserId(), server.getId());
+    }
+
+    @Scheduled(initialDelay = 30_000, fixedDelay = 3_600_000)
+    @Transactional
+    void rotateStoredCredentials() {
+        if (credentialCipher == null || !credentialCipher.configured()) {
+            return;
+        }
+        for (PersonalToolServer server : repository.findAll()) {
+            String stored = server.getAuthCredential();
+            if (!credentialCipher.needsRotation(stored)) {
+                continue;
+            }
+            String plain = unprotectCredential(server);
+            server.setAuthCredential(protectCredential(
+                    plain, server.getTenantId(), server.getUserId(), server.getId()));
+            repository.save(server);
+            clientCache.evictPersonal(
+                    server.getTenantId(), server.getUserId(), server.getId());
+        }
     }
 
     private void auditVerify(String tenantId, String userId,
