@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.toolserver;
 
 import ai.evacortex.nyravio.llm.AuthStrategy;
+import ai.evacortex.nyravio.llm.ExecutionControl;
 import java.io.BufferedReader;
 import java.io.FilterInputStream;
 import java.io.IOException;
@@ -33,6 +34,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
@@ -123,6 +125,56 @@ class McpTransport {
         }, VIRTUAL_EXECUTOR);
     }
 
+    /**
+     * Cancellable tool-call transport. JDK sendAsync cancellation aborts the
+     * pending HTTP exchange; the active body stream is closed separately.
+     */
+    CompletableFuture<JsonNode> sendRequest(
+            String method, JsonNode params, Duration timeout,
+            ExecutionControl control) {
+        if (control == null) {
+            return sendRequest(method, params, timeout);
+        }
+        try {
+            String requestId = UUID.randomUUID().toString();
+            HttpRequest request = buildPost(
+                    buildRequestBody(method, params, requestId), timeout);
+            AtomicReference<InputStream> activeBody = new AtomicReference<>();
+            CompletableFuture<HttpResponse<InputStream>> network =
+                    control.startIfActive(() ->
+                            httpClient.sendAsync(request,
+                                    HttpResponse.BodyHandlers.ofInputStream()));
+            CompletableFuture<JsonNode> parsed = network.thenApplyAsync(response -> {
+                activeBody.set(response.body());
+                if (!control.isActive()) {
+                    closeQuietly(activeBody.getAndSet(null));
+                    throw new McpTransportException(
+                            "MCP execution cancelled before response processing");
+                }
+                return handleResponse(response, requestId, timeout);
+            }, VIRTUAL_EXECUTOR);
+            control.onCancel(() -> {
+                network.cancel(true);
+                closeQuietly(activeBody.getAndSet(null));
+                parsed.cancel(true);
+            });
+            return parsed;
+        } catch (Exception e) {
+            return CompletableFuture.failedFuture(
+                    new McpTransportException("MCP operation could not start", e));
+        }
+    }
+
+    private static void closeQuietly(InputStream body) {
+        if (body != null) {
+            try {
+                body.close();
+            } catch (IOException ignored) {
+                // Cancellation remains best-effort for transport cleanup.
+            }
+        }
+    }
+
     void sendNotification(String method, JsonNode params) {
         ObjectNode body = objectMapper.createObjectNode();
         body.put(McpJsonRpc.FIELD_JSONRPC, McpJsonRpc.VERSION);
@@ -199,6 +251,12 @@ class McpTransport {
     private HttpResponse<InputStream> executePost(
             JsonNode body,
             Duration timeout) throws IOException, InterruptedException {
+        return httpClient.send(buildPost(body, timeout),
+                HttpResponse.BodyHandlers.ofInputStream());
+    }
+
+    private HttpRequest buildPost(JsonNode body, Duration timeout)
+            throws IOException {
         // Revalidate resolution for every outgoing request, not only client creation.
         URI destination = McpEndpointPolicy.validate(endpoint, allowPrivateNetworks);
         HttpRequest.Builder builder = HttpRequest.newBuilder()
@@ -226,8 +284,7 @@ class McpTransport {
             applySessionId(builder);
         }
 
-        return httpClient.send(builder.build(),
-                HttpResponse.BodyHandlers.ofInputStream());
+        return builder.build();
     }
 
     private void applyAuth(HttpRequest.Builder builder) {
