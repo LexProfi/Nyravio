@@ -278,6 +278,7 @@
 	--font-size-4xl: 2.25rem;
 
 	--line-height-tight: 1.25;
+	--line-height-snug: 1.375;
 	--line-height-normal: 1.5;
 	--line-height-relaxed: 1.75;
 	--leading-relaxed: var(--line-height-relaxed);
