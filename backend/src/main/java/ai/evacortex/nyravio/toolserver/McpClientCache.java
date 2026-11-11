@@ -100,6 +100,29 @@ public class McpClientCache {
         return getOrCreateScoped(tenantId, "PERSONAL", userId, connection);
     }
 
+    /** One-off verification client; never closes an active cached session. */
+    public McpClient createPersonalClient(String tenantId, String userId,
+                                          ToolServerConnection connection) {
+        if (connection.auth() != null
+                && connection.auth().strategy() == AuthStrategy.MCP_OAUTH) {
+            if (oauthService == null) {
+                throw new IllegalStateException("MCP OAuth is unavailable");
+            }
+            String token = oauthService.accessToken(
+                    tenantId, userId, connection.id(), connection.endpoint());
+            connection = new ToolServerConnection(
+                    connection.id(), connection.displayName(),
+                    connection.protocol(), connection.endpoint(),
+                    new ToolServerAuth(AuthStrategy.BEARER_TOKEN, token, null),
+                    connection.enabled(), connection.description(),
+                    connection.writeActionDefault(), connection.accessGroups(),
+                    connection.createdAt(), connection.updatedAt(),
+                    connection.lastModifiedBy(), connection.healthStatus(),
+                    connection.lastHealthCheck());
+        }
+        return createClient(connection);
+    }
+
     private McpClient getOrCreateScoped(String tenantId, String ownerType,
                                         String ownerId,
                                         ToolServerConnection connection) {

@@ -287,7 +287,8 @@ public class PersonalToolServerService {
                 .orElseThrow(ToolServerNotFoundException::new);
 
         ToolServerConnection conn = toConnection(server);
-        McpClient client = clientCache.createClient(conn);
+        McpClient client = clientCache.createPersonalClient(
+                tenantId, userId, conn);
         Instant start = Instant.now();
 
         try {
@@ -344,7 +345,8 @@ public class PersonalToolServerService {
                 .orElseThrow(ToolServerNotFoundException::new);
 
         ToolServerConnection conn = toConnection(server);
-        McpClient client = clientCache.createClient(conn);
+        McpClient client = clientCache.createPersonalClient(
+                tenantId, userId, conn);
 
         try {
             client.initialize()

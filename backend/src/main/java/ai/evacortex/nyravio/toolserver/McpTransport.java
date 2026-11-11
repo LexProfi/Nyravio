@@ -337,6 +337,8 @@ class McpTransport {
             case BEARER_TOKEN, CLOUD_KEY_VERSIONED ->
                     builder.header(AUTHORIZATION,
                             BEARER_PREFIX + auth.credential());
+            case MCP_OAUTH -> throw new IllegalStateException(
+                    "MCP OAuth must be resolved to a resource-bound bearer token");
             case CUSTOM_HEADER -> {
                 String header = auth.headerName() != null
                         ? auth.headerName()
