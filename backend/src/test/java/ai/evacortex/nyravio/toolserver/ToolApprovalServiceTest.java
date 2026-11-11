@@ -120,6 +120,20 @@ class ToolApprovalServiceTest {
     }
 
     @Test
+    void approvalDecisionRejectsOtherTenantEvenForMatchingUser() {
+        var handle = service.requestApproval(testRequest());
+
+        assertThatThrownBy(() ->
+                service.submitDecision(handle.approvalId(),
+                        new ApprovalDecisionRequest(
+                                ApprovalDecision.APPROVED, TrustLevel.ALWAYS),
+                        "user-1", "other-tenant"))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(handle.future()).isNotDone();
+        org.mockito.Mockito.verifyNoInteractions(trustService);
+    }
+
+    @Test
     void submitDecisionWrongUserThrows() {
         var handle = service.requestApproval(testRequest());
 
