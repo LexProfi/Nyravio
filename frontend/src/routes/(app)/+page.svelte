@@ -104,7 +104,7 @@
 		overflow-y: auto;
 		flex-direction: column;
 		align-items: center;
-		justify-content: center;
+		justify-content: safe center;
 		height: 100%;
 		padding: var(--space-4);
 		gap: var(--space-8);
