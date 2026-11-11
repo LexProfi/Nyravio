@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.toolserver;
 
 import ai.evacortex.nyravio.llm.AuthStrategy;
 import jakarta.annotation.PreDestroy;
+import org.springframework.beans.factory.annotation.Autowired;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -53,11 +54,20 @@ public class McpClientCache {
     private static final long IDLE_NANOS = TimeUnit.MINUTES.toNanos(10);
     private final ToolServerProperties properties;
     private final ObjectMapper objectMapper;
+    private final McpOAuthService oauthService;
+
+    @Autowired
+    public McpClientCache(ToolServerProperties properties,
+                          ObjectMapper objectMapper,
+                          McpOAuthService oauthService) {
+        this.properties = properties;
+        this.objectMapper = objectMapper;
+        this.oauthService = oauthService;
+    }
 
     public McpClientCache(ToolServerProperties properties,
                           ObjectMapper objectMapper) {
-        this.properties = properties;
-        this.objectMapper = objectMapper;
+        this(properties, objectMapper, null);
     }
 
     public McpClient getOrCreate(String tenantId,
@@ -70,12 +80,33 @@ public class McpClientCache {
         if (userId == null || userId.isBlank()) {
             throw new IllegalArgumentException("Personal MCP owner required");
         }
+        if (connection.auth() != null
+                && connection.auth().strategy() == AuthStrategy.MCP_OAUTH) {
+            if (oauthService == null) {
+                throw new IllegalStateException("MCP OAuth is unavailable");
+            }
+            String token = oauthService.accessToken(
+                    tenantId, userId, connection.id(), connection.endpoint());
+            connection = new ToolServerConnection(
+                    connection.id(), connection.displayName(),
+                    connection.protocol(), connection.endpoint(),
+                    new ToolServerAuth(AuthStrategy.BEARER_TOKEN, token, null),
+                    connection.enabled(), connection.description(),
+                    connection.writeActionDefault(), connection.accessGroups(),
+                    connection.createdAt(), connection.updatedAt(),
+                    connection.lastModifiedBy(), connection.healthStatus(),
+                    connection.lastHealthCheck());
+        }
         return getOrCreateScoped(tenantId, "PERSONAL", userId, connection);
     }
 
     private McpClient getOrCreateScoped(String tenantId, String ownerType,
                                         String ownerId,
                                         ToolServerConnection connection) {
+        if (connection.auth() != null
+                && connection.auth().strategy() == AuthStrategy.MCP_OAUTH) {
+            throw new IllegalStateException("MCP OAuth token was not resolved for this owner");
+        }
         CacheKey key = buildKey(tenantId, ownerType, ownerId, connection);
         synchronized (capacityLock) {
             McpClient existing = cache.get(key);

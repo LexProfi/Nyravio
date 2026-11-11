@@ -18,5 +18,6 @@ public enum AuthStrategy {
     BEARER_TOKEN,
     CUSTOM_HEADER,
     CLOUD_KEY_VERSIONED,
+    MCP_OAUTH,
     NONE
 }
