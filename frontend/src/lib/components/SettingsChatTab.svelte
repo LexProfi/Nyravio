@@ -163,8 +163,8 @@
 			</div>
 		{/if}
 
-		<fieldset class="settings-section">
-			<legend class="section-label">Model selection</legend>
+		<section class="settings-section">
+			<h2 class="section-label">Model selection</h2>
 			<p class="section-description">Control how models are selected for new conversations.</p>
 			<label class="toggle-row">
 				<input
@@ -192,10 +192,10 @@
 					{/if}
 				</div>
 			{/if}
-		</fieldset>
+		</section>
 
-		<fieldset class="settings-section">
-			<legend class="section-label">Custom instructions</legend>
+		<section class="settings-section">
+			<h2 class="section-label">Custom instructions</h2>
 			<p class="section-description">
 				Tell the AI about your preferences, role, or how it should respond.
 			</p>
@@ -212,10 +212,10 @@
 					>{charCount} / {maxChars}</span
 				>
 			</div>
-		</fieldset>
+		</section>
 
-		<fieldset class="settings-section">
-			<legend class="section-label">Verbosity</legend>
+		<section class="settings-section">
+			<h2 class="section-label">Verbosity</h2>
 			<p class="section-description">How detailed should responses be?</p>
 			<SettingsRadioGroup
 			name="verbosity"
@@ -224,10 +224,10 @@
 			options={[{ value: 'CONCISE', label: 'Concise', desc: 'Short, to-the-point responses' }, { value: 'BALANCED', label: 'Balanced', desc: 'Default level of detail' }, { value: 'DETAILED', label: 'Detailed', desc: 'Thorough explanations and examples' }]}
 			onchange={(value) => handleVerbosityChange(value as Verbosity)}
 		/>
-		</fieldset>
+		</section>
 
-		<fieldset class="settings-section">
-			<legend class="section-label">Formality</legend>
+		<section class="settings-section">
+			<h2 class="section-label">Formality</h2>
 			<p class="section-description">What tone should the AI use?</p>
 			<SettingsRadioGroup
 			name="formality"
@@ -236,10 +236,10 @@
 			options={[{ value: 'CASUAL', label: 'Casual', desc: 'Conversational and friendly' }, { value: 'NEUTRAL', label: 'Neutral', desc: 'Default natural tone' }, { value: 'FORMAL', label: 'Formal', desc: 'Professional and structured' }]}
 			onchange={(value) => handleFormalityChange(value as Formality)}
 		/>
-		</fieldset>
+		</section>
 
-		<fieldset class="settings-section">
-			<legend class="section-label">Code style</legend>
+		<section class="settings-section">
+			<h2 class="section-label">Code style</h2>
 			<p class="section-description">How should code responses be formatted?</p>
 			<SettingsRadioGroup
 			name="codeStyle"
@@ -248,10 +248,10 @@
 			options={[{ value: 'MINIMAL', label: 'Minimal', desc: 'Omit comments unless requested' }, { value: 'STANDARD', label: 'Standard', desc: 'Default code formatting' }, { value: 'VERBOSE', label: 'Verbose', desc: 'Include thorough comments' }]}
 			onchange={(value) => handleCodeStyleChange(value as CodeStyle)}
 		/>
-		</fieldset>
+		</section>
 
-		<fieldset class="settings-section">
-			<legend class="section-label">Response language</legend>
+		<section class="settings-section">
+			<h2 class="section-label">Response language</h2>
 			<p class="section-description">Preferred language for AI responses (IETF tag).</p>
 			<input
 				type="text"
@@ -261,7 +261,7 @@
 				oninput={handleLanguageInput}
 				aria-label="Response language"
 			/>
-		</fieldset>
+		</section>
 
 		<div class="reset-section">
 			<button type="button" class="reset-link" onclick={handleReset}>Reset to defaults</button>
@@ -318,6 +318,7 @@
 		margin: 0;
 		display: flex;
 		flex-direction: column;
+		min-width: 0;
 		gap: var(--space-2);
 	}
 

@@ -56,8 +56,8 @@
 </script>
 
 <div class="accessibility-settings">
-	<fieldset class="settings-section">
-		<legend class="section-label">Reduced motion</legend>
+	<section class="settings-section">
+		<h2 class="section-label">Reduced motion</h2>
 		<p class="section-description">
 			Control whether animations and transitions are shown throughout the interface.
 		</p>
@@ -69,10 +69,10 @@
 			onchange={(value) => handleMotionChange(value as MotionPreference)}
 		/>
 		<p class="status-text" role="status" aria-live="polite">{motionStatusText}</p>
-	</fieldset>
+	</section>
 
-	<fieldset class="settings-section">
-		<legend class="section-label">Font size</legend>
+	<section class="settings-section">
+		<h2 class="section-label">Font size</h2>
 		<p class="section-description">
 			Adjust the text size across the entire interface. This scales all elements proportionally.
 		</p>
@@ -86,7 +86,7 @@
 		<p class="note-text">
 			Font size changes take effect immediately and affect the entire application interface.
 		</p>
-	</fieldset>
+	</section>
 
 	<div class="reset-section">
 		<button type="button" class="reset-link" onclick={handleReset}>Reset to defaults</button>
@@ -116,6 +116,7 @@
 		margin: 0;
 		display: flex;
 		flex-direction: column;
+		min-width: 0;
 		gap: var(--space-2);
 	}
 

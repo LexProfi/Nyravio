@@ -48,7 +48,7 @@ describe('SettingsRadioGroup', () => {
 		expect(onchange).toHaveBeenCalledWith('manual');
 	});
 
-	it('hides decorative selection indicators from assistive technology', () => {
+	it('uses the real, visible radio as its only selection indicator', () => {
 		const { container } = render(SettingsRadioGroup, {
 			name: 'example',
 			label: 'Selection mode',
@@ -56,7 +56,10 @@ describe('SettingsRadioGroup', () => {
 			options,
 			onchange: vi.fn()
 		});
-		expect(container.querySelectorAll('.radio-indicator[aria-hidden="true"]')).toHaveLength(2);
+		const indicators = container.querySelectorAll('input.radio-indicator[type="radio"]');
+		expect(indicators).toHaveLength(2);
+		expect(container.querySelector('.radio-option input[style*="position: absolute"]')).toBeNull();
+		expect(container.querySelectorAll('.radio-option > span.radio-indicator')).toHaveLength(0);
 		expect((screen.getByRole('radio', { name: /Manual/ }) as HTMLInputElement).checked).toBe(true);
 	});
 });

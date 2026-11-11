@@ -31,18 +31,20 @@
 
 <div class="radio-group" role="radiogroup" aria-label={label}>
 	{#each options as option (option.value)}
-		<label class="radio-option" class:selected={value === option.value}>
+		<label class="radio-option">
 			<input
+				class="radio-indicator"
 				type="radio"
 				{name}
 				value={option.value}
 				checked={value === option.value}
 				onchange={() => onchange(option.value)}
 			/>
-			<span class="radio-indicator" aria-hidden="true"></span>
 			<span class="radio-content">
 				<span class="radio-label">{option.label}</span>
-				{#if option.desc}<span class="radio-desc">{option.desc}</span>{/if}
+				{#if option.desc}
+					<span class="radio-desc">{option.desc}</span>
+				{/if}
 			</span>
 		</label>
 	{/each}
@@ -50,15 +52,17 @@
 
 <style>
 	.radio-group {
-		display: flex;
-		flex-direction: column;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-1_5);
+		min-width: 0;
 	}
 
 	.radio-option {
 		display: flex;
 		align-items: flex-start;
 		gap: var(--space-3);
+		min-width: 0;
 		min-height: var(--space-11);
 		padding: var(--space-2_5) var(--space-3);
 		border: 1px solid var(--color-border-subtle);
@@ -75,48 +79,36 @@
 		background: var(--color-state-hover-bg);
 	}
 
-	.radio-option.selected {
+	.radio-option:has(.radio-indicator:checked) {
 		border-color: var(--color-accent-subtle-border);
 		background: var(--color-accent-subtle-bg);
 	}
 
-	.radio-option input[type='radio'] {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		padding: 0;
-		margin: -1px;
-		overflow: hidden;
-		clip: rect(0, 0, 0, 0);
-		white-space: nowrap;
-		border: 0;
-	}
-
-	.radio-option:has(input:focus-visible) {
-		outline: 2px solid var(--color-border-focus);
-		outline-offset: 2px;
-	}
-
+	/* The actual native radio is visible and remains in normal flow.
+	   No off-screen focus target or duplicate visual selection state. */
 	.radio-indicator {
-		flex-shrink: 0;
+		appearance: none;
+		-webkit-appearance: none;
+		flex: 0 0 var(--space-4);
 		width: var(--space-4);
 		height: var(--space-4);
+		margin: var(--space-0_5) 0 0;
+		padding: 0;
+		border: 2px solid var(--color-border-strong);
 		border-radius: var(--radius-full);
-		border: 2px solid var(--color-border-default);
-		margin-top: var(--space-0_5);
-		position: relative;
+		background: var(--color-surface-elevated);
+		cursor: pointer;
 	}
 
-	.radio-option.selected .radio-indicator {
+	.radio-indicator:checked {
 		border-color: var(--color-accent-emphasis);
+		background: var(--color-accent-emphasis);
+		box-shadow: inset 0 0 0 3px var(--color-surface-elevated);
 	}
 
-	.radio-option.selected .radio-indicator::after {
-		content: '';
-		position: absolute;
-		inset: 3px;
-		border-radius: var(--radius-full);
-		background: var(--color-accent-emphasis);
+	.radio-option:has(.radio-indicator:focus-visible) {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 2px;
 	}
 
 	.radio-content {
@@ -139,6 +131,8 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.radio-option { transition: none; }
+		.radio-option {
+			transition: none;
+		}
 	}
 </style>

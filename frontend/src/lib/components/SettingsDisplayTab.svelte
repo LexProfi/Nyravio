@@ -62,8 +62,8 @@
 </script>
 
 <div class="display-settings">
-	<fieldset class="settings-section">
-		<legend class="section-label">Theme</legend>
+	<section class="settings-section">
+		<h2 class="section-label">Theme</h2>
 		<p class="section-description">Choose the visual appearance of the interface.</p>
 		<SettingsRadioGroup
 			name="theme"
@@ -72,10 +72,10 @@
 			options={[{ value: 'light', label: 'Light', desc: 'Bright interface for well-lit environments' }, { value: 'dark', label: 'Dark', desc: 'Reduced brightness for low-light use' }, { value: 'system', label: 'System', desc: 'Follow your operating system setting' }]}
 			onchange={(value) => handleThemeChange(value as ThemePreference)}
 		/>
-	</fieldset>
+	</section>
 
-	<fieldset class="settings-section">
-		<legend class="section-label">Timestamp format</legend>
+	<section class="settings-section">
+		<h2 class="section-label">Timestamp format</h2>
 		<p class="section-description">How timestamps are displayed throughout the interface.</p>
 		<SettingsRadioGroup
 			name="timestampFormat"
@@ -87,10 +87,10 @@
 		<p class="preview-text" role="status" aria-live="polite">
 			Preview: <time datetime={previewDate.toISOString()}>{timestampPreview}</time>
 		</p>
-	</fieldset>
+	</section>
 
-	<fieldset class="settings-section">
-		<legend class="section-label">Sidebar default</legend>
+	<section class="settings-section">
+		<h2 class="section-label">Sidebar default</h2>
 		<p class="section-description">Initial sidebar state on desktop when starting a new session.</p>
 		<SettingsRadioGroup
 			name="sidebarDefault"
@@ -100,10 +100,10 @@
 			onchange={(value) => handleSidebarChange(value as SidebarDefault)}
 		/>
 		<p class="note-text">You can always toggle the sidebar during a session.</p>
-	</fieldset>
+	</section>
 
-	<fieldset class="settings-section">
-		<legend class="section-label">Setup</legend>
+	<section class="settings-section">
+		<h2 class="section-label">Setup</h2>
 		<p class="section-description">Restart the initial setup wizard to review key settings.</p>
 		<div class="setup-action">
 			<Button
@@ -117,7 +117,7 @@
 				Restart onboarding
 			</Button>
 		</div>
-	</fieldset>
+	</section>
 
 	<div class="reset-section">
 		<button type="button" class="reset-link" onclick={handleReset}>Reset to defaults</button>
@@ -147,6 +147,7 @@
 		margin: 0;
 		display: flex;
 		flex-direction: column;
+		min-width: 0;
 		gap: var(--space-2);
 	}
 
