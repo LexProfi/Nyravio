@@ -311,8 +311,8 @@
 <style>
 	.message-actions {
 		position: absolute;
-		top: var(--space-1);
-		right: var(--space-1);
+		bottom: calc(-1 * var(--space-5));
+		right: var(--space-2);
 		display: flex;
 		gap: var(--space-1);
 		opacity: 0;
@@ -386,7 +386,9 @@
 			pointer-events: auto;
 			position: relative;
 			top: auto;
+			bottom: auto;
 			right: auto;
+			justify-content: flex-end;
 		}
 	}
 </style>

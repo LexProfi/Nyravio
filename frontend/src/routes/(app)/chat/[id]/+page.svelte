@@ -474,7 +474,7 @@
 								<div class="empty-state">Send a message to start the conversation</div>
 							{/if}
 							{#each chatStore.messages as message, msgIdx (message.id)}
-								<div class="message-row" in:messageTransition>
+								<div class="message-row message-row--chat" in:messageTransition>
 									<ChatMessage
 										{message}
 										artifacts={artifactStore.getArtifactsForMessage(message.id)}
@@ -493,7 +493,7 @@
 								</div>
 							{/each}
 							{#if chatStore.isStreaming}
-								<div class="message-row" in:messageTransition>
+								<div class="message-row message-row--chat" in:messageTransition>
 									<ChatMessage
 										isStreaming={true}
 										streamingContent={chatStore.streamingContent}
@@ -752,6 +752,10 @@
 		min-width: 0;
 	}
 
+	.message-row--chat {
+		padding-bottom: var(--space-4);
+	}
+
 	.empty-state {
 		flex: 1;
 		display: flex;
@@ -782,6 +786,12 @@
 		min-width: 0;
 		margin: 0 auto;
 		padding: 0 var(--space-4);
+	}
+
+	@media (hover: none) {
+		.message-row--chat {
+			padding-bottom: 0;
+		}
 	}
 
 	@media (max-width: 767px) {

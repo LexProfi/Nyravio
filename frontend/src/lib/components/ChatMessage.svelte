@@ -195,19 +195,6 @@
 </script>
 
 <div class="chat-message" class:user={isUser} class:assistant={!isUser}>
-	{#if displayContent && !isStreaming && message && !readonly}
-		<MessageActions
-			content={message.content}
-			messageId={message.id}
-			threadId={message.threadId}
-			role={isUser ? 'user' : 'assistant'}
-			modelName={modelStore.displayLabel}
-			feedback={message.feedback ?? null}
-			onregenerate={!isUser ? () => onregenerate?.(message.id) : undefined}
-			onedit={isUser ? (content) => onedit?.(message.id, content) : undefined}
-		/>
-	{/if}
-
 	{#if thinkingContent}
 		<ThinkingBlock content={thinkingContent} {isStreaming} />
 	{/if}
@@ -294,6 +281,19 @@
 				<span class="edited-indicator" aria-label="Edited">(edited)</span>
 			{/if}
 		</div>
+	{/if}
+
+	{#if displayContent && !isStreaming && message && !readonly}
+		<MessageActions
+			content={message.content}
+			messageId={message.id}
+			threadId={message.threadId}
+			role={isUser ? 'user' : 'assistant'}
+			modelName={modelStore.displayLabel}
+			feedback={message.feedback ?? null}
+			onregenerate={!isUser ? () => onregenerate?.(message.id) : undefined}
+			onedit={isUser ? (content) => onedit?.(message.id, content) : undefined}
+		/>
 	{/if}
 </div>
 
@@ -516,6 +516,12 @@
 	.message-content :global(.chat-search-match-active) {
 		background: var(--color-search-match-active-bg);
 		color: var(--color-search-match-active-fg);
+	}
+
+	@media (hover: none) {
+		.chat-message.user {
+			min-width: min(7.5rem, 100%);
+		}
 	}
 
 	@media (max-width: 767px) {
