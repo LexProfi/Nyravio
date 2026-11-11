@@ -169,8 +169,10 @@ public class McpOAuthService {
             if (changed != 1) throw new IllegalArgumentException("OAuth state already consumed");
             return rows.getFirst();
         });
-        if (returnedIssuer != null && !returnedIssuer.isBlank()
-                && !pending.issuer().equals(returnedIssuer)) {
+        // RFC 9207 issuer identification is required by MCP 2026-07-28.
+        // Never redeem a code without binding it to the advertised issuer.
+        if (returnedIssuer == null || returnedIssuer.isBlank()
+                || !pending.issuer().equals(returnedIssuer)) {
             throw new IllegalStateException("OAuth authorization response issuer mismatch");
         }
         PersonalToolServer server = personal.findByIdAndTenantIdAndUserId(

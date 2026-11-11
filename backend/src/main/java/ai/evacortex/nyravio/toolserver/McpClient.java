@@ -376,6 +376,13 @@ public class McpClient {
 
         JsonNode structured = result.get("structuredContent");
         String resultType = result.path("resultType").asString(null);
+        if (resultType != null && !"complete".equals(resultType)) {
+            // MRTR input_required requires an interactive follow-up protocol.
+            // It is not a successful tool operation. The enclosing ledger
+            // conservatively records UNKNOWN after a remote call has started.
+            throw new McpTransportException(
+                    "MCP tool result requires unsupported multi-round-trip continuation");
+        }
         return new McpJsonRpc.ToolCallResult(
                 Collections.unmodifiableList(contentList), isError,
                 structured != null ? structured.deepCopy() : null,
