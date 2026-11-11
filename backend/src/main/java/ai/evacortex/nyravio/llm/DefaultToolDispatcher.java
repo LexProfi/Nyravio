@@ -314,11 +314,11 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                                 call.toolCallId(), call.name(),
                                 "External tool returned an error");
                     }
-                    String content =
-                            McpToolOutputLimiter.join(mcpResult.content());
+                    McpJsonRpc.ToolCallResult rich =
+                            McpToolOutputLimiter.boundedRich(mcpResult);
+                    String content = McpToolOutputLimiter.normalize(rich);
                     return new ToolCallResult.Success(
-                            call.toolCallId(), call.name(),
-                            content);
+                            call.toolCallId(), call.name(), content, rich);
                 })
                 .exceptionally(ex -> {
                     log.warn("External tool '{}' failed "
@@ -512,11 +512,11 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                                 call.toolCallId(), call.name(),
                                 "Personal tool returned an error");
                     }
-                    String content =
-                            McpToolOutputLimiter.join(mcpResult.content());
+                    McpJsonRpc.ToolCallResult rich =
+                            McpToolOutputLimiter.boundedRich(mcpResult);
+                    String content = McpToolOutputLimiter.normalize(rich);
                     return new ToolCallResult.Success(
-                            call.toolCallId(), call.name(),
-                            content);
+                            call.toolCallId(), call.name(), content, rich);
                 })
                 .exceptionally(ex -> {
                     log.warn("Personal tool '{}' failed "

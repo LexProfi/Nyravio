@@ -27,6 +27,73 @@ final class McpToolOutputLimiter {
 
     private McpToolOutputLimiter() {}
 
+    /**
+     * Text fallback used for chat history and text-only LLM tool channels.
+     * Images, audio and resources are represented by provenance/metadata,
+     * never their raw base64 payload or a fetched remote URL.
+     */
+    static String normalize(McpJsonRpc.ToolCallResult result) {
+        if (result == null) {
+            return "";
+        }
+        java.util.List<McpJsonRpc.ToolCallContent> blocks =
+                new java.util.ArrayList<>();
+        if (result.content() != null) {
+            for (McpJsonRpc.ToolCallContent block : result.content()) {
+                if (block == null) continue;
+                String type = block.type() != null ? block.type() : "text";
+                if ("text".equals(type)) {
+                    blocks.add(new McpJsonRpc.ToolCallContent(type, block.text()));
+                } else {
+                    var raw = block.raw();
+                    StringBuilder description = new StringBuilder("[MCP ");
+                    description.append(type).append(" content");
+                    if (raw != null) {
+                        var mime = raw.get("mimeType");
+                        if (mime != null && mime.isString()) {
+                            description.append(", MIME=").append(mime.asString());
+                        }
+                        var uri = raw.get("uri");
+                        if (uri != null && uri.isString()) {
+                            String value = uri.asString();
+                            if (value.length() <= 512) {
+                                description.append(", uri=").append(value);
+                            }
+                        }
+                    }
+                    description.append("]");
+                    blocks.add(new McpJsonRpc.ToolCallContent(type,
+                            description.toString()));
+                }
+            }
+        }
+        if (result.structuredContent() != null
+                && !result.structuredContent().isNull()) {
+            String structured = result.structuredContent().toString();
+            // Preserve structured content text when it fits; otherwise make
+            // the truncation explicit rather than generating invalid JSON.
+            blocks.add(new McpJsonRpc.ToolCallContent("structuredContent",
+                    structured));
+        }
+        return join(blocks);
+    }
+
+    /** Provider-native material is retained only within the byte-size cap. */
+    static McpJsonRpc.ToolCallResult boundedRich(
+            McpJsonRpc.ToolCallResult result) {
+        if (result == null) return null;
+        if (result.content() == null || result.content().size() > 64) {
+            throw new IllegalArgumentException("MCP content block count exceeded");
+        }
+        for (McpJsonRpc.ToolCallContent block : result.content()) {
+            if (block == null || block.raw() == null) continue;
+            if (block.raw().toString().length() > 1024 * 1024) {
+                throw new IllegalArgumentException("MCP content block size exceeded");
+            }
+        }
+        return result;
+    }
+
     static String join(List<McpJsonRpc.ToolCallContent> blocks) {
         if (blocks == null || blocks.isEmpty()) {
             return "";
