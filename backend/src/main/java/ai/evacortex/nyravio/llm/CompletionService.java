@@ -247,28 +247,37 @@ public class CompletionService {
             return withoutUntrustedRouting(request);
         }
 
-        // Try to find as registered model by ID
-        Optional<RegisteredModel> registered =
-                modelRepository.findByIdAndTenantId(modelId, tenantId);
-        if (registered.isEmpty()) {
-            // Also try by baseModelId for backwards compatibility
-            registered = modelRepository
-                    .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
-                            tenantId, modelId);
-        }
-        if (registered.isEmpty()) {
+        // If a tenant uses the registered-model catalogue, raw provider
+        // identifiers are not an authorization bypass. An apparently unknown
+        // ID must fail closed rather than select an arbitrary enabled route.
+        RequestMetadata principal = request.metadata();
+        List<RegisteredModel> tenantModels =
+                modelRepository.findAllByTenantIdAndDeletedFalse(tenantId);
+        if (tenantModels.isEmpty()) {
             return withoutUntrustedRouting(request);
         }
-
-        // Catalogue visibility is checked at use time, not just in the UI.
-        RequestMetadata principal = request.metadata();
         if (modelService == null || principal == null
                 || principal.userId() == null || principal.userId().isBlank()) {
             throw new ModelNotFoundException();
         }
         Role role = principal.role() != null ? principal.role() : Role.USER;
-        RegisteredModel model = modelService.getModel(
-                registered.get().getId(), tenantId, principal.userId(), role);
+        Optional<RegisteredModel> byId =
+                modelRepository.findByIdAndTenantId(modelId, tenantId);
+        RegisteredModel model;
+        if (byId.isPresent()) {
+            // getModel checks deleted and all PRIVATE/GROUP/OPERATOR policies.
+            model = modelService.getModel(
+                    modelId, tenantId, principal.userId(), role);
+        } else {
+            // A baseModelId may be shared by several registered records.
+            // Choose only among this user's visible records, never the
+            // globally first (possibly private) registered model.
+            model = modelService.listModels(
+                            tenantId, principal.userId(), role).stream()
+                    .filter(candidate -> modelId.equals(candidate.getBaseModelId()))
+                    .findFirst()
+                    .orElseThrow(ModelNotFoundException::new);
+        }
         String baseModelId = model.getBaseModelId() != null
                 ? model.getBaseModelId() : modelId;
 
