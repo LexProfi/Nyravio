@@ -86,7 +86,7 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                 filterByKnowledgeMode(
                         registry.toolDefinitions(), route, request),
                 route);
-        List<ToolDefinition> external = loadExternalTools(route);
+        List<ToolDefinition> external = loadExternalTools(route, request);
         List<ToolDefinition> personal = loadPersonalTools(
                 route, request);
         // Client-supplied definitions are not server-granted capabilities.
@@ -172,10 +172,11 @@ public class ToolInjectionPipelineStage implements PipelineStage {
     }
 
     private List<ToolDefinition> loadExternalTools(
-            ProviderRoute route) {
+            ProviderRoute route, ChatCompletionRequest request) {
         try {
             return externalToolRegistry.getToolDefinitions(
-                    route.tenantId());
+                    route.tenantId(),
+                    request.metadata() != null ? request.metadata().userId() : null);
         } catch (Exception e) {
             log.warn("Failed to load external tools "
                     + "(tenant={}): {}",

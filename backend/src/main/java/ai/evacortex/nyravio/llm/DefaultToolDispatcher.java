@@ -134,7 +134,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
 
         Optional<McpClient> clientOpt =
                 externalToolRegistry.resolveClient(
-                        context.tenantId(),
+                        context.tenantId(), context.userId(),
                         parsed.serverPrefix());
 
         if (clientOpt.isEmpty()) {

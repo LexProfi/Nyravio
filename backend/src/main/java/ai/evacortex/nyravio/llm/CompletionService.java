@@ -16,6 +16,9 @@ package ai.evacortex.nyravio.llm;
 
 import ai.evacortex.nyravio.agent.AgentOrchestrationConfig;
 import ai.evacortex.nyravio.agent.AgentTaskOrchestrator;
+import ai.evacortex.nyravio.identity.Role;
+import ai.evacortex.nyravio.model.ModelNotFoundException;
+import ai.evacortex.nyravio.model.ModelService;
 import ai.evacortex.nyravio.model.ModelRepository;
 import ai.evacortex.nyravio.model.RegisteredModel;
 import ai.evacortex.nyravio.tenant.TenantContext;
@@ -56,6 +59,7 @@ public class CompletionService {
     private final AgentTaskOrchestrator agentOrchestrator;
     private final AgentOrchestrationConfig agentConfig;
     private final ModelRepository modelRepository;
+    private final ModelService modelService;
     private final HttpClient httpClient;
 
     @Autowired
@@ -67,7 +71,8 @@ public class CompletionService {
                              ToolLoopOrchestrator orchestrator,
                              AgentTaskOrchestrator agentOrchestrator,
                              AgentOrchestrationConfig agentConfig,
-                             ModelRepository modelRepository) {
+                             ModelRepository modelRepository,
+                             ModelService modelService) {
         this.catalogueService = catalogueService;
         this.router = router;
         this.adapters = adapterList != null
@@ -80,11 +85,27 @@ public class CompletionService {
         this.agentOrchestrator = agentOrchestrator;
         this.agentConfig = agentConfig;
         this.modelRepository = modelRepository;
+        this.modelService = modelService;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
                 .build();
         log.info("CompletionService initialized with {} adapter(s): {}",
                 adapters.size(), adapters.keySet());
+    }
+
+    // Kept for legacy manually-instantiated tests and callers.
+    public CompletionService(ProviderCatalogueService catalogueService,
+                             LlmRouter router,
+                             List<LlmAdapter> adapterList,
+                             ProviderAuthenticator authenticator,
+                             PromptPipeline pipeline,
+                             ToolLoopOrchestrator orchestrator,
+                             AgentTaskOrchestrator agentOrchestrator,
+                             AgentOrchestrationConfig agentConfig,
+                             ModelRepository modelRepository) {
+        this(catalogueService, router, adapterList, authenticator,
+                pipeline, orchestrator, agentOrchestrator, agentConfig,
+                modelRepository, (ModelService) null);
     }
 
     CompletionService(ProviderCatalogueService catalogueService,
@@ -109,6 +130,7 @@ public class CompletionService {
         this.agentOrchestrator = agentOrchestrator;
         this.agentConfig = agentConfig;
         this.modelRepository = modelRepository;
+        this.modelService = null;
         this.httpClient = httpClient;
         log.info("CompletionService initialized with {} adapter(s): {}",
                 adapters.size(), adapters.keySet());
@@ -221,11 +243,8 @@ public class CompletionService {
             List<ProviderConnection> catalogue,
             String tenantId) {
         String modelId = request.modelIdentifier();
-        if (modelId == null || modelId.isBlank()) {
-            return request;
-        }
-        if (modelRepository == null) {
-            return request;
+        if (modelId == null || modelId.isBlank() || modelRepository == null) {
+            return withoutUntrustedRouting(request);
         }
 
         // Try to find as registered model by ID
@@ -238,31 +257,41 @@ public class CompletionService {
                             tenantId, modelId);
         }
         if (registered.isEmpty()) {
-            return request;
+            return withoutUntrustedRouting(request);
         }
 
-        RegisteredModel model = registered.get();
+        // Catalogue visibility is checked at use time, not just in the UI.
+        RequestMetadata principal = request.metadata();
+        if (modelService == null || principal == null
+                || principal.userId() == null || principal.userId().isBlank()) {
+            throw new ModelNotFoundException();
+        }
+        Role role = principal.role() != null ? principal.role() : Role.USER;
+        RegisteredModel model = modelService.getModel(
+                registered.get().getId(), tenantId, principal.userId(), role);
         String baseModelId = model.getBaseModelId() != null
                 ? model.getBaseModelId() : modelId;
 
         // Build authoritative routing hints from model's provider connection
-        RoutingHints hints = request.routingHints();
+        RoutingHints hints = null;
         if (model.getProviderConnectionId() != null) {
             try {
                 int connectionIndex =
                         Integer.parseInt(model.getProviderConnectionId());
                 ProviderConnection matched = catalogue.stream()
+                        .filter(ProviderConnection::enabled)
                         .filter(c -> c.connectionIndex() == connectionIndex)
                         .findFirst()
                         .orElse(null);
                 if (matched != null) {
                     hints = new RoutingHints(
                             connectionIndex, matched.providerType(),
-                            hints != null && hints.localFirst(),
-                            hints == null || hints.supportsStreaming());
+                            false, true);
+                } else {
+                    throw new NoProviderConfiguredException(baseModelId);
                 }
-            } catch (NumberFormatException ignored) {
-                // providerConnectionId is not a numeric index
+            } catch (NumberFormatException invalidConnection) {
+                throw new NoProviderConfiguredException(baseModelId);
             }
         }
 
@@ -278,9 +307,22 @@ public class CompletionService {
                 request.tools(),
                 request.responseFormat(),
                 request.thinkingBudget(),
-                hints != null ? hints : request.routingHints(),
+                hints,
                 request.metadata(),
                 java.util.Map.copyOf(safeAux));
+    }
+
+    private static ChatCompletionRequest withoutUntrustedRouting(
+            ChatCompletionRequest request) {
+        if (request.routingHints() == null) {
+            return request;
+        }
+        return new ChatCompletionRequest(
+                request.modelIdentifier(), request.messages(), request.streaming(),
+                request.samplingParameters(), request.maxOutputTokens(),
+                request.tools(), request.responseFormat(),
+                request.thinkingBudget(), null, request.metadata(),
+                request.auxiliaryFields());
     }
 
     private static boolean isAgentMode(ChatCompletionRequest request) {

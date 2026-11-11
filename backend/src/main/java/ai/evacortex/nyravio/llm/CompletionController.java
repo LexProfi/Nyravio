@@ -343,10 +343,11 @@ public class CompletionController {
 
         List<ToolDefinition> tools = mapTools(body.tools());
 
-        RoutingHints hints = extractRoutingHints(body);
+        // Client model_item is presentation metadata, never a provider credential.
+        RoutingHints hints = null;
 
         RequestMetadata metadata = new RequestMetadata(
-                claims.subject(), verifiedProjectId, correlationId);
+                claims.subject(), verifiedProjectId, correlationId, claims.role());
 
         Map<String, String> auxiliaryFields = null;
         if (body.chatId() != null || body.sessionId() != null
