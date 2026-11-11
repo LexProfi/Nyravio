@@ -14,7 +14,7 @@
  */
 
 export type ToolServerProtocol = 'STRUCTURED' | 'DECLARATIVE';
-export type AuthStrategy = 'BEARER_TOKEN' | 'CUSTOM_HEADER' | 'NONE';
+export type AuthStrategy = 'BEARER_TOKEN' | 'CUSTOM_HEADER' | 'MCP_OAUTH' | 'NONE';
 
 export interface PersonalToolServerRequest {
 	displayName: string;
