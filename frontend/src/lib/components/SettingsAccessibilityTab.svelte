@@ -65,7 +65,11 @@
 			name="reducedMotion"
 			label="Reduced motion"
 			value={reducedMotionStore.preference}
-			options={[{ value: 'auto', label: 'Auto', desc: 'Follow your operating system preference' }, { value: 'reduce', label: 'Always reduce', desc: 'Minimize all animations and transitions' }, { value: 'no-preference', label: 'Never reduce', desc: 'Keep all animations enabled' }]}
+			options={[
+				{ value: 'auto', label: 'Auto', desc: 'Follow your operating system preference' },
+				{ value: 'reduce', label: 'Always reduce', desc: 'Minimize all animations and transitions' },
+				{ value: 'no-preference', label: 'Never reduce', desc: 'Keep all animations enabled' }
+			]}
 			onchange={(value) => handleMotionChange(value as MotionPreference)}
 		/>
 		<p class="status-text" role="status" aria-live="polite">{motionStatusText}</p>
@@ -80,7 +84,12 @@
 			name="fontScale"
 			label="Font size"
 			value={fontScaleStore.scale}
-			options={[{ value: 'small', label: 'Small', desc: '87.5% — compact view' }, { value: 'medium', label: 'Medium', desc: '100% — default size' }, { value: 'large', label: 'Large', desc: '125% — increased readability' }, { value: 'extra-large', label: 'Extra large', desc: '150% — maximum readability' }]}
+			options={[
+				{ value: 'small', label: 'Small', desc: '87.5% — compact view' },
+				{ value: 'medium', label: 'Medium', desc: '100% — default size' },
+				{ value: 'large', label: 'Large', desc: '125% — increased readability' },
+				{ value: 'extra-large', label: 'Extra large', desc: '150% — maximum readability' }
+			]}
 			onchange={(value) => handleFontScaleChange(value as FontScale)}
 		/>
 		<p class="note-text">

@@ -69,7 +69,11 @@
 			name="theme"
 			label="Theme"
 			value={themeStore.preference}
-			options={[{ value: 'light', label: 'Light', desc: 'Bright interface for well-lit environments' }, { value: 'dark', label: 'Dark', desc: 'Reduced brightness for low-light use' }, { value: 'system', label: 'System', desc: 'Follow your operating system setting' }]}
+			options={[
+				{ value: 'light', label: 'Light', desc: 'Bright interface for well-lit environments' },
+				{ value: 'dark', label: 'Dark', desc: 'Reduced brightness for low-light use' },
+				{ value: 'system', label: 'System', desc: 'Follow your operating system setting' }
+			]}
 			onchange={(value) => handleThemeChange(value as ThemePreference)}
 		/>
 	</section>
@@ -81,7 +85,10 @@
 			name="timestampFormat"
 			label="Timestamp format"
 			value={displaySettingsStore.timestampFormat}
-			options={[{ value: 'relative', label: 'Relative', desc: 'e.g., "5 minutes ago", "yesterday"' }, { value: 'absolute', label: 'Absolute', desc: 'Full date and time in your locale' }]}
+			options={[
+				{ value: 'relative', label: 'Relative', desc: 'e.g., "5 minutes ago", "yesterday"' },
+				{ value: 'absolute', label: 'Absolute', desc: 'Full date and time in your locale' }
+			]}
 			onchange={(value) => handleTimestampChange(value as TimestampFormat)}
 		/>
 		<p class="preview-text" role="status" aria-live="polite">
@@ -96,7 +103,10 @@
 			name="sidebarDefault"
 			label="Sidebar default"
 			value={displaySettingsStore.sidebarDefault}
-			options={[{ value: 'expanded', label: 'Expanded', desc: 'Sidebar opens automatically on wide screens' }, { value: 'collapsed', label: 'Collapsed', desc: 'Sidebar starts closed, open manually' }]}
+			options={[
+				{ value: 'expanded', label: 'Expanded', desc: 'Sidebar opens automatically on wide screens' },
+				{ value: 'collapsed', label: 'Collapsed', desc: 'Sidebar starts closed, open manually' }
+			]}
 			onchange={(value) => handleSidebarChange(value as SidebarDefault)}
 		/>
 		<p class="note-text">You can always toggle the sidebar during a session.</p>

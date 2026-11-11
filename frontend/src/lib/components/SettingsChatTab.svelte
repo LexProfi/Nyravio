@@ -218,36 +218,48 @@
 			<h2 class="section-label">Verbosity</h2>
 			<p class="section-description">How detailed should responses be?</p>
 			<SettingsRadioGroup
-			name="verbosity"
-			label="Verbosity"
-			value={prefs.verbosity ?? 'BALANCED'}
-			options={[{ value: 'CONCISE', label: 'Concise', desc: 'Short, to-the-point responses' }, { value: 'BALANCED', label: 'Balanced', desc: 'Default level of detail' }, { value: 'DETAILED', label: 'Detailed', desc: 'Thorough explanations and examples' }]}
-			onchange={(value) => handleVerbosityChange(value as Verbosity)}
-		/>
+				name="verbosity"
+				label="Verbosity"
+				value={prefs.verbosity ?? 'BALANCED'}
+				options={[
+					{ value: 'CONCISE', label: 'Concise', desc: 'Short, to-the-point responses' },
+					{ value: 'BALANCED', label: 'Balanced', desc: 'Default level of detail' },
+					{ value: 'DETAILED', label: 'Detailed', desc: 'Thorough explanations and examples' }
+				]}
+				onchange={(value) => handleVerbosityChange(value as Verbosity)}
+			/>
 		</section>
 
 		<section class="settings-section">
 			<h2 class="section-label">Formality</h2>
 			<p class="section-description">What tone should the AI use?</p>
 			<SettingsRadioGroup
-			name="formality"
-			label="Formality"
-			value={prefs.formality ?? 'NEUTRAL'}
-			options={[{ value: 'CASUAL', label: 'Casual', desc: 'Conversational and friendly' }, { value: 'NEUTRAL', label: 'Neutral', desc: 'Default natural tone' }, { value: 'FORMAL', label: 'Formal', desc: 'Professional and structured' }]}
-			onchange={(value) => handleFormalityChange(value as Formality)}
-		/>
+				name="formality"
+				label="Formality"
+				value={prefs.formality ?? 'NEUTRAL'}
+				options={[
+					{ value: 'CASUAL', label: 'Casual', desc: 'Conversational and friendly' },
+					{ value: 'NEUTRAL', label: 'Neutral', desc: 'Default natural tone' },
+					{ value: 'FORMAL', label: 'Formal', desc: 'Professional and structured' }
+				]}
+				onchange={(value) => handleFormalityChange(value as Formality)}
+			/>
 		</section>
 
 		<section class="settings-section">
 			<h2 class="section-label">Code style</h2>
 			<p class="section-description">How should code responses be formatted?</p>
 			<SettingsRadioGroup
-			name="codeStyle"
-			label="Code style"
-			value={prefs.codeStyle ?? 'STANDARD'}
-			options={[{ value: 'MINIMAL', label: 'Minimal', desc: 'Omit comments unless requested' }, { value: 'STANDARD', label: 'Standard', desc: 'Default code formatting' }, { value: 'VERBOSE', label: 'Verbose', desc: 'Include thorough comments' }]}
-			onchange={(value) => handleCodeStyleChange(value as CodeStyle)}
-		/>
+				name="codeStyle"
+				label="Code style"
+				value={prefs.codeStyle ?? 'STANDARD'}
+				options={[
+					{ value: 'MINIMAL', label: 'Minimal', desc: 'Omit comments unless requested' },
+					{ value: 'STANDARD', label: 'Standard', desc: 'Default code formatting' },
+					{ value: 'VERBOSE', label: 'Verbose', desc: 'Include thorough comments' }
+				]}
+				onchange={(value) => handleCodeStyleChange(value as CodeStyle)}
+			/>
 		</section>
 
 		<section class="settings-section">
