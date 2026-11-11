@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.toolserver;
 
 import ai.evacortex.nyravio.llm.AuthStrategy;
 import java.io.BufferedReader;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -49,6 +50,7 @@ class McpTransport {
     private static final String DATA_PREFIX = "data: ";
     private static final int HTTP_ERROR_THRESHOLD = 400;
     private static final int ERROR_BODY_MAX_BYTES = 2048;
+    private static final long MAX_RESPONSE_BYTES = 2L * 1024 * 1024;
     private static final String DEFAULT_CUSTOM_HEADER = "X-Api-Key";
     private static final int UNKNOWN_ERROR_CODE = -1;
     private static final String UNKNOWN_ERROR_MESSAGE = "Unknown error";
@@ -229,7 +231,7 @@ class McpTransport {
         if (contentType.contains(TEXT_EVENT_STREAM)) {
             return parseSseResponse(response.body(), requestId);
         }
-        return parseJsonResponse(response.body());
+        return parseJsonResponse(response.body(), requestId);
     }
 
     private void extractSessionId(
@@ -239,9 +241,10 @@ class McpTransport {
                 .ifPresent(sid -> sessionId = sid);
     }
 
-    private JsonNode parseJsonResponse(InputStream body) {
-        try (body) {
-            JsonNode root = objectMapper.readTree(body);
+    private JsonNode parseJsonResponse(InputStream body, String requestId) {
+        try (InputStream limited = bounded(body)) {
+            JsonNode root = objectMapper.readTree(limited);
+            verifyRpcEnvelope(root, requestId);
             return extractResult(root);
         } catch (McpTransportException e) {
             throw e;
@@ -255,27 +258,33 @@ class McpTransport {
     private JsonNode parseSseResponse(InputStream body,
                                       String requestId) {
         try (BufferedReader reader = new BufferedReader(
-                new InputStreamReader(body,
+                new InputStreamReader(bounded(body),
                         StandardCharsets.UTF_8))) {
             String line;
+            StringBuilder data = new StringBuilder();
             while ((line = reader.readLine()) != null) {
                 if (line.isEmpty()) {
+                    JsonNode matched = parseSseEvent(data, requestId);
+                    if (matched != null) {
+                        return matched;
+                    }
+                    data.setLength(0);
                     continue;
                 }
-                if (!line.startsWith(DATA_PREFIX)) {
-                    continue;
+                if (line.startsWith("data:")) {
+                    // Each SSE data field is separated by a newline.
+                    // The optional single space after the colon is omitted.
+                    if (!data.isEmpty()) {
+                        data.append('\n');
+                    }
+                    String payload = line.substring("data:".length());
+                    data.append(payload.startsWith(" ")
+                            ? payload.substring(1) : payload);
                 }
-                String payload =
-                        line.substring(DATA_PREFIX.length()).trim();
-                if (payload.isEmpty()) {
-                    continue;
-                }
-                JsonNode event = objectMapper.readTree(payload);
-                JsonNode eventId = event.get(McpJsonRpc.FIELD_ID);
-                if (eventId != null
-                        && requestId.equals(eventId.asString())) {
-                    return extractResult(event);
-                }
+            }
+            JsonNode last = parseSseEvent(data, requestId);
+            if (last != null) {
+                return last;
             }
             throw new McpTransportException(
                     "No matching JSON-RPC response in SSE stream "
@@ -287,6 +296,58 @@ class McpTransport {
                     "Failed to parse SSE response: "
                             + e.getMessage(), e);
         }
+    }
+
+    private JsonNode parseSseEvent(StringBuilder data, String requestId)
+            throws java.io.IOException {
+        if (data.isEmpty()) {
+            return null;
+        }
+        JsonNode event = objectMapper.readTree(data.toString());
+        JsonNode eventId = event.get(McpJsonRpc.FIELD_ID);
+        if (eventId == null || !requestId.equals(eventId.asString())) {
+            // Notifications and progress events are not the response.
+            return null;
+        }
+        verifyRpcEnvelope(event, requestId);
+        return extractResult(event);
+    }
+
+    private void verifyRpcEnvelope(JsonNode root, String requestId) {
+        if (root == null || !root.isObject()
+                || !McpJsonRpc.VERSION.equals(
+                        root.path(McpJsonRpc.FIELD_JSONRPC).asString(""))
+                || !requestId.equals(
+                        root.path(McpJsonRpc.FIELD_ID).asString(""))) {
+            throw new McpTransportException(
+                    "Invalid or mismatched MCP JSON-RPC response");
+        }
+    }
+
+    /** Applies the byte bound before JSON parsing or SSE line buffering. */
+    private static InputStream bounded(InputStream stream) {
+        return new FilterInputStream(stream) {
+            private long received;
+
+            @Override
+            public int read() throws IOException {
+                int result = super.read();
+                if (result >= 0 && ++received > MAX_RESPONSE_BYTES) {
+                    throw new IOException("MCP response exceeds byte limit");
+                }
+                return result;
+            }
+
+            @Override
+            public int read(byte[] data, int offset, int length)
+                    throws IOException {
+                int result = in.read(data, offset, length);
+                if (result > 0 && (received += result) > MAX_RESPONSE_BYTES) {
+                    throw new IOException("MCP response exceeds byte limit");
+                }
+                return result;
+            }
+        };
     }
 
     private JsonNode extractResult(JsonNode rpcResponse) {
