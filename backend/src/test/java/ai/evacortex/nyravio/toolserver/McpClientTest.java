@@ -127,7 +127,7 @@ class McpClientTest {
         when(transport.sendRequest(eq("initialize"), any(), any()))
                 .thenReturn(CompletableFuture.completedFuture(invalid));
         assertThatThrownBy(() -> client.initialize().join())
-                .hasRootCauseInstanceOf(McpTransportException.class);
+                .hasCauseInstanceOf(McpTransportException.class);
         assertThat(client.isInitialized()).isFalse();
         verify(transport, never()).sendNotification(any(), any());
     }
