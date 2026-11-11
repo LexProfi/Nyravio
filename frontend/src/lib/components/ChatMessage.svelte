@@ -520,7 +520,7 @@
 
 	@media (hover: none) {
 		.chat-message.user {
-			min-width: min(7.5rem, 100%);
+			min-width: min(8rem, 100%);
 		}
 	}
 
