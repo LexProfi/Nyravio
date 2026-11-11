@@ -98,8 +98,9 @@ class McpTransportTest {
         JsonNode sent = objectMapper.readTree(extractRequestBody(request));
         JsonNode requestId = sent.get("id");
         if (requestId != null) {
-            raw = raw.replace("\\"id\\":\\"1\\"",
-                    "\\"id\\":\\"" + requestId.asString() + "\\"");
+            String placeholder = "\"id\":\"1\"";
+            String correlated = "\"id\":\"" + requestId.asString() + "\"";
+            raw = raw.replace(placeholder, correlated);
         }
         HttpResponse<InputStream> response = mock(HttpResponse.class);
         when(response.statusCode()).thenReturn(original.statusCode());
