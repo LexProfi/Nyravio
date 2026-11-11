@@ -546,10 +546,20 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             // injects the authoritative ledger on the production path.
             return operation.get();
         }
+        final ExecutionControl.Permit permit;
+        try {
+            permit = context.executionControl() != null
+                    ? context.executionControl().reserveOperation(1) : null;
+        } catch (RuntimeException budgetExceeded) {
+            executionLedger.recordDenied(context, call, "RESOURCE_BUDGET");
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(), "Tool execution resource budget exhausted"));
+        }
         final ToolExecutionLedger.Reservation reservation;
         try {
             reservation = executionLedger.reserve(context, call);
             if (!reservation.created()) {
+                if (permit != null) permit.close();
                 return CompletableFuture.completedFuture(new ToolCallResult.Failure(
                         call.toolCallId(), call.name(),
                         "Tool command already recorded (" + reservation.state()
@@ -558,10 +568,12 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             if (context.executionControl() != null
                     && !context.executionControl().isActive()) {
                 executionLedger.markCancelledBeforeDispatch(context, call, reservation);
+                if (permit != null) permit.close();
                 return CompletableFuture.completedFuture(new ToolCallResult.Failure(
                         call.toolCallId(), call.name(), "Tool execution cancelled"));
             }
             if (!executionLedger.markStarted(context, call, reservation)) {
+                if (permit != null) permit.close();
                 return CompletableFuture.completedFuture(new ToolCallResult.Failure(
                         call.toolCallId(), call.name(), "Tool command was not dispatched"));
             }
@@ -570,6 +582,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                         () -> executionLedger.markUnknown(context, call, reservation));
             }
         } catch (RuntimeException failedReservation) {
+            if (permit != null) permit.close();
             log.error("Failed to reserve durable tool execution for {}",
                     call.name(), failedReservation);
             return CompletableFuture.completedFuture(new ToolCallResult.Failure(
@@ -581,6 +594,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             started = operation.get();
         } catch (RuntimeException startFailure) {
             executionLedger.markUnknown(context, call, reservation);
+            if (permit != null) permit.close();
             return CompletableFuture.completedFuture(new ToolCallResult.Failure(
                     call.toolCallId(), call.name(), "UNKNOWN: tool command outcome cannot be determined"));
         }
@@ -591,11 +605,24 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     && (result instanceof ToolCallResult.Success
                         || result instanceof ToolCallResult.SideEffectAck)) {
                 executionLedger.markSucceeded(context, call, reservation);
+                if (result instanceof ToolCallResult.Success success
+                        && context.executionControl() != null
+                        && !context.executionControl().reserveResultBytes(
+                                success.content() != null
+                                    ? success.content().getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                                    : 0)) {
+                    return new ToolCallResult.Failure(call.toolCallId(), call.name(),
+                            "Request-wide tool result volume budget exceeded");
+                }
                 return result;
             }
             executionLedger.markUnknown(context, call, reservation);
             return new ToolCallResult.Failure(call.toolCallId(), call.name(),
                     "UNKNOWN: remote action may have completed. Verify external state before retrying.");
+        }).whenComplete((result, failure) -> {
+            if (permit != null) {
+                permit.close();
+            }
         });
     }
 
