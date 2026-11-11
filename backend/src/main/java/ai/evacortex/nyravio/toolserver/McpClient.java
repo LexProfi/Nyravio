@@ -255,7 +255,8 @@ public class McpClient {
 
     private CompletableFuture<List<McpJsonRpc.ToolInfo>>
             doListTools() {
-        return fetchAllTools(null, 0).thenApply(tools -> {
+        return fetchAllTools(null, 0, new java.util.concurrent.atomic.AtomicInteger())
+                .thenApply(tools -> {
             if (tools.size() > MAX_DISCOVERED_TOOLS) {
                 throw new McpTransportException("MCP tool discovery exceeds tool limit");
             }
@@ -268,7 +269,8 @@ public class McpClient {
     }
 
     private CompletableFuture<List<McpJsonRpc.ToolInfo>>
-            fetchAllTools(String cursor, int page) {
+            fetchAllTools(String cursor, int page,
+                          java.util.concurrent.atomic.AtomicInteger totalTools) {
         if (page >= MAX_PAGINATION_PAGES) {
             return CompletableFuture.failedFuture(
                     new McpTransportException(
@@ -286,12 +288,17 @@ public class McpClient {
                 .thenCompose(result -> {
                     List<McpJsonRpc.ToolInfo> tools =
                             parseToolList(result);
+                    if (totalTools.addAndGet(tools.size()) > MAX_DISCOVERED_TOOLS) {
+                        return CompletableFuture.failedFuture(
+                                new McpTransportException(
+                                        "MCP discovery exceeds maximum tool count"));
+                    }
                     JsonNode nextCursor =
                             result.get(FIELD_NEXT_CURSOR);
                     if (nextCursor != null && !nextCursor.isNull()
                             && !nextCursor.asString("").isEmpty()) {
                         return fetchAllTools(
-                                nextCursor.asString(), page + 1)
+                                nextCursor.asString(), page + 1, totalTools)
                                 .thenApply(more -> {
                                     List<McpJsonRpc.ToolInfo> all =
                                             new ArrayList<>(tools);
@@ -321,6 +328,7 @@ public class McpClient {
                     toolNode.path(FIELD_DESCRIPTION).asString("");
             JsonNode inputSchema = toolNode.get(FIELD_INPUT_SCHEMA);
             if (description.length() > MAX_TOOL_DESCRIPTION_CHARS
+                    || !McpSchemaPolicy.acceptable(inputSchema)
                     || inputSchema != null
                     && inputSchema.toString().length() > MAX_TOOL_SCHEMA_CHARS) {
                 log.warn("Skipping MCP tool with oversized metadata");
