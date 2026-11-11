@@ -16,6 +16,8 @@ package ai.evacortex.nyravio.toolserver;
 
 import ai.evacortex.nyravio.identity.TokenClaims;
 import jakarta.servlet.http.HttpServletRequest;
+import ai.evacortex.nyravio.llm.ToolNameRouter;
+import org.springframework.beans.factory.annotation.Autowired;
 import java.util.List;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -31,9 +33,17 @@ import org.springframework.web.bind.annotation.RestController;
 public class ToolTrustController {
 
     private final ToolTrustService trustService;
+    private final PersonalToolRegistry personalRegistry;
+
+    @Autowired
+    public ToolTrustController(ToolTrustService trustService,
+                               PersonalToolRegistry personalRegistry) {
+        this.trustService = trustService;
+        this.personalRegistry = personalRegistry;
+    }
 
     public ToolTrustController(ToolTrustService trustService) {
-        this.trustService = trustService;
+        this(trustService, null);
     }
 
     @GetMapping
@@ -55,9 +65,19 @@ public class ToolTrustController {
             @RequestBody TrustLevelRequest body,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
+        if (!PersonalToolRegistry.isPersonalTool(qualifiedToolName)
+                || personalRegistry == null) {
+            throw new IllegalArgumentException("Trust can only be granted to active personal MCP tools");
+        }
+        ToolNameRouter.ParsedName parsed = ToolNameRouter.parse(qualifiedToolName);
+        String name = PersonalToolRegistry.extractServerName(parsed.serverPrefix());
+        String fingerprint = personalRegistry.fingerprint(
+                claims.tenantId(), claims.subject(), name)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Personal MCP server is not accessible"));
         trustService.grantPersistentTrust(
                 claims.tenantId(), claims.subject(),
-                qualifiedToolName, body.trustLevel());
+                qualifiedToolName, body.trustLevel(), fingerprint);
         return ResponseEntity.noContent().build();
     }
 
