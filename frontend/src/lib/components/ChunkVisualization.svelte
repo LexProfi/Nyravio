@@ -279,7 +279,7 @@
 	.chunk-full-text {
 		margin: 0;
 		padding: var(--space-2_5) var(--space-3);
-		font-family: var(--font-family-mono, monospace);
+		font-family: var(--font-mono);
 		font-size: var(--font-size-xs);
 		line-height: var(--leading-relaxed);
 		color: var(--color-text-primary);

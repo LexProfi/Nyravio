@@ -211,7 +211,7 @@
 	.personal-badge {
 		font-size: var(--font-size-xs);
 		color: var(--color-accent);
-		background: var(--color-accent-subtle, var(--color-surface-sunken));
+		background: var(--color-accent-subtle-bg);
 		padding: var(--space-0_5) var(--space-2);
 		border-radius: var(--radius-full);
 		font-weight: var(--font-weight-medium);

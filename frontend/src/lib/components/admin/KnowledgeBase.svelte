@@ -460,7 +460,7 @@
 	.kb-card {
 		display: flex;
 		gap: var(--space-3);
-		padding: var(--space-3) var(--space-3_5);
+		padding: var(--space-3) var(--space-4);
 		background: var(--color-surface);
 		border: 1px solid var(--color-border-subtle);
 		border-radius: var(--radius-md);

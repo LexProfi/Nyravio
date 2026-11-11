@@ -240,7 +240,7 @@
 	.preview-text {
 		margin: 0;
 		padding: var(--space-4);
-		font-family: var(--font-family-mono, monospace);
+		font-family: var(--font-mono);
 		font-size: var(--font-size-xs);
 		line-height: var(--leading-relaxed);
 		color: var(--color-text-primary);

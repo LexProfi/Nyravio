@@ -479,7 +479,7 @@
 		padding: var(--space-1) var(--space-2) var(--space-1) var(--space-6);
 		border: 1px solid var(--color-border-subtle);
 		border-radius: var(--radius-sm);
-		background: var(--color-surface-default);
+		background: var(--color-surface);
 		color: var(--color-text-primary);
 		font-size: var(--font-size-xs);
 		font-family: var(--font-sans);
@@ -504,7 +504,7 @@
 		top: 100%;
 		right: 0;
 		margin-top: var(--space-1);
-		background: var(--color-surface-raised);
+		background: var(--color-surface-elevated);
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-md);
 		box-shadow: var(--shadow-md);
@@ -575,8 +575,8 @@
 		align-items: center;
 		gap: var(--space-2);
 		padding: var(--space-2) var(--space-3);
-		background: var(--color-danger-subtle-bg);
-		color: var(--color-danger-text);
+		background: var(--color-feedback-error-bg);
+		color: var(--color-feedback-error-fg);
 		border-radius: var(--radius-md);
 		font-size: var(--font-size-sm);
 		margin-bottom: var(--space-3);
@@ -748,7 +748,7 @@
 		padding: 0;
 		border: 1px solid var(--color-border-subtle);
 		border-radius: var(--radius-sm);
-		background: var(--color-surface-default);
+		background: var(--color-surface);
 		color: var(--color-text-secondary);
 		cursor: pointer;
 		transition:

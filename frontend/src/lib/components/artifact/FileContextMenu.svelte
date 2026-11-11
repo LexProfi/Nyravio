@@ -112,7 +112,7 @@
 		position: fixed;
 		z-index: var(--z-dropdown, 100);
 		background: var(--color-surface-elevated);
-		border: 1px solid var(--color-border);
+		border: 1px solid var(--color-border-subtle);
 		border-radius: var(--radius-md);
 		box-shadow: var(--shadow-lg);
 		padding: var(--space-1) 0;
@@ -124,7 +124,7 @@
 		display: flex;
 		align-items: center;
 		width: 100%;
-		padding: var(--space-1-5) var(--space-3);
+		padding: var(--space-1_5) var(--space-3);
 		border: none;
 		background: none;
 		color: var(--color-text-primary);
@@ -137,7 +137,7 @@
 
 	.menu-item:hover,
 	.menu-item.focused {
-		background: var(--color-state-hover);
+		background: var(--color-state-hover-bg);
 	}
 
 	.menu-item:focus-visible {

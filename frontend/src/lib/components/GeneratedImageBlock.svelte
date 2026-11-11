@@ -550,7 +550,7 @@
 		background: linear-gradient(
 			90deg,
 			var(--color-surface-sunken) 25%,
-			var(--color-surface-raised) 50%,
+			var(--color-surface-elevated) 50%,
 			var(--color-surface-sunken) 75%
 		);
 		background-size: 200% 100%;

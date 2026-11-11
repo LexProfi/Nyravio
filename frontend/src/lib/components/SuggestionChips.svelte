@@ -86,7 +86,7 @@
 		display: inline-flex;
 		align-items: center;
 		max-width: 280px;
-		padding: var(--space-1-5) var(--space-3);
+		padding: var(--space-1_5) var(--space-3);
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-full);
 		background: transparent;
