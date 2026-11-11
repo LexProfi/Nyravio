@@ -91,6 +91,48 @@ class McpClientTest {
     }
 
     @Test
+    void negotiatesLatestSupportedLegacyVersionAndRejectsUnknownSelection() {
+        when(transport.sendRequest(eq("server/discover"), any(), any()))
+                .thenReturn(CompletableFuture.failedFuture(
+                        new McpTransportException("Legacy server")));
+        java.util.concurrent.atomic.AtomicInteger attempt = new java.util.concurrent.atomic.AtomicInteger();
+        when(transport.sendRequest(eq("initialize"), any(), any()))
+                .thenAnswer(invocation -> {
+                    var params = (JsonNode) invocation.getArgument(1);
+                    String version = params.path("protocolVersion").asString("");
+                    if (attempt.getAndIncrement() == 0) {
+                        assertThat(version).isEqualTo("2025-11-25");
+                        return CompletableFuture.failedFuture(
+                                new McpTransportException("unsupported protocol version"));
+                    }
+                    assertThat(version).isEqualTo("2025-06-18");
+                    var negotiated = buildInitializeResponse();
+                    negotiated.put("protocolVersion", "2025-06-18");
+                    return CompletableFuture.completedFuture(negotiated);
+                });
+        client.initialize().join();
+        assertThat(client.isInitialized()).isTrue();
+        assertThat(attempt.get()).isEqualTo(2);
+        verify(transport).setLegacyProtocolVersion("2025-06-18");
+        verify(transport, times(2)).sendRequest(eq("initialize"), any(), any());
+    }
+
+    @Test
+    void unsupportedServerSelectedVersionFailsClosed() {
+        when(transport.sendRequest(eq("server/discover"), any(), any()))
+                .thenReturn(CompletableFuture.failedFuture(
+                        new McpTransportException("Legacy server")));
+        var invalid = buildInitializeResponse();
+        invalid.put("protocolVersion", "2020-01-01");
+        when(transport.sendRequest(eq("initialize"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(invalid));
+        assertThatThrownBy(() -> client.initialize().join())
+                .hasRootCauseInstanceOf(McpTransportException.class);
+        assertThat(client.isInitialized()).isFalse();
+        verify(transport, never()).sendNotification(any(), any());
+    }
+
+    @Test
     void initializesStatelessModernServerWithoutLegacyHandshake() {
         ObjectNode discovery = objectMapper.createObjectNode();
         discovery.putArray("supportedVersions").add("2026-07-28");
