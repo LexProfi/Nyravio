@@ -84,7 +84,7 @@ final class McpToolOutputLimiter {
         if (result.structuredContent() != null
                 && !result.structuredContent().isNull()) {
             safe.add(new McpJsonRpc.ToolCallContent("structuredContent",
-                    result.structuredContent().toString()));
+                    "[MCP structuredContent] " + result.structuredContent().toString()));
         }
         return join(safe);
     }
