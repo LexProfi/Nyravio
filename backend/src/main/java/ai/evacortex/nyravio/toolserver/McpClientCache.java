@@ -143,6 +143,8 @@ public class McpClientCache {
                 long now = System.nanoTime();
                 CacheKey victim = lastUsed.entrySet().stream()
                         .filter(e -> now - e.getValue() >= IDLE_NANOS)
+                        .filter(e -> cache.containsKey(e.getKey())
+                                && !cache.get(e.getKey()).hasActiveOperations())
                         .min(Comparator.comparingLong(Map.Entry::getValue))
                         .map(Map.Entry::getKey).orElse(null);
                 if (victim != null) {
@@ -230,7 +232,9 @@ public class McpClientCache {
         long now = System.nanoTime();
         synchronized (capacityLock) {
             for (Map.Entry<CacheKey, Long> entry : lastUsed.entrySet()) {
-                if (now - entry.getValue() >= IDLE_NANOS) {
+                McpClient client = cache.get(entry.getKey());
+                if (now - entry.getValue() >= IDLE_NANOS
+                        && client != null && !client.hasActiveOperations()) {
                     closeEntry(entry.getKey());
                 }
             }

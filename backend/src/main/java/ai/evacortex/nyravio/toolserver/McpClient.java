@@ -24,6 +24,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
@@ -76,6 +77,16 @@ public class McpClient {
     private final Duration discoveryTimeout;
     private final Duration callTimeout;
     private final ReentrantLock initLock = new ReentrantLock();
+    private final AtomicInteger activeOperations = new AtomicInteger();
+
+    public boolean hasActiveOperations() {
+        return activeOperations.get() > 0;
+    }
+
+    private <T> CompletableFuture<T> tracked(CompletableFuture<T> action) {
+        activeOperations.incrementAndGet();
+        return action.whenComplete((result, error) -> activeOperations.decrementAndGet());
+    }
 
     private volatile boolean initialized;
     private volatile boolean toolsFetched;
@@ -99,7 +110,7 @@ public class McpClient {
             return CompletableFuture.completedFuture(null);
         }
 
-        return CompletableFuture.supplyAsync(() -> {
+        return tracked(CompletableFuture.supplyAsync(() -> {
             initLock.lock();
             try {
                 if (initialized) {
@@ -110,22 +121,22 @@ public class McpClient {
             } finally {
                 initLock.unlock();
             }
-        }, VIRTUAL_EXECUTOR);
+        }, VIRTUAL_EXECUTOR));
     }
 
     public CompletableFuture<List<McpJsonRpc.ToolInfo>> listTools() {
-        return ensureInitialized().thenCompose(v -> {
+        return tracked(ensureInitialized().thenCompose(v -> {
             if (toolsFetched) {
                 return CompletableFuture.completedFuture(cachedTools);
             }
             return doListTools();
-        });
+        }));
     }
 
     public CompletableFuture<McpJsonRpc.ToolCallResult> callTool(
             String name, JsonNode arguments) {
-        return ensureInitialized()
-                .thenCompose(v -> doCallTool(name, arguments));
+        return tracked(ensureInitialized()
+                .thenCompose(v -> doCallTool(name, arguments)));
     }
 
     public CompletableFuture<McpJsonRpc.ToolCallResult> callTool(
@@ -137,13 +148,13 @@ public class McpClient {
             return CompletableFuture.failedFuture(
                     new McpTransportException("MCP tool execution cancelled"));
         }
-        return ensureInitialized().thenCompose(v -> {
+        return tracked(ensureInitialized().thenCompose(v -> {
             if (!control.isActive()) {
                 return CompletableFuture.failedFuture(
                         new McpTransportException("MCP tool execution cancelled"));
             }
             return doCallTool(name, arguments, control);
-        });
+        }));
     }
 
     public List<McpJsonRpc.ToolInfo> getCachedTools() {
