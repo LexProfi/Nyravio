@@ -117,6 +117,59 @@ public class DefaultToolDispatcher implements ToolDispatcher {
     public CompletableFuture<ToolCallResult> dispatch(
             AccumulatedToolCall call,
             ToolDispatchContext context) {
+        if (executionLedger == null) {
+            return dispatchInternal(call, context);
+        }
+        final CompletableFuture<ToolCallResult> dispatched;
+        try {
+            dispatched = dispatchInternal(call, context);
+        } catch (RuntimeException dispatchFailed) {
+            log.warn("Tool dispatch failed before returning a future (correlationId={})",
+                    context.correlationId(), dispatchFailed);
+            executionLedger.recordOutcome(context, call,
+                    ToolExecutionLedger.State.FAILED, "DISPATCH_EXCEPTION");
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(), "Tool dispatch failed"));
+        }
+        return dispatched.handle((result, problem) -> {
+            if (problem != null) {
+                executionLedger.recordOutcome(context, call,
+                        ToolExecutionLedger.State.FAILED, "ASYNC_DISPATCH_FAILURE");
+                return new ToolCallResult.Failure(
+                        call.toolCallId(), call.name(), "Tool execution failed");
+            }
+            ToolExecutionLedger.State state;
+            String event;
+            if (result instanceof ToolCallResult.ApprovalPending) {
+                state = ToolExecutionLedger.State.RESERVED;
+                event = "APPROVAL_PENDING";
+            } else if (result instanceof ToolCallResult.Success
+                    || result instanceof ToolCallResult.SideEffectAck) {
+                state = ToolExecutionLedger.State.SUCCEEDED;
+                event = "DISPATCH_SUCCEEDED";
+            } else {
+                String error = result instanceof ToolCallResult.Failure failure
+                        ? failure.errorMessage() : "";
+                state = error.startsWith("UNKNOWN:")
+                        ? ToolExecutionLedger.State.UNKNOWN
+                        : error.contains("denied") || error.contains("authorized")
+                            || error.contains("cancelled") || error.contains("expired")
+                            ? ToolExecutionLedger.State.DENIED
+                            : ToolExecutionLedger.State.FAILED;
+                event = switch (state) {
+                    case UNKNOWN -> "OUTCOME_UNDETERMINED";
+                    case DENIED -> "DISPATCH_DENIED";
+                    default -> "DISPATCH_FAILED";
+                };
+            }
+            executionLedger.recordOutcome(context, call, state, event);
+            return result;
+        });
+    }
+
+    private CompletableFuture<ToolCallResult> dispatchInternal(
+            AccumulatedToolCall call,
+            ToolDispatchContext context) {
 
         if (context.executionControl() != null
                 && !context.executionControl().isActive()) {
@@ -625,7 +678,11 @@ public class DefaultToolDispatcher implements ToolDispatcher {
 
         final CompletableFuture<ToolCallResult> started;
         try {
-            started = operation.get();
+            // Serialization with cancellation guarantees that an action
+            // cancelled before this checkpoint cannot start later.
+            started = context.executionControl() == null
+                    ? operation.get()
+                    : context.executionControl().startIfActive(operation);
         } catch (RuntimeException startFailure) {
             executionLedger.markUnknown(context, call, reservation);
             if (permit != null) permit.close();
@@ -642,9 +699,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                 if (result instanceof ToolCallResult.Success success
                         && context.executionControl() != null
                         && !context.executionControl().reserveResultBytes(
-                                success.content() != null
-                                    ? success.content().getBytes(java.nio.charset.StandardCharsets.UTF_8).length
-                                    : 0)) {
+                                estimateResultBytes(success))) {
                     return new ToolCallResult.Failure(call.toolCallId(), call.name(),
                             "Request-wide tool result volume budget exceeded");
                 }
@@ -658,6 +713,26 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                 permit.close();
             }
         });
+    }
+
+    private static long estimateResultBytes(ToolCallResult.Success result) {
+        long bytes = result.content() == null ? 0
+                : result.content().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        McpJsonRpc.ToolCallResult rich = result.richContent();
+        if (rich == null) return bytes;
+        if (rich.structuredContent() != null) {
+            bytes += rich.structuredContent().toString().getBytes(
+                    java.nio.charset.StandardCharsets.UTF_8).length;
+        }
+        if (rich.content() != null) {
+            for (McpJsonRpc.ToolCallContent part : rich.content()) {
+                if (part != null && part.raw() != null) {
+                    bytes += part.raw().toString().getBytes(
+                            java.nio.charset.StandardCharsets.UTF_8).length;
+                }
+            }
+        }
+        return bytes;
     }
 
     private void auditPersonalCall(ToolDispatchContext context,
