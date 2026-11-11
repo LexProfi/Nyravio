@@ -272,11 +272,12 @@ public class ToolApprovalService {
     void synchronizeDecisions() {
         if (durable == null) return;
         durable.expire();
-        for (Map.Entry<String, PendingApproval> item : pending.entrySet()) {
-            DurableToolApprovals.Row row = durable.get(item.getKey());
-            if (row != null && row.decision() != null
-                    && pending.remove(item.getKey(), item.getValue())) {
-                item.getValue().future().complete(row.decision());
+        Map<String, ApprovalDecision> resolved =
+                durable.resolved(pending.keySet());
+        for (Map.Entry<String, ApprovalDecision> decision : resolved.entrySet()) {
+            PendingApproval completed = pending.remove(decision.getKey());
+            if (completed != null) {
+                completed.future().complete(decision.getValue());
             }
         }
     }

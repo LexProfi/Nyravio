@@ -8,6 +8,11 @@ package ai.evacortex.nyravio.toolserver;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
+import java.util.Collection;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -100,6 +105,34 @@ public class DurableToolApprovals {
                         rs.getString(7), rs.getTimestamp(8).toInstant(),
                         rs.getString(9)), id);
         return rows.isEmpty() ? null : rows.getFirst();
+    }
+
+    /**
+     * One bounded database query per batch instead of one query per
+     * pending approval every polling tick on each application replica.
+     */
+    public Map<String, ApprovalDecision> resolved(Collection<String> approvalIds) {
+        if (approvalIds == null || approvalIds.isEmpty()) {
+            return Map.of();
+        }
+        List<String> ids = new ArrayList<>(approvalIds);
+        Map<String, ApprovalDecision> resolved = new HashMap<>();
+        for (int offset = 0; offset < ids.size(); offset += 250) {
+            List<String> batch = ids.subList(offset, Math.min(offset + 250, ids.size()));
+            String placeholders = String.join(",", Collections.nCopies(batch.size(), "?"));
+            jdbc.query("SELECT id, status FROM tool_approval_requests "
+                            + "WHERE id IN (" + placeholders + ") AND status <> 'PENDING'",
+                    rs -> {
+                        String state = rs.getString(2);
+                        ApprovalDecision value = switch (state) {
+                            case "APPROVED" -> ApprovalDecision.APPROVED;
+                            case "REJECTED" -> ApprovalDecision.REJECTED;
+                            default -> ApprovalDecision.CANCELLED;
+                        };
+                        resolved.put(rs.getString(1), value);
+                    }, batch.toArray());
+        }
+        return resolved;
     }
 
     public List<String> pendingForConversation(String conversationId) {
