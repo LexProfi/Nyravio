@@ -92,6 +92,8 @@ public class McpClient {
 
     private volatile boolean initialized;
     private volatile boolean toolsFetched;
+    private volatile long toolsExpireAtNanos;
+    private static final long MAX_DISCOVERY_TTL_MILLIS = 300_000;
     private volatile List<McpJsonRpc.ToolInfo> cachedTools =
             Collections.emptyList();
     private volatile String serverName;
@@ -128,7 +130,7 @@ public class McpClient {
 
     public CompletableFuture<List<McpJsonRpc.ToolInfo>> listTools() {
         return tracked(ensureInitialized().thenCompose(v -> {
-            if (toolsFetched) {
+            if (toolsFetched && System.nanoTime() - toolsExpireAtNanos < 0) {
                 return CompletableFuture.completedFuture(cachedTools);
             }
             return doListTools();
@@ -178,6 +180,7 @@ public class McpClient {
     public void close() {
         toolsFetched = false;
         cachedTools = Collections.emptyList();
+        toolsExpireAtNanos = 0;
         initialized = false;
         transport.close();
     }
@@ -185,6 +188,7 @@ public class McpClient {
     void refreshTools() {
         toolsFetched = false;
         cachedTools = Collections.emptyList();
+        toolsExpireAtNanos = 0;
     }
 
     private CompletableFuture<Void> ensureInitialized() {
@@ -276,7 +280,9 @@ public class McpClient {
 
     private CompletableFuture<List<McpJsonRpc.ToolInfo>>
             doListTools() {
-        return fetchAllTools(null, 0, new java.util.concurrent.atomic.AtomicInteger())
+        java.util.concurrent.atomic.AtomicLong ttl =
+                new java.util.concurrent.atomic.AtomicLong(MAX_DISCOVERY_TTL_MILLIS);
+        return fetchAllTools(null, 0, new java.util.concurrent.atomic.AtomicInteger(), ttl)
                 .thenApply(tools -> {
             if (tools.size() > MAX_DISCOVERED_TOOLS) {
                 throw new McpTransportException("MCP tool discovery exceeds tool limit");
@@ -284,14 +290,17 @@ public class McpClient {
             List<McpJsonRpc.ToolInfo> immutable =
                     Collections.unmodifiableList(tools);
             cachedTools = immutable;
-            toolsFetched = true;
+            toolsExpireAtNanos = System.nanoTime()
+                    + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(ttl.get());
+            toolsFetched = ttl.get() > 0;
             return immutable;
         });
     }
 
     private CompletableFuture<List<McpJsonRpc.ToolInfo>>
             fetchAllTools(String cursor, int page,
-                          java.util.concurrent.atomic.AtomicInteger totalTools) {
+                          java.util.concurrent.atomic.AtomicInteger totalTools,
+                          java.util.concurrent.atomic.AtomicLong ttlMillis) {
         if (page >= MAX_PAGINATION_PAGES) {
             return CompletableFuture.failedFuture(
                     new McpTransportException(
@@ -309,6 +318,11 @@ public class McpClient {
                 .thenCompose(result -> {
                     List<McpJsonRpc.ToolInfo> tools =
                             parseToolList(result);
+                    JsonNode advertisedTtl = result.get("ttlMs");
+                    if (advertisedTtl != null && advertisedTtl.isNumber()) {
+                        long validTtl = Math.max(0, advertisedTtl.asLong());
+                        ttlMillis.accumulateAndGet(validTtl, Math::min);
+                    }
                     if (totalTools.addAndGet(tools.size()) > MAX_DISCOVERED_TOOLS) {
                         return CompletableFuture.failedFuture(
                                 new McpTransportException(
@@ -319,7 +333,8 @@ public class McpClient {
                     if (nextCursor != null && !nextCursor.isNull()
                             && !nextCursor.asString("").isEmpty()) {
                         return fetchAllTools(
-                                nextCursor.asString(), page + 1, totalTools)
+                                nextCursor.asString(), page + 1,
+                                totalTools, ttlMillis)
                                 .thenApply(more -> {
                                     List<McpJsonRpc.ToolInfo> all =
                                             new ArrayList<>(tools);
