@@ -1,0 +1,115 @@
+/* Nyravio — Open-Source AI Workspace. SPDX-License-Identifier: Apache-2.0 */
+package ai.evacortex.nyravio.toolserver;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import ai.evacortex.nyravio.llm.AuthStrategy;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.PlatformTransactionManager;
+import tools.jackson.databind.ObjectMapper;
+
+@SpringBootTest
+@ActiveProfiles("test")
+class McpOAuthServiceTest {
+    @Autowired JdbcTemplate jdbc;
+    @Autowired ObjectMapper mapper;
+    @Autowired PlatformTransactionManager transactions;
+    private HttpServer server;
+
+    @AfterEach
+    void cleanup() {
+        if (server != null) server.stop(0);
+    }
+
+    @Test
+    void pkceDiscoveryAndCallbackBindTokensToExactResource() throws Exception {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        String origin = "http://127.0.0.1:" + server.getAddress().getPort();
+        String resource = origin + "/mcp";
+        AtomicReference<String> tokenRequest = new AtomicReference<>();
+        server.createContext("/.well-known/oauth-protected-resource/mcp",
+                exchange -> respond(exchange, 200,
+                        "{\"resource\":\"" + resource
+                        + "\",\"authorization_servers\":[\"" + origin + "/issuer\"]}"));
+        server.createContext("/.well-known/oauth-authorization-server/issuer",
+                exchange -> respond(exchange, 200,
+                        "{\"issuer\":\"" + origin + "/issuer\","
+                        + "\"code_challenge_methods_supported\":[\"S256\"],"
+                        + "\"authorization_endpoint\":\"" + origin + "/auth\","
+                        + "\"token_endpoint\":\"" + origin + "/token\"}"));
+        server.createContext("/token", exchange -> {
+            tokenRequest.set(new String(exchange.getRequestBody().readAllBytes(),
+                    StandardCharsets.UTF_8));
+            respond(exchange, 200, "{\"access_token\":\"access-123\","
+                    + "\"refresh_token\":\"refresh-456\","
+                    + "\"expires_in\":3600,\"token_type\":\"Bearer\"}");
+        });
+        server.start();
+
+        PersonalToolServerRepository repository =
+                mock(PersonalToolServerRepository.class);
+        PersonalToolServer connection = new PersonalToolServer(
+                "test-tenant", "alice", "OAuth MCP", ToolServerProtocol.STRUCTURED,
+                resource, AuthStrategy.MCP_OAUTH, null, null, true, null);
+        when(repository.findByIdAndTenantIdAndUserId(
+                connection.getId(), "test-tenant", "alice"))
+                .thenReturn(Optional.of(connection));
+
+        byte[] key = new byte[32];
+        java.util.Arrays.fill(key, (byte) 37);
+        McpCredentialCipher cipher = new McpCredentialCipher(
+                "test=" + Base64.getEncoder().encodeToString(key));
+        McpOAuthService oauth = new McpOAuthService(
+                repository, cipher, new ToolServerProperties(
+                        50, 15, 30, 10, 5, true), mapper, jdbc, transactions,
+                "test-client", "http://127.0.0.1:8888/callback");
+
+        var response = oauth.begin("test-tenant", "alice", connection.getId());
+        assertThat(response.issuer()).isEqualTo(origin + "/issuer");
+        assertThat(response.authorizationUrl()).contains("code_challenge_method=S256",
+                "resource=", "state=");
+        String state = java.util.Arrays.stream(
+                        URI.create(response.authorizationUrl()).getRawQuery().split("&"))
+                .filter(part -> part.startsWith("state="))
+                .map(part -> part.substring(6))
+                .findFirst().orElseThrow();
+
+        oauth.finish("authorization-code", state, origin + "/issuer");
+        assertThat(oauth.accessToken("test-tenant", "alice",
+                connection.getId(), resource)).isEqualTo("access-123");
+        assertThat(tokenRequest.get()).contains("code_verifier=", "resource=");
+        assertThatThrownBy(() -> oauth.accessToken("test-tenant", "alice",
+                connection.getId(), origin + "/another-mcp"))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() ->
+                oauth.finish("authorization-code", state, origin + "/issuer"))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        oauth.revoke("test-tenant", "alice", connection.getId());
+        assertThatThrownBy(() -> oauth.accessToken(
+                "test-tenant", "alice", connection.getId(), resource))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    private static void respond(com.sun.net.httpserver.HttpExchange exchange,
+                                int status, String body) throws java.io.IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(status, bytes.length);
+        try (var out = exchange.getResponseBody()) {
+            out.write(bytes);
+        }
+    }
+}
