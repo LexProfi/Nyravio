@@ -44,7 +44,7 @@
 	let detailModelId: string | null = $state(null);
 
 	const isMobile = $derived(breakpointStore.isCompact);
-	const groupingMode = $derived(modelStore.groupingMode);
+	const groupingMode = $derived(showAdvanced ? modelStore.groupingMode : 'flat');
 	const pinnedIds = $derived(modelStore.pinnedModelIds);
 
 	const favoriteModels: ModelInfo[] = $derived.by(() => {
@@ -161,7 +161,8 @@
 
 	$effect(() => {
 		void search;
-		void activeFilters;
+		void activeFilters.size;
+		void groupingMode;
 		if (open) {
 			focusedIndex = NO_FOCUS;
 		}

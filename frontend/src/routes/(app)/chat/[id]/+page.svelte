@@ -731,7 +731,7 @@
 		max-width: var(--chat-content-width);
 		width: 100%;
 		margin: 0 auto;
-		padding: var(--space-4) 0;
+		padding: var(--space-4) var(--space-3);
 		min-height: 100%;
 		display: flex;
 		flex-direction: column;
@@ -766,6 +766,7 @@
 		max-width: var(--chat-content-width);
 		width: 100%;
 		margin: 0 auto;
+		padding: 0 var(--space-3);
 	}
 
 	.sr-only {

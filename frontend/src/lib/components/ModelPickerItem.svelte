@@ -224,6 +224,7 @@
 
 	.picker-item-shell:hover, .picker-item-shell:focus-within, .picker-item-shell.focused { background: var(--color-state-hover-bg); }
 	.picker-item-shell.active { background: var(--color-accent-subtle-bg); }
+	.picker-item-shell.active:hover, .picker-item-shell.active:focus-within { background: var(--color-accent-subtle-bg); }
 
 	.picker-item {
 		flex: 1;

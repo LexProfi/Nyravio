@@ -36,15 +36,15 @@
 		right: 0;
 		pointer-events: none;
 		min-height: var(--space-10);
-		padding: var(--space-2_5) var(--space-3);
-		background: var(--color-surface-elevated);
+		padding: var(--space-2_5) var(--space-2);
+		background: transparent;
 		font-family: var(--font-sans);
 		font-size: var(--font-size-base);
 		line-height: var(--line-height-normal);
 		white-space: pre-wrap;
 		overflow-wrap: break-word;
-		border: 1px solid transparent;
-		border-radius: var(--radius-lg);
+		border: 0;
+		border-radius: var(--radius-md);
 		overflow: hidden;
 	}
 
@@ -53,6 +53,6 @@
 	}
 
 	.ghost-completion {
-		color: var(--color-text-disabled);
+		color: var(--color-text-tertiary);
 	}
 </style>
