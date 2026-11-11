@@ -32,6 +32,17 @@ public final class ExecutionControl {
         return !cancelled.get() && Instant.now().isBefore(deadline);
     }
 
+    /**
+     * Serializes starting an external operation with cancellation.
+     * A request cancelled first cannot subsequently start a new operation.
+     */
+    public synchronized <T> T startIfActive(java.util.function.Supplier<T> start) {
+        if (!isActive()) {
+            throw new IllegalStateException("Tool execution cancelled or expired");
+        }
+        return start.get();
+    }
+
     public void onCancel(Runnable hook) {
         if (cancelled.get()) {
             runHook(hook);
@@ -44,8 +55,10 @@ public final class ExecutionControl {
     }
 
     public void cancel() {
-        if (!cancelled.compareAndSet(false, true)) {
-            return;
+        synchronized (this) {
+            if (!cancelled.compareAndSet(false, true)) {
+                return;
+            }
         }
         for (Runnable hook : hooks) {
             runHook(hook);
