@@ -345,10 +345,19 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                 PersonalToolRegistry.extractServerName(
                         parsed.serverPrefix());
 
-        TrustLevel effective = trustService.getEffectiveTrust(
-                context.tenantId(), context.userId(),
-                context.conversationId(),
-                call.name());
+        String fingerprint = personalToolRegistry.fingerprint(
+                context.tenantId(), context.userId(), personalServerName)
+                .orElse(null);
+        if (executionLedger != null && fingerprint == null) {
+            executionLedger.recordDenied(context, call, "PERSONAL_CONNECTION_REVOKED");
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(), "Personal MCP connection is no longer authorized"));
+        }
+        TrustLevel effective = fingerprint != null
+                ? trustService.getEffectiveTrust(context.tenantId(), context.userId(),
+                        context.conversationId(), call.name(), fingerprint)
+                : trustService.getEffectiveTrust(context.tenantId(), context.userId(),
+                        context.conversationId(), call.name());
 
         boolean needsApproval = configService
                 .isBlanketApprovalRequired()
@@ -362,11 +371,11 @@ public class DefaultToolDispatcher implements ToolDispatcher {
 
         if (needsApproval) {
             return dispatchPersonalWithApproval(
-                    call, context, parsed, personalServerName);
+                    call, context, parsed, personalServerName, fingerprint);
         }
 
         return executePersonalTool(
-                call, context, parsed, personalServerName);
+                call, context, parsed, personalServerName, fingerprint);
     }
 
     private CompletableFuture<ToolCallResult>
@@ -374,7 +383,8 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     AccumulatedToolCall call,
                     ToolDispatchContext context,
                     ToolNameRouter.ParsedName parsed,
-                    String personalServerName) {
+                    String personalServerName,
+                    String expectedFingerprint) {
 
         ApprovalRequest approvalReq = new ApprovalRequest(
                 null,
@@ -385,7 +395,8 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                 null,
                 call.arguments(),
                 personalServerName,
-                true);
+                true,
+                expectedFingerprint);
 
         ToolApprovalService.PendingApprovalHandle handle =
                 approvalService.requestApproval(approvalReq);
@@ -396,7 +407,12 @@ public class DefaultToolDispatcher implements ToolDispatcher {
 
         CompletableFuture<ToolCallResult> resolvedFuture =
                 handle.future().thenCompose(decision -> {
+                    boolean sameConnection = expectedFingerprint == null
+                            || expectedFingerprint.equals(personalToolRegistry.fingerprint(
+                                    context.tenantId(), context.userId(),
+                                    personalServerName).orElse(null));
                     if (decision == ApprovalDecision.APPROVED
+                            && sameConnection
                             && (context.executionControl() == null
                                 || context.executionControl().isActive())) {
                         auditPersonalCall(context, call.name(),
@@ -404,7 +420,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                                 AuditAction.PERSONAL_TOOL_APPROVED);
                         return executePersonalTool(
                                 call, context, parsed,
-                                personalServerName);
+                                personalServerName, expectedFingerprint);
                     }
                     AuditAction action =
                             decision == ApprovalDecision.REJECTED
@@ -434,7 +450,8 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                                 null,
                                 call.arguments(),
                                 personalServerName,
-                                true),
+                                true,
+                                expectedFingerprint),
                         resolvedFuture));
     }
 
@@ -442,8 +459,17 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             AccumulatedToolCall call,
             ToolDispatchContext context,
             ToolNameRouter.ParsedName parsed,
-            String personalServerName) {
+            String personalServerName,
+            String expectedFingerprint) {
 
+        if (expectedFingerprint != null
+                && !expectedFingerprint.equals(personalToolRegistry.fingerprint(
+                        context.tenantId(), context.userId(),
+                        personalServerName).orElse(null))) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(),
+                    "Personal MCP connection changed since approval"));
+        }
         if (context.executionControl() != null
                 && !context.executionControl().isActive()) {
             return CompletableFuture.completedFuture(new ToolCallResult.Failure(
@@ -495,6 +521,14 @@ public class DefaultToolDispatcher implements ToolDispatcher {
         }
 
         return executeWithLedger(call, context, () -> {
+            if (expectedFingerprint != null
+                    && !expectedFingerprint.equals(personalToolRegistry.fingerprint(
+                            context.tenantId(), context.userId(),
+                            personalServerName).orElse(null))) {
+                return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                        call.toolCallId(), call.name(),
+                        "Personal MCP connection authorization revoked"));
+            }
             CompletableFuture<McpJsonRpc.ToolCallResult> remote =
                     context.executionControl() != null
                     ? clientOpt.get().callTool(parsed.localName(), arguments,
