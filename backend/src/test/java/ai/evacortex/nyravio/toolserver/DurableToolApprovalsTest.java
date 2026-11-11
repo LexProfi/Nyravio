@@ -33,6 +33,41 @@ class DurableToolApprovalsTest {
     }
 
     @Test
+    void approvalCanBeDecidedBySecondReplicaWithoutASecondExecution() {
+        ToolTrustService trust = org.mockito.Mockito.mock(ToolTrustService.class);
+        ToolApprovalService replicaA = new ToolApprovalService(trust, approvals, null);
+        ToolApprovalService replicaB = new ToolApprovalService(trust, approvals, null);
+        var handle = replicaA.requestApproval(new ApprovalRequest(
+                null, "chat-replica", "test-tenant", "alice",
+                "shared::write", "External change", "{}", "shared", false));
+        replicaB.submitDecision(handle.approvalId(),
+                new ApprovalDecisionRequest(ApprovalDecision.APPROVED, null),
+                "alice", "test-tenant");
+        replicaA.synchronizeDecisions();
+        assertThat(handle.future()).isCompletedWithValue(ApprovalDecision.APPROVED);
+        assertThatThrownBy(() -> replicaB.submitDecision(handle.approvalId(),
+                new ApprovalDecisionRequest(ApprovalDecision.APPROVED, null),
+                "alice", "test-tenant"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void cancellationWinsAgainstLateApprovalFromAnotherReplica() {
+        ToolTrustService trust = org.mockito.Mockito.mock(ToolTrustService.class);
+        ToolApprovalService replicaA = new ToolApprovalService(trust, approvals, null);
+        ToolApprovalService replicaB = new ToolApprovalService(trust, approvals, null);
+        var handle = replicaA.requestApproval(new ApprovalRequest(
+                null, "chat-cancelled", "test-tenant", "alice",
+                "shared::delete", "External change", "{}", "shared", false));
+        replicaA.cancelApproval(handle.approvalId());
+        assertThat(handle.future()).isCompletedWithValue(ApprovalDecision.CANCELLED);
+        assertThatThrownBy(() -> replicaB.submitDecision(handle.approvalId(),
+                new ApprovalDecisionRequest(ApprovalDecision.APPROVED, null),
+                "alice", "test-tenant"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void cancelledOrExpiredApprovalCannotBeReapproved() {
         String cancelled = UUID.randomUUID().toString();
         ApprovalRequest request = new ApprovalRequest(cancelled, "chat2",
