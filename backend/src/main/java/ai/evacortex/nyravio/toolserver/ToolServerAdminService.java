@@ -110,12 +110,22 @@ public class ToolServerAdminService {
 
         ToolServerConnection existing = catalogue.get(index);
         Instant now = Instant.now();
+        // An omitted credential means "keep existing" only when the
+        // authentication mode remains unchanged. Switching modes always
+        // invalidates the previous secret.
+        ToolServerAuth requestedAuth = buildAuth(request);
+        ToolServerAuth retainedAuth =
+                existing.auth() != null
+                        && existing.auth().strategy() == requestedAuth.strategy()
+                        && requestedAuth.credential() == null
+                    ? existing.auth()
+                    : requestedAuth;
         ToolServerConnection updated = new ToolServerConnection(
                 existing.id(),
                 request.displayName(),
                 request.protocol(),
                 request.endpoint(),
-                buildAuth(request),
+                retainedAuth,
                 request.enabled(),
                 request.description(),
                 request.writeActionDefault(),
@@ -336,7 +346,7 @@ public class ToolServerAdminService {
         }
         return new ToolServerAuth(
                 request.authStrategy(),
-                request.authCredential(),
+                request.authStrategy() == AuthStrategy.NONE ? null : request.authCredential(),
                 request.authHeaderName());
     }
 
@@ -356,10 +366,8 @@ public class ToolServerAdminService {
     }
 
     private static String extractMessage(Exception e) {
-        Throwable cause = e.getCause();
-        if (cause != null) {
-            return cause.getMessage();
-        }
-        return e.getMessage();
+        // Remote diagnostics can echo bearer tokens, endpoint URLs or stack
+        // traces; never reflect them into API responses.
+        return "MCP connection failed; inspect server-side diagnostics";
     }
 }

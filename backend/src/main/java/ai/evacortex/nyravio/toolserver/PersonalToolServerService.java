@@ -482,10 +482,7 @@ public class PersonalToolServerService {
     }
 
     private static String extractMessage(Exception e) {
-        Throwable cause = e.getCause();
-        if (cause != null) {
-            return cause.getMessage();
-        }
-        return e.getMessage();
+        // Untrusted remote error bodies must not reach API consumers.
+        return "MCP connection failed; inspect server-side diagnostics";
     }
 }
