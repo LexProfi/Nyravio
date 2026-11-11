@@ -99,7 +99,9 @@ public class ToolLoopOrchestrator {
             Instant deadline = Instant.now().plus(
                     Duration.ofSeconds(wallClock));
 
-            ExecutionControl control = new ExecutionControl(deadline);
+            ExecutionControl control = new ExecutionControl(
+                    deadline, properties.maxConcurrentCalls(),
+                    properties.maxTotalResultBytes(), properties.maxCostUnits());
             ToolDispatchContext effectiveContext = (context.toolInvocationCounters() != null
                     ? context
                     : context.withToolInvocationCounters(
@@ -301,38 +303,21 @@ public class ToolLoopOrchestrator {
             long perCallTimeout,
             Instant deadline) {
 
-        return Mono.fromCallable(() -> {
-            if (!Instant.now().isBefore(deadline)
-                    || (context.executionControl() != null
-                        && !context.executionControl().isActive())) {
-                throw new ToolLoopDeadlineExceeded();
-            }
-            List<CompletableFuture<ToolCallResult>> futures =
-                    calls.stream()
-                            .map(call -> {
-                                // A synchronous dispatcher may block before
-                                // returning its future. Check every member
-                                // before starting its external operation.
-                                if (!Instant.now().isBefore(deadline)
-                                        || (context.executionControl() != null
-                                            && !context.executionControl().isActive())) {
-                                    // A prior synchronous dispatch may have
-                                    // consumed the remaining time. No later
-                                    // side-effect in this batch may start.
-                                    throw new ToolLoopDeadlineExceeded();
-                                }
-                                return dispatchWithTimeout(call, context, perCallTimeout);
-                            })
-                            .toList();
-
-            CompletableFuture.allOf(
-                    futures.toArray(CompletableFuture[]::new))
-                    .join();
-
-            return futures.stream()
-                    .map(CompletableFuture::join)
-                    .toList();
-        }).subscribeOn(Schedulers.boundedElastic());
+        // Limit the actual number of concurrent dispatches, not only a
+        // semaphore guarding their arrival. flatMapSequential preserves the
+        // provider's original tool-call order for continuation.
+        return Flux.fromIterable(calls)
+                .flatMapSequential(call -> Mono.defer(() -> {
+                    if (!Instant.now().isBefore(deadline)
+                            || context.executionControl() != null
+                            && !context.executionControl().isActive()) {
+                        return Mono.error(new ToolLoopDeadlineExceeded());
+                    }
+                    return Mono.fromFuture(() ->
+                            dispatchWithTimeout(call, context, perCallTimeout))
+                            .subscribeOn(Schedulers.boundedElastic());
+                }), properties.maxConcurrentCalls(), 1)
+                .collectList();
     }
 
     private Flux<StreamEvent> emitApprovalRequired(

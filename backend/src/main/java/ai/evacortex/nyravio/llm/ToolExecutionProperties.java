@@ -21,8 +21,17 @@ public record ToolExecutionProperties(
         int maxCallsPerResponse,
         int maxIterations,
         long perCallTimeoutSeconds,
-        long wallClockTimeoutSeconds
+        long wallClockTimeoutSeconds,
+        int maxConcurrentCalls,
+        long maxTotalResultBytes,
+        long maxCostUnits
 ) {
+    public ToolExecutionProperties(int maxCallsPerResponse, int maxIterations,
+                                   long perCallTimeoutSeconds, long wallClockTimeoutSeconds) {
+        this(maxCallsPerResponse, maxIterations, perCallTimeoutSeconds,
+                wallClockTimeoutSeconds, 8, 4L * 1024 * 1024, 64);
+    }
+
     static final int DEFAULT_MAX_CALLS = 64;
     static final int DEFAULT_MAX_ITERATIONS = 10;
     static final long DEFAULT_PER_CALL_TIMEOUT = 30;
@@ -40,6 +49,15 @@ public record ToolExecutionProperties(
         }
         if (wallClockTimeoutSeconds <= 0) {
             wallClockTimeoutSeconds = DEFAULT_WALL_CLOCK_TIMEOUT;
+        }
+        if (maxConcurrentCalls <= 0) {
+            maxConcurrentCalls = 8;
+        }
+        if (maxTotalResultBytes <= 0) {
+            maxTotalResultBytes = 4L * 1024 * 1024;
+        }
+        if (maxCostUnits <= 0) {
+            maxCostUnits = 64;
         }
     }
 }

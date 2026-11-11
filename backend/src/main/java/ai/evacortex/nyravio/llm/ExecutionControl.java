@@ -16,16 +16,80 @@ package ai.evacortex.nyravio.llm;
 
 import java.time.Instant;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Cancellation and absolute deadline shared by all tools in one request. */
 public final class ExecutionControl {
     private final Instant deadline;
+    private final Semaphore concurrentOperations;
+    private final AtomicLong remainingCostUnits;
+    private final AtomicLong remainingResultBytes;
     private final AtomicBoolean cancelled = new AtomicBoolean();
     private final CopyOnWriteArrayList<Runnable> hooks = new CopyOnWriteArrayList<>();
 
     public ExecutionControl(Instant deadline) {
+        this(deadline, 8, 4L * 1024 * 1024, 64);
+    }
+
+    public ExecutionControl(Instant deadline, int maxConcurrent,
+                            long maxResultBytes, long maxCostUnits) {
         this.deadline = java.util.Objects.requireNonNull(deadline);
+        if (maxConcurrent < 1 || maxResultBytes < 1 || maxCostUnits < 1) {
+            throw new IllegalArgumentException("Execution budgets must be positive");
+        }
+        concurrentOperations = new Semaphore(maxConcurrent);
+        remainingResultBytes = new AtomicLong(maxResultBytes);
+        remainingCostUnits = new AtomicLong(maxCostUnits);
+    }
+
+    /**
+     * The units are a configurable worst-case budget proxy, not a claim
+     * about money billed by an external MCP provider.
+     */
+    public Permit reserveOperation(long estimatedCostUnits) {
+        if (!isActive() || !concurrentOperations.tryAcquire()) {
+            throw new IllegalStateException("Tool concurrency/deadline budget exhausted");
+        }
+        if (!debit(remainingCostUnits, estimatedCostUnits)) {
+            concurrentOperations.release();
+            throw new IllegalStateException("Tool cost-unit budget exhausted");
+        }
+        if (!isActive()) {
+            concurrentOperations.release();
+            throw new IllegalStateException("Tool execution cancelled");
+        }
+        return new Permit();
+    }
+
+    public boolean reserveResultBytes(long bytes) {
+        return bytes >= 0 && debit(remainingResultBytes, bytes);
+    }
+
+    private static boolean debit(AtomicLong budget, long amount) {
+        if (amount < 0) {
+            return false;
+        }
+        while (true) {
+            long remaining = budget.get();
+            if (amount > remaining) {
+                return false;
+            }
+            if (budget.compareAndSet(remaining, remaining - amount)) {
+                return true;
+            }
+        }
+    }
+
+    public final class Permit implements AutoCloseable {
+        private final AtomicBoolean released = new AtomicBoolean();
+        @Override
+        public void close() {
+            if (released.compareAndSet(false, true)) {
+                concurrentOperations.release();
+            }
+        }
     }
 
     public boolean isActive() {
