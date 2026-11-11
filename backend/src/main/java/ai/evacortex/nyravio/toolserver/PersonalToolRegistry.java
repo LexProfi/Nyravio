@@ -143,6 +143,41 @@ public class PersonalToolRegistry {
     }
 
     /**
+     * Version-bound owner identity. Display name alone is never a trust grant.
+     */
+    public Optional<String> fingerprint(String tenantId, String userId,
+                                        String serverName) {
+        if (tenantId == null || userId == null || serverName == null) {
+            return Optional.empty();
+        }
+        try {
+            return serverService.listEnabledServers(tenantId, userId).stream()
+                    .filter(server -> serverName.equals(server.getDisplayName()))
+                    .filter(server -> server.getProtocol() == ToolServerProtocol.STRUCTURED)
+                    .map(this::fingerprintFor)
+                    .findFirst();
+        } catch (RuntimeException unavailable) {
+            return Optional.empty();
+        }
+    }
+
+    private String fingerprintFor(PersonalToolServer server) {
+        try {
+            var sha = java.security.MessageDigest.getInstance("SHA-256");
+            String material = server.getTenantId() + "\u0000"
+                    + server.getUserId() + "\u0000" + server.getId()
+                    + "\u0000" + server.getEndpoint()
+                    + "\u0000" + server.getAuthStrategy()
+                    + "\u0000" + server.getAuthHeaderName()
+                    + "\u0000" + server.getUpdatedAt();
+            return java.util.HexFormat.of().formatHex(
+                    sha.digest(material.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    /**
      * Evicts the cached MCP client for a personal tool server.
      */
     public void evict(String tenantId, String userId,
