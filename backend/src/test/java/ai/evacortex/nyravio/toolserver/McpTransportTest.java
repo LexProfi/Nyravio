@@ -114,6 +114,55 @@ class McpTransportTest {
     }
 
     @Test
+    void modernRequestsCarryStatelessHeadersAndPerCallMetadata() throws Exception {
+        McpTransport transport = createTransport(new ToolServerAuth(
+                AuthStrategy.NONE, null, null));
+        transport.setModernProtocol(true);
+        HttpResponse<InputStream> result = mockResponse(200, "application/json",
+                "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{}}");
+        setupHttpClient(result);
+        var args = objectMapper.createObjectNode();
+        args.put("name", "safe-tool");
+        args.set("arguments", objectMapper.createObjectNode());
+        transport.sendRequest("tools/call", args).join();
+
+        ArgumentCaptor<HttpRequest> request =
+                ArgumentCaptor.forClass(HttpRequest.class);
+        org.mockito.Mockito.verify(httpClient).send(request.capture(),
+                any(HttpResponse.BodyHandler.class));
+        var sent = request.getValue();
+        assertThat(sent.headers().firstValue("MCP-Protocol-Version"))
+                .contains("2026-07-28");
+        assertThat(sent.headers().firstValue("Mcp-Method"))
+                .contains("tools/call");
+        assertThat(sent.headers().firstValue("Mcp-Name"))
+                .contains("safe-tool");
+        JsonNode json = objectMapper.readTree(extractRequestBody(sent));
+        assertThat(json.path("params").path("_meta")
+                .path("io.modelcontextprotocol/protocolVersion").asString())
+                .isEqualTo("2026-07-28");
+    }
+
+    @Test
+    void negotiatedLegacyVersionIsSentOnFollowupToolRequests() throws Exception {
+        McpTransport transport = createTransport(new ToolServerAuth(
+                AuthStrategy.NONE, null, null));
+        transport.setLegacyProtocolVersion("2025-06-18");
+        HttpResponse<InputStream> result = mockResponse(200, "application/json",
+                "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{}}");
+        setupHttpClient(result);
+        transport.sendRequest("tools/list", objectMapper.createObjectNode()).join();
+
+        ArgumentCaptor<HttpRequest> request =
+                ArgumentCaptor.forClass(HttpRequest.class);
+        org.mockito.Mockito.verify(httpClient).send(request.capture(),
+                any(HttpResponse.BodyHandler.class));
+        assertThat(request.getValue().headers().firstValue("MCP-Protocol-Version"))
+                .contains("2025-06-18");
+        assertThat(request.getValue().headers().firstValue("Mcp-Method")).isEmpty();
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void cancellationAbortsInFlightMcpHttpRequest() {
         CompletableFuture<HttpResponse<InputStream>> network =

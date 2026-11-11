@@ -290,6 +290,19 @@ class McpClientTest {
     }
 
     @Test
+    void modernInputRequiredIsNotTreatedAsCompletedToolAction() {
+        stubInitialize();
+        var pending = objectMapper.createObjectNode();
+        pending.put("resultType", "input_required");
+        pending.putArray("requests");
+        when(transport.sendRequest(eq("tools/call"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(pending));
+        assertThatThrownBy(() -> client.callTool(
+                "requires-input", objectMapper.createObjectNode()).join())
+                .hasRootCauseInstanceOf(McpTransportException.class);
+    }
+
+    @Test
     void callToolReturnsErrorResult() {
         stubInitialize();
 
