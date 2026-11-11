@@ -47,6 +47,9 @@ public class ToolTrustPreference {
     @Column(name = "trust_level", nullable = false, length = 20)
     private TrustLevel trustLevel;
 
+    @Column(name = "connection_fingerprint", length = 64)
+    private String connectionFingerprint;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -58,7 +61,14 @@ public class ToolTrustPreference {
     public ToolTrustPreference(String tenantId, String userId,
                                String qualifiedToolName,
                                TrustLevel trustLevel) {
+        this(tenantId, userId, qualifiedToolName, trustLevel, null);
+    }
+
+    public ToolTrustPreference(String tenantId, String userId,
+                               String qualifiedToolName,
+                               TrustLevel trustLevel, String fingerprint) {
         this.id = UUID.randomUUID().toString();
+        this.connectionFingerprint = fingerprint;
         this.tenantId = tenantId;
         this.userId = userId;
         this.qualifiedToolName = qualifiedToolName;
@@ -92,6 +102,12 @@ public class ToolTrustPreference {
     public String getQualifiedToolName() { return qualifiedToolName; }
 
     public TrustLevel getTrustLevel() { return trustLevel; }
+
+    public String getConnectionFingerprint() { return connectionFingerprint; }
+
+    public void setConnectionFingerprint(String fingerprint) {
+        this.connectionFingerprint = fingerprint;
+    }
 
     public void setTrustLevel(TrustLevel trustLevel) {
         this.trustLevel = trustLevel != null ? trustLevel : TrustLevel.ASK;
