@@ -26,6 +26,8 @@ import java.util.Optional;
 import javax.net.ssl.SSLSession;
 import org.apache.hc.client5.http.DnsResolver;
 import org.apache.hc.client5.http.classic.methods.HttpPost;
+import org.apache.hc.client5.http.classic.methods.HttpGet;
+import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
 import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
@@ -113,8 +115,19 @@ final class McpPinnedHttpClient implements AutoCloseable {
         if (!expectedHost.equalsIgnoreCase(request.uri().getHost())) {
             throw new IOException("MCP outbound host changed unexpectedly");
         }
-        HttpPost post = new HttpPost(request.uri());
-        post.setEntity(new StringEntity(json, ContentType.APPLICATION_JSON));
+        HttpUriRequestBase post;
+        if ("GET".equalsIgnoreCase(request.method())) {
+            post = new HttpGet(request.uri());
+        } else if ("POST".equalsIgnoreCase(request.method())) {
+            HttpPost httpPost = new HttpPost(request.uri());
+            ContentType contentType = ContentType.parse(
+                    request.headers().firstValue("Content-Type")
+                            .orElse("application/json"));
+            httpPost.setEntity(new StringEntity(json, contentType));
+            post = httpPost;
+        } else {
+            throw new IOException("Unsupported outbound MCP method");
+        }
         request.headers().map().forEach((name, values) -> {
             if (!name.equalsIgnoreCase("Content-Length")
                     && !name.equalsIgnoreCase("Host")) {
