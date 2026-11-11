@@ -128,7 +128,7 @@ public class PersonalToolRegistry {
 
         try {
             ToolServerConnection conn =
-                    toConnection(serverOpt.get());
+                    serverService.toConnection(serverOpt.get());
             McpClient client =
                     clientCache.getOrCreatePersonal(tenantId, userId, conn);
             ensureReady(client);
@@ -208,7 +208,7 @@ public class PersonalToolRegistry {
             PersonalToolServer server,
             List<ToolDefinition> allTools) {
         try {
-            ToolServerConnection conn = toConnection(server);
+            ToolServerConnection conn = serverService.toConnection(server);
             McpClient client =
                     clientCache.getOrCreatePersonal(tenantId, userId, conn);
             ensureReady(client);
@@ -255,26 +255,5 @@ public class PersonalToolRegistry {
                 .join();
     }
 
-    private ToolServerConnection toConnection(
-            PersonalToolServer server) {
-        ToolServerAuth auth = new ToolServerAuth(
-                server.getAuthStrategy(),
-                server.getAuthCredential(),
-                server.getAuthHeaderName());
 
-        return new ToolServerConnection(
-                server.getId(),
-                server.getDisplayName(),
-                server.getProtocol(),
-                server.getEndpoint(),
-                auth,
-                server.isEnabled(),
-                server.getDescription(),
-                WriteActionDefault.REQUIRE_CONFIRMATION,
-                List.of(),
-                server.getCreatedAt(),
-                server.getUpdatedAt(),
-                server.getUserId(),
-                HealthStatus.UNKNOWN, null);
-    }
 }

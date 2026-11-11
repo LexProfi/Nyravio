@@ -46,6 +46,7 @@ public class PersonalToolServerService {
     private final PersonalToolServerConfigService configService;
     private final ToolTrustService trustService;
     private final McpCredentialCipher credentialCipher;
+    private final McpOAuthService oauthService;
 
     @Autowired
     public PersonalToolServerService(
@@ -55,7 +56,8 @@ public class PersonalToolServerService {
             AuditService auditService,
             PersonalToolServerConfigService configService,
             ToolTrustService trustService,
-            McpCredentialCipher credentialCipher) {
+            McpCredentialCipher credentialCipher,
+            McpOAuthService oauthService) {
         this.repository = repository;
         this.clientCache = clientCache;
         this.properties = properties;
@@ -63,6 +65,19 @@ public class PersonalToolServerService {
         this.configService = configService;
         this.trustService = trustService;
         this.credentialCipher = credentialCipher;
+        this.oauthService = oauthService;
+    }
+
+    public PersonalToolServerService(
+            PersonalToolServerRepository repository,
+            McpClientCache clientCache,
+            ToolServerProperties properties,
+            AuditService auditService,
+            PersonalToolServerConfigService configService,
+            ToolTrustService trustService,
+            McpCredentialCipher credentialCipher) {
+        this(repository, clientCache, properties, auditService,
+                configService, trustService, credentialCipher, null);
     }
 
     public PersonalToolServerService(
@@ -73,7 +88,7 @@ public class PersonalToolServerService {
             PersonalToolServerConfigService configService,
             ToolTrustService trustService) {
         this(repository, clientCache, properties, auditService,
-                configService, trustService, null);
+                configService, trustService, null, null);
     }
 
     public PersonalToolServerService(
@@ -83,7 +98,7 @@ public class PersonalToolServerService {
             AuditService auditService,
             PersonalToolServerConfigService configService) {
         this(repository, clientCache, properties, auditService,
-                configService, null, null);
+                configService, null, null, null);
     }
 
     @Transactional(readOnly = true)
@@ -128,7 +143,8 @@ public class PersonalToolServerService {
                 request.description() != null
                         ? request.description().strip() : null);
 
-        if (request.authCredential() != null) {
+        if (request.authCredential() != null
+                && request.authStrategy() != AuthStrategy.MCP_OAUTH) {
             server.setAuthCredential(protectCredential(
                     request.authCredential(), tenantId, userId, server.getId()));
         }
@@ -183,7 +199,8 @@ public class PersonalToolServerService {
         server.setDisplayName(newName);
         server.setEndpoint(request.endpoint().strip());
         server.setAuthStrategy(request.authStrategy());
-        if (request.authStrategy() == AuthStrategy.NONE) {
+        if (request.authStrategy() == AuthStrategy.NONE
+                || request.authStrategy() == AuthStrategy.MCP_OAUTH) {
             server.setAuthCredential(null);
             server.setAuthHeaderName(null);
         } else {
@@ -211,6 +228,9 @@ public class PersonalToolServerService {
                 .build());
 
         clientCache.evictPersonal(tenantId, userId, serverId);
+        if (oauthService != null) {
+            oauthService.revoke(tenantId, userId, serverId);
+        }
         if (trustService != null) {
             trustService.invalidatePersonalServer(tenantId, userId, previousName);
             if (!previousName.equals(newName)) {
@@ -237,6 +257,9 @@ public class PersonalToolServerService {
 
         repository.delete(server);
         clientCache.evictPersonal(tenantId, userId, serverId);
+        if (oauthService != null) {
+            oauthService.revoke(tenantId, userId, serverId);
+        }
         if (trustService != null) {
             trustService.invalidatePersonalServer(
                     tenantId, userId, server.getDisplayName());
@@ -366,7 +389,7 @@ public class PersonalToolServerService {
                         tenantId, userId);
     }
 
-    private ToolServerConnection toConnection(
+    ToolServerConnection toConnection(
             PersonalToolServer server) {
         ToolServerAuth auth = new ToolServerAuth(
                 server.getAuthStrategy(),
