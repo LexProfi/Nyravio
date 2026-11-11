@@ -56,6 +56,13 @@ describe('SettingsTabs', () => {
 		expect(onchange).not.toHaveBeenCalled();
 	});
 
+	it('keeps disabled tabs skipped in keyboard navigation', async () => {
+		const onchange = vi.fn();
+		render(SettingsTabs, { tabs: baseTabs, activeTab: 'chat', onchange });
+		await fireEvent.keyDown(screen.getByRole('tablist'), { key: 'ArrowRight' });
+		expect(onchange).toHaveBeenCalledWith('account');
+	});
+
 	it('has tablist role', () => {
 		render(SettingsTabs, { tabs: baseTabs, activeTab: 'chat', onchange: vi.fn() });
 		expect(screen.getByRole('tablist')).toBeTruthy();

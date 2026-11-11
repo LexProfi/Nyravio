@@ -33,6 +33,21 @@ describe('SettingsRadioGroup', () => {
 		expect(radios[1].checked).toBe(false);
 	});
 
+	it('updates the visible default when the controlled value changes', async () => {
+		const props = {
+			name: 'example',
+			label: 'Selection mode',
+			value: 'auto',
+			options,
+			onchange: vi.fn()
+		};
+		const { rerender } = render(SettingsRadioGroup, props);
+		const radios = screen.getAllByRole('radio') as HTMLInputElement[];
+		expect(radios.map((radio) => radio.checked)).toEqual([true, false]);
+		await rerender({ ...props, value: 'manual' });
+		expect(radios.map((radio) => radio.checked)).toEqual([false, true]);
+	});
+
 	it('includes descriptive, clickable labels', async () => {
 		const onchange = vi.fn();
 		render(SettingsRadioGroup, {

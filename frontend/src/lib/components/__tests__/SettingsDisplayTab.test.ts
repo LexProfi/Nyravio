@@ -94,6 +94,22 @@ describe('SettingsDisplayTab', () => {
 		expect(screen.getByText('Collapsed')).toBeTruthy();
 	});
 
+	it('marks all three defaults as selected on the very first render', () => {
+		render(SettingsDisplayTab);
+		const defaults: Record<string, string> = {
+			theme: 'system',
+			timestampFormat: 'relative',
+			sidebarDefault: 'expanded'
+		};
+		const radios = screen.getAllByRole('radio') as HTMLInputElement[];
+		for (const [name, selectedValue] of Object.entries(defaults)) {
+			const groupRadios = radios.filter((radio) => radio.name === name);
+			expect(groupRadios.length).toBeGreaterThan(1);
+			expect(groupRadios.filter((radio) => radio.checked)).toHaveLength(1);
+			expect(groupRadios.find((radio) => radio.checked)?.value).toBe(selectedValue);
+		}
+	});
+
 	it('renders timestamp preview', () => {
 		render(SettingsDisplayTab);
 		expect(screen.getByText(/Preview:/)).toBeTruthy();
@@ -184,6 +200,9 @@ describe('SettingsDisplayTab', () => {
 		)!;
 		await fireEvent.click(collapsedRadio);
 		expect(setSidebarMock).toHaveBeenCalledWith('collapsed');
+		expect((collapsedRadio as HTMLInputElement).checked).toBe(true);
+		const expandedRadio = radios.find((r) => (r as HTMLInputElement).name === 'sidebarDefault' && (r as HTMLInputElement).value === 'expanded');
+		expect((expandedRadio as HTMLInputElement).checked).toBe(false);
 	});
 
 	it('shows confirm dialog when reset is clicked', async () => {
