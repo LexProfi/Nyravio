@@ -4,6 +4,7 @@ package ai.evacortex.nyravio.llm;
 import static org.assertj.core.api.Assertions.*;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
@@ -12,6 +13,7 @@ import org.springframework.test.context.ActiveProfiles;
 @ActiveProfiles("test")
 class ToolExecutionLedgerTest {
     @Autowired ToolExecutionLedger ledger;
+    @Autowired JdbcTemplate jdbc;
 
     @Test
     void duplicateCommandNeverGetsSecondDispatchReservation() {
@@ -43,6 +45,45 @@ class ToolExecutionLedgerTest {
         assertThatThrownBy(() -> ledger.reserve(context, new AccumulatedToolCall(
                 0, "call-1", "shared::write", "{\"x\":2}")))
                 .isInstanceOf(SecurityException.class);
+    }
+
+    @Test
+    void canonicalPayloadDeduplicatesDifferentCallIdsWithinOneExecution() {
+        ToolDispatchContext context = new ToolDispatchContext(
+                "test-tenant", "alice", null,
+                UUID.randomUUID().toString(), "chat");
+        AccumulatedToolCall initial = new AccumulatedToolCall(
+                0, "call-first", "shared::mutate",
+                "{\"b\":[{\"z\":1,\"a\":2}],\"a\":true}");
+        AccumulatedToolCall retried = new AccumulatedToolCall(
+                1, "call-retry", "shared::mutate",
+                "{\"a\":true,\"b\":[{\"a\":2,\"z\":1}]}");
+        var reserved = ledger.reserve(context, initial);
+        var collision = ledger.reserve(context, retried);
+        assertThat(reserved.created()).isTrue();
+        assertThat(collision.created()).isFalse();
+        assertThat(collision.id()).isEqualTo(reserved.id());
+
+        // A new managed turn must remain eligible for an explicitly repeated
+        // action. The ledger protects retries within the same execution only.
+        var anotherTurn = context.withExecutionId(UUID.randomUUID().toString());
+        assertThat(ledger.reserve(anotherTurn, retried).created()).isTrue();
+    }
+
+    @Test
+    void unifiedAuditPersistsDenialsWithoutArgumentsOrSecrets() {
+        ToolDispatchContext context = new ToolDispatchContext(
+                "test-tenant", "alice", null,
+                UUID.randomUUID().toString(), "chat");
+        AccumulatedToolCall call = new AccumulatedToolCall(
+                0, "audit-" + UUID.randomUUID(), "shared::write", "{\"token\":\"secret\"}");
+        ledger.recordOutcome(context, call,
+                ToolExecutionLedger.State.DENIED, "DISPATCH_DENIED");
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM tool_execution_events "
+                        + "WHERE tenant_id=? AND tool_call_id=? "
+                        + "AND outcome='DENIED' AND event_type='DISPATCH_DENIED'",
+                Integer.class, "test-tenant", call.toolCallId())).isEqualTo(1);
     }
 
     @Test
