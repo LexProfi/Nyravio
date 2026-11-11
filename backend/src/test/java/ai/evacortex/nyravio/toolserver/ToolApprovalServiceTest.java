@@ -135,6 +135,35 @@ class ToolApprovalServiceTest {
     }
 
     @Test
+    void cancellationMakesLateApprovalImpossible() {
+        var handle = service.requestApproval(testRequest());
+        service.cancelApproval(handle.approvalId());
+        assertThat(handle.future().join()).isEqualTo(ApprovalDecision.CANCELLED);
+
+        assertThatThrownBy(() -> service.submitDecision(
+                handle.approvalId(),
+                new ApprovalDecisionRequest(ApprovalDecision.APPROVED,
+                        TrustLevel.ALWAYS), "user-1"))
+                .isInstanceOf(IllegalArgumentException.class);
+        org.mockito.Mockito.verifyNoInteractions(trustService);
+    }
+
+    @Test
+    void sharedApprovalDoesNotGrantPersistentPersonalTrust() {
+        ApprovalRequest shared = new ApprovalRequest(
+                null, "conv-shared", "t1", "user-1",
+                "shared::write", null, "{}", "shared", false);
+        var handle = service.requestApproval(shared);
+        service.submitDecision(handle.approvalId(),
+                new ApprovalDecisionRequest(
+                        ApprovalDecision.APPROVED, TrustLevel.ALWAYS),
+                "user-1");
+
+        assertThat(handle.future().join()).isEqualTo(ApprovalDecision.APPROVED);
+        org.mockito.Mockito.verifyNoInteractions(trustService);
+    }
+
+    @Test
     void cancelAllForConversationCompletesWithCancelled() {
         var handle1 = service.requestApproval(testRequest());
         var handle2 = service.requestApproval(testRequest());
