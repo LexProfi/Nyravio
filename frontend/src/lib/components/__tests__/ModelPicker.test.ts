@@ -222,8 +222,17 @@ describe('ModelPicker', () => {
 	it('has aria-haspopup and aria-expanded on trigger', () => {
 		render(ModelPicker);
 		const trigger = screen.getByLabelText('Select model');
-		expect(trigger.getAttribute('aria-haspopup')).toBe('listbox');
+		expect(trigger.getAttribute('aria-haspopup')).toBe('dialog');
 		expect(trigger.getAttribute('aria-expanded')).toBe('false');
+	});
+
+	it('exposes an accessible combobox linked to the options list', async () => {
+		render(ModelPicker);
+		await fireEvent.click(screen.getByLabelText('Select model'));
+		const searchInput = screen.getByRole('combobox');
+		expect(searchInput.getAttribute('aria-controls')).toBe('model-picker-options');
+		expect(searchInput.getAttribute('aria-expanded')).toBe('true');
+		expect(screen.getByRole('listbox').id).toBe('model-picker-options');
 	});
 
 	it('opens dropdown on trigger click', async () => {

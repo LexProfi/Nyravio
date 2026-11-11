@@ -318,7 +318,7 @@
 		class="picker-trigger"
 		bind:this={triggerRef}
 		onclick={toggle}
-		aria-haspopup="listbox"
+		aria-haspopup="dialog"
 		aria-expanded={open}
 		aria-label="Select model"
 	>
@@ -393,6 +393,11 @@
 							type="text"
 							placeholder="Search models..."
 							aria-label="Search models"
+							role="combobox"
+							aria-autocomplete="list"
+							aria-expanded={open}
+							aria-controls="model-picker-options"
+							aria-activedescendant={focusedOptionId}
 						/>
 					</div>
 					<button type="button" class="advanced-toggle" aria-expanded={showAdvanced} onclick={() => (showAdvanced = !showAdvanced)}>
@@ -443,6 +448,7 @@
 					{/if}
 					<div
 						class="picker-list"
+						id="model-picker-options"
 						role="listbox"
 						tabindex="-1"
 						aria-label="Available models"
@@ -554,7 +560,7 @@
 				class="picker-dropdown"
 				role="dialog"
 				aria-label="Model picker"
-				aria-modal="true"
+				aria-modal="false"
 				tabindex="-1"
 				bind:this={dropdownRef}
 				onkeydown={handleSheetKeydown}
@@ -575,6 +581,11 @@
 							type="text"
 							placeholder="Search models..."
 							aria-label="Search models"
+							role="combobox"
+							aria-autocomplete="list"
+							aria-expanded={open}
+							aria-controls="model-picker-options"
+							aria-activedescendant={focusedOptionId}
 						/>
 					</div>
 					<button type="button" class="advanced-toggle" aria-expanded={showAdvanced} onclick={() => (showAdvanced = !showAdvanced)}>
@@ -625,6 +636,7 @@
 					{/if}
 					<div
 						class="picker-list"
+						id="model-picker-options"
 						role="listbox"
 						tabindex="-1"
 						aria-label="Available models"
