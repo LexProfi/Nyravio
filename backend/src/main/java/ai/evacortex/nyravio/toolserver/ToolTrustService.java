@@ -72,15 +72,23 @@ public class ToolTrustService {
      */
     public TrustLevel getEffectiveTrust(
             String tenantId, String userId,
+            String conversationId, String qualifiedToolName) {
+        return getEffectiveTrust(tenantId, userId, conversationId,
+                qualifiedToolName, null);
+    }
+
+    public TrustLevel getEffectiveTrust(
+            String tenantId, String userId,
             String conversationId,
-            String qualifiedToolName) {
+            String qualifiedToolName,
+            String connectionFingerprint) {
 
         if (!configService.isTrustLevelsEnabled()) {
             return TrustLevel.ASK;
         }
 
         TrustLevel stored = loadStoredTrust(
-                tenantId, userId, qualifiedToolName);
+                tenantId, userId, qualifiedToolName, connectionFingerprint);
 
         if (stored == TrustLevel.ALWAYS) {
             return TrustLevel.ALWAYS;
@@ -88,7 +96,7 @@ public class ToolTrustService {
 
         if (stored == TrustLevel.SESSION) {
             if (isSessionApproved(conversationId,
-                    qualifiedToolName)) {
+                    trustKey(qualifiedToolName, connectionFingerprint))) {
                 return TrustLevel.ALWAYS;
             }
             return TrustLevel.SESSION;
@@ -103,13 +111,19 @@ public class ToolTrustService {
      */
     public void grantSessionTrust(String conversationId,
                                   String qualifiedToolName) {
+        grantSessionTrust(conversationId, qualifiedToolName, null);
+    }
+
+    public void grantSessionTrust(String conversationId,
+                                  String qualifiedToolName,
+                                  String connectionFingerprint) {
         if (conversationId == null) {
             return;
         }
         sessionTrust
                 .computeIfAbsent(conversationId,
                         k -> new SessionEntry())
-                .tools().add(qualifiedToolName);
+                .tools().add(trustKey(qualifiedToolName, connectionFingerprint));
         log.debug("Session trust granted: conversation={}, tool={}",
                 conversationId, qualifiedToolName);
     }
@@ -122,6 +136,14 @@ public class ToolTrustService {
     public void grantPersistentTrust(String tenantId, String userId,
                                      String qualifiedToolName,
                                      TrustLevel level) {
+        grantPersistentTrust(tenantId, userId, qualifiedToolName, level, null);
+    }
+
+    @Transactional
+    public void grantPersistentTrust(String tenantId, String userId,
+                                     String qualifiedToolName,
+                                     TrustLevel level,
+                                     String connectionFingerprint) {
         ToolTrustPreference pref = repository
                 .findByTenantIdAndUserIdAndQualifiedToolName(
                         tenantId, userId, qualifiedToolName)
@@ -129,10 +151,12 @@ public class ToolTrustService {
 
         if (pref != null) {
             pref.setTrustLevel(level);
+            pref.setConnectionFingerprint(connectionFingerprint);
             repository.save(pref);
         } else {
             pref = new ToolTrustPreference(
-                    tenantId, userId, qualifiedToolName, level);
+                    tenantId, userId, qualifiedToolName, level,
+                    connectionFingerprint);
             repository.save(pref);
         }
 
@@ -224,12 +248,22 @@ public class ToolTrustService {
 
     private TrustLevel loadStoredTrust(String tenantId,
                                        String userId,
-                                       String qualifiedToolName) {
+                                       String qualifiedToolName,
+                                       String connectionFingerprint) {
         return repository
                 .findByTenantIdAndUserIdAndQualifiedToolName(
                         tenantId, userId, qualifiedToolName)
+                .filter(pref -> connectionFingerprint == null
+                        || connectionFingerprint.equals(pref.getConnectionFingerprint()))
                 .map(ToolTrustPreference::getTrustLevel)
                 .orElse(TrustLevel.ASK);
+    }
+
+    private static String trustKey(String qualifiedToolName,
+                                   String connectionFingerprint) {
+        return connectionFingerprint == null
+                ? qualifiedToolName
+                : qualifiedToolName + "\u0000" + connectionFingerprint;
     }
 
     private boolean isSessionApproved(String conversationId,
