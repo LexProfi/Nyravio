@@ -312,6 +312,34 @@ public class GoogleAdapter implements LlmAdapter {
         if (entry.content() != null) {
             response.put("content", entry.content());
         }
+        var rich = entry.richToolContent();
+        if (rich == null) return;
+        if (rich.structuredContent() != null
+                && rich.structuredContent().isObject()) {
+            response.set("structuredContent", rich.structuredContent().deepCopy());
+        }
+        if (rich.content() == null) return;
+        ArrayNode richParts = functionResponse.putArray("parts");
+        for (var item : rich.content()) {
+            if (item == null || item.raw() == null
+                    || !"image".equals(item.type())) {
+                continue;
+            }
+            String mime = item.raw().path("mimeType").asString("");
+            String data = item.raw().path("data").asString("");
+            if (!(mime.equals("image/jpeg") || mime.equals("image/png")
+                    || mime.equals("image/webp") || mime.equals("image/gif"))
+                    || data.isBlank() || data.length() > 1_000_000
+                    || !data.matches("[A-Za-z0-9+/]*={0,2}")) {
+                continue;
+            }
+            ObjectNode inline = richParts.addObject().putObject("inlineData");
+            inline.put("mimeType", mime);
+            inline.put("data", data);
+        }
+        if (richParts.isEmpty()) {
+            functionResponse.remove("parts");
+        }
     }
 
     /**
