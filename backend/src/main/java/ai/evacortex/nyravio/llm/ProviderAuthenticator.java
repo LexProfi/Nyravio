@@ -48,6 +48,8 @@ public class ProviderAuthenticator {
             case CUSTOM_HEADER ->
                     builder.header(CUSTOM_API_KEY_HEADER,
                             connection.credential());
+            case MCP_OAUTH -> throw new IllegalArgumentException(
+                    "MCP OAuth cannot be used for LLM provider routing");
             case NONE -> { }
         }
     }

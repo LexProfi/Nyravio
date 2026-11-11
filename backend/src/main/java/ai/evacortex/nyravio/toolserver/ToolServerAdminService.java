@@ -330,6 +330,10 @@ public class ToolServerAdminService {
 
     private static ToolServerAuth buildAuth(
             ToolServerRequest request) {
+        if (request.authStrategy() == AuthStrategy.MCP_OAUTH) {
+            throw new IllegalArgumentException(
+                    "OAuth 2.1 authorization is per-user; use a personal MCP connection");
+        }
         return new ToolServerAuth(
                 request.authStrategy(),
                 request.authCredential(),
