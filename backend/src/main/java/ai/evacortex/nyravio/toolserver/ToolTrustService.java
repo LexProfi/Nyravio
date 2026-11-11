@@ -173,6 +173,28 @@ public class ToolTrustService {
     }
 
     /**
+     * Credential rotation and server replacement revoke all historical trust
+     * for that personal server, including grants held in live conversations.
+     */
+    @Transactional
+    public void invalidatePersonalServer(String tenantId, String userId,
+                                         String serverDisplayName) {
+        String prefix = PersonalToolRegistry.PERSONAL_PREFIX
+                + "::" + serverDisplayName + "::";
+        for (ToolTrustPreference preference : repository.findAllByTenantIdAndUserId(
+                tenantId, userId)) {
+            if (preference.getQualifiedToolName().startsWith(prefix)) {
+                repository.deleteByTenantIdAndUserIdAndQualifiedToolName(
+                        tenantId, userId, preference.getQualifiedToolName());
+            }
+        }
+        // Session entries are conversation-keyed; remove the old capability
+        // from every conversation to prevent a later name-based trust bypass.
+        sessionTrust.values().forEach(entry ->
+                entry.tools().removeIf(name -> name.startsWith(prefix)));
+    }
+
+    /**
      * Clears session trust for a conversation (e.g., on close).
      */
     public void clearSession(String conversationId) {

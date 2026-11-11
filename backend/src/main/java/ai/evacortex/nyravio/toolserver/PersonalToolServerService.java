@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,6 +43,23 @@ public class PersonalToolServerService {
     private final ToolServerProperties properties;
     private final AuditService auditService;
     private final PersonalToolServerConfigService configService;
+    private final ToolTrustService trustService;
+
+    @Autowired
+    public PersonalToolServerService(
+            PersonalToolServerRepository repository,
+            McpClientCache clientCache,
+            ToolServerProperties properties,
+            AuditService auditService,
+            PersonalToolServerConfigService configService,
+            ToolTrustService trustService) {
+        this.repository = repository;
+        this.clientCache = clientCache;
+        this.properties = properties;
+        this.auditService = auditService;
+        this.configService = configService;
+        this.trustService = trustService;
+    }
 
     public PersonalToolServerService(
             PersonalToolServerRepository repository,
@@ -49,11 +67,8 @@ public class PersonalToolServerService {
             ToolServerProperties properties,
             AuditService auditService,
             PersonalToolServerConfigService configService) {
-        this.repository = repository;
-        this.clientCache = clientCache;
-        this.properties = properties;
-        this.auditService = auditService;
-        this.configService = configService;
+        this(repository, clientCache, properties, auditService,
+                configService, null);
     }
 
     @Transactional(readOnly = true)
@@ -145,6 +160,7 @@ public class PersonalToolServerService {
             }
         }
 
+        String previousName = server.getDisplayName();
         server.setDisplayName(newName);
         server.setEndpoint(request.endpoint().strip());
         server.setAuthStrategy(request.authStrategy());
@@ -175,6 +191,12 @@ public class PersonalToolServerService {
                 .build());
 
         clientCache.evictPersonal(tenantId, userId, serverId);
+        if (trustService != null) {
+            trustService.invalidatePersonalServer(tenantId, userId, previousName);
+            if (!previousName.equals(newName)) {
+                trustService.invalidatePersonalServer(tenantId, userId, newName);
+            }
+        }
 
         log.info("Personal tool server updated "
                         + "(id={}, name={}, user={}, tenant={})",
@@ -195,6 +217,10 @@ public class PersonalToolServerService {
 
         repository.delete(server);
         clientCache.evictPersonal(tenantId, userId, serverId);
+        if (trustService != null) {
+            trustService.invalidatePersonalServer(
+                    tenantId, userId, server.getDisplayName());
+        }
 
         auditService.record(AuditEntry.builder(tenantId,
                         AuditAction.PERSONAL_TOOL_SERVER_DELETED,
