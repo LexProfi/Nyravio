@@ -521,7 +521,7 @@
 		gap: var(--space-0_5);
 		padding: var(--space-1_5) var(--space-2);
 		border-bottom: 1px solid var(--color-border-subtle);
-		background: var(--color-surface-default);
+		background: var(--color-surface);
 		flex-shrink: 0;
 		animation: fade-in var(--fade-duration) ease-out;
 	}

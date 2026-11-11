@@ -650,7 +650,7 @@
 		background: linear-gradient(
 			90deg,
 			var(--color-surface-sunken) 25%,
-			var(--color-surface-raised) 50%,
+			var(--color-surface-elevated) 50%,
 			var(--color-surface-sunken) 75%
 		);
 		background-size: 200% 100%;
@@ -668,8 +668,8 @@
 		align-items: center;
 		gap: var(--space-2);
 		padding: var(--space-2) var(--space-3);
-		background: var(--color-danger-subtle-bg);
-		color: var(--color-danger-text);
+		background: var(--color-feedback-error-bg);
+		color: var(--color-feedback-error-fg);
 		border-radius: var(--radius-md);
 		font-size: var(--font-size-sm);
 		margin-bottom: var(--space-3);
