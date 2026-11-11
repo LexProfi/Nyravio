@@ -244,7 +244,7 @@
 		padding-left: var(--space-3);
 		padding-right: var(--space-2);
 		text-align: right;
-		color: var(--color-text-disabled);
+		color: var(--color-text-tertiary);
 		user-select: none;
 		flex-shrink: 0;
 	}
@@ -300,6 +300,13 @@
 	.code-search-match-active {
 		background: var(--color-search-match-active-bg);
 		color: var(--color-search-match-active-fg);
+	}
+
+	@media (pointer: coarse) {
+		.copy-btn {
+			min-width: var(--space-10);
+			min-height: var(--space-10);
+		}
 	}
 
 	/* Search marks injected via {@html} from highlightHtmlText over shiki output */

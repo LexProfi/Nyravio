@@ -154,6 +154,16 @@
 		border: 0;
 	}
 
+	@media (pointer: coarse) {
+		.dismiss-btn {
+			width: var(--space-11);
+			height: var(--space-11);
+		}
+		.suggestion-chip {
+			min-height: var(--space-10);
+		}
+	}
+
 	@media (prefers-reduced-motion: reduce) {
 		.suggestion-chip,
 		.dismiss-btn {

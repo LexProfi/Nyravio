@@ -373,6 +373,13 @@
 		}
 	}
 
+	@media (pointer: coarse) {
+		.action-btn {
+			width: var(--space-11);
+			height: var(--space-11);
+		}
+	}
+
 	@media (hover: none) {
 		.message-actions {
 			opacity: 1;
