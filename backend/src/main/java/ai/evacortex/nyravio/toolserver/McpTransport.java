@@ -66,6 +66,7 @@ class McpTransport {
     private final boolean allowPrivateNetworks;
 
     private volatile String sessionId;
+    private volatile boolean modernProtocol;
 
     McpTransport(HttpClient httpClient, String endpoint,
                  ToolServerAuth auth, ObjectMapper objectMapper,
@@ -152,6 +153,15 @@ class McpTransport {
         return sessionId;
     }
 
+    void setModernProtocol(boolean modern) {
+        modernProtocol = modern;
+        sessionId = null;
+    }
+
+    boolean isModernProtocol() {
+        return modernProtocol;
+    }
+
     private ObjectNode buildRequestBody(String method,
                                         JsonNode params,
                                         String requestId) {
@@ -159,7 +169,21 @@ class McpTransport {
         body.put(McpJsonRpc.FIELD_JSONRPC, McpJsonRpc.VERSION);
         body.put(McpJsonRpc.FIELD_METHOD, method);
         body.put(McpJsonRpc.FIELD_ID, requestId);
-        if (params != null) {
+        if (modernProtocol) {
+            ObjectNode modernParams = params != null && params.isObject()
+                    ? (ObjectNode) params
+                    : objectMapper.createObjectNode();
+            ObjectNode meta = objectMapper.createObjectNode();
+            meta.put("io.modelcontextprotocol/protocolVersion", "2026-07-28");
+            ObjectNode clientInfo = objectMapper.createObjectNode();
+            clientInfo.put("name", "nyravio");
+            clientInfo.put("version", "1.0.0");
+            meta.set("io.modelcontextprotocol/clientInfo", clientInfo);
+            meta.set("io.modelcontextprotocol/clientCapabilities",
+                    objectMapper.createObjectNode());
+            modernParams.set("_meta", meta);
+            body.set(McpJsonRpc.FIELD_PARAMS, modernParams);
+        } else if (params != null) {
             body.set(McpJsonRpc.FIELD_PARAMS, params);
         }
         return body;
@@ -180,7 +204,20 @@ class McpTransport {
                 .timeout(timeout);
 
         applyAuth(builder);
-        applySessionId(builder);
+        if (modernProtocol) {
+            String method = body.path(McpJsonRpc.FIELD_METHOD).asString("");
+            builder.header("MCP-Protocol-Version", "2026-07-28");
+            builder.header("Mcp-Method", method);
+            if ("tools/call".equals(method)) {
+                String toolName = body.path(McpJsonRpc.FIELD_PARAMS)
+                        .path("name").asString("");
+                if (!toolName.isBlank()) {
+                    builder.header("Mcp-Name", toolName);
+                }
+            }
+        } else {
+            applySessionId(builder);
+        }
 
         return httpClient.send(builder.build(),
                 HttpResponse.BodyHandlers.ofInputStream());
@@ -223,7 +260,9 @@ class McpTransport {
                             + ": " + errorBody);
         }
 
-        extractSessionId(response);
+        if (!modernProtocol) {
+            extractSessionId(response);
+        }
 
         String contentType = response.headers()
                 .firstValue(CONTENT_TYPE).orElse("");
