@@ -22,6 +22,10 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import org.springframework.scheduling.annotation.Scheduled;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
@@ -43,6 +47,10 @@ public class McpClientCache {
 
     private final ConcurrentHashMap<CacheKey, McpClient> cache =
             new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<CacheKey, Long> lastUsed =
+            new ConcurrentHashMap<>();
+    private final Object capacityLock = new Object();
+    private static final long IDLE_NANOS = TimeUnit.MINUTES.toNanos(10);
     private final ToolServerProperties properties;
     private final ObjectMapper objectMapper;
 
@@ -69,18 +77,27 @@ public class McpClientCache {
                                         String ownerId,
                                         ToolServerConnection connection) {
         CacheKey key = buildKey(tenantId, ownerType, ownerId, connection);
-        McpClient existing = cache.get(key);
-        if (existing != null) {
-            return existing;
-        }
-        return cache.computeIfAbsent(key, k -> {
-            if (cache.size() >= MAX_TOTAL_CLIENTS) {
-                throw new IllegalStateException(
-                        "MCP client cache limit reached ("
-                                + MAX_TOTAL_CLIENTS + ")");
+        synchronized (capacityLock) {
+            McpClient existing = cache.get(key);
+            if (existing != null) {
+                lastUsed.put(key, System.nanoTime());
+                return existing;
             }
-            return createClient(connection);
-        });
+            if (cache.size() >= MAX_TOTAL_CLIENTS) {
+                // Remove the longest-idle entry. Never reject requests only
+                // because stale connections consumed every cache slot.
+                CacheKey victim = lastUsed.entrySet().stream()
+                        .min(Comparator.comparingLong(Map.Entry::getValue))
+                        .map(Map.Entry::getKey).orElse(null);
+                if (victim != null) {
+                    closeEntry(victim);
+                }
+            }
+            McpClient client = createClient(connection);
+            cache.put(key, client);
+            lastUsed.put(key, System.nanoTime());
+            return client;
+        }
     }
 
     public void evict(String tenantId, ToolServerConnection connection) {
@@ -102,10 +119,7 @@ public class McpClientCache {
                     && key.ownerType().equals(ownerType)
                     && key.ownerId().equals(ownerId)
                     && connectionId.equals(key.connectionId())) {
-                McpClient removed = cache.remove(key);
-                if (removed != null) {
-                    removed.close();
-                }
+                closeEntry(key);
             }
         }
     }
@@ -118,10 +132,7 @@ public class McpClientCache {
             }
         });
         for (CacheKey key : keysToRemove) {
-            McpClient removed = cache.remove(key);
-            if (removed != null) {
-                removed.close();
-            }
+            closeEntry(key);
         }
         if (!keysToRemove.isEmpty()) {
             log.info("Evicted {} MCP client(s) for tenant={}",
@@ -134,6 +145,7 @@ public class McpClientCache {
         int count = cache.size();
         cache.values().forEach(McpClient::close);
         cache.clear();
+        lastUsed.clear();
         if (count > 0) {
             log.info("Shutdown: closed {} MCP client(s)", count);
         }
@@ -141,6 +153,26 @@ public class McpClientCache {
 
     public int size() {
         return cache.size();
+    }
+
+    private void closeEntry(CacheKey key) {
+        McpClient removed = cache.remove(key);
+        lastUsed.remove(key);
+        if (removed != null) {
+            removed.close();
+        }
+    }
+
+    @Scheduled(fixedDelay = 60_000)
+    void evictIdleClients() {
+        long now = System.nanoTime();
+        synchronized (capacityLock) {
+            for (Map.Entry<CacheKey, Long> entry : lastUsed.entrySet()) {
+                if (now - entry.getValue() >= IDLE_NANOS) {
+                    closeEntry(entry.getKey());
+                }
+            }
+        }
     }
 
     McpClient createClient(
