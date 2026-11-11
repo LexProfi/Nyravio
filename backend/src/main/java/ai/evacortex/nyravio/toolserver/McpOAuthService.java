@@ -172,6 +172,14 @@ public class McpOAuthService {
                 && !pending.issuer().equals(returnedIssuer)) {
             throw new IllegalStateException("OAuth authorization response issuer mismatch");
         }
+        PersonalToolServer server = personal.findByIdAndTenantIdAndUserId(
+                pending.connection(), pending.tenant(), pending.user())
+                .orElseThrow(ToolServerNotFoundException::new);
+        if (!server.isEnabled()
+                || server.getAuthStrategy() != ai.evacortex.nyravio.llm.AuthStrategy.MCP_OAUTH
+                || !canonical(server.getEndpoint()).equals(canonical(pending.resource()))) {
+            throw new IllegalStateException("MCP connection changed during OAuth authorization");
+        }
         String verifier = cipher.decrypt(pending.verifierEncrypted(),
                 pending.tenant(), "OAUTH_STATE", pending.user(), hash);
         String form = "grant_type=authorization_code&code=" + enc(code)
@@ -190,6 +198,17 @@ public class McpOAuthService {
      * Refresh uses the same resource indicator and never forwards another
      * connection's token or an unverified frontend credential.
      */
+    public void revoke(String tenant, String user, String connection) {
+        tx.executeWithoutResult(status -> {
+            jdbc.update("DELETE FROM mcp_oauth_states WHERE tenant_id=? "
+                            + "AND user_id=? AND connection_id=?",
+                    tenant, user, connection);
+            jdbc.update("DELETE FROM mcp_oauth_tokens WHERE tenant_id=? "
+                            + "AND user_id=? AND connection_id=?",
+                    tenant, user, connection);
+        });
+    }
+
     public String accessToken(String tenant, String user, String connection,
                               String resource) {
         TokenRow token = loadToken(tenant, user, connection);
@@ -202,15 +221,32 @@ public class McpOAuthService {
         if (token.refresh() == null) {
             throw new IllegalStateException("MCP OAuth authorization expired; reconnect required");
         }
-        String refresh = cipher.decrypt(token.refresh(), tenant, "OAUTH_REFRESH", user, connection);
-        String form = "grant_type=refresh_token&refresh_token=" + enc(refresh)
-                + "&client_id=" + enc(clientId)
-                + "&resource=" + enc(token.resource());
-        JsonNode result = tokenPost(token.tokenEndpoint(), form);
-        saveTokens(tenant, user, connection, token.resource(), token.issuer(),
-                token.tokenEndpoint(), result, refresh);
-        TokenRow updated = loadToken(tenant, user, connection);
-        return cipher.decrypt(updated.access(), tenant, "OAUTH_ACCESS", user, connection);
+        int acquired = jdbc.update(
+                "UPDATE mcp_oauth_tokens SET refresh_locked_until=? "
+                        + "WHERE tenant_id=? AND user_id=? AND connection_id=? "
+                        + "AND (refresh_locked_until IS NULL OR refresh_locked_until<?)",
+                Timestamp.from(Instant.now().plusSeconds(20)),
+                tenant, user, connection, Timestamp.from(Instant.now()));
+        if (acquired != 1) {
+            throw new IllegalStateException("MCP OAuth token refresh already in progress");
+        }
+        try {
+            String refresh = cipher.decrypt(token.refresh(), tenant,
+                    "OAUTH_REFRESH", user, connection);
+            String form = "grant_type=refresh_token&refresh_token=" + enc(refresh)
+                    + "&client_id=" + enc(clientId)
+                    + "&resource=" + enc(token.resource());
+            JsonNode result = tokenPost(token.tokenEndpoint(), form);
+            saveTokens(tenant, user, connection, token.resource(), token.issuer(),
+                    token.tokenEndpoint(), result, refresh);
+            TokenRow updated = loadToken(tenant, user, connection);
+            return cipher.decrypt(updated.access(), tenant,
+                    "OAUTH_ACCESS", user, connection);
+        } finally {
+            jdbc.update("UPDATE mcp_oauth_tokens SET refresh_locked_until=NULL "
+                            + "WHERE tenant_id=? AND user_id=? AND connection_id=?",
+                    tenant, user, connection);
+        }
     }
 
     private TokenRow loadToken(String tenant, String user, String connection) {
