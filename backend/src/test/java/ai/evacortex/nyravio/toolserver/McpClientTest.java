@@ -15,9 +15,11 @@
 package ai.evacortex.nyravio.toolserver;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -79,10 +81,53 @@ class McpClientTest {
     }
 
     private void stubInitialize() {
+        when(transport.sendRequest(eq("server/discover"), any(), any()))
+                .thenReturn(CompletableFuture.failedFuture(
+                        new McpTransportException("Legacy server")));
         when(transport.sendRequest(
                 eq("initialize"), any(), any()))
                 .thenReturn(CompletableFuture.completedFuture(
                         buildInitializeResponse()));
+    }
+
+    @Test
+    void initializesStatelessModernServerWithoutLegacyHandshake() {
+        ObjectNode discovery = objectMapper.createObjectNode();
+        discovery.putArray("supportedVersions").add("2026-07-28");
+        ObjectNode info = objectMapper.createObjectNode();
+        info.put("name", "modern-server");
+        info.put("version", "2.0");
+        ObjectNode meta = objectMapper.createObjectNode();
+        meta.set("io.modelcontextprotocol/serverInfo", info);
+        discovery.set("_meta", meta);
+        when(transport.sendRequest(eq("server/discover"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(discovery));
+
+        client.initialize().join();
+
+        assertThat(client.isInitialized()).isTrue();
+        assertThat(client.getServerName()).isEqualTo("modern-server");
+        verify(transport).setModernProtocol(true);
+        verify(transport, never()).sendRequest(eq("initialize"), any(), any());
+        verify(transport, never()).sendNotification(any(), any());
+    }
+
+    @Test
+    void toolDiscoveryFailsClosedOnExcessivePagination() {
+        stubInitialize();
+        java.util.concurrent.atomic.AtomicInteger count =
+                new java.util.concurrent.atomic.AtomicInteger();
+        when(transport.sendRequest(eq("tools/list"), any(), any()))
+                .thenAnswer(inv -> {
+                    ObjectNode page = buildToolsListResponse(
+                            "tool_" + count.incrementAndGet());
+                    page.put("nextCursor", "more");
+                    return CompletableFuture.completedFuture(page);
+                });
+
+        assertThatThrownBy(() -> client.listTools().join())
+                .hasCauseInstanceOf(McpTransportException.class);
+        assertThat(client.getCachedTools()).isEmpty();
     }
 
     @Test
