@@ -123,14 +123,33 @@ public class McpOAuthService {
         String hash = digest(state);
         String encryptedVerifier = cipher.encrypt(verifier, tenant, "OAUTH_STATE",
                 user, hash);
-        tx.executeWithoutResult(status -> jdbc.update(
-                "INSERT INTO mcp_oauth_states "
-                        + "(state_hash,tenant_id,user_id,connection_id,resource,issuer,"
-                        + "token_endpoint,redirect_uri,verifier_enc,expires_at) "
-                        + "VALUES (?,?,?,?,?,?,?,?,?,?)",
-                hash, tenant, user, connectionId, resourceUri, issuer, token,
-                redirectUri, encryptedVerifier,
-                Timestamp.from(Instant.now().plusSeconds(300))));
+        // Metadata discovery happens outside a transaction. Revalidate the
+        // live connection revision under the row lock used by update/revoke:
+        // stale begin() requests must not mint PKCE states after revocation.
+        Instant expectedRevision = server.getUpdatedAt();
+        String expectedEndpoint = server.getEndpoint();
+        tx.executeWithoutResult(status -> {
+            List<Instant> revisions = jdbc.query(
+                    "SELECT updated_at FROM personal_tool_servers "
+                            + "WHERE id=? AND tenant_id=? AND user_id=? "
+                            + "AND enabled=TRUE AND auth_strategy='MCP_OAUTH' "
+                            + "AND endpoint=? FOR UPDATE",
+                    (rs, row) -> rs.getTimestamp(1).toInstant(),
+                    connectionId, tenant, user, expectedEndpoint);
+            if (expectedRevision == null || revisions.size() != 1
+                    || !expectedRevision.equals(revisions.getFirst())) {
+                throw new IllegalStateException(
+                        "MCP OAuth connection configuration changed during discovery");
+            }
+            jdbc.update(
+                    "INSERT INTO mcp_oauth_states "
+                            + "(state_hash,tenant_id,user_id,connection_id,resource,issuer,"
+                            + "token_endpoint,redirect_uri,verifier_enc,expires_at) "
+                            + "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    hash, tenant, user, connectionId, resourceUri, issuer, token,
+                    redirectUri, encryptedVerifier,
+                    Timestamp.from(Instant.now().plusSeconds(300)));
+        });
         String scope = protectedResource.path("scopes_supported").isArray()
                 && !protectedResource.path("scopes_supported").isEmpty()
                 ? protectedResource.path("scopes_supported").get(0).asString("")
