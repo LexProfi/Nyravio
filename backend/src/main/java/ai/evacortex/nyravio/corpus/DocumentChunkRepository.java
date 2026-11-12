@@ -34,15 +34,17 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, St
     Page<DocumentChunk> findAllByFileIdAndCorpusIdOrderByChunkIndexAsc(
             String fileId, String corpusId, Pageable pageable);
 
-    long countByCorpusId(String corpusId);
+    long countByCorpusIdAndTenantId(String corpusId, String tenantId);
 
     long countByFileId(String fileId);
 
     @Query("SELECT c.corpusId, COUNT(c) FROM DocumentChunk c "
             + "WHERE c.corpusId IN :corpusIds "
+            + "AND c.tenantId = :tenantId "
             + "GROUP BY c.corpusId")
     List<Object[]> countChunksByCorpusIds(
-            @Param("corpusIds") Collection<String> corpusIds);
+            @Param("corpusIds") Collection<String> corpusIds,
+            @Param("tenantId") String tenantId);
 
     @Modifying
     @Query("DELETE FROM DocumentChunk c WHERE c.corpusId = :corpusId")

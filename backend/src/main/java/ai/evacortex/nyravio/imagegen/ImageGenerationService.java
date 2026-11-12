@@ -137,8 +137,7 @@ public class ImageGenerationService {
                 resolveAdapter(config.defaultProvider());
         if (adapter == null) {
             throw new ImageGenerationException(
-                    "No image generation provider configured for: "
-                            + config.defaultProvider());
+                    "No image generation provider is available");
         }
 
         ProviderConnection connection = connectionResolver

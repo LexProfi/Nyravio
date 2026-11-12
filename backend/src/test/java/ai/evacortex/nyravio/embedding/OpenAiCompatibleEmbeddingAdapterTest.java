@@ -112,7 +112,7 @@ class OpenAiCompatibleEmbeddingAdapterTest {
 
         assertThatThrownBy(() -> adapter.encodeBatch(List.of("text")))
                 .isInstanceOf(EmbeddingException.class)
-                .hasMessageContaining("Rate limit exceeded");
+                .hasMessageContaining("Embedding provider returned an error");
     }
 
     @Test
@@ -246,7 +246,7 @@ class OpenAiCompatibleEmbeddingAdapterTest {
 
         assertThatThrownBy(() -> adapter.encodeBatch(List.of("text")))
                 .isInstanceOf(EmbeddingException.class)
-                .hasMessageContaining("Embedding API error");
+                .hasMessageContaining("Embedding provider returned an error");
     }
 
     private OpenAiCompatibleEmbeddingAdapter createAdapter(int dimensions) {

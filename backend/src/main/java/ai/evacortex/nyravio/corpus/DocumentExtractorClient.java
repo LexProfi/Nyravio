@@ -139,7 +139,7 @@ class DocumentExtractorClient {
         parts.add((boundaryLine + crlf
                 + "Content-Disposition: form-data; name=\"file\"; filename=\""
                 + sanitizeFilename(filename) + "\"" + crlf
-                + "Content-Type: " + contentType + crlf
+                + "Content-Type: " + contentType.replace("\r", "").replace("\n", "") + crlf
                 + crlf).getBytes(StandardCharsets.UTF_8));
         parts.add(fileBytes);
         parts.add(crlf.getBytes(StandardCharsets.UTF_8));

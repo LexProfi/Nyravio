@@ -41,6 +41,7 @@ final class OpenAiCompatibleEmbeddingAdapter implements EmbeddingAdapter {
             OpenAiCompatibleEmbeddingAdapter.class);
 
     private static final long BASE_RETRY_DELAY_MS = 1_000L;
+    private static final long MAX_RETRY_DELAY_MS = 30_000L;
 
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
@@ -151,7 +152,8 @@ final class OpenAiCompatibleEmbeddingAdapter implements EmbeddingAdapter {
             String msg = errorNode.has("message")
                     ? errorNode.get("message").asString()
                     : errorNode.toString();
-            throw new EmbeddingException("Embedding API error: " + msg);
+            log.warn("Embedding provider returned error: {}", msg);
+            throw new EmbeddingException("Embedding provider returned an error");
         }
 
         JsonNode dataArray = root.get("data");
@@ -193,10 +195,9 @@ final class OpenAiCompatibleEmbeddingAdapter implements EmbeddingAdapter {
      * Delay range: [0.75 * base, 1.25 * base].
      */
     private long calculateRetryDelay(int attempt) {
-        long base = BASE_RETRY_DELAY_MS * (1L << attempt);
-        // Map random [0, 1) to [-0.25, +0.25) then add 1 → scale factor in [0.75, 1.25)
+        long base = BASE_RETRY_DELAY_MS * (1L << Math.min(attempt, 20));
         double factor = 0.75 + 0.5 * ThreadLocalRandom.current().nextDouble();
-        return (long) (base * factor);
+        return Math.min((long) (base * factor), MAX_RETRY_DELAY_MS);
     }
 
     private static void sleepQuietly(long millis) {

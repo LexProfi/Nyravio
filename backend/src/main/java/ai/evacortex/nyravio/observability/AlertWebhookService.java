@@ -105,7 +105,7 @@ public class AlertWebhookService {
     private String buildPayload(String eventType, Instant timestamp, Map<String, Object> details) {
         StringBuilder sb = new StringBuilder(INITIAL_PAYLOAD_CAPACITY);
         sb.append("{\"event\":\"").append(escapeJson(eventType))
-                .append("\",\"timestamp\":\"").append(timestamp)
+                .append("\",\"timestamp\":\"").append(escapeJson(timestamp.toString()))
                 .append("\",\"instanceId\":\"").append(escapeJson(instanceId))
                 .append("\"");
         if (details != null && !details.isEmpty()) {

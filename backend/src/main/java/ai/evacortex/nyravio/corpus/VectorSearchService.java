@@ -263,7 +263,8 @@ public class VectorSearchService {
                     .forEach(c -> { if (ids.add(c.getId())) corpora.add(c); });
 
             // Cross-scope bindings (§3.4): project consumes external corpus
-            for (CorpusBinding binding : corpusBindingRepository.findAllByProjectId(projectId)) {
+            for (CorpusBinding binding : corpusBindingRepository.findAllByProjectIdAndTenantId(
+                    projectId, tenantId)) {
                 if (!ids.contains(binding.getCorpusId())) {
                     corpusRepository.findByIdAndTenantId(binding.getCorpusId(), tenantId)
                             .filter(Corpus::isEnabled)

@@ -136,7 +136,7 @@ public class CorpusService {
         }
         long fileCount = fileUploadRepository.countByCorpusIdAndTenantId(corpusId, tenantId);
         long totalSize = fileUploadRepository.sumFileSizeByCorpusId(corpusId, tenantId);
-        long chunkCount = documentChunkRepository.countByCorpusId(corpusId);
+        long chunkCount = documentChunkRepository.countByCorpusIdAndTenantId(corpusId, tenantId);
         return CorpusResponse.from(corpus, fileCount, totalSize, chunkCount);
     }
 
@@ -255,6 +255,8 @@ public class CorpusService {
         vectorIndex.afterCorpusChunksDeleted(corpusId);
         documentChunkRepository.deleteAllByCorpusId(corpusId);
         ingestJobRepository.deleteAll(ingestJobRepository.findAllByCorpusId(corpusId));
+        corpusBindingRepository.findAllByCorpusId(corpusId)
+                .forEach(corpusBindingRepository::delete);
 
         for (FileUpload file : fileUploadRepository.findAllByCorpusId(corpusId)) {
             file.assignToCorpus(null);
@@ -521,7 +523,8 @@ public class CorpusService {
                     "A project-private collection is already accessible within its own project");
         }
 
-        if (corpusBindingRepository.findByProjectIdAndCorpusId(projectId, corpusId).isPresent()) {
+        if (corpusBindingRepository.findByProjectIdAndCorpusIdAndTenantId(
+                projectId, corpusId, tenantId).isPresent()) {
             throw new ConflictException("This collection is already bound to the project");
         }
 
@@ -548,7 +551,7 @@ public class CorpusService {
         }
 
         CorpusBinding binding = corpusBindingRepository
-                .findByProjectIdAndCorpusId(projectId, corpusId)
+                .findByProjectIdAndCorpusIdAndTenantId(projectId, corpusId, tenantId)
                 .orElse(null);
         if (binding == null) {
             throw new EntityNotFoundException("Binding", corpusId);
@@ -573,7 +576,7 @@ public class CorpusService {
         if (!projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
             throw new ForbiddenOperationException("Not authorized for this project");
         }
-        return corpusBindingRepository.findAllByProjectId(projectId);
+        return corpusBindingRepository.findAllByProjectIdAndTenantId(projectId, tenantId);
     }
 
     private Page<CorpusResponse> enrichWithStats(Page<Corpus> page, String tenantId) {
@@ -586,7 +589,7 @@ public class CorpusService {
         Map<String, Long> sizeSums = buildCountMap(
                 fileUploadRepository.sumFileSizesByCorpusIds(ids, tenantId));
         Map<String, Long> chunkCounts = buildCountMap(
-                documentChunkRepository.countChunksByCorpusIds(ids));
+                documentChunkRepository.countChunksByCorpusIds(ids, tenantId));
         return page.map(c -> CorpusResponse.from(c,
                 fileCounts.getOrDefault(c.getId(), 0L),
                 sizeSums.getOrDefault(c.getId(), 0L),
@@ -596,7 +599,7 @@ public class CorpusService {
     private Map<String, Long> buildCountMap(List<Object[]> rows) {
         Map<String, Long> map = new HashMap<>(rows.size() * 2);
         for (Object[] row : rows) {
-            map.put((String) row[0], (Long) row[1]);
+            map.put((String) row[0], ((Number) row[1]).longValue());
         }
         return map;
     }

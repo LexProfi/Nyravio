@@ -20,11 +20,13 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface CorpusBindingRepository extends JpaRepository<CorpusBinding, String> {
 
-    List<CorpusBinding> findAllByProjectId(String projectId);
+    List<CorpusBinding> findAllByProjectIdAndTenantId(String projectId, String tenantId);
 
     List<CorpusBinding> findAllByCorpusId(String corpusId);
 
-    Optional<CorpusBinding> findByProjectIdAndCorpusId(String projectId, String corpusId);
+    Optional<CorpusBinding> findByProjectIdAndCorpusIdAndTenantId(
+            String projectId, String corpusId, String tenantId);
 
-    void deleteByProjectIdAndCorpusId(String projectId, String corpusId);
+    void deleteByProjectIdAndCorpusIdAndTenantId(
+            String projectId, String corpusId, String tenantId);
 }

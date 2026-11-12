@@ -403,7 +403,7 @@ class CorpusServiceTest {
                 .thenReturn(3L);
         when(fileUploadRepository.sumFileSizeByCorpusId(corpus.getId(), TENANT_ID))
                 .thenReturn(15000L);
-        when(documentChunkRepository.countByCorpusId(corpus.getId()))
+        when(documentChunkRepository.countByCorpusIdAndTenantId(corpus.getId(), TENANT_ID))
                 .thenReturn(42L);
 
         CorpusResponse response = service.getCorpusWithStats(
@@ -438,7 +438,7 @@ class CorpusServiceTest {
                 .thenReturn(List.<Object[]>of(new Object[]{corpus.getId(), 5L}));
         when(fileUploadRepository.sumFileSizesByCorpusIds(any(), eq(TENANT_ID)))
                 .thenReturn(List.<Object[]>of(new Object[]{corpus.getId(), 25000L}));
-        when(documentChunkRepository.countChunksByCorpusIds(any()))
+        when(documentChunkRepository.countChunksByCorpusIds(any(), eq(TENANT_ID)))
                 .thenReturn(List.<Object[]>of(new Object[]{corpus.getId(), 100L}));
 
         Page<CorpusResponse> result = service.listUserCorpora(
@@ -460,7 +460,7 @@ class CorpusServiceTest {
                 .thenReturn(true);
         when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
                 .thenReturn(Optional.of(corpus));
-        when(corpusBindingRepository.findByProjectIdAndCorpusId(PROJECT_ID, corpus.getId()))
+        when(corpusBindingRepository.findByProjectIdAndCorpusIdAndTenantId(PROJECT_ID, corpus.getId(), TENANT_ID))
                 .thenReturn(Optional.empty());
         when(corpusBindingRepository.save(any(CorpusBinding.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
@@ -523,7 +523,7 @@ class CorpusServiceTest {
                 .thenReturn(true);
         when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
                 .thenReturn(Optional.of(corpus));
-        when(corpusBindingRepository.findByProjectIdAndCorpusId(PROJECT_ID, corpus.getId()))
+        when(corpusBindingRepository.findByProjectIdAndCorpusIdAndTenantId(PROJECT_ID, corpus.getId(), TENANT_ID))
                 .thenReturn(Optional.of(new CorpusBinding(
                         TENANT_ID, PROJECT_ID, corpus.getId(), USER_ID)));
 
@@ -542,7 +542,7 @@ class CorpusServiceTest {
                 TENANT_ID, PROJECT_ID, corpus.getId(), USER_ID);
         when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, USER_ID))
                 .thenReturn(true);
-        when(corpusBindingRepository.findByProjectIdAndCorpusId(PROJECT_ID, corpus.getId()))
+        when(corpusBindingRepository.findByProjectIdAndCorpusIdAndTenantId(PROJECT_ID, corpus.getId(), TENANT_ID))
                 .thenReturn(Optional.of(binding));
 
         service.deleteBinding(TENANT_ID, USER_ID, Role.USER,
@@ -630,7 +630,7 @@ class CorpusServiceTest {
                 .thenReturn(true);
         CorpusBinding b1 = new CorpusBinding(TENANT_ID, PROJECT_ID, "c1", USER_ID);
         CorpusBinding b2 = new CorpusBinding(TENANT_ID, PROJECT_ID, "c2", USER_ID);
-        when(corpusBindingRepository.findAllByProjectId(PROJECT_ID))
+        when(corpusBindingRepository.findAllByProjectIdAndTenantId(PROJECT_ID, TENANT_ID))
                 .thenReturn(List.of(b1, b2));
 
         List<CorpusBinding> bindings = service.listBindings(

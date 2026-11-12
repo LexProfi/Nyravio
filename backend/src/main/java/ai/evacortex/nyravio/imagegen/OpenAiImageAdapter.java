@@ -167,7 +167,13 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
                 continue;
             }
 
-            byte[] imageBytes = Base64.getDecoder().decode(b64Node.asString());
+            byte[] imageBytes;
+            try {
+                imageBytes = Base64.getDecoder().decode(b64Node.asString());
+            } catch (IllegalArgumentException e) {
+                log.warn("Skipping image entry with malformed base64 data", e);
+                continue;
+            }
             String mimeType = detectMimeType(imageBytes);
             String revisedPrompt = null;
             JsonNode revisedNode = entry.get("revised_prompt");

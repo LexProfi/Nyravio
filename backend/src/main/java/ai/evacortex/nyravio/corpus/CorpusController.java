@@ -298,8 +298,10 @@ public class CorpusController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         // Validate read access
-        corpusService.getCorpus(
-                claims.tenantId(), claims.subject(), claims.role(), corpusId);
+        if (corpusService.getCorpus(
+                claims.tenantId(), claims.subject(), claims.role(), corpusId) == null) {
+            return ResponseEntity.notFound().build();
+        }
         int capped = Math.min(Math.max(maxResults, 1), 50);
         List<VectorSearchResult> results = vectorSearchService.search(
                 claims.tenantId(), claims.subject(), q, corpusId, capped);

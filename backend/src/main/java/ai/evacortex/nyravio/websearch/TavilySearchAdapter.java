@@ -64,6 +64,10 @@ public class TavilySearchAdapter implements WebSearchProviderAdapter {
 
     @Override
     public List<WebSearchResult> search(WebSearchRequest request) {
+        if (request.credential() == null || request.credential().isBlank()) {
+            log.warn("Tavily API credential is not configured; skipping search");
+            return List.of();
+        }
         try {
             ObjectNode body = objectMapper.createObjectNode();
             body.put("query", request.query());

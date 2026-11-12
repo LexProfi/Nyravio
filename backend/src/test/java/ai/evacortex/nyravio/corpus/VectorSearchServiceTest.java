@@ -257,7 +257,7 @@ class VectorSearchServiceTest {
         when(corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
                 eq(TENANT_ID), eq(projectId), eq(CorpusScope.PROJECT_PRIVATE), any()))
                 .thenReturn(new PageImpl<>(List.of(projectPrivate)));
-        when(corpusBindingRepository.findAllByProjectId(projectId))
+        when(corpusBindingRepository.findAllByProjectIdAndTenantId(projectId, TENANT_ID))
                 .thenReturn(List.of());
 
         List<String> ids = service.resolveAccessibleCorpusIds(
@@ -278,7 +278,7 @@ class VectorSearchServiceTest {
         when(corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
                 eq(TENANT_ID), eq(projectId), eq(CorpusScope.PROJECT_PRIVATE), any()))
                 .thenReturn(new PageImpl<>(List.of()));
-        when(corpusBindingRepository.findAllByProjectId(projectId))
+        when(corpusBindingRepository.findAllByProjectIdAndTenantId(projectId, TENANT_ID))
                 .thenReturn(List.of());
 
         List<String> ids = service.resolveAccessibleCorpusIds(
@@ -418,7 +418,7 @@ class VectorSearchServiceTest {
 
         CorpusBinding binding = new CorpusBinding(
                 TENANT_ID, projectId, boundCorpus.getId(), USER_ID);
-        when(corpusBindingRepository.findAllByProjectId(projectId))
+        when(corpusBindingRepository.findAllByProjectIdAndTenantId(projectId, TENANT_ID))
                 .thenReturn(List.of(binding));
         when(corpusRepository.findByIdAndTenantId(boundCorpus.getId(), TENANT_ID))
                 .thenReturn(Optional.of(boundCorpus));
@@ -445,7 +445,7 @@ class VectorSearchServiceTest {
         // Binding points to an already-included shared corpus
         CorpusBinding binding = new CorpusBinding(
                 TENANT_ID, projectId, shared.getId(), USER_ID);
-        when(corpusBindingRepository.findAllByProjectId(projectId))
+        when(corpusBindingRepository.findAllByProjectIdAndTenantId(projectId, TENANT_ID))
                 .thenReturn(List.of(binding));
 
         List<String> ids = service.resolveAccessibleCorpusIds(
@@ -472,7 +472,7 @@ class VectorSearchServiceTest {
 
         CorpusBinding binding = new CorpusBinding(
                 TENANT_ID, projectId, disabledCorpus.getId(), USER_ID);
-        when(corpusBindingRepository.findAllByProjectId(projectId))
+        when(corpusBindingRepository.findAllByProjectIdAndTenantId(projectId, TENANT_ID))
                 .thenReturn(List.of(binding));
         when(corpusRepository.findByIdAndTenantId(disabledCorpus.getId(), TENANT_ID))
                 .thenReturn(Optional.of(disabledCorpus));

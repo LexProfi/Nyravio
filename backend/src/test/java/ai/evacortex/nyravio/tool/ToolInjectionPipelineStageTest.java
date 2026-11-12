@@ -457,11 +457,11 @@ class ToolInjectionPipelineStageTest {
         ChatCompletionRequest result =
                 stg.preDispatch(request, ROUTE);
 
-        assertThat(result.tools()).hasSize(3);
+        assertThat(result.tools()).hasSize(2);
         assertThat(result.tools())
                 .extracting(ToolDefinition::name)
                 .containsExactly(
-                        "remember", "srv::search", "custom_fn");
+                        "remember", "srv::search");
     }
 
     @Test

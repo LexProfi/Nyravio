@@ -66,6 +66,10 @@ public class BraveSearchAdapter implements WebSearchProviderAdapter {
 
     @Override
     public List<WebSearchResult> search(WebSearchRequest request) {
+        if (request.credential() == null || request.credential().isBlank()) {
+            log.warn("Brave API credential is not configured; skipping search");
+            return List.of();
+        }
         try {
             String encoded = URLEncoder.encode(
                     request.query(), StandardCharsets.UTF_8);
