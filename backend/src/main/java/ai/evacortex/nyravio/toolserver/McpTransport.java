@@ -345,6 +345,9 @@ class McpTransport {
                 || auth.strategy() == AuthStrategy.NONE) {
             return;
         }
+        if (auth.credential() == null || auth.credential().isBlank()) {
+            throw new IllegalStateException("MCP connection credential is missing");
+        }
         switch (auth.strategy()) {
             case BEARER_TOKEN, CLOUD_KEY_VERSIONED ->
                     builder.header(AUTHORIZATION,
@@ -355,6 +358,15 @@ class McpTransport {
                 String header = auth.headerName() != null
                         ? auth.headerName()
                         : DEFAULT_CUSTOM_HEADER;
+                // A user-defined authorization header cannot override the
+                // transport's trusted destination and MCP protocol metadata.
+                if (header.isBlank()
+                        || java.util.Set.of("host", "content-length",
+                                "mcp-protocol-version", "mcp-method", "mcp-name",
+                                "mcp-session-id").contains(
+                                        header.toLowerCase(java.util.Locale.ROOT))) {
+                    throw new IllegalArgumentException("Reserved MCP authentication header");
+                }
                 builder.header(header, auth.credential());
             }
             default -> { }
