@@ -73,7 +73,7 @@ public class PersonalToolRegistry {
         } catch (Exception e) {
             log.warn("Failed to list personal tool servers "
                     + "(tenant={}, user={}): {}",
-                    tenantId, userId, e.getMessage());
+                    tenantId, userId);
             return Collections.emptyList();
         }
 

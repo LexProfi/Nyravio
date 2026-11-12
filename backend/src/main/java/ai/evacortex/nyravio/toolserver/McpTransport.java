@@ -136,7 +136,7 @@ class McpTransport {
             } catch (Exception e) {
                 throw new McpTransportException(
                         "Transport error for method '"
-                                + method + "': " + e.getMessage(), e);
+                                + method + "'", e);
             }
         }, VIRTUAL_EXECUTOR);
     }
@@ -233,7 +233,7 @@ class McpTransport {
         } catch (Exception e) {
             throw new McpTransportException(
                     "Failed to send MCP notification '"
-                            + method + "': " + e.getMessage(), e);
+                            + method + "'", e);
         }
     }
 
@@ -242,7 +242,7 @@ class McpTransport {
             try {
                 pinnedClient.close();
             } catch (IOException failure) {
-                log.warn("MCP HTTP client failed to close: {}", failure.getMessage());
+                log.warn("MCP HTTP client failed to close");
             }
         } else {
             httpClient.close();
@@ -415,10 +415,13 @@ class McpTransport {
             String requestId) {
         int status = response.statusCode();
         if (status >= HTTP_ERROR_THRESHOLD) {
-            String errorBody = readLimited(response.body());
+            try {
+                response.body().close();
+            } catch (IOException ignored) {
+                // The HTTP failure is already authoritative.
+            }
             throw new McpTransportException(
-                    "MCP server returned HTTP " + status
-                            + ": " + errorBody);
+                    "MCP server returned HTTP " + status);
         }
 
         if (!modernProtocol) {
@@ -450,8 +453,7 @@ class McpTransport {
             throw e;
         } catch (Exception e) {
             throw new McpTransportException(
-                    "Failed to parse JSON response: "
-                            + e.getMessage(), e);
+                    "Failed to parse JSON response", e);
         }
     }
 
@@ -493,8 +495,7 @@ class McpTransport {
             throw e;
         } catch (Exception e) {
             throw new McpTransportException(
-                    "Failed to parse SSE response: "
-                            + e.getMessage(), e);
+                    "Failed to parse SSE response", e);
         }
     }
 
@@ -555,10 +556,10 @@ class McpTransport {
         if (error != null && !error.isNull()) {
             int code = error.path(McpJsonRpc.FIELD_CODE)
                     .asInt(UNKNOWN_ERROR_CODE);
-            String message = error.path(McpJsonRpc.FIELD_MESSAGE)
-                    .asString(UNKNOWN_ERROR_MESSAGE);
+            // Third-party diagnostic strings can contain echoed secrets.
+            // Retain the standard error code without reflecting server text.
             throw new McpTransportException(
-                    "JSON-RPC error " + code + ": " + message);
+                    "JSON-RPC error " + code);
         }
         JsonNode result = rpcResponse.get(McpJsonRpc.FIELD_RESULT);
         if (result == null || result.isNull()) {

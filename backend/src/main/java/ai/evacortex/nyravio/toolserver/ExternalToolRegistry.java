@@ -70,7 +70,7 @@ public class ExternalToolRegistry {
             servers = loadCatalogue(tenantId);
         } catch (Exception e) {
             log.warn("Failed to read tool server catalogue "
-                    + "(tenant={}): {}", tenantId, e.getMessage());
+                    + "(tenant={}): {}", tenantId);
             return Collections.emptyList();
         }
 
@@ -110,7 +110,7 @@ public class ExternalToolRegistry {
         } catch (Exception e) {
             log.warn("Failed to read tool server catalogue "
                     + "for dispatch (tenant={}): {}",
-                    tenantId, e.getMessage());
+                    tenantId);
             return Optional.empty();
         }
 
@@ -135,7 +135,7 @@ public class ExternalToolRegistry {
         } catch (Exception e) {
             log.warn("Failed to resolve MCP client for server "
                             + "'{}' (tenant={}): {}",
-                    serverPrefix, tenantId, e.getMessage());
+                    serverPrefix, tenantId);
             clientCache.evict(tenantId, server.get());
             return Optional.empty();
         }
@@ -154,7 +154,7 @@ public class ExternalToolRegistry {
         } catch (Exception e) {
             log.warn("Failed to evict MCP client for server '{}' "
                             + "(tenant={}): {}",
-                    serverPrefix, tenantId, e.getMessage());
+                    serverPrefix, tenantId);
         }
     }
 
@@ -170,7 +170,7 @@ public class ExternalToolRegistry {
                     .findFirst();
         } catch (RuntimeException e) {
             log.warn("Shared MCP policy lookup failed (tenant={}): {}",
-                    tenantId, e.getMessage());
+                    tenantId);
             return Optional.empty();
         }
     }
@@ -208,7 +208,7 @@ public class ExternalToolRegistry {
                     && memberships.stream().anyMatch(required::contains);
         } catch (RuntimeException accessFailure) {
             log.warn("Unable to verify MCP access groups (tenant={}): {}",
-                    tenantId, accessFailure.getMessage());
+                    tenantId);
             return false;
         }
     }
