@@ -48,6 +48,8 @@ class McpOAuthServiceTest {
         String origin = "http://127.0.0.1:" + server.getAddress().getPort();
         String resource = origin + "/mcp";
         AtomicReference<String> tokenRequest = new AtomicReference<>();
+        AtomicReference<Runnable> onTokenExchange =
+                new AtomicReference<>(() -> {});
         server.createContext("/.well-known/oauth-protected-resource/mcp",
                 exchange -> respond(exchange, 200,
                         "{\"resource\":\"" + resource
@@ -59,6 +61,7 @@ class McpOAuthServiceTest {
                         + "\"authorization_endpoint\":\"" + origin + "/auth\","
                         + "\"token_endpoint\":\"" + origin + "/token\"}"));
         server.createContext("/token", exchange -> {
+            onTokenExchange.get().run();
             tokenRequest.set(new String(exchange.getRequestBody().readAllBytes(),
                     StandardCharsets.UTF_8));
             respond(exchange, 200, "{\"access_token\":\"access-123\","
@@ -101,6 +104,27 @@ class McpOAuthServiceTest {
         assertThatThrownBy(() ->
                 oauth.finish("authorization-code", state, origin + "/issuer"))
                 .isInstanceOf(IllegalArgumentException.class);
+
+        // Another replica can acquire the refresh lease after the original
+        // lease expires. The original token response must NOT overwrite it.
+        jdbc.update("UPDATE mcp_oauth_tokens SET expires_at=? "
+                        + "WHERE connection_id=?",
+                java.sql.Timestamp.from(java.time.Instant.now().minusSeconds(2)),
+                connection.getId());
+        onTokenExchange.set(() -> jdbc.update(
+                "UPDATE mcp_oauth_tokens SET refresh_locked_until=? "
+                        + "WHERE connection_id=?",
+                java.sql.Timestamp.from(java.time.Instant.now().plusSeconds(50)),
+                connection.getId()));
+        assertThatThrownBy(() -> oauth.accessToken(
+                "test-tenant", "alice", connection.getId(), resource))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("refresh lease expired");
+        java.sql.Timestamp retained = jdbc.queryForObject(
+                "SELECT refresh_locked_until FROM mcp_oauth_tokens "
+                        + "WHERE connection_id=?",
+                java.sql.Timestamp.class, connection.getId());
+        assertThat(retained).isNotNull();
 
         oauth.revoke("test-tenant", "alice", connection.getId());
         assertThatThrownBy(() -> oauth.accessToken(
