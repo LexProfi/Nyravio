@@ -91,7 +91,7 @@ class McpProviderCompatibilityTest {
                 .get(0).path("functionResponse");
         assertThat(response.path("response").path("structuredContent")
                 .path("ok").asBoolean()).isTrue();
-        assertThat(response.path("parts")).hasSize(2);
+        assertThat(response.path("parts").size()).isEqualTo(2);
         assertThat(response.path("parts").get(0).path("inlineData")
                 .path("mimeType").asString()).isEqualTo("image/png");
         assertThat(response.path("parts").get(1).path("inlineData")
