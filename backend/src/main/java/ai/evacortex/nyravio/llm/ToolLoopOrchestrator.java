@@ -407,8 +407,8 @@ public class ToolLoopOrchestrator {
                     if (control != null) control.cancel();
                     throw new ToolLoopDeadlineExceeded();
                 } catch (Exception e) {
-                    log.warn("Approval future failed for '{}': {}",
-                            ap.toolName(), e.getMessage());
+                    log.warn("Approval future failed for '{}'",
+                            ap.toolName());
                     resolved.add(new ToolCallResult.Failure(
                             ap.toolCallId(), ap.toolName(),
                             "Tool approval timed out or failed"));
@@ -450,10 +450,8 @@ public class ToolLoopOrchestrator {
                                 call.toolCallId(), call.name(), "Tool execution failed");
                     });
         } catch (Exception e) {
-            log.warn("Tool dispatch threw for '{}' "
-                    + "(correlationId={}): {}",
-                    call.name(), context.correlationId(),
-                    e.getMessage());
+            log.warn("Tool dispatch threw for '{}' (correlationId={})",
+                    call.name(), context.correlationId());
             return CompletableFuture.completedFuture(
                     new ToolCallResult.Failure(
                             call.toolCallId(), call.name(),

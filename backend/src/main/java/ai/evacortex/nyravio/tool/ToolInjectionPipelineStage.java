@@ -146,8 +146,7 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                         .toList();
             }
         } catch (Exception e) {
-            log.warn("Failed to resolve knowledge retrieval mode: {}",
-                    e.getMessage());
+            log.warn("Failed to resolve knowledge retrieval mode");
         }
         return builtIn;
     }
@@ -165,8 +164,7 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                         .toList();
             }
         } catch (Exception e) {
-            log.warn("Failed to resolve web search config: {}",
-                    e.getMessage());
+            log.warn("Failed to resolve web search config");
         }
         return builtIn;
     }
@@ -178,9 +176,8 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                     route.tenantId(),
                     request.metadata() != null ? request.metadata().userId() : null);
         } catch (Exception e) {
-            log.warn("Failed to load external tools "
-                    + "(tenant={}): {}",
-                    route.tenantId(), e.getMessage());
+            log.warn("Failed to load external tools (tenant={})",
+                    route.tenantId());
             return Collections.emptyList();
         }
     }
@@ -201,11 +198,10 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                     request.metadata().userId());
         } catch (Exception e) {
             log.warn("Failed to load personal tools "
-                    + "(tenant={}, user={}): {}",
+                    + "(tenant={}, user={})",
                     route.tenantId(),
                     request.metadata() != null
-                            ? request.metadata().userId() : "?",
-                    e.getMessage());
+                            ? request.metadata().userId() : "?");
             return Collections.emptyList();
         }
     }

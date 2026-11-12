@@ -292,7 +292,7 @@ public class ToolExecutionLedger {
                     }
                 });
             } catch (RuntimeException problem) {
-                log.error("MCP orphaned execution reconciliation failed", problem);
+                log.error("MCP orphaned execution reconciliation failed");
             }
         }
     }
