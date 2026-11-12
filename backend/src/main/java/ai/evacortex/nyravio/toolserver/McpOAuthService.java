@@ -94,8 +94,10 @@ public class McpOAuthService {
 
         JsonNode protectedResource = protectedResourceMetadata(resource);
         String advertisedResource = protectedResource.path("resource").asString("");
-        if (!advertisedResource.isBlank()
-                && !canonical(advertisedResource).equals(canonical(resourceUri))) {
+        // RFC 9728 requires an explicit resource identifier. Treating
+        // a missing value as a wildcard permits an unbound issuer document.
+        if (advertisedResource.isBlank()
+                || !canonical(advertisedResource).equals(canonical(resourceUri))) {
             throw new IllegalStateException("OAuth metadata resource audience mismatch");
         }
         JsonNode servers = protectedResource.path("authorization_servers");

@@ -10,6 +10,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -48,6 +49,7 @@ class McpOAuthServiceTest {
         String origin = "http://127.0.0.1:" + server.getAddress().getPort();
         String resource = origin + "/mcp";
         AtomicReference<String> tokenRequest = new AtomicReference<>();
+        AtomicBoolean omitMetadataResource = new AtomicBoolean();
         AtomicReference<Runnable> onResourceDiscovery =
                 new AtomicReference<>(() -> {});
         AtomicReference<Runnable> onTokenExchange =
@@ -55,9 +57,11 @@ class McpOAuthServiceTest {
         server.createContext("/.well-known/oauth-protected-resource/mcp",
                 exchange -> {
                     onResourceDiscovery.get().run();
+                    String resourceField = omitMetadataResource.get()
+                            ? "" : "\"resource\":\"" + resource + "\",";
                     respond(exchange, 200,
-                        "{\"resource\":\"" + resource
-                        + "\",\"authorization_servers\":[\"" + origin + "/issuer\"]}");
+                            "{" + resourceField + "\"authorization_servers\":[\""
+                                    + origin + "/issuer\"]}");
                 });
         server.createContext("/.well-known/oauth-authorization-server/issuer",
                 exchange -> respond(exchange, 200,
@@ -135,6 +139,14 @@ class McpOAuthServiceTest {
         assertThatThrownBy(() -> oauth.accessToken(
                 "test-tenant", "alice", connection.getId(), resource))
                 .isInstanceOf(IllegalStateException.class);
+
+        // RFC 9728 requires the protected resource identifier in metadata.
+        omitMetadataResource.set(true);
+        assertThatThrownBy(() -> oauth.begin(
+                "test-tenant", "alice", connection.getId()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("resource audience mismatch");
+        omitMetadataResource.set(false);
 
         // A connection update while OAuth discovery is in progress must
         // invalidate this pre-existing begin() attempt before state insertion.
