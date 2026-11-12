@@ -135,6 +135,17 @@ class McpTransportTest {
     }
 
     @Test
+    void rejectedInitializedNotificationFailsClosed() throws Exception {
+        McpTransport transport = createTransport(new ToolServerAuth(
+                AuthStrategy.NONE, null, null));
+        setupHttpClient(mockResponse(401, "text/plain", "unauthorized"));
+        assertThatThrownBy(() -> transport.sendNotification(
+                "notifications/initialized", objectMapper.createObjectNode()))
+                .isInstanceOf(McpTransportException.class)
+                .hasMessageContaining("HTTP 401");
+    }
+
+    @Test
     void modernRequestsCarryStatelessHeadersAndPerCallMetadata() throws Exception {
         McpTransport transport = createTransport(new ToolServerAuth(
                 AuthStrategy.NONE, null, null));

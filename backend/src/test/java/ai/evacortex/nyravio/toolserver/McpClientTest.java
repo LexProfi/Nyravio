@@ -118,6 +118,21 @@ class McpClientTest {
     }
 
     @Test
+    void missingLegacyInitializeMetadataCannotAuthorizeToolCalls() {
+        when(transport.sendRequest(eq("server/discover"), any(), any()))
+                .thenReturn(CompletableFuture.failedFuture(
+                        new McpTransportException("Legacy server")));
+        var incomplete = objectMapper.createObjectNode();
+        incomplete.put("protocolVersion", "2025-11-25");
+        when(transport.sendRequest(eq("initialize"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(incomplete));
+        assertThatThrownBy(() -> client.initialize().join())
+                .hasCauseInstanceOf(McpTransportException.class);
+        assertThat(client.isInitialized()).isFalse();
+        verify(transport, never()).sendNotification(any(), any());
+    }
+
+    @Test
     void unsupportedServerSelectedVersionFailsClosed() {
         when(transport.sendRequest(eq("server/discover"), any(), any()))
                 .thenReturn(CompletableFuture.failedFuture(
