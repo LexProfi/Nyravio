@@ -104,7 +104,8 @@ injection and reference MCP SDK interoperability. **Do not merge** to
 ## Deep cross-component follow-up (2026-11-12, second iteration)
 
 Baseline for this iteration: `3e735bb025735004125ed6fc03be2b0507fd7812`.
-Code HEAD reviewed: `590a16dc4675774a078a9b4dafe582a50d204c2b`.
+Initial five-batch audit code HEAD: `590a16dc4675774a078a9b4dafe582a50d204c2b`.
+Final targeted code HEAD: `fd555a863009613944fafe7697341b0e15b0d248`.
 
 **Corrections committed only to `fix/mcp-pipeline-hardening`:**
 
@@ -128,8 +129,13 @@ Code HEAD reviewed: `590a16dc4675774a078a9b4dafe582a50d204c2b`.
    authentication failures, transport failures and timeouts do not downgrade.
    Previously the blanket JSON-RPC check incorrectly rejected compliant
    legacy servers.
+   A subsequent targeted check strengthened the fallback predicate: even a
+   generic `-32601` error may not trigger legacy negotiation when its HTTP
+   status is an authentication failure (401/403), a server failure (5xx),
+   or otherwise outside the explicit legacy probe range. Two extra tests
+   verify HTTP 401/500 remain fail-closed.
 
-**New regression coverage**: six additional `@Test` cases in the transport
+**New regression coverage**: eight additional `@Test` cases in the transport
 and client tests, plus a new revoked-during-exchange scenario inside the
 existing OAuth HTTP integration test. These are source-level test additions,
 not executed or passing-test claims.
@@ -155,6 +161,9 @@ All acceptance gates A–E below remain mandatory. In particular,
 `./gradlew clean test --no-daemon`, Spring context startup, PostgreSQL
 Flyway upgrade, OAuth racing across instances, legacy/modern reference SDKs,
 and frontend build/type checks still require execution before merge.
+The final seven-file targeted lexical and contract review found no violations,
+including ten cross-component invariants for session lifecycle, typed
+negotiation, revocation synchronization and regression-test coverage.
 **Release/security sign-off remains withheld.**
 
 ## Required verification on an environment with Gradle / PostgreSQL
