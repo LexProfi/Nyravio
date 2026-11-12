@@ -184,6 +184,30 @@ class McpClientTest {
     }
 
     @Test
+    void unauthorizedMethodNotFoundCannotTriggerLegacyDowngrade() {
+        when(transport.sendRequest(eq("server/discover"), any(), any()))
+                .thenReturn(CompletableFuture.failedFuture(
+                        new McpTransportException(
+                                "MCP server returned HTTP 401 JSON-RPC error -32601",
+                                401, -32601)));
+        assertThatThrownBy(() -> client.initialize().join())
+                .hasCauseInstanceOf(McpTransportException.class);
+        verify(transport, never()).sendRequest(eq("initialize"), any(), any());
+    }
+
+    @Test
+    void serverErrorMethodNotFoundCannotTriggerLegacyDowngrade() {
+        when(transport.sendRequest(eq("server/discover"), any(), any()))
+                .thenReturn(CompletableFuture.failedFuture(
+                        new McpTransportException(
+                                "MCP server returned HTTP 500 JSON-RPC error -32601",
+                                500, -32601)));
+        assertThatThrownBy(() -> client.initialize().join())
+                .hasCauseInstanceOf(McpTransportException.class);
+        verify(transport, never()).sendRequest(eq("initialize"), any(), any());
+    }
+
+    @Test
     void modernStructuredBadRequestNeverFallsBackToLegacy() {
         when(transport.sendRequest(eq("server/discover"), any(), any()))
                 .thenReturn(CompletableFuture.failedFuture(

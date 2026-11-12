@@ -236,7 +236,13 @@ public class McpClient {
                     ? null : protocolFailure.httpStatus();
             Integer code = protocolFailure == null
                     ? null : protocolFailure.jsonRpcCode();
-            boolean legacyMethodNotFound = code != null && code == -32601;
+            // Authentication and server-error HTTP statuses are never
+            // protocol-era evidence, even if their JSON body happens to
+            // contain the generic method-not-found code.
+            boolean eligibleLegacyStatus = status == null
+                    || List.of(200, 400, 404, 405, 415).contains(status);
+            boolean legacyMethodNotFound = code != null && code == -32601
+                    && eligibleLegacyStatus;
             boolean legacyHttpRejection = code == null && status != null
                     && List.of(400, 404, 405, 415).contains(status);
             if (!legacyMethodNotFound && !legacyHttpRejection) {
