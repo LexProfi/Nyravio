@@ -28,6 +28,31 @@ public class SharedToolPolicy {
         this.registry = registry;
     }
 
+    /**
+     * Approval subject is tied to this exact tenant, configured server and
+     * policy revision, not a mutable display-name alias.
+     */
+    public java.util.Optional<String> fingerprint(String tenantId, String userId,
+                                                   String serverPrefix) {
+        return registry.findAuthorizedServer(tenantId, userId, serverPrefix)
+                .map(server -> {
+                    try {
+                        var sha = java.security.MessageDigest.getInstance("SHA-256");
+                        String subject = tenantId + "\u0000" + server.id()
+                                + "\u0000" + server.endpoint()
+                                + "\u0000" + server.protocol()
+                                + "\u0000" + server.writeActionDefault()
+                                + "\u0000" + server.accessGroups()
+                                + "\u0000" + server.updatedAt();
+                        return java.util.HexFormat.of().formatHex(
+                                sha.digest(subject.getBytes(
+                                        java.nio.charset.StandardCharsets.UTF_8)));
+                    } catch (java.security.NoSuchAlgorithmException e) {
+                        throw new IllegalStateException("SHA-256 unavailable", e);
+                    }
+                });
+    }
+
     public Decision decide(String tenantId, String userId,
                            String serverPrefix) {
         return registry.findAuthorizedServer(tenantId, userId, serverPrefix)
