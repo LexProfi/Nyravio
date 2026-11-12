@@ -28,7 +28,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
@@ -48,7 +47,6 @@ public class CompletionService {
 
     private static final Logger log = LoggerFactory.getLogger(CompletionService.class);
     private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(5);
-    private static final int ERROR_BODY_LIMIT = 2048;
 
     private final ProviderCatalogueService catalogueService;
     private final LlmRouter router;
@@ -205,16 +203,17 @@ public class CompletionService {
                         HttpResponse.BodyHandlers.ofInputStream());
 
                 if (response.statusCode() >= 400) {
-                    String errorBody = readErrorBody(response.body());
-                    log.warn("Provider HTTP {} for {} connection {}: {}",
-                            response.statusCode(),
-                            route.connection().providerType(),
-                            route.connection().connectionIndex(),
-                            errorBody);
-                    String detail = extractProviderErrorDetail(
-                            response.statusCode(), errorBody);
+                    // Never write provider error bodies to logs or SSE.
+                    // A provider may echo confidential prompts or credentials.
+                    try (InputStream rejectedBody = response.body()) {
+                        log.warn("Provider HTTP {} for {} connection {}",
+                                response.statusCode(),
+                                route.connection().providerType(),
+                                route.connection().connectionIndex());
+                    }
                     return Flux.just(new StreamEvent.FinishEvent(
-                            FinishReason.ERROR, detail));
+                            FinishReason.ERROR, extractProviderErrorDetail(
+                                    response.statusCode())));
                 }
 
                 return adapter.translateStream(route, response.body());
@@ -227,10 +226,9 @@ public class CompletionService {
                         FinishReason.ERROR,
                         "Model provider is currently unavailable"));
             } catch (IOException e) {
-                log.warn("Provider dispatch failed for {} connection {}: {}",
+                log.warn("Provider dispatch failed for {} connection {}",
                         route.connection().providerType(),
-                        route.connection().connectionIndex(),
-                        e.getMessage());
+                        route.connection().connectionIndex());
                 return Flux.just(new StreamEvent.FinishEvent(
                         FinishReason.ERROR,
                         "Model provider is currently unavailable"));
@@ -372,12 +370,7 @@ public class CompletionService {
         }
     }
 
-    private String extractProviderErrorDetail(int statusCode,
-                                                String errorBody) {
-        String parsed = parseProviderMessage(errorBody);
-        if (parsed != null) {
-            return parsed;
-        }
+    private String extractProviderErrorDetail(int statusCode) {
         return switch (statusCode) {
             case 401 -> "Authentication failed — check your API key";
             case 402 -> "Insufficient credits or payment required";
@@ -389,38 +382,4 @@ public class CompletionService {
         };
     }
 
-    private String parseProviderMessage(String errorBody) {
-        if (errorBody == null || errorBody.isBlank()) {
-            return null;
-        }
-        String extracted = extractJsonStringField(errorBody, "message");
-        return (extracted != null && !extracted.isBlank()) ? extracted : null;
-    }
-
-    private String extractJsonStringField(String json, String field) {
-        String key = "\"" + field + "\"";
-        int idx = json.indexOf(key);
-        if (idx < 0) return null;
-        int colon = json.indexOf(':', idx + key.length());
-        if (colon < 0) return null;
-        int quote = json.indexOf('"', colon + 1);
-        if (quote < 0) return null;
-        int end = quote + 1;
-        while (end < json.length()) {
-            char c = json.charAt(end);
-            if (c == '"') return json.substring(quote + 1, end);
-            if (c == '\\') end++; // skip escaped char
-            end++;
-        }
-        return null;
-    }
-
-    private String readErrorBody(InputStream body) {
-        try (body) {
-            byte[] bytes = body.readNBytes(ERROR_BODY_LIMIT);
-            return new String(bytes, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            return "(could not read error body)";
-        }
-    }
 }
