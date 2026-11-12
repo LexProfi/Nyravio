@@ -44,7 +44,7 @@ public class McpClientCache {
 
     private static final String SHA_256 = "SHA-256";
     private static final String NO_CREDENTIAL_HASH = "none";
-    static final int MAX_TOTAL_CLIENTS = 1000;
+    static final int MAX_TOTAL_CLIENTS = 128;
 
     private final ConcurrentHashMap<CacheKey, McpClient> cache =
             new ConcurrentHashMap<>();

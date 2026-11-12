@@ -46,7 +46,8 @@ public class McpClient {
     private static final String METHOD_TOOLS_LIST = "tools/list";
     private static final String METHOD_TOOLS_CALL = "tools/call";
     private static final int MAX_PAGINATION_PAGES = 100;
-    private static final int MAX_DISCOVERED_TOOLS = 4096;
+    private static final int MAX_DISCOVERED_TOOLS = 512;
+    private static final int MAX_DISCOVERY_METADATA_BYTES = 2 * 1024 * 1024;
     private static final int MAX_TOOL_NAME_CHARS = 128;
     private static final int MAX_TOOL_DESCRIPTION_CHARS = 8192;
     private static final int MAX_TOOL_SCHEMA_CHARS = 65536;
@@ -282,7 +283,8 @@ public class McpClient {
             doListTools() {
         java.util.concurrent.atomic.AtomicLong ttl =
                 new java.util.concurrent.atomic.AtomicLong(MAX_DISCOVERY_TTL_MILLIS);
-        return fetchAllTools(null, 0, new java.util.concurrent.atomic.AtomicInteger(), ttl)
+        return fetchAllTools(null, 0, new java.util.concurrent.atomic.AtomicInteger(),
+                new java.util.concurrent.atomic.AtomicInteger(), ttl)
                 .thenApply(tools -> {
             if (tools.size() > MAX_DISCOVERED_TOOLS) {
                 throw new McpTransportException("MCP tool discovery exceeds tool limit");
@@ -300,6 +302,7 @@ public class McpClient {
     private CompletableFuture<List<McpJsonRpc.ToolInfo>>
             fetchAllTools(String cursor, int page,
                           java.util.concurrent.atomic.AtomicInteger totalTools,
+                          java.util.concurrent.atomic.AtomicInteger metadataBytes,
                           java.util.concurrent.atomic.AtomicLong ttlMillis) {
         if (page >= MAX_PAGINATION_PAGES) {
             return CompletableFuture.failedFuture(
@@ -316,6 +319,15 @@ public class McpClient {
         return transport.sendRequest(
                 METHOD_TOOLS_LIST, params, discoveryTimeout)
                 .thenCompose(result -> {
+                    int pageBytes = result.toString().getBytes(
+                            java.nio.charset.StandardCharsets.UTF_8).length;
+                    if (pageBytes > MAX_DISCOVERY_METADATA_BYTES
+                            || metadataBytes.addAndGet(pageBytes)
+                                    > MAX_DISCOVERY_METADATA_BYTES) {
+                        return CompletableFuture.failedFuture(
+                                new McpTransportException(
+                                        "MCP discovery metadata byte budget exceeded"));
+                    }
                     List<McpJsonRpc.ToolInfo> tools =
                             parseToolList(result);
                     JsonNode advertisedTtl = result.get("ttlMs");
@@ -334,7 +346,7 @@ public class McpClient {
                             && !nextCursor.asString("").isEmpty()) {
                         return fetchAllTools(
                                 nextCursor.asString(), page + 1,
-                                totalTools, ttlMillis)
+                                totalTools, metadataBytes, ttlMillis)
                                 .thenApply(more -> {
                                     List<McpJsonRpc.ToolInfo> all =
                                             new ArrayList<>(tools);
