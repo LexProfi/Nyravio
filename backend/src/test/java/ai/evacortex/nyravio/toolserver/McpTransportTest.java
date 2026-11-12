@@ -665,9 +665,76 @@ class McpTransportTest {
         McpTransport transport = createTransport(
                 new ToolServerAuth(AuthStrategy.NONE, null, null));
 
-        transport.sendRequest("test/method", null).join();
+        transport.sendRequest("initialize", null).join();
 
         assertThat(transport.getSessionId()).isEqualTo("sess-abc-123");
+    }
+
+
+    @Test
+    void nonInitializeResponseCannotReplaceLegacySession() throws Exception {
+        String json = "{\"jsonrpc\":\"2.0\",\"result\":{},\"id\":\"1\"}";
+        @SuppressWarnings("unchecked")
+        HttpResponse<InputStream> response = mockResponse(
+                200, "application/json", json);
+        HttpHeaders headers = mock(HttpHeaders.class);
+        when(headers.firstValue("Content-Type"))
+                .thenReturn(Optional.of("application/json"));
+        when(headers.firstValue(McpJsonRpc.HEADER_SESSION_ID))
+                .thenReturn(Optional.of("sess-forged"));
+        when(response.headers()).thenReturn(headers);
+        setupHttpClient(response);
+
+        McpTransport transport = createTransport(
+                new ToolServerAuth(AuthStrategy.NONE, null, null));
+        transport.updateSessionId("sess-initialized");
+        transport.sendRequest("tools/list", null).join();
+
+        assertThat(transport.getSessionId()).isEqualTo("sess-initialized");
+    }
+
+    @Test
+    void malformedInitializeResultCannotInstallSession() throws Exception {
+        String invalid = "{\"jsonrpc\":\"2.0\",\"id\":\"1\"}";
+        @SuppressWarnings("unchecked")
+        HttpResponse<InputStream> response = mockResponse(
+                200, "application/json", invalid);
+        HttpHeaders headers = mock(HttpHeaders.class);
+        when(headers.firstValue("Content-Type"))
+                .thenReturn(Optional.of("application/json"));
+        when(headers.firstValue(McpJsonRpc.HEADER_SESSION_ID))
+                .thenReturn(Optional.of("sess-unverified"));
+        when(response.headers()).thenReturn(headers);
+        setupHttpClient(response);
+
+        McpTransport transport = createTransport(
+                new ToolServerAuth(AuthStrategy.NONE, null, null));
+        assertThatThrownBy(() -> transport.sendRequest("initialize", null).join())
+                .isInstanceOf(CompletionException.class)
+                .hasCauseInstanceOf(McpTransportException.class);
+        assertThat(transport.getSessionId()).isNull();
+    }
+
+    @Test
+    void modernResponseNeverAdoptsLegacySessionHeader() throws Exception {
+        String json = "{\"jsonrpc\":\"2.0\",\"result\":{},\"id\":\"1\"}";
+        @SuppressWarnings("unchecked")
+        HttpResponse<InputStream> response = mockResponse(
+                200, "application/json", json);
+        HttpHeaders headers = mock(HttpHeaders.class);
+        when(headers.firstValue("Content-Type"))
+                .thenReturn(Optional.of("application/json"));
+        when(headers.firstValue(McpJsonRpc.HEADER_SESSION_ID))
+                .thenReturn(Optional.of("sess-untrusted"));
+        when(response.headers()).thenReturn(headers);
+        setupHttpClient(response);
+
+        McpTransport transport = createTransport(
+                new ToolServerAuth(AuthStrategy.NONE, null, null));
+        transport.setModernProtocol(true);
+        transport.sendRequest("initialize", null).join();
+
+        assertThat(transport.getSessionId()).isNull();
     }
 
     @Test

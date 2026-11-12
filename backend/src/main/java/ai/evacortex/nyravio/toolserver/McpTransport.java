@@ -126,7 +126,7 @@ class McpTransport {
             try {
                 HttpResponse<InputStream> response =
                         executePost(body, timeout);
-                return handleResponse(response, requestId, timeout);
+                return handleResponse(response, requestId, method, timeout);
             } catch (McpTransportException e) {
                 throw e;
             } catch (InterruptedException e) {
@@ -160,7 +160,7 @@ class McpTransport {
                     HttpRequest req = buildPost(body, timeout);
                     HttpResponse<InputStream> response = pinnedClient.send(
                             req, objectMapper.writeValueAsString(body), timeout, control);
-                    return handleResponse(response, requestId, timeout);
+                    return handleResponse(response, requestId, method, timeout);
                 } catch (Exception failure) {
                     throw failure instanceof RuntimeException re ? re
                             : new McpTransportException("Pinned MCP call failed", failure);
@@ -183,7 +183,7 @@ class McpTransport {
                     throw new McpTransportException(
                             "MCP execution cancelled before response processing");
                 }
-                return handleResponse(response, requestId, timeout);
+                return handleResponse(response, requestId, method, timeout);
             }, VIRTUAL_EXECUTOR);
             control.onCancel(() -> {
                 network.cancel(true);
@@ -426,6 +426,7 @@ class McpTransport {
     private JsonNode handleResponse(
             HttpResponse<InputStream> response,
             String requestId,
+            String method,
             Duration timeout) {
         InputStream body = response.body();
         // JDK BodyHandlers.ofInputStream completes at headers. Enforce a
@@ -441,7 +442,7 @@ class McpTransport {
             }
         }, millis, TimeUnit.MILLISECONDS);
         try {
-            return decodeResponse(response, requestId);
+            return decodeResponse(response, requestId, method);
         } finally {
             watchdog.cancel(false);
         }
@@ -449,7 +450,8 @@ class McpTransport {
 
     private JsonNode decodeResponse(
             HttpResponse<InputStream> response,
-            String requestId) {
+            String requestId,
+            String method) {
         int status = response.statusCode();
         // JSON-RPC requests require HTTP 200 with a correlated response.
         // Do not treat 3xx redirects or 202/204 empty acknowledgements
@@ -477,32 +479,43 @@ class McpTransport {
                             : " JSON-RPC error " + protocolCode));
         }
 
-        if (!modernProtocol) {
-            extractSessionId(response);
-        }
-
         // MIME types are case-insensitive. Only JSON or SSE can carry
         // a JSON-RPC response; never accept an HTML/text error page that
         // happens to contain parseable JSON as a tool success.
         String contentType = response.headers()
                 .firstValue(CONTENT_TYPE).orElse("");
         String mediaType = contentType.split(";", 2)[0].trim();
+        JsonNode result;
         if (TEXT_EVENT_STREAM.equalsIgnoreCase(mediaType)) {
-            return parseSseResponse(response.body(), requestId);
+            result = parseSseResponse(response.body(), requestId);
+        } else if (APPLICATION_JSON.equalsIgnoreCase(mediaType)) {
+            result = parseJsonResponse(response.body(), requestId);
+        } else {
+            closeQuietly(response.body());
+            throw new McpTransportException(
+                    "Unsupported MCP response content type");
         }
-        if (APPLICATION_JSON.equalsIgnoreCase(mediaType)) {
-            return parseJsonResponse(response.body(), requestId);
+        // In session-based MCP, only a successfully correlated initialize
+        // response can establish the session. All subsequent headers are
+        // ignored; accepting them would permit silent session replacement.
+        if (!modernProtocol && "initialize".equals(method)) {
+            extractSessionId(response);
         }
-        closeQuietly(response.body());
-        throw new McpTransportException(
-                "Unsupported MCP response content type");
+        return result;
     }
 
     private void extractSessionId(
             HttpResponse<InputStream> response) {
         response.headers()
                 .firstValue(McpJsonRpc.HEADER_SESSION_ID)
-                .ifPresent(sid -> sessionId = sid);
+                .ifPresent(sid -> {
+                    if (sid.isEmpty() || sid.length() > 256
+                            || !sid.chars().allMatch(c -> c >= 0x21 && c <= 0x7e)) {
+                        throw new McpTransportException(
+                                "Invalid legacy MCP session identifier");
+                    }
+                    sessionId = sid;
+                });
     }
 
     private JsonNode parseJsonResponse(InputStream body, String requestId) {
