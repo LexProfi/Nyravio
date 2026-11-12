@@ -204,10 +204,35 @@ public class McpClient {
         // This must be a distinct protocol adapter: changing the version
         // string in initialize would not negotiate the modern lifecycle.
         transport.setModernProtocol(true);
+        JsonNode discovery = null;
         try {
-            JsonNode discovery = transport.sendRequest(
+            discovery = transport.sendRequest(
                     "server/discover", objectMapper.createObjectNode(),
                     initTimeout).join();
+        } catch (RuntimeException unsupported) {
+            // A malformed modern response or an auth/transport failure is
+            // NOT evidence that legacy MCP is appropriate. Downgrade only
+            // when the server explicitly signals unsupported discovery.
+            Throwable cause = unsupported;
+            StringBuilder diagnostic = new StringBuilder();
+            for (int depth = 0; cause != null && depth < 8;
+                    cause = cause.getCause(), depth++) {
+                if (cause.getMessage() != null) {
+                    diagnostic.append(cause.getMessage()).append(' ');
+                }
+            }
+            String message = diagnostic.toString();
+            if (!message.contains("JSON-RPC error -32601")
+                    && !message.contains("HTTP 404")
+                    && !message.contains("HTTP 405")
+                    && !message.contains("HTTP 400")
+                    && !message.contains("HTTP 415")) {
+                throw new McpTransportException(
+                        "MCP modern discovery failed; refusing protocol downgrade",
+                        unsupported);
+            }
+        }
+        if (discovery != null) {
             if (!"complete".equals(discovery.path("resultType").asString(""))
                     || !discovery.path("capabilities").isObject()
                     || !discovery.path("ttlMs").isIntegralNumber()
@@ -218,24 +243,31 @@ public class McpClient {
                         "Modern MCP server/discover response lacks required fields");
             }
             JsonNode versions = discovery.path("supportedVersions");
-            if (versions.isArray()) {
-                for (JsonNode version : versions) {
-                    if ("2026-07-28".equals(version.asString())) {
-                        JsonNode info = discovery.path("_meta")
-                                .path("io.modelcontextprotocol/serverInfo");
-                        serverName = info.path(FIELD_NAME)
-                                .asString(UNKNOWN_VALUE);
-                        serverVersion = info.path(FIELD_VERSION)
-                                .asString(UNKNOWN_VALUE);
-                        initialized = true;
-                        log.info("Modern MCP server discovered: {} v{}",
-                                serverName, serverVersion);
-                        return;
-                    }
-                }
+            if (!versions.isArray() || versions.isEmpty()) {
+                throw new McpTransportException(
+                        "Modern MCP discovery omitted supportedVersions");
             }
-        } catch (RuntimeException modernUnsupported) {
-            log.debug("MCP modern discovery not supported; trying legacy lifecycle");
+            boolean legacyAdvertised = false;
+            for (JsonNode version : versions) {
+                String candidate = version.asString("");
+                if ("2026-07-28".equals(candidate)) {
+                    JsonNode info = discovery.path("_meta")
+                            .path("io.modelcontextprotocol/serverInfo");
+                    serverName = info.path(FIELD_NAME)
+                            .asString(UNKNOWN_VALUE);
+                    serverVersion = info.path(FIELD_VERSION)
+                            .asString(UNKNOWN_VALUE);
+                    initialized = true;
+                    log.info("Modern MCP server discovered: {} v{}",
+                            serverName, serverVersion);
+                    return;
+                }
+                legacyAdvertised |= LEGACY_VERSIONS.contains(candidate);
+            }
+            if (!legacyAdvertised) {
+                throw new McpTransportException(
+                        "MCP server advertised no supported protocol version");
+            }
         }
         transport.setModernProtocol(false);
 

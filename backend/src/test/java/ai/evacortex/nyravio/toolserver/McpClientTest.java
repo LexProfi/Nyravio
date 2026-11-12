@@ -83,7 +83,7 @@ class McpClientTest {
     private void stubInitialize() {
         when(transport.sendRequest(eq("server/discover"), any(), any()))
                 .thenReturn(CompletableFuture.failedFuture(
-                        new McpTransportException("Legacy server")));
+                        new McpTransportException("JSON-RPC error -32601: Method not found")));
         when(transport.sendRequest(
                 eq("initialize"), any(), any()))
                 .thenReturn(CompletableFuture.completedFuture(
@@ -94,7 +94,7 @@ class McpClientTest {
     void negotiatesLatestSupportedLegacyVersionAndRejectsUnknownSelection() {
         when(transport.sendRequest(eq("server/discover"), any(), any()))
                 .thenReturn(CompletableFuture.failedFuture(
-                        new McpTransportException("Legacy server")));
+                        new McpTransportException("JSON-RPC error -32601: Method not found")));
         java.util.concurrent.atomic.AtomicInteger attempt = new java.util.concurrent.atomic.AtomicInteger();
         when(transport.sendRequest(eq("initialize"), any(), any()))
                 .thenAnswer(invocation -> {
@@ -121,7 +121,7 @@ class McpClientTest {
     void missingLegacyInitializeMetadataCannotAuthorizeToolCalls() {
         when(transport.sendRequest(eq("server/discover"), any(), any()))
                 .thenReturn(CompletableFuture.failedFuture(
-                        new McpTransportException("Legacy server")));
+                        new McpTransportException("JSON-RPC error -32601: Method not found")));
         var incomplete = objectMapper.createObjectNode();
         incomplete.put("protocolVersion", "2025-11-25");
         when(transport.sendRequest(eq("initialize"), any(), any()))
@@ -133,10 +133,33 @@ class McpClientTest {
     }
 
     @Test
+    void unauthorizedModernDiscoveryNeverDowngradesToLegacy() {
+        when(transport.sendRequest(eq("server/discover"), any(), any()))
+                .thenReturn(CompletableFuture.failedFuture(
+                        new McpTransportException(
+                                "MCP server returned HTTP 401: Unauthorized")));
+        assertThatThrownBy(() -> client.initialize().join())
+                .hasCauseInstanceOf(McpTransportException.class);
+        verify(transport, never()).sendRequest(eq("initialize"), any(), any());
+        assertThat(client.isInitialized()).isFalse();
+    }
+
+    @Test
+    void malformedModernDiscoveryNeverDowngradesToLegacy() {
+        var malformed = objectMapper.createObjectNode();
+        malformed.putArray("supportedVersions").add("2026-07-28");
+        when(transport.sendRequest(eq("server/discover"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(malformed));
+        assertThatThrownBy(() -> client.initialize().join())
+                .hasCauseInstanceOf(McpTransportException.class);
+        verify(transport, never()).sendRequest(eq("initialize"), any(), any());
+    }
+
+    @Test
     void unsupportedServerSelectedVersionFailsClosed() {
         when(transport.sendRequest(eq("server/discover"), any(), any()))
                 .thenReturn(CompletableFuture.failedFuture(
-                        new McpTransportException("Legacy server")));
+                        new McpTransportException("JSON-RPC error -32601: Method not found")));
         var invalid = buildInitializeResponse();
         invalid.put("protocolVersion", "2020-01-01");
         when(transport.sendRequest(eq("initialize"), any(), any()))
