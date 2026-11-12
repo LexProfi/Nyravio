@@ -56,7 +56,7 @@ agent failure state on tool-loop exhaustion.
 
 ## Additional targeted audit and fixes (2026-11-12)
 
-Code HEAD reviewed: `f6a83d988c742ad00e7e09e987c997047a1e5b88`.
+Code HEAD reviewed: `d6a5629a1950ef97d305357cdc51dcb1edcb2b84`.
 This subsection documents **new static evidence only**, not a release certification.
 
 - **JSON-RPC fail-closed parsing:** response envelopes now require exactly one
@@ -87,6 +87,10 @@ or confirmed passing. The six changed production/test Java files passed
 a targeted lexical/structural and literal-escape scan; 13 static
 source-contract invariants were checked, including deduplication of test
 method names. These are not substitutes for Java compilation.
+
+The modern-tool regression fixture was subsequently corrected to use an
+actual 2026 discovery and tools/list contract, ensuring that it reaches
+result validation rather than failing during tool discovery.
 
 **CI evidence:** at code HEAD `f6a83d9`, GitHub reported zero check runs,
 zero commit-status checks and zero workflow runs. Therefore neither the
