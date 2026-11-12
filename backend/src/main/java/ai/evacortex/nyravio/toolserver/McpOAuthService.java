@@ -194,7 +194,7 @@ public class McpOAuthService {
         JsonNode tokens = tokenPost(pending.tokenEndpoint(), form);
         saveTokens(pending.tenant(), pending.user(), pending.connection(),
                 pending.resource(), pending.issuer(), pending.tokenEndpoint(),
-                tokens, null);
+                tokens, null, null);
     }
 
     /**
@@ -236,14 +236,22 @@ public class McpOAuthService {
             throw new IllegalStateException("MCP OAuth token refresh already in progress");
         }
         try {
-            String refresh = cipher.decrypt(token.refresh(), tenant,
+            // Reload after lease acquisition; never reuse a stale refresh
+            // token that another replica has just rotated.
+            TokenRow leased = loadToken(tenant, user, connection);
+            if (leased == null || !token.resource().equals(leased.resource())
+                    || !token.issuer().equals(leased.issuer())
+                    || leased.refresh() == null) {
+                throw new IllegalStateException("MCP OAuth refresh grant changed");
+            }
+            String refresh = cipher.decrypt(leased.refresh(), tenant,
                     "OAUTH_REFRESH", user, connection);
             String form = "grant_type=refresh_token&refresh_token=" + enc(refresh)
                     + "&client_id=" + enc(clientId)
                     + "&resource=" + enc(token.resource());
-            JsonNode result = tokenPost(token.tokenEndpoint(), form);
-            saveTokens(tenant, user, connection, token.resource(), token.issuer(),
-                    token.tokenEndpoint(), result, refresh);
+            JsonNode result = tokenPost(leased.tokenEndpoint(), form);
+            saveTokens(tenant, user, connection, leased.resource(), leased.issuer(),
+                    leased.tokenEndpoint(), result, refresh, lease);
             TokenRow updated = loadToken(tenant, user, connection);
             return cipher.decrypt(updated.access(), tenant,
                     "OAUTH_ACCESS", user, connection);
@@ -270,7 +278,7 @@ public class McpOAuthService {
 
     private void saveTokens(String tenant, String user, String conn, String resource,
                             String issuer, String tokenEndpoint, JsonNode result,
-                            String previousRefresh) {
+                            String previousRefresh, Timestamp refreshLease) {
         if (!"Bearer".equalsIgnoreCase(result.path("token_type").asString(""))) {
             throw new IllegalStateException("MCP OAuth token type was not Bearer");
         }
@@ -306,10 +314,10 @@ public class McpOAuthService {
                                 + "expires_at=?, refresh_locked_until=NULL "
                                 + "WHERE tenant_id=? AND user_id=? AND connection_id=? "
                                 + "AND resource=? AND issuer=? "
-                                + "AND refresh_locked_until>?",
+                                + "AND refresh_locked_until=? AND refresh_locked_until>?",
                         encryptedAccess, encryptedRefresh, Timestamp.from(expiry),
                         tenant, user, conn, resource, issuer,
-                        Timestamp.from(Instant.now()));
+                        refreshLease, Timestamp.from(Instant.now()));
                 if (changed != 1) {
                     throw new IllegalStateException(
                             "OAuth token was revoked or refresh lease expired");
