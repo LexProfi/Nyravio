@@ -366,6 +366,11 @@ class McpTransport {
                 // transport's trusted destination and MCP protocol metadata.
                 if (header.isBlank()
                         || java.util.Set.of("host", "content-length",
+                                "content-type", "accept", "connection",
+                                "transfer-encoding", "proxy-authorization",
+                                "proxy-connection", "trailer", "te", "upgrade",
+                                "expect", "cookie", "forwarded", "x-forwarded-for",
+                                "x-forwarded-host", "x-forwarded-proto",
                                 "mcp-protocol-version", "mcp-method", "mcp-name",
                                 "mcp-session-id").contains(
                                         header.toLowerCase(java.util.Locale.ROOT))) {
