@@ -577,8 +577,19 @@ class AgentTaskOrchestratorTest {
                                 "Iteration limit reached (25)")));
 
         StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
-                .expectNextCount(3)
+                .assertNext(event -> assertThat(event)
+                        .isInstanceOf(StreamEvent.TaskStarted.class))
+                .assertNext(event -> assertThat(event)
+                        .isInstanceOf(StreamEvent.FinishEvent.class))
+                .assertNext(event -> {
+                    assertThat(event).isInstanceOf(StreamEvent.TaskStateChange.class);
+                    var state = (StreamEvent.TaskStateChange) event;
+                    assertThat(state.state()).isEqualTo("failed");
+                    assertThat(state.reason()).isEqualTo("execution_limit_reached");
+                })
                 .verifyComplete();
+        verify(taskService).failTask(any(), eq("execution_limit_reached"));
+        verify(taskService, never()).completeTask(any());
 
         ArgumentCaptor<AgentTaskStep> stepCaptor =
                 ArgumentCaptor.forClass(AgentTaskStep.class);

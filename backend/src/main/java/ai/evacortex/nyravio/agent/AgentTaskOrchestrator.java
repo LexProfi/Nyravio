@@ -81,6 +81,8 @@ public class AgentTaskOrchestrator {
         taskService.startTask(task);
 
         AtomicInteger stepCounter = new AtomicInteger(0);
+        java.util.concurrent.atomic.AtomicReference<FinishReason> terminalFailure =
+                new java.util.concurrent.atomic.AtomicReference<>();
         Instant executionStart = Instant.now();
 
         AgentTaskMessageProducer messageProducer =
@@ -106,10 +108,30 @@ public class AgentTaskOrchestrator {
                 dispatchFn, limits);
 
         Flux<StreamEvent> intercepted = innerStream
-                .doOnNext(event -> handleEvent(
-                        task, stepCounter, messageProducer, event))
+                .doOnNext(event -> {
+                    handleEvent(task, stepCounter, messageProducer, event);
+                    if (event instanceof StreamEvent.FinishEvent finish
+                            && (finish.reason() == FinishReason.LIMIT_REACHED
+                                || finish.reason() == FinishReason.ERROR
+                                || finish.reason() == FinishReason.CONTENT_FILTER)) {
+                        terminalFailure.set(finish.reason());
+                    }
+                })
                 .concatWith(Flux.defer(() -> {
                     flushRemainingMessages(messageProducer);
+                    FinishReason terminal = terminalFailure.get();
+                    if (terminal != null) {
+                        String code = switch (terminal) {
+                            case LIMIT_REACHED -> "execution_limit_reached";
+                            case CONTENT_FILTER -> "content_filtered";
+                            default -> "provider_execution_failed";
+                        };
+                        taskService.failTask(task, code);
+                        return Flux.just(new StreamEvent.TaskStateChange(
+                                task.getId(), "failed", code, stepCounter.get(),
+                                java.time.Duration.between(executionStart,
+                                        Instant.now()).toMillis()));
+                    }
                     taskService.completeTask(task);
                     long totalDuration = Instant.now().toEpochMilli()
                             - executionStart.toEpochMilli();
