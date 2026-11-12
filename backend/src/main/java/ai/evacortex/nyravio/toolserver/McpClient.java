@@ -211,7 +211,9 @@ public class McpClient {
             if (!"complete".equals(discovery.path("resultType").asString(""))
                     || !discovery.path("capabilities").isObject()
                     || !discovery.path("ttlMs").isIntegralNumber()
-                    || !discovery.path("cacheScope").isString()) {
+                    || discovery.path("ttlMs").asLong(-1) < 0
+                    || !List.of("private", "public").contains(
+                            discovery.path("cacheScope").asString(""))) {
                 throw new McpTransportException(
                         "Modern MCP server/discover response lacks required fields");
             }
@@ -299,8 +301,10 @@ public class McpClient {
             doListTools() {
         java.util.concurrent.atomic.AtomicLong ttl =
                 new java.util.concurrent.atomic.AtomicLong(MAX_DISCOVERY_TTL_MILLIS);
+        java.util.concurrent.atomic.AtomicReference<String> cacheScope =
+                new java.util.concurrent.atomic.AtomicReference<>();
         return fetchAllTools(null, 0, new java.util.concurrent.atomic.AtomicInteger(),
-                new java.util.concurrent.atomic.AtomicInteger(), ttl)
+                new java.util.concurrent.atomic.AtomicInteger(), ttl, cacheScope)
                 .thenApply(tools -> {
             if (tools.size() > MAX_DISCOVERED_TOOLS) {
                 throw new McpTransportException("MCP tool discovery exceeds tool limit");
@@ -319,7 +323,8 @@ public class McpClient {
             fetchAllTools(String cursor, int page,
                           java.util.concurrent.atomic.AtomicInteger totalTools,
                           java.util.concurrent.atomic.AtomicInteger metadataBytes,
-                          java.util.concurrent.atomic.AtomicLong ttlMillis) {
+                          java.util.concurrent.atomic.AtomicLong ttlMillis,
+                          java.util.concurrent.atomic.AtomicReference<String> cacheScope) {
         if (page >= MAX_PAGINATION_PAGES) {
             return CompletableFuture.failedFuture(
                     new McpTransportException(
@@ -340,10 +345,22 @@ public class McpClient {
                             || transport.isModernProtocol()
                             && (resultType == null
                                 || !result.path("ttlMs").isIntegralNumber()
-                                || !result.path("cacheScope").isString())) {
+                                || result.path("ttlMs").asLong(-1) < 0
+                                || !List.of("private", "public").contains(
+                                        result.path("cacheScope").asString("")))) {
                         return CompletableFuture.failedFuture(
                                 new McpTransportException(
                                         "Invalid or incomplete MCP tools/list result"));
+                    }
+                    if (transport.isModernProtocol()) {
+                        String advertisedScope = result.path("cacheScope").asString("");
+                        String firstScope = cacheScope.get();
+                        if (firstScope != null && !firstScope.equals(advertisedScope)) {
+                            return CompletableFuture.failedFuture(
+                                    new McpTransportException(
+                                            "Inconsistent MCP cache scope across discovery pages"));
+                        }
+                        cacheScope.compareAndSet(null, advertisedScope);
                     }
                     int pageBytes = result.toString().getBytes(
                             java.nio.charset.StandardCharsets.UTF_8).length;
@@ -372,7 +389,7 @@ public class McpClient {
                             && !nextCursor.asString("").isEmpty()) {
                         return fetchAllTools(
                                 nextCursor.asString(), page + 1,
-                                totalTools, metadataBytes, ttlMillis)
+                                totalTools, metadataBytes, ttlMillis, cacheScope)
                                 .thenApply(more -> {
                                     List<McpJsonRpc.ToolInfo> all =
                                             new ArrayList<>(tools);
