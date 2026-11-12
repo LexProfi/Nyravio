@@ -179,9 +179,11 @@ public class GoogleAdapter implements LlmAdapter {
         }
         boolean hasFunctionCall = false;
         for (JsonNode part : parts) {
-            if (part.has("text")) {
-                sink.next(new StreamEvent.ContentDelta(
-                        part.get("text").asString()));
+            if (part.has("text") && !part.get("text").isNull()) {
+                String text = part.get("text").asString();
+                if (text != null && !text.isEmpty()) {
+                    sink.next(new StreamEvent.ContentDelta(text));
+                }
             } else if (part.has("functionCall")) {
                 JsonNode fc = part.get("functionCall");
                 String name = fc.has("name")
@@ -284,6 +286,9 @@ public class GoogleAdapter implements LlmAdapter {
             pendingFunctionResponses = null;
             if (entry.toolCalls() != null) {
                 rememberFunctionNames(entry.toolCalls(), functionNamesByCallId);
+            }
+            if (entry.content() == null && entry.toolCalls() == null) {
+                continue;
             }
             ObjectNode msg = contents.addObject();
             msg.put("role", mapRole(entry.role()));

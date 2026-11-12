@@ -225,8 +225,9 @@ public class LocalAdapter implements LlmAdapter {
         }
         for (MessageEntry entry : messages) {
             ObjectNode msg = messagesArray.addObject();
-            msg.put("role",
-                    entry.role().name().toLowerCase(Locale.ROOT));
+            msg.put("role", entry.role() == LlmRole.DEVELOPER
+                    ? "system"
+                    : entry.role().name().toLowerCase(Locale.ROOT));
             if (entry.content() != null) {
                 msg.put("content", entry.content());
             }

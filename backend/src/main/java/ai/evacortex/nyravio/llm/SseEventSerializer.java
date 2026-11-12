@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.llm;
 
 import java.util.Locale;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -24,6 +25,17 @@ import tools.jackson.databind.node.ObjectNode;
 public class SseEventSerializer {
 
     private static final String OBJECT_TYPE = "chat.completion.chunk";
+
+    /**
+     * Allowlist for locally generated error details that are safe to expose
+     * over SSE. Arbitrary provider diagnostic strings must never match.
+     */
+    private static final Pattern SAFE_ERROR_DETAIL = Pattern.compile(
+            "Authentication failed \\S.*|Insufficient credits.*|Access denied.*"
+                    + "|Model or endpoint not found.*|Rate limit exceeded.*"
+                    + "|Model provider is temporarily unavailable"
+                    + "|Model provider is currently unavailable"
+                    + "|Model provider returned HTTP \\d{3}");
 
     private final ObjectMapper objectMapper;
 
@@ -216,7 +228,13 @@ public class SseEventSerializer {
                                    long createdAt) {
         if (finish.reason() == FinishReason.ERROR) {
             // Provider exceptions can contain internal URLs, tokens and credentials.
-            // Preserve raw diagnostics in server logs, not the public SSE channel.
+            // Only locally generated, bounded messages from extractProviderErrorDetail()
+            // are safe to expose. Arbitrary provider diagnostic strings must never
+            // be reflected to the client.
+            String detail = finish.errorDetail();
+            if (detail != null && SAFE_ERROR_DETAIL.matcher(detail).matches()) {
+                return serializeError(detail);
+            }
             return serializeError("Model provider response failed");
         }
         ObjectNode root = chunkEnvelope(completionId, model, createdAt);

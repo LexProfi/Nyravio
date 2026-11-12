@@ -253,7 +253,7 @@ class OpenAiAdapterTest {
     }
 
     @Test
-    void translateRequestDeveloperRoleMappedToDeveloper() throws Exception {
+    void translateRequestDeveloperRoleMappedToSystem() throws Exception {
         ChatCompletionRequest request = new ChatCompletionRequest(
                 "o1-preview",
                 List.of(
@@ -268,7 +268,7 @@ class OpenAiAdapterTest {
 
         assertThat(node.get("messages")).hasSize(2);
         assertThat(node.get("messages").get(0).get("role").asString())
-                .isEqualTo("developer");
+                .isEqualTo("system");
         assertThat(node.get("messages").get(0).get("content").asString())
                 .isEqualTo("Dev instruction");
     }
