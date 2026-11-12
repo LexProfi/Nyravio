@@ -345,6 +345,7 @@ public class ToolServerAdminService {
         }
         String display = candidate.strip();
         if (display.length() > 100
+                || display.equalsIgnoreCase("personal")
                 || display.toLowerCase(java.util.Locale.ROOT).startsWith("personal::")
                 || display.chars().anyMatch(Character::isISOControl)) {
             throw new IllegalArgumentException("Invalid or reserved MCP server name");
