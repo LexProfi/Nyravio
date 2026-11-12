@@ -61,7 +61,8 @@ class McpOAuthServiceTest {
                             ? "" : "\"resource\":\"" + resource + "\",";
                     respond(exchange, 200,
                             "{" + resourceField + "\"authorization_servers\":[\""
-                                    + origin + "/issuer\"]}");
+                                    + origin + "/issuer\"],"
+                                    + "\"scopes_supported\":[\"tools:read\",\"tools:write\"]}");
                 });
         server.createContext("/.well-known/oauth-authorization-server/issuer",
                 exchange -> respond(exchange, 200,
@@ -96,7 +97,7 @@ class McpOAuthServiceTest {
         var response = oauth.begin("test-tenant", "alice", connection.getId());
         assertThat(response.issuer()).isEqualTo(origin + "/issuer");
         assertThat(response.authorizationUrl()).contains("code_challenge_method=S256",
-                "resource=", "state=");
+                "resource=", "state=", "scope=tools%3Aread+tools%3Awrite");
         String state = java.util.Arrays.stream(
                         URI.create(response.authorizationUrl()).getRawQuery().split("&"))
                 .filter(part -> part.startsWith("state="))

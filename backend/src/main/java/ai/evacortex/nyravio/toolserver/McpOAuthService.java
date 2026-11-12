@@ -152,10 +152,10 @@ public class McpOAuthService {
                     redirectUri, encryptedVerifier,
                     Timestamp.from(Instant.now().plusSeconds(300)));
         });
-        String scope = protectedResource.path("scopes_supported").isArray()
-                && !protectedResource.path("scopes_supported").isEmpty()
-                ? protectedResource.path("scopes_supported").get(0).asString("")
-                : "";
+        // MCP's scope selection fallback requests all advertised baseline
+        // scopes when no WWW-Authenticate scope challenge was received.
+        // Selecting only index 0 made multi-scope servers unusable.
+        String scope = advertisedScopes(protectedResource);
         StringBuilder url = new StringBuilder(authorize);
         url.append(authorize.contains("?") ? "&" : "?")
                 .append("response_type=code")
@@ -167,6 +167,39 @@ public class McpOAuthService {
                 .append("&code_challenge_method=S256");
         if (!scope.isBlank()) url.append("&scope=").append(enc(scope));
         return new StartResponse(url.toString(), issuer);
+    }
+
+    /** RFC 6749 scope-token characters, bounded to avoid URI/header abuse. */
+    private static String advertisedScopes(JsonNode metadata) {
+        JsonNode node = metadata.get("scopes_supported");
+        if (node == null) return "";
+        if (!node.isArray() || node.size() > 64) {
+            throw new IllegalStateException("Invalid MCP OAuth supported scopes");
+        }
+        java.util.LinkedHashSet<String> scopes = new java.util.LinkedHashSet<>();
+        int totalLength = 0;
+        for (JsonNode item : node) {
+            if (!item.isString()) {
+                throw new IllegalStateException("Invalid MCP OAuth scope entry");
+            }
+            String scope = item.asString();
+            if (scope.isEmpty() || scope.length() > 128) {
+                throw new IllegalStateException("Invalid MCP OAuth scope length");
+            }
+            for (int i = 0; i < scope.length(); i++) {
+                char ch = scope.charAt(i);
+                if (ch < 0x21 || ch == 0x22 || ch == 0x5c || ch > 0x7e) {
+                    throw new IllegalStateException("Invalid MCP OAuth scope token");
+                }
+            }
+            if (scopes.add(scope)) {
+                totalLength += scope.length() + 1;
+                if (totalLength > 4096) {
+                    throw new IllegalStateException("MCP OAuth scopes exceed limit");
+                }
+            }
+        }
+        return String.join(" ", scopes);
     }
 
     public void finish(String code, String state, String returnedIssuer) {
