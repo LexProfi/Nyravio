@@ -525,20 +525,35 @@ public class McpClient {
             throw new McpTransportException(
                     "Invalid modern MCP tools/call result type");
         }
-        boolean isError = result.path(FIELD_IS_ERROR)
-                .asBoolean(false);
-
-        List<McpJsonRpc.ToolCallContent> contentList =
-                new ArrayList<>();
+        // Every completed tools/call response (legacy and modern) requires a
+        // content array. A malformed or omitted result must not be recorded
+        // as a successful side effect by the dispatch ledger.
         JsonNode contentNode = result.get(FIELD_CONTENT);
-        if (contentNode != null && contentNode.isArray()) {
-            for (JsonNode item : contentNode) {
-                String type = item.path(FIELD_TYPE)
-                        .asString(DEFAULT_CONTENT_TYPE);
-                String text = item.path(FIELD_TEXT).asString("");
-                contentList.add(
-                        new McpJsonRpc.ToolCallContent(type, text, item.deepCopy()));
+        if (contentNode == null || !contentNode.isArray()) {
+            throw new McpTransportException(
+                    "MCP tools/call result omitted required content array");
+        }
+        JsonNode errorFlag = result.get(FIELD_IS_ERROR);
+        if (errorFlag != null && !errorFlag.isBoolean()) {
+            throw new McpTransportException(
+                    "MCP tools/call isError must be a boolean");
+        }
+        boolean isError = errorFlag != null && errorFlag.asBoolean();
+
+        List<McpJsonRpc.ToolCallContent> contentList = new ArrayList<>();
+        for (JsonNode item : contentNode) {
+            if (!item.isObject() || !item.path(FIELD_TYPE).isString()) {
+                throw new McpTransportException(
+                        "MCP tools/call contains an invalid content block");
             }
+            String type = item.path(FIELD_TYPE).asString();
+            if ("text".equals(type) && !item.path(FIELD_TEXT).isString()) {
+                throw new McpTransportException(
+                        "MCP tools/call text block lacks a string value");
+            }
+            String text = item.path(FIELD_TEXT).asString("");
+            contentList.add(
+                    new McpJsonRpc.ToolCallContent(type, text, item.deepCopy()));
         }
 
         JsonNode structured = result.get("structuredContent");

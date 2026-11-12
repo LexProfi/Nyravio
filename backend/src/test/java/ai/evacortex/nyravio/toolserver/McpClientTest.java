@@ -487,6 +487,60 @@ class McpClientTest {
     }
 
     @Test
+    void legacyToolCallMissingContentCannotBeReportedAsSuccess() {
+        stubInitialize();
+        var malformed = objectMapper.createObjectNode();
+        malformed.put("isError", false);
+        when(transport.sendRequest(eq("tools/call"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(malformed));
+
+        assertThatThrownBy(() -> client.callTool("some_tool", null).join())
+                .hasRootCauseInstanceOf(McpTransportException.class)
+                .hasMessageContaining("content array");
+    }
+
+    @Test
+    void modernToolCallMissingContentCannotBeReportedAsSuccess() {
+        stubInitialize();
+        when(transport.isModernProtocol()).thenReturn(true);
+        var malformed = objectMapper.createObjectNode();
+        malformed.put("resultType", "complete");
+        when(transport.sendRequest(eq("tools/call"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(malformed));
+
+        assertThatThrownBy(() -> client.callTool("some_tool", null).join())
+                .hasRootCauseInstanceOf(McpTransportException.class)
+                .hasMessageContaining("content array");
+    }
+
+    @Test
+    void toolCallNonBooleanIsErrorCannotBeSilentlyAccepted() {
+        stubInitialize();
+        var malformed = objectMapper.createObjectNode();
+        malformed.putArray("content");
+        malformed.put("isError", "false");
+        when(transport.sendRequest(eq("tools/call"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(malformed));
+
+        assertThatThrownBy(() -> client.callTool("some_tool", null).join())
+                .hasRootCauseInstanceOf(McpTransportException.class)
+                .hasMessageContaining("isError");
+    }
+
+    @Test
+    void toolCallMalformedTextBlockCannotBeSilentlyAccepted() {
+        stubInitialize();
+        var malformed = objectMapper.createObjectNode();
+        malformed.putArray("content").addObject().put("type", "text");
+        when(transport.sendRequest(eq("tools/call"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(malformed));
+
+        assertThatThrownBy(() -> client.callTool("some_tool", null).join())
+                .hasRootCauseInstanceOf(McpTransportException.class)
+                .hasMessageContaining("text block");
+    }
+
+    @Test
     void callToolRequiresInitialization() {
         stubInitialize();
 
