@@ -572,6 +572,20 @@ class McpTransport {
             throw new McpTransportException(
                     "Invalid or mismatched MCP JSON-RPC response");
         }
+        // An absent result is not a successful null result. Reject invalid
+        // response envelopes before the side-effect ledger records success.
+        JsonNode result = root.get(McpJsonRpc.FIELD_RESULT);
+        JsonNode error = root.get(McpJsonRpc.FIELD_ERROR);
+        if ((result == null) == (error == null)) {
+            throw new McpTransportException(
+                    "Invalid MCP JSON-RPC result/error envelope");
+        }
+        if (error != null && (!error.isObject()
+                || !error.path(McpJsonRpc.FIELD_CODE).isIntegralNumber()
+                || !error.path("message").isString())) {
+            throw new McpTransportException(
+                    "Invalid MCP JSON-RPC error envelope");
+        }
     }
 
     /** Applies the byte bound before JSON parsing or SSE line buffering. */
