@@ -145,6 +145,17 @@ class McpClientTest {
     }
 
     @Test
+    void modernStructuredBadRequestNeverFallsBackToLegacy() {
+        when(transport.sendRequest(eq("server/discover"), any(), any()))
+                .thenReturn(CompletableFuture.failedFuture(
+                        new McpTransportException(
+                                "MCP server returned HTTP 400 JSON-RPC error -32020")));
+        assertThatThrownBy(() -> client.initialize().join())
+                .hasCauseInstanceOf(McpTransportException.class);
+        verify(transport, never()).sendRequest(eq("initialize"), any(), any());
+    }
+
+    @Test
     void malformedModernDiscoveryNeverDowngradesToLegacy() {
         var malformed = objectMapper.createObjectNode();
         malformed.putArray("supportedVersions").add("2026-07-28");

@@ -135,6 +135,19 @@ class McpTransportTest {
     }
 
     @Test
+    void structuredModernHttp400RetainsOnlyJsonRpcCode() throws Exception {
+        McpTransport transport = createTransport(new ToolServerAuth(
+                AuthStrategy.NONE, null, null));
+        setupHttpClient(mockResponse(400, "application/json",
+                "{\"jsonrpc\":\"2.0\",\"id\":\"1\","
+                        + "\"error\":{\"code\":-32020,\"message\":\"secret-password\"}}"));
+        assertThatThrownBy(() -> transport.sendRequest(
+                "server/discover", objectMapper.createObjectNode()).join())
+                .hasMessageContaining("JSON-RPC error -32020")
+                .hasMessageNotContaining("secret-password");
+    }
+
+    @Test
     void remoteHttpErrorBodyIsNotIncludedInException() throws Exception {
         McpTransport transport = createTransport(new ToolServerAuth(
                 AuthStrategy.NONE, null, null));
