@@ -54,8 +54,12 @@
 		if (!raw) return '';
 		const stripped = raw
 			.replace(/<script[\s\S]*?<\/script>/gi, '')
+			.replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
 			.replace(/\son\w+\s*=\s*"[^"]*"/gi, '')
-			.replace(/\son\w+\s*=\s*'[^']*'/gi, '');
+			.replace(/\son\w+\s*=\s*'[^']*'/gi, '')
+			.replace(/\son\w+\s*=\s*[^\s>"']*/gi, '')
+			.replace(/\bhref\s*=\s*["']?\s*javascript:/gi, 'href="')
+			.replace(/\bxlink:href\s*=\s*["']?\s*javascript:/gi, 'xlink:href="');
 		return stripped;
 	});
 

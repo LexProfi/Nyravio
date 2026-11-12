@@ -215,7 +215,7 @@
 			</tr>
 		</thead>
 		<tbody>
-			{#each items as record, recIdx (`${record.correlationId ?? recIdx}`)}
+			{#each items as record, recIdx (record.correlationId ?? `_idx_${recIdx}`)}
 				{@const isExpanded = expandedRows.has(record.correlationId)}
 				<tr
 					class="record-row"

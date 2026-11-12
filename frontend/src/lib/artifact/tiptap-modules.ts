@@ -55,7 +55,7 @@ export function createEditor(options: TiptapEditorOptions): Editor {
 		onUpdate: ({ editor: e }) => {
 			if (options.onUpdate) {
 				const storage = e.storage as unknown as Record<string, Record<string, unknown>>;
-				const md = (storage.markdown.getMarkdown as () => string)();
+				const md = (storage.markdown?.getMarkdown as (() => string) | undefined)?.() ?? e.getHTML();
 				options.onUpdate(md);
 			}
 		},

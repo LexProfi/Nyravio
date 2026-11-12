@@ -23,15 +23,20 @@ let currentThemeDark = false;
 
 function getMermaid(): Promise<MermaidAPI> {
 	if (!mermaidPromise) {
-		mermaidPromise = import('mermaid').then((mod) => {
-			const mermaid = mod.default;
-			mermaid.initialize({
-				startOnLoad: false,
-				theme: currentThemeDark ? 'dark' : 'default',
-				securityLevel: 'strict'
+		mermaidPromise = import('mermaid')
+			.then((mod) => {
+				const mermaid = mod.default;
+				mermaid.initialize({
+					startOnLoad: false,
+					theme: currentThemeDark ? 'dark' : 'default',
+					securityLevel: 'strict'
+				});
+				return mermaid as unknown as MermaidAPI;
+			})
+			.catch((err) => {
+				mermaidPromise = null;
+				throw err;
 			});
-			return mermaid as unknown as MermaidAPI;
-		});
 	}
 	return mermaidPromise;
 }
@@ -64,12 +69,16 @@ export async function renderDiagram(source: string, id?: string): Promise<Diagra
 export async function updateMermaidTheme(dark: boolean): Promise<void> {
 	currentThemeDark = dark;
 	if (!mermaidPromise) return;
-	const mermaid = await mermaidPromise;
-	mermaid.initialize({
-		startOnLoad: false,
-		theme: dark ? 'dark' : 'default',
-		securityLevel: 'strict'
-	});
+	try {
+		const mermaid = await mermaidPromise;
+		mermaid.initialize({
+			startOnLoad: false,
+			theme: dark ? 'dark' : 'default',
+			securityLevel: 'strict'
+		});
+	} catch {
+		// mermaid not yet loaded or failed to load — theme will apply on next successful load
+	}
 }
 
 export function preloadMermaid(): void {

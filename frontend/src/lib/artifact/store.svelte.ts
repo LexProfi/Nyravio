@@ -277,7 +277,7 @@ async function selectVersion(artifactId: string, version: number): Promise<void>
 		const full = await fetchArtifactVersion(artifactId, version);
 		versionContents.set(key, full.content);
 	} catch {
-		// Silently fail, UI shows loading state
+		selectedVersion = null;
 	}
 }
 
@@ -333,7 +333,7 @@ async function startDiff(
 		try {
 			await Promise.all(loads);
 		} catch {
-			// Content loading failed — diff viewer will handle missing content
+			stopDiff();
 		}
 	}
 }
@@ -363,6 +363,7 @@ function toggleDiffView(artifactId: string): void {
 		}
 	}
 	if (currentVer > 1) {
+		activeArtifactId = artifactId;
 		startDiff(artifactId, currentVer - 1, currentVer);
 	}
 }

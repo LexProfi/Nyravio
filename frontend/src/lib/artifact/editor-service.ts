@@ -234,7 +234,7 @@ export async function createEditorState(
  * Call once when the canvas opens so the first edit doesn't pay the full init cost.
  */
 export function preloadEditor(): void {
-	import('@codemirror/state');
-	import('@codemirror/view');
-	import('@codemirror/language');
+	import('@codemirror/state').catch(() => {});
+	import('@codemirror/view').catch(() => {});
+	import('@codemirror/language').catch(() => {});
 }

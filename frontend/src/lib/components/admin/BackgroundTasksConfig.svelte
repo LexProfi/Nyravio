@@ -495,7 +495,7 @@
 					variant="primary"
 					size="sm"
 					onclick={handleSave}
-					disabled={!isDirty}
+					disabled={!isDirty || saving}
 					loading={saving}
 				>
 					Save changes

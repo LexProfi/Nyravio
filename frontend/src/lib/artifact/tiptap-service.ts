@@ -35,7 +35,10 @@ let _modulesPromise: Promise<typeof import('./tiptap-modules.ts')> | null = null
 
 function loadModules() {
 	if (!_modulesPromise) {
-		_modulesPromise = import('./tiptap-modules.ts');
+		_modulesPromise = import('./tiptap-modules.ts').catch((err) => {
+			_modulesPromise = null;
+			throw err;
+		});
 	}
 	return _modulesPromise;
 }

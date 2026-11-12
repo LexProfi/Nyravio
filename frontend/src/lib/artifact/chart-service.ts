@@ -23,32 +23,37 @@ let chartJsPromise: Promise<ChartJS> | null = null;
 
 function getChartJs(): Promise<ChartJS> {
 	if (!chartJsPromise) {
-		chartJsPromise = import('chart.js').then((mod) => {
-			mod.Chart.register(
-				mod.BarController,
-				mod.LineController,
-				mod.PieController,
-				mod.DoughnutController,
-				mod.RadarController,
-				mod.ScatterController,
-				mod.BubbleController,
-				mod.PolarAreaController,
-				mod.CategoryScale,
-				mod.LinearScale,
-				mod.LogarithmicScale,
-				mod.TimeScale,
-				mod.RadialLinearScale,
-				mod.PointElement,
-				mod.LineElement,
-				mod.BarElement,
-				mod.ArcElement,
-				mod.Filler,
-				mod.Legend,
-				mod.Title,
-				mod.Tooltip
-			);
-			return mod;
-		});
+		chartJsPromise = import('chart.js')
+			.then((mod) => {
+				mod.Chart.register(
+					mod.BarController,
+					mod.LineController,
+					mod.PieController,
+					mod.DoughnutController,
+					mod.RadarController,
+					mod.ScatterController,
+					mod.BubbleController,
+					mod.PolarAreaController,
+					mod.CategoryScale,
+					mod.LinearScale,
+					mod.LogarithmicScale,
+					mod.TimeScale,
+					mod.RadialLinearScale,
+					mod.PointElement,
+					mod.LineElement,
+					mod.BarElement,
+					mod.ArcElement,
+					mod.Filler,
+					mod.Legend,
+					mod.Title,
+					mod.Tooltip
+				);
+				return mod;
+			})
+			.catch((err) => {
+				chartJsPromise = null;
+				throw err;
+			});
 	}
 	return chartJsPromise;
 }

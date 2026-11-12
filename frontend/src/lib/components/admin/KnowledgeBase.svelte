@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import * as corpusApi from '#lib/corpus/api.ts';
@@ -44,6 +44,10 @@
 
 	onMount(() => {
 		loadList();
+	});
+
+	onDestroy(() => {
+		clearTimeout(searchTimeout);
 	});
 
 	async function loadList(page = 0) {

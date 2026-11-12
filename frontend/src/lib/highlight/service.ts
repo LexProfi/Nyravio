@@ -47,12 +47,17 @@ const DARK_THEME = 'github-dark' satisfies BundledTheme;
 
 function getHighlighter(): Promise<Highlighter> {
 	if (!highlighterPromise) {
-		highlighterPromise = import('shiki/bundle/full').then((mod) =>
-			mod.createHighlighter({
-				themes: [LIGHT_THEME, DARK_THEME],
-				langs: PRELOAD_LANGS
-			})
-		);
+		highlighterPromise = import('shiki/bundle/full')
+			.then((mod) =>
+				mod.createHighlighter({
+					themes: [LIGHT_THEME, DARK_THEME],
+					langs: PRELOAD_LANGS
+				})
+			)
+			.catch((err) => {
+				highlighterPromise = null;
+				throw err;
+			});
 	}
 	return highlighterPromise;
 }

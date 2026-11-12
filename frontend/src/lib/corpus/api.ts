@@ -65,7 +65,7 @@ export function getKnowledgeSources(params: { projectId?: string }): Promise<Kno
 }
 
 export function getCorpus(id: string): Promise<Corpus> {
-	return api.get<Corpus>(`${BASE}/${id}`);
+	return api.get<Corpus>(`${BASE}/${encodeURIComponent(id)}`);
 }
 
 export function createCorpus(req: CreateCorpusRequest): Promise<Corpus> {
@@ -73,15 +73,15 @@ export function createCorpus(req: CreateCorpusRequest): Promise<Corpus> {
 }
 
 export function updateCorpus(id: string, req: UpdateCorpusRequest): Promise<Corpus> {
-	return api.put<Corpus>(`${BASE}/${id}`, req);
+	return api.put<Corpus>(`${BASE}/${encodeURIComponent(id)}`, req);
 }
 
 export function deleteCorpus(id: string): Promise<void> {
-	return api.delete<void>(`${BASE}/${id}`);
+	return api.delete<void>(`${BASE}/${encodeURIComponent(id)}`);
 }
 
 export function toggleEnabled(id: string, enabled: boolean): Promise<{ enabled: boolean }> {
-	return api.put<{ enabled: boolean }>(`${BASE}/${id}/enabled`, { enabled });
+	return api.put<{ enabled: boolean }>(`${BASE}/${encodeURIComponent(id)}/enabled`, { enabled });
 }
 
 export function listCorpusFiles(
@@ -91,23 +91,33 @@ export function listCorpusFiles(
 	const query = new URLSearchParams();
 	query.set('page', String(params.page ?? 0));
 	query.set('size', String(params.size ?? 20));
-	return api.get<PageResponse<CorpusFile>>(`${BASE}/${corpusId}/files?${query.toString()}`);
+	return api.get<PageResponse<CorpusFile>>(
+		`${BASE}/${encodeURIComponent(corpusId)}/files?${query.toString()}`
+	);
 }
 
 export function assignFile(corpusId: string, fileId: string): Promise<CorpusFile> {
-	return api.post<CorpusFile>(`${BASE}/${corpusId}/files/${fileId}/assign`);
+	return api.post<CorpusFile>(
+		`${BASE}/${encodeURIComponent(corpusId)}/files/${encodeURIComponent(fileId)}/assign`
+	);
 }
 
 export function getFileStatus(corpusId: string, fileId: string): Promise<FileIngestionDetail> {
-	return api.get<FileIngestionDetail>(`${BASE}/${corpusId}/files/${fileId}/status`);
+	return api.get<FileIngestionDetail>(
+		`${BASE}/${encodeURIComponent(corpusId)}/files/${encodeURIComponent(fileId)}/status`
+	);
 }
 
 export function reingestFile(corpusId: string, fileId: string): Promise<void> {
-	return api.post<void>(`${BASE}/${corpusId}/files/${fileId}/reingest`);
+	return api.post<void>(
+		`${BASE}/${encodeURIComponent(corpusId)}/files/${encodeURIComponent(fileId)}/reingest`
+	);
 }
 
 export function deleteCorpusFile(corpusId: string, fileId: string): Promise<void> {
-	return api.delete<void>(`${BASE}/${corpusId}/files/${fileId}`);
+	return api.delete<void>(
+		`${BASE}/${encodeURIComponent(corpusId)}/files/${encodeURIComponent(fileId)}`
+	);
 }
 
 export function searchCorpus(
@@ -117,7 +127,9 @@ export function searchCorpus(
 	const query = new URLSearchParams();
 	query.set('q', params.q);
 	if (params.maxResults) query.set('maxResults', String(params.maxResults));
-	return api.get<SemanticSearchResponse>(`${BASE}/${corpusId}/search?${query.toString()}`);
+	return api.get<SemanticSearchResponse>(
+		`${BASE}/${encodeURIComponent(corpusId)}/search?${query.toString()}`
+	);
 }
 
 export function listFileChunks(
@@ -129,7 +141,7 @@ export function listFileChunks(
 	query.set('page', String(params.page ?? 0));
 	query.set('size', String(params.size ?? 20));
 	return api.get<PageResponse<DocumentChunk>>(
-		`${BASE}/${corpusId}/files/${fileId}/chunks?${query.toString()}`
+		`${BASE}/${encodeURIComponent(corpusId)}/files/${encodeURIComponent(fileId)}/chunks?${query.toString()}`
 	);
 }
 
