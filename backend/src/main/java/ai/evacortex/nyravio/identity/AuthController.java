@@ -331,6 +331,10 @@ public class AuthController {
         revocationRepository.save(new TokenRevocation(
                 claims.jti(), claims.subject(), claims.tenantId(), claims.expiresAt()));
 
+        sessionService.findCurrentSessionId(claims.jti(), claims.tenantId())
+                .ifPresent(sessionId ->
+                        sessionService.revokeSession(sessionId, claims.subject(), claims.tenantId()));
+
         auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.LOGGED_OUT,
                         AuditResourceType.USER)
                 .actorId(claims.subject())

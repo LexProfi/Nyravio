@@ -162,6 +162,7 @@ async function silentRefresh(): Promise<boolean> {
 
 	try {
 		const response = await api.post<LoginResponse>('/api/auth/refresh', { refreshToken }, true);
+		if (!getStoredRefreshToken()) return false;
 		setSession(response);
 		return true;
 	} catch (e) {
@@ -176,12 +177,12 @@ async function silentRefresh(): Promise<boolean> {
 }
 
 async function logout(): Promise<void> {
-	clearSession();
 	try {
-		await api.post('/api/auth/logout', undefined, true);
+		await api.post('/api/auth/logout');
 	} catch {
-		// best-effort
+		// best-effort — server may be unreachable
 	}
+	clearSession();
 }
 
 async function initialize(): Promise<void> {

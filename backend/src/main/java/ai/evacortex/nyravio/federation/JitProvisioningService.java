@@ -23,6 +23,7 @@ import java.util.Base64;
 import java.util.Locale;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -65,7 +66,14 @@ public class JitProvisioningService {
                         throw new SsoAuthenticationException(
                                 "User not found and JIT provisioning is disabled");
                     }
-                    return createUser(normalizedEmail, displayName, tenantId, provider);
+                    try {
+                        return createUser(normalizedEmail, displayName, tenantId, provider);
+                    } catch (DataIntegrityViolationException e) {
+                        log.debug("Concurrent JIT provisioning detected, retrying lookup (email={})", normalizedEmail);
+                        return userRepository.findByTenantIdAndEmail(tenantId, normalizedEmail)
+                                .filter(User::isEnabled)
+                                .orElseThrow(() -> new SsoAuthenticationException("Account is disabled"));
+                    }
                 });
     }
 

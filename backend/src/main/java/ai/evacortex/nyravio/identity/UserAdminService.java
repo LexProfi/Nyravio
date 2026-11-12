@@ -21,6 +21,7 @@ import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.error.ConflictException;
 import ai.evacortex.nyravio.error.EntityNotFoundException;
 import ai.evacortex.nyravio.error.ForbiddenOperationException;
+import ai.evacortex.nyravio.permission.PermissionService;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -36,15 +37,18 @@ public class UserAdminService {
     private final SessionService sessionService;
     private final AccountLockoutService lockoutService;
     private final AuditService auditService;
+    private final PermissionService permissionService;
 
     public UserAdminService(UserRepository userRepository,
                             SessionService sessionService,
                             AccountLockoutService lockoutService,
-                            AuditService auditService) {
+                            AuditService auditService,
+                            PermissionService permissionService) {
         this.userRepository = userRepository;
         this.sessionService = sessionService;
         this.lockoutService = lockoutService;
         this.auditService = auditService;
+        this.permissionService = permissionService;
     }
 
     public Page<UserAdminResponse> listUsers(String tenantId, int page, int size) {
@@ -80,6 +84,7 @@ public class UserAdminService {
         userRepository.save(user);
 
         if (roleChanged) {
+            permissionService.invalidate(tenantId, userId);
             sessionService.revokeAllForUser(userId, tenantId);
             auditService.record(AuditEntry.builder(tenantId, AuditAction.UPDATED, AuditResourceType.USER)
                     .actorId(actorId)

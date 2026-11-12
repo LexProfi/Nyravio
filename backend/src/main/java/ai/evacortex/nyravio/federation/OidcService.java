@@ -153,11 +153,6 @@ public class OidcService {
             throw new InvalidSsoStateException();
         }
 
-        int consumed = stateRepository.consumeById(stateId);
-        if (consumed == 0) {
-            throw new InvalidSsoStateException();
-        }
-
         FederationProvider provider = providerRepository
                 .findByIdAndTenantId(state.getProviderId(), state.getTenantId())
                 .filter(FederationProvider::isEnabled)
@@ -182,6 +177,11 @@ public class OidcService {
                 .body(String.class);
 
         JWTClaimsSet claims = parseAndValidateIdToken(tokenResponse, provider, discovery, state.getNonce());
+
+        int consumed = stateRepository.consumeById(stateId);
+        if (consumed == 0) {
+            throw new InvalidSsoStateException();
+        }
         String email = extractClaim(claims, provider.getEmailAttribute());
         String displayName = extractClaim(claims, provider.getDisplayNameAttribute());
 
@@ -222,6 +222,11 @@ public class OidcService {
                                                   String expectedNonce) {
         try {
             var json = objectMapper.readTree(tokenResponse);
+            String errorField = json.path("error").asString();
+            if (errorField != null && !errorField.isBlank()) {
+                log.debug("OIDC token endpoint returned error: {}", errorField);
+                throw new SsoAuthenticationException("Token endpoint returned error");
+            }
             String idToken = json.path("id_token").asString();
             if (idToken == null || idToken.isBlank()) {
                 throw new SsoAuthenticationException("No id_token in token response");
