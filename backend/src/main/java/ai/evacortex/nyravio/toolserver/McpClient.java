@@ -208,6 +208,13 @@ public class McpClient {
             JsonNode discovery = transport.sendRequest(
                     "server/discover", objectMapper.createObjectNode(),
                     initTimeout).join();
+            if (!"complete".equals(discovery.path("resultType").asString(""))
+                    || !discovery.path("capabilities").isObject()
+                    || !discovery.path("ttlMs").isIntegralNumber()
+                    || !discovery.path("cacheScope").isString()) {
+                throw new McpTransportException(
+                        "Modern MCP server/discover response lacks required fields");
+            }
             JsonNode versions = discovery.path("supportedVersions");
             if (versions.isArray()) {
                 for (JsonNode version : versions) {
@@ -328,6 +335,16 @@ public class McpClient {
         return transport.sendRequest(
                 METHOD_TOOLS_LIST, params, discoveryTimeout)
                 .thenCompose(result -> {
+                    String resultType = result.path("resultType").asString(null);
+                    if (resultType != null && !"complete".equals(resultType)
+                            || transport.isModernProtocol()
+                            && (resultType == null
+                                || !result.path("ttlMs").isIntegralNumber()
+                                || !result.path("cacheScope").isString())) {
+                        return CompletableFuture.failedFuture(
+                                new McpTransportException(
+                                        "Invalid or incomplete MCP tools/list result"));
+                    }
                     int pageBytes = result.toString().getBytes(
                             java.nio.charset.StandardCharsets.UTF_8).length;
                     if (pageBytes > MAX_DISCOVERY_METADATA_BYTES
@@ -423,6 +440,11 @@ public class McpClient {
 
     private McpJsonRpc.ToolCallResult parseToolCallResult(
             JsonNode result) {
+        if (transport.isModernProtocol()
+                && !"complete".equals(result.path("resultType").asString(""))) {
+            throw new McpTransportException(
+                    "Invalid modern MCP tools/call result type");
+        }
         boolean isError = result.path(FIELD_IS_ERROR)
                 .asBoolean(false);
 

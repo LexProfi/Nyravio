@@ -150,6 +150,10 @@ class McpClientTest {
     @Test
     void initializesStatelessModernServerWithoutLegacyHandshake() {
         ObjectNode discovery = objectMapper.createObjectNode();
+        discovery.put("resultType", "complete");
+        discovery.put("ttlMs", 300_000);
+        discovery.put("cacheScope", "private");
+        discovery.set("capabilities", objectMapper.createObjectNode());
         discovery.putArray("supportedVersions").add("2026-07-28");
         ObjectNode info = objectMapper.createObjectNode();
         info.put("name", "modern-server");
