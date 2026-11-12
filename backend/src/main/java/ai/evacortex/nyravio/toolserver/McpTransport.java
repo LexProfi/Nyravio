@@ -55,11 +55,9 @@ class McpTransport {
     private static final String BEARER_PREFIX = "Bearer ";
     private static final String DATA_PREFIX = "data: ";
     private static final int HTTP_ERROR_THRESHOLD = 400;
-    private static final int ERROR_BODY_MAX_BYTES = 2048;
     private static final long MAX_RESPONSE_BYTES = 2L * 1024 * 1024;
     private static final String DEFAULT_CUSTOM_HEADER = "X-Api-Key";
     private static final int UNKNOWN_ERROR_CODE = -1;
-    private static final String UNKNOWN_ERROR_MESSAGE = "Unknown error";
 
     private static final ExecutorService VIRTUAL_EXECUTOR =
             Executors.newVirtualThreadPerTaskExecutor();
@@ -568,12 +566,4 @@ class McpTransport {
         return result;
     }
 
-    private String readLimited(InputStream body) {
-        try (body) {
-            byte[] bytes = body.readNBytes(ERROR_BODY_MAX_BYTES);
-            return new String(bytes, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            return "(could not read error body)";
-        }
-    }
 }
