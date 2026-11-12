@@ -220,6 +220,78 @@ Official protocol references for version-specific behavior:
 **Release decision:** changes are committed and static checks passed;
 no merge or release/security sign-off until Gates A–E below execute.
 
+## Fourth deep audit follow-up (2026-11-12)
+
+Baseline for this iteration: `deac221fbc3e3a227048f72325ab6a494b9d34f8`.
+Code HEAD reviewed: `b163bd60aa42ad40d7bc5fdc8be8555ff4d83537`.
+All fixes are committed to `fix/mcp-pipeline-hardening` only. No merge to `main`.
+
+### Defects corrected
+
+1. **P1: cross-tenant MCP statistics disclosure** —
+   `PersonalToolServerAdminController.stats()` called global
+   `PersonalToolServerRepository.count()`, exposing the total connector count
+   across tenants to an admin of one tenant. Use the derived,
+   tenant-scoped `countByTenantId(claims.tenantId())` query instead.
+   Regression tests check that global count is never invoked and disabled
+   compliance stats do not touch repositories.
+2. **P1: ambiguous remote success after ledger database failure** —
+   `DefaultToolDispatcher` already handled an unsuccessful `STARTED -> SUCCEEDED`
+   CAS, but an exception thrown by the durability transaction escaped from
+   the future handler and could become a generic tool failure. After a remote
+   side effect reports success, the dispatcher now emits a safe `UNKNOWN`
+   if durable success acknowledgement throws, with an explicit regression.
+3. **P1: OAuth Protected Resource Metadata resource omission** —
+   RFC 9728 Section 2 defines the `resource` identifier as REQUIRED.
+   The previous MCP client check skipped audience verification when the
+   metadata omitted the field. The client now requires a nonblank resource
+   matching the requested MCP endpoint; the OAuth HTTP integration fixture
+   exercises omitted-resource rejection.
+4. **P2: incompatible OAuth scope selection** —
+   the fallback for advertised `scopes_supported` previously selected only
+   the first value, missing write/other basic rights. The MCP authorization
+   specification recommends all advertised baseline scopes when no scope
+   challenge exists. The client joins unique, ordered, valid RFC 6749 scope
+   tokens with explicit length/count limits. It also validates scopes BEFORE
+   saving PKCE state; a malformed scope list cannot leave a new pending state.
+   The OAuth HTTP fixture covers two scopes and the invalid-scope case.
+5. **P2: opaque resource URI leakage in text-only fallbacks** —
+   `McpToolOutputLimiter.normalize` copied raw resource URIs (including
+   query signatures or local paths) to model-facing textual metadata.
+   Fallback text now only states that an URI reference is available.
+   The rich MCP content is NOT globally redacted: a separately authorized
+   consumer of rich results still receives the original reference. This is a
+   bounded text-fallback protection, not a comprehensive privacy filter.
+6. **P2: output-budget test expectations contradicted implementation** —
+   several tests expected the truncated payload PLUS the truncation marker
+   to exceed `MAX_RESULT_CHARS`. Tests now assert the correct overall
+   65,536-character limit, including separator, notice and UTF-16 boundary
+   handling; no production budget relaxation was made.
+
+### Review evidence and limits
+
+- Six code commits in this iteration, four new `@Test` methods,
+  plus stronger scenarios inside the existing OAuth HTTP integration test.
+  The new tests are source changes only; **none was executed**.
+- Manual review of 19 changed or directly dependent Java files (6,368 lines),
+  including 17 selected inter-component contract assertions. Java lexical
+  delimiter, quoted-string, character-escape and comment checks found no
+  violations. This is NOT Java compilation.
+- `PersonalToolServer` has the tenant property backing the new
+  Spring Data derived count; no schema migration is required.
+  Existing OAuth metadata/OAuth token tables and durable ledger CAS
+  structures remain unchanged.
+- No Gradle test, PostgreSQL migration, live multi-replica race, Spring
+  context, SDK conformance, frontend typecheck or CI assertion was performed.
+  All existing acceptance Gates A-E below remain required for merge.
+
+Normative references used:
+- RFC 9728: https://www.rfc-editor.org/rfc/rfc9728.html
+- MCP Authorization (2025-11-25):
+  https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-11-25/basic/authorization.mdx
+
+**Merge/release sign-off: withheld pending executable verification.**
+
 ## Required verification on an environment with Gradle / PostgreSQL
 
 ```bash
