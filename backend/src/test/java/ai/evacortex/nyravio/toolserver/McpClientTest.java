@@ -501,7 +501,14 @@ class McpClientTest {
 
     @Test
     void modernToolCallMissingContentCannotBeReportedAsSuccess() {
-        stubInitialize();
+        var discovery = objectMapper.createObjectNode();
+        discovery.put("resultType", "complete");
+        discovery.put("ttlMs", 300_000);
+        discovery.put("cacheScope", "private");
+        discovery.set("capabilities", objectMapper.createObjectNode());
+        discovery.putArray("supportedVersions").add("2026-07-28");
+        when(transport.sendRequest(eq("server/discover"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(discovery));
         when(transport.isModernProtocol()).thenReturn(true);
         // A modern list must satisfy its own discovery contract so this
         // regression actually reaches tools/call response validation.
