@@ -50,6 +50,7 @@ public class ToolApprovalService {
     private final ToolTrustService trustService;
     private final DurableToolApprovals durable;
     private final PersonalToolRegistry personalRegistry;
+    private final SharedToolPolicy sharedToolPolicy;
 
     private final Map<String, PendingApproval> pending =
             new ConcurrentHashMap<>();
@@ -57,19 +58,27 @@ public class ToolApprovalService {
     @Autowired
     public ToolApprovalService(ToolTrustService trustService,
                                DurableToolApprovals durable,
-                               PersonalToolRegistry personalRegistry) {
+                               PersonalToolRegistry personalRegistry,
+                               SharedToolPolicy sharedToolPolicy) {
         this.trustService = trustService;
         this.durable = durable;
         this.personalRegistry = personalRegistry;
+        this.sharedToolPolicy = sharedToolPolicy;
+    }
+
+    public ToolApprovalService(ToolTrustService trustService,
+                               DurableToolApprovals durable,
+                               PersonalToolRegistry personalRegistry) {
+        this(trustService, durable, personalRegistry, null);
     }
 
     public ToolApprovalService(ToolTrustService trustService,
                                DurableToolApprovals durable) {
-        this(trustService, durable, null);
+        this(trustService, durable, null, null);
     }
 
     public ToolApprovalService(ToolTrustService trustService) {
-        this(trustService, null, null);
+        this(trustService, null, null, null);
     }
 
     /**
@@ -158,6 +167,26 @@ public class ToolApprovalService {
                         durable.cancel(approvalId);
                         throw new IllegalStateException(
                                 "MCP connection changed; approval was cancelled");
+                    }
+                }
+            }
+            if (decision.decision() == ApprovalDecision.APPROVED) {
+                DurableToolApprovals.Row pendingRow = durable.get(approvalId);
+                if (pendingRow != null && !pendingRow.personal()
+                        && pendingRow.connectionFingerprint() != null
+                        && callerUserId.equals(pendingRow.user())
+                        && (callerTenantId == null
+                            || callerTenantId.equals(pendingRow.tenant()))) {
+                    String prefix = ToolNameRouter.parse(
+                            pendingRow.tool()).serverPrefix();
+                    String current = sharedToolPolicy == null ? null
+                            : sharedToolPolicy.fingerprint(
+                                    pendingRow.tenant(), pendingRow.user(), prefix)
+                                    .orElse(null);
+                    if (!pendingRow.connectionFingerprint().equals(current)) {
+                        durable.cancel(approvalId);
+                        throw new IllegalStateException(
+                                "Shared MCP connection changed; approval cancelled");
                     }
                 }
             }
