@@ -54,6 +54,49 @@ discovered tools in both protocol eras; strict 2026 tool metadata and
 fail-closed policy loading; sanitized provider/agent exception output; accurate
 agent failure state on tool-loop exhaustion.
 
+## Additional targeted audit and fixes (2026-11-12)
+
+Code HEAD reviewed: `f6a83d988c742ad00e7e09e987c997047a1e5b88`.
+This subsection documents **new static evidence only**, not a release certification.
+
+- **JSON-RPC fail-closed parsing:** response envelopes now require exactly one
+  `result` or `error`, and an error must have typed code/message. Previously
+  an envelope with neither field could be mistaken for success. Regression
+  cases cover JSON and multiline-compatible SSE response processing.
+- **Durable side-effect outcome consistency:** a remotely completed command
+  whose response exceeds the request's result-byte budget now returns a
+  minimal `SideEffectAck` rather than `Failure`. The ledger remains
+  `SUCCEEDED`; a response-size rejection must not invite unsafe retries.
+- **MCP tool result schema:** legacy and modern `tools/call` replies must
+  contain an array of content blocks; `isError` is type-checked; each block
+  must have a valid type and text blocks a string payload. Invalid remote
+  responses fail closed instead of being recorded as completed actions.
+- **HTTP status handling:** RPC success requires HTTP 200. Notifications accept
+  only 2xx. Redirects and HTTP 202 for RPC calls are rejected even when their
+  body resembles a JSON-RPC success envelope; the production connector
+  continues to disable redirect following.
+- **Response media types:** only `application/json` and `text/event-stream`
+  carry JSON-RPC replies; MIME comparison handles case and parameters. A
+  misleading `text/plain` response containing JSON is rejected. Existing
+  test expectations were also reconciled with sanitized remote errors.
+
+**New executable test sources:** 14 JUnit tests were added across
+`McpTransportTest`, `McpClientTest` and the new
+`DefaultToolDispatcherLedgerTest`. These tests **have not been executed**
+or confirmed passing. The six changed production/test Java files passed
+a targeted lexical/structural and literal-escape scan; 13 static
+source-contract invariants were checked, including deduplication of test
+method names. These are not substitutes for Java compilation.
+
+**CI evidence:** at code HEAD `f6a83d9`, GitHub reported zero check runs,
+zero commit-status checks and zero workflow runs. Therefore neither the
+new tests nor the broader regression suite are validated by CI.
+
+Outstanding blockers remain all acceptance Gates A–E below, particularly
+Gradle/Spring compilation, PostgreSQL Flyway execution, concurrent/fault
+injection and reference MCP SDK interoperability. **Do not merge** to
+`main` or grant release/security sign-off based on the static checks.
+
 ## Required verification on an environment with Gradle / PostgreSQL
 
 ```bash
