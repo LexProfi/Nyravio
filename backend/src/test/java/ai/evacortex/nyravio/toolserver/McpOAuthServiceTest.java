@@ -26,11 +26,20 @@ class McpOAuthServiceTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper mapper;
     @Autowired PlatformTransactionManager transactions;
+    @Autowired PersonalToolServerRepository repository;
     private HttpServer server;
+    private String savedConnectionId;
 
     @AfterEach
     void cleanup() {
         if (server != null) server.stop(0);
+        if (savedConnectionId != null) {
+            jdbc.update("DELETE FROM mcp_oauth_states WHERE connection_id=?",
+                    savedConnectionId);
+            jdbc.update("DELETE FROM mcp_oauth_tokens WHERE connection_id=?",
+                    savedConnectionId);
+            repository.deleteById(savedConnectionId);
+        }
     }
 
     @Test
@@ -58,14 +67,10 @@ class McpOAuthServiceTest {
         });
         server.start();
 
-        PersonalToolServerRepository repository =
-                mock(PersonalToolServerRepository.class);
-        PersonalToolServer connection = new PersonalToolServer(
+        PersonalToolServer connection = repository.save(new PersonalToolServer(
                 "test-tenant", "alice", "OAuth MCP", ToolServerProtocol.STRUCTURED,
-                resource, AuthStrategy.MCP_OAUTH, null, null, true, null);
-        when(repository.findByIdAndTenantIdAndUserId(
-                connection.getId(), "test-tenant", "alice"))
-                .thenReturn(Optional.of(connection));
+                resource, AuthStrategy.MCP_OAUTH, null, null, true, null));
+        savedConnectionId = connection.getId();
 
         byte[] key = new byte[32];
         java.util.Arrays.fill(key, (byte) 37);
