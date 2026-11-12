@@ -130,6 +130,24 @@ class McpOAuthServiceTest {
         assertThatThrownBy(() -> oauth.accessToken(
                 "test-tenant", "alice", connection.getId(), resource))
                 .isInstanceOf(IllegalStateException.class);
+        
+        // A late callback must not resurrect an OAuth grant after the
+        // connection was explicitly revoked during the token exchange.
+        var second = oauth.begin("test-tenant", "alice", connection.getId());
+        String pendingState = java.util.Arrays.stream(
+                        URI.create(second.authorizationUrl()).getRawQuery().split("&"))
+                .filter(part -> part.startsWith("state="))
+                .map(part -> part.substring(6))
+                .findFirst().orElseThrow();
+        onTokenExchange.set(() -> oauth.revoke(
+                "test-tenant", "alice", connection.getId()));
+        assertThatThrownBy(() -> oauth.finish(
+                "authorization-code", pendingState, origin + "/issuer"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("authorization state revoked");
+        assertThatThrownBy(() -> oauth.accessToken(
+                "test-tenant", "alice", connection.getId(), resource))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     private static void respond(com.sun.net.httpserver.HttpExchange exchange,

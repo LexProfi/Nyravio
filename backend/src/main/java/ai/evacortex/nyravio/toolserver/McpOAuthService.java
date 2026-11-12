@@ -194,7 +194,7 @@ public class McpOAuthService {
         JsonNode tokens = tokenPost(pending.tokenEndpoint(), form);
         saveTokens(pending.tenant(), pending.user(), pending.connection(),
                 pending.resource(), pending.issuer(), pending.tokenEndpoint(),
-                tokens, null, null);
+                tokens, null, null, hash);
     }
 
     /**
@@ -204,6 +204,13 @@ public class McpOAuthService {
      */
     @Transactional
     public void revoke(String tenant, String user, String connection) {
+        // Serialize explicit revocation with a concurrent token exchange.
+        // saveTokens locks the same connection row before inserting tokens.
+        // Without this lock, revoke could delete the old token just before
+        // a callback inserts a new one from an already-consumed state.
+        jdbc.queryForList("SELECT id FROM personal_tool_servers "
+                        + "WHERE id=? AND tenant_id=? AND user_id=? FOR UPDATE",
+                String.class, connection, tenant, user);
         // Participate in PersonalToolServerService's current transaction:
         // connection revision and token revocation must commit atomically.
         jdbc.update("DELETE FROM mcp_oauth_states WHERE tenant_id=? "
@@ -251,7 +258,7 @@ public class McpOAuthService {
                     + "&resource=" + enc(token.resource());
             JsonNode result = tokenPost(leased.tokenEndpoint(), form);
             saveTokens(tenant, user, connection, leased.resource(), leased.issuer(),
-                    leased.tokenEndpoint(), result, refresh, lease);
+                    leased.tokenEndpoint(), result, refresh, lease, null);
             TokenRow updated = loadToken(tenant, user, connection);
             return cipher.decrypt(updated.access(), tenant,
                     "OAUTH_ACCESS", user, connection);
@@ -278,7 +285,8 @@ public class McpOAuthService {
 
     private void saveTokens(String tenant, String user, String conn, String resource,
                             String issuer, String tokenEndpoint, JsonNode result,
-                            String previousRefresh, Timestamp refreshLease) {
+                            String previousRefresh, Timestamp refreshLease,
+                            String consumedStateHash) {
         if (!"Bearer".equalsIgnoreCase(result.path("token_type").asString(""))) {
             throw new IllegalStateException("MCP OAuth token type was not Bearer");
         }
@@ -306,6 +314,26 @@ public class McpOAuthService {
                         "MCP connection was removed or changed during OAuth exchange");
             }
             Instant expiry = Instant.now().plusSeconds(lifetime);
+            if (previousRefresh == null) {
+                // Only the consumed authorization state grants permission to
+                // store a fresh OAuth token. A connection revision deletes
+                // that state through revoke(); checking it while holding the
+                // connection lock closes the callback/reconfiguration race.
+                if (consumedStateHash == null || consumedStateHash.isBlank()) {
+                    throw new IllegalStateException("Missing consumed OAuth authorization state");
+                }
+                Integer validState = jdbc.queryForObject(
+                        "SELECT count(*) FROM mcp_oauth_states "
+                                + "WHERE state_hash=? AND tenant_id=? AND user_id=? "
+                                + "AND connection_id=? AND consumed_at IS NOT NULL "
+                                + "AND expires_at>?",
+                        Integer.class, consumedStateHash, tenant, user, conn,
+                        Timestamp.from(Instant.now()));
+                if (validState == null || validState != 1) {
+                    throw new IllegalStateException(
+                            "MCP OAuth authorization state revoked or expired");
+                }
+            }
             if (previousRefresh != null) {
                 // Refresh MUST NOT resurrect a revoked token. Replacing the
                 // row via DELETE+INSERT previously raced with revoke().
