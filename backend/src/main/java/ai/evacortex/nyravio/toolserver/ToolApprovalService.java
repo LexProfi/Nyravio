@@ -261,7 +261,7 @@ public class ToolApprovalService {
             // A failed *optional* trust preference must never leave its
             // original invocation blocked or tempt the client to reapprove.
             log.error("Tool trust preference persistence failed after approval "
-                    + "(approvalId={})", approvalId, trustStorageFailure);
+                    + "(approvalId={})", approvalId);
         }
 
         if (approval != null) {

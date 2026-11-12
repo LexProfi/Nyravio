@@ -471,9 +471,8 @@ public class PersonalToolServerService {
                     .resourceId(serverId)
                     .build());
         } catch (Exception e) {
-            log.warn("Failed to audit verify for personal "
-                            + "server {}: {}",
-                    serverId, e.getMessage());
+            log.warn("Failed to audit verify for personal server {}",
+                    serverId);
         }
     }
 
@@ -487,9 +486,8 @@ public class PersonalToolServerService {
                     .resourceId(serverId)
                     .build());
         } catch (Exception e) {
-            log.warn("Failed to audit discover for personal "
-                            + "server {}: {}",
-                    serverId, e.getMessage());
+            log.warn("Failed to audit discover for personal server {}",
+                    serverId);
         }
     }
 

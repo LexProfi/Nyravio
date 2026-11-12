@@ -392,8 +392,7 @@ public class ToolServerAdminService {
                     .resourceId(serverId)
                     .build());
         } catch (Exception e) {
-            log.warn("Failed to audit verify for server {}: {}",
-                    serverId, e.getMessage());
+            log.warn("Failed to audit verify for server {}", serverId);
         }
     }
 
