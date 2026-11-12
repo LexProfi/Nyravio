@@ -93,6 +93,19 @@ class ToolApprovalServiceTest {
     }
 
     @Test
+    void optionalTrustStorageFailureDoesNotStrandCommittedApproval() {
+        var handle = service.requestApproval(testRequest());
+        org.mockito.Mockito.doThrow(new IllegalStateException("storage unavailable"))
+                .when(trustService).grantPersistentTrust(
+                        "t1", "user-1", "personal::Gmail::send_email", TrustLevel.SESSION);
+        service.submitDecision(handle.approvalId(),
+                new ApprovalDecisionRequest(
+                        ApprovalDecision.APPROVED, TrustLevel.SESSION),
+                "user-1");
+        assertThat(handle.future()).isCompletedWithValue(ApprovalDecision.APPROVED);
+    }
+
+    @Test
     void submitDecisionWithAlwaysTrustGrantsPersistent() {
         var handle = service.requestApproval(testRequest());
 
