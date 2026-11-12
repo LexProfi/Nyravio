@@ -38,6 +38,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HashSet;
@@ -46,6 +47,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.LinkedMultiValueMap;
@@ -57,6 +59,8 @@ public class OidcService {
 
     private static final Logger log = LoggerFactory.getLogger(OidcService.class);
     private static final int CODE_VERIFIER_BYTES = 32;
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration READ_TIMEOUT = Duration.ofSeconds(30);
 
     private final FederationProviderRepository providerRepository;
     private final SsoStateRepository stateRepository;
@@ -94,7 +98,10 @@ public class OidcService {
         this.federationProperties = federationProperties;
         this.identityProperties = identityProperties;
         this.objectMapper = objectMapper;
-        this.restClient = RestClient.create();
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(CONNECT_TIMEOUT);
+        requestFactory.setReadTimeout(READ_TIMEOUT);
+        this.restClient = RestClient.builder().requestFactory(requestFactory).build();
     }
 
     @Transactional
@@ -142,6 +149,15 @@ public class OidcService {
             throw new InvalidSsoStateException();
         }
 
+        if (state.getProtocol() != FederationProtocol.OIDC) {
+            throw new InvalidSsoStateException();
+        }
+
+        int consumed = stateRepository.consumeById(stateId);
+        if (consumed == 0) {
+            throw new InvalidSsoStateException();
+        }
+
         FederationProvider provider = providerRepository
                 .findByIdAndTenantId(state.getProviderId(), state.getTenantId())
                 .filter(FederationProvider::isEnabled)
@@ -174,7 +190,6 @@ public class OidcService {
         }
 
         User user = jitService.provisionOrMatch(email, displayName, state.getTenantId(), provider);
-        stateRepository.delete(state);
 
         TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(), user.getRole());
         Instant sessionExpiry = Instant.now().plusSeconds(identityProperties.refreshTokenSeconds());
@@ -215,8 +230,11 @@ public class OidcService {
             JWKSet jwkSet = metadataCache.getJwks(discovery.jwksUri());
 
             DefaultJWTProcessor<SecurityContext> processor = new DefaultJWTProcessor<>();
+            Set<JWSAlgorithm> accepted = new HashSet<>();
+            accepted.addAll(JWSAlgorithm.Family.RSA);
+            accepted.addAll(JWSAlgorithm.Family.EC);
             JWSKeySelector<SecurityContext> keySelector = new JWSVerificationKeySelector<>(
-                    JWSAlgorithm.Family.RSA, new ImmutableJWKSet<>(jwkSet));
+                    accepted, new ImmutableJWKSet<>(jwkSet));
             processor.setJWSKeySelector(keySelector);
 
             Set<String> requiredClaims = new HashSet<>();
@@ -233,7 +251,7 @@ public class OidcService {
             JWTClaimsSet claims = processor.process(idToken, null);
 
             String tokenNonce = claims.getStringClaim("nonce");
-            if (expectedNonce != null && !expectedNonce.equals(tokenNonce)) {
+            if (expectedNonce == null || !expectedNonce.equals(tokenNonce)) {
                 throw new SsoAuthenticationException("ID token nonce mismatch");
             }
 

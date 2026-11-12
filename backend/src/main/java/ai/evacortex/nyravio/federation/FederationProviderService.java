@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.federation;
 
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
 import ai.evacortex.nyravio.error.ConflictException;
+import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.tenant.TenantProperties;
 import java.time.Instant;
 import java.util.List;
@@ -130,7 +131,19 @@ public class FederationProviderService {
         if (request.emailAttribute() != null) provider.setEmailAttribute(request.emailAttribute());
         if (request.displayNameAttribute() != null) provider.setDisplayNameAttribute(request.displayNameAttribute());
         if (request.roleAttribute() != null) provider.setRoleAttribute(request.roleAttribute());
-        if (request.defaultRole() != null) provider.setDefaultRole(request.defaultRole());
+        if (request.defaultRole() != null) {
+            Role parsed;
+            try {
+                parsed = Role.valueOf(request.defaultRole());
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("Invalid default role: " + request.defaultRole());
+            }
+            if (parsed == Role.SYSTEM_ADMIN) {
+                throw new IllegalArgumentException(
+                        "SYSTEM_ADMIN cannot be assigned as default SSO role");
+            }
+            provider.setDefaultRole(request.defaultRole());
+        }
         if (request.jitProvisioning() != null) provider.setJitProvisioning(request.jitProvisioning());
     }
 }

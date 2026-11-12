@@ -80,6 +80,10 @@ public class JitProvisioningService {
         } catch (IllegalArgumentException e) {
             role = Role.USER;
         }
+        if (role == Role.SYSTEM_ADMIN) {
+            log.warn("Provider {} has defaultRole=SYSTEM_ADMIN, falling back to USER", provider.getId());
+            role = Role.USER;
+        }
 
         String randomPassword = generateRandomPassword();
         String passwordHash = passwordService.hash(randomPassword);

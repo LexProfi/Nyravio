@@ -50,7 +50,10 @@ public class FederationAdminController {
 
     @GetMapping
     public ResponseEntity<List<FederationProviderResponse>> list(HttpServletRequest request) {
-        TokenClaims claims = (TokenClaims) request.getAttribute("tokenClaims");
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         List<FederationProviderResponse> responses = providerService
                 .listProviders(claims.tenantId())
                 .stream()
@@ -62,7 +65,10 @@ public class FederationAdminController {
     @GetMapping("/{id}")
     public ResponseEntity<FederationProviderResponse> get(
             @PathVariable String id, HttpServletRequest request) {
-        TokenClaims claims = (TokenClaims) request.getAttribute("tokenClaims");
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         FederationProvider provider = providerService.getProvider(id, claims.tenantId());
         return ResponseEntity.ok(FederationProviderResponse.from(provider));
     }
@@ -71,7 +77,10 @@ public class FederationAdminController {
     public ResponseEntity<FederationProviderResponse> create(
             @Valid @RequestBody FederationProviderRequest body,
             HttpServletRequest request) {
-        TokenClaims claims = (TokenClaims) request.getAttribute("tokenClaims");
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         FederationProvider provider = providerService.createProvider(claims.tenantId(), body);
 
         auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.CREATED,
@@ -90,7 +99,10 @@ public class FederationAdminController {
             @PathVariable String id,
             @Valid @RequestBody FederationProviderRequest body,
             HttpServletRequest request) {
-        TokenClaims claims = (TokenClaims) request.getAttribute("tokenClaims");
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         FederationProvider provider = providerService.updateProvider(id, claims.tenantId(), body);
 
         auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.UPDATED,
@@ -106,7 +118,10 @@ public class FederationAdminController {
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(
             @PathVariable String id, HttpServletRequest request) {
-        TokenClaims claims = (TokenClaims) request.getAttribute("tokenClaims");
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         providerService.deleteProvider(id, claims.tenantId());
 
         auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.DELETED,
@@ -117,5 +132,9 @@ public class FederationAdminController {
                 .build());
 
         return ResponseEntity.noContent().build();
+    }
+
+    private static TokenClaims requireClaims(HttpServletRequest request) {
+        return (TokenClaims) request.getAttribute("tokenClaims");
     }
 }

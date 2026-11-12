@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
@@ -32,6 +33,8 @@ public class OidcMetadataCache {
     private static final Logger log = LoggerFactory.getLogger(OidcMetadataCache.class);
     private static final Duration DISCOVERY_TTL = Duration.ofHours(1);
     private static final Duration JWKS_TTL = Duration.ofMinutes(15);
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration READ_TIMEOUT = Duration.ofSeconds(15);
     private static final String WELL_KNOWN_SUFFIX = "/.well-known/openid-configuration";
 
     private final RestClient restClient;
@@ -40,7 +43,10 @@ public class OidcMetadataCache {
     private final Map<String, CachedEntry<JWKSet>> jwksCache = new ConcurrentHashMap<>();
 
     public OidcMetadataCache(ObjectMapper objectMapper) {
-        this.restClient = RestClient.create();
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(CONNECT_TIMEOUT);
+        requestFactory.setReadTimeout(READ_TIMEOUT);
+        this.restClient = RestClient.builder().requestFactory(requestFactory).build();
         this.objectMapper = objectMapper;
     }
 
@@ -61,12 +67,22 @@ public class OidcMetadataCache {
 
         try {
             JsonNode json = objectMapper.readTree(body);
+            String authEndpoint = json.path("authorization_endpoint").asString();
+            String tokenEndpoint = json.path("token_endpoint").asString();
+            String jwksUriValue = json.path("jwks_uri").asString();
+            String issuerValue = json.path("issuer").asString();
+            if (authEndpoint == null || authEndpoint.isBlank()
+                    || tokenEndpoint == null || tokenEndpoint.isBlank()
+                    || jwksUriValue == null || jwksUriValue.isBlank()
+                    || issuerValue == null || issuerValue.isBlank()) {
+                throw new SsoAuthenticationException(
+                        "OIDC discovery document missing required fields");
+            }
+            requireHttpsUrl(authEndpoint, "authorization_endpoint");
+            requireHttpsUrl(tokenEndpoint, "token_endpoint");
+            requireHttpsUrl(jwksUriValue, "jwks_uri");
             OidcDiscovery discovery = new OidcDiscovery(
-                    json.path("authorization_endpoint").asString(),
-                    json.path("token_endpoint").asString(),
-                    json.path("jwks_uri").asString(),
-                    json.path("issuer").asString()
-            );
+                    authEndpoint, tokenEndpoint, jwksUriValue, issuerValue);
             discoveryCache.put(issuerUrl, new CachedEntry<>(discovery, Instant.now().plus(DISCOVERY_TTL)));
             log.debug("OIDC discovery cached (issuer={})", issuerUrl);
             return discovery;
@@ -102,6 +118,13 @@ public class OidcMetadataCache {
             String jwksUri,
             String issuer
     ) {}
+
+    private static void requireHttpsUrl(String url, String fieldName) {
+        if (!url.startsWith("https://")) {
+            throw new SsoAuthenticationException(
+                    "OIDC discovery " + fieldName + " must use HTTPS scheme");
+        }
+    }
 
     private record CachedEntry<T>(T value, Instant expiresAt) {
         boolean isExpired() {

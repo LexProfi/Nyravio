@@ -141,6 +141,14 @@ public class SamlService {
             throw new InvalidSsoStateException();
         }
 
+        if (state.getProtocol() != FederationProtocol.SAML) {
+            throw new InvalidSsoStateException();
+        }
+
+        if (state.getUserId() != null) {
+            throw new InvalidSsoStateException();
+        }
+
         requireEnterprise(state.getTenantId());
 
         FederationProvider provider = providerRepository
@@ -162,9 +170,11 @@ public class SamlService {
         String sessionIndex = extractSessionIndex(assertion);
 
         User user = jitService.provisionOrMatch(email, displayName, state.getTenantId(), provider);
-        state.setUserId(user.getId());
-        state.setNonce(sessionIndex);
-        stateRepository.save(state);
+
+        int claimed = stateRepository.claimForUser(state.getId(), user.getId(), sessionIndex);
+        if (claimed == 0) {
+            throw new InvalidSsoStateException();
+        }
 
         log.info("SAML assertion validated (userId={}, provider={}, tenant={})",
                 user.getId(), provider.getProviderName(), state.getTenantId());
@@ -182,18 +192,28 @@ public class SamlService {
             throw new InvalidSsoStateException();
         }
 
+        if (state.getProtocol() != FederationProtocol.SAML) {
+            throw new InvalidSsoStateException();
+        }
+
         requireEnterprise(state.getTenantId());
+
+        int consumed = stateRepository.consumeById(exchangeId);
+        if (consumed == 0) {
+            throw new InvalidSsoStateException();
+        }
 
         FederationProvider provider = providerRepository
                 .findByIdAndTenantId(state.getProviderId(), state.getTenantId())
+                .filter(FederationProvider::isEnabled)
                 .orElseThrow(FederationProviderNotFoundException::new);
 
         User user = userRepository.findById(state.getUserId())
                 .filter(User::isEnabled)
+                .filter(u -> state.getTenantId().equals(u.getTenantId()))
                 .orElseThrow(() -> new SsoAuthenticationException("User account not available"));
 
         String sessionIndex = state.getNonce();
-        stateRepository.delete(state);
 
         TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(), user.getRole());
         Instant sessionExpiry = Instant.now().plusSeconds(identityProperties.refreshTokenSeconds());
@@ -230,9 +250,9 @@ public class SamlService {
                 + "ID=\"" + requestId + "\" "
                 + "Version=\"2.0\" "
                 + "IssueInstant=\"" + Instant.now().toString() + "\" "
-                + "Destination=\"" + provider.getIdpSsoUrl() + "\" "
+                + "Destination=\"" + escapeXmlAttr(provider.getIdpSsoUrl()) + "\" "
                 + "ProtocolBinding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST\">"
-                + "<saml:Issuer>" + spEntityId + "</saml:Issuer>"
+                + "<saml:Issuer>" + escapeXmlText(spEntityId) + "</saml:Issuer>"
                 + "</samlp:AuthnRequest>";
 
         java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
@@ -387,6 +407,17 @@ public class SamlService {
         if (value == null) return "";
         return value.replace("\\", "\\\\").replace("\"", "\\\"")
                 .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
+    }
+
+    private static String escapeXmlAttr(String value) {
+        if (value == null) return "";
+        return value.replace("&", "&amp;").replace("\"", "&quot;")
+                .replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    private static String escapeXmlText(String value) {
+        if (value == null) return "";
+        return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     public record SamlLoginRedirect(String redirectUrl) {}

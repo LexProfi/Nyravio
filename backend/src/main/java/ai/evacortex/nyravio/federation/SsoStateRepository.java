@@ -26,4 +26,14 @@ public interface SsoStateRepository extends JpaRepository<SsoState, String> {
     @Transactional
     @Query("DELETE FROM SsoState s WHERE s.expiresAt < :cutoff")
     int deleteExpiredBefore(Instant cutoff);
+
+    @Modifying
+    @Transactional
+    @Query("DELETE FROM SsoState s WHERE s.id = :id")
+    int consumeById(String id);
+
+    @Modifying
+    @Transactional
+    @Query("UPDATE SsoState s SET s.userId = :userId, s.nonce = :nonce WHERE s.id = :id AND s.userId IS NULL")
+    int claimForUser(String id, String userId, String nonce);
 }
