@@ -27,6 +27,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface ThreadRepository extends JpaRepository<ChatThread, String> {
 
+    Optional<ChatThread> findByIdAndTenantId(String id, String tenantId);
+
     Optional<ChatThread> findByIdAndTenantIdAndOwnerId(String id, String tenantId, String ownerId);
 
     /** Serialize managed turns for a thread across browser tabs and servers. */

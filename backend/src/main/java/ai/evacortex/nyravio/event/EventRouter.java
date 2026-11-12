@@ -63,6 +63,16 @@ public class EventRouter {
         deliver(entry, sse);
     }
 
+    boolean matchesTarget(ConnectionEntry connection, EventTarget target) {
+        return switch (target.scope()) {
+            case TENANT_BROADCAST -> true;
+            case USER_TARGETED -> connection.userId().equals(target.targetId());
+            case PROJECT_TARGETED ->
+                    resolveProjectMembers(connection.tenantId(), target.targetId())
+                            .contains(connection.userId());
+        };
+    }
+
     private Collection<ConnectionEntry> resolveTargets(String tenantId, EventTarget target) {
         return switch (target.scope()) {
             case TENANT_BROADCAST -> registry.getByTenant(tenantId);

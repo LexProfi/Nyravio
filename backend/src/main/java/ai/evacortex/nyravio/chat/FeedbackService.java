@@ -69,13 +69,19 @@ public class FeedbackService {
                         AuditResourceType.MESSAGE_FEEDBACK)
                 .actorId(userId)
                 .resourceId(saved.getId())
-                .details("{\"messageId\":\"" + messageId
+                .details("{\"messageId\":\"" + escapeJson(messageId)
                         + "\",\"rating\":\"" + rating.name() + "\"}")
                 .build());
 
         log.info("Feedback submitted (id={}, messageId={}, rating={}, tenant={})",
                 saved.getId(), messageId, rating, tenantId);
         return FeedbackResponse.from(saved);
+    }
+
+    private static String escapeJson(String value) {
+        if (value == null) return "";
+        return value.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
     }
 
     @Transactional(readOnly = true)

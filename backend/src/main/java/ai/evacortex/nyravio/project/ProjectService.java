@@ -159,7 +159,7 @@ public class ProjectService {
                 .filter(u -> u.getTenantId().equals(tenantId))
                 .isPresent();
         if (!userInTenant) {
-            throw new IllegalArgumentException("User not found in tenant");
+            throw new IllegalArgumentException("User not found");
         }
 
         if (memberRepository.existsByProjectIdAndUserId(projectId, targetUserId)) {

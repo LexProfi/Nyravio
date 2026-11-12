@@ -182,7 +182,7 @@ class UserPreferencesPipelineStageTest {
 
             String chatId = "thread-123";
             ChatThread thread = new ChatThread(TENANT, USER_ID, "title", null, null, "Override prompt");
-            when(threadRepository.findById(chatId)).thenReturn(Optional.of(thread));
+            when(threadRepository.findByIdAndTenantId(chatId, TENANT)).thenReturn(Optional.of(thread));
 
             ChatCompletionRequest request = makeRequest(
                     List.of(), Map.of("chat_id", chatId));

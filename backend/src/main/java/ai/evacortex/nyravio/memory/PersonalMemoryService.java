@@ -21,12 +21,14 @@ import ai.evacortex.nyravio.audit.AuditService;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -336,6 +338,13 @@ public class PersonalMemoryService {
 
         long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
 
+        // Pre-load existing content for O(n) duplicate check instead of O(n^2)
+        Set<String> existingContent = repository
+                .findAllByTenantIdAndUserIdAndForgottenFalse(tenantId, userId)
+                .stream()
+                .map(f -> f.getContent().toLowerCase(Locale.ROOT))
+                .collect(Collectors.toCollection(HashSet::new));
+
         int imported = 0;
         int skipped = 0;
         int failed = 0;
@@ -353,10 +362,8 @@ public class PersonalMemoryService {
             }
 
             // Skip near-duplicates by exact content match
-            boolean duplicate = repository.findAllByTenantIdAndUserIdAndForgottenFalse(tenantId, userId)
-                    .stream()
-                    .anyMatch(f -> f.getContent().equalsIgnoreCase(entry.content().strip()));
-            if (duplicate) {
+            String normalizedContent = entry.content().strip().toLowerCase(Locale.ROOT);
+            if (existingContent.contains(normalizedContent)) {
                 skipped++;
                 continue;
             }
@@ -371,6 +378,7 @@ public class PersonalMemoryService {
             }
             fact.setSource(entry.source() != null ? entry.source() : "manual");
             repository.save(fact);
+            existingContent.add(normalizedContent);
             activeCount++;
             imported++;
         }

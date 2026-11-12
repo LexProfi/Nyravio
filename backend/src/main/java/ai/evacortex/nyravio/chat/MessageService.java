@@ -122,7 +122,7 @@ public class MessageService {
                         AuditResourceType.MESSAGE)
                 .actorId(ownerId)
                 .resourceId(saved.getId())
-                .details("{\"threadId\":\"" + threadId
+                .details("{\"threadId\":\"" + escapeJson(threadId)
                         + "\",\"role\":\"" + role.name() + "\"}")
                 .build());
 
@@ -201,7 +201,7 @@ public class MessageService {
                         AuditResourceType.MESSAGE)
                 .actorId(ownerId)
                 .resourceId(messageId)
-                .details("{\"threadId\":\"" + threadId
+                .details("{\"threadId\":\"" + escapeJson(threadId)
                         + "\",\"version\":" + nextVersion + "}")
                 .build());
 
@@ -269,5 +269,11 @@ public class MessageService {
             size = defaultSize;
         }
         return PageRequest.of(pageable.getPageNumber(), size);
+    }
+
+    private static String escapeJson(String value) {
+        if (value == null) return "";
+        return value.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
     }
 }

@@ -43,24 +43,26 @@ public class ConnectionRegistry {
         ConcurrentHashMap<String, ConnectionEntry> connections =
                 tenants.computeIfAbsent(tenantId, k -> new ConcurrentHashMap<>());
 
-        if (connections.size() >= properties.maxConnectionsPerTenant()) {
-            throw new ConnectionLimitExceededException(
-                    "Tenant connection limit exceeded: " + properties.maxConnectionsPerTenant());
+        synchronized (connections) {
+            if (connections.size() >= properties.maxConnectionsPerTenant()) {
+                throw new ConnectionLimitExceededException(
+                        "Tenant connection limit exceeded: " + properties.maxConnectionsPerTenant());
+            }
+
+            long userCount = connections.values().stream()
+                    .filter(e -> e.userId().equals(userId))
+                    .count();
+            if (userCount >= properties.maxConnectionsPerUser()) {
+                throw new ConnectionLimitExceededException(
+                        "Per-user connection limit exceeded: " + properties.maxConnectionsPerUser());
+            }
+
+            ConnectionEntry entry = new ConnectionEntry(connectionId, tenantId, userId, sink);
+            connections.put(connectionId, entry);
+
+            log.debug("Connection registered: tenant={}, user={}, id={}", tenantId, userId, connectionId);
+            return entry;
         }
-
-        long userCount = connections.values().stream()
-                .filter(e -> e.userId().equals(userId))
-                .count();
-        if (userCount >= properties.maxConnectionsPerUser()) {
-            throw new ConnectionLimitExceededException(
-                    "Per-user connection limit exceeded: " + properties.maxConnectionsPerUser());
-        }
-
-        ConnectionEntry entry = new ConnectionEntry(connectionId, tenantId, userId, sink);
-        connections.put(connectionId, entry);
-
-        log.debug("Connection registered: tenant={}, user={}, id={}", tenantId, userId, connectionId);
-        return entry;
     }
 
     public void unregister(String tenantId, String connectionId) {

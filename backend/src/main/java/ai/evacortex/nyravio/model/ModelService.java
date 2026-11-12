@@ -319,7 +319,8 @@ public class ModelService {
             case PRIVATE -> model.getOwnerId().equals(userId);
             case GROUP_RESTRICTED -> {
                 List<String> accessGroups = parseJsonArray(model.getAccessGroupIds());
-                yield userGroupIds.stream().anyMatch(accessGroups::contains);
+                yield model.getOwnerId().equals(userId)
+                        || userGroupIds.stream().anyMatch(accessGroups::contains);
             }
             case OPERATOR_ONLY -> false;
         };

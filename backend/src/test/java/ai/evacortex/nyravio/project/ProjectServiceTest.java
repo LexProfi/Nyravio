@@ -565,7 +565,7 @@ class ProjectServiceTest {
             assertThatThrownBy(() ->
                     service.addMember(project.getId(), TENANT, OWNER, "cross-tenant-user"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("not found in tenant");
+                    .hasMessageContaining("User not found");
         }
 
         @Test

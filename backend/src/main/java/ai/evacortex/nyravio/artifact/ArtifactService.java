@@ -44,7 +44,9 @@ public class ArtifactService {
         artifact.setTitle(title);
         artifact.setLanguage(language);
         artifact.setContent(content);
-        Artifact saved = artifactRepository.save(artifact);
+        // Unique index on (artifact_id, tenant_id, version) guarantees no duplicate versions;
+        // saveAndFlush eagerly detects concurrent version collision.
+        Artifact saved = artifactRepository.saveAndFlush(artifact);
         auditService.record(AuditEntry.builder(tenantId, AuditAction.ARTIFACT_CREATED, AuditResourceType.ARTIFACT)
                 .resourceId(saved.getId())
                 .actorId(createdBy)

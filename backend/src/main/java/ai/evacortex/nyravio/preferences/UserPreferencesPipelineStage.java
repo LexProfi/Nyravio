@@ -196,8 +196,8 @@ public class UserPreferencesPipelineStage implements PipelineStage {
             return false;
         }
         try {
-            Optional<ChatThread> thread = threadRepository.findById(chatId);
-            if (thread.isPresent() && thread.get().getTenantId().equals(tenantId)) {
+            Optional<ChatThread> thread = threadRepository.findByIdAndTenantId(chatId, tenantId);
+            if (thread.isPresent()) {
                 String override = thread.get().getSystemPromptOverride();
                 return override != null && !override.isBlank();
             }

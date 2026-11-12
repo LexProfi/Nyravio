@@ -21,7 +21,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import org.springframework.transaction.annotation.Transactional;
 
+@Transactional(readOnly = true)
 class FallbackKeywordSearchStrategy implements KeywordSearchStrategy {
 
     private final EntityManager entityManager;

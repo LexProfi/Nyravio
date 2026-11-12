@@ -174,7 +174,7 @@ public class GroupService {
                         AuditResourceType.GROUP)
                 .actorId(actorId)
                 .resourceId(groupId)
-                .details("{\"userId\":\"" + userId + "\",\"groupName\":\"" + escapeJson(group.getName()) + "\"}")
+                .details("{\"userId\":\"" + escapeJson(userId) + "\",\"groupName\":\"" + escapeJson(group.getName()) + "\"}")
                 .build());
 
         log.info("Member added to group (groupId={}, userId={}, tenant={})",
@@ -198,7 +198,7 @@ public class GroupService {
                         AuditResourceType.GROUP)
                 .actorId(actorId)
                 .resourceId(groupId)
-                .details("{\"userId\":\"" + userId + "\"}")
+                .details("{\"userId\":\"" + escapeJson(userId) + "\"}")
                 .build());
 
         log.info("Member removed from group (groupId={}, userId={}, tenant={})",

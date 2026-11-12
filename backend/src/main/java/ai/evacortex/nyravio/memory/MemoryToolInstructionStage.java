@@ -86,7 +86,7 @@ public class MemoryToolInstructionStage implements PipelineStage {
             return false;
         }
         try {
-            return threadRepository.findById(chatId)
+            return threadRepository.findByIdAndTenantId(chatId, tenantId)
                     .map(thread -> !thread.isMemoryExtractionEnabled())
                     .orElse(false);
         } catch (Exception e) {

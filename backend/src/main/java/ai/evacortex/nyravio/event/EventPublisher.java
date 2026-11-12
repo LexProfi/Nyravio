@@ -62,13 +62,18 @@ public class EventPublisher {
         }
 
         List<RealtimeEvent> missed = buffer.replayAfter(lastEventId);
+        int delivered = 0;
         for (RealtimeEvent event : missed) {
+            if (!router.matchesTarget(connection, event.target())) {
+                continue;
+            }
             ServerSentEvent<String> sse = router.toSse(event);
             router.deliverDirect(connection, sse);
+            delivered++;
         }
 
-        log.debug("Replayed {} events for connection {} after id {}",
-                missed.size(), connection.connectionId(), lastEventId);
+        log.debug("Replayed {} of {} buffered events for connection {} after id {}",
+                delivered, missed.size(), connection.connectionId(), lastEventId);
     }
 
     public void sendSystemConnected(ConnectionEntry connection) {

@@ -20,7 +20,9 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import org.springframework.transaction.annotation.Transactional;
 
+@Transactional(readOnly = true)
 class PostgresKeywordSearchStrategy implements KeywordSearchStrategy {
 
     private final EntityManager entityManager;

@@ -143,7 +143,7 @@ public class UserPreferencesService {
                 .build());
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public Optional<String> getCustomInstructionsForAdmin(String tenantId, String targetUserId, String adminId) {
         Optional<UserPreferences> prefs = repository.findByTenantIdAndUserId(tenantId, targetUserId);
 

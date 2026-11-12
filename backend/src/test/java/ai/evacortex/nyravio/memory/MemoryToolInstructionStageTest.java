@@ -136,7 +136,7 @@ class MemoryToolInstructionStageTest {
         ChatThread thread = new ChatThread(TENANT, "user-1", "title", null, null, null);
         thread.setMemoryExtractionEnabled(false);
 
-        when(threadRepository.findById(chatId)).thenReturn(Optional.of(thread));
+        when(threadRepository.findByIdAndTenantId(chatId, TENANT)).thenReturn(Optional.of(thread));
 
         ChatCompletionRequest request = requestWithMemoryToolsAndChatId(chatId);
 
@@ -152,7 +152,7 @@ class MemoryToolInstructionStageTest {
         ChatThread thread = new ChatThread(TENANT, "user-1", "title", null, null, null);
         thread.setMemoryExtractionEnabled(true);
 
-        when(threadRepository.findById(chatId)).thenReturn(Optional.of(thread));
+        when(threadRepository.findByIdAndTenantId(chatId, TENANT)).thenReturn(Optional.of(thread));
 
         ChatCompletionRequest request = requestWithMemoryToolsAndChatId(chatId);
 
@@ -167,7 +167,7 @@ class MemoryToolInstructionStageTest {
     @Test
     void gracefulOnThreadLookupFailure() {
         String chatId = "thread-err";
-        when(threadRepository.findById(chatId))
+        when(threadRepository.findByIdAndTenantId(chatId, TENANT))
                 .thenThrow(new RuntimeException("DB error"));
 
         ChatCompletionRequest request = requestWithMemoryToolsAndChatId(chatId);

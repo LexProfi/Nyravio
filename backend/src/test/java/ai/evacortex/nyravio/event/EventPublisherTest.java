@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -126,6 +127,9 @@ class EventPublisherTest {
                 routedEvents.add(inv.getArgument(1));
                 return null;
             }).when(router).route(any(), any());
+            lenient().when(router.matchesTarget(any(), any())).thenReturn(true);
+            lenient().when(router.toSse(any())).thenReturn(
+                    ServerSentEvent.<String>builder().data("{}").build());
 
             publisher.publish(TENANT, "e1", Map.of(), EventTarget.broadcast());
             publisher.publish(TENANT, "e2", Map.of(), EventTarget.broadcast());
@@ -157,6 +161,9 @@ class EventPublisherTest {
                 routedEvents.add(inv.getArgument(1));
                 return null;
             }).when(router).route(any(), any());
+            lenient().when(router.matchesTarget(any(), any())).thenReturn(true);
+            lenient().when(router.toSse(any())).thenReturn(
+                    ServerSentEvent.<String>builder().data("{}").build());
 
             for (int i = 0; i < 5; i++) {
                 publisher.publish(TENANT, "e" + i, Map.of(), EventTarget.broadcast());

@@ -70,8 +70,8 @@ public class ReactionService {
                             AuditResourceType.MESSAGE_REACTION)
                     .actorId(userId)
                     .resourceId(saved.getId())
-                    .details("{\"messageId\":\"" + messageId
-                            + "\",\"emoji\":\"" + emoji + "\"}")
+                    .details("{\"messageId\":\"" + escapeJson(messageId)
+                            + "\",\"emoji\":\"" + escapeJson(emoji) + "\"}")
                     .build());
 
             log.info("Reaction added (id={}, messageId={}, emoji={}, tenant={})",
@@ -100,8 +100,8 @@ public class ReactionService {
                                     AuditResourceType.MESSAGE_REACTION)
                             .actorId(userId)
                             .resourceId(reaction.getId())
-                            .details("{\"messageId\":\"" + messageId
-                                    + "\",\"emoji\":\"" + emoji + "\"}")
+                            .details("{\"messageId\":\"" + escapeJson(messageId)
+                                    + "\",\"emoji\":\"" + escapeJson(emoji) + "\"}")
                             .build());
 
                     log.info("Reaction removed (messageId={}, emoji={}, tenant={})",
@@ -109,18 +109,10 @@ public class ReactionService {
                 });
     }
 
-    @Transactional(readOnly = true)
-    public Map<String, List<ReactionResponse>> getReactionsForMessages(
-            Collection<String> messageIds) {
-        if (messageIds.isEmpty()) {
-            return Map.of();
-        }
-        return reactionRepository.findAllByMessageIdIn(messageIds).stream()
-                .map(ReactionResponse::from)
-                .collect(Collectors.groupingBy(r ->
-                        reactionRepository.findById(r.id())
-                                .map(MessageReaction::getMessageId)
-                                .orElse("")));
+    private static String escapeJson(String value) {
+        if (value == null) return "";
+        return value.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
     }
 
     @Transactional(readOnly = true)

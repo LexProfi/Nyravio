@@ -125,6 +125,11 @@ public class UserPreferencesController {
             return null;
         }
         String value = node.isString() ? node.asString() : node.toString();
-        return Enum.valueOf(enumType, value.strip().toUpperCase(Locale.ROOT));
+        try {
+            return Enum.valueOf(enumType, value.strip().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(
+                    "Invalid value '" + value.strip() + "' for " + enumType.getSimpleName());
+        }
     }
 }

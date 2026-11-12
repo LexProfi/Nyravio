@@ -56,7 +56,7 @@ class ArtifactServiceTest {
     @Test
     void saveArtifactAutoIncrementsVersion() {
         when(artifactRepository.countByArtifactIdAndTenantId(ARTIFACT_ID, TENANT)).thenReturn(2);
-        when(artifactRepository.save(any(Artifact.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(artifactRepository.saveAndFlush(any(Artifact.class))).thenAnswer(inv -> inv.getArgument(0));
 
         Artifact result = service.saveArtifact(THREAD_ID, TENANT, USER_ID, MESSAGE_ID,
                 ARTIFACT_ID, "code", "My Code", "java", "public class Foo {}");
@@ -69,7 +69,7 @@ class ArtifactServiceTest {
     @Test
     void saveArtifactRecordsAudit() {
         when(artifactRepository.countByArtifactIdAndTenantId(ARTIFACT_ID, TENANT)).thenReturn(0);
-        when(artifactRepository.save(any(Artifact.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(artifactRepository.saveAndFlush(any(Artifact.class))).thenAnswer(inv -> inv.getArgument(0));
 
         service.saveArtifact(THREAD_ID, TENANT, USER_ID, MESSAGE_ID,
                 ARTIFACT_ID, "code", "Title", "java", "content");
@@ -84,7 +84,7 @@ class ArtifactServiceTest {
     @Test
     void saveArtifactFirstVersionIsOne() {
         when(artifactRepository.countByArtifactIdAndTenantId(ARTIFACT_ID, TENANT)).thenReturn(0);
-        when(artifactRepository.save(any(Artifact.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(artifactRepository.saveAndFlush(any(Artifact.class))).thenAnswer(inv -> inv.getArgument(0));
 
         Artifact result = service.saveArtifact(THREAD_ID, TENANT, USER_ID, MESSAGE_ID,
                 ARTIFACT_ID, "code", "Title", null, "content");
