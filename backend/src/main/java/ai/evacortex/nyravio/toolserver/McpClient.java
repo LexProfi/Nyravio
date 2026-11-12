@@ -535,11 +535,22 @@ public class McpClient {
             throw new McpTransportException(
                     "Invalid modern MCP tools/call result type");
         }
-        // Every completed tools/call response (legacy and modern) requires a
-        // content array. A malformed or omitted result must not be recorded
-        // as a successful side effect by the dispatch ledger.
+        // Modern MCP requires a content array. Older servers may omit it
+        // when supplying legacy object-shaped structuredContent; official
+        // SDK clients normalize that narrow legacy case to an empty list.
+        // A completely empty/malformed result still fails closed.
+        JsonNode structured = result.get("structuredContent");
+        if (structured != null && !transport.isModernProtocol()
+                && !structured.isObject()) {
+            throw new McpTransportException(
+                    "Legacy MCP structuredContent must be a JSON object");
+        }
         JsonNode contentNode = result.get(FIELD_CONTENT);
-        if (contentNode == null || !contentNode.isArray()) {
+        boolean legacyStructuredOnly = !transport.isModernProtocol()
+                && contentNode == null && structured != null
+                && structured.isObject();
+        if ((contentNode == null && !legacyStructuredOnly)
+                || contentNode != null && !contentNode.isArray()) {
             throw new McpTransportException(
                     "MCP tools/call result omitted required content array");
         }
@@ -551,7 +562,8 @@ public class McpClient {
         boolean isError = errorFlag != null && errorFlag.asBoolean();
 
         List<McpJsonRpc.ToolCallContent> contentList = new ArrayList<>();
-        for (JsonNode item : contentNode) {
+        for (JsonNode item : contentNode == null
+                ? objectMapper.createArrayNode() : contentNode) {
             if (!item.isObject() || !item.path(FIELD_TYPE).isString()) {
                 throw new McpTransportException(
                         "MCP tools/call contains an invalid content block");
@@ -566,7 +578,6 @@ public class McpClient {
                     new McpJsonRpc.ToolCallContent(type, text, item.deepCopy()));
         }
 
-        JsonNode structured = result.get("structuredContent");
         String resultType = result.path("resultType").asString(null);
         if (resultType != null && !"complete".equals(resultType)) {
             // MRTR input_required requires an interactive follow-up protocol.

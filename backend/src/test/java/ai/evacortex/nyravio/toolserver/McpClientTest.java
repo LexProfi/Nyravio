@@ -549,6 +549,34 @@ class McpClientTest {
     }
 
     @Test
+    void legacyStructuredOnlyToolResponseRemainsCompatible() {
+        stubInitialize();
+        var structuredOnly = objectMapper.createObjectNode();
+        structuredOnly.putObject("structuredContent").put("ok", true);
+        when(transport.sendRequest(eq("tools/call"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(structuredOnly));
+
+        McpJsonRpc.ToolCallResult result =
+                client.callTool("some_tool", null).join();
+        assertThat(result.content()).isEmpty();
+        assertThat(result.structuredContent().path("ok").asBoolean()).isTrue();
+    }
+
+    @Test
+    void legacyStructuredContentArrayViolatesLegacyProtocol() {
+        stubInitialize();
+        var invalid = objectMapper.createObjectNode();
+        invalid.putArray("content");
+        invalid.putArray("structuredContent").add("not-object");
+        when(transport.sendRequest(eq("tools/call"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(invalid));
+
+        assertThatThrownBy(() -> client.callTool("some_tool", null).join())
+                .hasRootCauseInstanceOf(McpTransportException.class)
+                .hasMessageContaining("structuredContent");
+    }
+
+    @Test
     void modernToolCallMissingContentCannotBeReportedAsSuccess() {
         var discovery = objectMapper.createObjectNode();
         discovery.put("resultType", "complete");
@@ -569,6 +597,7 @@ class McpClientTest {
                 .thenReturn(CompletableFuture.completedFuture(modernTools));
         var malformed = objectMapper.createObjectNode();
         malformed.put("resultType", "complete");
+        malformed.putObject("structuredContent").put("ok", true);
         when(transport.sendRequest(eq("tools/call"), any(), any()))
                 .thenReturn(CompletableFuture.completedFuture(malformed));
 
