@@ -15,5 +15,7 @@
 package ai.evacortex.nyravio.task;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
-public record ImagePromptRequest(@NotBlank String description) {}
+public record ImagePromptRequest(
+        @NotBlank @Size(max = 5000) String description) {}

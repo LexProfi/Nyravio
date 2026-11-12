@@ -329,9 +329,12 @@ public class McpOAuthService {
         List<TokenRow> rows = jdbc.query(
                 "SELECT resource,issuer,token_endpoint,access_enc,refresh_enc,expires_at "
                         + "FROM mcp_oauth_tokens WHERE tenant_id=? AND user_id=? AND connection_id=?",
-                (rs, i) -> new TokenRow(rs.getString(1),rs.getString(2),
-                        rs.getString(3),rs.getString(4),rs.getString(5),
-                        rs.getTimestamp(6).toInstant()),
+                (rs, i) -> {
+                    java.sql.Timestamp ts = rs.getTimestamp(6);
+                    return new TokenRow(rs.getString(1), rs.getString(2),
+                            rs.getString(3), rs.getString(4), rs.getString(5),
+                            ts != null ? ts.toInstant() : Instant.EPOCH);
+                },
                 tenant,user,connection);
         return rows.isEmpty() ? null : rows.getFirst();
     }

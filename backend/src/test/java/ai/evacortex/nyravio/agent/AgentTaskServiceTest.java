@@ -380,6 +380,7 @@ class AgentTaskServiceTest {
         AgentTask queued = newTask();
         queued.setState(TaskState.QUEUED);
         when(taskRepository.findByStateIn(any())).thenReturn(List.of(running, queued));
+        when(taskRepository.transitionState(any(), any(), any(), any())).thenReturn(1);
         when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
 
         int count = service.failOrphanedTasks("Server restarted");
@@ -415,6 +416,7 @@ class AgentTaskServiceTest {
         fresh.setStartedAt(Instant.now().minusSeconds(10));
 
         when(taskRepository.findByStateIn(any())).thenReturn(List.of(stale, fresh));
+        when(taskRepository.transitionState(any(), any(), any(), any())).thenReturn(1);
         when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
 
         int count = service.failStaleTasks("Stale recovery", 60);

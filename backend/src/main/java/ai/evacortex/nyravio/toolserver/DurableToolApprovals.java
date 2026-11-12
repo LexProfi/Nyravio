@@ -102,10 +102,13 @@ public class DurableToolApprovals {
                 "SELECT id,tenant_id,user_id,conversation_id,tool_name,personal,status,"
                         + "expires_at,connection_fingerprint "
                         + "FROM tool_approval_requests WHERE id=?",
-                (rs, i) -> new Row(rs.getString(1), rs.getString(2), rs.getString(3),
-                        rs.getString(4), rs.getString(5), rs.getBoolean(6),
-                        rs.getString(7), rs.getTimestamp(8).toInstant(),
-                        rs.getString(9)), id);
+                (rs, i) -> {
+                    java.sql.Timestamp ts = rs.getTimestamp(8);
+                    return new Row(rs.getString(1), rs.getString(2), rs.getString(3),
+                            rs.getString(4), rs.getString(5), rs.getBoolean(6),
+                            rs.getString(7), ts != null ? ts.toInstant() : Instant.EPOCH,
+                            rs.getString(9));
+                }, id);
         return rows.isEmpty() ? null : rows.getFirst();
     }
 

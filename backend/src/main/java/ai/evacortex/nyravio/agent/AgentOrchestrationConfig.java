@@ -49,15 +49,15 @@ public class AgentOrchestrationConfig {
     }
 
     public int getMaxIterations() {
-        return readInt("maxIterations", DEFAULT_MAX_ITERATIONS);
+        return Math.max(readInt("maxIterations", DEFAULT_MAX_ITERATIONS), 1);
     }
 
     public long getWallClockSeconds() {
-        return readLong("wallClockSeconds", DEFAULT_WALL_CLOCK_SECONDS);
+        return Math.max(readLong("wallClockSeconds", DEFAULT_WALL_CLOCK_SECONDS), 1);
     }
 
     public int getMaxToolCalls() {
-        return readInt("maxToolCalls", DEFAULT_MAX_TOOL_CALLS);
+        return Math.max(readInt("maxToolCalls", DEFAULT_MAX_TOOL_CALLS), 1);
     }
 
     public long getApprovalTimeoutSeconds() {

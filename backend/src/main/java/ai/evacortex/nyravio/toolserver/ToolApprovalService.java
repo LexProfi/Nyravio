@@ -142,6 +142,9 @@ public class ToolApprovalService {
                                ApprovalDecisionRequest decision,
                                String callerUserId,
                                String callerTenantId) {
+        if (decision == null || decision.decision() == null) {
+            throw new IllegalArgumentException("Approval decision is required");
+        }
 
         PendingApproval approval = pending.get(approvalId);
         ApprovalRequest source;

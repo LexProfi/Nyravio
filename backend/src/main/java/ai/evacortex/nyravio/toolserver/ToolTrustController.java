@@ -70,6 +70,11 @@ public class ToolTrustController {
                 || personalRegistry == null) {
             throw new IllegalArgumentException("Trust can only be granted to active personal MCP tools");
         }
+        if (body.trustLevel() == null
+                || body.trustLevel() == TrustLevel.ASK) {
+            throw new IllegalArgumentException(
+                    "Trust level must be SESSION or ALWAYS");
+        }
         ToolNameRouter.ParsedName parsed = ToolNameRouter.parse(qualifiedToolName);
         String name = PersonalToolRegistry.extractServerName(parsed.serverPrefix());
         if (!personalRegistry.isDiscoveredTool(

@@ -15,5 +15,7 @@
 package ai.evacortex.nyravio.task;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
-public record AutocompleteRequest(@NotBlank String input) {}
+public record AutocompleteRequest(
+        @NotBlank @Size(max = 10000) String input) {}

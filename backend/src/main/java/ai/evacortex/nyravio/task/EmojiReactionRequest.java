@@ -15,5 +15,7 @@
 package ai.evacortex.nyravio.task;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
-public record EmojiReactionRequest(@NotBlank String messageId) {}
+public record EmojiReactionRequest(
+        @NotBlank @Size(max = 255) String messageId) {}

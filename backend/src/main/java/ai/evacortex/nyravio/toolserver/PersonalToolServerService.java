@@ -133,7 +133,7 @@ public class PersonalToolServerService {
 
         PersonalToolServer server = new PersonalToolServer(
                 tenantId, userId,
-                request.displayName().strip(),
+                validatedDisplayName(request.displayName()),
                 request.protocol(),
                 request.endpoint().strip(),
                 request.authStrategy(),
@@ -187,7 +187,7 @@ public class PersonalToolServerService {
                     "Protocol cannot be changed after creation");
         }
 
-        String newName = request.displayName().strip();
+        String newName = validatedDisplayName(request.displayName());
         if (!server.getDisplayName().equalsIgnoreCase(newName)) {
             boolean nameExists = repository
                     .existsByTenantIdAndUserIdAndDisplayNameIgnoreCase(
@@ -494,5 +494,20 @@ public class PersonalToolServerService {
     private static String extractMessage(Exception e) {
         // Untrusted remote error bodies must not reach API consumers.
         return "MCP connection failed; inspect server-side diagnostics";
+    }
+
+    private static String validatedDisplayName(String candidate) {
+        if (candidate == null || candidate.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Personal MCP server name is required");
+        }
+        String name = candidate.strip();
+        if (name.length() > 100
+                || name.contains("::")
+                || name.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException(
+                    "Invalid personal MCP server name");
+        }
+        return name;
     }
 }

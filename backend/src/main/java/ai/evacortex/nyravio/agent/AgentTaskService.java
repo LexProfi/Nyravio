@@ -192,7 +192,8 @@ public class AgentTaskService {
 
         boolean transitioned = transitionState(taskId, task.getState(), TaskState.CANCELLED);
         if (transitioned) {
-            task.setCancellationReason(reason);
+            task.setState(TaskState.CANCELLED);
+            task.setCancellationReason(truncate(reason, 2000));
             task.setCompletedAt(Instant.now());
             taskRepository.save(task);
 
@@ -286,11 +287,16 @@ public class AgentTaskService {
         if (tasks.isEmpty()) {
             return 0;
         }
-        Instant now = Instant.now();
+        int count = 0;
         for (AgentTask task : tasks) {
+            boolean transitioned = transitionState(
+                    task.getId(), task.getState(), TaskState.FAILED);
+            if (!transitioned) {
+                continue;
+            }
             task.setState(TaskState.FAILED);
             task.setErrorDetail(reason);
-            task.setCompletedAt(now);
+            task.setCompletedAt(Instant.now());
             taskRepository.save(task);
 
             auditService.record(AuditEntry.builder(task.getTenantId(),
@@ -300,10 +306,13 @@ public class AgentTaskService {
                     .build());
 
             publishTaskEvent(task, "agent.task.state_changed");
+            count++;
         }
-        log.info("Recovered {} orphaned agent task(s): {}",
-                tasks.size(), reason);
-        return tasks.size();
+        if (count > 0) {
+            log.info("Recovered {} orphaned agent task(s): {}",
+                    count, reason);
+        }
+        return count;
     }
 
     // ---- Step recording ----
@@ -458,10 +467,26 @@ public class AgentTaskService {
         if (value == null) {
             return "";
         }
-        return value.replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("\n", "\\n")
-                .replace("\r", "\\r")
-                .replace("\t", "\\t");
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            switch (c) {
+                case '\\' -> sb.append("\\\\");
+                case '"' -> sb.append("\\\"");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                case '\b' -> sb.append("\\b");
+                case '\f' -> sb.append("\\f");
+                default -> {
+                    if (c < 0x20) {
+                        sb.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+                }
+            }
+        }
+        return sb.toString();
     }
 }
