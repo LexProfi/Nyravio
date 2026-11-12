@@ -101,6 +101,62 @@ Gradle/Spring compilation, PostgreSQL Flyway execution, concurrent/fault
 injection and reference MCP SDK interoperability. **Do not merge** to
 `main` or grant release/security sign-off based on the static checks.
 
+## Deep cross-component follow-up (2026-11-12, second iteration)
+
+Baseline for this iteration: `3e735bb025735004125ed6fc03be2b0507fd7812`.
+Code HEAD reviewed: `590a16dc4675774a078a9b4dafe582a50d204c2b`.
+
+**Corrections committed only to `fix/mcp-pipeline-hardening`:**
+
+1. **Legacy session integrity**: accept `Mcp-Session-Id` exclusively from a
+   successful, request-ID-correlated `initialize` response. Ignore session
+   headers on other methods and all modern MCP requests; reject control,
+   non-ASCII and oversized legacy session IDs. Reset version, session and
+   tool-header metadata on new negotiation and clear stale sessions between
+   rejected legacy initialize attempts.
+2. **OAuth callback/revocation race**: a PKCE callback's initial token insert
+   now requires the same one-time consumed and unexpired OAuth state still to
+   exist *inside the connection-row-locked transaction*. Connection revocation
+   takes that row lock before deleting pending states and tokens. Thus a late
+   token exchange cannot re-create an access token after a connection revision
+   or revocation. Refresh lease CAS remains unchanged.
+3. **2025/2026 protocol negotiation**: typed HTTP status and JSON-RPC error
+   code metadata replace substring inspection of exception messages. The
+   standard `-32601` method-not-found reply from a legacy
+   `server/discover` probe now permits the 2025 `initialize` fallback
+   (HTTP 200 or 404); unsupported 2026 protocol/header errors,
+   authentication failures, transport failures and timeouts do not downgrade.
+   Previously the blanket JSON-RPC check incorrectly rejected compliant
+   legacy servers.
+
+**New regression coverage**: six additional `@Test` cases in the transport
+and client tests, plus a new revoked-during-exchange scenario inside the
+existing OAuth HTTP integration test. These are source-level test additions,
+not executed or passing-test claims.
+
+**Independent manual/static review**: all **77 Java files** differing from
+`main` (including modified production and test files) were retrieved and
+scanned in five batches, totaling **19,662 lines**. The scan checked Java
+quoted literals, comments, delimiter nesting and duplicate zero-argument test
+methods; no lexical findings. The seven Flyway SQL files V41–V47 were also
+reviewed for ordered versions and expected tables/columns/indexes, with no
+missing objects in the reviewed set. Spring Boot 4.1.1, Java 21 and test H2
+PostgreSQL-mode configuration were inspected. These checks are NOT Java
+compilation, SQL migration execution, concurrency verification or functional
+runtime tests.
+
+**Official references** (spec revision matters):
+- https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning
+- https://ts.sdk.modelcontextprotocol.io/v2/protocol-versions
+- https://php.sdk.modelcontextprotocol.io/client/transports/
+- https://py.sdk.modelcontextprotocol.io/client/caching/
+
+All acceptance gates A–E below remain mandatory. In particular,
+`./gradlew clean test --no-daemon`, Spring context startup, PostgreSQL
+Flyway upgrade, OAuth racing across instances, legacy/modern reference SDKs,
+and frontend build/type checks still require execution before merge.
+**Release/security sign-off remains withheld.**
+
 ## Required verification on an environment with Gradle / PostgreSQL
 
 ```bash
