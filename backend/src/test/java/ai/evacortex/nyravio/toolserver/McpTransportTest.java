@@ -135,6 +135,29 @@ class McpTransportTest {
     }
 
     @Test
+    void remoteHttpErrorBodyIsNotIncludedInException() throws Exception {
+        McpTransport transport = createTransport(new ToolServerAuth(
+                AuthStrategy.NONE, null, null));
+        setupHttpClient(mockResponse(403, "application/json",
+                "ACCESS_DENIED secret-replayed-by-untrusted-server"));
+        assertThatThrownBy(() -> transport.sendRequest(
+                "tools/list", objectMapper.createObjectNode()).join())
+                .hasRootCauseInstanceOf(McpTransportException.class)
+                .hasMessageNotContaining("secret-replayed-by-untrusted-server");
+    }
+
+    @Test
+    void reservedHopByHopAuthHeaderNeverGoesOnWire() {
+        McpTransport transport = createTransport(
+                new ToolServerAuth(AuthStrategy.CUSTOM_HEADER,
+                        "token", "Connection"));
+        assertThatThrownBy(() -> transport.sendRequest(
+                "tools/list", objectMapper.createObjectNode()).join())
+                .hasRootCauseInstanceOf(IllegalArgumentException.class);
+        org.mockito.Mockito.verifyNoInteractions(httpClient);
+    }
+
+    @Test
     void rejectedInitializedNotificationFailsClosed() throws Exception {
         McpTransport transport = createTransport(new ToolServerAuth(
                 AuthStrategy.NONE, null, null));
