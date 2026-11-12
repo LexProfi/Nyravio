@@ -263,6 +263,10 @@ class McpTransport {
     void setModernProtocol(boolean modern) {
         modernProtocol = modern;
         sessionId = null;
+        // A new negotiation must never reuse an earlier era's headers or
+        // schema-to-header mappings, even after a failed initialization.
+        legacyProtocolVersion = null;
+        toolHeaderMappings = Map.of();
     }
 
     void updateToolHeaderMappings(List<McpJsonRpc.ToolInfo> tools) {

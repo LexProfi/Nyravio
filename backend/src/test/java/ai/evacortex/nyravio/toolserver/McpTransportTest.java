@@ -258,6 +258,30 @@ class McpTransportTest {
     }
 
     @Test
+    void renegotiationClearsLegacyVersionAndSessionHeaders() throws Exception {
+        McpTransport transport = createTransport(new ToolServerAuth(
+                AuthStrategy.NONE, null, null));
+        transport.setLegacyProtocolVersion("2025-06-18");
+        transport.updateSessionId("old-legacy-session");
+        transport.setModernProtocol(true);
+        transport.setModernProtocol(false);
+
+        setupHttpClient(mockResponse(200, "application/json",
+                "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{}}"));
+        transport.sendRequest("tools/list", objectMapper.createObjectNode()).join();
+
+        ArgumentCaptor<HttpRequest> request =
+                ArgumentCaptor.forClass(HttpRequest.class);
+        org.mockito.Mockito.verify(httpClient).send(request.capture(),
+                any(HttpResponse.BodyHandler.class));
+        assertThat(request.getValue().headers()
+                .firstValue("MCP-Protocol-Version")).isEmpty();
+        assertThat(request.getValue().headers()
+                .firstValue(McpJsonRpc.HEADER_SESSION_ID)).isEmpty();
+        assertThat(transport.getSessionId()).isNull();
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void cancellationAbortsInFlightMcpHttpRequest() {
         CompletableFuture<HttpResponse<InputStream>> network =

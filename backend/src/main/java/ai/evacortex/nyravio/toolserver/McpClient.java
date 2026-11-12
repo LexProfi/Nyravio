@@ -289,6 +289,9 @@ public class McpClient {
         RuntimeException rejected = null;
         String negotiated = null;
         for (String candidate : LEGACY_VERSIONS) {
+            // Each rejected initialize attempt is a separate handshake.
+            // Never forward a session minted by a rejected version attempt.
+            transport.updateSessionId(null);
             ObjectNode params = objectMapper.createObjectNode();
             params.put(FIELD_PROTOCOL_VERSION, candidate);
             params.set(FIELD_CAPABILITIES, objectMapper.createObjectNode());

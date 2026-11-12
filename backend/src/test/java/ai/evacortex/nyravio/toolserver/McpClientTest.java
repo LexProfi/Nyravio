@@ -117,6 +117,7 @@ class McpClientTest {
         client.initialize().join();
         assertThat(client.isInitialized()).isTrue();
         assertThat(attempt.get()).isEqualTo(2);
+        verify(transport, times(2)).updateSessionId(null);
         verify(transport).setLegacyProtocolVersion("2025-06-18");
         verify(transport, times(2)).sendRequest(eq("initialize"), any(), any());
     }
