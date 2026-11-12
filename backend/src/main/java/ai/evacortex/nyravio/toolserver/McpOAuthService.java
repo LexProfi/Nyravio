@@ -25,6 +25,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -201,15 +202,16 @@ public class McpOAuthService {
      * Refresh uses the same resource indicator and never forwards another
      * connection's token or an unverified frontend credential.
      */
+    @Transactional
     public void revoke(String tenant, String user, String connection) {
-        tx.executeWithoutResult(status -> {
-            jdbc.update("DELETE FROM mcp_oauth_states WHERE tenant_id=? "
-                            + "AND user_id=? AND connection_id=?",
-                    tenant, user, connection);
-            jdbc.update("DELETE FROM mcp_oauth_tokens WHERE tenant_id=? "
-                            + "AND user_id=? AND connection_id=?",
-                    tenant, user, connection);
-        });
+        // Participate in PersonalToolServerService's current transaction:
+        // connection revision and token revocation must commit atomically.
+        jdbc.update("DELETE FROM mcp_oauth_states WHERE tenant_id=? "
+                        + "AND user_id=? AND connection_id=?",
+                tenant, user, connection);
+        jdbc.update("DELETE FROM mcp_oauth_tokens WHERE tenant_id=? "
+                        + "AND user_id=? AND connection_id=?",
+                tenant, user, connection);
     }
 
     public String accessToken(String tenant, String user, String connection,
@@ -224,12 +226,12 @@ public class McpOAuthService {
         if (token.refresh() == null) {
             throw new IllegalStateException("MCP OAuth authorization expired; reconnect required");
         }
+        Timestamp lease = Timestamp.from(Instant.now().plusSeconds(20));
         int acquired = jdbc.update(
                 "UPDATE mcp_oauth_tokens SET refresh_locked_until=? "
                         + "WHERE tenant_id=? AND user_id=? AND connection_id=? "
                         + "AND (refresh_locked_until IS NULL OR refresh_locked_until<?)",
-                Timestamp.from(Instant.now().plusSeconds(20)),
-                tenant, user, connection, Timestamp.from(Instant.now()));
+                lease, tenant, user, connection, Timestamp.from(Instant.now()));
         if (acquired != 1) {
             throw new IllegalStateException("MCP OAuth token refresh already in progress");
         }
@@ -246,9 +248,12 @@ public class McpOAuthService {
             return cipher.decrypt(updated.access(), tenant,
                     "OAUTH_ACCESS", user, connection);
         } finally {
+            // If a different replica acquired a subsequent lease, never
+            // release its lease on behalf of this (expired) attempt.
             jdbc.update("UPDATE mcp_oauth_tokens SET refresh_locked_until=NULL "
-                            + "WHERE tenant_id=? AND user_id=? AND connection_id=?",
-                    tenant, user, connection);
+                            + "WHERE tenant_id=? AND user_id=? AND connection_id=? "
+                            + "AND refresh_locked_until=?",
+                    tenant, user, connection, lease);
         }
     }
 
@@ -279,6 +284,19 @@ public class McpOAuthService {
         String encryptedRefresh = refresh == null || refresh.isBlank() ? null
                 : cipher.encrypt(refresh, tenant, "OAUTH_REFRESH", user, conn);
         tx.executeWithoutResult(status -> {
+            // Lock the connection row for the duration of the token insert.
+            // A delete or endpoint/credential revision must not race with
+            // authorization completion to resurrect a revoked grant.
+            List<String> endpoints = jdbc.queryForList(
+                    "SELECT endpoint FROM personal_tool_servers "
+                            + "WHERE id=? AND tenant_id=? AND user_id=? "
+                            + "AND enabled=TRUE AND auth_strategy='MCP_OAUTH' FOR UPDATE",
+                    String.class, conn, tenant, user);
+            if (endpoints.size() != 1
+                    || !canonical(resource).equals(canonical(endpoints.getFirst()))) {
+                throw new IllegalStateException(
+                        "MCP connection was removed or changed during OAuth exchange");
+            }
             Instant expiry = Instant.now().plusSeconds(lifetime);
             if (previousRefresh != null) {
                 // Refresh MUST NOT resurrect a revoked token. Replacing the
@@ -333,8 +351,8 @@ public class McpOAuthService {
         List<String> candidates = List.of(
                 base + "/.well-known/oauth-authorization-server"
                         + (path != null ? path : ""),
-                base + "/.well-known/openid-configuration"
-                        + (path != null ? path : ""));
+                base + (path != null ? path : "")
+                        + "/.well-known/openid-configuration");
         for (String candidate : candidates) {
             try {
                 return getJson(candidate);
