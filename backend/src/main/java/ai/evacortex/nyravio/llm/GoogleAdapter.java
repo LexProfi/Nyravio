@@ -119,8 +119,7 @@ public class GoogleAdapter implements LlmAdapter {
                 }
             } catch (Exception e) {
                 if (!sink.isCancelled()) {
-                    log.warn("Stream read error from GOOGLE provider: {}",
-                            e.getMessage());
+                    log.warn("Stream read error from GOOGLE provider");
                     sink.next(new StreamEvent.FinishEvent(
                             FinishReason.ERROR,
                             "Stream interrupted"));
@@ -142,8 +141,7 @@ public class GoogleAdapter implements LlmAdapter {
                     pendingFunctionCalls);
             emitUsage(chunk, sink);
         } catch (Exception e) {
-            log.warn("Malformed SSE chunk from GOOGLE provider, "
-                    + "skipping: {}", e.getMessage());
+            log.warn("Malformed SSE chunk from GOOGLE provider; skipping");
         }
     }
 
@@ -484,9 +482,7 @@ public class GoogleAdapter implements LlmAdapter {
                             objectMapper.readTree(
                                     tool.parametersSchema()));
                 } catch (Exception e) {
-                    log.warn(
-                            "Failed to parse tool parameters schema: {}",
-                            e.getMessage());
+                    log.warn("Failed to parse tool parameters schema");
                 }
             }
         }

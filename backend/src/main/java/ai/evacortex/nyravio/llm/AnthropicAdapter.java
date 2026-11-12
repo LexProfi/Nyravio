@@ -116,8 +116,7 @@ public class AnthropicAdapter implements LlmAdapter {
                 }
             } catch (Exception e) {
                 if (!sink.isCancelled()) {
-                    log.warn("Stream read error from ANTHROPIC provider: {}",
-                            e.getMessage());
+                    log.warn("Stream read error from ANTHROPIC provider");
                     sink.next(new StreamEvent.FinishEvent(
                             FinishReason.ERROR,
                             "Stream interrupted"));
@@ -147,12 +146,10 @@ public class AnthropicAdapter implements LlmAdapter {
                 case "message_delta" ->
                         emitMessageDelta(chunk, sink);
                 case "ping", "content_block_stop", "message_stop" -> { }
-                default -> log.debug(
-                        "Unknown Anthropic event type: {}", type);
+                default -> log.debug("Unknown Anthropic event type");
             }
         } catch (Exception e) {
-            log.warn("Malformed SSE chunk from ANTHROPIC provider, "
-                    + "skipping: {}", e.getMessage());
+            log.warn("Malformed SSE chunk from ANTHROPIC provider; skipping");
         }
     }
 
@@ -449,8 +446,7 @@ public class AnthropicAdapter implements LlmAdapter {
                             objectMapper.readTree(
                                     tool.parametersSchema()));
                 } catch (Exception e) {
-                    log.warn("Failed to parse tool input_schema: {}",
-                            e.getMessage());
+                    log.warn("Failed to parse tool input schema");
                 }
             }
         }

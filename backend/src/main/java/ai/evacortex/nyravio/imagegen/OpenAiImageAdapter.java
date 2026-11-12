@@ -125,9 +125,8 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
                     HttpResponse.BodyHandlers.ofString());
 
             if (response.statusCode() >= 400) {
-                log.warn("OpenAI image API returned HTTP {}: {}",
-                        response.statusCode(),
-                        truncateBody(response.body()));
+                log.warn("OpenAI image API returned HTTP {}",
+                        response.statusCode());
                 throw new ImageGenerationException(
                         "Image generation provider returned HTTP "
                                 + response.statusCode());
@@ -141,7 +140,7 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
             throw new ImageGenerationException(
                     "Image generation interrupted", e);
         } catch (Exception e) {
-            log.warn("Failed to call OpenAI image API", e);
+            log.warn("Failed to call OpenAI image API");
             throw new ImageGenerationException(
                     "Image generation failed due to a provider "
                             + "communication error", e);

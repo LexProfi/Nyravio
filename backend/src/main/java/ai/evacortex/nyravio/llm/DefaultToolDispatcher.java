@@ -825,8 +825,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                                     + "\",\"source\":\"personal\"}")
                             .build());
         } catch (Exception e) {
-            log.warn("Failed to audit personal tool call: {}",
-                    e.getMessage());
+            log.warn("Failed to audit personal tool call");
         }
     }
 
@@ -846,8 +845,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                                     + "\"}")
                             .build());
         } catch (Exception e) {
-            log.warn("Failed to audit external tool call: {}",
-                    e.getMessage());
+            log.warn("Failed to audit external tool call");
         }
     }
 

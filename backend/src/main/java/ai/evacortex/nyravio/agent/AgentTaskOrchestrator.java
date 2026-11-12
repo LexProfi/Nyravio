@@ -167,9 +167,8 @@ public class AgentTaskOrchestrator {
                 try {
                     taskService.incrementIterationCount(task);
                 } catch (Exception e) {
-                    log.warn("Failed to increment iteration count "
-                            + "for task {}: {}",
-                            task.getId(), e.getMessage());
+                    log.warn("Failed to increment iteration count for task {}",
+                            task.getId());
                 }
             }
             case StreamEvent.UsageReport usage -> {
@@ -178,9 +177,8 @@ public class AgentTaskOrchestrator {
                             usage.inputTokens(),
                             usage.outputTokens());
                 } catch (Exception e) {
-                    log.warn("Failed to update token usage "
-                            + "for task {}: {}",
-                            task.getId(), e.getMessage());
+                    log.warn("Failed to update token usage for task {}",
+                            task.getId());
                 }
             }
             default -> {}
@@ -207,8 +205,7 @@ public class AgentTaskOrchestrator {
         try {
             producer.observe(event);
         } catch (Exception e) {
-            log.warn("Failed to produce intermediate message: {}",
-                    e.getMessage());
+            log.warn("Failed to produce intermediate message");
         }
     }
 
@@ -217,8 +214,7 @@ public class AgentTaskOrchestrator {
         try {
             producer.flushRemaining();
         } catch (Exception e) {
-            log.warn("Failed to flush remaining messages: {}",
-                    e.getMessage());
+            log.warn("Failed to flush remaining messages");
         }
     }
 
@@ -229,8 +225,7 @@ public class AgentTaskOrchestrator {
             producer.persistCancellationMessage(
                     stepsCompleted, reason);
         } catch (Exception e) {
-            log.warn("Failed to persist cancellation message: {}",
-                    e.getMessage());
+            log.warn("Failed to persist cancellation message");
         }
     }
 
@@ -241,8 +236,7 @@ public class AgentTaskOrchestrator {
             producer.persistFailureMessage(
                     stepsCompleted, errorDetail);
         } catch (Exception e) {
-            log.warn("Failed to persist failure message: {}",
-                    e.getMessage());
+            log.warn("Failed to persist failure message");
         }
     }
 
@@ -300,16 +294,16 @@ public class AgentTaskOrchestrator {
         try {
             taskService.recordStep(step, task.getOwnerId());
         } catch (Exception e) {
-            log.warn("Failed to record step {} for task {}: {}",
-                    stepNum, task.getId(), e.getMessage());
+            log.warn("Failed to record step {} for task {}",
+                            stepNum, task.getId());
         }
 
         if (stepType == TaskStepType.TOOL_CALL) {
             try {
                 taskService.incrementToolCalls(task, 1);
             } catch (Exception e) {
-                log.warn("Failed to increment tool calls for task {}: {}",
-                        task.getId(), e.getMessage());
+                log.warn("Failed to increment tool calls for task {}",
+                            task.getId());
             }
         }
     }
