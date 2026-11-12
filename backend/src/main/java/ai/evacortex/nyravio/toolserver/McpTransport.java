@@ -297,7 +297,7 @@ class McpTransport {
         body.put(McpJsonRpc.FIELD_ID, requestId);
         if (modernProtocol) {
             ObjectNode modernParams = params != null && params.isObject()
-                    ? (ObjectNode) params
+                    ? (ObjectNode) params.deepCopy()
                     : objectMapper.createObjectNode();
             ObjectNode meta = objectMapper.createObjectNode();
             meta.put("io.modelcontextprotocol/protocolVersion", "2026-07-28");
@@ -397,6 +397,7 @@ class McpTransport {
                 // A user-defined authorization header cannot override the
                 // transport's trusted destination and MCP protocol metadata.
                 if (header.isBlank()
+                        || header.regionMatches(true, 0, "Mcp-Param-", 0, 10)
                         || java.util.Set.of("host", "content-length",
                                 "content-type", "accept", "connection",
                                 "transfer-encoding", "proxy-authorization",

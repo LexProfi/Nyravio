@@ -58,6 +58,24 @@ class McpHeaderPolicyTest {
     }
 
     @Test
+    void nullablePrimitiveAnnotationIsSupportedAndNullValueOmitted() {
+        var schema = json.createObjectNode().put("type", "object");
+        schema.putObject("properties").putObject("region")
+                .putArray("type").add("string").add("null");
+        var property = (tools.jackson.databind.node.ObjectNode)
+                schema.path("properties").path("region");
+        property.put("x-mcp-header", "Region");
+        var mappings = McpHeaderPolicy.mappings(schema);
+        assertThat(mappings).hasSize(1);
+        var args = json.createObjectNode();
+        args.putNull("region");
+        assertThat(McpHeaderPolicy.headers(mappings, args)).isEmpty();
+        args.put("region", "eu-central");
+        assertThat(McpHeaderPolicy.headers(mappings, args))
+                .containsEntry("Mcp-Param-Region", "eu-central");
+    }
+
+    @Test
     void compositionAndArrayAnnotationsAreNeverStaticPaths() {
         var schema = json.createObjectNode().put("type", "object");
         schema.putObject("properties").putObject("ids")

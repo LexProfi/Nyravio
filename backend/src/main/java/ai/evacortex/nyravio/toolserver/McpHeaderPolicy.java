@@ -58,7 +58,7 @@ final class McpHeaderPolicy {
         JsonNode annotation = node.get("x-mcp-header");
         if (annotation != null) {
             String header = annotation.isString() ? annotation.asString("") : "";
-            String type = node.path("type").asString("");
+            String type = annotatedType(node.path("type"));
             if (!reachable || path.isEmpty() || !validToken(header)
                     || !Set.of("string", "integer", "boolean").contains(type)
                     || !names.add(header.toLowerCase(Locale.ROOT))
@@ -83,6 +83,20 @@ final class McpHeaderPolicy {
                 scan(entry.getValue(), false, path, found, names);
             }
         }
+    }
+
+    /**
+     * Nullable primitive types (e.g. ["string", "null"]) are allowed
+     * by modern MCP. All other unions are ambiguous for HTTP mirroring.
+     */
+    private static String annotatedType(JsonNode typeNode) {
+        if (typeNode.isString()) return typeNode.asString("");
+        if (!typeNode.isArray() || typeNode.size() != 2) return "";
+        String first = typeNode.get(0).asString("");
+        String second = typeNode.get(1).asString("");
+        if ("null".equals(first)) return second;
+        if ("null".equals(second)) return first;
+        return "";
     }
 
     private static boolean validToken(String name) {
