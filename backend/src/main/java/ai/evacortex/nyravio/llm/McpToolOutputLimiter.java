@@ -62,11 +62,13 @@ final class McpToolOutputLimiter {
                         description.append(", MIME=").append(mime.asString());
                     }
                     var uri = payload.get("uri");
-                    if (uri != null && uri.isString()) {
-                        String value = uri.asString();
-                        if (value.length() <= 512) {
-                            description.append(", uri=").append(value);
-                        }
+                    if (uri != null && uri.isString()
+                            && !uri.asString("").isBlank()) {
+                        // Do not forward opaque signed URLs, query tokens,
+                        // local file paths or fragments into text-only model
+                        // context. Rich blocks keep their original reference
+                        // for an explicitly authorized consumer.
+                        description.append(", URI reference available");
                     }
                 }
                 description.append(']');

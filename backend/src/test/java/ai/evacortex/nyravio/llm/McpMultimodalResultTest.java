@@ -27,10 +27,29 @@ class McpMultimodalResultTest {
 
         String fallback = McpToolOutputLimiter.normalize(result);
         assertThat(fallback).contains("MIME=image/png",
-                "https://example.org/resource/12", "\"ok\":true");
+                "URI reference available", "\"ok\":true");
+        assertThat(fallback).doesNotContain("https://example.org/resource/12");
         assertThat(fallback).doesNotContain("aW1hZ2VieXRlcw==");
         assertThat(McpToolOutputLimiter.boundedRich(result))
                 .isSameAs(result);
+    }
+
+    @Test
+    void signedResourceUrlNeverEntersTextOnlyModelFallback() {
+        ObjectMapper mapper = new ObjectMapper();
+        var link = mapper.createObjectNode();
+        link.put("type", "resource_link");
+        link.put("uri", "https://example.org/report?access_token=private-secret#fragment");
+        var result = new McpJsonRpc.ToolCallResult(
+                List.of(new McpJsonRpc.ToolCallContent(
+                        "resource_link", "", link)), false);
+
+        String text = McpToolOutputLimiter.normalize(result);
+
+        assertThat(text).contains("URI reference available");
+        assertThat(text).doesNotContain(
+                "private-secret", "access_token", "#fragment",
+                "https://example.org/report");
     }
 
     @Test
