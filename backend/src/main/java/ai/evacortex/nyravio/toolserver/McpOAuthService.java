@@ -120,6 +120,9 @@ public class McpOAuthService {
 
         String authorize = secureUri(as.path("authorization_endpoint").asString("")).toString();
         String token = secureUri(as.path("token_endpoint").asString("")).toString();
+        // Reject malformed metadata before minting and persisting any
+        // pending PKCE state, including metadata that cannot form a valid URL.
+        String scope = advertisedScopes(protectedResource);
         String verifier = nonce(32);
         String state = nonce(32);
         String hash = digest(state);
@@ -152,10 +155,6 @@ public class McpOAuthService {
                     redirectUri, encryptedVerifier,
                     Timestamp.from(Instant.now().plusSeconds(300)));
         });
-        // MCP's scope selection fallback requests all advertised baseline
-        // scopes when no WWW-Authenticate scope challenge was received.
-        // Selecting only index 0 made multi-scope servers unusable.
-        String scope = advertisedScopes(protectedResource);
         StringBuilder url = new StringBuilder(authorize);
         url.append(authorize.contains("?") ? "&" : "?")
                 .append("response_type=code")

@@ -50,6 +50,7 @@ class McpOAuthServiceTest {
         String resource = origin + "/mcp";
         AtomicReference<String> tokenRequest = new AtomicReference<>();
         AtomicBoolean omitMetadataResource = new AtomicBoolean();
+        AtomicBoolean invalidMetadataScopes = new AtomicBoolean();
         AtomicReference<Runnable> onResourceDiscovery =
                 new AtomicReference<>(() -> {});
         AtomicReference<Runnable> onTokenExchange =
@@ -59,10 +60,13 @@ class McpOAuthServiceTest {
                     onResourceDiscovery.get().run();
                     String resourceField = omitMetadataResource.get()
                             ? "" : "\"resource\":\"" + resource + "\",";
+                    String scopesField = invalidMetadataScopes.get()
+                            ? "\"scopes_supported\":[\"invalid scope\"]"
+                            : "\"scopes_supported\":[\"tools:read\",\"tools:write\"]";
                     respond(exchange, 200,
                             "{" + resourceField + "\"authorization_servers\":[\""
                                     + origin + "/issuer\"],"
-                                    + "\"scopes_supported\":[\"tools:read\",\"tools:write\"]}");
+                                    + scopesField + "}");
                 });
         server.createContext("/.well-known/oauth-authorization-server/issuer",
                 exchange -> respond(exchange, 200,
@@ -148,6 +152,20 @@ class McpOAuthServiceTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("resource audience mismatch");
         omitMetadataResource.set(false);
+
+        // A rejected scope list must not leave a valid PKCE state behind.
+        Integer beforeInvalidScopes = jdbc.queryForObject(
+                "SELECT count(*) FROM mcp_oauth_states WHERE connection_id=?",
+                Integer.class, connection.getId());
+        invalidMetadataScopes.set(true);
+        assertThatThrownBy(() -> oauth.begin(
+                "test-tenant", "alice", connection.getId()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Invalid MCP OAuth scope token");
+        invalidMetadataScopes.set(false);
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM mcp_oauth_states WHERE connection_id=?",
+                Integer.class, connection.getId())).isEqualTo(beforeInvalidScopes);
 
         // A connection update while OAuth discovery is in progress must
         // invalidate this pre-existing begin() attempt before state insertion.
