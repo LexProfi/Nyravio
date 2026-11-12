@@ -263,6 +263,8 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
                     builder.header("Authorization", "Bearer " + credential);
             case CUSTOM_HEADER ->
                     builder.header("X-Api-Key", credential);
+            case MCP_OAUTH -> throw new ImageGenerationException(
+                    "MCP OAuth authentication is not valid for image providers");
             case NONE -> { }
         }
     }

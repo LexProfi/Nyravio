@@ -119,6 +119,19 @@ class ProviderCatalogueControllerTest {
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    void cannotConfigurePersonalMcpOauthForLlmProvider() throws Exception {
+        String token = loginAndGetAccessToken("admin-llm@example.com", "password123A");
+        String body = createConnectionJson().replace(
+                "\"authStrategy\": \"BEARER_TOKEN\"",
+                "\"authStrategy\": \"MCP_OAUTH\"");
+        mockMvc.perform(post("/api/admin/llm-providers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest());
+    }
+
     // --- List ---
 
     @Test

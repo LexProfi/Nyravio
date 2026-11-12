@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.llm;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotNull;
 import java.util.List;
 import java.util.Map;
@@ -35,4 +36,9 @@ public record ProviderConnectionRequest(
         List<String> tags,
         Map<String, String> customHeaders,
         ConnectionTimeouts timeouts
-) {}
+) {
+    @AssertTrue(message = "MCP OAuth is only supported for personal MCP tool connections")
+    public boolean isSupportedProviderAuthStrategy() {
+        return authStrategy != AuthStrategy.MCP_OAUTH;
+    }
+}
