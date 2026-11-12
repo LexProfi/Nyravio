@@ -503,6 +503,14 @@ class McpClientTest {
     void modernToolCallMissingContentCannotBeReportedAsSuccess() {
         stubInitialize();
         when(transport.isModernProtocol()).thenReturn(true);
+        // A modern list must satisfy its own discovery contract so this
+        // regression actually reaches tools/call response validation.
+        var modernTools = buildToolsListResponse("some_tool");
+        modernTools.put("resultType", "complete");
+        modernTools.put("ttlMs", 300_000);
+        modernTools.put("cacheScope", "private");
+        when(transport.sendRequest(eq("tools/list"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(modernTools));
         var malformed = objectMapper.createObjectNode();
         malformed.put("resultType", "complete");
         when(transport.sendRequest(eq("tools/call"), any(), any()))
