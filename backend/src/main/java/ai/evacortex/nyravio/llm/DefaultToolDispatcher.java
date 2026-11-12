@@ -235,7 +235,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             ToolNameRouter.ParsedName parsed) {
 
         if (sharedToolPolicy == null) {
-            return executeExternalTool(call, context, parsed, false);
+            return executeExternalTool(call, context, parsed, false, null);
         }
 
         SharedToolPolicy.Decision decision = sharedToolPolicy.decide(
@@ -245,7 +245,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     call.toolCallId(), call.name(), "Shared tool access denied"));
         }
         if (decision == SharedToolPolicy.Decision.ALLOW) {
-            return executeExternalTool(call, context, parsed, false);
+            return executeExternalTool(call, context, parsed, false, null);
         }
         if (context.userId() == null || context.userId().isBlank()
                 || context.executionControl() != null
@@ -255,10 +255,18 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     "Shared tool approval is not available"));
         }
 
+        String expectedFingerprint = sharedToolPolicy.fingerprint(
+                context.tenantId(), context.userId(), parsed.serverPrefix())
+                .orElse(null);
+        if (expectedFingerprint == null) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(),
+                    "Shared MCP server is no longer authorized"));
+        }
         ApprovalRequest request = new ApprovalRequest(
                 null, context.conversationId(), context.tenantId(),
                 context.userId(), call.name(), null, call.arguments(),
-                parsed.serverPrefix(), false);
+                parsed.serverPrefix(), false, expectedFingerprint);
         ToolApprovalService.PendingApprovalHandle handle =
                 approvalService.requestApproval(request);
         if (context.executionControl() != null) {
@@ -275,13 +283,22 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                                         call.toolCallId(), call.name(),
                                         "Shared tool approval denied or cancelled"));
                     }
-                    return executeExternalTool(call, context, parsed, true);
+                    if (!expectedFingerprint.equals(sharedToolPolicy.fingerprint(
+                            context.tenantId(), context.userId(),
+                            parsed.serverPrefix()).orElse(null))) {
+                        return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                                call.toolCallId(), call.name(),
+                                "Shared MCP connection changed after approval"));
+                    }
+                    return executeExternalTool(
+                            call, context, parsed, true, expectedFingerprint);
                 });
 
         ApprovalRequest enriched = new ApprovalRequest(
                 handle.approvalId(), context.conversationId(),
                 context.tenantId(), context.userId(), call.name(),
-                null, call.arguments(), parsed.serverPrefix(), false);
+                null, call.arguments(), parsed.serverPrefix(), false,
+                expectedFingerprint);
         return CompletableFuture.completedFuture(
                 new ToolCallResult.ApprovalPending(
                         call.toolCallId(), call.name(), handle.approvalId(),
@@ -292,8 +309,18 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             AccumulatedToolCall call,
             ToolDispatchContext context,
             ToolNameRouter.ParsedName parsed,
-            boolean approved) {
+            boolean approved,
+            String expectedFingerprint) {
 
+        if (expectedFingerprint != null
+                && (sharedToolPolicy == null
+                    || !expectedFingerprint.equals(sharedToolPolicy.fingerprint(
+                            context.tenantId(), context.userId(),
+                            parsed.serverPrefix()).orElse(null)))) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(),
+                    "Shared MCP authorization changed after approval"));
+        }
         if (sharedToolPolicy != null) {
             SharedToolPolicy.Decision policy = sharedToolPolicy.decide(
                     context.tenantId(), context.userId(), parsed.serverPrefix());
@@ -351,6 +378,14 @@ public class DefaultToolDispatcher implements ToolDispatcher {
         }
 
         return executeWithLedger(call, context, () -> {
+            if (expectedFingerprint != null
+                    && !expectedFingerprint.equals(sharedToolPolicy.fingerprint(
+                            context.tenantId(), context.userId(),
+                            parsed.serverPrefix()).orElse(null))) {
+                return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                        call.toolCallId(), call.name(),
+                        "Shared MCP authorization revoked before dispatch"));
+            }
             CompletableFuture<McpJsonRpc.ToolCallResult> remote =
                     context.executionControl() != null
                     ? clientOpt.get().callTool(parsed.localName(), arguments,
