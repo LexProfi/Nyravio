@@ -126,14 +126,14 @@ public class DefaultToolDispatcher implements ToolDispatcher {
         } catch (RuntimeException dispatchFailed) {
             log.warn("Tool dispatch failed before returning a future (correlationId={})",
                     context.correlationId(), dispatchFailed);
-            executionLedger.recordOutcome(context, call,
+            recordOutcomeSafely(context, call,
                     ToolExecutionLedger.State.FAILED, "DISPATCH_EXCEPTION");
             return CompletableFuture.completedFuture(new ToolCallResult.Failure(
                     call.toolCallId(), call.name(), "Tool dispatch failed"));
         }
         return dispatched.handle((result, problem) -> {
             if (problem != null) {
-                executionLedger.recordOutcome(context, call,
+                recordOutcomeSafely(context, call,
                         ToolExecutionLedger.State.FAILED, "ASYNC_DISPATCH_FAILURE");
                 return new ToolCallResult.Failure(
                         call.toolCallId(), call.name(), "Tool execution failed");
@@ -162,9 +162,27 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     default -> "DISPATCH_FAILED";
                 };
             }
-            executionLedger.recordOutcome(context, call, state, event);
+            recordOutcomeSafely(context, call, state, event);
             return result;
         });
+    }
+
+    /**
+     * The authoritative side-effect state transition is committed separately
+     * by executeWithLedger(). An additional append-only dispatch event must
+     * not turn an already-classified UNKNOWN/Success into a generic failure
+     * when audit storage is unavailable.
+     */
+    private void recordOutcomeSafely(
+            ToolDispatchContext context, AccumulatedToolCall call,
+            ToolExecutionLedger.State state, String event) {
+        try {
+            executionLedger.recordOutcome(context, call, state, event);
+        } catch (RuntimeException auditFailure) {
+            log.error("Could not append tool dispatch audit event "
+                            + "(correlationId={}, event={})",
+                    context.correlationId(), event);
+        }
     }
 
     private CompletableFuture<ToolCallResult> dispatchInternal(

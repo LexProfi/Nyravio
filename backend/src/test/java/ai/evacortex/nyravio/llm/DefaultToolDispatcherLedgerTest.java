@@ -7,6 +7,7 @@ package ai.evacortex.nyravio.llm;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -63,6 +64,10 @@ class DefaultToolDispatcherLedgerTest {
         when(ledger.reserve(context, call)).thenReturn(reservation);
         when(ledger.markStarted(context, call, reservation)).thenReturn(true);
         when(ledger.markSucceeded(context, call, reservation)).thenReturn(true);
+        doThrow(new IllegalStateException("simulated audit outage"))
+                .when(ledger).recordOutcome(context, call,
+                        ToolExecutionLedger.State.SUCCEEDED,
+                        "DISPATCH_SUCCEEDED");
         when(client.callTool(eq("mutate"), any(JsonNode.class), eq(control)))
                 .thenReturn(CompletableFuture.completedFuture(
                         new McpJsonRpc.ToolCallResult(
@@ -157,6 +162,10 @@ class DefaultToolDispatcherLedgerTest {
         when(ledger.markStarted(context, call, reservation)).thenReturn(true);
         when(ledger.markSucceeded(context, call, reservation))
                 .thenThrow(new IllegalStateException("simulated database outage"));
+        doThrow(new IllegalStateException("simulated audit outage"))
+                .when(ledger).recordOutcome(context, call,
+                        ToolExecutionLedger.State.UNKNOWN,
+                        "OUTCOME_UNDETERMINED");
         when(client.callTool(eq("mutate"), any(JsonNode.class)))
                 .thenReturn(CompletableFuture.completedFuture(
                         new McpJsonRpc.ToolCallResult(
