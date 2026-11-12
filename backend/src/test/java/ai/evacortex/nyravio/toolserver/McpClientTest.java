@@ -256,6 +256,41 @@ class McpClientTest {
     }
 
     @Test
+    void modernCatalogueRejectsMixedCacheScopes() {
+        stubInitialize();
+        when(transport.isModernProtocol()).thenReturn(true);
+        var first = buildToolsListResponse("first");
+        first.put("resultType", "complete");
+        first.put("ttlMs", 3000);
+        first.put("cacheScope", "private");
+        first.put("nextCursor", "two");
+        var second = buildToolsListResponse("second");
+        second.put("resultType", "complete");
+        second.put("ttlMs", 3000);
+        second.put("cacheScope", "public");
+        when(transport.sendRequest(eq("tools/list"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(first))
+                .thenReturn(CompletableFuture.completedFuture(second));
+        assertThatThrownBy(() -> client.listTools().join())
+                .hasRootCauseInstanceOf(McpTransportException.class);
+        assertThat(client.getCachedTools()).isEmpty();
+    }
+
+    @Test
+    void modernCatalogueRejectsNegativeTtlOrInvalidScope() {
+        stubInitialize();
+        when(transport.isModernProtocol()).thenReturn(true);
+        var invalid = buildToolsListResponse("bad");
+        invalid.put("resultType", "complete");
+        invalid.put("ttlMs", -1);
+        invalid.put("cacheScope", "world");
+        when(transport.sendRequest(eq("tools/list"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(invalid));
+        assertThatThrownBy(() -> client.listTools().join())
+                .hasRootCauseInstanceOf(McpTransportException.class);
+    }
+
+    @Test
     void aggregateDiscoveryMetadataIsBoundedAcrossPages() {
         stubInitialize();
         var first = buildToolsListResponse("small");
