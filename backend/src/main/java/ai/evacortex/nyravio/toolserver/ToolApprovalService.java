@@ -202,7 +202,8 @@ public class ToolApprovalService {
                 if (fingerprint == null) {
                     trustService.grantSessionTrust(conversationId, toolName);
                 } else {
-                    trustService.grantSessionTrust(conversationId, toolName, fingerprint);
+                    trustService.grantSessionTrust(tenantId, userId,
+                            conversationId, toolName, fingerprint);
                 }
             } else if (grant == TrustLevel.ALWAYS) {
                 if (fingerprint == null) {
@@ -211,7 +212,8 @@ public class ToolApprovalService {
                 } else {
                     trustService.grantPersistentTrust(
                             tenantId, userId, toolName, grant, fingerprint);
-                    trustService.grantSessionTrust(conversationId, toolName, fingerprint);
+                    trustService.grantSessionTrust(tenantId, userId,
+                            conversationId, toolName, fingerprint);
                 }
             }
         }
