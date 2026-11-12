@@ -167,6 +167,22 @@ class OpenAiImageAdapterTest {
     }
 
     @Test
+    void rejectsMcpOauthAuthenticationForImageProviders() {
+        ProviderConnection invalid = new ProviderConnection(
+                ProviderType.OPENAI_COMPATIBLE, 0,
+                "https://api.openai.com", "oauth-token",
+                AuthStrategy.MCP_OAUTH, true,
+                List.of(), List.of(), Map.of(),
+                new ConnectionTimeouts(5L, 60L, null));
+        ImageGenerationRequest request = new ImageGenerationRequest(
+                "test", "1024x1024", "standard", "natural", 1, "dall-e-3");
+        assertThatThrownBy(() -> adapter.generate(request, invalid))
+                .isInstanceOf(ImageGenerationException.class)
+                .hasMessageContaining("MCP OAuth");
+        org.mockito.Mockito.verifyNoInteractions(httpClient);
+    }
+
+    @Test
     void throwsWhenCredentialMissing() {
         ProviderConnection conn = new ProviderConnection(
                 ProviderType.OPENAI_COMPATIBLE, 0,

@@ -26,6 +26,8 @@ import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,6 +44,52 @@ public class PersonalToolServerService {
     private final ToolServerProperties properties;
     private final AuditService auditService;
     private final PersonalToolServerConfigService configService;
+    private final ToolTrustService trustService;
+    private final McpCredentialCipher credentialCipher;
+    private final McpOAuthService oauthService;
+
+    @Autowired
+    public PersonalToolServerService(
+            PersonalToolServerRepository repository,
+            McpClientCache clientCache,
+            ToolServerProperties properties,
+            AuditService auditService,
+            PersonalToolServerConfigService configService,
+            ToolTrustService trustService,
+            McpCredentialCipher credentialCipher,
+            McpOAuthService oauthService) {
+        this.repository = repository;
+        this.clientCache = clientCache;
+        this.properties = properties;
+        this.auditService = auditService;
+        this.configService = configService;
+        this.trustService = trustService;
+        this.credentialCipher = credentialCipher;
+        this.oauthService = oauthService;
+    }
+
+    public PersonalToolServerService(
+            PersonalToolServerRepository repository,
+            McpClientCache clientCache,
+            ToolServerProperties properties,
+            AuditService auditService,
+            PersonalToolServerConfigService configService,
+            ToolTrustService trustService,
+            McpCredentialCipher credentialCipher) {
+        this(repository, clientCache, properties, auditService,
+                configService, trustService, credentialCipher, null);
+    }
+
+    public PersonalToolServerService(
+            PersonalToolServerRepository repository,
+            McpClientCache clientCache,
+            ToolServerProperties properties,
+            AuditService auditService,
+            PersonalToolServerConfigService configService,
+            ToolTrustService trustService) {
+        this(repository, clientCache, properties, auditService,
+                configService, trustService, null, null);
+    }
 
     public PersonalToolServerService(
             PersonalToolServerRepository repository,
@@ -49,11 +97,8 @@ public class PersonalToolServerService {
             ToolServerProperties properties,
             AuditService auditService,
             PersonalToolServerConfigService configService) {
-        this.repository = repository;
-        this.clientCache = clientCache;
-        this.properties = properties;
-        this.auditService = auditService;
-        this.configService = configService;
+        this(repository, clientCache, properties, auditService,
+                configService, null, null, null);
     }
 
     @Transactional(readOnly = true)
@@ -92,12 +137,19 @@ public class PersonalToolServerService {
                 request.protocol(),
                 request.endpoint().strip(),
                 request.authStrategy(),
-                request.authCredential(),
+                null,
                 request.authHeaderName(),
                 request.enabled(),
                 request.description() != null
                         ? request.description().strip() : null);
 
+        if (request.authCredential() != null
+                && !request.authCredential().isBlank()
+                && request.authStrategy() != AuthStrategy.NONE
+                && request.authStrategy() != AuthStrategy.MCP_OAUTH) {
+            server.setAuthCredential(protectCredential(
+                    request.authCredential(), tenantId, userId, server.getId()));
+        }
         try {
             server = repository.save(server);
         } catch (DataIntegrityViolationException e) {
@@ -145,24 +197,36 @@ public class PersonalToolServerService {
             }
         }
 
+        String previousName = server.getDisplayName();
         server.setDisplayName(newName);
         server.setEndpoint(request.endpoint().strip());
+        AuthStrategy previousStrategy = server.getAuthStrategy();
         server.setAuthStrategy(request.authStrategy());
-        if (request.authStrategy() == AuthStrategy.NONE) {
+        if (request.authStrategy() == AuthStrategy.NONE
+                || request.authStrategy() == AuthStrategy.MCP_OAUTH) {
             server.setAuthCredential(null);
             server.setAuthHeaderName(null);
         } else {
-            if (request.authCredential() != null) {
-                server.setAuthCredential(request.authCredential());
+            boolean switchedStrategy = previousStrategy != request.authStrategy();
+            if (request.authCredential() != null
+                    && !request.authCredential().isBlank()) {
+                server.setAuthCredential(protectCredential(
+                        request.authCredential(), tenantId, userId, serverId));
+            } else if (switchedStrategy) {
+                // A stale bearer must never become a custom-header token.
+                server.setAuthCredential(null);
             }
-            server.setAuthHeaderName(request.authHeaderName());
+            server.setAuthHeaderName(request.authStrategy() == AuthStrategy.CUSTOM_HEADER
+                    ? request.authHeaderName() : null);
         }
         server.setEnabled(request.enabled());
         server.setDescription(request.description() != null
                 ? request.description().strip() : null);
 
         try {
-            server = repository.save(server);
+            // Flush before OAuth revocation so the DB row lock serializes
+            // callback / refresh against this connection revision.
+            server = repository.saveAndFlush(server);
         } catch (DataIntegrityViolationException e) {
             throw new ToolServerNameConflictException(newName);
         }
@@ -173,6 +237,17 @@ public class PersonalToolServerService {
                 .actorId(userId)
                 .resourceId(serverId)
                 .build());
+
+        clientCache.evictPersonal(tenantId, userId, serverId);
+        if (oauthService != null) {
+            oauthService.revoke(tenantId, userId, serverId);
+        }
+        if (trustService != null) {
+            trustService.invalidatePersonalServer(tenantId, userId, previousName);
+            if (!previousName.equals(newName)) {
+                trustService.invalidatePersonalServer(tenantId, userId, newName);
+            }
+        }
 
         log.info("Personal tool server updated "
                         + "(id={}, name={}, user={}, tenant={})",
@@ -192,6 +267,15 @@ public class PersonalToolServerService {
                 .orElseThrow(ToolServerNotFoundException::new);
 
         repository.delete(server);
+        repository.flush();
+        clientCache.evictPersonal(tenantId, userId, serverId);
+        if (oauthService != null) {
+            oauthService.revoke(tenantId, userId, serverId);
+        }
+        if (trustService != null) {
+            trustService.invalidatePersonalServer(
+                    tenantId, userId, server.getDisplayName());
+        }
 
         auditService.record(AuditEntry.builder(tenantId,
                         AuditAction.PERSONAL_TOOL_SERVER_DELETED,
@@ -215,7 +299,8 @@ public class PersonalToolServerService {
                 .orElseThrow(ToolServerNotFoundException::new);
 
         ToolServerConnection conn = toConnection(server);
-        McpClient client = clientCache.createClient(conn);
+        McpClient client = clientCache.createPersonalClient(
+                tenantId, userId, conn);
         Instant start = Instant.now();
 
         try {
@@ -272,7 +357,8 @@ public class PersonalToolServerService {
                 .orElseThrow(ToolServerNotFoundException::new);
 
         ToolServerConnection conn = toConnection(server);
-        McpClient client = clientCache.createClient(conn);
+        McpClient client = clientCache.createPersonalClient(
+                tenantId, userId, conn);
 
         try {
             client.initialize()
@@ -317,11 +403,11 @@ public class PersonalToolServerService {
                         tenantId, userId);
     }
 
-    private ToolServerConnection toConnection(
+    ToolServerConnection toConnection(
             PersonalToolServer server) {
         ToolServerAuth auth = new ToolServerAuth(
                 server.getAuthStrategy(),
-                server.getAuthCredential(),
+                unprotectCredential(server),
                 server.getAuthHeaderName());
 
         return new ToolServerConnection(
@@ -340,6 +426,41 @@ public class PersonalToolServerService {
                 HealthStatus.UNKNOWN, null);
     }
 
+    private String protectCredential(String secret, String tenant,
+                                     String user, String connection) {
+        return credentialCipher == null
+                ? secret
+                : credentialCipher.encrypt(secret, tenant, "PERSONAL", user, connection);
+    }
+
+    private String unprotectCredential(PersonalToolServer server) {
+        return credentialCipher == null
+                ? server.getAuthCredential()
+                : credentialCipher.decrypt(server.getAuthCredential(),
+                        server.getTenantId(), "PERSONAL",
+                        server.getUserId(), server.getId());
+    }
+
+    @Scheduled(initialDelay = 30_000, fixedDelay = 3_600_000)
+    @Transactional
+    public void rotateStoredCredentials() {
+        if (credentialCipher == null || !credentialCipher.configured()) {
+            return;
+        }
+        for (PersonalToolServer server : repository.findAll()) {
+            String stored = server.getAuthCredential();
+            if (!credentialCipher.needsRotation(stored)) {
+                continue;
+            }
+            String plain = unprotectCredential(server);
+            server.setAuthCredential(protectCredential(
+                    plain, server.getTenantId(), server.getUserId(), server.getId()));
+            repository.save(server);
+            clientCache.evictPersonal(
+                    server.getTenantId(), server.getUserId(), server.getId());
+        }
+    }
+
     private void auditVerify(String tenantId, String userId,
                              String serverId) {
         try {
@@ -350,9 +471,8 @@ public class PersonalToolServerService {
                     .resourceId(serverId)
                     .build());
         } catch (Exception e) {
-            log.warn("Failed to audit verify for personal "
-                            + "server {}: {}",
-                    serverId, e.getMessage());
+            log.warn("Failed to audit verify for personal server {}",
+                    serverId);
         }
     }
 
@@ -366,17 +486,13 @@ public class PersonalToolServerService {
                     .resourceId(serverId)
                     .build());
         } catch (Exception e) {
-            log.warn("Failed to audit discover for personal "
-                            + "server {}: {}",
-                    serverId, e.getMessage());
+            log.warn("Failed to audit discover for personal server {}",
+                    serverId);
         }
     }
 
     private static String extractMessage(Exception e) {
-        Throwable cause = e.getCause();
-        if (cause != null) {
-            return cause.getMessage();
-        }
-        return e.getMessage();
+        // Untrusted remote error bodies must not reach API consumers.
+        return "MCP connection failed; inspect server-side diagnostics";
     }
 }

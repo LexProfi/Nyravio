@@ -15,6 +15,13 @@
 package ai.evacortex.nyravio.toolserver;
 
 import java.time.Instant;
+import java.sql.Timestamp;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.nio.charset.StandardCharsets;
+import java.util.HexFormat;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -47,6 +54,7 @@ public class ToolTrustService {
 
     private final ToolTrustPreferenceRepository repository;
     private final PersonalToolServerConfigService configService;
+    private final JdbcTemplate jdbc;
 
     /**
      * Session trust state: conversationId → set of qualified tool
@@ -55,11 +63,21 @@ public class ToolTrustService {
     private final Map<String, SessionEntry> sessionTrust =
             new ConcurrentHashMap<>();
 
+    @Autowired
+    public ToolTrustService(
+            ToolTrustPreferenceRepository repository,
+            PersonalToolServerConfigService configService,
+            JdbcTemplate jdbc) {
+        this.repository = repository;
+        this.configService = configService;
+        this.jdbc = jdbc;
+    }
+
+    // Existing unit tests construct this component without a database.
     public ToolTrustService(
             ToolTrustPreferenceRepository repository,
             PersonalToolServerConfigService configService) {
-        this.repository = repository;
-        this.configService = configService;
+        this(repository, configService, null);
     }
 
     /**
@@ -72,23 +90,39 @@ public class ToolTrustService {
      */
     public TrustLevel getEffectiveTrust(
             String tenantId, String userId,
+            String conversationId, String qualifiedToolName) {
+        return getEffectiveTrust(tenantId, userId, conversationId,
+                qualifiedToolName, null);
+    }
+
+    public TrustLevel getEffectiveTrust(
+            String tenantId, String userId,
             String conversationId,
-            String qualifiedToolName) {
+            String qualifiedToolName,
+            String connectionFingerprint) {
 
         if (!configService.isTrustLevelsEnabled()) {
             return TrustLevel.ASK;
         }
 
         TrustLevel stored = loadStoredTrust(
-                tenantId, userId, qualifiedToolName);
+                tenantId, userId, qualifiedToolName, connectionFingerprint);
 
         if (stored == TrustLevel.ALWAYS) {
             return TrustLevel.ALWAYS;
         }
 
         if (stored == TrustLevel.SESSION) {
-            if (isSessionApproved(conversationId,
-                    qualifiedToolName)) {
+            if (connectionFingerprint != null && jdbc != null) {
+                // Database is authoritative across replicas. A failed read
+                // must fail closed rather than silently falling back to
+                // unsynchronized process-local trust.
+                if (isDurableSessionApproved(tenantId, userId,
+                        conversationId, qualifiedToolName, connectionFingerprint)) {
+                    return TrustLevel.ALWAYS;
+                }
+            } else if (isSessionApproved(conversationId,
+                    trustKey(qualifiedToolName, connectionFingerprint))) {
                 return TrustLevel.ALWAYS;
             }
             return TrustLevel.SESSION;
@@ -103,13 +137,55 @@ public class ToolTrustService {
      */
     public void grantSessionTrust(String conversationId,
                                   String qualifiedToolName) {
-        if (conversationId == null) {
-            return;
+        grantSessionTrust(conversationId, qualifiedToolName, null);
+    }
+
+    public void grantSessionTrust(String conversationId,
+                                  String qualifiedToolName,
+                                  String connectionFingerprint) {
+        grantSessionTrust(null, null, conversationId,
+                qualifiedToolName, connectionFingerprint);
+    }
+
+    /**
+     * A SESSION approval is durable and scoped to tenant, owner, conversation,
+     * tool and immutable connection identity. It cannot transfer to another
+     * user or a reconfigured connector.
+     */
+    @Transactional
+    public void grantSessionTrust(String tenantId, String userId,
+                                  String conversationId,
+                                  String qualifiedToolName,
+                                  String connectionFingerprint) {
+        if (conversationId == null || qualifiedToolName == null) return;
+        if (jdbc != null && connectionFingerprint != null) {
+            if (tenantId == null || userId == null) {
+                throw new IllegalArgumentException(
+                        "Durable session grant requires verified tenant and user");
+            }
+            String id = sessionId(tenantId, userId, conversationId,
+                    qualifiedToolName, connectionFingerprint);
+            Timestamp expiry = Timestamp.from(
+                    Instant.now().plusMillis(SESSION_TTL_MILLIS));
+            // PostgreSQL and H2 PostgreSQL mode both support DO NOTHING.
+            // An exception-based upsert would leave a PostgreSQL transaction
+            // aborted after a concurrent unique-key violation.
+            jdbc.update("INSERT INTO tool_trust_session_grants "
+                            + "(id, tenant_id, user_id, conversation_id, "
+                            + "tool_name, connection_fingerprint, expires_at) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                    id, tenantId, userId, conversationId,
+                    qualifiedToolName, connectionFingerprint, expiry);
+            jdbc.update("UPDATE tool_trust_session_grants "
+                    + "SET expires_at = ? WHERE id = ?", expiry, id);
+        } else {
+            // Compatibility path for legacy tests. Never considered
+            // authoritative when the production fingerprint and DB exist.
+            sessionTrust
+                    .computeIfAbsent(conversationId, k -> new SessionEntry())
+                    .tools().add(trustKey(qualifiedToolName,
+                            connectionFingerprint));
         }
-        sessionTrust
-                .computeIfAbsent(conversationId,
-                        k -> new SessionEntry())
-                .tools().add(qualifiedToolName);
         log.debug("Session trust granted: conversation={}, tool={}",
                 conversationId, qualifiedToolName);
     }
@@ -122,6 +198,14 @@ public class ToolTrustService {
     public void grantPersistentTrust(String tenantId, String userId,
                                      String qualifiedToolName,
                                      TrustLevel level) {
+        grantPersistentTrust(tenantId, userId, qualifiedToolName, level, null);
+    }
+
+    @Transactional
+    public void grantPersistentTrust(String tenantId, String userId,
+                                     String qualifiedToolName,
+                                     TrustLevel level,
+                                     String connectionFingerprint) {
         ToolTrustPreference pref = repository
                 .findByTenantIdAndUserIdAndQualifiedToolName(
                         tenantId, userId, qualifiedToolName)
@@ -129,10 +213,12 @@ public class ToolTrustService {
 
         if (pref != null) {
             pref.setTrustLevel(level);
+            pref.setConnectionFingerprint(connectionFingerprint);
             repository.save(pref);
         } else {
             pref = new ToolTrustPreference(
-                    tenantId, userId, qualifiedToolName, level);
+                    tenantId, userId, qualifiedToolName, level,
+                    connectionFingerprint);
             repository.save(pref);
         }
 
@@ -148,6 +234,14 @@ public class ToolTrustService {
                             String qualifiedToolName) {
         repository.deleteByTenantIdAndUserIdAndQualifiedToolName(
                 tenantId, userId, qualifiedToolName);
+        if (jdbc != null) {
+            jdbc.update("DELETE FROM tool_trust_session_grants "
+                            + "WHERE tenant_id=? AND user_id=? AND tool_name=?",
+                    tenantId, userId, qualifiedToolName);
+        }
+        sessionTrust.values().forEach(entry -> entry.tools().removeIf(
+                item -> item.equals(qualifiedToolName)
+                        || item.startsWith(qualifiedToolName + "\u0000")));
         log.info("Trust revoked: tool={}, user={}",
                 qualifiedToolName, userId);
     }
@@ -158,6 +252,13 @@ public class ToolTrustService {
     @Transactional
     public void revokeAll(String tenantId, String userId) {
         repository.deleteAllByTenantIdAndUserId(tenantId, userId);
+        if (jdbc != null) {
+            jdbc.update("DELETE FROM tool_trust_session_grants "
+                    + "WHERE tenant_id=? AND user_id=?", tenantId, userId);
+        }
+        // Legacy process-local grants have no tenant identity; flush all
+        // rather than risking their reuse after an explicit global revoke.
+        sessionTrust.clear();
         log.info("All trust preferences revoked: user={}, tenant={}",
                 userId, tenantId);
     }
@@ -173,10 +274,46 @@ public class ToolTrustService {
     }
 
     /**
+     * Credential rotation and server replacement revoke all historical trust
+     * for that personal server, including grants held in live conversations.
+     */
+    @Transactional
+    public void invalidatePersonalServer(String tenantId, String userId,
+                                         String serverDisplayName) {
+        String prefix = PersonalToolRegistry.PERSONAL_PREFIX
+                + "::" + serverDisplayName + "::";
+        for (ToolTrustPreference preference : repository.findAllByTenantIdAndUserId(
+                tenantId, userId)) {
+            if (preference.getQualifiedToolName().startsWith(prefix)) {
+                repository.deleteByTenantIdAndUserIdAndQualifiedToolName(
+                        tenantId, userId, preference.getQualifiedToolName());
+            }
+        }
+        if (jdbc != null) {
+            // Avoid SQL LIKE wildcard interpretation of arbitrary display names.
+            for (String[] entry : jdbc.query(
+                    "SELECT id, tool_name FROM tool_trust_session_grants "
+                            + "WHERE tenant_id=? AND user_id=?",
+                    (rs, i) -> new String[]{rs.getString(1), rs.getString(2)},
+                    tenantId, userId)) {
+                if (entry[1].startsWith(prefix)) {
+                    jdbc.update("DELETE FROM tool_trust_session_grants WHERE id=?", entry[0]);
+                }
+            }
+        }
+        sessionTrust.values().forEach(entry ->
+                entry.tools().removeIf(name -> name.startsWith(prefix)));
+    }
+
+    /**
      * Clears session trust for a conversation (e.g., on close).
      */
     public void clearSession(String conversationId) {
         sessionTrust.remove(conversationId);
+        if (jdbc != null && conversationId != null) {
+            jdbc.update("DELETE FROM tool_trust_session_grants "
+                    + "WHERE conversation_id=?", conversationId);
+        }
     }
 
     /**
@@ -184,6 +321,10 @@ public class ToolTrustService {
      */
     @Scheduled(fixedDelay = 3600_000)
     void cleanupStaleSessions() {
+        if (jdbc != null) {
+            jdbc.update("DELETE FROM tool_trust_session_grants WHERE expires_at<=?",
+                    Timestamp.from(Instant.now()));
+        }
         long cutoff = System.currentTimeMillis() - SESSION_TTL_MILLIS;
         int removed = 0;
         var it = sessionTrust.entrySet().iterator();
@@ -200,14 +341,57 @@ public class ToolTrustService {
         }
     }
 
+    private boolean isDurableSessionApproved(
+            String tenantId, String userId, String conversationId,
+            String qualifiedToolName, String connectionFingerprint) {
+        if (tenantId == null || userId == null || conversationId == null) {
+            return false;
+        }
+        String id = sessionId(tenantId, userId, conversationId,
+                qualifiedToolName, connectionFingerprint);
+        Integer found = jdbc.queryForObject(
+                "SELECT count(*) FROM tool_trust_session_grants "
+                        + "WHERE id=? AND tenant_id=? AND user_id=? "
+                        + "AND connection_fingerprint=? AND expires_at>?",
+                Integer.class, id, tenantId, userId, connectionFingerprint,
+                Timestamp.from(Instant.now()));
+        return found != null && found > 0;
+    }
+
+    private static String sessionId(String tenantId, String userId,
+                                    String conversationId, String toolName,
+                                    String fingerprint) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            for (String item : new String[]{
+                    tenantId, userId, conversationId, toolName, fingerprint}) {
+                digest.update(item.getBytes(StandardCharsets.UTF_8));
+                digest.update((byte) 0);
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException missing) {
+            throw new IllegalStateException("SHA-256 unavailable", missing);
+        }
+    }
+
     private TrustLevel loadStoredTrust(String tenantId,
                                        String userId,
-                                       String qualifiedToolName) {
+                                       String qualifiedToolName,
+                                       String connectionFingerprint) {
         return repository
                 .findByTenantIdAndUserIdAndQualifiedToolName(
                         tenantId, userId, qualifiedToolName)
+                .filter(pref -> connectionFingerprint == null
+                        || connectionFingerprint.equals(pref.getConnectionFingerprint()))
                 .map(ToolTrustPreference::getTrustLevel)
                 .orElse(TrustLevel.ASK);
+    }
+
+    private static String trustKey(String qualifiedToolName,
+                                   String connectionFingerprint) {
+        return connectionFingerprint == null
+                ? qualifiedToolName
+                : qualifiedToolName + "\u0000" + connectionFingerprint;
     }
 
     private boolean isSessionApproved(String conversationId,

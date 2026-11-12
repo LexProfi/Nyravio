@@ -59,6 +59,15 @@ nyravio:
     max-iterations: 10
     per-call-timeout-seconds: 30
     wall-clock-timeout-seconds: 120
+    max-concurrent-calls: 8
+    max-total-result-bytes: 4194304
+    max-cost-units: 64
+  mcp:
+    # Keep key material out of source control. k1=base64-encoded 32-byte key.
+    master-keys: ${NYRAVIO_MCP_MASTER_KEYS:}
+    oauth:
+      client-id: ${NYRAVIO_MCP_OAUTH_CLIENT_ID:}
+      redirect-uri: ${NYRAVIO_MCP_OAUTH_REDIRECT_URI:}
   tool-injection:
     enabled: true
   tool-server:

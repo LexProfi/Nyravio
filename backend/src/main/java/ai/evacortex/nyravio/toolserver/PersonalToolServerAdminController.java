@@ -61,7 +61,8 @@ public class PersonalToolServerAdminController {
                     .build();
         }
 
-        long totalServers = serverRepository.count();
+        // Compliance statistics must never aggregate other tenants.
+        long totalServers = serverRepository.countByTenantId(claims.tenantId());
         long totalTrustPrefs = trustRepository.countByTenantId(
                 claims.tenantId());
 

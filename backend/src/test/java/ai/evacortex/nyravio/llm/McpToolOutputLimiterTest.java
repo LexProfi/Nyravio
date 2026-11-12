@@ -44,27 +44,39 @@ class McpToolOutputLimiterTest {
     void capsOversizedSingleResult() {
         String value = "x".repeat(McpToolOutputLimiter.MAX_RESULT_CHARS + 100);
         String output = McpToolOutputLimiter.join(List.of(content(value)));
+        assertThat(output).hasSize(McpToolOutputLimiter.MAX_RESULT_CHARS);
         assertThat(output).isEqualTo(
-                "x".repeat(McpToolOutputLimiter.MAX_RESULT_CHARS)
+                "x".repeat(McpToolOutputLimiter.MAX_RESULT_CHARS
+                        - McpToolOutputLimiter.TRUNCATION_NOTICE.length())
                         + McpToolOutputLimiter.TRUNCATION_NOTICE);
     }
 
     @Test
     void capsAcrossMultipleBlocksIncludingNewline() {
-        String first = "a".repeat(McpToolOutputLimiter.MAX_RESULT_CHARS - 2);
+        String first = "a".repeat(20);
         String output = McpToolOutputLimiter.join(
-                List.of(content(first), content("B-too-long")));
+                List.of(content(first),
+                        content("B".repeat(McpToolOutputLimiter.MAX_RESULT_CHARS))));
+        int copy = McpToolOutputLimiter.MAX_RESULT_CHARS
+                - McpToolOutputLimiter.TRUNCATION_NOTICE.length()
+                - first.length() - 1;
+        assertThat(output).hasSize(McpToolOutputLimiter.MAX_RESULT_CHARS);
         assertThat(output).isEqualTo(
-                first + "\nB" + McpToolOutputLimiter.TRUNCATION_NOTICE);
+                first + "\n" + "B".repeat(copy)
+                        + McpToolOutputLimiter.TRUNCATION_NOTICE);
     }
 
     @Test
     void neverSplitsUtf16SurrogatePair() {
-        String prefix = "a".repeat(McpToolOutputLimiter.MAX_RESULT_CHARS - 1);
+        int copyLimit = McpToolOutputLimiter.MAX_RESULT_CHARS
+                - McpToolOutputLimiter.TRUNCATION_NOTICE.length();
+        String prefix = "a".repeat(copyLimit - 1);
         String output = McpToolOutputLimiter.join(
                 List.of(content(prefix + "\uD83D\uDE80" + "other")));
         assertThat(output).isEqualTo(
                 prefix + McpToolOutputLimiter.TRUNCATION_NOTICE);
+        assertThat(output.length()).isLessThanOrEqualTo(
+                McpToolOutputLimiter.MAX_RESULT_CHARS);
     }
 
     @Test

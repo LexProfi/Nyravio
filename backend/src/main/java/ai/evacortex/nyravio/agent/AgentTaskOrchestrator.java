@@ -81,6 +81,8 @@ public class AgentTaskOrchestrator {
         taskService.startTask(task);
 
         AtomicInteger stepCounter = new AtomicInteger(0);
+        java.util.concurrent.atomic.AtomicReference<FinishReason> terminalFailure =
+                new java.util.concurrent.atomic.AtomicReference<>();
         Instant executionStart = Instant.now();
 
         AgentTaskMessageProducer messageProducer =
@@ -106,10 +108,30 @@ public class AgentTaskOrchestrator {
                 dispatchFn, limits);
 
         Flux<StreamEvent> intercepted = innerStream
-                .doOnNext(event -> handleEvent(
-                        task, stepCounter, messageProducer, event))
+                .doOnNext(event -> {
+                    handleEvent(task, stepCounter, messageProducer, event);
+                    if (event instanceof StreamEvent.FinishEvent finish
+                            && (finish.reason() == FinishReason.LIMIT_REACHED
+                                || finish.reason() == FinishReason.ERROR
+                                || finish.reason() == FinishReason.CONTENT_FILTER)) {
+                        terminalFailure.set(finish.reason());
+                    }
+                })
                 .concatWith(Flux.defer(() -> {
                     flushRemainingMessages(messageProducer);
+                    FinishReason terminal = terminalFailure.get();
+                    if (terminal != null) {
+                        String code = switch (terminal) {
+                            case LIMIT_REACHED -> "execution_limit_reached";
+                            case CONTENT_FILTER -> "content_filtered";
+                            default -> "provider_execution_failed";
+                        };
+                        taskService.failTask(task, code);
+                        return Flux.just(new StreamEvent.TaskStateChange(
+                                task.getId(), "failed", code, stepCounter.get(),
+                                java.time.Duration.between(executionStart,
+                                        Instant.now()).toMillis()));
+                    }
                     taskService.completeTask(task);
                     long totalDuration = Instant.now().toEpochMilli()
                             - executionStart.toEpochMilli();
@@ -133,16 +155,18 @@ public class AgentTaskOrchestrator {
                     }
                 })
                 .onErrorResume(error -> {
-                    log.error("Agent task failed (id={}): {}",
-                            task.getId(), error.getMessage());
+                    // Exception messages can contain untrusted MCP/provider
+                    // responses. Neither persist them nor expose them in SSE.
+                    String safeFailure = "Agent execution failed; inspect server-side diagnostics";
+                    log.error("Agent task failed (id={})", task.getId());
                     flushRemainingMessages(messageProducer);
-                    taskService.failTask(task, error.getMessage());
+                    taskService.failTask(task, safeFailure);
                     persistFailureMessage(messageProducer,
-                            stepCounter.get(), error.getMessage());
+                            stepCounter.get(), safeFailure);
                     long totalDuration = Instant.now().toEpochMilli()
                             - executionStart.toEpochMilli();
                     return Flux.just(new StreamEvent.TaskStateChange(
-                            task.getId(), "failed", error.getMessage(),
+                            task.getId(), "failed", safeFailure,
                             stepCounter.get(), totalDuration));
                 });
 
@@ -165,9 +189,8 @@ public class AgentTaskOrchestrator {
                 try {
                     taskService.incrementIterationCount(task);
                 } catch (Exception e) {
-                    log.warn("Failed to increment iteration count "
-                            + "for task {}: {}",
-                            task.getId(), e.getMessage());
+                    log.warn("Failed to increment iteration count for task {}",
+                            task.getId());
                 }
             }
             case StreamEvent.UsageReport usage -> {
@@ -176,9 +199,8 @@ public class AgentTaskOrchestrator {
                             usage.inputTokens(),
                             usage.outputTokens());
                 } catch (Exception e) {
-                    log.warn("Failed to update token usage "
-                            + "for task {}: {}",
-                            task.getId(), e.getMessage());
+                    log.warn("Failed to update token usage for task {}",
+                            task.getId());
                 }
             }
             default -> {}
@@ -205,8 +227,7 @@ public class AgentTaskOrchestrator {
         try {
             producer.observe(event);
         } catch (Exception e) {
-            log.warn("Failed to produce intermediate message: {}",
-                    e.getMessage());
+            log.warn("Failed to produce intermediate message");
         }
     }
 
@@ -215,8 +236,7 @@ public class AgentTaskOrchestrator {
         try {
             producer.flushRemaining();
         } catch (Exception e) {
-            log.warn("Failed to flush remaining messages: {}",
-                    e.getMessage());
+            log.warn("Failed to flush remaining messages");
         }
     }
 
@@ -227,8 +247,7 @@ public class AgentTaskOrchestrator {
             producer.persistCancellationMessage(
                     stepsCompleted, reason);
         } catch (Exception e) {
-            log.warn("Failed to persist cancellation message: {}",
-                    e.getMessage());
+            log.warn("Failed to persist cancellation message");
         }
     }
 
@@ -239,8 +258,7 @@ public class AgentTaskOrchestrator {
             producer.persistFailureMessage(
                     stepsCompleted, errorDetail);
         } catch (Exception e) {
-            log.warn("Failed to persist failure message: {}",
-                    e.getMessage());
+            log.warn("Failed to persist failure message");
         }
     }
 
@@ -298,16 +316,16 @@ public class AgentTaskOrchestrator {
         try {
             taskService.recordStep(step, task.getOwnerId());
         } catch (Exception e) {
-            log.warn("Failed to record step {} for task {}: {}",
-                    stepNum, task.getId(), e.getMessage());
+            log.warn("Failed to record step {} for task {}",
+                            stepNum, task.getId());
         }
 
         if (stepType == TaskStepType.TOOL_CALL) {
             try {
                 taskService.incrementToolCalls(task, 1);
             } catch (Exception e) {
-                log.warn("Failed to increment tool calls for task {}: {}",
-                        task.getId(), e.getMessage());
+                log.warn("Failed to increment tool calls for task {}",
+                            task.getId());
             }
         }
     }

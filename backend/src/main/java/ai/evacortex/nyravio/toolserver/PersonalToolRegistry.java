@@ -72,8 +72,8 @@ public class PersonalToolRegistry {
                     tenantId, userId);
         } catch (Exception e) {
             log.warn("Failed to list personal tool servers "
-                    + "(tenant={}, user={}): {}",
-                    tenantId, userId, e.getMessage());
+                    + "(tenant={}, user={})",
+                    tenantId, userId);
             return Collections.emptyList();
         }
 
@@ -116,9 +116,8 @@ public class PersonalToolRegistry {
                     .findFirst();
         } catch (Exception e) {
             log.warn("Failed to look up personal server '{}' "
-                    + "(tenant={}, user={}): {}",
-                    personalServerName, tenantId, userId,
-                    e.getMessage());
+                    + "(tenant={}, user={})",
+                    personalServerName, tenantId, userId);
             return Optional.empty();
         }
 
@@ -128,17 +127,68 @@ public class PersonalToolRegistry {
 
         try {
             ToolServerConnection conn =
-                    toConnection(serverOpt.get());
+                    serverService.toConnection(serverOpt.get());
             McpClient client =
-                    clientCache.getOrCreate(tenantId, conn);
+                    clientCache.getOrCreatePersonal(tenantId, userId, conn);
             ensureReady(client);
             return Optional.of(client);
         } catch (Exception e) {
             log.warn("Failed to resolve personal MCP client "
-                    + "for server '{}' (tenant={}, user={}): {}",
-                    personalServerName, tenantId, userId,
-                    e.getMessage());
+                    + "for server '{}' (tenant={}, user={})",
+                    personalServerName, tenantId, userId);
             return Optional.empty();
+        }
+    }
+
+    /**
+     * The authenticated user's currently discovered tool list is the only
+     * authoritative source of names eligible for pre-authorization.
+     */
+    public boolean isDiscoveredTool(String tenantId, String userId,
+                                    String serverName, String localToolName) {
+        if (tenantId == null || userId == null
+                || serverName == null || localToolName == null
+                || localToolName.isBlank()) {
+            return false;
+        }
+        return resolveClient(tenantId, userId, serverName)
+                .map(client -> client.getCachedTools().stream()
+                        .anyMatch(tool -> localToolName.equals(tool.name())))
+                .orElse(false);
+    }
+
+    /**
+     * Version-bound owner identity. Display name alone is never a trust grant.
+     */
+    public Optional<String> fingerprint(String tenantId, String userId,
+                                        String serverName) {
+        if (tenantId == null || userId == null || serverName == null) {
+            return Optional.empty();
+        }
+        try {
+            return serverService.listEnabledServers(tenantId, userId).stream()
+                    .filter(server -> serverName.equals(server.getDisplayName()))
+                    .filter(server -> server.getProtocol() == ToolServerProtocol.STRUCTURED)
+                    .map(this::fingerprintFor)
+                    .findFirst();
+        } catch (RuntimeException unavailable) {
+            return Optional.empty();
+        }
+    }
+
+    private String fingerprintFor(PersonalToolServer server) {
+        try {
+            var sha = java.security.MessageDigest.getInstance("SHA-256");
+            String material = server.getTenantId() + "\u0000"
+                    + server.getUserId() + "\u0000" + server.getId()
+                    + "\u0000" + server.getEndpoint()
+                    + "\u0000" + server.getAuthStrategy()
+                    + "\u0000" + server.getAuthHeaderName()
+                    + "\u0000" + server.getUpdatedAt();
+            return java.util.HexFormat.of().formatHex(
+                    sha.digest(material.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
         }
     }
 
@@ -156,13 +206,11 @@ public class PersonalToolRegistry {
                             s.getDisplayName()))
                     .findFirst()
                     .ifPresent(server ->
-                            clientCache.evict(tenantId,
-                                    toConnection(server)));
+                            clientCache.evictPersonal(tenantId, userId, server.getId()));
         } catch (Exception e) {
             log.warn("Failed to evict personal MCP client "
-                    + "for server '{}' (tenant={}, user={}): {}",
-                    personalServerName, tenantId, userId,
-                    e.getMessage());
+                    + "for server '{}' (tenant={}, user={})",
+                    personalServerName, tenantId, userId);
         }
     }
 
@@ -209,9 +257,9 @@ public class PersonalToolRegistry {
             PersonalToolServer server,
             List<ToolDefinition> allTools) {
         try {
-            ToolServerConnection conn = toConnection(server);
+            ToolServerConnection conn = serverService.toConnection(server);
             McpClient client =
-                    clientCache.getOrCreate(tenantId, conn);
+                    clientCache.getOrCreatePersonal(tenantId, userId, conn);
             ensureReady(client);
 
             List<McpJsonRpc.ToolInfo> tools =
@@ -237,9 +285,8 @@ public class PersonalToolRegistry {
             }
         } catch (Exception e) {
             log.warn("Failed to discover personal tools from "
-                    + "server '{}' (tenant={}, user={}): {}",
-                    server.getDisplayName(), tenantId, userId,
-                    e.getMessage());
+                    + "server '{}' (tenant={}, user={})",
+                    server.getDisplayName(), tenantId, userId);
         }
     }
 
@@ -256,26 +303,5 @@ public class PersonalToolRegistry {
                 .join();
     }
 
-    private ToolServerConnection toConnection(
-            PersonalToolServer server) {
-        ToolServerAuth auth = new ToolServerAuth(
-                server.getAuthStrategy(),
-                server.getAuthCredential(),
-                server.getAuthHeaderName());
 
-        return new ToolServerConnection(
-                server.getId(),
-                server.getDisplayName(),
-                server.getProtocol(),
-                server.getEndpoint(),
-                auth,
-                server.isEnabled(),
-                server.getDescription(),
-                WriteActionDefault.REQUIRE_CONFIRMATION,
-                List.of(),
-                server.getCreatedAt(),
-                server.getUpdatedAt(),
-                server.getUserId(),
-                HealthStatus.UNKNOWN, null);
-    }
 }

@@ -256,11 +256,11 @@ class AgentTaskOrchestratorTest {
                     assertThat(e).isInstanceOf(StreamEvent.TaskStateChange.class);
                     StreamEvent.TaskStateChange tsc = (StreamEvent.TaskStateChange) e;
                     assertThat(tsc.state()).isEqualTo("failed");
-                    assertThat(tsc.reason()).isEqualTo("Provider crashed");
+                    assertThat(tsc.reason()).isEqualTo("Agent execution failed; inspect server-side diagnostics");
                 })
                 .verifyComplete();
 
-        verify(taskService).failTask(eq(task), eq("Provider crashed"));
+        verify(taskService).failTask(eq(task), eq("Agent execution failed; inspect server-side diagnostics"));
     }
 
     @Test
@@ -355,7 +355,7 @@ class AgentTaskOrchestratorTest {
 
         assertThat(contentCaptor.getValue())
                 .contains("Task failed")
-                .contains("Provider crashed");
+                .contains("Agent execution failed; inspect server-side diagnostics");
     }
 
     @Test
@@ -439,11 +439,11 @@ class AgentTaskOrchestratorTest {
                             (StreamEvent.TaskStateChange) e;
                     assertThat(tsc.state()).isEqualTo("failed");
                     assertThat(tsc.reason())
-                            .isEqualTo("Mid-stream error");
+                            .isEqualTo("Agent execution failed; inspect server-side diagnostics");
                 })
                 .verifyComplete();
 
-        verify(taskService).failTask(any(), eq("Mid-stream error"));
+        verify(taskService).failTask(any(), eq("Agent execution failed; inspect server-side diagnostics"));
 
         ArgumentCaptor<String> contentCaptor =
                 ArgumentCaptor.forClass(String.class);
@@ -455,7 +455,7 @@ class AgentTaskOrchestratorTest {
                 eq("gpt-4o"), isNull(), anyString());
         assertThat(contentCaptor.getValue())
                 .contains("Task failed")
-                .contains("Mid-stream error");
+                .contains("Agent execution failed; inspect server-side diagnostics");
     }
 
     @Test
@@ -577,8 +577,19 @@ class AgentTaskOrchestratorTest {
                                 "Iteration limit reached (25)")));
 
         StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
-                .expectNextCount(3)
+                .assertNext(event -> assertThat(event)
+                        .isInstanceOf(StreamEvent.TaskStarted.class))
+                .assertNext(event -> assertThat(event)
+                        .isInstanceOf(StreamEvent.FinishEvent.class))
+                .assertNext(event -> {
+                    assertThat(event).isInstanceOf(StreamEvent.TaskStateChange.class);
+                    var state = (StreamEvent.TaskStateChange) event;
+                    assertThat(state.state()).isEqualTo("failed");
+                    assertThat(state.reason()).isEqualTo("execution_limit_reached");
+                })
                 .verifyComplete();
+        verify(taskService).failTask(any(), eq("execution_limit_reached"));
+        verify(taskService, never()).completeTask(any());
 
         ArgumentCaptor<AgentTaskStep> stepCaptor =
                 ArgumentCaptor.forClass(AgentTaskStep.class);

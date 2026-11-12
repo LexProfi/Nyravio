@@ -28,12 +28,15 @@ import ai.evacortex.nyravio.toolserver.McpClient;
 import ai.evacortex.nyravio.toolserver.McpJsonRpc;
 import ai.evacortex.nyravio.toolserver.PersonalToolRegistry;
 import ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService;
+import ai.evacortex.nyravio.toolserver.SharedToolPolicy;
 import ai.evacortex.nyravio.toolserver.ToolApprovalService;
 import ai.evacortex.nyravio.toolserver.ToolTrustService;
 import ai.evacortex.nyravio.toolserver.TrustLevel;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -54,6 +57,47 @@ public class DefaultToolDispatcher implements ToolDispatcher {
     private final PersonalToolServerConfigService configService;
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
+    private final SharedToolPolicy sharedToolPolicy;
+    private final ToolExecutionLedger executionLedger;
+
+    @Autowired
+    public DefaultToolDispatcher(
+            BuiltInToolRegistry registry,
+            ExternalToolRegistry externalToolRegistry,
+            PersonalToolRegistry personalToolRegistry,
+            ToolTrustService trustService,
+            ToolApprovalService approvalService,
+            PersonalToolServerConfigService configService,
+            AuditService auditService,
+            ObjectMapper objectMapper,
+            SharedToolPolicy sharedToolPolicy,
+            ToolExecutionLedger executionLedger) {
+        this.registry = registry;
+        this.externalToolRegistry = externalToolRegistry;
+        this.personalToolRegistry = personalToolRegistry;
+        this.trustService = trustService;
+        this.approvalService = approvalService;
+        this.configService = configService;
+        this.auditService = auditService;
+        this.objectMapper = objectMapper;
+        this.sharedToolPolicy = sharedToolPolicy;
+        this.executionLedger = executionLedger;
+    }
+
+    public DefaultToolDispatcher(
+            BuiltInToolRegistry registry,
+            ExternalToolRegistry externalToolRegistry,
+            PersonalToolRegistry personalToolRegistry,
+            ToolTrustService trustService,
+            ToolApprovalService approvalService,
+            PersonalToolServerConfigService configService,
+            AuditService auditService,
+            ObjectMapper objectMapper,
+            SharedToolPolicy sharedToolPolicy) {
+        this(registry, externalToolRegistry, personalToolRegistry,
+                trustService, approvalService, configService, auditService,
+                objectMapper, sharedToolPolicy, null);
+    }
 
     public DefaultToolDispatcher(
             BuiltInToolRegistry registry,
@@ -64,23 +108,97 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             PersonalToolServerConfigService configService,
             AuditService auditService,
             ObjectMapper objectMapper) {
-        this.registry = registry;
-        this.externalToolRegistry = externalToolRegistry;
-        this.personalToolRegistry = personalToolRegistry;
-        this.trustService = trustService;
-        this.approvalService = approvalService;
-        this.configService = configService;
-        this.auditService = auditService;
-        this.objectMapper = objectMapper;
+        this(registry, externalToolRegistry, personalToolRegistry,
+                trustService, approvalService, configService, auditService,
+                objectMapper, null);
     }
 
     @Override
     public CompletableFuture<ToolCallResult> dispatch(
             AccumulatedToolCall call,
             ToolDispatchContext context) {
+        if (executionLedger == null) {
+            return dispatchInternal(call, context);
+        }
+        final CompletableFuture<ToolCallResult> dispatched;
+        try {
+            dispatched = dispatchInternal(call, context);
+        } catch (RuntimeException dispatchFailed) {
+            log.warn("Tool dispatch failed before returning a future (correlationId={})",
+                    context.correlationId(), dispatchFailed);
+            recordOutcomeSafely(context, call,
+                    ToolExecutionLedger.State.FAILED, "DISPATCH_EXCEPTION");
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(), "Tool dispatch failed"));
+        }
+        return dispatched.handle((result, problem) -> {
+            if (problem != null) {
+                recordOutcomeSafely(context, call,
+                        ToolExecutionLedger.State.FAILED, "ASYNC_DISPATCH_FAILURE");
+                return new ToolCallResult.Failure(
+                        call.toolCallId(), call.name(), "Tool execution failed");
+            }
+            ToolExecutionLedger.State state;
+            String event;
+            if (result instanceof ToolCallResult.ApprovalPending) {
+                state = ToolExecutionLedger.State.RESERVED;
+                event = "APPROVAL_PENDING";
+            } else if (result instanceof ToolCallResult.Success
+                    || result instanceof ToolCallResult.SideEffectAck) {
+                state = ToolExecutionLedger.State.SUCCEEDED;
+                event = "DISPATCH_SUCCEEDED";
+            } else {
+                String error = result instanceof ToolCallResult.Failure failure
+                        ? failure.errorMessage() : "";
+                state = error.startsWith("UNKNOWN:")
+                        ? ToolExecutionLedger.State.UNKNOWN
+                        : error.contains("denied") || error.contains("authorized")
+                            || error.contains("cancelled") || error.contains("expired")
+                            ? ToolExecutionLedger.State.DENIED
+                            : ToolExecutionLedger.State.FAILED;
+                event = switch (state) {
+                    case UNKNOWN -> "OUTCOME_UNDETERMINED";
+                    case DENIED -> "DISPATCH_DENIED";
+                    default -> "DISPATCH_FAILED";
+                };
+            }
+            recordOutcomeSafely(context, call, state, event);
+            return result;
+        });
+    }
 
-        if (context.allowedToolNames() != null
-                && !context.allowedToolNames().contains(call.name())) {
+    /**
+     * The authoritative side-effect state transition is committed separately
+     * by executeWithLedger(). An additional append-only dispatch event must
+     * not turn an already-classified UNKNOWN/Success into a generic failure
+     * when audit storage is unavailable.
+     */
+    private void recordOutcomeSafely(
+            ToolDispatchContext context, AccumulatedToolCall call,
+            ToolExecutionLedger.State state, String event) {
+        try {
+            executionLedger.recordOutcome(context, call, state, event);
+        } catch (RuntimeException auditFailure) {
+            log.error("Could not append tool dispatch audit event "
+                            + "(correlationId={}, event={})",
+                    context.correlationId(), event);
+        }
+    }
+
+    private CompletableFuture<ToolCallResult> dispatchInternal(
+            AccumulatedToolCall call,
+            ToolDispatchContext context) {
+
+        if (context.executionControl() != null
+                && !context.executionControl().isActive()) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(),
+                    "Tool request has expired or been cancelled"));
+        }
+
+        if ((executionLedger != null && context.allowedToolNames() == null)
+                || (context.allowedToolNames() != null
+                    && !context.allowedToolNames().contains(call.name()))) {
             return CompletableFuture.completedFuture(new ToolCallResult.Failure(
                     call.toolCallId(), call.name(),
                     "Tool is not authorized for the current model request"));
@@ -109,12 +227,14 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     context.correlationId());
 
             if (h.executionType() == ToolExecutionType.SIDE_EFFECT) {
-                return h.execute(call, context)
+                return executeWithLedger(call, context, () ->
+                        h.execute(call, context)
                         .thenApply(result -> result instanceof ToolCallResult.Success
                                 ? new ToolCallResult.SideEffectAck(call.toolCallId(), call.name())
-                                : result);
+                                : result));
             }
-            return h.execute(call, context);
+            return executeReadOnly(call, context,
+                    () -> h.execute(call, context));
         }
 
         log.info("Built-in tool '{}' — no handler "
@@ -132,9 +252,109 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             ToolDispatchContext context,
             ToolNameRouter.ParsedName parsed) {
 
+        if (sharedToolPolicy == null) {
+            return executeExternalTool(call, context, parsed, false, null);
+        }
+
+        SharedToolPolicy.Decision decision = sharedToolPolicy.decide(
+                context.tenantId(), context.userId(), parsed.serverPrefix());
+        if (decision == SharedToolPolicy.Decision.DENY) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(), "Shared tool access denied"));
+        }
+        if (decision == SharedToolPolicy.Decision.ALLOW) {
+            return executeExternalTool(call, context, parsed, false, null);
+        }
+        if (context.userId() == null || context.userId().isBlank()
+                || context.executionControl() != null
+                && !context.executionControl().isActive()) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(),
+                    "Shared tool approval is not available"));
+        }
+
+        String expectedFingerprint = sharedToolPolicy.fingerprint(
+                context.tenantId(), context.userId(), parsed.serverPrefix())
+                .orElse(null);
+        if (expectedFingerprint == null) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(),
+                    "Shared MCP server is no longer authorized"));
+        }
+        ApprovalRequest request = new ApprovalRequest(
+                null, context.conversationId(), context.tenantId(),
+                context.userId(), call.name(), null, call.arguments(),
+                parsed.serverPrefix(), false, expectedFingerprint);
+        ToolApprovalService.PendingApprovalHandle handle =
+                approvalService.requestApproval(request);
+        if (context.executionControl() != null) {
+            context.executionControl().onCancel(
+                    () -> approvalService.cancelApproval(handle.approvalId()));
+        }
+        CompletableFuture<ToolCallResult> resolved = handle.future()
+                .thenCompose(decisionResult -> {
+                    if (decisionResult != ApprovalDecision.APPROVED
+                            || context.executionControl() != null
+                            && !context.executionControl().isActive()) {
+                        return CompletableFuture.completedFuture(
+                                new ToolCallResult.Failure(
+                                        call.toolCallId(), call.name(),
+                                        "Shared tool approval denied or cancelled"));
+                    }
+                    if (!expectedFingerprint.equals(sharedToolPolicy.fingerprint(
+                            context.tenantId(), context.userId(),
+                            parsed.serverPrefix()).orElse(null))) {
+                        return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                                call.toolCallId(), call.name(),
+                                "Shared MCP connection changed after approval"));
+                    }
+                    return executeExternalTool(
+                            call, context, parsed, true, expectedFingerprint);
+                });
+
+        ApprovalRequest enriched = new ApprovalRequest(
+                handle.approvalId(), context.conversationId(),
+                context.tenantId(), context.userId(), call.name(),
+                null, call.arguments(), parsed.serverPrefix(), false,
+                expectedFingerprint);
+        return CompletableFuture.completedFuture(
+                new ToolCallResult.ApprovalPending(
+                        call.toolCallId(), call.name(), handle.approvalId(),
+                        enriched, resolved));
+    }
+
+    private CompletableFuture<ToolCallResult> executeExternalTool(
+            AccumulatedToolCall call,
+            ToolDispatchContext context,
+            ToolNameRouter.ParsedName parsed,
+            boolean approved,
+            String expectedFingerprint) {
+
+        if (expectedFingerprint != null
+                && (sharedToolPolicy == null
+                    || !expectedFingerprint.equals(sharedToolPolicy.fingerprint(
+                            context.tenantId(), context.userId(),
+                            parsed.serverPrefix()).orElse(null)))) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(),
+                    "Shared MCP authorization changed after approval"));
+        }
+        if (sharedToolPolicy != null) {
+            SharedToolPolicy.Decision policy = sharedToolPolicy.decide(
+                    context.tenantId(), context.userId(), parsed.serverPrefix());
+            if (policy == SharedToolPolicy.Decision.DENY
+                    || policy == SharedToolPolicy.Decision.REQUIRE_APPROVAL
+                        && !approved) {
+                return CompletableFuture.completedFuture(
+                        new ToolCallResult.Failure(
+                                call.toolCallId(), call.name(),
+                                "Shared tool authorization revoked"));
+            }
+        }
+
         Optional<McpClient> clientOpt =
                 externalToolRegistry.resolveClient(
-                        context.tenantId(),
+                        context.tenantId(), context.userId(),
                         parsed.serverPrefix());
 
         if (clientOpt.isEmpty()) {
@@ -168,9 +388,28 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                             "Invalid tool arguments"));
         }
 
-        return clientOpt.get()
-                .callTool(parsed.localName(), arguments)
-                .<ToolCallResult>thenApply(mcpResult -> {
+        if (context.executionControl() != null
+                && !context.executionControl().isActive()) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(),
+                    "Tool request has expired or been cancelled"));
+        }
+
+        return executeWithLedger(call, context, () -> {
+            if (expectedFingerprint != null
+                    && !expectedFingerprint.equals(sharedToolPolicy.fingerprint(
+                            context.tenantId(), context.userId(),
+                            parsed.serverPrefix()).orElse(null))) {
+                return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                        call.toolCallId(), call.name(),
+                        "Shared MCP authorization revoked before dispatch"));
+            }
+            CompletableFuture<McpJsonRpc.ToolCallResult> remote =
+                    context.executionControl() != null
+                    ? clientOpt.get().callTool(parsed.localName(), arguments,
+                            context.executionControl())
+                    : clientOpt.get().callTool(parsed.localName(), arguments);
+            return remote.<ToolCallResult>thenApply(mcpResult -> {
                     auditExternalCall(context, call.name(),
                             parsed.serverPrefix());
 
@@ -183,18 +422,16 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                                 call.toolCallId(), call.name(),
                                 "External tool returned an error");
                     }
-                    String content =
-                            McpToolOutputLimiter.join(mcpResult.content());
+                    McpJsonRpc.ToolCallResult rich =
+                            McpToolOutputLimiter.boundedRich(mcpResult);
+                    String content = McpToolOutputLimiter.normalize(rich);
                     return new ToolCallResult.Success(
-                            call.toolCallId(), call.name(),
-                            content);
+                            call.toolCallId(), call.name(), content, rich);
                 })
                 .exceptionally(ex -> {
                     log.warn("External tool '{}' failed "
-                                    + "(correlationId={}): {}",
-                            call.name(),
-                            context.correlationId(),
-                            ex.getMessage());
+                                    + "(correlationId={})",
+                            call.name(), context.correlationId());
                     externalToolRegistry.evict(
                             context.tenantId(),
                             parsed.serverPrefix());
@@ -202,6 +439,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                             call.toolCallId(), call.name(),
                             "External tool execution failed");
                 });
+        });
     }
 
     private CompletableFuture<ToolCallResult> dispatchPersonal(
@@ -213,10 +451,19 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                 PersonalToolRegistry.extractServerName(
                         parsed.serverPrefix());
 
-        TrustLevel effective = trustService.getEffectiveTrust(
-                context.tenantId(), context.userId(),
-                context.conversationId(),
-                call.name());
+        String fingerprint = personalToolRegistry.fingerprint(
+                context.tenantId(), context.userId(), personalServerName)
+                .orElse(null);
+        if (executionLedger != null && fingerprint == null) {
+            executionLedger.recordDenied(context, call, "PERSONAL_CONNECTION_REVOKED");
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(), "Personal MCP connection is no longer authorized"));
+        }
+        TrustLevel effective = fingerprint != null
+                ? trustService.getEffectiveTrust(context.tenantId(), context.userId(),
+                        context.conversationId(), call.name(), fingerprint)
+                : trustService.getEffectiveTrust(context.tenantId(), context.userId(),
+                        context.conversationId(), call.name());
 
         boolean needsApproval = configService
                 .isBlanketApprovalRequired()
@@ -230,11 +477,11 @@ public class DefaultToolDispatcher implements ToolDispatcher {
 
         if (needsApproval) {
             return dispatchPersonalWithApproval(
-                    call, context, parsed, personalServerName);
+                    call, context, parsed, personalServerName, fingerprint);
         }
 
         return executePersonalTool(
-                call, context, parsed, personalServerName);
+                call, context, parsed, personalServerName, fingerprint);
     }
 
     private CompletableFuture<ToolCallResult>
@@ -242,7 +489,8 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     AccumulatedToolCall call,
                     ToolDispatchContext context,
                     ToolNameRouter.ParsedName parsed,
-                    String personalServerName) {
+                    String personalServerName,
+                    String expectedFingerprint) {
 
         ApprovalRequest approvalReq = new ApprovalRequest(
                 null,
@@ -253,20 +501,32 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                 null,
                 call.arguments(),
                 personalServerName,
-                true);
+                true,
+                expectedFingerprint);
 
         ToolApprovalService.PendingApprovalHandle handle =
                 approvalService.requestApproval(approvalReq);
+        if (context.executionControl() != null) {
+            context.executionControl().onCancel(
+                    () -> approvalService.cancelApproval(handle.approvalId()));
+        }
 
         CompletableFuture<ToolCallResult> resolvedFuture =
                 handle.future().thenCompose(decision -> {
-                    if (decision == ApprovalDecision.APPROVED) {
+                    boolean sameConnection = expectedFingerprint == null
+                            || expectedFingerprint.equals(personalToolRegistry.fingerprint(
+                                    context.tenantId(), context.userId(),
+                                    personalServerName).orElse(null));
+                    if (decision == ApprovalDecision.APPROVED
+                            && sameConnection
+                            && (context.executionControl() == null
+                                || context.executionControl().isActive())) {
                         auditPersonalCall(context, call.name(),
                                 personalServerName,
                                 AuditAction.PERSONAL_TOOL_APPROVED);
                         return executePersonalTool(
                                 call, context, parsed,
-                                personalServerName);
+                                personalServerName, expectedFingerprint);
                     }
                     AuditAction action =
                             decision == ApprovalDecision.REJECTED
@@ -296,7 +556,8 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                                 null,
                                 call.arguments(),
                                 personalServerName,
-                                true),
+                                true,
+                                expectedFingerprint),
                         resolvedFuture));
     }
 
@@ -304,7 +565,23 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             AccumulatedToolCall call,
             ToolDispatchContext context,
             ToolNameRouter.ParsedName parsed,
-            String personalServerName) {
+            String personalServerName,
+            String expectedFingerprint) {
+
+        if (expectedFingerprint != null
+                && !expectedFingerprint.equals(personalToolRegistry.fingerprint(
+                        context.tenantId(), context.userId(),
+                        personalServerName).orElse(null))) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(),
+                    "Personal MCP connection changed since approval"));
+        }
+        if (context.executionControl() != null
+                && !context.executionControl().isActive()) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(),
+                    "Tool request has expired or been cancelled"));
+        }
 
         Optional<McpClient> clientOpt =
                 personalToolRegistry.resolveClient(
@@ -342,9 +619,28 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                             "Invalid tool arguments"));
         }
 
-        return clientOpt.get()
-                .callTool(parsed.localName(), arguments)
-                .<ToolCallResult>thenApply(mcpResult -> {
+        if (context.executionControl() != null
+                && !context.executionControl().isActive()) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(),
+                    "Tool request has expired or been cancelled"));
+        }
+
+        return executeWithLedger(call, context, () -> {
+            if (expectedFingerprint != null
+                    && !expectedFingerprint.equals(personalToolRegistry.fingerprint(
+                            context.tenantId(), context.userId(),
+                            personalServerName).orElse(null))) {
+                return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                        call.toolCallId(), call.name(),
+                        "Personal MCP connection authorization revoked"));
+            }
+            CompletableFuture<McpJsonRpc.ToolCallResult> remote =
+                    context.executionControl() != null
+                    ? clientOpt.get().callTool(parsed.localName(), arguments,
+                            context.executionControl())
+                    : clientOpt.get().callTool(parsed.localName(), arguments);
+            return remote.<ToolCallResult>thenApply(mcpResult -> {
                     auditPersonalCall(context, call.name(),
                             personalServerName,
                             AuditAction.PERSONAL_TOOL_EXECUTED);
@@ -356,17 +652,16 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                                 call.toolCallId(), call.name(),
                                 "Personal tool returned an error");
                     }
-                    String content =
-                            McpToolOutputLimiter.join(mcpResult.content());
+                    McpJsonRpc.ToolCallResult rich =
+                            McpToolOutputLimiter.boundedRich(mcpResult);
+                    String content = McpToolOutputLimiter.normalize(rich);
                     return new ToolCallResult.Success(
-                            call.toolCallId(), call.name(),
-                            content);
+                            call.toolCallId(), call.name(), content, rich);
                 })
                 .exceptionally(ex -> {
                     log.warn("Personal tool '{}' failed "
-                            + "(correlationId={}): {}",
-                            call.name(), context.correlationId(),
-                            ex.getMessage());
+                            + "(correlationId={})",
+                            call.name(), context.correlationId());
                     personalToolRegistry.evict(
                             context.tenantId(), context.userId(),
                             personalServerName);
@@ -374,6 +669,187 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                             call.toolCallId(), call.name(),
                             "Personal tool execution failed");
                 });
+        });
+    }
+
+    /**
+     * Enforces the same request-wide concurrency, estimated cost and output
+     * budgets for read-only built-in tools. At-most-once persistence is only
+     * necessary for actions with potential side effects.
+     */
+    private CompletableFuture<ToolCallResult> executeReadOnly(
+            AccumulatedToolCall call, ToolDispatchContext context,
+            Supplier<CompletableFuture<ToolCallResult>> operation) {
+        ExecutionControl control = context.executionControl();
+        if (control == null) {
+            return operation.get();
+        }
+        final ExecutionControl.Permit permit;
+        try {
+            permit = control.reserveOperation(1);
+        } catch (RuntimeException exhausted) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(), "Tool resource budget exhausted"));
+        }
+        try {
+            CompletableFuture<ToolCallResult> started = control.startIfActive(operation);
+            return started.handle((result, error) -> {
+                if (error != null || !control.isActive()) {
+                    return new ToolCallResult.Failure(
+                            call.toolCallId(), call.name(), "Tool execution cancelled or failed");
+                }
+                if (result instanceof ToolCallResult.Success success
+                        && !control.reserveResultBytes(estimateResultBytes(success))) {
+                    return new ToolCallResult.Failure(
+                            call.toolCallId(), call.name(), "Tool result volume budget exceeded");
+                }
+                return result;
+            }).whenComplete((result, error) -> permit.close());
+        } catch (RuntimeException startFailure) {
+            permit.close();
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(), "Tool execution could not start"));
+        }
+    }
+
+    /**
+     * Persistent at-most-once guard for all potentially mutating operations.
+     * The network may commit even when its response is lost. Every ambiguous
+     * post-dispatch failure is UNKNOWN and cannot be re-executed by replay.
+     */
+    private CompletableFuture<ToolCallResult> executeWithLedger(
+            AccumulatedToolCall call, ToolDispatchContext context,
+            Supplier<CompletableFuture<ToolCallResult>> operation) {
+        if (executionLedger == null) {
+            // Only used by existing unit-test constructors. Spring always
+            // injects the authoritative ledger on the production path.
+            return operation.get();
+        }
+        final ExecutionControl.Permit permit;
+        try {
+            permit = context.executionControl() != null
+                    ? context.executionControl().reserveOperation(1) : null;
+        } catch (RuntimeException budgetExceeded) {
+            executionLedger.recordDenied(context, call, "RESOURCE_BUDGET");
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(), "Tool execution resource budget exhausted"));
+        }
+        final ToolExecutionLedger.Reservation reservation;
+        try {
+            reservation = executionLedger.reserve(context, call);
+            if (!reservation.created()) {
+                if (permit != null) permit.close();
+                return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                        call.toolCallId(), call.name(),
+                        "Tool command already recorded (" + reservation.state()
+                                + "). Never retry a potentially mutating action automatically."));
+            }
+            if (context.executionControl() != null
+                    && !context.executionControl().isActive()) {
+                executionLedger.markCancelledBeforeDispatch(context, call, reservation);
+                if (permit != null) permit.close();
+                return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                        call.toolCallId(), call.name(), "Tool execution cancelled"));
+            }
+            if (!executionLedger.markStarted(context, call, reservation)) {
+                if (permit != null) permit.close();
+                return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                        call.toolCallId(), call.name(), "Tool command was not dispatched"));
+            }
+            if (context.executionControl() != null) {
+                context.executionControl().onCancel(
+                        () -> executionLedger.markUnknown(context, call, reservation));
+            }
+        } catch (RuntimeException failedReservation) {
+            if (permit != null) permit.close();
+            log.error("Failed to reserve durable tool execution for {}",
+                    call.name(), failedReservation);
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(), "Tool command was not safely authorized"));
+        }
+
+        final CompletableFuture<ToolCallResult> started;
+        try {
+            // Serialization with cancellation guarantees that an action
+            // cancelled before this checkpoint cannot start later.
+            started = context.executionControl() == null
+                    ? operation.get()
+                    : context.executionControl().startIfActive(operation);
+        } catch (RuntimeException startFailure) {
+            executionLedger.markUnknown(context, call, reservation);
+            if (permit != null) permit.close();
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(), "UNKNOWN: tool command outcome cannot be determined"));
+        }
+        return started.handle((result, failure) -> {
+            boolean stillActive = context.executionControl() == null
+                    || context.executionControl().isActive();
+            if (failure == null && stillActive
+                    && (result instanceof ToolCallResult.Success
+                        || result instanceof ToolCallResult.SideEffectAck)) {
+                final boolean durableSuccess;
+                try {
+                    durableSuccess = executionLedger.markSucceeded(
+                            context, call, reservation);
+                } catch (RuntimeException persistenceFailure) {
+                    // The remote mutation has already reported success, but
+                    // durable acknowledgement failed. Converting this to a
+                    // generic dispatch failure could invite a second mutation.
+                    log.error("MCP ledger could not acknowledge completed command "
+                                    + "(correlationId={})", context.correlationId());
+                    return new ToolCallResult.Failure(
+                            call.toolCallId(), call.name(),
+                            "UNKNOWN: remote command completed, but its ledger acknowledgement failed");
+                }
+                if (!durableSuccess) {
+                    // A concurrent cancellation or recovery already changed
+                    // the durable state. Do not report successful execution
+                    // while the ledger records an ambiguous outcome.
+                    return new ToolCallResult.Failure(
+                            call.toolCallId(), call.name(),
+                            "UNKNOWN: tool completed, but durable success was not confirmed");
+                }
+                if (result instanceof ToolCallResult.Success success
+                        && context.executionControl() != null
+                        && !context.executionControl().reserveResultBytes(
+                                estimateResultBytes(success))) {
+                    // The remote action has already completed successfully.
+                    // A response-budget violation must never be reported as an
+                    // execution failure: a model could retry the side effect.
+                    // Acknowledge completion without exposing the oversized data.
+                    return new ToolCallResult.SideEffectAck(
+                            call.toolCallId(), call.name());
+                }
+                return result;
+            }
+            executionLedger.markUnknown(context, call, reservation);
+            return new ToolCallResult.Failure(call.toolCallId(), call.name(),
+                    "UNKNOWN: remote action may have completed. Verify external state before retrying.");
+        }).whenComplete((result, failure) -> {
+            if (permit != null) {
+                permit.close();
+            }
+        });
+    }
+
+    private static long estimateResultBytes(ToolCallResult.Success result) {
+        long bytes = result.content() == null ? 0
+                : result.content().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        McpJsonRpc.ToolCallResult rich = result.richContent();
+        if (rich == null) return bytes;
+        if (rich.structuredContent() != null) {
+            bytes += rich.structuredContent().toString().getBytes(
+                    java.nio.charset.StandardCharsets.UTF_8).length;
+        }
+        if (rich.content() != null) {
+            for (McpJsonRpc.ToolCallContent part : rich.content()) {
+                if (part != null && part.raw() != null) {
+                    bytes += part.raw().toString().getBytes(
+                            java.nio.charset.StandardCharsets.UTF_8).length;
+                }
+            }
+        }
+        return bytes;
     }
 
     private void auditPersonalCall(ToolDispatchContext context,
@@ -392,8 +868,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                                     + "\",\"source\":\"personal\"}")
                             .build());
         } catch (Exception e) {
-            log.warn("Failed to audit personal tool call: {}",
-                    e.getMessage());
+            log.warn("Failed to audit personal tool call");
         }
     }
 
@@ -413,8 +888,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                                     + "\"}")
                             .build());
         } catch (Exception e) {
-            log.warn("Failed to audit external tool call: {}",
-                    e.getMessage());
+            log.warn("Failed to audit external tool call");
         }
     }
 

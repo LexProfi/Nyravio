@@ -30,6 +30,8 @@ public interface PersonalToolServerRepository
     long countByTenantIdAndUserId(
             String tenantId, String userId);
 
+    long countByTenantId(String tenantId);
+
     boolean existsByTenantIdAndUserIdAndDisplayNameIgnoreCase(
             String tenantId, String userId, String displayName);
 

@@ -21,7 +21,13 @@ public sealed interface ToolCallResult {
     String toolName();
 
     record Success(String toolCallId, String toolName,
-                   String content) implements ToolCallResult {}
+                   String content,
+                   ai.evacortex.nyravio.toolserver.McpJsonRpc.ToolCallResult richContent)
+            implements ToolCallResult {
+        public Success(String toolCallId, String toolName, String content) {
+            this(toolCallId, toolName, content, null);
+        }
+    }
 
     record Failure(String toolCallId, String toolName,
                    String errorMessage) implements ToolCallResult {}

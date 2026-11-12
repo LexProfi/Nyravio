@@ -27,6 +27,10 @@ final class McpEndpointPolicy {
                 || uri.getRawUserInfo() != null || uri.getFragment() != null) {
             throw new IllegalArgumentException("Invalid MCP endpoint: must use http or https without credentials");
         }
+        if (!allowPrivateNetworks && !scheme.equalsIgnoreCase("https")) {
+            throw new IllegalArgumentException(
+                    "MCP endpoints require HTTPS unless private network mode is enabled");
+        }
         if (allowPrivateNetworks) {
             return uri; // explicit administrator opt-in for trusted LAN MCP providers
         }

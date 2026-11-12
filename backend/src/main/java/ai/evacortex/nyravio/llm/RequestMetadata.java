@@ -14,8 +14,15 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.identity.Role;
+
 public record RequestMetadata(
         String userId,
         String projectId,
-        String correlationId
-) {}
+        String correlationId,
+        Role role
+) {
+    public RequestMetadata(String userId, String projectId, String correlationId) {
+        this(userId, projectId, correlationId, Role.USER);
+    }
+}

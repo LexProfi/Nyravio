@@ -44,7 +44,7 @@ public class ToolApprovalController {
         TokenClaims claims = requireClaims(request);
 
         approvalService.submitDecision(
-                approvalId, body, claims.subject());
+                approvalId, body, claims.subject(), claims.tenantId());
 
         return ResponseEntity.noContent().build();
     }

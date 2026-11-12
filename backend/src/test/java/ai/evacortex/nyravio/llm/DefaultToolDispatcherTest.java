@@ -71,7 +71,7 @@ class DefaultToolDispatcherTest {
                     "test-tenant", "user-1", null, "corr-1", null);
 
     DefaultToolDispatcherTest() {
-        when(externalToolRegistry.resolveClient(any(), any()))
+        when(externalToolRegistry.resolveClient(any(), any(), any()))
                 .thenReturn(Optional.empty());
     }
 
@@ -323,7 +323,7 @@ class DefaultToolDispatcherTest {
     void externalToolDispatchedViaMcpSuccess() {
         McpClient mcpClient = mock(McpClient.class);
         when(externalToolRegistry.resolveClient(
-                eq("test-tenant"), eq("myserver")))
+                eq("test-tenant"), eq("user-1"), eq("myserver")))
                 .thenReturn(Optional.of(mcpClient));
 
         McpJsonRpc.ToolCallResult mcpResult =
@@ -351,7 +351,7 @@ class DefaultToolDispatcherTest {
     void externalToolReturnsError() {
         McpClient mcpClient = mock(McpClient.class);
         when(externalToolRegistry.resolveClient(
-                eq("test-tenant"), eq("myserver")))
+                eq("test-tenant"), eq("user-1"), eq("myserver")))
                 .thenReturn(Optional.of(mcpClient));
 
         McpJsonRpc.ToolCallResult mcpResult =
@@ -379,7 +379,7 @@ class DefaultToolDispatcherTest {
     void externalMcpErrorWithoutContentDoesNotEvictConnection() {
         McpClient mcpClient = mock(McpClient.class);
         when(externalToolRegistry.resolveClient(
-                eq("test-tenant"), eq("myserver")))
+                eq("test-tenant"), eq("user-1"), eq("myserver")))
                 .thenReturn(Optional.of(mcpClient));
         when(mcpClient.callTool(eq("search"), any()))
                 .thenReturn(CompletableFuture.completedFuture(
@@ -392,7 +392,7 @@ class DefaultToolDispatcherTest {
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .isEqualTo("External tool returned an error");
         verify(externalToolRegistry, never()).evict(
-                eq("test-tenant"), eq("myserver"));
+                eq("test-tenant"), eq("user-1"), eq("myserver"));
     }
 
     @Test
@@ -426,7 +426,7 @@ class DefaultToolDispatcherTest {
     void externalMcpResultIsBoundedBeforeModelContinuation() {
         McpClient mcpClient = mock(McpClient.class);
         when(externalToolRegistry.resolveClient(
-                eq("test-tenant"), eq("myserver")))
+                eq("test-tenant"), eq("user-1"), eq("myserver")))
                 .thenReturn(Optional.of(mcpClient));
         when(mcpClient.callTool(eq("search"), any()))
                 .thenReturn(CompletableFuture.completedFuture(
@@ -490,7 +490,7 @@ class DefaultToolDispatcherTest {
     void externalToolConnectionFailureReturnsFail() {
         McpClient mcpClient = mock(McpClient.class);
         when(externalToolRegistry.resolveClient(
-                eq("test-tenant"), eq("myserver")))
+                eq("test-tenant"), eq("user-1"), eq("myserver")))
                 .thenReturn(Optional.of(mcpClient));
 
         when(mcpClient.callTool(eq("search"), any()))
@@ -514,7 +514,7 @@ class DefaultToolDispatcherTest {
     void externalToolConnectionFailureEvictsCache() {
         McpClient mcpClient = mock(McpClient.class);
         when(externalToolRegistry.resolveClient(
-                eq("test-tenant"), eq("myserver")))
+                eq("test-tenant"), eq("user-1"), eq("myserver")))
                 .thenReturn(Optional.of(mcpClient));
 
         when(mcpClient.callTool(eq("search"), any()))
@@ -527,14 +527,14 @@ class DefaultToolDispatcherTest {
         dispatcher.dispatch(call, context).join();
 
         verify(externalToolRegistry).evict(
-                eq("test-tenant"), eq("myserver"));
+                eq("test-tenant"), eq("user-1"), eq("myserver"));
     }
 
     @Test
     void externalToolAuditLogged() {
         McpClient mcpClient = mock(McpClient.class);
         when(externalToolRegistry.resolveClient(
-                eq("test-tenant"), eq("myserver")))
+                eq("test-tenant"), eq("user-1"), eq("myserver")))
                 .thenReturn(Optional.of(mcpClient));
 
         McpJsonRpc.ToolCallResult mcpResult =
@@ -558,7 +558,7 @@ class DefaultToolDispatcherTest {
     void externalToolPreservesCallId() {
         McpClient mcpClient = mock(McpClient.class);
         when(externalToolRegistry.resolveClient(
-                eq("test-tenant"), eq("srv")))
+                eq("test-tenant"), eq("user-1"), eq("srv")))
                 .thenReturn(Optional.of(mcpClient));
 
         McpJsonRpc.ToolCallResult mcpResult =
@@ -583,7 +583,7 @@ class DefaultToolDispatcherTest {
     void externalToolMalformedArgumentsHandled() {
         McpClient mcpClient = mock(McpClient.class);
         when(externalToolRegistry.resolveClient(
-                eq("test-tenant"), eq("myserver")))
+                eq("test-tenant"), eq("user-1"), eq("myserver")))
                 .thenReturn(Optional.of(mcpClient));
 
         AccumulatedToolCall call = new AccumulatedToolCall(
@@ -650,7 +650,7 @@ class DefaultToolDispatcherTest {
     void externalToolContentConcatenated() {
         McpClient mcpClient = mock(McpClient.class);
         when(externalToolRegistry.resolveClient(
-                eq("test-tenant"), eq("myserver")))
+                eq("test-tenant"), eq("user-1"), eq("myserver")))
                 .thenReturn(Optional.of(mcpClient));
 
         McpJsonRpc.ToolCallResult mcpResult =

@@ -16,13 +16,17 @@ package ai.evacortex.nyravio.toolserver;
 
 import ai.evacortex.nyravio.llm.AuthStrategy;
 import jakarta.annotation.PreDestroy;
+import org.springframework.beans.factory.annotation.Autowired;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import org.springframework.scheduling.annotation.Scheduled;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
@@ -40,45 +44,145 @@ public class McpClientCache {
 
     private static final String SHA_256 = "SHA-256";
     private static final String NO_CREDENTIAL_HASH = "none";
-    static final int MAX_TOTAL_CLIENTS = 1000;
+    static final int MAX_TOTAL_CLIENTS = 128;
 
     private final ConcurrentHashMap<CacheKey, McpClient> cache =
             new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<CacheKey, Long> lastUsed =
+            new ConcurrentHashMap<>();
+    private final Object capacityLock = new Object();
+    private static final long IDLE_NANOS = TimeUnit.MINUTES.toNanos(10);
     private final ToolServerProperties properties;
     private final ObjectMapper objectMapper;
+    private final McpOAuthService oauthService;
+
+    @Autowired
+    public McpClientCache(ToolServerProperties properties,
+                          ObjectMapper objectMapper,
+                          McpOAuthService oauthService) {
+        this.properties = properties;
+        this.objectMapper = objectMapper;
+        this.oauthService = oauthService;
+    }
 
     public McpClientCache(ToolServerProperties properties,
                           ObjectMapper objectMapper) {
-        this.properties = properties;
-        this.objectMapper = objectMapper;
+        this(properties, objectMapper, null);
     }
 
     public McpClient getOrCreate(String tenantId,
                                  ToolServerConnection connection) {
-        CacheKey key = buildKey(tenantId, connection);
-        McpClient existing = cache.get(key);
-        if (existing != null) {
-            return existing;
-        }
-        return cache.computeIfAbsent(key, k -> {
-            if (cache.size() >= MAX_TOTAL_CLIENTS) {
-                throw new IllegalStateException(
-                        "MCP client cache limit reached ("
-                                + MAX_TOTAL_CLIENTS + ")");
-            }
-            return createClient(connection);
-        });
+        return getOrCreateScoped(tenantId, "SHARED", tenantId, connection);
     }
 
-    public void evict(String tenantId,
-                      ToolServerConnection connection) {
-        CacheKey key = buildKey(tenantId, connection);
-        McpClient removed = cache.remove(key);
-        if (removed != null) {
-            removed.close();
-            log.info("Evicted MCP client for server '{}' "
-                            + "(tenant={})",
-                    connection.displayName(), tenantId);
+    public McpClient getOrCreatePersonal(String tenantId, String userId,
+                                         ToolServerConnection connection) {
+        if (userId == null || userId.isBlank()) {
+            throw new IllegalArgumentException("Personal MCP owner required");
+        }
+        if (connection.auth() != null
+                && connection.auth().strategy() == AuthStrategy.MCP_OAUTH) {
+            if (oauthService == null) {
+                throw new IllegalStateException("MCP OAuth is unavailable");
+            }
+            String token = oauthService.accessToken(
+                    tenantId, userId, connection.id(), connection.endpoint());
+            connection = new ToolServerConnection(
+                    connection.id(), connection.displayName(),
+                    connection.protocol(), connection.endpoint(),
+                    new ToolServerAuth(AuthStrategy.BEARER_TOKEN, token, null),
+                    connection.enabled(), connection.description(),
+                    connection.writeActionDefault(), connection.accessGroups(),
+                    connection.createdAt(), connection.updatedAt(),
+                    connection.lastModifiedBy(), connection.healthStatus(),
+                    connection.lastHealthCheck());
+        }
+        return getOrCreateScoped(tenantId, "PERSONAL", userId, connection);
+    }
+
+    /** One-off verification client; never closes an active cached session. */
+    public McpClient createPersonalClient(String tenantId, String userId,
+                                          ToolServerConnection connection) {
+        if (connection.auth() != null
+                && connection.auth().strategy() == AuthStrategy.MCP_OAUTH) {
+            if (oauthService == null) {
+                throw new IllegalStateException("MCP OAuth is unavailable");
+            }
+            String token = oauthService.accessToken(
+                    tenantId, userId, connection.id(), connection.endpoint());
+            connection = new ToolServerConnection(
+                    connection.id(), connection.displayName(),
+                    connection.protocol(), connection.endpoint(),
+                    new ToolServerAuth(AuthStrategy.BEARER_TOKEN, token, null),
+                    connection.enabled(), connection.description(),
+                    connection.writeActionDefault(), connection.accessGroups(),
+                    connection.createdAt(), connection.updatedAt(),
+                    connection.lastModifiedBy(), connection.healthStatus(),
+                    connection.lastHealthCheck());
+        }
+        return createClient(connection);
+    }
+
+    private McpClient getOrCreateScoped(String tenantId, String ownerType,
+                                        String ownerId,
+                                        ToolServerConnection connection) {
+        if (connection.auth() != null
+                && connection.auth().strategy() == AuthStrategy.MCP_OAUTH) {
+            throw new IllegalStateException("MCP OAuth token was not resolved for this owner");
+        }
+        CacheKey key = buildKey(tenantId, ownerType, ownerId, connection);
+        synchronized (capacityLock) {
+            McpClient existing = cache.get(key);
+            if (existing != null) {
+                lastUsed.put(key, System.nanoTime());
+                return existing;
+            }
+            if (cache.size() >= MAX_TOTAL_CLIENTS) {
+                // Never evict an actively used client just to admit a new
+                // connection. A bounded cache may refuse under saturation.
+                long now = System.nanoTime();
+                CacheKey victim = lastUsed.entrySet().stream()
+                        .filter(e -> now - e.getValue() >= IDLE_NANOS)
+                        .filter(e -> cache.containsKey(e.getKey())
+                                && !cache.get(e.getKey()).hasActiveOperations())
+                        .min(Comparator.comparingLong(Map.Entry::getValue))
+                        .map(Map.Entry::getKey).orElse(null);
+                if (victim != null) {
+                    closeEntry(victim);
+                }
+                if (cache.size() >= MAX_TOTAL_CLIENTS) {
+                    throw new IllegalStateException(
+                            "MCP client capacity exhausted; retry after an idle connection expires");
+                }
+            }
+            McpClient client = createClient(connection);
+            cache.put(key, client);
+            lastUsed.put(key, System.nanoTime());
+            return client;
+        }
+    }
+
+    public void evict(String tenantId, ToolServerConnection connection) {
+        evictConnection(tenantId, "SHARED", tenantId, connection.id());
+    }
+
+    public void evictPersonal(String tenantId, String userId,
+                              String connectionId) {
+        evictConnection(tenantId, "PERSONAL", userId, connectionId);
+    }
+
+    private void evictConnection(String tenantId, String ownerType,
+                                 String ownerId, String connectionId) {
+        if (connectionId == null) {
+            return;
+        }
+        for (CacheKey key : cache.keySet()) {
+            if (key.tenantId().equals(tenantId)
+                    && key.ownerType().equals(ownerType)
+                    && key.ownerId().equals(ownerId)
+                    && connectionId.equals(key.connectionId())) {
+                closeEntry(key);
+            }
         }
     }
 
@@ -90,10 +194,7 @@ public class McpClientCache {
             }
         });
         for (CacheKey key : keysToRemove) {
-            McpClient removed = cache.remove(key);
-            if (removed != null) {
-                removed.close();
-            }
+            closeEntry(key);
         }
         if (!keysToRemove.isEmpty()) {
             log.info("Evicted {} MCP client(s) for tenant={}",
@@ -106,6 +207,7 @@ public class McpClientCache {
         int count = cache.size();
         cache.values().forEach(McpClient::close);
         cache.clear();
+        lastUsed.clear();
         if (count > 0) {
             log.info("Shutdown: closed {} MCP client(s)", count);
         }
@@ -115,18 +217,41 @@ public class McpClientCache {
         return cache.size();
     }
 
+    private void closeEntry(CacheKey key) {
+        synchronized (capacityLock) {
+            McpClient removed = cache.remove(key);
+            lastUsed.remove(key);
+            if (removed != null) {
+                removed.close();
+            }
+        }
+    }
+
+    @Scheduled(fixedDelay = 60_000)
+    void evictIdleClients() {
+        long now = System.nanoTime();
+        synchronized (capacityLock) {
+            for (Map.Entry<CacheKey, Long> entry : lastUsed.entrySet()) {
+                McpClient client = cache.get(entry.getKey());
+                if (now - entry.getValue() >= IDLE_NANOS
+                        && client != null && !client.hasActiveOperations()) {
+                    closeEntry(entry.getKey());
+                }
+            }
+        }
+    }
+
     McpClient createClient(
             ToolServerConnection connection) {
         validateEndpoint(connection.endpoint());
 
-        HttpClient httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(
-                        properties.connectTimeoutSeconds()))
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
+        // DNS resolution and filtering happen inside the HTTP connector.
+        McpPinnedHttpClient pinned = new McpPinnedHttpClient(
+                connection.endpoint(), properties.allowPrivateNetworks(),
+                Duration.ofSeconds(properties.connectTimeoutSeconds()));
 
         McpTransport transport = new McpTransport(
-                httpClient,
+                pinned,
                 connection.endpoint(),
                 connection.auth(),
                 objectMapper,
@@ -145,13 +270,17 @@ public class McpClientCache {
         McpEndpointPolicy.validate(endpoint, properties.allowPrivateNetworks());
     }
 
-    private CacheKey buildKey(String tenantId,
-                              ToolServerConnection connection) {
+    private CacheKey buildKey(String tenantId, String ownerType,
+                              String ownerId, ToolServerConnection connection) {
         String normalizedEndpoint = normalizeEndpoint(
                 connection.endpoint());
         String credentialHash = hashCredential(connection.auth());
-        return new CacheKey(tenantId, normalizedEndpoint,
-                credentialHash);
+        return new CacheKey(tenantId, ownerType, ownerId, connection.id(),
+                connection.updatedAt() != null
+                        ? connection.updatedAt().toEpochMilli() : 0L,
+                normalizedEndpoint, credentialHash,
+                connection.auth() == null ? "NONE" : String.valueOf(connection.auth().strategy()),
+                connection.auth() == null ? "" : String.valueOf(connection.auth().headerName()));
     }
 
     static String normalizeEndpoint(String endpoint) {
@@ -197,6 +326,8 @@ public class McpClientCache {
         }
     }
 
-    record CacheKey(String tenantId, String normalizedEndpoint,
-                    String credentialHash) {}
+    record CacheKey(String tenantId, String ownerType, String ownerId,
+                    String connectionId, long configurationVersion,
+                    String normalizedEndpoint, String credentialHash,
+                    String authStrategy, String authHeaderName) {}
 }

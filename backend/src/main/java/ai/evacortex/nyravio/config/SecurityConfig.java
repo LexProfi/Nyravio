@@ -59,6 +59,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/mfa/verify").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/password-reset/request", "/api/auth/password-reset/confirm").permitAll()
                         .requestMatchers("/api/auth/sso/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/mcp-oauth/callback").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/setup").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/setup/status").permitAll()
                         .requestMatchers(HttpMethod.GET, "/health/**", "/actuator/health/**", "/actuator/prometheus").permitAll()

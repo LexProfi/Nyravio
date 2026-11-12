@@ -88,6 +88,21 @@ class ToolApprovalServiceTest {
 
         verify(trustService).grantSessionTrust(
                 "conv-1", "personal::Gmail::send_email");
+        verify(trustService).grantPersistentTrust(
+                "t1", "user-1", "personal::Gmail::send_email", TrustLevel.SESSION);
+    }
+
+    @Test
+    void optionalTrustStorageFailureDoesNotStrandCommittedApproval() {
+        var handle = service.requestApproval(testRequest());
+        org.mockito.Mockito.doThrow(new IllegalStateException("storage unavailable"))
+                .when(trustService).grantPersistentTrust(
+                        "t1", "user-1", "personal::Gmail::send_email", TrustLevel.SESSION);
+        service.submitDecision(handle.approvalId(),
+                new ApprovalDecisionRequest(
+                        ApprovalDecision.APPROVED, TrustLevel.SESSION),
+                "user-1");
+        assertThat(handle.future()).isCompletedWithValue(ApprovalDecision.APPROVED);
     }
 
     @Test
@@ -120,6 +135,20 @@ class ToolApprovalServiceTest {
     }
 
     @Test
+    void approvalDecisionRejectsOtherTenantEvenForMatchingUser() {
+        var handle = service.requestApproval(testRequest());
+
+        assertThatThrownBy(() ->
+                service.submitDecision(handle.approvalId(),
+                        new ApprovalDecisionRequest(
+                                ApprovalDecision.APPROVED, TrustLevel.ALWAYS),
+                        "user-1", "other-tenant"))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(handle.future()).isNotDone();
+        org.mockito.Mockito.verifyNoInteractions(trustService);
+    }
+
+    @Test
     void submitDecisionWrongUserThrows() {
         var handle = service.requestApproval(testRequest());
 
@@ -132,6 +161,35 @@ class ToolApprovalServiceTest {
                 .hasMessageContaining("does not own");
 
         assertThat(handle.future()).isNotDone();
+    }
+
+    @Test
+    void cancellationMakesLateApprovalImpossible() {
+        var handle = service.requestApproval(testRequest());
+        service.cancelApproval(handle.approvalId());
+        assertThat(handle.future().join()).isEqualTo(ApprovalDecision.CANCELLED);
+
+        assertThatThrownBy(() -> service.submitDecision(
+                handle.approvalId(),
+                new ApprovalDecisionRequest(ApprovalDecision.APPROVED,
+                        TrustLevel.ALWAYS), "user-1"))
+                .isInstanceOf(IllegalArgumentException.class);
+        org.mockito.Mockito.verifyNoInteractions(trustService);
+    }
+
+    @Test
+    void sharedApprovalDoesNotGrantPersistentPersonalTrust() {
+        ApprovalRequest shared = new ApprovalRequest(
+                null, "conv-shared", "t1", "user-1",
+                "shared::write", null, "{}", "shared", false);
+        var handle = service.requestApproval(shared);
+        service.submitDecision(handle.approvalId(),
+                new ApprovalDecisionRequest(
+                        ApprovalDecision.APPROVED, TrustLevel.ALWAYS),
+                "user-1");
+
+        assertThat(handle.future().join()).isEqualTo(ApprovalDecision.APPROVED);
+        org.mockito.Mockito.verifyNoInteractions(trustService);
     }
 
     @Test

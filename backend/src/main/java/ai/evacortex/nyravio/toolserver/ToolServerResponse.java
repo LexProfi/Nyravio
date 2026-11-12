@@ -66,9 +66,8 @@ public record ToolServerResponse(
         if (credential == null || credential.isEmpty()) {
             return null;
         }
-        if (credential.length() <= 4) {
-            return "***";
-        }
-        return "***" + credential.substring(credential.length() - 4);
+        // Never reveal token suffixes, even to an administrator: four
+        // characters may be sufficient to identify or correlate a token.
+        return "***";
     }
 }

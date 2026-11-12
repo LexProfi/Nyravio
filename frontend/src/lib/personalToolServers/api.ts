@@ -55,3 +55,14 @@ export function verifyPersonalToolServer(id: string): Promise<ConnectionVerifyRe
 export function discoverPersonalToolServerTools(id: string): Promise<ToolDiscoveryResponse> {
 	return api.post<ToolDiscoveryResponse>(`${BASE}/${encodeURIComponent(id)}/discover`);
 }
+
+export interface McpOAuthStartResponse {
+	authorizationUrl: string;
+	issuer: string;
+}
+
+export function startMcpOAuth(id: string): Promise<McpOAuthStartResponse> {
+	return api.post<McpOAuthStartResponse>(
+		`/api/user/mcp-oauth/${encodeURIComponent(id)}/start`
+	);
+}

@@ -16,6 +16,9 @@ package ai.evacortex.nyravio.llm;
 
 import ai.evacortex.nyravio.agent.AgentOrchestrationConfig;
 import ai.evacortex.nyravio.agent.AgentTaskOrchestrator;
+import ai.evacortex.nyravio.identity.Role;
+import ai.evacortex.nyravio.model.ModelNotFoundException;
+import ai.evacortex.nyravio.model.ModelService;
 import ai.evacortex.nyravio.model.ModelRepository;
 import ai.evacortex.nyravio.model.RegisteredModel;
 import ai.evacortex.nyravio.tenant.TenantContext;
@@ -25,7 +28,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
@@ -45,7 +47,6 @@ public class CompletionService {
 
     private static final Logger log = LoggerFactory.getLogger(CompletionService.class);
     private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(5);
-    private static final int ERROR_BODY_LIMIT = 2048;
 
     private final ProviderCatalogueService catalogueService;
     private final LlmRouter router;
@@ -56,6 +57,7 @@ public class CompletionService {
     private final AgentTaskOrchestrator agentOrchestrator;
     private final AgentOrchestrationConfig agentConfig;
     private final ModelRepository modelRepository;
+    private final ModelService modelService;
     private final HttpClient httpClient;
 
     @Autowired
@@ -67,7 +69,8 @@ public class CompletionService {
                              ToolLoopOrchestrator orchestrator,
                              AgentTaskOrchestrator agentOrchestrator,
                              AgentOrchestrationConfig agentConfig,
-                             ModelRepository modelRepository) {
+                             ModelRepository modelRepository,
+                             ModelService modelService) {
         this.catalogueService = catalogueService;
         this.router = router;
         this.adapters = adapterList != null
@@ -80,11 +83,27 @@ public class CompletionService {
         this.agentOrchestrator = agentOrchestrator;
         this.agentConfig = agentConfig;
         this.modelRepository = modelRepository;
+        this.modelService = modelService;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
                 .build();
         log.info("CompletionService initialized with {} adapter(s): {}",
                 adapters.size(), adapters.keySet());
+    }
+
+    // Kept for legacy manually-instantiated tests and callers.
+    public CompletionService(ProviderCatalogueService catalogueService,
+                             LlmRouter router,
+                             List<LlmAdapter> adapterList,
+                             ProviderAuthenticator authenticator,
+                             PromptPipeline pipeline,
+                             ToolLoopOrchestrator orchestrator,
+                             AgentTaskOrchestrator agentOrchestrator,
+                             AgentOrchestrationConfig agentConfig,
+                             ModelRepository modelRepository) {
+        this(catalogueService, router, adapterList, authenticator,
+                pipeline, orchestrator, agentOrchestrator, agentConfig,
+                modelRepository, (ModelService) null);
     }
 
     CompletionService(ProviderCatalogueService catalogueService,
@@ -109,6 +128,7 @@ public class CompletionService {
         this.agentOrchestrator = agentOrchestrator;
         this.agentConfig = agentConfig;
         this.modelRepository = modelRepository;
+        this.modelService = null;
         this.httpClient = httpClient;
         log.info("CompletionService initialized with {} adapter(s): {}",
                 adapters.size(), adapters.keySet());
@@ -183,16 +203,17 @@ public class CompletionService {
                         HttpResponse.BodyHandlers.ofInputStream());
 
                 if (response.statusCode() >= 400) {
-                    String errorBody = readErrorBody(response.body());
-                    log.warn("Provider HTTP {} for {} connection {}: {}",
-                            response.statusCode(),
-                            route.connection().providerType(),
-                            route.connection().connectionIndex(),
-                            errorBody);
-                    String detail = extractProviderErrorDetail(
-                            response.statusCode(), errorBody);
+                    // Never write provider error bodies to logs or SSE.
+                    // A provider may echo confidential prompts or credentials.
+                    try (InputStream rejectedBody = response.body()) {
+                        log.warn("Provider HTTP {} for {} connection {}",
+                                response.statusCode(),
+                                route.connection().providerType(),
+                                route.connection().connectionIndex());
+                    }
                     return Flux.just(new StreamEvent.FinishEvent(
-                            FinishReason.ERROR, detail));
+                            FinishReason.ERROR, extractProviderErrorDetail(
+                                    response.statusCode())));
                 }
 
                 return adapter.translateStream(route, response.body());
@@ -205,10 +226,9 @@ public class CompletionService {
                         FinishReason.ERROR,
                         "Model provider is currently unavailable"));
             } catch (IOException e) {
-                log.warn("Provider dispatch failed for {} connection {}: {}",
+                log.warn("Provider dispatch failed for {} connection {}",
                         route.connection().providerType(),
-                        route.connection().connectionIndex(),
-                        e.getMessage());
+                        route.connection().connectionIndex());
                 return Flux.just(new StreamEvent.FinishEvent(
                         FinishReason.ERROR,
                         "Model provider is currently unavailable"));
@@ -221,48 +241,64 @@ public class CompletionService {
             List<ProviderConnection> catalogue,
             String tenantId) {
         String modelId = request.modelIdentifier();
-        if (modelId == null || modelId.isBlank()) {
-            return request;
-        }
-        if (modelRepository == null) {
-            return request;
+        if (modelId == null || modelId.isBlank() || modelRepository == null) {
+            return withoutUntrustedRouting(request);
         }
 
-        // Try to find as registered model by ID
-        Optional<RegisteredModel> registered =
+        // If a tenant uses the registered-model catalogue, raw provider
+        // identifiers are not an authorization bypass. An apparently unknown
+        // ID must fail closed rather than select an arbitrary enabled route.
+        RequestMetadata principal = request.metadata();
+        List<RegisteredModel> tenantModels =
+                modelRepository.findAllByTenantIdAndDeletedFalse(tenantId);
+        if (tenantModels.isEmpty()) {
+            return withoutUntrustedRouting(request);
+        }
+        if (modelService == null || principal == null
+                || principal.userId() == null || principal.userId().isBlank()) {
+            throw new ModelNotFoundException();
+        }
+        Role role = principal.role() != null ? principal.role() : Role.USER;
+        Optional<RegisteredModel> byId =
                 modelRepository.findByIdAndTenantId(modelId, tenantId);
-        if (registered.isEmpty()) {
-            // Also try by baseModelId for backwards compatibility
-            registered = modelRepository
-                    .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
-                            tenantId, modelId);
+        RegisteredModel model;
+        if (byId.isPresent()) {
+            // getModel checks deleted and all PRIVATE/GROUP/OPERATOR policies.
+            model = modelService.getModel(
+                    modelId, tenantId, principal.userId(), role);
+        } else {
+            // A baseModelId may be shared by several registered records.
+            // Choose only among this user's visible records, never the
+            // globally first (possibly private) registered model.
+            model = modelService.listModels(
+                            tenantId, principal.userId(), role).stream()
+                    .filter(candidate -> modelId.equals(candidate.getBaseModelId()))
+                    .findFirst()
+                    .orElseThrow(ModelNotFoundException::new);
         }
-        if (registered.isEmpty()) {
-            return request;
-        }
-
-        RegisteredModel model = registered.get();
         String baseModelId = model.getBaseModelId() != null
                 ? model.getBaseModelId() : modelId;
 
         // Build authoritative routing hints from model's provider connection
-        RoutingHints hints = request.routingHints();
+        RoutingHints hints = null;
         if (model.getProviderConnectionId() != null) {
             try {
                 int connectionIndex =
                         Integer.parseInt(model.getProviderConnectionId());
                 ProviderConnection matched = catalogue.stream()
+                        .filter(ProviderConnection::enabled)
                         .filter(c -> c.connectionIndex() == connectionIndex)
                         .findFirst()
                         .orElse(null);
                 if (matched != null) {
                     hints = new RoutingHints(
                             connectionIndex, matched.providerType(),
-                            hints != null && hints.localFirst(),
-                            hints == null || hints.supportsStreaming());
+                            false, true);
+                } else {
+                    throw new NoProviderConfiguredException(baseModelId);
                 }
-            } catch (NumberFormatException ignored) {
-                // providerConnectionId is not a numeric index
+            } catch (NumberFormatException invalidConnection) {
+                throw new NoProviderConfiguredException(baseModelId);
             }
         }
 
@@ -278,9 +314,22 @@ public class CompletionService {
                 request.tools(),
                 request.responseFormat(),
                 request.thinkingBudget(),
-                hints != null ? hints : request.routingHints(),
+                hints,
                 request.metadata(),
                 java.util.Map.copyOf(safeAux));
+    }
+
+    private static ChatCompletionRequest withoutUntrustedRouting(
+            ChatCompletionRequest request) {
+        if (request.routingHints() == null) {
+            return request;
+        }
+        return new ChatCompletionRequest(
+                request.modelIdentifier(), request.messages(), request.streaming(),
+                request.samplingParameters(), request.maxOutputTokens(),
+                request.tools(), request.responseFormat(),
+                request.thinkingBudget(), null, request.metadata(),
+                request.auxiliaryFields());
     }
 
     private static boolean isAgentMode(ChatCompletionRequest request) {
@@ -305,7 +354,12 @@ public class CompletionService {
                 request.tools() == null ? java.util.Set.of()
                         : request.tools().stream()
                                 .map(ToolDefinition::name)
-                                .collect(java.util.stream.Collectors.toUnmodifiableSet()));
+                                .collect(java.util.stream.Collectors.toUnmodifiableSet()),
+                null,
+                request.auxiliaryFields() != null
+                        && request.auxiliaryFields().containsKey("nyravio.request_id")
+                        ? request.auxiliaryFields().get("nyravio.request_id")
+                        : route.correlationId());
     }
 
     private void applyCustomHeaders(HttpRequest.Builder builder,
@@ -316,12 +370,7 @@ public class CompletionService {
         }
     }
 
-    private String extractProviderErrorDetail(int statusCode,
-                                                String errorBody) {
-        String parsed = parseProviderMessage(errorBody);
-        if (parsed != null) {
-            return parsed;
-        }
+    private String extractProviderErrorDetail(int statusCode) {
         return switch (statusCode) {
             case 401 -> "Authentication failed — check your API key";
             case 402 -> "Insufficient credits or payment required";
@@ -333,38 +382,4 @@ public class CompletionService {
         };
     }
 
-    private String parseProviderMessage(String errorBody) {
-        if (errorBody == null || errorBody.isBlank()) {
-            return null;
-        }
-        String extracted = extractJsonStringField(errorBody, "message");
-        return (extracted != null && !extracted.isBlank()) ? extracted : null;
-    }
-
-    private String extractJsonStringField(String json, String field) {
-        String key = "\"" + field + "\"";
-        int idx = json.indexOf(key);
-        if (idx < 0) return null;
-        int colon = json.indexOf(':', idx + key.length());
-        if (colon < 0) return null;
-        int quote = json.indexOf('"', colon + 1);
-        if (quote < 0) return null;
-        int end = quote + 1;
-        while (end < json.length()) {
-            char c = json.charAt(end);
-            if (c == '"') return json.substring(quote + 1, end);
-            if (c == '\\') end++; // skip escaped char
-            end++;
-        }
-        return null;
-    }
-
-    private String readErrorBody(InputStream body) {
-        try (body) {
-            byte[] bytes = body.readNBytes(ERROR_BODY_LIMIT);
-            return new String(bytes, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            return "(could not read error body)";
-        }
-    }
 }

@@ -68,10 +68,14 @@ public class ToolServerAdminService {
             String tenantId, String userId,
             ToolServerRequest request) {
 
+        List<ToolServerConnection> catalogue =
+                new ArrayList<>(catalogueService.getCatalogue());
+        String displayName = validatedDisplayName(request.displayName(),
+                catalogue, null);
         Instant now = Instant.now();
         ToolServerConnection connection = new ToolServerConnection(
                 UUID.randomUUID().toString(),
-                request.displayName(),
+                displayName,
                 request.protocol(),
                 request.endpoint(),
                 buildAuth(request),
@@ -82,8 +86,6 @@ public class ToolServerAdminService {
                 now, now, userId,
                 HealthStatus.UNKNOWN, null);
 
-        List<ToolServerConnection> catalogue =
-                new ArrayList<>(catalogueService.getCatalogue());
         catalogue.add(connection);
         catalogueService.saveCatalogue(catalogue, userId);
 
@@ -109,13 +111,26 @@ public class ToolServerAdminService {
         int index = findIndex(catalogue, serverId);
 
         ToolServerConnection existing = catalogue.get(index);
+        String displayName = validatedDisplayName(
+                request.displayName(), catalogue, serverId);
         Instant now = Instant.now();
+        // An omitted credential means "keep existing" only when the
+        // authentication mode remains unchanged. Switching modes always
+        // invalidates the previous secret.
+        ToolServerAuth requestedAuth = buildAuth(request);
+        ToolServerAuth retainedAuth =
+                existing.auth() != null
+                        && existing.auth().strategy() == requestedAuth.strategy()
+                        && requestedAuth.strategy() != AuthStrategy.NONE
+                        && requestedAuth.credential() == null
+                    ? existing.auth()
+                    : requestedAuth;
         ToolServerConnection updated = new ToolServerConnection(
                 existing.id(),
-                request.displayName(),
+                displayName,
                 request.protocol(),
                 request.endpoint(),
-                buildAuth(request),
+                retainedAuth,
                 request.enabled(),
                 request.description(),
                 request.writeActionDefault(),
@@ -318,6 +333,33 @@ public class ToolServerAdminService {
                 conn.lastHealthCheck(), 0, null);
     }
 
+    /**
+     * Shared MCP prefixes are identifiers in tool-call routing. A duplicate
+     * or a personal-namespace alias would make authorization ambiguous.
+     */
+    private static String validatedDisplayName(
+            String candidate, List<ToolServerConnection> catalogue,
+            String replacingId) {
+        if (candidate == null || candidate.isBlank()) {
+            throw new IllegalArgumentException("MCP server name is required");
+        }
+        String display = candidate.strip();
+        if (display.length() > 100
+                || display.equalsIgnoreCase("personal")
+                || display.toLowerCase(java.util.Locale.ROOT).startsWith("personal::")
+                || display.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("Invalid or reserved MCP server name");
+        }
+        for (ToolServerConnection current : catalogue) {
+            if ((replacingId == null || !replacingId.equals(current.id()))
+                    && current.displayName() != null
+                    && current.displayName().strip().equalsIgnoreCase(display)) {
+                throw new IllegalArgumentException("MCP server name already exists");
+            }
+        }
+        return display;
+    }
+
     private int findIndex(List<ToolServerConnection> catalogue,
                           String serverId) {
         for (int i = 0; i < catalogue.size(); i++) {
@@ -330,9 +372,13 @@ public class ToolServerAdminService {
 
     private static ToolServerAuth buildAuth(
             ToolServerRequest request) {
+        if (request.authStrategy() == AuthStrategy.MCP_OAUTH) {
+            throw new IllegalArgumentException(
+                    "OAuth 2.1 authorization is per-user; use a personal MCP connection");
+        }
         return new ToolServerAuth(
                 request.authStrategy(),
-                request.authCredential(),
+                request.authStrategy() == AuthStrategy.NONE ? null : request.authCredential(),
                 request.authHeaderName());
     }
 
@@ -346,16 +392,13 @@ public class ToolServerAdminService {
                     .resourceId(serverId)
                     .build());
         } catch (Exception e) {
-            log.warn("Failed to audit verify for server {}: {}",
-                    serverId, e.getMessage());
+            log.warn("Failed to audit verify for server {}", serverId);
         }
     }
 
     private static String extractMessage(Exception e) {
-        Throwable cause = e.getCause();
-        if (cause != null) {
-            return cause.getMessage();
-        }
-        return e.getMessage();
+        // Remote diagnostics can echo bearer tokens, endpoint URLs or stack
+        // traces; never reflect them into API responses.
+        return "MCP connection failed; inspect server-side diagnostics";
     }
 }

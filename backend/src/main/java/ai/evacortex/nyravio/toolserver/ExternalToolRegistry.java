@@ -16,11 +16,14 @@ package ai.evacortex.nyravio.toolserver;
 
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.llm.ToolNameRouter;
+import ai.evacortex.nyravio.group.GroupMemberRepository;
+import ai.evacortex.nyravio.tenant.TenantContext;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -35,24 +38,39 @@ public class ExternalToolRegistry {
     private final ToolServerCatalogueService catalogueService;
     private final McpClientCache clientCache;
     private final ToolServerProperties properties;
+    private final GroupMemberRepository groupMembers;
+
+    @Autowired
+    public ExternalToolRegistry(
+            ToolServerCatalogueService catalogueService,
+            McpClientCache clientCache,
+            ToolServerProperties properties,
+            GroupMemberRepository groupMembers) {
+        this.catalogueService = catalogueService;
+        this.clientCache = clientCache;
+        this.properties = properties;
+        this.groupMembers = groupMembers;
+    }
 
     public ExternalToolRegistry(
             ToolServerCatalogueService catalogueService,
             McpClientCache clientCache,
             ToolServerProperties properties) {
-        this.catalogueService = catalogueService;
-        this.clientCache = clientCache;
-        this.properties = properties;
+        this(catalogueService, clientCache, properties, null);
+    }
+
+    public List<ToolDefinition> getToolDefinitions(String tenantId) {
+        return getToolDefinitions(tenantId, null);
     }
 
     public List<ToolDefinition> getToolDefinitions(
-            String tenantId) {
+            String tenantId, String userId) {
         List<ToolServerConnection> servers;
         try {
-            servers = catalogueService.getCatalogue();
+            servers = loadCatalogue(tenantId);
         } catch (Exception e) {
             log.warn("Failed to read tool server catalogue "
-                    + "(tenant={}): {}", tenantId, e.getMessage());
+                    + "(tenant={})", tenantId);
             return Collections.emptyList();
         }
 
@@ -63,6 +81,9 @@ public class ExternalToolRegistry {
                 continue;
             }
             if (server.protocol() != ToolServerProtocol.STRUCTURED) {
+                continue;
+            }
+            if (!canAccess(server, tenantId, userId)) {
                 continue;
             }
             if (server.displayName() == null
@@ -77,13 +98,19 @@ public class ExternalToolRegistry {
 
     public Optional<McpClient> resolveClient(String tenantId,
                                              String serverPrefix) {
+        return resolveClient(tenantId, null, serverPrefix);
+    }
+
+    public Optional<McpClient> resolveClient(String tenantId,
+                                             String userId,
+                                             String serverPrefix) {
         List<ToolServerConnection> servers;
         try {
-            servers = catalogueService.getCatalogue();
+            servers = loadCatalogue(tenantId);
         } catch (Exception e) {
             log.warn("Failed to read tool server catalogue "
-                    + "for dispatch (tenant={}): {}",
-                    tenantId, e.getMessage());
+                    + "for dispatch (tenant={})",
+                    tenantId);
             return Optional.empty();
         }
 
@@ -91,6 +118,7 @@ public class ExternalToolRegistry {
                 .filter(s -> s.displayName() != null
                         && s.displayName().equals(serverPrefix)
                         && s.enabled()
+                        && canAccess(s, tenantId, userId)
                         && s.protocol()
                                 == ToolServerProtocol.STRUCTURED)
                 .findFirst();
@@ -106,8 +134,8 @@ public class ExternalToolRegistry {
             return Optional.of(client);
         } catch (Exception e) {
             log.warn("Failed to resolve MCP client for server "
-                            + "'{}' (tenant={}): {}",
-                    serverPrefix, tenantId, e.getMessage());
+                            + "'{}' (tenant={})",
+                    serverPrefix, tenantId);
             clientCache.evict(tenantId, server.get());
             return Optional.empty();
         }
@@ -116,7 +144,7 @@ public class ExternalToolRegistry {
     public void evict(String tenantId, String serverPrefix) {
         try {
             List<ToolServerConnection> servers =
-                    catalogueService.getCatalogue();
+                    loadCatalogue(tenantId);
             servers.stream()
                     .filter(s -> s.displayName() != null
                             && s.displayName().equals(serverPrefix))
@@ -125,8 +153,63 @@ public class ExternalToolRegistry {
                             clientCache.evict(tenantId, conn));
         } catch (Exception e) {
             log.warn("Failed to evict MCP client for server '{}' "
-                            + "(tenant={}): {}",
-                    serverPrefix, tenantId, e.getMessage());
+                            + "(tenant={})",
+                    serverPrefix, tenantId);
+        }
+    }
+
+    /** Resolves only servers visible to this user at the moment of invocation. */
+    public Optional<ToolServerConnection> findAuthorizedServer(
+            String tenantId, String userId, String serverPrefix) {
+        try {
+            return loadCatalogue(tenantId).stream()
+                    .filter(server -> server.enabled()
+                            && server.protocol() == ToolServerProtocol.STRUCTURED)
+                    .filter(server -> serverPrefix.equals(server.displayName()))
+                    .filter(server -> canAccess(server, tenantId, userId))
+                    .findFirst();
+        } catch (RuntimeException e) {
+            log.warn("Shared MCP policy lookup failed (tenant={})",
+                    tenantId);
+            return Optional.empty();
+        }
+    }
+
+    private List<ToolServerConnection> loadCatalogue(String tenantId) {
+        String previous = TenantContext.get();
+        if (previous != null && !previous.equals(tenantId)) {
+            throw new IllegalStateException("Cross-tenant catalogue access");
+        }
+        if (previous == null) {
+            TenantContext.set(tenantId);
+        }
+        try {
+            return catalogueService.getCatalogue();
+        } finally {
+            if (previous == null) {
+                TenantContext.clear();
+            }
+        }
+    }
+
+    private boolean canAccess(ToolServerConnection server,
+                              String tenantId, String userId) {
+        List<String> required = server.accessGroups();
+        if (required == null || required.isEmpty()) {
+            return true;
+        }
+        if (userId == null || userId.isBlank() || groupMembers == null) {
+            return false;
+        }
+        try {
+            List<String> memberships = groupMembers
+                    .findGroupIdsByUserIdAndTenantId(userId, tenantId);
+            return memberships != null
+                    && memberships.stream().anyMatch(required::contains);
+        } catch (RuntimeException accessFailure) {
+            log.warn("Unable to verify MCP access groups (tenant={})",
+                    tenantId);
+            return false;
         }
     }
 
@@ -162,9 +245,8 @@ public class ExternalToolRegistry {
             }
         } catch (Exception e) {
             log.warn("Failed to discover tools from server '{}' "
-                            + "(tenant={}): {}",
-                    server.displayName(), tenantId,
-                    e.getMessage());
+                            + "(tenant={})",
+                    server.displayName(), tenantId);
             clientCache.evict(tenantId, server);
         }
     }

@@ -23,6 +23,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.llm.AuthStrategy;
+import ai.evacortex.nyravio.group.GroupMemberRepository;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import java.util.Collections;
 import java.util.List;
@@ -77,6 +78,27 @@ class ExternalToolRegistryTest {
         when(client.isInitialized()).thenReturn(true);
         when(client.getCachedTools()).thenReturn(tools);
         return client;
+    }
+
+    @Test
+    void accessGroupsDenyUnlistedUserBeforeConnecting() {
+        GroupMemberRepository memberships = mock(GroupMemberRepository.class);
+        ExternalToolRegistry secured = new ExternalToolRegistry(
+                catalogueService, clientCache, PROPERTIES, memberships);
+        ToolServerConnection restricted = new ToolServerConnection(
+                "restricted-id", "Restricted", ToolServerProtocol.STRUCTURED,
+                "https://example.org/mcp",
+                new ToolServerAuth(AuthStrategy.NONE, null, null),
+                true, null, WriteActionDefault.REQUIRE_CONFIRMATION,
+                List.of("approved-group"), null, null, null, null, null);
+        when(catalogueService.getCatalogue()).thenReturn(List.of(restricted));
+        when(memberships.findGroupIdsByUserIdAndTenantId("outsider", "t1"))
+                .thenReturn(List.of("other-group"));
+
+        assertThat(secured.getToolDefinitions("t1", "outsider")).isEmpty();
+        assertThat(secured.resolveClient("t1", "outsider", "Restricted"))
+                .isEmpty();
+        verify(clientCache, never()).getOrCreate(any(), any());
     }
 
     @Test

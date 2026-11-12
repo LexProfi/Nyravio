@@ -37,8 +37,19 @@ public final class McpJsonRpc {
     public record ToolInfo(String name, String description,
                            JsonNode inputSchema) {}
 
-    public record ToolCallContent(String type, String text) {}
+    /** Preserve raw typed content blocks for provider-native multimodal output. */
+    public record ToolCallContent(String type, String text, JsonNode raw) {
+        public ToolCallContent(String type, String text) {
+            this(type, text, null);
+        }
+    }
 
     public record ToolCallResult(List<ToolCallContent> content,
-                                 boolean isError) {}
+                                 boolean isError,
+                                 JsonNode structuredContent,
+                                 String resultType) {
+        public ToolCallResult(List<ToolCallContent> content, boolean isError) {
+            this(content, isError, null, null);
+        }
+    }
 }

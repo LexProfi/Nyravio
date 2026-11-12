@@ -875,8 +875,11 @@ class ToolLoopOrchestratorTest {
 
         assertThat(events).anyMatch(e ->
                 e instanceof StreamEvent.ToolResultEvent tre
-                && tre.content().contains(
-                        "Tool execution failed"));
+                && tre.content().contains("UNKNOWN: tool timed out"));
+        assertThat(events).anyMatch(e ->
+                e instanceof StreamEvent.FinishEvent finish
+                && finish.reason() == FinishReason.LIMIT_REACHED);
+        assertThat(turn.get()).isEqualTo(1);
     }
 
     @Test

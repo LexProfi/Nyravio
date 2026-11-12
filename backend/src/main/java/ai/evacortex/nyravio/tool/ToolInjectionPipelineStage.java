@@ -79,28 +79,29 @@ public class ToolInjectionPipelineStage implements PipelineStage {
             ChatCompletionRequest request, ProviderRoute route) {
 
         if (!properties.enabled()) {
-            return request;
+            return withoutCallerToolDefinitions(request);
         }
 
         List<ToolDefinition> builtIn = filterByWebSearchMode(
                 filterByKnowledgeMode(
                         registry.toolDefinitions(), route, request),
                 route);
-        List<ToolDefinition> external = loadExternalTools(route);
+        List<ToolDefinition> external = loadExternalTools(route, request);
         List<ToolDefinition> personal = loadPersonalTools(
                 route, request);
-        List<ToolDefinition> callerTools = request.tools();
+        // Client-supplied definitions are not server-granted capabilities.
+        List<ToolDefinition> callerTools = List.of();
 
         if (builtIn.isEmpty() && external.isEmpty()
                 && personal.isEmpty()) {
-            return request;
+            return withoutCallerToolDefinitions(request);
         }
 
         List<ToolDefinition> merged = mergeTools(
                 builtIn, external, personal, callerTools);
 
         if (merged.isEmpty()) {
-            return request;
+            return withoutCallerToolDefinitions(request);
         }
 
         return new ChatCompletionRequest(
@@ -114,6 +115,20 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                 request.thinkingBudget(),
                 request.routingHints(),
                 request.metadata(),
+                request.auxiliaryFields());
+    }
+
+    private ChatCompletionRequest withoutCallerToolDefinitions(
+            ChatCompletionRequest request) {
+        if (request.tools() == null || request.tools().isEmpty()) {
+            return request;
+        }
+        return new ChatCompletionRequest(
+                request.modelIdentifier(), request.messages(),
+                request.streaming(), request.samplingParameters(),
+                request.maxOutputTokens(), List.of(),
+                request.responseFormat(), request.thinkingBudget(),
+                request.routingHints(), request.metadata(),
                 request.auxiliaryFields());
     }
 
@@ -131,8 +146,10 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                         .toList();
             }
         } catch (Exception e) {
-            log.warn("Failed to resolve knowledge retrieval mode: {}",
-                    e.getMessage());
+            log.warn("Failed to resolve knowledge retrieval mode; withholding tool");
+            return builtIn.stream()
+                    .filter(t -> !SearchKnowledgeToolHandler.TOOL_NAME.equals(t.name()))
+                    .toList();
         }
         return builtIn;
     }
@@ -150,21 +167,23 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                         .toList();
             }
         } catch (Exception e) {
-            log.warn("Failed to resolve web search config: {}",
-                    e.getMessage());
+            log.warn("Failed to resolve web search config; withholding tool");
+            return builtIn.stream()
+                    .filter(t -> !WebSearchToolHandler.TOOL_NAME.equals(t.name()))
+                    .toList();
         }
         return builtIn;
     }
 
     private List<ToolDefinition> loadExternalTools(
-            ProviderRoute route) {
+            ProviderRoute route, ChatCompletionRequest request) {
         try {
             return externalToolRegistry.getToolDefinitions(
-                    route.tenantId());
+                    route.tenantId(),
+                    request.metadata() != null ? request.metadata().userId() : null);
         } catch (Exception e) {
-            log.warn("Failed to load external tools "
-                    + "(tenant={}): {}",
-                    route.tenantId(), e.getMessage());
+            log.warn("Failed to load external tools (tenant={})",
+                    route.tenantId());
             return Collections.emptyList();
         }
     }
@@ -185,11 +204,10 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                     request.metadata().userId());
         } catch (Exception e) {
             log.warn("Failed to load personal tools "
-                    + "(tenant={}, user={}): {}",
+                    + "(tenant={}, user={})",
                     route.tenantId(),
                     request.metadata() != null
-                            ? request.metadata().userId() : "?",
-                    e.getMessage());
+                            ? request.metadata().userId() : "?");
             return Collections.emptyList();
         }
     }

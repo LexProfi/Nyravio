@@ -17,6 +17,7 @@
 	import { toast } from 'svelte-sonner';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { personalToolServerStore } from '#lib/personalToolServers/store.svelte.ts';
+	import { startMcpOAuth } from '#lib/personalToolServers/api.ts';
 	import {
 		listTrustPreferences,
 		setTrustPreference,
@@ -55,6 +56,29 @@
 	let deleteTargetName = $state('');
 
 	let togglingId = $state<string | null>(null);
+	let connectingOAuthId = $state<string | null>(null);
+
+	async function handleOAuthConnect(server: PersonalToolServerResponse) {
+		if (connectingOAuthId === server.id) return;
+		// Open within the user gesture to avoid browser popup blockers.
+		const popup = window.open('', '_blank');
+		if (popup) popup.opener = null;
+		connectingOAuthId = server.id;
+		try {
+			const response = await startMcpOAuth(server.id);
+			if (popup) {
+				popup.location.href = response.authorizationUrl;
+			} else {
+				window.location.assign(response.authorizationUrl);
+			}
+			toast.info('Complete authorization in the opened window');
+		} catch (error) {
+			popup?.close();
+			toast.error(error instanceof Error ? error.message : 'OAuth connection failed');
+		} finally {
+			connectingOAuthId = null;
+		}
+	}
 
 	let verifyingId = $state<string | null>(null);
 	let verifyResult = $state<{ serverId: string; data: ConnectionVerifyResponse } | null>(null);
@@ -176,7 +200,8 @@
 			authStrategy: formAuthStrategy,
 			enabled: formEnabled
 		};
-		if (formAuthStrategy !== 'NONE' && formAuthCredential) {
+		if (formAuthStrategy !== 'NONE' && formAuthStrategy !== 'MCP_OAUTH'
+			&& formAuthCredential) {
 			req.authCredential = formAuthCredential;
 		}
 		if (formAuthStrategy === 'CUSTOM_HEADER' && formAuthHeaderName) {
@@ -404,13 +429,26 @@
 									? 'None'
 									: server.authStrategy === 'BEARER_TOKEN'
 										? 'Bearer token'
-										: 'Custom header'}
+										: server.authStrategy === 'MCP_OAUTH'
+											? 'OAuth 2.1'
+											: 'Custom header'}
 								{#if server.authCredentialRedacted}
 									({server.authCredentialRedacted})
 								{/if}
 							</span>
 						</div>
 						<div class="server-actions">
+							{#if server.authStrategy === 'MCP_OAUTH' && server.enabled}
+								<button
+									type="button"
+									class="action-link"
+									onclick={() => handleOAuthConnect(server)}
+									disabled={connectingOAuthId === server.id}
+									aria-label="Connect OAuth for {server.displayName}"
+								>
+									{connectingOAuthId === server.id ? 'Connecting…' : 'Connect OAuth'}
+								</button>
+							{/if}
 							<button
 								type="button"
 								class="action-link"
@@ -652,9 +690,10 @@
 								<option value="NONE">None</option>
 								<option value="BEARER_TOKEN">Bearer token</option>
 								<option value="CUSTOM_HEADER">Custom header</option>
+								<option value="MCP_OAUTH">OAuth 2.1 (authorize after saving)</option>
 							</select>
 						</div>
-						{#if formAuthStrategy !== 'NONE'}
+						{#if formAuthStrategy !== 'NONE' && formAuthStrategy !== 'MCP_OAUTH'}
 							<div class="form-row">
 								<label class="form-label" for="pts-credential">Credential</label>
 								<input

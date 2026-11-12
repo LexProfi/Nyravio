@@ -116,8 +116,7 @@ public class AnthropicAdapter implements LlmAdapter {
                 }
             } catch (Exception e) {
                 if (!sink.isCancelled()) {
-                    log.warn("Stream read error from ANTHROPIC provider: {}",
-                            e.getMessage());
+                    log.warn("Stream read error from ANTHROPIC provider");
                     sink.next(new StreamEvent.FinishEvent(
                             FinishReason.ERROR,
                             "Stream interrupted"));
@@ -147,12 +146,10 @@ public class AnthropicAdapter implements LlmAdapter {
                 case "message_delta" ->
                         emitMessageDelta(chunk, sink);
                 case "ping", "content_block_stop", "message_stop" -> { }
-                default -> log.debug(
-                        "Unknown Anthropic event type: {}", type);
+                default -> log.debug("Unknown Anthropic event type");
             }
         } catch (Exception e) {
-            log.warn("Malformed SSE chunk from ANTHROPIC provider, "
-                    + "skipping: {}", e.getMessage());
+            log.warn("Malformed SSE chunk from ANTHROPIC provider; skipping");
         }
     }
 
@@ -303,8 +300,12 @@ public class AnthropicAdapter implements LlmAdapter {
                 if (entry.toolCallId() != null) {
                     block.put("tool_use_id", entry.toolCallId());
                 }
-                if (entry.content() != null) {
-                    block.put("content", entry.content());
+                if (entry.richToolContent() == null) {
+                    if (entry.content() != null) {
+                        block.put("content", entry.content());
+                    }
+                } else {
+                    appendRichToolResult(block, entry);
                 }
                 continue;
             }
@@ -324,6 +325,41 @@ public class AnthropicAdapter implements LlmAdapter {
                 msg.put("content", entry.content() == null
                         ? "" : entry.content());
             }
+        }
+    }
+
+    private void appendRichToolResult(ObjectNode toolResult,
+                                      MessageEntry entry) {
+        ArrayNode content = toolResult.putArray("content");
+        // Always include the bounded, normalized human-readable representation.
+        if (entry.content() != null && !entry.content().isBlank()) {
+            ObjectNode text = content.addObject();
+            text.put("type", "text");
+            text.put("text", entry.content());
+        }
+        var rich = entry.richToolContent();
+        if (rich.content() == null) return;
+        for (var item : rich.content()) {
+            if (item == null || item.raw() == null
+                    || !"image".equals(item.type())) {
+                continue;
+            }
+            var raw = item.raw();
+            String mime = raw.path("mimeType").asString("");
+            String data = raw.path("data").asString("");
+            // Accept only Claude's documented image types and bounded base64.
+            if (!(mime.equals("image/jpeg") || mime.equals("image/png")
+                    || mime.equals("image/gif") || mime.equals("image/webp"))
+                    || data.isEmpty() || data.length() > 1_000_000
+                    || !data.matches("[A-Za-z0-9+/]*={0,2}")) {
+                continue;
+            }
+            ObjectNode image = content.addObject();
+            image.put("type", "image");
+            ObjectNode source = image.putObject("source");
+            source.put("type", "base64");
+            source.put("media_type", mime);
+            source.put("data", data);
         }
     }
 
@@ -410,8 +446,7 @@ public class AnthropicAdapter implements LlmAdapter {
                             objectMapper.readTree(
                                     tool.parametersSchema()));
                 } catch (Exception e) {
-                    log.warn("Failed to parse tool input_schema: {}",
-                            e.getMessage());
+                    log.warn("Failed to parse tool input schema");
                 }
             }
         }

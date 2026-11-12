@@ -15,6 +15,9 @@
 package ai.evacortex.nyravio.toolserver;
 
 import ai.evacortex.nyravio.admin.AdminConfigService;
+import ai.evacortex.nyravio.tenant.TenantContext;
+import java.util.ArrayList;
+import org.springframework.beans.factory.annotation.Autowired;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -32,25 +35,58 @@ public class ToolServerCatalogueService {
     private final AdminConfigService adminConfigService;
     private final ObjectMapper objectMapper;
     private final ToolServerProperties properties;
+    private final McpCredentialCipher credentialCipher;
+
+    @Autowired
+    public ToolServerCatalogueService(AdminConfigService adminConfigService,
+                                      ObjectMapper objectMapper,
+                                      ToolServerProperties properties,
+                                      McpCredentialCipher credentialCipher) {
+        this.adminConfigService = adminConfigService;
+        this.objectMapper = objectMapper;
+        this.properties = properties;
+        this.credentialCipher = credentialCipher;
+    }
 
     public ToolServerCatalogueService(AdminConfigService adminConfigService,
                                       ObjectMapper objectMapper,
                                       ToolServerProperties properties) {
-        this.adminConfigService = adminConfigService;
-        this.objectMapper = objectMapper;
-        this.properties = properties;
+        this(adminConfigService, objectMapper, properties, null);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<ToolServerConnection> getCatalogue() {
         Optional<JsonNode> node = adminConfigService.read(CONFIG_KEY);
         if (node.isEmpty() || !node.get().isArray()) {
             return Collections.emptyList();
         }
-        return objectMapper.convertValue(node.get(),
+        List<ToolServerConnection> stored = objectMapper.convertValue(node.get(),
                 objectMapper.getTypeFactory()
                         .constructCollectionType(
                                 List.class, ToolServerConnection.class));
+        if (credentialCipher == null) {
+            return stored;
+        }
+        String tenant = TenantContext.require();
+        List<ToolServerConnection> readable = new ArrayList<>(stored.size());
+        boolean rotate = false;
+        for (ToolServerConnection connection : stored) {
+            ToolServerAuth auth = connection.auth();
+            if (auth == null || auth.credential() == null
+                    || auth.credential().isEmpty()) {
+                readable.add(connection);
+                continue;
+            }
+            String plain = credentialCipher.decrypt(auth.credential(),
+                    tenant, "SHARED", tenant, connection.id());
+            rotate |= credentialCipher.needsRotation(auth.credential());
+            readable.add(withAuth(connection,
+                    new ToolServerAuth(auth.strategy(), plain, auth.headerName())));
+        }
+        if (rotate) {
+            saveCatalogue(readable, "credential-rotation");
+        }
+        return List.copyOf(readable);
     }
 
     @Transactional
@@ -61,8 +97,33 @@ public class ToolServerCatalogueService {
                     "Exceeded maximum tool servers per tenant ("
                             + properties.maxServersPerTenant() + ")");
         }
-        ArrayNode arrayNode = objectMapper.valueToTree(connections);
+        List<ToolServerConnection> stored = new ArrayList<>(connections.size());
+        String tenant = credentialCipher != null ? TenantContext.require() : null;
+        for (ToolServerConnection connection : connections) {
+            ToolServerAuth auth = connection.auth();
+            if (auth == null || auth.credential() == null
+                    || auth.credential().isEmpty() || credentialCipher == null) {
+                stored.add(connection);
+                continue;
+            }
+            String encrypted = credentialCipher.encrypt(auth.credential(),
+                    tenant, "SHARED", tenant, connection.id());
+            stored.add(withAuth(connection,
+                    new ToolServerAuth(auth.strategy(), encrypted, auth.headerName())));
+        }
+        ArrayNode arrayNode = objectMapper.valueToTree(stored);
         adminConfigService.write(CONFIG_KEY, arrayNode, updatedBy);
+    }
+
+    private static ToolServerConnection withAuth(ToolServerConnection connection,
+                                                 ToolServerAuth auth) {
+        return new ToolServerConnection(
+                connection.id(), connection.displayName(), connection.protocol(),
+                connection.endpoint(), auth, connection.enabled(),
+                connection.description(), connection.writeActionDefault(),
+                connection.accessGroups(), connection.createdAt(),
+                connection.updatedAt(), connection.lastModifiedBy(),
+                connection.healthStatus(), connection.lastHealthCheck());
     }
 
     @Transactional(readOnly = true)
