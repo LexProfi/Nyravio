@@ -169,6 +169,33 @@ class McpTransportTest {
     }
 
     @Test
+    void modernToolCallMirrorsSchemaAnnotatedArgumentsIntoHeaders() throws Exception {
+        McpTransport transport = createTransport(new ToolServerAuth(
+                AuthStrategy.NONE, null, null));
+        transport.setModernProtocol(true);
+        var schema = objectMapper.createObjectNode().put("type", "object");
+        schema.putObject("properties").putObject("region")
+                .put("type", "string").put("x-mcp-header", "Region");
+        transport.updateToolHeaderMappings(java.util.List.of(
+                new McpJsonRpc.ToolInfo("check_stock", "Stock", schema)));
+        setupHttpClient(mockResponse(200, "application/json",
+                "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{}}"));
+        var params = objectMapper.createObjectNode();
+        params.put("name", "check_stock");
+        params.putObject("arguments").put("region", " us-west1 ");
+        transport.sendRequest("tools/call", params).join();
+        ArgumentCaptor<HttpRequest> capture =
+                ArgumentCaptor.forClass(HttpRequest.class);
+        org.mockito.Mockito.verify(httpClient).send(capture.capture(),
+                any(HttpResponse.BodyHandler.class));
+        assertThat(capture.getValue().headers()
+                .firstValue("Mcp-Param-Region"))
+                .contains(McpHeaderPolicy.encode(" us-west1 "));
+        assertThat(capture.getValue().headers().firstValue("Mcp-Name"))
+                .contains("check_stock");
+    }
+
+    @Test
     void modernRequestsCarryStatelessHeadersAndPerCallMetadata() throws Exception {
         McpTransport transport = createTransport(new ToolServerAuth(
                 AuthStrategy.NONE, null, null));
