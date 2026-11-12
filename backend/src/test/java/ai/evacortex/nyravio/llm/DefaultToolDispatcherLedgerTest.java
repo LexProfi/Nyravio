@@ -62,6 +62,7 @@ class DefaultToolDispatcherLedgerTest {
                 .thenReturn(Optional.of(client));
         when(ledger.reserve(context, call)).thenReturn(reservation);
         when(ledger.markStarted(context, call, reservation)).thenReturn(true);
+        when(ledger.markSucceeded(context, call, reservation)).thenReturn(true);
         when(client.callTool(eq("mutate"), any(JsonNode.class), eq(control)))
                 .thenReturn(CompletableFuture.completedFuture(
                         new McpJsonRpc.ToolCallResult(
@@ -78,5 +79,58 @@ class DefaultToolDispatcherLedgerTest {
         assertThat(result.toolCallId()).isEqualTo(call.toolCallId());
         verify(ledger).markSucceeded(context, call, reservation);
         verify(ledger, never()).markUnknown(context, call, reservation);
+    }
+
+    @Test
+    void completedSideEffectCannotReportSuccessWhenLedgerCasLosesCancellationRace() {
+        ai.evacortex.nyravio.tool.BuiltInToolHandler sideEffect =
+                new ai.evacortex.nyravio.tool.BuiltInToolHandler() {
+                    @Override
+                    public String toolName() { return "mutate"; }
+
+                    @Override
+                    public ToolDefinition toolDefinition() {
+                        return new ToolDefinition("mutate", "test", "{}");
+                    }
+
+                    @Override
+                    public ai.evacortex.nyravio.tool.ToolExecutionType executionType() {
+                        return ai.evacortex.nyravio.tool.ToolExecutionType.SIDE_EFFECT;
+                    }
+
+                    @Override
+                    public CompletableFuture<ToolCallResult> execute(
+                            AccumulatedToolCall call, ToolDispatchContext context) {
+                        return CompletableFuture.completedFuture(
+                                new ToolCallResult.Success(
+                                        call.toolCallId(), call.name(), "committed remotely"));
+                    }
+                };
+        var ledger = mock(ToolExecutionLedger.class);
+        var registry = new BuiltInToolRegistry(List.of(sideEffect));
+        var call = new AccumulatedToolCall(0, "call-cancelled", "mutate", "{}");
+        var context = new ToolDispatchContext(
+                "tenant", "alice", null, "corr-cancel", "conversation",
+                null, Set.of(call.name()), null);
+        var reservation = new ToolExecutionLedger.Reservation(
+                "reservation-cancelled", true, ToolExecutionLedger.State.RESERVED);
+
+        when(ledger.reserve(context, call)).thenReturn(reservation);
+        when(ledger.markStarted(context, call, reservation)).thenReturn(true);
+        when(ledger.markSucceeded(context, call, reservation)).thenReturn(false);
+        var dispatcher = new DefaultToolDispatcher(
+                registry, mock(ExternalToolRegistry.class),
+                mock(PersonalToolRegistry.class), mock(ToolTrustService.class),
+                mock(ToolApprovalService.class),
+                mock(PersonalToolServerConfigService.class),
+                mock(AuditService.class), new ObjectMapper(),
+                mock(SharedToolPolicy.class), ledger);
+
+        ToolCallResult result = dispatcher.dispatch(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .startsWith("UNKNOWN:");
+        verify(ledger).markSucceeded(context, call, reservation);
     }
 }

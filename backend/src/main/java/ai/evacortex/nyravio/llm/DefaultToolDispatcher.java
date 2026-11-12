@@ -769,7 +769,14 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             if (failure == null && stillActive
                     && (result instanceof ToolCallResult.Success
                         || result instanceof ToolCallResult.SideEffectAck)) {
-                executionLedger.markSucceeded(context, call, reservation);
+                if (!executionLedger.markSucceeded(context, call, reservation)) {
+                    // A concurrent cancellation or recovery already changed
+                    // the durable state. Do not report successful execution
+                    // while the ledger records an ambiguous outcome.
+                    return new ToolCallResult.Failure(
+                            call.toolCallId(), call.name(),
+                            "UNKNOWN: tool completed, but durable success was not confirmed");
+                }
                 if (result instanceof ToolCallResult.Success success
                         && context.executionControl() != null
                         && !context.executionControl().reserveResultBytes(

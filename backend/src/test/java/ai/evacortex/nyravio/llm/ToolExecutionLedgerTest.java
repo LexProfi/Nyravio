@@ -87,6 +87,22 @@ class ToolExecutionLedgerTest {
     }
 
     @Test
+    void unknownCancellationBeatsLateSuccessCommit() {
+        ToolDispatchContext context = new ToolDispatchContext(
+                "test-tenant", "alice", null,
+                UUID.randomUUID().toString(), "chat");
+        AccumulatedToolCall call =
+                new AccumulatedToolCall(0, "late-success", "server::mutate", "{}");
+        var reservation = ledger.reserve(context, call);
+        assertThat(ledger.markStarted(context, call, reservation)).isTrue();
+        ledger.markUnknown(context, call, reservation);
+
+        assertThat(ledger.markSucceeded(context, call, reservation)).isFalse();
+        assertThat(ledger.currentState(reservation.id()))
+                .isEqualTo(ToolExecutionLedger.State.UNKNOWN);
+    }
+
+    @Test
     void cancellationBeforeStartNeverTransitionsToStarted() {
         ToolDispatchContext context = new ToolDispatchContext(
                 "test-tenant", "alice", null,

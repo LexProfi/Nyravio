@@ -115,9 +115,14 @@ public class ToolExecutionLedger {
                 State.RESERVED);
     }
 
-    public void markSucceeded(ToolDispatchContext context, AccumulatedToolCall call,
-                              Reservation reservation) {
-        transition(context, call, reservation.id(), State.SUCCEEDED, "RESULT",
+    /**
+     * Returns true only if the durable STARTED -> SUCCEEDED CAS committed.
+     * A cancellation can transition the same row to UNKNOWN first; callers
+     * must never emit a tool success when this transition loses that race.
+     */
+    public boolean markSucceeded(ToolDispatchContext context, AccumulatedToolCall call,
+                                 Reservation reservation) {
+        return transition(context, call, reservation.id(), State.SUCCEEDED, "RESULT",
                 State.STARTED);
     }
 
