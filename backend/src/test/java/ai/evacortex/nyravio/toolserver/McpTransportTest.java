@@ -638,7 +638,7 @@ class McpTransportTest {
 
     @Test
     void missingJsonRpcResultAndErrorIsRejected() throws Exception {
-        String missing = "{\\"jsonrpc\\":\\"2.0\\",\\"id\\":\\"1\\"}";
+        String missing = "{\"jsonrpc\":\"2.0\",\"id\":\"1\"}";
         setupHttpClient(mockResponse(200, "application/json", missing));
         McpTransport transport = createTransport(
                 new ToolServerAuth(AuthStrategy.NONE, null, null));
@@ -651,8 +651,8 @@ class McpTransportTest {
 
     @Test
     void jsonRpcResultAndErrorTogetherAreRejected() throws Exception {
-        String both = "{\\"jsonrpc\\":\\"2.0\\",\\"result\\":{},"
-                + "\\"error\\":{\\"code\\":-32603,\\"message\\":\\"failure\\"},\\"id\\":\\"1\\"}";
+        String both = "{\"jsonrpc\":\"2.0\",\"result\":{},"
+                + "\"error\":{\"code\":-32603,\"message\":\"failure\"},\"id\":\"1\"}";
         setupHttpClient(mockResponse(200, "application/json", both));
         McpTransport transport = createTransport(
                 new ToolServerAuth(AuthStrategy.NONE, null, null));
@@ -665,8 +665,8 @@ class McpTransportTest {
 
     @Test
     void malformedJsonRpcErrorIsRejected() throws Exception {
-        String malformed = "{\\"jsonrpc\\":\\"2.0\\","
-                + "\\"error\\":{\\"message\\":\\"failed\\"},\\"id\\":\\"1\\"}";
+        String malformed = "{\"jsonrpc\":\"2.0\","
+                + "\"error\":{\"message\":\"failed\"},\"id\":\"1\"}";
         setupHttpClient(mockResponse(200, "application/json", malformed));
         McpTransport transport = createTransport(
                 new ToolServerAuth(AuthStrategy.NONE, null, null));
@@ -679,7 +679,7 @@ class McpTransportTest {
 
     @Test
     void sseResponseWithoutResultIsRejected() throws Exception {
-        String missing = "data: {\\"jsonrpc\\":\\"2.0\\",\\"id\\":\\"1\\"}\\n\\n";
+        String missing = "data: {\"jsonrpc\":\"2.0\",\"id\":\"1\"}\n\n";
         setupHttpClient(mockResponse(200, "text/event-stream", missing));
         McpTransport transport = createTransport(
                 new ToolServerAuth(AuthStrategy.NONE, null, null));
