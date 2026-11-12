@@ -114,6 +114,27 @@ class McpTransportTest {
     }
 
     @Test
+    void missingMcpBearerCredentialFailsBeforeNetworkRequest() {
+        McpTransport transport = createTransport(
+                new ToolServerAuth(AuthStrategy.BEARER_TOKEN, null, null));
+        assertThatThrownBy(() -> transport.sendRequest(
+                "tools/list", objectMapper.createObjectNode()).join())
+                .hasRootCauseInstanceOf(IllegalStateException.class);
+        org.mockito.Mockito.verifyNoInteractions(httpClient);
+    }
+
+    @Test
+    void customAuthCannotOverrideProtocolVersionHeader() {
+        McpTransport transport = createTransport(
+                new ToolServerAuth(AuthStrategy.CUSTOM_HEADER,
+                        "attacker-token", "MCP-Protocol-Version"));
+        assertThatThrownBy(() -> transport.sendRequest(
+                "tools/list", objectMapper.createObjectNode()).join())
+                .hasRootCauseInstanceOf(IllegalArgumentException.class);
+        org.mockito.Mockito.verifyNoInteractions(httpClient);
+    }
+
+    @Test
     void modernRequestsCarryStatelessHeadersAndPerCallMetadata() throws Exception {
         McpTransport transport = createTransport(new ToolServerAuth(
                 AuthStrategy.NONE, null, null));
