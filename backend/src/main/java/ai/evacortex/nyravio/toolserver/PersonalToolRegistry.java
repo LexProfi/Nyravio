@@ -72,7 +72,7 @@ public class PersonalToolRegistry {
                     tenantId, userId);
         } catch (Exception e) {
             log.warn("Failed to list personal tool servers "
-                    + "(tenant={}, user={}): {}",
+                    + "(tenant={}, user={})",
                     tenantId, userId);
             return Collections.emptyList();
         }
@@ -116,9 +116,8 @@ public class PersonalToolRegistry {
                     .findFirst();
         } catch (Exception e) {
             log.warn("Failed to look up personal server '{}' "
-                    + "(tenant={}, user={}): {}",
-                    personalServerName, tenantId, userId,
-                    e.getMessage());
+                    + "(tenant={}, user={})",
+                    personalServerName, tenantId, userId);
             return Optional.empty();
         }
 
@@ -135,9 +134,8 @@ public class PersonalToolRegistry {
             return Optional.of(client);
         } catch (Exception e) {
             log.warn("Failed to resolve personal MCP client "
-                    + "for server '{}' (tenant={}, user={}): {}",
-                    personalServerName, tenantId, userId,
-                    e.getMessage());
+                    + "for server '{}' (tenant={}, user={})",
+                    personalServerName, tenantId, userId);
             return Optional.empty();
         }
     }
@@ -194,9 +192,8 @@ public class PersonalToolRegistry {
                             clientCache.evictPersonal(tenantId, userId, server.getId()));
         } catch (Exception e) {
             log.warn("Failed to evict personal MCP client "
-                    + "for server '{}' (tenant={}, user={}): {}",
-                    personalServerName, tenantId, userId,
-                    e.getMessage());
+                    + "for server '{}' (tenant={}, user={})",
+                    personalServerName, tenantId, userId);
         }
     }
 
@@ -271,9 +268,8 @@ public class PersonalToolRegistry {
             }
         } catch (Exception e) {
             log.warn("Failed to discover personal tools from "
-                    + "server '{}' (tenant={}, user={}): {}",
-                    server.getDisplayName(), tenantId, userId,
-                    e.getMessage());
+                    + "server '{}' (tenant={}, user={})",
+                    server.getDisplayName(), tenantId, userId);
         }
     }
 

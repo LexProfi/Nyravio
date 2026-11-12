@@ -70,7 +70,7 @@ public class ExternalToolRegistry {
             servers = loadCatalogue(tenantId);
         } catch (Exception e) {
             log.warn("Failed to read tool server catalogue "
-                    + "(tenant={}): {}", tenantId);
+                    + "(tenant={})", tenantId);
             return Collections.emptyList();
         }
 
@@ -109,7 +109,7 @@ public class ExternalToolRegistry {
             servers = loadCatalogue(tenantId);
         } catch (Exception e) {
             log.warn("Failed to read tool server catalogue "
-                    + "for dispatch (tenant={}): {}",
+                    + "for dispatch (tenant={})",
                     tenantId);
             return Optional.empty();
         }
@@ -134,7 +134,7 @@ public class ExternalToolRegistry {
             return Optional.of(client);
         } catch (Exception e) {
             log.warn("Failed to resolve MCP client for server "
-                            + "'{}' (tenant={}): {}",
+                            + "'{}' (tenant={})",
                     serverPrefix, tenantId);
             clientCache.evict(tenantId, server.get());
             return Optional.empty();
@@ -153,7 +153,7 @@ public class ExternalToolRegistry {
                             clientCache.evict(tenantId, conn));
         } catch (Exception e) {
             log.warn("Failed to evict MCP client for server '{}' "
-                            + "(tenant={}): {}",
+                            + "(tenant={})",
                     serverPrefix, tenantId);
         }
     }
@@ -169,7 +169,7 @@ public class ExternalToolRegistry {
                     .filter(server -> canAccess(server, tenantId, userId))
                     .findFirst();
         } catch (RuntimeException e) {
-            log.warn("Shared MCP policy lookup failed (tenant={}): {}",
+            log.warn("Shared MCP policy lookup failed (tenant={})",
                     tenantId);
             return Optional.empty();
         }
@@ -207,7 +207,7 @@ public class ExternalToolRegistry {
             return memberships != null
                     && memberships.stream().anyMatch(required::contains);
         } catch (RuntimeException accessFailure) {
-            log.warn("Unable to verify MCP access groups (tenant={}): {}",
+            log.warn("Unable to verify MCP access groups (tenant={})",
                     tenantId);
             return false;
         }
@@ -245,9 +245,8 @@ public class ExternalToolRegistry {
             }
         } catch (Exception e) {
             log.warn("Failed to discover tools from server '{}' "
-                            + "(tenant={}): {}",
-                    server.displayName(), tenantId,
-                    e.getMessage());
+                            + "(tenant={})",
+                    server.displayName(), tenantId);
             clientCache.evict(tenantId, server);
         }
     }
