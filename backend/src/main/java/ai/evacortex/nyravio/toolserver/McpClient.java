@@ -482,9 +482,9 @@ public class McpClient {
     }
 
     private CompletableFuture<Void> prepareToolCall(String name) {
-        if (!transport.isModernProtocol()) {
-            return CompletableFuture.completedFuture(null);
-        }
+        // A discovered tool is the only authority for either protocol era.
+        // Older MCP servers lack the modern header binding but are not
+        // permitted to execute names the client has never discovered.
         return listTools().thenApply(tools -> {
             if (tools.stream().noneMatch(tool -> name.equals(tool.name()))) {
                 throw new McpTransportException(

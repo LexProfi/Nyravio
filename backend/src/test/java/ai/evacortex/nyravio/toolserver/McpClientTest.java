@@ -88,6 +88,10 @@ class McpClientTest {
                 eq("initialize"), any(), any()))
                 .thenReturn(CompletableFuture.completedFuture(
                         buildInitializeResponse()));
+        when(transport.sendRequest(eq("tools/list"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        buildToolsListResponse("get_weather", "failing_tool",
+                                "some_tool", "no_args_tool", "requires-input")));
     }
 
     @Test
@@ -282,6 +286,15 @@ class McpClientTest {
         assertThat(tools).hasSize(2);
         assertThat(tools.get(0).name()).isEqualTo("get_weather");
         assertThat(tools.get(1).name()).isEqualTo("search");
+    }
+
+    @Test
+    void legacyToolCannotBeCalledWithoutAuthoritativeDiscovery() {
+        stubInitialize();
+        assertThatThrownBy(() -> client.callTool(
+                "hidden_administrative_action", objectMapper.createObjectNode()).join())
+                .hasRootCauseInstanceOf(McpTransportException.class);
+        verify(transport, never()).sendRequest(eq("tools/call"), any(), any());
     }
 
     @Test
