@@ -41,6 +41,10 @@ class ToolServerAdminHardeningTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("reserved");
         verify(catalogue, never()).saveCatalogue(any(), any());
+        assertThatThrownBy(() -> service.createServer(
+                "test-tenant", "admin", request("personal", AuthStrategy.NONE)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("reserved");
     }
 
     @Test
