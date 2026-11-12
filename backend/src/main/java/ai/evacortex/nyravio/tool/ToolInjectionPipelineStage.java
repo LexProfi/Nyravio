@@ -146,7 +146,10 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                         .toList();
             }
         } catch (Exception e) {
-            log.warn("Failed to resolve knowledge retrieval mode");
+            log.warn("Failed to resolve knowledge retrieval mode; withholding tool");
+            return builtIn.stream()
+                    .filter(t -> !SearchKnowledgeToolHandler.TOOL_NAME.equals(t.name()))
+                    .toList();
         }
         return builtIn;
     }
@@ -164,7 +167,10 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                         .toList();
             }
         } catch (Exception e) {
-            log.warn("Failed to resolve web search config");
+            log.warn("Failed to resolve web search config; withholding tool");
+            return builtIn.stream()
+                    .filter(t -> !WebSearchToolHandler.TOOL_NAME.equals(t.name()))
+                    .toList();
         }
         return builtIn;
     }

@@ -574,7 +574,7 @@ class ToolInjectionPipelineStageTest {
     }
 
     @Test
-    void modeResolverFailureGraceful_toolStillInjected() {
+    void modeResolverFailureWithholdsUnverifiedKnowledgeTool() {
         KnowledgeRetrievalModeResolver resolver =
                 mock(KnowledgeRetrievalModeResolver.class);
         when(resolver.resolve(any(), any()))
@@ -588,10 +588,10 @@ class ToolInjectionPipelineStageTest {
         ChatCompletionRequest result =
                 stg.preDispatch(request, ROUTE);
 
-        assertThat(result.tools()).hasSize(2);
+        assertThat(result.tools()).hasSize(1);
         assertThat(result.tools())
                 .extracting(ToolDefinition::name)
-                .containsExactly("remember", "search_knowledge");
+                .containsExactly("remember");
     }
 
     @Test
