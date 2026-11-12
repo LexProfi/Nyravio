@@ -237,6 +237,39 @@ class McpClientTest {
     }
 
     @Test
+    void aggregateDiscoveryMetadataIsBoundedAcrossPages() {
+        stubInitialize();
+        var first = buildToolsListResponse("small");
+        first.put("padding", "x".repeat(1_100_000));
+        first.put("nextCursor", "next");
+        var second = buildToolsListResponse("other");
+        second.put("padding", "y".repeat(1_100_000));
+        when(transport.sendRequest(eq("tools/list"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(first))
+                .thenReturn(CompletableFuture.completedFuture(second));
+        assertThatThrownBy(() -> client.listTools().join())
+                .hasRootCauseInstanceOf(McpTransportException.class);
+        assertThat(client.getCachedTools()).isEmpty();
+    }
+
+    @Test
+    void excessivelyLargeToolCatalogueIsNotCached() {
+        stubInitialize();
+        var page = objectMapper.createObjectNode();
+        var entries = page.putArray("tools");
+        for (int i = 0; i < 513; i++) {
+            var tool = entries.addObject();
+            tool.put("name", "bounded_tool_" + i);
+            tool.set("inputSchema", objectMapper.createObjectNode());
+        }
+        when(transport.sendRequest(eq("tools/list"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(page));
+        assertThatThrownBy(() -> client.listTools().join())
+                .hasRootCauseInstanceOf(McpTransportException.class);
+        assertThat(client.getCachedTools()).isEmpty();
+    }
+
+    @Test
     void listToolsCachesPreviousResult() {
         stubInitialize();
         when(transport.sendRequest(eq("tools/list"), any(), any()))
