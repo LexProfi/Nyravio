@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { getAuthHeaders } from '#lib/api/client.ts';
+import { getAuthHeaders, attemptRefresh } from '#lib/api/client.ts';
 import { HttpError, RateLimitError, type ApiError } from '#lib/api/types.ts';
 import type { CompletionRequest, StreamChunk } from './types.ts';
 
@@ -196,9 +196,9 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 		// terminal outcomes. Treating them as success would finalize a ghost
 		// assistant message in the browser that disappears after DB reload.
 		if (choice.finish_reason === 'limit_reached') {
-			callbacks.onError(new Error(
-				chunk.limit_detail || 'The tool execution or response limit was reached'
-			));
+			callbacks.onError(
+				new Error(chunk.limit_detail || 'The tool execution or response limit was reached')
+			);
 			return false;
 		}
 		if (choice.finish_reason === 'content_filter') {
@@ -214,7 +214,8 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 export async function streamCompletion(
 	request: CompletionRequest,
 	callbacks: StreamCallbacks,
-	signal: AbortSignal
+	signal: AbortSignal,
+	_isRetry = false
 ): Promise<void> {
 	const headers = getAuthHeaders();
 	headers['Accept'] = 'text/event-stream';
@@ -234,6 +235,13 @@ export async function streamCompletion(
 	}
 
 	if (!response.ok) {
+		if (response.status === 401 && !_isRetry) {
+			const refreshed = await attemptRefresh();
+			if (refreshed) {
+				return streamCompletion(request, callbacks, signal, true);
+			}
+		}
+
 		let message = response.statusText;
 		let correlationId: string | undefined;
 		try {

@@ -463,8 +463,23 @@ async function sendMessage(
 				streamingToolCalls = [];
 				return;
 			}
-			if (wasAborted && streamingContent) {
-				const failedToolCalls = streamingToolCalls.length > 0 ? [...streamingToolCalls] : undefined;
+			if (error instanceof RateLimitError) {
+				errorStore.setRateLimit(error.retryAfterMs);
+				streamingContent = '';
+				streamingThinking = '';
+				streamingToolCalls = [];
+				void loadMessages(capturedThreadId, true).finally(() => {
+					isStreaming = false;
+					abortController = null;
+					activeManagedRequestId = null;
+					activeManagedThreadId = null;
+				});
+				return;
+			}
+			const correlationId = extractCorrelationId(error);
+			if (streamingContent) {
+				const partialToolCalls =
+					streamingToolCalls.length > 0 ? [...streamingToolCalls] : undefined;
 				const partialMessage: ChatMessage = {
 					id: crypto.randomUUID(),
 					threadId: capturedThreadId,
@@ -472,62 +487,25 @@ async function sendMessage(
 					content: streamingContent,
 					createdAt: new Date().toISOString(),
 					thinkingContent: streamingThinking || undefined,
-					toolCalls: failedToolCalls,
+					toolCalls: partialToolCalls,
 					usage: lastUsage ?? undefined
 				};
 				appendMessage(capturedThreadId, partialMessage);
-				streamingContent = '';
-				streamingThinking = '';
-				streamingToolCalls = [];
-			} else if (!wasAborted) {
-				if (error instanceof RateLimitError) {
-					errorStore.setRateLimit(error.retryAfterMs);
-					streamingContent = '';
-					streamingThinking = '';
-					streamingToolCalls = [];
-					void loadMessages(capturedThreadId, true).finally(() => {
-						isStreaming = false;
-						abortController = null;
-						activeManagedRequestId = null;
-						activeManagedThreadId = null;
-					});
-					return;
-				}
-				const correlationId = extractCorrelationId(error);
-				if (streamingContent) {
-					const partialToolCalls =
-						streamingToolCalls.length > 0 ? [...streamingToolCalls] : undefined;
-					const partialMessage: ChatMessage = {
-						id: crypto.randomUUID(),
-						threadId: capturedThreadId,
-						role: 'assistant',
-						content: streamingContent,
-						createdAt: new Date().toISOString(),
-						thinkingContent: streamingThinking || undefined,
-						toolCalls: partialToolCalls,
-						usage: lastUsage ?? undefined
-					};
-					appendMessage(capturedThreadId, partialMessage);
-					streamingError = {
-						phase: 'mid-stream',
-						message: error.message || 'Connection lost during response',
-						correlationId
-					};
-				} else {
-					streamingError = {
-						phase: 'pre-stream',
-						message: error.message || 'Failed to get a response',
-						correlationId
-					};
-				}
-				streamingContent = '';
-				streamingThinking = '';
-				streamingToolCalls = [];
+				streamingError = {
+					phase: 'mid-stream',
+					message: error.message || 'Connection lost during response',
+					correlationId
+				};
 			} else {
-				streamingContent = '';
-				streamingThinking = '';
-				streamingToolCalls = [];
+				streamingError = {
+					phase: 'pre-stream',
+					message: error.message || 'Failed to get a response',
+					correlationId
+				};
 			}
+			streamingContent = '';
+			streamingThinking = '';
+			streamingToolCalls = [];
 			void loadMessages(capturedThreadId, true).finally(() => {
 				isStreaming = false;
 				abortController = null;
@@ -860,6 +838,12 @@ async function regenerateFrom(messageId: string): Promise<void> {
 		onError(error: Error) {
 			if (finalized) return;
 			finalized = true;
+			for (const tc of streamingToolCalls) {
+				if (tc.status !== 'completed') {
+					tc.status = 'failed';
+					tc.completedAt = Date.now();
+				}
+			}
 			const wasAborted = abortController?.signal.aborted ?? false;
 			if (wasAborted) {
 				streamingContent = '';
@@ -867,47 +851,45 @@ async function regenerateFrom(messageId: string): Promise<void> {
 				streamingToolCalls = [];
 				return;
 			}
-			if (!wasAborted) {
-				if (error instanceof RateLimitError) {
-					errorStore.setRateLimit(error.retryAfterMs);
-					streamingContent = '';
-					streamingThinking = '';
-					streamingToolCalls = [];
-					void loadMessages(capturedThreadId, true).finally(() => {
-						isStreaming = false;
-						abortController = null;
-						activeManagedRequestId = null;
-						activeManagedThreadId = null;
-					});
-					return;
-				}
-				const correlationId = extractCorrelationId(error);
-				if (streamingContent) {
-					const partialToolCalls =
-						streamingToolCalls.length > 0 ? [...streamingToolCalls] : undefined;
-					const partialMessage: ChatMessage = {
-						id: crypto.randomUUID(),
-						threadId: capturedThreadId,
-						role: 'assistant',
-						content: streamingContent,
-						createdAt: new Date().toISOString(),
-						thinkingContent: streamingThinking || undefined,
-						toolCalls: partialToolCalls,
-						usage: lastUsage ?? undefined
-					};
-					appendMessage(capturedThreadId, partialMessage);
-					streamingError = {
-						phase: 'mid-stream',
-						message: error.message || 'Connection lost during response',
-						correlationId
-					};
-				} else {
-					streamingError = {
-						phase: 'pre-stream',
-						message: error.message || 'Failed to get a response',
-						correlationId
-					};
-				}
+			if (error instanceof RateLimitError) {
+				errorStore.setRateLimit(error.retryAfterMs);
+				streamingContent = '';
+				streamingThinking = '';
+				streamingToolCalls = [];
+				void loadMessages(capturedThreadId, true).finally(() => {
+					isStreaming = false;
+					abortController = null;
+					activeManagedRequestId = null;
+					activeManagedThreadId = null;
+				});
+				return;
+			}
+			const correlationId = extractCorrelationId(error);
+			if (streamingContent) {
+				const partialToolCalls =
+					streamingToolCalls.length > 0 ? [...streamingToolCalls] : undefined;
+				const partialMessage: ChatMessage = {
+					id: crypto.randomUUID(),
+					threadId: capturedThreadId,
+					role: 'assistant',
+					content: streamingContent,
+					createdAt: new Date().toISOString(),
+					thinkingContent: streamingThinking || undefined,
+					toolCalls: partialToolCalls,
+					usage: lastUsage ?? undefined
+				};
+				appendMessage(capturedThreadId, partialMessage);
+				streamingError = {
+					phase: 'mid-stream',
+					message: error.message || 'Connection lost during response',
+					correlationId
+				};
+			} else {
+				streamingError = {
+					phase: 'pre-stream',
+					message: error.message || 'Failed to get a response',
+					correlationId
+				};
 			}
 			streamingContent = '';
 			streamingThinking = '';

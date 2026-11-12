@@ -22,8 +22,11 @@ export async function submitFeedback(
 	rating: FeedbackRating,
 	comment?: string
 ): Promise<FeedbackInfo> {
-	return api.post<FeedbackInfo>(`/api/threads/${threadId}/messages/${messageId}/feedback`, {
-		rating,
-		comment
-	});
+	return api.post<FeedbackInfo>(
+		`/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}/feedback`,
+		{
+			rating,
+			comment
+		}
+	);
 }

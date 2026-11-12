@@ -20,6 +20,8 @@ import { isRetryableStatus, RETRY_DELAYS } from '#lib/errors/types.ts';
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';
 const CSRF_HEADER = 'X-Requested-With';
 const CSRF_VALUE = 'Nyravio';
+const API_TIMEOUT_MS = 30_000;
+const DOWNLOAD_TIMEOUT_MS = 60_000;
 
 let getAccessToken: () => string | null = () => null;
 let onRefreshNeeded: () => Promise<boolean> = async () => false;
@@ -75,8 +77,15 @@ async function executeRequest<T>(
 
 	let response: Response;
 	try {
-		response = await fetch(url, { ...options, headers });
-	} catch {
+		response = await fetch(url, {
+			...options,
+			headers,
+			signal: options.signal ?? AbortSignal.timeout(API_TIMEOUT_MS)
+		});
+	} catch (err) {
+		if (err instanceof DOMException && err.name === 'TimeoutError') {
+			throw new NetworkError('Request timed out');
+		}
 		throw new NetworkError('Network request failed');
 	}
 
@@ -165,10 +174,11 @@ function request<T>(
 	skipAuth = false,
 	extraHeaders?: Record<string, string>
 ): Promise<T> {
-	const options: RequestInit = {
-		method,
-		headers: { 'Content-Type': 'application/json', ...extraHeaders }
-	};
+	const headers: Record<string, string> = { ...extraHeaders };
+	if (body !== undefined) {
+		headers['Content-Type'] = 'application/json';
+	}
+	const options: RequestInit = { method, headers };
 	if (body !== undefined) {
 		options.body = JSON.stringify(body);
 	}
@@ -292,8 +302,11 @@ export async function downloadFile(fileId: string, filename: string): Promise<vo
 
 		let response: Response;
 		try {
-			response = await fetch(url, { headers });
-		} catch {
+			response = await fetch(url, { headers, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+		} catch (err) {
+			if (err instanceof DOMException && err.name === 'TimeoutError') {
+				throw new NetworkError('Download timed out');
+			}
 			throw new NetworkError('Download failed');
 		}
 
@@ -340,8 +353,11 @@ async function fetchBlobUrl(path: string, errorLabel: string): Promise<string> {
 
 		let response: Response;
 		try {
-			response = await fetch(url, { headers });
-		} catch {
+			response = await fetch(url, { headers, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+		} catch (err) {
+			if (err instanceof DOMException && err.name === 'TimeoutError') {
+				throw new NetworkError(`${errorLabel} download timed out`);
+			}
 			throw new NetworkError(`Failed to load ${errorLabel}`);
 		}
 
@@ -385,8 +401,11 @@ export async function fetchFileText(fileId: string): Promise<string> {
 
 		let response: Response;
 		try {
-			response = await fetch(url, { headers });
-		} catch {
+			response = await fetch(url, { headers, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+		} catch (err) {
+			if (err instanceof DOMException && err.name === 'TimeoutError') {
+				throw new NetworkError('File content download timed out');
+			}
 			throw new NetworkError('Failed to load file content');
 		}
 
