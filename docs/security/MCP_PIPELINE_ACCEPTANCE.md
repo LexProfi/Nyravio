@@ -21,6 +21,39 @@ Do not merge this branch before completing the gates below.
 - OAuth supports protected resource metadata, authorization-server discovery, PKCE S256, issuer validation, authorization callback, refresh coordination and revocation.
 - Dispatch outcomes, denials, approvals, cancellation and uncertainty are persisted as an append-only audit without raw tool arguments or secrets.
 
+## Manual review checkpoints (2026-11-12)
+
+Code reviewed at commit `459a1d8e93e3672e40d56db6b057a5d27cc1e9ac`
+(the documentation-only follow-up commit does not change application code).
+
+Three distinct static/manual review disciplines produced no **new findings within
+their stated scopes** after the fixes:
+
+1. **Java lexical/structural pass:** all 75 changed Java files scanned for
+   matching brackets, string/character/text-block termination and comment
+   termination. No violations found. This is **not** Java compilation.
+2. **Security/logging pass:** all 49 changed production Java files scanned for
+   exception-message propagation, raw provider errors and exposed diagnostic
+   payloads; manual inspection of the remaining `getMessage()` use confirmed
+   it is internal to protocol fallback classification and not logged or returned.
+3. **Cross-component contract pass:** Spring constructor-selection and
+   dependency graphs checked manually, Flyway V41–V47 ordering and names
+   inspected, MCP OAuth + personal-tool frontend endpoint mappings compared,
+   and all 26 modified Java test files checked for JUnit annotations/imports
+   (308 declared `@Test` methods). No new defects found in these checks.
+
+These reviews do **not** establish three full executable clean audits. Gradle,
+Spring context boot, migration execution, race/fault-injection, TypeScript/Svelte
+typecheck, and interoperability against reference SDKs remain unverified in this
+environment. Security/release sign-off is therefore explicitly withheld.
+
+Additional corrections in this iteration: exact-refresh-lease OAuth protection;
+per-tenant/version SESSION trust; reserved MCP namespace; authorization of only
+discovered tools in both protocol eras; strict 2026 tool metadata and
+`x-mcp-header` validation; no protocol downgrade after modern JSON-RPC errors;
+fail-closed policy loading; sanitized provider/agent exception output; accurate
+agent failure state on tool-loop exhaustion.
+
 ## Required verification on an environment with Gradle / PostgreSQL
 
 ```bash
@@ -32,7 +65,7 @@ Do not interpret the presence of tests in the branch as evidence that they have 
 
 ### Gate A — boot and migration
 
-1. Boot a fresh PostgreSQL 16 database through Flyway V1–V46, then restart.
+1. Boot a fresh PostgreSQL 16 database through Flyway V1–V47, then restart.
 2. Upgrade a database with plaintext personal and shared MCP credentials using `NYRAVIO_MCP_MASTER_KEYS`, verify ciphertext-only persistence and key rotation, and test missing/wrong keys.
 3. Boot both single-tenant and multi-tenant configurations; inspect every Spring bean and constructor dependency for circular or ambiguous autowiring.
 
