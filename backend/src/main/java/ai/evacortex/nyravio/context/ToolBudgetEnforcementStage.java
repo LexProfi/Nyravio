@@ -100,8 +100,11 @@ public class ToolBudgetEnforcementStage implements PipelineStage {
             List<MessageEntry> messages,
             List<String> excludedNames) {
 
+        List<String> sanitized = excludedNames.stream()
+                .map(n -> n.replaceAll("[^a-zA-Z0-9_\\-./]", "_"))
+                .toList();
         String note = EXCLUDED_TOOLS_PREFIX
-                + String.join(", ", excludedNames) + ".";
+                + String.join(", ", sanitized) + ".";
         MessageEntry noteMessage = new MessageEntry(
                 LlmRole.DEVELOPER, note, null, null);
 

@@ -356,7 +356,7 @@ class ConversationHistoryCompressorTest {
         }
 
         @Test
-        void greedyFitStopsOnOverflow() {
+        void greedyFitSkipsOversizedAndContinues() {
             var small1 = user("a");
             var large = user("x".repeat(2000));
             var small2 = user("b");
@@ -367,8 +367,7 @@ class ConversationHistoryCompressorTest {
             var result = ConversationHistoryCompressor.select(turns, budget, 1);
 
             assertThat(result).doesNotContain(large);
-            assertThat(result).contains(recent, small2);
-            assertThat(result).doesNotContain(small1);
+            assertThat(result).contains(recent, small1, small2);
         }
     }
 

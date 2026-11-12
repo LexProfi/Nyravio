@@ -57,7 +57,7 @@ public class GoogleAdapter implements LlmAdapter {
     public String resolveEndpoint(ProviderRoute route,
                                   ChatCompletionRequest request) {
         String model = request != null ? request.modelIdentifier() : "";
-        return "/v1beta/models/" + model
+        return "/v1beta/models/" + java.net.URLEncoder.encode(model, java.nio.charset.StandardCharsets.UTF_8)
                 + ":streamGenerateContent?alt=sse";
     }
 
@@ -302,13 +302,15 @@ public class GoogleAdapter implements LlmAdapter {
                                         MessageEntry entry,
                                         Map<String, String> functionNamesByCallId,
                                         boolean supportsMultimodalResults) {
+        if (entry.toolCallId() == null) {
+            log.warn("Skipping TOOL message with null toolCallId in Google request");
+            return;
+        }
         ObjectNode frPart = parts.addObject();
         ObjectNode functionResponse =
                 frPart.putObject("functionResponse");
-        if (entry.toolCallId() != null) {
-            functionResponse.put("name", functionNamesByCallId
-                    .getOrDefault(entry.toolCallId(), entry.toolCallId()));
-        }
+        functionResponse.put("name", functionNamesByCallId
+                .getOrDefault(entry.toolCallId(), entry.toolCallId()));
         ObjectNode response = functionResponse.putObject("response");
         if (entry.content() != null) {
             response.put("content", entry.content());

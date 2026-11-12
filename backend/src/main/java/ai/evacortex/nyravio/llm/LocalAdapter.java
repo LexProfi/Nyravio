@@ -110,8 +110,7 @@ public class LocalAdapter implements LlmAdapter {
                 }
             } catch (Exception e) {
                 if (!sink.isCancelled()) {
-                    log.warn("Stream read error from LOCAL provider: {}",
-                            e.getMessage());
+                    log.warn("Stream read error from LOCAL provider");
                     sink.next(new StreamEvent.FinishEvent(
                             FinishReason.ERROR,
                             "Stream interrupted"));
@@ -129,8 +128,7 @@ public class LocalAdapter implements LlmAdapter {
             emitUsage(chunk, sink);
             emitChoiceEvents(chunk, sink);
         } catch (Exception e) {
-            log.warn("Malformed SSE chunk from LOCAL provider, "
-                    + "skipping: {}", e.getMessage());
+            log.warn("Malformed SSE chunk from LOCAL provider, skipping");
         }
     }
 
@@ -241,8 +239,8 @@ public class LocalAdapter implements LlmAdapter {
                             objectMapper.readTree(
                                     entry.toolCalls()));
                 } catch (Exception e) {
-                    log.warn("Failed to parse tool_calls JSON: {}",
-                            e.getMessage());
+                    log.warn("Failed to parse tool_calls JSON"
+                            + " in request translation", e);
                 }
             }
         }

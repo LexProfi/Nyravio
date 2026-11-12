@@ -183,7 +183,7 @@ public class CompletionService {
                     throw new IllegalStateException("Final context validation returned null");
                 }
                 String body = adapter.translateRequest(validated, route);
-                String endpoint = adapter.resolveEndpoint(route, request);
+                String endpoint = adapter.resolveEndpoint(route, validated);
                 String url = route.connection().baseUrl() + endpoint;
 
                 Duration readTimeout = resolveReadTimeout(route.connection());

@@ -67,7 +67,7 @@ class ContextEngineTelemetryControllerTest {
 
         User admin = new User("test-tenant", "admin-ce@example.com",
                 "Admin", passwordService.hash("password123A"),
-                Role.ADMIN);
+                Role.SYSTEM_ADMIN);
         userRepository.save(admin);
 
         User regularUser = new User("test-tenant",

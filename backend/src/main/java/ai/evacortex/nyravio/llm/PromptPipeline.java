@@ -67,10 +67,10 @@ public class PromptPipeline {
                     throw new IllegalStateException("Required pipeline stage failed: "
                             + stage.getClass().getSimpleName(), e);
                 }
-                log.warn("Pipeline stage {} (priority {}) threw {}, "
+                log.warn("Pipeline stage {} (priority {}) threw, "
                                 + "skipping",
                         stage.getClass().getSimpleName(),
-                        stage.priority(), e.getMessage());
+                        stage.priority(), e);
             }
         }
         return current;
@@ -108,10 +108,9 @@ public class PromptPipeline {
                     }
                     current = result.get();
                 } catch (Exception e) {
-                    log.warn("Pipeline stage {} perChunk threw {}, "
+                    log.warn("Pipeline stage {} perChunk threw, "
                                     + "passing through",
-                            stage.getClass().getSimpleName(),
-                            e.getMessage());
+                            stage.getClass().getSimpleName(), e);
                 }
             }
             return current;

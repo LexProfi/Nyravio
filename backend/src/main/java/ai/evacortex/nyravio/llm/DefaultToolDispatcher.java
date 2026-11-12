@@ -196,9 +196,8 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     "Tool request has expired or been cancelled"));
         }
 
-        if ((executionLedger != null && context.allowedToolNames() == null)
-                || (context.allowedToolNames() != null
-                    && !context.allowedToolNames().contains(call.name()))) {
+        if (context.allowedToolNames() != null
+                && !context.allowedToolNames().contains(call.name())) {
             return CompletableFuture.completedFuture(new ToolCallResult.Failure(
                     call.toolCallId(), call.name(),
                     "Tool is not authorized for the current model request"));

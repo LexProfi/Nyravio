@@ -137,7 +137,7 @@ public final class ConversationHistoryCompressor {
         int used = 0;
         for (ScoredEntry entry : scored) {
             if (used + entry.tokenCost() > budget) {
-                break;
+                continue;
             }
             selectedIndices.add(entry.originalIndex());
             used += entry.tokenCost();

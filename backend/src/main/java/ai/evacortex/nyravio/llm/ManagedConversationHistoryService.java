@@ -117,7 +117,14 @@ public class ManagedConversationHistoryService {
                                     String content, String requestId, String action,
                                     String targetMessageId, String expectedHeadId,
                                     List<String> fileIds) {
-        if (requestId == null || !requestId.equals(UUID.fromString(requestId).toString())) {
+        if (requestId == null) {
+            throw new IllegalArgumentException("A canonical UUID request_id is required");
+        }
+        try {
+            if (!requestId.equals(UUID.fromString(requestId).toString())) {
+                throw new IllegalArgumentException("A canonical UUID request_id is required");
+            }
+        } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("A canonical UUID request_id is required");
         }
         if (threadRepository == null || operations == null || messageService == null) {

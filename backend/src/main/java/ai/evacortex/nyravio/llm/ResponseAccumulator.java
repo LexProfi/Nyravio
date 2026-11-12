@@ -35,7 +35,7 @@ public final class ResponseAccumulator {
             case StreamEvent.ArtifactEvent artifact ->
                     accumulateArtifact(artifact);
             case StreamEvent.UsageReport report ->
-                    this.usageReport = report;
+                    this.usageReport = mergeUsage(this.usageReport, report);
             case StreamEvent.FinishEvent finish -> {
                 this.finishEvent = finish;
                 if (finish.reason() == FinishReason.TOOL_CALL) {
@@ -117,6 +117,19 @@ public final class ResponseAccumulator {
 
     public String getAgentTaskId() {
         return agentTaskId;
+    }
+
+    private static StreamEvent.UsageReport mergeUsage(
+            StreamEvent.UsageReport existing, StreamEvent.UsageReport incoming) {
+        if (existing == null) {
+            return incoming;
+        }
+        return new StreamEvent.UsageReport(
+                existing.inputTokens() + incoming.inputTokens(),
+                existing.outputTokens() + incoming.outputTokens(),
+                incoming.reasoningTokens() != null ? incoming.reasoningTokens() : existing.reasoningTokens(),
+                incoming.cacheReadTokens() != null ? incoming.cacheReadTokens() : existing.cacheReadTokens(),
+                incoming.cacheWriteTokens() != null ? incoming.cacheWriteTokens() : existing.cacheWriteTokens());
     }
 
     public record AccumulatedArtifact(

@@ -41,7 +41,7 @@ public class ContextEngineTelemetryController {
     }
 
     @GetMapping
-    @PreAuthorize("hasRole('ADMIN') or hasRole('SYSTEM_ADMIN')")
+    @PreAuthorize("hasRole('SYSTEM_ADMIN')")
     public ResponseEntity<?> getTelemetry(
             @RequestParam(defaultValue = "20") int limit,
             @RequestParam(name = "group-by-model",

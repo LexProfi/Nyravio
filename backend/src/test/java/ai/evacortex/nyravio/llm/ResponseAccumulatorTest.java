@@ -97,13 +97,15 @@ class ResponseAccumulatorTest {
     }
 
     @Test
-    void lastUsageReportWins() {
+    void usageReportsAccumulate() {
         ResponseAccumulator acc = new ResponseAccumulator();
-        acc.observe(new StreamEvent.UsageReport(10, 5, null, null, null));
-        acc.observe(new StreamEvent.UsageReport(200, 100, 50, null, null));
+        acc.observe(new StreamEvent.UsageReport(10, 0, null, 5, null));
+        acc.observe(new StreamEvent.UsageReport(0, 100, 50, null, null));
 
-        assertThat(acc.getUsageReport().inputTokens()).isEqualTo(200);
+        assertThat(acc.getUsageReport().inputTokens()).isEqualTo(10);
         assertThat(acc.getUsageReport().outputTokens()).isEqualTo(100);
+        assertThat(acc.getUsageReport().reasoningTokens()).isEqualTo(50);
+        assertThat(acc.getUsageReport().cacheReadTokens()).isEqualTo(5);
         assertThat(acc.getOutputTokens()).isEqualTo(100);
     }
 

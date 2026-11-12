@@ -287,6 +287,10 @@ public class AnthropicAdapter implements LlmAdapter {
                 continue;
             }
             if (entry.role() == LlmRole.TOOL) {
+                if (entry.toolCallId() == null) {
+                    log.warn("Skipping TOOL message with null toolCallId in Anthropic request");
+                    continue;
+                }
                 // Anthropic requires results of parallel tool_use calls in a
                 // single subsequent USER message, with one tool_result block
                 // per call. Reusing this array preserves the provider contract.
@@ -297,9 +301,7 @@ public class AnthropicAdapter implements LlmAdapter {
                 }
                 ObjectNode block = toolResultBlocks.addObject();
                 block.put("type", "tool_result");
-                if (entry.toolCallId() != null) {
-                    block.put("tool_use_id", entry.toolCallId());
-                }
+                block.put("tool_use_id", entry.toolCallId());
                 if (entry.richToolContent() == null) {
                     if (entry.content() != null) {
                         block.put("content", entry.content());

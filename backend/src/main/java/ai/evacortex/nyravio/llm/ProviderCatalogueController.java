@@ -29,6 +29,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalInt;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -54,6 +56,8 @@ import org.springframework.web.bind.annotation.RestController;
 @PreAuthorize("hasRole('ADMIN') or hasRole('SYSTEM_ADMIN')")
 public class ProviderCatalogueController {
 
+    private static final Logger log = LoggerFactory.getLogger(
+            ProviderCatalogueController.class);
     private static final Duration TEST_TIMEOUT = Duration.ofSeconds(10);
 
     private final ProviderCatalogueService catalogueService;
@@ -213,7 +217,9 @@ public class ProviderCatalogueController {
             return ConnectionTestResponse.success(response.statusCode(), elapsed);
         } catch (Exception e) {
             long elapsed = System.currentTimeMillis() - start;
-            return ConnectionTestResponse.failure(e.getMessage(), elapsed);
+            log.warn("Connection test failed for provider index {}",
+                    conn.connectionIndex(), e);
+            return ConnectionTestResponse.failure("Connection test failed", elapsed);
         }
     }
 
