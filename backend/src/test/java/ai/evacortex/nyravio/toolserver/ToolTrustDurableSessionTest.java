@@ -55,7 +55,7 @@ class ToolTrustDurableSessionTest {
                 .isEqualTo(TrustLevel.SESSION);
         assertThat(replicaB.getEffectiveTrust(
                 "test-tenant", "alice", conversation, tool, "e".repeat(64)))
-                .isEqualTo(TrustLevel.SESSION);
+                .isEqualTo(TrustLevel.ASK);
 
         replicaA.revokeTrust("test-tenant", "alice", tool);
         assertThat(replicaB.getEffectiveTrust(
