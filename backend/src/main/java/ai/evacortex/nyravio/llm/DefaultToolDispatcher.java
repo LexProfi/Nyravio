@@ -769,7 +769,21 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             if (failure == null && stillActive
                     && (result instanceof ToolCallResult.Success
                         || result instanceof ToolCallResult.SideEffectAck)) {
-                if (!executionLedger.markSucceeded(context, call, reservation)) {
+                final boolean durableSuccess;
+                try {
+                    durableSuccess = executionLedger.markSucceeded(
+                            context, call, reservation);
+                } catch (RuntimeException persistenceFailure) {
+                    // The remote mutation has already reported success, but
+                    // durable acknowledgement failed. Converting this to a
+                    // generic dispatch failure could invite a second mutation.
+                    log.error("MCP ledger could not acknowledge completed command "
+                                    + "(correlationId={})", context.correlationId());
+                    return new ToolCallResult.Failure(
+                            call.toolCallId(), call.name(),
+                            "UNKNOWN: remote command completed, but its ledger acknowledgement failed");
+                }
+                if (!durableSuccess) {
                     // A concurrent cancellation or recovery already changed
                     // the durable state. Do not report successful execution
                     // while the ledger records an ambiguous outcome.

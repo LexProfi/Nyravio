@@ -133,4 +133,48 @@ class DefaultToolDispatcherLedgerTest {
                 .startsWith("UNKNOWN:");
         verify(ledger).markSucceeded(context, call, reservation);
     }
+
+    @Test
+    void completedRemoteCommandWithDatabaseAckFailureReturnsUnknown() {
+        var registry = new BuiltInToolRegistry(List.of());
+        var external = mock(ExternalToolRegistry.class);
+        var ledger = mock(ToolExecutionLedger.class);
+        var client = mock(McpClient.class);
+        var policy = mock(SharedToolPolicy.class);
+        var call = new AccumulatedToolCall(
+                0, "call-db-failure", "server::mutate", "{}");
+        var context = new ToolDispatchContext(
+                "test-tenant", "alice", null, "correlation-db", "conversation",
+                null, Set.of(call.name()), null);
+        var reservation = new ToolExecutionLedger.Reservation(
+                "reservation-db", true, ToolExecutionLedger.State.RESERVED);
+
+        when(policy.decide("test-tenant", "alice", "server"))
+                .thenReturn(SharedToolPolicy.Decision.ALLOW);
+        when(external.resolveClient("test-tenant", "alice", "server"))
+                .thenReturn(Optional.of(client));
+        when(ledger.reserve(context, call)).thenReturn(reservation);
+        when(ledger.markStarted(context, call, reservation)).thenReturn(true);
+        when(ledger.markSucceeded(context, call, reservation))
+                .thenThrow(new IllegalStateException("simulated database outage"));
+        when(client.callTool(eq("mutate"), any(JsonNode.class)))
+                .thenReturn(CompletableFuture.completedFuture(
+                        new McpJsonRpc.ToolCallResult(
+                                List.of(new McpJsonRpc.ToolCallContent("text", "done")),
+                                false)));
+
+        var dispatcher = new DefaultToolDispatcher(
+                registry, external, mock(PersonalToolRegistry.class),
+                mock(ToolTrustService.class), mock(ToolApprovalService.class),
+                mock(PersonalToolServerConfigService.class),
+                mock(AuditService.class), new ObjectMapper(), policy, ledger);
+        ToolCallResult result = dispatcher.dispatch(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .startsWith("UNKNOWN:")
+                .doesNotContain("database outage");
+        verify(ledger).recordOutcome(context, call,
+                ToolExecutionLedger.State.UNKNOWN, "OUTCOME_UNDETERMINED");
+    }
 }
