@@ -71,6 +71,11 @@ public class ToolTrustController {
         }
         ToolNameRouter.ParsedName parsed = ToolNameRouter.parse(qualifiedToolName);
         String name = PersonalToolRegistry.extractServerName(parsed.serverPrefix());
+        if (!personalRegistry.isDiscoveredTool(
+                claims.tenantId(), claims.subject(), name, parsed.localName())) {
+            throw new IllegalArgumentException(
+                    "Tool is not present in the authorized MCP discovery");
+        }
         String fingerprint = personalRegistry.fingerprint(
                 claims.tenantId(), claims.subject(), name)
                 .orElseThrow(() -> new IllegalArgumentException(

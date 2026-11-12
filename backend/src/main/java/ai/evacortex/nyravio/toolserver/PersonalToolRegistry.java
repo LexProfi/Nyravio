@@ -141,6 +141,23 @@ public class PersonalToolRegistry {
     }
 
     /**
+     * The authenticated user's currently discovered tool list is the only
+     * authoritative source of names eligible for pre-authorization.
+     */
+    public boolean isDiscoveredTool(String tenantId, String userId,
+                                    String serverName, String localToolName) {
+        if (tenantId == null || userId == null
+                || serverName == null || localToolName == null
+                || localToolName.isBlank()) {
+            return false;
+        }
+        return resolveClient(tenantId, userId, serverName)
+                .map(client -> client.getCachedTools().stream()
+                        .anyMatch(tool -> localToolName.equals(tool.name())))
+                .orElse(false);
+    }
+
+    /**
      * Version-bound owner identity. Display name alone is never a trust grant.
      */
     public Optional<String> fingerprint(String tenantId, String userId,
