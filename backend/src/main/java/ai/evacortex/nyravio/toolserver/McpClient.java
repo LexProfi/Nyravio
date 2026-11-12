@@ -233,7 +233,8 @@ public class McpClient {
             if (!message.contains("JSON-RPC error -32601")
                     && !message.contains("HTTP 404")
                     && !message.contains("HTTP 405")
-                    && !message.contains("HTTP 400")
+                    && !(message.contains("HTTP 400")
+                            && !message.contains("JSON-RPC error"))
                     && !message.contains("HTTP 415")) {
                 throw new McpTransportException(
                         "MCP modern discovery failed; refusing protocol downgrade",

@@ -450,13 +450,26 @@ class McpTransport {
             String requestId) {
         int status = response.statusCode();
         if (status >= HTTP_ERROR_THRESHOLD) {
-            try {
-                response.body().close();
-            } catch (IOException ignored) {
-                // The HTTP failure is already authoritative.
+            Integer protocolCode = null;
+            try (InputStream errorStream = bounded(response.body())) {
+                // Inspect only the standard JSON-RPC error *code*. Never
+                // reflect the remote message or echoing error body.
+                byte[] errorBytes = errorStream.readNBytes(4097);
+                if (errorBytes.length <= 4096) {
+                    JsonNode error = objectMapper.readTree(errorBytes);
+                    if (error != null && "2.0".equals(
+                            error.path("jsonrpc").asString(""))
+                            && error.path("error").path("code").isIntegralNumber()) {
+                        protocolCode = error.path("error").path("code").asInt();
+                    }
+                }
+            } catch (Exception malformed) {
+                // Generic HTTP failures are not trusted JSON-RPC envelopes.
             }
             throw new McpTransportException(
-                    "MCP server returned HTTP " + status);
+                    "MCP server returned HTTP " + status
+                            + (protocolCode == null ? ""
+                            : " JSON-RPC error " + protocolCode));
         }
 
         if (!modernProtocol) {
