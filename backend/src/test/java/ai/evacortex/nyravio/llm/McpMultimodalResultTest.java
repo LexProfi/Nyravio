@@ -34,6 +34,16 @@ class McpMultimodalResultTest {
     }
 
     @Test
+    void truncatedFallbackIncludingNoticeNeverExceedsHardLimit() {
+        var blocks = List.of(new McpJsonRpc.ToolCallContent(
+                "text", "A".repeat(McpToolOutputLimiter.MAX_RESULT_CHARS + 100)));
+        String output = McpToolOutputLimiter.join(blocks);
+        assertThat(output.length()).isLessThanOrEqualTo(
+                McpToolOutputLimiter.MAX_RESULT_CHARS);
+        assertThat(output).endsWith(McpToolOutputLimiter.TRUNCATION_NOTICE);
+    }
+
+    @Test
     void excessiveContentBlocksRejectedBeforeProviderDispatch() {
         var result = new McpJsonRpc.ToolCallResult(
                 java.util.stream.IntStream.range(0, 65)

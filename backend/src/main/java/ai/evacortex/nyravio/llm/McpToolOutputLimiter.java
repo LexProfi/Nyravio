@@ -138,12 +138,23 @@ final class McpToolOutputLimiter {
             int separator = first ? 0 : 1;
             int remaining = MAX_RESULT_CHARS - output.length();
             if (separator > remaining || text.length() > remaining - separator) {
-                if (!first && remaining > 0) {
-                    output.append('\n');
-                    remaining--;
+                // The truncation marker itself counts toward the public
+                // result limit. Never emit more than MAX_RESULT_CHARS.
+                int contentLimit = MAX_RESULT_CHARS - TRUNCATION_NOTICE.length();
+                if (output.length() > contentLimit) {
+                    output.setLength(contentLimit);
+                    if (output.length() > 0
+                            && Character.isHighSurrogate(
+                                    output.charAt(output.length() - 1))) {
+                        output.setLength(output.length() - 1);
+                    }
                 }
-                int copy = Math.min(remaining, text.length());
-                // Avoid creating an unpaired UTF-16 high surrogate at the cut.
+                int available = contentLimit - output.length();
+                if (!first && available > 0) {
+                    output.append('\n');
+                    available--;
+                }
+                int copy = Math.min(available, text.length());
                 if (copy > 0 && copy < text.length()
                         && Character.isHighSurrogate(text.charAt(copy - 1))
                         && Character.isLowSurrogate(text.charAt(copy))) {
