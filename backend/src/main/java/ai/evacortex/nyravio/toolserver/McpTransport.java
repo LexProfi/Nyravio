@@ -481,13 +481,21 @@ class McpTransport {
             extractSessionId(response);
         }
 
+        // MIME types are case-insensitive. Only JSON or SSE can carry
+        // a JSON-RPC response; never accept an HTML/text error page that
+        // happens to contain parseable JSON as a tool success.
         String contentType = response.headers()
                 .firstValue(CONTENT_TYPE).orElse("");
-
-        if (contentType.contains(TEXT_EVENT_STREAM)) {
+        String mediaType = contentType.split(";", 2)[0].trim();
+        if (TEXT_EVENT_STREAM.equalsIgnoreCase(mediaType)) {
             return parseSseResponse(response.body(), requestId);
         }
-        return parseJsonResponse(response.body(), requestId);
+        if (APPLICATION_JSON.equalsIgnoreCase(mediaType)) {
+            return parseJsonResponse(response.body(), requestId);
+        }
+        closeQuietly(response.body());
+        throw new McpTransportException(
+                "Unsupported MCP response content type");
     }
 
     private void extractSessionId(

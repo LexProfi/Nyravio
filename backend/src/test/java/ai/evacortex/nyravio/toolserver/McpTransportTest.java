@@ -571,6 +571,30 @@ class McpTransportTest {
     }
 
     @Test
+    void validJsonRpcBodyWithTextPlainMediaTypeIsRejected() throws Exception {
+        String json = "{\"jsonrpc\":\"2.0\",\"result\":{\"ok\":true},\"id\":\"1\"}";
+        setupHttpClient(mockResponse(200, "text/plain", json));
+        McpTransport transport = createTransport(
+                new ToolServerAuth(AuthStrategy.NONE, null, null));
+
+        assertThatThrownBy(() -> transport.sendRequest("tools/call", null).join())
+                .isInstanceOf(CompletionException.class)
+                .hasCauseInstanceOf(McpTransportException.class)
+                .hasMessageContaining("content type");
+    }
+
+    @Test
+    void eventStreamMediaTypeIsCaseInsensitiveAndSupportsParameters() throws Exception {
+        String sse = "data: {\"jsonrpc\":\"2.0\",\"result\":{\"ok\":true},\"id\":\"1\"}\n\n";
+        setupHttpClient(mockResponse(200, "TEXT/EVENT-STREAM; charset=UTF-8", sse));
+        McpTransport transport = createTransport(
+                new ToolServerAuth(AuthStrategy.NONE, null, null));
+
+        assertThat(transport.sendRequest("tools/list", null)
+                .join().path("ok").asBoolean()).isTrue();
+    }
+
+    @Test
     void sendRequestHttpErrorThrows() throws Exception {
         String errorBody = "Internal Server Error";
         HttpResponse<InputStream> response =
