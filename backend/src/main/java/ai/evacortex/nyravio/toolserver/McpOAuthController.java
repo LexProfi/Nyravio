@@ -8,6 +8,7 @@ package ai.evacortex.nyravio.toolserver;
 import ai.evacortex.nyravio.identity.TokenClaims;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.MediaType;
+import org.springframework.security.authentication.InsufficientAuthenticationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -34,7 +35,7 @@ public class McpOAuthController {
             @PathVariable String connectionId, HttpServletRequest request) {
         TokenClaims claims = (TokenClaims) request.getAttribute("tokenClaims");
         if (claims == null) {
-            throw new IllegalStateException("Authentication required");
+            throw new InsufficientAuthenticationException("Authentication required");
         }
         return oauth.begin(claims.tenantId(), claims.subject(), connectionId);
     }

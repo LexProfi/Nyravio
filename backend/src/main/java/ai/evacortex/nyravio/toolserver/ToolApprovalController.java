@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.identity.TokenClaims;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.InsufficientAuthenticationException;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -54,8 +55,8 @@ public class ToolApprovalController {
         TokenClaims claims = (TokenClaims) request.getAttribute(
                 "tokenClaims");
         if (claims == null) {
-            throw new IllegalStateException(
-                    "TokenClaims not resolved");
+            throw new InsufficientAuthenticationException(
+                    "Authentication required");
         }
         return claims;
     }
