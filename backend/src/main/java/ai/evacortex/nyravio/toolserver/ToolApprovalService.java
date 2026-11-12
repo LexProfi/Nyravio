@@ -228,9 +228,17 @@ public class ToolApprovalService {
 
             String fingerprint = source.connectionFingerprint();
             if (grant == TrustLevel.SESSION) {
+                // SESSION is a persistent preference to require approval
+                // once per conversation. Without this preference, the
+                // effective trust resolver always returns ASK and ignores
+                // every session grant, including durable grants.
                 if (fingerprint == null) {
+                    trustService.grantPersistentTrust(
+                            tenantId, userId, toolName, TrustLevel.SESSION);
                     trustService.grantSessionTrust(conversationId, toolName);
                 } else {
+                    trustService.grantPersistentTrust(
+                            tenantId, userId, toolName, TrustLevel.SESSION, fingerprint);
                     trustService.grantSessionTrust(tenantId, userId,
                             conversationId, toolName, fingerprint);
                 }

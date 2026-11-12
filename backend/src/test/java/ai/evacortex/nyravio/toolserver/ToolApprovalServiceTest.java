@@ -88,6 +88,8 @@ class ToolApprovalServiceTest {
 
         verify(trustService).grantSessionTrust(
                 "conv-1", "personal::Gmail::send_email");
+        verify(trustService).grantPersistentTrust(
+                "t1", "user-1", "personal::Gmail::send_email", TrustLevel.SESSION);
     }
 
     @Test
