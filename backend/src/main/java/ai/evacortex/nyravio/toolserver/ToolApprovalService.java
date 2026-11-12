@@ -214,6 +214,7 @@ public class ToolApprovalService {
             source = approval.request();
         }
 
+        try {
         if (decision.decision() == ApprovalDecision.APPROVED
                 && source.personal()
                 && decision.trustLevelGrant() != null) {
@@ -253,6 +254,14 @@ public class ToolApprovalService {
                             conversationId, toolName, fingerprint);
                 }
             }
+        }
+
+        } catch (RuntimeException trustStorageFailure) {
+            // The approval decision has already been atomically committed.
+            // A failed *optional* trust preference must never leave its
+            // original invocation blocked or tempt the client to reapprove.
+            log.error("Tool trust preference persistence failed after approval "
+                    + "(approvalId={})", approvalId, trustStorageFailure);
         }
 
         if (approval != null) {
