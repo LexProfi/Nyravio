@@ -135,12 +135,18 @@ public class CompletionController {
             events = completionService.complete(internalRequest);
         } catch (NyravioException e) {
             if (internalRequest != null) failPreparedTurn(internalRequest, claims);
-            log.warn("Completion request failed: {}", e.getMessage());
-            return errorStream(e.getMessage());
+            log.warn("Completion request rejected [correlationId={}]",
+                    correlationId);
+            String safeDetail = e instanceof ModelNotFoundException
+                    ? "Requested model unavailable"
+                    : e instanceof NoProviderConfiguredException
+                            ? "No configured model provider"
+                            : "Completion request rejected";
+            return errorStream(safeDetail);
         } catch (Exception e) {
             if (internalRequest != null) failPreparedTurn(internalRequest, claims);
-            log.error("Unexpected completion error [correlationId={}]: {}",
-                    correlationId, e.getMessage(), e);
+            log.error("Unexpected completion error [correlationId={}]",
+                    correlationId);
             // Do not expose internal database, provider or credential details
             // through the public SSE endpoint. Correlate with server logs.
             return errorStream("Completion failed. Reference: " + correlationId);
@@ -202,7 +208,8 @@ public class CompletionController {
                         event, completionId, body.model(), createdAt)))
                 .concatWith(Mono.just(sseData("[DONE]")))
                 .onErrorResume(e -> {
-                    log.warn("Stream error: {}", e.getMessage());
+                    log.warn("Completion stream interrupted [correlationId={}]",
+                            correlationId);
                     return Flux.just(
                             sseData(serializer.serializeError(
                                     "Stream interrupted")),
