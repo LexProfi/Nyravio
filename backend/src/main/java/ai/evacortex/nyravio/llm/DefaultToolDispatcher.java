@@ -774,8 +774,12 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                         && context.executionControl() != null
                         && !context.executionControl().reserveResultBytes(
                                 estimateResultBytes(success))) {
-                    return new ToolCallResult.Failure(call.toolCallId(), call.name(),
-                            "Request-wide tool result volume budget exceeded");
+                    // The remote action has already completed successfully.
+                    // A response-budget violation must never be reported as an
+                    // execution failure: a model could retry the side effect.
+                    // Acknowledge completion without exposing the oversized data.
+                    return new ToolCallResult.SideEffectAck(
+                            call.toolCallId(), call.name());
                 }
                 return result;
             }
