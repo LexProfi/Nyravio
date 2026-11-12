@@ -133,16 +133,18 @@ public class AgentTaskOrchestrator {
                     }
                 })
                 .onErrorResume(error -> {
-                    log.error("Agent task failed (id={}): {}",
-                            task.getId(), error.getMessage());
+                    // Exception messages can contain untrusted MCP/provider
+                    // responses. Neither persist them nor expose them in SSE.
+                    String safeFailure = "Agent execution failed; inspect server-side diagnostics";
+                    log.error("Agent task failed (id={})", task.getId());
                     flushRemainingMessages(messageProducer);
-                    taskService.failTask(task, error.getMessage());
+                    taskService.failTask(task, safeFailure);
                     persistFailureMessage(messageProducer,
-                            stepCounter.get(), error.getMessage());
+                            stepCounter.get(), safeFailure);
                     long totalDuration = Instant.now().toEpochMilli()
                             - executionStart.toEpochMilli();
                     return Flux.just(new StreamEvent.TaskStateChange(
-                            task.getId(), "failed", error.getMessage(),
+                            task.getId(), "failed", safeFailure,
                             stepCounter.get(), totalDuration));
                 });
 

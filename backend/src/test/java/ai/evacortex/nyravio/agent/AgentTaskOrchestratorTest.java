@@ -256,11 +256,11 @@ class AgentTaskOrchestratorTest {
                     assertThat(e).isInstanceOf(StreamEvent.TaskStateChange.class);
                     StreamEvent.TaskStateChange tsc = (StreamEvent.TaskStateChange) e;
                     assertThat(tsc.state()).isEqualTo("failed");
-                    assertThat(tsc.reason()).isEqualTo("Provider crashed");
+                    assertThat(tsc.reason()).isEqualTo("Agent execution failed; inspect server-side diagnostics");
                 })
                 .verifyComplete();
 
-        verify(taskService).failTask(eq(task), eq("Provider crashed"));
+        verify(taskService).failTask(eq(task), eq("Agent execution failed; inspect server-side diagnostics"));
     }
 
     @Test
@@ -355,7 +355,7 @@ class AgentTaskOrchestratorTest {
 
         assertThat(contentCaptor.getValue())
                 .contains("Task failed")
-                .contains("Provider crashed");
+                .contains("Agent execution failed; inspect server-side diagnostics");
     }
 
     @Test
@@ -439,11 +439,11 @@ class AgentTaskOrchestratorTest {
                             (StreamEvent.TaskStateChange) e;
                     assertThat(tsc.state()).isEqualTo("failed");
                     assertThat(tsc.reason())
-                            .isEqualTo("Mid-stream error");
+                            .isEqualTo("Agent execution failed; inspect server-side diagnostics");
                 })
                 .verifyComplete();
 
-        verify(taskService).failTask(any(), eq("Mid-stream error"));
+        verify(taskService).failTask(any(), eq("Agent execution failed; inspect server-side diagnostics"));
 
         ArgumentCaptor<String> contentCaptor =
                 ArgumentCaptor.forClass(String.class);
@@ -455,7 +455,7 @@ class AgentTaskOrchestratorTest {
                 eq("gpt-4o"), isNull(), anyString());
         assertThat(contentCaptor.getValue())
                 .contains("Task failed")
-                .contains("Mid-stream error");
+                .contains("Agent execution failed; inspect server-side diagnostics");
     }
 
     @Test
