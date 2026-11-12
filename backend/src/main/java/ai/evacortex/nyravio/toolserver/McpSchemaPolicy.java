@@ -32,7 +32,8 @@ final class McpSchemaPolicy {
             }
         }
         int[] visited = {0};
-        return belowLimits(schema, 0, visited);
+        return belowLimits(schema, 0, visited)
+                && McpHeaderPolicy.mappings(schema) != null;
     }
 
     private static boolean belowLimits(JsonNode node, int depth, int[] visited) {

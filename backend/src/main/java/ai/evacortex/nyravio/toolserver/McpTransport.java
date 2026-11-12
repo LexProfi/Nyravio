@@ -28,6 +28,8 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -77,6 +79,8 @@ class McpTransport {
     private volatile String sessionId;
     private volatile boolean modernProtocol;
     private volatile String legacyProtocolVersion;
+    private volatile Map<String, List<McpHeaderPolicy.Mapping>> toolHeaderMappings =
+            Map.of();
 
     McpTransport(HttpClient httpClient, String endpoint,
                  ToolServerAuth auth, ObjectMapper objectMapper,
@@ -260,6 +264,19 @@ class McpTransport {
         sessionId = null;
     }
 
+    void updateToolHeaderMappings(List<McpJsonRpc.ToolInfo> tools) {
+        Map<String, List<McpHeaderPolicy.Mapping>> next = new HashMap<>();
+        for (McpJsonRpc.ToolInfo tool : tools) {
+            List<McpHeaderPolicy.Mapping> mappings =
+                    McpHeaderPolicy.mappings(tool.inputSchema());
+            if (mappings == null) {
+                throw new IllegalArgumentException("Unsafe MCP tool header schema");
+            }
+            next.put(tool.name(), mappings);
+        }
+        toolHeaderMappings = Map.copyOf(next);
+    }
+
     void setLegacyProtocolVersion(String selected) {
         if (!List.of("2025-03-26", "2025-06-18", "2025-11-25").contains(selected)) {
             throw new IllegalArgumentException("Unsupported MCP legacy protocol");
@@ -328,11 +345,26 @@ class McpTransport {
             builder.header("MCP-Protocol-Version", "2026-07-28");
             builder.header("Mcp-Method", method);
             if ("tools/call".equals(method)) {
-                String toolName = body.path(McpJsonRpc.FIELD_PARAMS)
-                        .path("name").asString("");
-                if (!toolName.isBlank()) {
-                    builder.header("Mcp-Name", toolName);
+                JsonNode params = body.path(McpJsonRpc.FIELD_PARAMS);
+                String toolName = params.path("name").asString("");
+                if (toolName.isBlank()) {
+                    throw new IllegalArgumentException("MCP tool name required");
                 }
+                builder.header("Mcp-Name", McpHeaderPolicy.encode(toolName));
+                for (var entry : McpHeaderPolicy.headers(
+                        toolHeaderMappings.get(toolName),
+                        params.path("arguments")).entrySet()) {
+                    builder.header(entry.getKey(), entry.getValue());
+                }
+            } else if ("prompts/get".equals(method)
+                    || "resources/read".equals(method)) {
+                String principal = body.path(McpJsonRpc.FIELD_PARAMS)
+                        .path("prompts/get".equals(method) ? "name" : "uri")
+                        .asString("");
+                if (principal.isBlank()) {
+                    throw new IllegalArgumentException("MCP resource name required");
+                }
+                builder.header("Mcp-Name", McpHeaderPolicy.encode(principal));
             }
         } else {
             if (legacyProtocolVersion != null) {

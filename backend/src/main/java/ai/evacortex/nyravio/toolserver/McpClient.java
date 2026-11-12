@@ -141,7 +141,8 @@ public class McpClient {
     public CompletableFuture<McpJsonRpc.ToolCallResult> callTool(
             String name, JsonNode arguments) {
         return tracked(ensureInitialized()
-                .thenCompose(v -> doCallTool(name, arguments)));
+                .thenCompose(v -> prepareToolCall(name)
+                        .thenCompose(ignored -> doCallTool(name, arguments))));
     }
 
     public CompletableFuture<McpJsonRpc.ToolCallResult> callTool(
@@ -158,7 +159,14 @@ public class McpClient {
                 return CompletableFuture.failedFuture(
                         new McpTransportException("MCP tool execution cancelled"));
             }
-            return doCallTool(name, arguments, control);
+            return prepareToolCall(name)
+                    .thenCompose(ignored -> {
+                        if (!control.isActive()) {
+                            return CompletableFuture.failedFuture(
+                                    new McpTransportException("MCP tool execution cancelled"));
+                        }
+                        return doCallTool(name, arguments, control);
+                    });
         }));
     }
 
@@ -343,6 +351,12 @@ public class McpClient {
             }
             List<McpJsonRpc.ToolInfo> immutable =
                     Collections.unmodifiableList(tools);
+            if (immutable.stream().map(McpJsonRpc.ToolInfo::name)
+                    .distinct().count() != immutable.size()) {
+                throw new McpTransportException(
+                        "Duplicate tool names in MCP discovery response");
+            }
+            transport.updateToolHeaderMappings(immutable);
             cachedTools = immutable;
             toolsExpireAtNanos = System.nanoTime()
                     + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(ttl.get());
@@ -461,6 +475,19 @@ public class McpClient {
                     name, description, inputSchema));
         }
         return tools;
+    }
+
+    private CompletableFuture<Void> prepareToolCall(String name) {
+        if (!transport.isModernProtocol()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        return listTools().thenApply(tools -> {
+            if (tools.stream().noneMatch(tool -> name.equals(tool.name()))) {
+                throw new McpTransportException(
+                        "MCP tool was not included in authorized discovery");
+            }
+            return null;
+        });
     }
 
     private CompletableFuture<McpJsonRpc.ToolCallResult>
