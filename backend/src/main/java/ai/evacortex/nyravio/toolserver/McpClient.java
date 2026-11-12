@@ -246,6 +246,15 @@ public class McpClient {
                 JsonNode attempt = transport.sendRequest(
                         METHOD_INITIALIZE, params, initTimeout).join();
                 String selected = attempt.path(FIELD_PROTOCOL_VERSION).asString("");
+                if (!attempt.path(FIELD_SERVER_INFO).isObject()
+                        || attempt.path(FIELD_SERVER_INFO).path(FIELD_NAME)
+                                .asString("").isBlank()
+                        || attempt.path(FIELD_SERVER_INFO).path(FIELD_VERSION)
+                                .asString("").isBlank()
+                        || !attempt.path(FIELD_CAPABILITIES).isObject()) {
+                    throw new IllegalStateException(
+                            "MCP legacy initialize response lacks mandatory server metadata");
+                }
                 if (!LEGACY_VERSIONS.contains(selected)) {
                     throw new IllegalStateException(
                             "MCP server selected unsupported legacy protocol");

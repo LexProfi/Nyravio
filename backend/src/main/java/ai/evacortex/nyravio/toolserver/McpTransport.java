@@ -216,7 +216,13 @@ class McpTransport {
         try {
             HttpResponse<InputStream> response =
                     executePost(body, callTimeout);
-            response.body().close();
+            try (InputStream data = response.body()) {
+                if (response.statusCode() >= HTTP_ERROR_THRESHOLD) {
+                    throw new McpTransportException(
+                            "MCP server rejected notification HTTP "
+                                    + response.statusCode());
+                }
+            }
         } catch (McpTransportException e) {
             throw e;
         } catch (InterruptedException e) {
