@@ -22,7 +22,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.dao.DuplicateKeyException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -168,21 +167,17 @@ public class ToolTrustService {
                     qualifiedToolName, connectionFingerprint);
             Timestamp expiry = Timestamp.from(
                     Instant.now().plusMillis(SESSION_TTL_MILLIS));
-            int refreshed = jdbc.update("UPDATE tool_trust_session_grants "
+            // PostgreSQL and H2 PostgreSQL mode both support DO NOTHING.
+            // An exception-based upsert would leave a PostgreSQL transaction
+            // aborted after a concurrent unique-key violation.
+            jdbc.update("INSERT INTO tool_trust_session_grants "
+                            + "(id, tenant_id, user_id, conversation_id, "
+                            + "tool_name, connection_fingerprint, expires_at) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                    id, tenantId, userId, conversationId,
+                    qualifiedToolName, connectionFingerprint, expiry);
+            jdbc.update("UPDATE tool_trust_session_grants "
                     + "SET expires_at = ? WHERE id = ?", expiry, id);
-            if (refreshed == 0) {
-                try {
-                    jdbc.update("INSERT INTO tool_trust_session_grants "
-                                    + "(id, tenant_id, user_id, conversation_id, "
-                                    + "tool_name, connection_fingerprint, expires_at) "
-                                    + "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                            id, tenantId, userId, conversationId,
-                            qualifiedToolName, connectionFingerprint, expiry);
-                } catch (DuplicateKeyException concurrentGrant) {
-                    jdbc.update("UPDATE tool_trust_session_grants "
-                            + "SET expires_at = ? WHERE id = ?", expiry, id);
-                }
-            }
         } else {
             // Compatibility path for legacy tests. Never considered
             // authoritative when the production fingerprint and DB exist.
