@@ -350,7 +350,7 @@ public class AuthController {
         auditService.record(AuditEntry.builder(tenantId, AuditAction.LOGIN_FAILED, AuditResourceType.USER)
                 .actorId(userId)
                 .sourceAddress(sourceAddress)
-                .details("{\"reason\":\"" + reason + "\"}")
+                .details("{\"reason\":\"" + escapeJson(reason) + "\"}")
                 .build());
     }
 
@@ -373,5 +373,11 @@ public class AuthController {
         tenantRepository.findByIdAndStatus(tenantHeader, TenantStatus.ACTIVE)
                 .orElseThrow(() -> new TenantResolutionException("Tenant not found or not active"));
         return tenantHeader;
+    }
+
+    private static String escapeJson(String value) {
+        if (value == null) return "";
+        return value.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
     }
 }

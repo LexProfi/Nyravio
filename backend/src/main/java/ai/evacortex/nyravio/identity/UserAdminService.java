@@ -84,7 +84,7 @@ public class UserAdminService {
             auditService.record(AuditEntry.builder(tenantId, AuditAction.UPDATED, AuditResourceType.USER)
                     .actorId(actorId)
                     .resourceId(userId)
-                    .details("Role changed from " + oldRole + " to " + request.role())
+                    .details("{\"oldRole\":\"" + oldRole + "\",\"newRole\":\"" + request.role() + "\"}")
                     .build());
         } else {
             auditService.record(AuditEntry.builder(tenantId, AuditAction.UPDATED, AuditResourceType.USER)

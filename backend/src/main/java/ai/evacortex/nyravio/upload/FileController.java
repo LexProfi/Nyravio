@@ -24,6 +24,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.InsufficientAuthenticationException;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -48,9 +49,6 @@ public class FileController {
             @RequestParam("file") MultipartFile file,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
-        if (claims == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
         FileUploadResponse response = fileUploadService.upload(
                 file, claims.tenantId(), claims.subject());
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
@@ -61,9 +59,6 @@ public class FileController {
             Pageable pageable,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
-        if (claims == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
         Page<FileUploadResponse> page = fileUploadService.listFiles(
                 claims.tenantId(), claims.subject(), pageable);
         return ResponseEntity.ok(page);
@@ -74,9 +69,6 @@ public class FileController {
             @PathVariable String fileId,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
-        if (claims == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
         FileUploadResponse response = fileUploadService.getMetadata(
                 fileId, claims.tenantId(), claims.subject());
         return ResponseEntity.ok(response);
@@ -87,9 +79,6 @@ public class FileController {
             @PathVariable String fileId,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
-        if (claims == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
         FileContentResult result = fileUploadService.getContent(
                 fileId, claims.tenantId(), claims.subject());
 
@@ -108,14 +97,15 @@ public class FileController {
             @PathVariable String fileId,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
-        if (claims == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
         fileUploadService.softDelete(fileId, claims.tenantId(), claims.subject());
         return ResponseEntity.noContent().build();
     }
 
     private static TokenClaims requireClaims(HttpServletRequest request) {
-        return (TokenClaims) request.getAttribute("tokenClaims");
+        TokenClaims claims = (TokenClaims) request.getAttribute("tokenClaims");
+        if (claims == null) {
+            throw new InsufficientAuthenticationException("Authentication required");
+        }
+        return claims;
     }
 }

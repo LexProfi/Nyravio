@@ -53,7 +53,6 @@ public class FileUploadService {
         this.eventPublisher = eventPublisher;
     }
 
-    @Transactional
     public FileUploadResponse upload(MultipartFile file, String tenantId, String userId) {
         long size = file.getSize();
         if (size > storageProperties.maxFileSizeBytes()) {
@@ -104,11 +103,13 @@ public class FileUploadService {
         return FileUploadResponse.from(entity);
     }
 
+    @Transactional(readOnly = true)
     public FileUploadResponse getMetadata(String fileId, String tenantId, String userId) {
         FileUpload entity = findActiveFile(fileId, tenantId, userId);
         return FileUploadResponse.from(entity);
     }
 
+    @Transactional(readOnly = true)
     public FileContentResult getContent(String fileId, String tenantId, String userId) {
         FileUpload entity = findActiveFile(fileId, tenantId, userId);
         byte[] data = storageService.read(entity.getStoragePath())
@@ -123,6 +124,7 @@ public class FileUploadService {
         repository.save(entity);
     }
 
+    @Transactional(readOnly = true)
     public Page<FileUploadResponse> listFiles(String tenantId, String userId, Pageable pageable) {
         return repository.findAllByTenantIdAndOwnerIdAndStatusOrderByCreatedAtDesc(
                 tenantId, userId, FileUploadStatus.READY, pageable)

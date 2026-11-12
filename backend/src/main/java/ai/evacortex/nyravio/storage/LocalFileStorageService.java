@@ -86,7 +86,8 @@ public class LocalFileStorageService implements FileStorageService {
                 throw e;
             }
         } catch (IOException e) {
-            throw new FileStorageException("Failed to write file: " + logicalPath, e);
+            log.error("Failed to write file: {}", logicalPath, e);
+            throw new FileStorageException("File storage write failed", e);
         }
 
         return new WriteResult(data.length, contentType);
@@ -100,7 +101,8 @@ public class LocalFileStorageService implements FileStorageService {
         } catch (NoSuchFileException e) {
             return Optional.empty();
         } catch (IOException e) {
-            throw new FileStorageException("Failed to read file: " + logicalPath, e);
+            log.error("Failed to read file: {}", logicalPath, e);
+            throw new FileStorageException("File storage read failed", e);
         }
     }
 

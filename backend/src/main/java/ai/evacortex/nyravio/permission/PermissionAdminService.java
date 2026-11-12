@@ -97,10 +97,10 @@ public class PermissionAdminService {
                         AuditResourceType.PERMISSION)
                 .actorId(actorId)
                 .resourceId(grant.getId())
-                .details("{\"granteeType\":\"" + granteeType
+                .details("{\"granteeType\":\"" + escapeJson(granteeType.name())
                         + "\",\"granteeId\":\"" + escapeJson(granteeId)
-                        + "\",\"permission\":\"" + permission
-                        + "\",\"grantType\":\"" + grantType + "\"}")
+                        + "\",\"permission\":\"" + permission.name()
+                        + "\",\"grantType\":\"" + grantType.name() + "\"}")
                 .build());
 
         log.info("Permission {} {} to {} {} (tenant={})",
@@ -121,9 +121,9 @@ public class PermissionAdminService {
                         AuditResourceType.PERMISSION)
                 .actorId(actorId)
                 .resourceId(id)
-                .details("{\"granteeType\":\"" + grant.getGranteeType()
+                .details("{\"granteeType\":\"" + grant.getGranteeType().name()
                         + "\",\"granteeId\":\"" + escapeJson(grant.getGranteeId())
-                        + "\",\"permission\":\"" + grant.getPermission() + "\"}")
+                        + "\",\"permission\":\"" + grant.getPermission().name() + "\"}")
                 .build());
 
         log.info("Permission {} revoked from {} {} (tenant={})",

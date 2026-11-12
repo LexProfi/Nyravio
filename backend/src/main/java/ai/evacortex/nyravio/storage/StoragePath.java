@@ -53,20 +53,6 @@ public final class StoragePath {
         };
     }
 
-    public static String sanitize(String path) {
-        if (path == null) {
-            return "";
-        }
-        String result = path;
-        while (result.contains("//")) {
-            result = result.replace("//", "/");
-        }
-        if (result.startsWith("/")) {
-            result = result.substring(1);
-        }
-        return result;
-    }
-
     public static Path resolve(Path baseDir, String logicalPath) {
         String safe = (logicalPath == null) ? "" : logicalPath;
         Path resolved = baseDir.resolve(safe).normalize();
@@ -90,9 +76,10 @@ public final class StoragePath {
     }
 
     private static String sanitizeSegment(String segment) {
-        String cleaned = segment.replace("/", "").replace("\\", "");
+        String cleaned = segment.replace("/", "").replace("\\", "")
+                .replaceAll("[\\x00-\\x1f\\x7f]", "");
         if (cleaned.isEmpty() || ".".equals(cleaned) || "..".equals(cleaned)) {
-            throw new IllegalArgumentException("Invalid path segment: " + segment);
+            throw new IllegalArgumentException("Invalid path segment");
         }
         return cleaned;
     }

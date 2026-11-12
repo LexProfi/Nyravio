@@ -162,50 +162,6 @@ class StoragePathTest {
     }
 
     @Nested
-    class Sanitize {
-
-        @Test
-        void stripsDoubleSlashes() {
-            assertThat(StoragePath.sanitize("tenant//t1//shared//f.txt")).isEqualTo("tenant/t1/shared/f.txt");
-        }
-
-        @Test
-        void stripsLeadingSlash() {
-            assertThat(StoragePath.sanitize("/tenant/t1/shared/f.txt")).isEqualTo("tenant/t1/shared/f.txt");
-        }
-
-        @Test
-        void handlesNull() {
-            assertThat(StoragePath.sanitize(null)).isEmpty();
-        }
-
-        @Test
-        void returnsCleanPathUnchanged() {
-            assertThat(StoragePath.sanitize("tenant/t1/shared/f.txt")).isEqualTo("tenant/t1/shared/f.txt");
-        }
-
-        @Test
-        void handlesEmptyString() {
-            assertThat(StoragePath.sanitize("")).isEmpty();
-        }
-
-        @Test
-        void handlesTripleSlashes() {
-            assertThat(StoragePath.sanitize("a///b")).isEqualTo("a/b");
-        }
-
-        @Test
-        void preservesDotDotSegments() {
-            assertThat(StoragePath.sanitize("../../etc/passwd")).isEqualTo("../../etc/passwd");
-        }
-
-        @Test
-        void preservesSingleDotSegments() {
-            assertThat(StoragePath.sanitize("./file.txt")).isEqualTo("./file.txt");
-        }
-    }
-
-    @Nested
     class ExtractFilename {
 
         @Test

@@ -22,6 +22,7 @@ import ai.evacortex.nyravio.identity.TokenClaims;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.List;
+import java.util.regex.Pattern;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -46,6 +47,8 @@ import tools.jackson.databind.JsonNode;
 @RequestMapping("/api/admin/config")
 @PreAuthorize("hasRole('ADMIN') or hasRole('SYSTEM_ADMIN')")
 public class AdminConfigController {
+
+    private static final Pattern VALID_KEY = Pattern.compile("^[a-zA-Z0-9._-]{1,255}$");
 
     private final AdminConfigService configService;
     private final AuditService auditService;
@@ -76,6 +79,7 @@ public class AdminConfigController {
     public ResponseEntity<AdminConfigResponse> getByKey(
             @PathVariable String key,
             HttpServletRequest request) {
+        validateKey(key);
         requireClaims(request);
         return configService.readEntry(key)
                 .map(e -> ResponseEntity.ok(
@@ -93,6 +97,7 @@ public class AdminConfigController {
             @PathVariable String key,
             @Valid @RequestBody AdminConfigRequest body,
             HttpServletRequest request) {
+        validateKey(key);
         TokenClaims claims = requireClaims(request);
         AdminConfigEntry entry = configService.write(
                 key, body.value(), body.description(), claims.subject());
@@ -104,6 +109,7 @@ public class AdminConfigController {
                 .actorId(claims.subject())
                 .resourceId(key)
                 .sourceAddress(request.getRemoteAddr())
+                .details("{\"key\":\"" + key + "\"}")
                 .build());
 
         return ResponseEntity.ok(AdminConfigResponse.from(entry, parsedValue));
@@ -117,6 +123,7 @@ public class AdminConfigController {
     public ResponseEntity<Void> deleteKey(
             @PathVariable String key,
             HttpServletRequest request) {
+        validateKey(key);
         TokenClaims claims = requireClaims(request);
         configService.delete(key);
 
@@ -125,9 +132,16 @@ public class AdminConfigController {
                 .actorId(claims.subject())
                 .resourceId(key)
                 .sourceAddress(request.getRemoteAddr())
+                .details("{\"key\":\"" + key + "\"}")
                 .build());
 
         return ResponseEntity.noContent().build();
+    }
+
+    private static void validateKey(String key) {
+        if (key == null || !VALID_KEY.matcher(key).matches()) {
+            throw new IllegalArgumentException("Invalid config key format");
+        }
     }
 
     private static TokenClaims requireClaims(HttpServletRequest request) {
