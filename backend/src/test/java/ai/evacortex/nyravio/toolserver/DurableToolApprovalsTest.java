@@ -68,6 +68,29 @@ class DurableToolApprovalsTest {
     }
 
     @Test
+    void approvalForReplacedSharedServerIsRejectedAcrossReplicas() {
+        String id = UUID.randomUUID().toString();
+        ApprovalRequest request = new ApprovalRequest(
+                null, "chat-shared", "test-tenant", "alice",
+                "accounting::delete", null, "{}", "accounting",
+                false, "a".repeat(64));
+        var trust = org.mockito.Mockito.mock(ToolTrustService.class);
+        var sharedPolicy = org.mockito.Mockito.mock(SharedToolPolicy.class);
+        org.mockito.Mockito.when(sharedPolicy.fingerprint(
+                "test-tenant", "alice", "accounting"))
+                .thenReturn(java.util.Optional.of("b".repeat(64)));
+        var replica = new ToolApprovalService(trust, approvals, null, sharedPolicy);
+        var pending = replica.requestApproval(request);
+        assertThatThrownBy(() -> replica.submitDecision(pending.approvalId(),
+                new ApprovalDecisionRequest(ApprovalDecision.APPROVED, null),
+                "alice", "test-tenant"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("connection changed");
+        assertThat(approvals.get(pending.approvalId()).state())
+                .isEqualTo("CANCELLED");
+    }
+
+    @Test
     void cancelledOrExpiredApprovalCannotBeReapproved() {
         String cancelled = UUID.randomUUID().toString();
         ApprovalRequest request = new ApprovalRequest(cancelled, "chat2",
