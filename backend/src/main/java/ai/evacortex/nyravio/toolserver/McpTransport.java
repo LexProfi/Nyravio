@@ -56,7 +56,6 @@ class McpTransport {
     private static final String AUTHORIZATION = "Authorization";
     private static final String BEARER_PREFIX = "Bearer ";
     private static final String DATA_PREFIX = "data: ";
-    private static final int HTTP_ERROR_THRESHOLD = 400;
     private static final long MAX_RESPONSE_BYTES = 2L * 1024 * 1024;
     private static final String DEFAULT_CUSTOM_HEADER = "X-Api-Key";
     private static final int UNKNOWN_ERROR_CODE = -1;
@@ -219,7 +218,9 @@ class McpTransport {
             HttpResponse<InputStream> response =
                     executePost(body, callTimeout);
             try (InputStream data = response.body()) {
-                if (response.statusCode() >= HTTP_ERROR_THRESHOLD) {
+                // Notifications may receive 202 Accepted. Redirects and
+                // every non-2xx response are failures, not acknowledgements.
+                if (response.statusCode() < 200 || response.statusCode() >= 300) {
                     throw new McpTransportException(
                             "MCP server rejected notification HTTP "
                                     + response.statusCode());
@@ -450,7 +451,10 @@ class McpTransport {
             HttpResponse<InputStream> response,
             String requestId) {
         int status = response.statusCode();
-        if (status >= HTTP_ERROR_THRESHOLD) {
+        // JSON-RPC requests require HTTP 200 with a correlated response.
+        // Do not treat 3xx redirects or 202/204 empty acknowledgements
+        // as completed tool calls, even when their bodies contain JSON.
+        if (status != 200) {
             Integer protocolCode = null;
             try (InputStream errorStream = bounded(response.body())) {
                 // Inspect only the standard JSON-RPC error *code*. Never

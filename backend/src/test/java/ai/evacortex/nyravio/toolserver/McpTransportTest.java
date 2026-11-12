@@ -533,6 +533,44 @@ class McpTransportTest {
     }
 
     @Test
+    void redirectWithValidJsonRpcBodyCannotBeTreatedAsSuccess() throws Exception {
+        String json = "{\"jsonrpc\":\"2.0\",\"result\":{\"ok\":true},\"id\":\"1\"}";
+        setupHttpClient(mockResponse(302, "application/json", json));
+        McpTransport transport = createTransport(
+                new ToolServerAuth(AuthStrategy.NONE, null, null));
+
+        assertThatThrownBy(() -> transport.sendRequest("tools/call", null).join())
+                .isInstanceOf(CompletionException.class)
+                .hasCauseInstanceOf(McpTransportException.class)
+                .hasMessageContaining("HTTP 302");
+    }
+
+    @Test
+    void acceptedButUncompletedRpcResponseIsNotSuccess() throws Exception {
+        String json = "{\"jsonrpc\":\"2.0\",\"result\":{\"ok\":true},\"id\":\"1\"}";
+        setupHttpClient(mockResponse(202, "application/json", json));
+        McpTransport transport = createTransport(
+                new ToolServerAuth(AuthStrategy.NONE, null, null));
+
+        assertThatThrownBy(() -> transport.sendRequest("tools/call", null).join())
+                .isInstanceOf(CompletionException.class)
+                .hasCauseInstanceOf(McpTransportException.class)
+                .hasMessageContaining("HTTP 202");
+    }
+
+    @Test
+    void notificationRejectsHttpRedirect() throws Exception {
+        setupHttpClient(mockResponse(301, "application/json", ""));
+        McpTransport transport = createTransport(
+                new ToolServerAuth(AuthStrategy.NONE, null, null));
+
+        assertThatThrownBy(() -> transport.sendNotification(
+                "notifications/initialized", null))
+                .isInstanceOf(McpTransportException.class)
+                .hasMessageContaining("HTTP 301");
+    }
+
+    @Test
     void sendRequestHttpErrorThrows() throws Exception {
         String errorBody = "Internal Server Error";
         HttpResponse<InputStream> response =
@@ -578,7 +616,7 @@ class McpTransportTest {
         assertThatThrownBy(() -> transport.sendNotification(
                 "notifications/test", null))
                 .isInstanceOf(McpTransportException.class)
-                .hasMessageContaining("connection refused");
+                .hasMessageContaining("Failed to send MCP notification");
     }
 
     @Test
