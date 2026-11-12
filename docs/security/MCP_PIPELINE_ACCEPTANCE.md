@@ -166,6 +166,60 @@ including ten cross-component invariants for session lifecycle, typed
 negotiation, revocation synchronization and regression-test coverage.
 **Release/security sign-off remains withheld.**
 
+## Third deep audit follow-up (2026-11-12)
+
+Baseline commit: `a1d14d5ada255098f988889d2f66e62bf768c3bf`.
+Latest code commit reviewed: `144af7f8cdac76913939ad014fe0ad1854409304`.
+Changes are isolated to `fix/mcp-pipeline-hardening`.
+
+### Defects found and corrected
+
+1. **Ledger CAS acknowledgement (P1)** — the dispatcher previously returned
+   `Success` / `SideEffectAck` even when the durable `STARTED -> SUCCEEDED`
+   state transition lost to concurrent cancellation/reconciliation. The ledger
+   now returns the actual CAS result, and the dispatcher emits `UNKNOWN` if
+   success was not durably committed. Tests cover both the database transition
+   and the dispatcher contract.
+2. **OAuth begin-versus-revoke race (P1)** — a slow authorization-server
+   metadata discovery could insert an OAuth state after a concurrent
+   connection revision had already revoked pending states. Before inserting
+   the PKCE state, `begin()` now locks and revalidates the connection's exact
+   `updated_at` revision, endpoint, ownership, enabled flag, and OAuth
+   strategy. The integration fixture simulates a changed revision during
+   metadata retrieval and verifies that no state is inserted.
+3. **Legacy structured-only MCP tool results (P1 compatibility)** — the prior
+   response hardening incorrectly required `content` on pre-2026 results
+   that carry object-shaped `structuredContent` alone. The documented
+   legacy case now normalizes to an empty content list while retaining
+   structured data; legacy non-object `structuredContent` and all modern
+   results lacking the required content array still fail closed.
+4. **Malformed tools/list (P2)** — missing or non-array `tools` previously
+   mapped to an apparently valid empty catalogue. Discovery now rejects the
+   malformed envelope explicitly, while allowing an intentional empty array.
+
+### Verification scope and limits
+
+- Five new `@Test` cases plus a strengthened OAuth HTTP integration scenario.
+  They are **committed but not executed**.
+- The key 15 Java source/test files were retrieved and structurally checked
+  (5,937 lines, 53 existing/new `@Test` annotations): no quote, escape,
+  delimiter or comment imbalance was detected. Fifteen static
+  cross-component source-contract assertions passed.
+- SQL/JPA fields were cross-checked against `V20`, `V41` and the related
+  OAuth migration series; the relevant `updated_at`, `auth_strategy`,
+  `tool_execution_ledger`, `mcp_oauth_states`, and ownership keys exist.
+  This was **not** a PostgreSQL migration execution.
+- Current GitHub HEAD has no check runs or commit statuses. No Gradle, Spring
+  context, integration, PostgreSQL concurrency, or reference-SDK test was run.
+
+Official protocol references for version-specific behavior:
+- https://ts.sdk.modelcontextprotocol.io/v2/migration/upgrade-to-v2
+- https://php.sdk.modelcontextprotocol.io/servers/tools/
+- https://ts.sdk.modelcontextprotocol.io/v2/protocol-versions
+
+**Release decision:** changes are committed and static checks passed;
+no merge or release/security sign-off until Gates A–E below execute.
+
 ## Required verification on an environment with Gradle / PostgreSQL
 
 ```bash

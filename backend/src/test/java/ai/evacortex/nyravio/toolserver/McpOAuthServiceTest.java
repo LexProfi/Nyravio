@@ -57,7 +57,7 @@ class McpOAuthServiceTest {
                     onResourceDiscovery.get().run();
                     respond(exchange, 200,
                         "{\"resource\":\"" + resource
-                        + "\",\"authorization_servers\":[\"" + origin + "/issuer\"]}" );
+                        + "\",\"authorization_servers\":[\"" + origin + "/issuer\"]}");
                 });
         server.createContext("/.well-known/oauth-authorization-server/issuer",
                 exchange -> respond(exchange, 200,
@@ -135,9 +135,12 @@ class McpOAuthServiceTest {
         assertThatThrownBy(() -> oauth.accessToken(
                 "test-tenant", "alice", connection.getId(), resource))
                 .isInstanceOf(IllegalStateException.class);
-        
+
         // A connection update while OAuth discovery is in progress must
         // invalidate this pre-existing begin() attempt before state insertion.
+        Integer statesBefore = jdbc.queryForObject(
+                "SELECT count(*) FROM mcp_oauth_states WHERE connection_id=?",
+                Integer.class, connection.getId());
         onResourceDiscovery.set(() -> jdbc.update(
                 "UPDATE personal_tool_servers SET updated_at=? WHERE id=?",
                 java.sql.Timestamp.from(java.time.Instant.now().plusSeconds(5)),
@@ -146,6 +149,9 @@ class McpOAuthServiceTest {
                 "test-tenant", "alice", connection.getId()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("configuration changed during discovery");
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM mcp_oauth_states WHERE connection_id=?",
+                Integer.class, connection.getId())).isEqualTo(statesBefore);
         onResourceDiscovery.set(() -> {});
 
         // A late callback must not resurrect an OAuth grant after the
