@@ -230,12 +230,15 @@ public class McpClient {
                 }
             }
             String message = diagnostic.toString();
-            if (!message.contains("JSON-RPC error -32601")
-                    && !message.contains("HTTP 404")
-                    && !message.contains("HTTP 405")
-                    && !(message.contains("HTTP 400")
-                            && !message.contains("JSON-RPC error"))
-                    && !message.contains("HTTP 415")) {
+            // MCP 2026 Streamable HTTP: a recognized JSON-RPC error,
+            // including -32601 for a missing modern method, proves this
+            // is NOT a legacy endpoint. Only unstructured HTTP failures
+            // are eligible for the legacy handshake probe.
+            if (message.contains("JSON-RPC error")
+                    || !(message.contains("HTTP 404")
+                         || message.contains("HTTP 405")
+                         || message.contains("HTTP 400")
+                         || message.contains("HTTP 415"))) {
                 throw new McpTransportException(
                         "MCP modern discovery failed; refusing protocol downgrade",
                         unsupported);

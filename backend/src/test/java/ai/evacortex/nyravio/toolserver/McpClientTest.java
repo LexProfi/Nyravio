@@ -83,7 +83,7 @@ class McpClientTest {
     private void stubInitialize() {
         when(transport.sendRequest(eq("server/discover"), any(), any()))
                 .thenReturn(CompletableFuture.failedFuture(
-                        new McpTransportException("JSON-RPC error -32601: Method not found")));
+                        new McpTransportException("MCP server returned HTTP 404")));
         when(transport.sendRequest(
                 eq("initialize"), any(), any()))
                 .thenReturn(CompletableFuture.completedFuture(
@@ -94,7 +94,7 @@ class McpClientTest {
     void negotiatesLatestSupportedLegacyVersionAndRejectsUnknownSelection() {
         when(transport.sendRequest(eq("server/discover"), any(), any()))
                 .thenReturn(CompletableFuture.failedFuture(
-                        new McpTransportException("JSON-RPC error -32601: Method not found")));
+                        new McpTransportException("MCP server returned HTTP 404")));
         java.util.concurrent.atomic.AtomicInteger attempt = new java.util.concurrent.atomic.AtomicInteger();
         when(transport.sendRequest(eq("initialize"), any(), any()))
                 .thenAnswer(invocation -> {
@@ -121,7 +121,7 @@ class McpClientTest {
     void missingLegacyInitializeMetadataCannotAuthorizeToolCalls() {
         when(transport.sendRequest(eq("server/discover"), any(), any()))
                 .thenReturn(CompletableFuture.failedFuture(
-                        new McpTransportException("JSON-RPC error -32601: Method not found")));
+                        new McpTransportException("MCP server returned HTTP 404")));
         var incomplete = objectMapper.createObjectNode();
         incomplete.put("protocolVersion", "2025-11-25");
         when(transport.sendRequest(eq("initialize"), any(), any()))
@@ -142,6 +142,17 @@ class McpClientTest {
                 .hasCauseInstanceOf(McpTransportException.class);
         verify(transport, never()).sendRequest(eq("initialize"), any(), any());
         assertThat(client.isInitialized()).isFalse();
+    }
+
+    @Test
+    void modernMethodNotFoundJsonRpcDoesNotTriggerLegacyDowngrade() {
+        when(transport.sendRequest(eq("server/discover"), any(), any()))
+                .thenReturn(CompletableFuture.failedFuture(
+                        new McpTransportException(
+                                "MCP server returned HTTP 404 JSON-RPC error -32601")));
+        assertThatThrownBy(() -> client.initialize().join())
+                .hasCauseInstanceOf(McpTransportException.class);
+        verify(transport, never()).sendRequest(eq("initialize"), any(), any());
     }
 
     @Test
@@ -170,7 +181,7 @@ class McpClientTest {
     void unsupportedServerSelectedVersionFailsClosed() {
         when(transport.sendRequest(eq("server/discover"), any(), any()))
                 .thenReturn(CompletableFuture.failedFuture(
-                        new McpTransportException("JSON-RPC error -32601: Method not found")));
+                        new McpTransportException("MCP server returned HTTP 404")));
         var invalid = buildInitializeResponse();
         invalid.put("protocolVersion", "2020-01-01");
         when(transport.sendRequest(eq("initialize"), any(), any()))
