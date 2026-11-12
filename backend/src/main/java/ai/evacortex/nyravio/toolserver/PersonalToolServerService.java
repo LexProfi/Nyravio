@@ -144,6 +144,8 @@ public class PersonalToolServerService {
                         ? request.description().strip() : null);
 
         if (request.authCredential() != null
+                && !request.authCredential().isBlank()
+                && request.authStrategy() != AuthStrategy.NONE
                 && request.authStrategy() != AuthStrategy.MCP_OAUTH) {
             server.setAuthCredential(protectCredential(
                     request.authCredential(), tenantId, userId, server.getId()));
@@ -198,24 +200,33 @@ public class PersonalToolServerService {
         String previousName = server.getDisplayName();
         server.setDisplayName(newName);
         server.setEndpoint(request.endpoint().strip());
+        AuthStrategy previousStrategy = server.getAuthStrategy();
         server.setAuthStrategy(request.authStrategy());
         if (request.authStrategy() == AuthStrategy.NONE
                 || request.authStrategy() == AuthStrategy.MCP_OAUTH) {
             server.setAuthCredential(null);
             server.setAuthHeaderName(null);
         } else {
-            if (request.authCredential() != null) {
+            boolean switchedStrategy = previousStrategy != request.authStrategy();
+            if (request.authCredential() != null
+                    && !request.authCredential().isBlank()) {
                 server.setAuthCredential(protectCredential(
                         request.authCredential(), tenantId, userId, serverId));
+            } else if (switchedStrategy) {
+                // A stale bearer must never become a custom-header token.
+                server.setAuthCredential(null);
             }
-            server.setAuthHeaderName(request.authHeaderName());
+            server.setAuthHeaderName(request.authStrategy() == AuthStrategy.CUSTOM_HEADER
+                    ? request.authHeaderName() : null);
         }
         server.setEnabled(request.enabled());
         server.setDescription(request.description() != null
                 ? request.description().strip() : null);
 
         try {
-            server = repository.save(server);
+            // Flush before OAuth revocation so the DB row lock serializes
+            // callback / refresh against this connection revision.
+            server = repository.saveAndFlush(server);
         } catch (DataIntegrityViolationException e) {
             throw new ToolServerNameConflictException(newName);
         }
@@ -256,6 +267,7 @@ public class PersonalToolServerService {
                 .orElseThrow(ToolServerNotFoundException::new);
 
         repository.delete(server);
+        repository.flush();
         clientCache.evictPersonal(tenantId, userId, serverId);
         if (oauthService != null) {
             oauthService.revoke(tenantId, userId, serverId);
