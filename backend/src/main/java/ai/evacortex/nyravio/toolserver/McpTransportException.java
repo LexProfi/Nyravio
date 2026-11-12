@@ -15,12 +15,36 @@
 package ai.evacortex.nyravio.toolserver;
 
 class McpTransportException extends RuntimeException {
+    // Machine-readable metadata, not remote-controlled exception strings,
+    // controls legacy/modern protocol negotiation.
+    private final Integer httpStatus;
+    private final Integer jsonRpcCode;
 
     McpTransportException(String message) {
-        super(message);
+        this(message, null, null, null);
     }
 
     McpTransportException(String message, Throwable cause) {
+        this(message, cause, null, null);
+    }
+
+    McpTransportException(String message, Integer httpStatus,
+                          Integer jsonRpcCode) {
+        this(message, null, httpStatus, jsonRpcCode);
+    }
+
+    private McpTransportException(String message, Throwable cause,
+                                  Integer httpStatus, Integer jsonRpcCode) {
         super(message, cause);
+        this.httpStatus = httpStatus;
+        this.jsonRpcCode = jsonRpcCode;
+    }
+
+    Integer httpStatus() {
+        return httpStatus;
+    }
+
+    Integer jsonRpcCode() {
+        return jsonRpcCode;
     }
 }

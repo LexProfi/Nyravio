@@ -476,7 +476,8 @@ class McpTransport {
             throw new McpTransportException(
                     "MCP server returned HTTP " + status
                             + (protocolCode == null ? ""
-                            : " JSON-RPC error " + protocolCode));
+                            : " JSON-RPC error " + protocolCode),
+                    status, protocolCode);
         }
 
         // MIME types are case-insensitive. Only JSON or SSE can carry
@@ -647,7 +648,7 @@ class McpTransport {
             // Third-party diagnostic strings can contain echoed secrets.
             // Retain the standard error code without reflecting server text.
             throw new McpTransportException(
-                    "JSON-RPC error " + code);
+                    "JSON-RPC error " + code, null, code);
         }
         JsonNode result = rpcResponse.get(McpJsonRpc.FIELD_RESULT);
         if (result == null || result.isNull()) {

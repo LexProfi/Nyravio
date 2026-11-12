@@ -218,27 +218,28 @@ public class McpClient {
                     "server/discover", objectMapper.createObjectNode(),
                     initTimeout).join();
         } catch (RuntimeException unsupported) {
-            // A malformed modern response or an auth/transport failure is
-            // NOT evidence that legacy MCP is appropriate. Downgrade only
-            // when the server explicitly signals unsupported discovery.
+            // An older server may answer server/discover with JSON-RPC
+            // Method not found (-32601), either in HTTP 200 or HTTP 404.
+            // Modern-only errors (-32020/-32021/-32022), authentication,
+            // server failure and transport timeouts must NOT downgrade.
+            // Classify trusted numeric codes, never exception message text.
+            McpTransportException protocolFailure = null;
             Throwable cause = unsupported;
-            StringBuilder diagnostic = new StringBuilder();
             for (int depth = 0; cause != null && depth < 8;
                     cause = cause.getCause(), depth++) {
-                if (cause.getMessage() != null) {
-                    diagnostic.append(cause.getMessage()).append(' ');
+                if (cause instanceof McpTransportException detected) {
+                    protocolFailure = detected;
+                    break;
                 }
             }
-            String message = diagnostic.toString();
-            // MCP 2026 Streamable HTTP: a recognized JSON-RPC error,
-            // including -32601 for a missing modern method, proves this
-            // is NOT a legacy endpoint. Only unstructured HTTP failures
-            // are eligible for the legacy handshake probe.
-            if (message.contains("JSON-RPC error")
-                    || !(message.contains("HTTP 404")
-                         || message.contains("HTTP 405")
-                         || message.contains("HTTP 400")
-                         || message.contains("HTTP 415"))) {
+            Integer status = protocolFailure == null
+                    ? null : protocolFailure.httpStatus();
+            Integer code = protocolFailure == null
+                    ? null : protocolFailure.jsonRpcCode();
+            boolean legacyMethodNotFound = code != null && code == -32601;
+            boolean legacyHttpRejection = code == null && status != null
+                    && List.of(400, 404, 405, 415).contains(status);
+            if (!legacyMethodNotFound && !legacyHttpRejection) {
                 throw new McpTransportException(
                         "MCP modern discovery failed; refusing protocol downgrade",
                         unsupported);
