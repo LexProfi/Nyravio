@@ -26,13 +26,21 @@ public interface TrustedDeviceRepository extends JpaRepository<TrustedDevice, St
 
     List<TrustedDevice> findAllByUserId(String userId);
 
+    List<TrustedDevice> findAllByUserIdAndTenantId(String userId, String tenantId);
+
     Optional<TrustedDevice> findByTokenHash(String tokenHash);
 
     void deleteByIdAndUserId(String id, String userId);
 
+    void deleteByIdAndUserIdAndTenantId(String id, String userId, String tenantId);
+
     @Modifying
     @Transactional
     void deleteAllByUserId(String userId);
+
+    @Modifying
+    @Transactional
+    void deleteAllByUserIdAndTenantId(String userId, String tenantId);
 
     @Modifying
     @Transactional

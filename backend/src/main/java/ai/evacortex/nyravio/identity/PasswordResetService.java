@@ -132,7 +132,7 @@ public class PasswordResetService {
         resetToken.setUsedAt(Instant.now());
         resetTokenRepository.save(resetToken);
 
-        sessionService.revokeAllForUser(user.getId());
+        sessionService.revokeAllForUser(user.getId(), tenantId);
 
         log.info("Password reset confirmed (userId={}, tenant={})", user.getId(), tenantId);
     }

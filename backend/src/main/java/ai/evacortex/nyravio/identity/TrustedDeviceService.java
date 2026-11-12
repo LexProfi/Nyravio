@@ -59,7 +59,7 @@ public class TrustedDeviceService {
         return rawToken;
     }
 
-    public boolean verifyTrustedDevice(String rawToken, String userId) {
+    public boolean verifyTrustedDevice(String rawToken, String userId, String tenantId) {
         String tokenHash = MfaService.sha256(rawToken);
         var deviceOpt = trustedDeviceRepository.findByTokenHash(tokenHash);
 
@@ -68,7 +68,8 @@ public class TrustedDeviceService {
         }
 
         TrustedDevice device = deviceOpt.get();
-        if (!device.getUserId().equals(userId) || device.isExpired()) {
+        if (!device.getUserId().equals(userId) || !device.getTenantId().equals(tenantId)
+                || device.isExpired()) {
             return false;
         }
 
@@ -83,8 +84,8 @@ public class TrustedDeviceService {
         return true;
     }
 
-    public List<TrustedDeviceResponse> listDevices(String userId) {
-        return trustedDeviceRepository.findAllByUserId(userId).stream()
+    public List<TrustedDeviceResponse> listDevices(String userId, String tenantId) {
+        return trustedDeviceRepository.findAllByUserIdAndTenantId(userId, tenantId).stream()
                 .filter(d -> !d.isExpired())
                 .map(d -> new TrustedDeviceResponse(
                         d.getId(), d.getDeviceName(), d.getUserAgent(),
@@ -93,14 +94,14 @@ public class TrustedDeviceService {
     }
 
     @Transactional
-    public void revokeDevice(String deviceId, String userId) {
-        trustedDeviceRepository.deleteByIdAndUserId(deviceId, userId);
+    public void revokeDevice(String deviceId, String userId, String tenantId) {
+        trustedDeviceRepository.deleteByIdAndUserIdAndTenantId(deviceId, userId, tenantId);
         log.info("Trusted device revoked (deviceId={}, userId={})", deviceId, userId);
     }
 
     @Transactional
-    public void revokeAllDevices(String userId) {
-        trustedDeviceRepository.deleteAllByUserId(userId);
+    public void revokeAllDevices(String userId, String tenantId) {
+        trustedDeviceRepository.deleteAllByUserIdAndTenantId(userId, tenantId);
         log.info("All trusted devices revoked (userId={})", userId);
     }
 

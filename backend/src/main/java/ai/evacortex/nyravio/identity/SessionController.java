@@ -60,7 +60,7 @@ public class SessionController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
-        sessionService.revokeSession(sessionId, claims.subject());
+        sessionService.revokeSession(sessionId, claims.subject(), claims.tenantId());
 
         auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.SESSION_REVOKED,
                         AuditResourceType.SESSION)
@@ -79,9 +79,9 @@ public class SessionController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
-        sessionService.findCurrentSessionId(claims.jti())
+        sessionService.findCurrentSessionId(claims.jti(), claims.tenantId())
                 .ifPresent(currentId -> {
-                    sessionService.revokeAllExcept(claims.subject(), currentId);
+                    sessionService.revokeAllExcept(claims.subject(), claims.tenantId(), currentId);
                     auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.SESSION_REVOKED,
                                     AuditResourceType.SESSION)
                             .actorId(claims.subject())

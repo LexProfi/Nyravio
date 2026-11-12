@@ -29,7 +29,11 @@ public interface SessionRepository extends JpaRepository<Session, String> {
 
     Optional<Session> findByAccessTokenJti(String accessTokenJti);
 
+    Optional<Session> findByAccessTokenJtiAndTenantId(String accessTokenJti, String tenantId);
+
     Optional<Session> findByRefreshTokenJti(String refreshTokenJti);
+
+    Optional<Session> findByRefreshTokenJtiAndTenantId(String refreshTokenJti, String tenantId);
 
     void deleteByIdAndUserId(String id, String userId);
 
@@ -42,7 +46,16 @@ public interface SessionRepository extends JpaRepository<Session, String> {
 
     @Modifying
     @Transactional
+    @Query("DELETE FROM Session s WHERE s.userId = :userId AND s.tenantId = :tenantId AND s.id <> :excludeId")
+    int deleteByUserIdAndTenantIdExcluding(String userId, String tenantId, String excludeId);
+
+    @Modifying
+    @Transactional
     void deleteAllByUserId(String userId);
+
+    @Modifying
+    @Transactional
+    void deleteAllByUserIdAndTenantId(String userId, String tenantId);
 
     @Modifying
     @Transactional

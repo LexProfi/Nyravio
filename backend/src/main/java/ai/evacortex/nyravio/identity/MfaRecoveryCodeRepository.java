@@ -16,10 +16,18 @@ package ai.evacortex.nyravio.identity;
 
 import java.util.List;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.transaction.annotation.Transactional;
 
 public interface MfaRecoveryCodeRepository extends JpaRepository<MfaRecoveryCode, String> {
 
     List<MfaRecoveryCode> findAllByUserId(String userId);
 
     void deleteAllByUserId(String userId);
+
+    @Modifying
+    @Transactional
+    @Query("DELETE FROM MfaRecoveryCode c WHERE c.id = :id")
+    int deleteByIdReturningCount(String id);
 }

@@ -49,7 +49,7 @@ public class TrustedDeviceController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
-        List<TrustedDeviceResponse> devices = trustedDeviceService.listDevices(claims.subject());
+        List<TrustedDeviceResponse> devices = trustedDeviceService.listDevices(claims.subject(), claims.tenantId());
         return ResponseEntity.ok(devices);
     }
 
@@ -62,7 +62,7 @@ public class TrustedDeviceController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
-        trustedDeviceService.revokeDevice(deviceId, claims.subject());
+        trustedDeviceService.revokeDevice(deviceId, claims.subject(), claims.tenantId());
 
         auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.DEVICE_REVOKED,
                         AuditResourceType.USER)
@@ -82,7 +82,7 @@ public class TrustedDeviceController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
-        trustedDeviceService.revokeAllDevices(claims.subject());
+        trustedDeviceService.revokeAllDevices(claims.subject(), claims.tenantId());
 
         auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.DEVICE_REVOKED,
                         AuditResourceType.USER)

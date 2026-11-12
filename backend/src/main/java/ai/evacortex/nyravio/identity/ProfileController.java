@@ -36,13 +36,16 @@ public class ProfileController {
 
     private final UserRepository userRepository;
     private final PasswordService passwordService;
+    private final AccountLockoutService lockoutService;
     private final AuditService auditService;
 
     public ProfileController(UserRepository userRepository,
                              PasswordService passwordService,
+                             AccountLockoutService lockoutService,
                              AuditService auditService) {
         this.userRepository = userRepository;
         this.passwordService = passwordService;
+        this.lockoutService = lockoutService;
         this.auditService = auditService;
     }
 
@@ -53,7 +56,7 @@ public class ProfileController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         User user = userRepository.findById(claims.subject()).orElse(null);
-        if (user == null) {
+        if (user == null || !claims.tenantId().equals(user.getTenantId())) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         return ResponseEntity.ok(ProfileResponse.from(user));
@@ -69,7 +72,7 @@ public class ProfileController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         User user = userRepository.findById(claims.subject()).orElse(null);
-        if (user == null) {
+        if (user == null || !claims.tenantId().equals(user.getTenantId())) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
@@ -97,14 +100,23 @@ public class ProfileController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         User user = userRepository.findById(claims.subject()).orElse(null);
-        if (user == null) {
+        if (user == null || !claims.tenantId().equals(user.getTenantId())) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+
+        if (lockoutService.isLocked(user)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
         if (!passwordService.verify(body.currentPassword(), user.getPasswordHash())) {
+            lockoutService.recordFailedAttempt(user);
+            userRepository.save(user);
             return ResponseEntity.badRequest()
                     .body(java.util.Map.of("message", "Current password is incorrect"));
         }
+
+        lockoutService.resetOnSuccess(user);
+        userRepository.save(user);
 
         try {
             String newHash = passwordService.hash(body.newPassword());

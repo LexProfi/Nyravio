@@ -93,8 +93,8 @@ public class MfaService {
             if (MessageDigest.isEqual(
                     hash.getBytes(StandardCharsets.UTF_8),
                     stored.getCodeHash().getBytes(StandardCharsets.UTF_8))) {
-                recoveryCodeRepository.delete(stored);
-                return true;
+                int deleted = recoveryCodeRepository.deleteByIdReturningCount(stored.getId());
+                return deleted > 0;
             }
         }
         return false;

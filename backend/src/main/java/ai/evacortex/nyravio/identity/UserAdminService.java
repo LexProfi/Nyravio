@@ -80,7 +80,7 @@ public class UserAdminService {
         userRepository.save(user);
 
         if (roleChanged) {
-            sessionService.revokeAllForUser(userId);
+            sessionService.revokeAllForUser(userId, tenantId);
             auditService.record(AuditEntry.builder(tenantId, AuditAction.UPDATED, AuditResourceType.USER)
                     .actorId(actorId)
                     .resourceId(userId)
@@ -113,7 +113,7 @@ public class UserAdminService {
         user.setEnabled(false);
         userRepository.save(user);
 
-        sessionService.revokeAllForUser(userId);
+        sessionService.revokeAllForUser(userId, tenantId);
 
         auditService.record(AuditEntry.builder(tenantId, AuditAction.DISABLED, AuditResourceType.USER)
                 .actorId(actorId)

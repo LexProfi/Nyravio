@@ -151,7 +151,7 @@ public class AuthController {
         if (user.isMfaEnabled()) {
             String trustedToken = httpRequest.getHeader("X-Trusted-Device-Token");
             if (trustedToken != null && !trustedToken.isBlank()
-                    && trustedDeviceService.verifyTrustedDevice(trustedToken, user.getId())) {
+                    && trustedDeviceService.verifyTrustedDevice(trustedToken, user.getId(), tenantId)) {
                 log.info("MFA bypassed via trusted device (userId={}, tenant={})", user.getId(), tenantId);
             } else {
                 String pendingToken = tokenService.issuePendingMfaToken(
@@ -202,6 +202,9 @@ public class AuthController {
         }
 
         User user = userOpt.get();
+        if (!claims.tenantId().equals(user.getTenantId())) {
+            return unauthorized();
+        }
         boolean verified = false;
         boolean isRecovery = false;
 
@@ -307,7 +310,8 @@ public class AuthController {
                 claims.jti(), user.getId(), user.getTenantId(), claims.expiresAt()));
 
         TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(), user.getRole());
-        sessionService.updateSessionTokens(claims.jti(), tokens.refreshJti(), tokens.accessJti());
+        sessionService.updateSessionTokens(claims.jti(), tokens.refreshJti(), tokens.accessJti(),
+                user.getTenantId());
 
         LoginResponse response = new LoginResponse(
                 tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),

@@ -73,9 +73,9 @@ public class SessionService {
     }
 
     @Transactional
-    public void revokeSession(String sessionId, String userId) {
+    public void revokeSession(String sessionId, String userId, String tenantId) {
         sessionRepository.findById(sessionId)
-                .filter(s -> s.getUserId().equals(userId))
+                .filter(s -> s.getUserId().equals(userId) && s.getTenantId().equals(tenantId))
                 .ifPresent(session -> {
                     revokeSessionTokens(session);
                     sessionRepository.delete(session);
@@ -84,9 +84,9 @@ public class SessionService {
     }
 
     @Transactional
-    public void revokeAllExcept(String userId, String currentSessionId) {
+    public void revokeAllExcept(String userId, String tenantId, String currentSessionId) {
         List<Session> active = sessionRepository
-                .findByUserIdAndExpiresAtAfterOrderByCreatedAtAsc(userId, Instant.now());
+                .findByUserIdAndTenantIdAndExpiresAtAfterOrderByCreatedAtAsc(userId, tenantId, Instant.now());
 
         for (Session session : active) {
             if (!session.getId().equals(currentSessionId)) {
@@ -94,32 +94,32 @@ public class SessionService {
             }
         }
 
-        sessionRepository.deleteByUserIdExcluding(userId, currentSessionId);
+        sessionRepository.deleteByUserIdAndTenantIdExcluding(userId, tenantId, currentSessionId);
         log.info("All sessions revoked except current (userId={}, kept={})", userId, currentSessionId);
     }
 
     @Transactional
-    public void revokeAllForUser(String userId) {
+    public void revokeAllForUser(String userId, String tenantId) {
         List<Session> active = sessionRepository
-                .findByUserIdAndExpiresAtAfterOrderByCreatedAtAsc(userId, Instant.now());
+                .findByUserIdAndTenantIdAndExpiresAtAfterOrderByCreatedAtAsc(userId, tenantId, Instant.now());
 
         for (Session session : active) {
             revokeSessionTokens(session);
         }
 
-        sessionRepository.deleteAllByUserId(userId);
+        sessionRepository.deleteAllByUserIdAndTenantId(userId, tenantId);
         log.info("All sessions revoked (userId={})", userId);
     }
 
-    public Optional<String> findCurrentSessionId(String accessTokenJti) {
-        return sessionRepository.findByAccessTokenJti(accessTokenJti)
+    public Optional<String> findCurrentSessionId(String accessTokenJti, String tenantId) {
+        return sessionRepository.findByAccessTokenJtiAndTenantId(accessTokenJti, tenantId)
                 .map(Session::getId);
     }
 
     @Transactional
     public void updateSessionTokens(String oldRefreshJti, String newRefreshJti,
-                                    String newAccessJti) {
-        sessionRepository.findByRefreshTokenJti(oldRefreshJti)
+                                    String newAccessJti, String tenantId) {
+        sessionRepository.findByRefreshTokenJtiAndTenantId(oldRefreshJti, tenantId)
                 .ifPresent(session -> {
                     session.setRefreshTokenJti(newRefreshJti);
                     session.setAccessTokenJti(newAccessJti);

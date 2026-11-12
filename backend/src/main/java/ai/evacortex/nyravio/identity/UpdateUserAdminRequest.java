@@ -14,7 +14,9 @@
  */
 package ai.evacortex.nyravio.identity;
 
+import jakarta.validation.constraints.Size;
+
 public record UpdateUserAdminRequest(
-        String displayName,
+        @Size(max = 100) String displayName,
         Role role
 ) {}

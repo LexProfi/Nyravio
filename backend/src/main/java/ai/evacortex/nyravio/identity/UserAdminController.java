@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.identity;
 
 import ai.evacortex.nyravio.tenant.TenantContext;
+import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -58,7 +59,7 @@ public class UserAdminController {
 
     @PatchMapping("/{userId}")
     public UserAdminResponse updateUser(@PathVariable String userId,
-                                        @RequestBody UpdateUserAdminRequest request,
+                                        @Valid @RequestBody UpdateUserAdminRequest request,
                                         Authentication authentication) {
         String tenantId = TenantContext.require();
         return userAdminService.updateUser(tenantId, userId, request, authentication.getName());

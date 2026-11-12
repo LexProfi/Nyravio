@@ -19,6 +19,7 @@ import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
@@ -48,7 +49,7 @@ public class ApiKeyController {
     @PostMapping
     @Transactional
     public ResponseEntity<ApiKeyResponse> generateApiKey(
-            @RequestBody ApiKeyGenerateRequest request,
+            @Valid @RequestBody ApiKeyGenerateRequest request,
             HttpServletRequest httpRequest) {
 
         TokenClaims claims = requireClaims(httpRequest);
@@ -57,7 +58,7 @@ public class ApiKeyController {
         }
 
         User user = userRepository.findById(claims.subject()).orElse(null);
-        if (user == null) {
+        if (user == null || !claims.tenantId().equals(user.getTenantId())) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
@@ -85,7 +86,7 @@ public class ApiKeyController {
         }
 
         User user = userRepository.findById(claims.subject()).orElse(null);
-        if (user == null) {
+        if (user == null || !claims.tenantId().equals(user.getTenantId())) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 

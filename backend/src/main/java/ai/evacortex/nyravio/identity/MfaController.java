@@ -57,7 +57,7 @@ public class MfaController {
         }
 
         User user = userRepository.findById(claims.subject()).orElse(null);
-        if (user == null) {
+        if (user == null || !claims.tenantId().equals(user.getTenantId())) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
@@ -80,7 +80,7 @@ public class MfaController {
         }
 
         User user = userRepository.findById(claims.subject()).orElse(null);
-        if (user == null) {
+        if (user == null || !claims.tenantId().equals(user.getTenantId())) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
@@ -109,7 +109,10 @@ public class MfaController {
         }
 
         User user = userRepository.findById(claims.subject()).orElse(null);
-        if (user == null || !user.isMfaEnabled()) {
+        if (user == null || !claims.tenantId().equals(user.getTenantId())) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        if (!user.isMfaEnabled()) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
         }
 
