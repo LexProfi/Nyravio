@@ -536,6 +536,19 @@ class McpClientTest {
     }
 
     @Test
+    void missingToolsArrayMustNotSilentlyAuthorizeEmptyCatalogue() {
+        stubInitialize();
+        var malformed = objectMapper.createObjectNode();
+        when(transport.sendRequest(eq("tools/list"), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(malformed));
+
+        assertThatThrownBy(() -> client.listTools().join())
+                .hasRootCauseInstanceOf(McpTransportException.class)
+                .hasMessageContaining("required tools array");
+        assertThat(client.getCachedTools()).isEmpty();
+    }
+
+    @Test
     void legacyToolCallMissingContentCannotBeReportedAsSuccess() {
         stubInitialize();
         var malformed = objectMapper.createObjectNode();

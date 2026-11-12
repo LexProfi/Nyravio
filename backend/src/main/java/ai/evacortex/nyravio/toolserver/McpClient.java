@@ -465,7 +465,11 @@ public class McpClient {
             JsonNode result) {
         JsonNode toolsNode = result.get(FIELD_TOOLS);
         if (toolsNode == null || !toolsNode.isArray()) {
-            return Collections.emptyList();
+            // Empty catalogue is valid only when the server explicitly
+            // returned "tools": []. Missing/malformed catalogue metadata
+            // is a protocol error, not an authorization decision.
+            throw new McpTransportException(
+                    "MCP tools/list omitted required tools array");
         }
 
         List<McpJsonRpc.ToolInfo> tools = new ArrayList<>();
