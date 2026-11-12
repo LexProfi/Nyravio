@@ -392,7 +392,7 @@ class DefaultToolDispatcherTest {
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .isEqualTo("External tool returned an error");
         verify(externalToolRegistry, never()).evict(
-                eq("test-tenant"), eq("user-1"), eq("myserver"));
+                eq("test-tenant"), eq("myserver"));
     }
 
     @Test
@@ -527,7 +527,7 @@ class DefaultToolDispatcherTest {
         dispatcher.dispatch(call, context).join();
 
         verify(externalToolRegistry).evict(
-                eq("test-tenant"), eq("user-1"), eq("myserver"));
+                eq("test-tenant"), eq("myserver"));
     }
 
     @Test

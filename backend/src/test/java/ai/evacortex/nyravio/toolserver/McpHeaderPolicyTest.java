@@ -105,6 +105,16 @@ class McpHeaderPolicyTest {
     }
 
     @Test
+    void partialBase64SentinelIsNotDoubleEncoded() {
+        assertThat(McpHeaderPolicy.encode("=?base64?payload-no-close"))
+                .isEqualTo("=?base64?payload-no-close");
+        assertThat(McpHeaderPolicy.encode("no-start?="))
+                .isEqualTo("no-start?=");
+        assertThat(McpHeaderPolicy.encode("=?base64?complete?="))
+                .isEqualTo(encoded("=?base64?complete?="));
+    }
+
+    @Test
     void integerHeaderRejectsUnsafeRangeAndTypeMismatch() {
         var schema = json.createObjectNode().put("type", "object");
         schema.putObject("properties").putObject("id")

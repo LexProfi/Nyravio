@@ -91,6 +91,18 @@ class DurableToolApprovalsTest {
     }
 
     @Test
+    void nullTenantCannotBypassTenantBoundary() {
+        String id = UUID.randomUUID().toString();
+        ApprovalRequest request = new ApprovalRequest(
+                id, "chat-null", "test-tenant", "alice", "shared::exec",
+                null, "{}", "server", false);
+        approvals.create(id, request, Instant.now().plusSeconds(120));
+        assertThatThrownBy(() -> approvals.decide(id,
+                null, "alice", ApprovalDecision.APPROVED))
+                .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
     void cancelledOrExpiredApprovalCannotBeReapproved() {
         String cancelled = UUID.randomUUID().toString();
         ApprovalRequest request = new ApprovalRequest(cancelled, "chat2",

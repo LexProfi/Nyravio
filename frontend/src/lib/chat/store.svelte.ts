@@ -71,7 +71,8 @@ let lastSentContent: string | null = null;
 let lastSentThreadId: string | null = null;
 let lastSentFileIds: string[] | undefined = undefined;
 let lastSentExpectedHeadId: string | null = null;
-let lastSentBranch: { action: 'edit'; targetId: string; expectedHeadId: string | null } | null = null;
+let lastSentBranch: { action: 'edit'; targetId: string; expectedHeadId: string | null } | null =
+	null;
 let lastRegenerateMessageId: string | null = null;
 let lastAttemptHadToolActivity = false;
 
@@ -245,7 +246,8 @@ async function sendMessage(
 		activeThreadId = targetThreadId;
 	}
 
-	const expectedHeadId = branch ? branch.expectedHeadId
+	const expectedHeadId = branch
+		? branch.expectedHeadId
 		: (messagesCache.get(targetThreadId)?.at(-1)?.id ?? null);
 	const userMessage: ChatMessage = {
 		id: crypto.randomUUID(),
@@ -381,9 +383,7 @@ async function sendMessage(
 			args: string | undefined
 		) {
 			lastAttemptHadToolActivity = true;
-			streamingToolCalls = mergeToolCallDelta(
-				streamingToolCalls, index, id, name, args
-			);
+			streamingToolCalls = mergeToolCallDelta(streamingToolCalls, index, id, name, args);
 		},
 		onToolResult(toolCallId: string, content: string) {
 			const tc = streamingToolCalls.find((t) => t.id === toolCallId);
@@ -567,10 +567,13 @@ function stopStreaming(): void {
 			.catch(() => {
 				streamingError = {
 					phase: 'mid-stream',
-					message: 'Cancellation could not be confirmed with the server. Reload the conversation before continuing.'
+					message:
+						'Cancellation could not be confirmed with the server. Reload the conversation before continuing.'
 				};
 			})
-			.then(() => threadId ? loadMessages(threadId, true) : Promise.resolve())
+			.then(() => {
+				if (threadId) void loadMessages(threadId, true);
+			})
 			.finally(() => {
 				isStreaming = false;
 				abortController = null;
@@ -791,9 +794,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			args: string | undefined
 		) {
 			lastAttemptHadToolActivity = true;
-			streamingToolCalls = mergeToolCallDelta(
-				streamingToolCalls, index, id, name, args
-			);
+			streamingToolCalls = mergeToolCallDelta(streamingToolCalls, index, id, name, args);
 		},
 		onToolResult(toolCallId: string, content: string) {
 			const tc = streamingToolCalls.find((t) => t.id === toolCallId);
@@ -944,8 +945,11 @@ async function editAndResend(messageId: string, newContent: string): Promise<str
 	const truncated = messages.slice(0, targetIdx);
 	messagesCache.set(threadId, truncated);
 	try {
-		return await sendMessage(newContent, threadId, undefined, undefined, undefined,
-			{ action: 'edit', targetId: messageId, expectedHeadId });
+		return await sendMessage(newContent, threadId, undefined, undefined, undefined, {
+			action: 'edit',
+			targetId: messageId,
+			expectedHeadId
+		});
 	} catch (error) {
 		messagesCache.set(threadId, messages);
 		throw error;
@@ -961,7 +965,9 @@ async function retryLastMessage(): Promise<string | void> {
 	// Block one-click replay after observed tool activity; the user must first
 	// inspect the external state and intentionally issue a new instruction.
 	if (lastAttemptHadToolActivity) {
-		throw new Error('The interrupted request may have executed tools. Verify external changes before sending a new instruction.');
+		throw new Error(
+			'The interrupted request may have executed tools. Verify external changes before sending a new instruction.'
+		);
 	}
 	streamingError = null;
 	if (lastRegenerateMessageId) {
@@ -1008,8 +1014,7 @@ async function retryLastMessage(): Promise<string | void> {
 		if (activeThreadId !== lastSentThreadId) {
 			await setActiveThread(lastSentThreadId);
 		}
-		const generatedReply = subsequent.slice(savedUserIndex + 1)
-			.find((m) => m.role === 'assistant');
+		const generatedReply = subsequent.slice(savedUserIndex + 1).find((m) => m.role === 'assistant');
 		return regenerateFrom(generatedReply?.id ?? subsequent[savedUserIndex].id);
 	}
 	if (subsequent.length > 0) {

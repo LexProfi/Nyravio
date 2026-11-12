@@ -21,6 +21,7 @@ import ai.evacortex.nyravio.identity.TokenClaims;
 import ai.evacortex.nyravio.chat.ThreadService;
 import ai.evacortex.nyravio.project.ProjectAccessPolicy;
 import ai.evacortex.nyravio.error.ForbiddenOperationException;
+import ai.evacortex.nyravio.model.ModelNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Duration;
 import java.time.Instant;

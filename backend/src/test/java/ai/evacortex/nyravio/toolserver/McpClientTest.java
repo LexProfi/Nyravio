@@ -680,6 +680,17 @@ class McpClientTest {
     }
 
     @Test
+    void closeSetsInitializedFalseBeforeTransportClose() {
+        stubInitialize();
+        client.initialize().join();
+        assertThat(client.isInitialized()).isTrue();
+        assertThat(client.hasActiveOperations()).isFalse();
+        client.close();
+        assertThat(client.isInitialized()).isFalse();
+        verify(transport).close();
+    }
+
+    @Test
     void getCachedToolsEmptyByDefault() {
         assertThat(client.getCachedTools()).isEmpty();
     }

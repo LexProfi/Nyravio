@@ -488,7 +488,7 @@ class ToolLoopOrchestratorTest {
                 dispatcher, new ToolExecutionProperties(64, 10, 30, 1));
         List<StreamEvent> events = orchestrator.execute(minimalRequest(),
                 null, null, minimalContext(),
-                (req, rt, adapter) -> Flux.just(
+                (req, rt, adapter) -> Flux.<StreamEvent>just(
                         new StreamEvent.ToolCallDelta(
                                 0, "call-1", "side_effect", "{}"),
                         new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null))

@@ -331,6 +331,20 @@ class RetrievedKnowledgeProviderTest {
     }
 
     @Test
+    void formatSpecifiersInRetrievedContentArePassedVerbatim() {
+        var results = List.of(
+                new VectorSearchResult("ch1", "doc-%d", "c1",
+                        0, "100%s of revenue came from %n clients", 0.9));
+        var names = java.util.Map.of("c1", "Report %1$s");
+
+        String formatted = provider.formatChunksWithAttribution(results, names);
+
+        assertThat(formatted).contains("Report %1$s");
+        assertThat(formatted).contains("100%s of revenue came from %n clients");
+        assertThat(formatted).contains("doc-%d");
+    }
+
+    @Test
     void budgetTrimming_reducesChunksWhenOverBudget() {
         when(vectorSearchService.isAvailable(TENANT)).thenReturn(true);
         Corpus corpus = createCorpus("Docs");

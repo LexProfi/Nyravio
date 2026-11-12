@@ -13,6 +13,7 @@ import java.util.HashMap;
 import java.util.Collection;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Objects;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -60,13 +61,14 @@ public class DurableToolApprovals {
     }
 
     public Row decide(String id, String tenant, String user, ApprovalDecision decision) {
+        Objects.requireNonNull(tenant, "Tenant must not be null");
         if (decision != ApprovalDecision.APPROVED && decision != ApprovalDecision.REJECTED) {
             throw new IllegalArgumentException("Decision must be approved or rejected");
         }
         return tx.execute(status -> {
             Row row = get(id);
             if (row == null) throw new IllegalArgumentException("Approval not found");
-            if (!row.user().equals(user) || tenant != null && !row.tenant().equals(tenant)) {
+            if (!row.user().equals(user) || !row.tenant().equals(tenant)) {
                 throw new IllegalStateException("Caller does not own approval");
             }
             if (!"PENDING".equals(row.state())) {

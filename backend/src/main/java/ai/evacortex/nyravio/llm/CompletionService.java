@@ -47,6 +47,7 @@ public class CompletionService {
 
     private static final Logger log = LoggerFactory.getLogger(CompletionService.class);
     private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration DEFAULT_READ_TIMEOUT = Duration.ofSeconds(120);
 
     private final ProviderCatalogueService catalogueService;
     private final LlmRouter router;
@@ -185,8 +186,10 @@ public class CompletionService {
                 String endpoint = adapter.resolveEndpoint(route, request);
                 String url = route.connection().baseUrl() + endpoint;
 
+                Duration readTimeout = resolveReadTimeout(route.connection());
                 HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
                         .uri(URI.create(url))
+                        .timeout(readTimeout)
                         .POST(HttpRequest.BodyPublishers.ofString(body))
                         .header("Content-Type", "application/json")
                         .header("Accept", "text/event-stream");
@@ -368,6 +371,15 @@ public class CompletionService {
         if (customHeaders != null) {
             customHeaders.forEach(builder::header);
         }
+    }
+
+    private static Duration resolveReadTimeout(ProviderConnection connection) {
+        ConnectionTimeouts timeouts = connection.timeouts();
+        if (timeouts != null && timeouts.readSeconds() != null
+                && timeouts.readSeconds() > 0) {
+            return Duration.ofSeconds(timeouts.readSeconds());
+        }
+        return DEFAULT_READ_TIMEOUT;
     }
 
     private String extractProviderErrorDetail(int statusCode) {

@@ -168,8 +168,8 @@ final class McpHeaderPolicy {
         if (bytes.length > MAX_HEADER_BYTES) {
             throw new IllegalArgumentException("MCP mirrored header too large");
         }
-        boolean asciiSafe = !value.startsWith("=?base64?")
-                || !value.endsWith("?=");
+        boolean asciiSafe = !(value.startsWith("=?base64?")
+                && value.endsWith("?="));
         if (!value.isEmpty() && (value.charAt(0) == ' '
                 || value.charAt(0) == '\t'
                 || value.charAt(value.length() - 1) == ' '

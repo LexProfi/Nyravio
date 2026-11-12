@@ -140,6 +140,41 @@ class CompletionServiceTest {
     }
 
     @Test
+    void dispatchAppliesReadTimeoutFromConnection() throws Exception {
+        var timeouts = new ConnectionTimeouts(5L, 45L, null);
+        catalogueService.saveCatalogue(List.of(
+                new ProviderConnection(
+                        ProviderType.LOCAL, 0,
+                        "http://localhost:11434", null,
+                        AuthStrategy.NONE, true,
+                        null, null, null, timeouts)), "admin");
+
+        java.net.http.HttpClient mockHttp = mock(java.net.http.HttpClient.class);
+        when(mockHttp.send(any(), any())).thenAnswer(inv -> {
+            java.net.http.HttpRequest req = inv.getArgument(0);
+            assertThat(req.timeout()).isPresent();
+            assertThat(req.timeout().get())
+                    .isEqualTo(java.time.Duration.ofSeconds(45));
+            var response = mock(java.net.http.HttpResponse.class);
+            when(response.statusCode()).thenReturn(500);
+            when(response.body()).thenReturn(java.io.InputStream.nullInputStream());
+            return response;
+        });
+
+        StubLlmAdapter stub = new StubLlmAdapter();
+        CompletionService service = new CompletionService(
+                catalogueService, router, List.of(stub), authenticator,
+                new PromptPipeline(List.of()),
+                defaultOrchestrator(), null, null, null, mockHttp);
+
+        StepVerifier.create(service.complete(minimalRequest()))
+                .expectNextMatches(event ->
+                        event instanceof StreamEvent.FinishEvent fe
+                                && fe.reason() == FinishReason.ERROR)
+                .verifyComplete();
+    }
+
+    @Test
     void completionServiceInitializesWithNullAdapterList() {
         CompletionService service = new CompletionService(
                 catalogueService, router, null, authenticator,

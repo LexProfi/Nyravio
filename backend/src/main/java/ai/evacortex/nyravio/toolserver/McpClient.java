@@ -187,10 +187,20 @@ public class McpClient {
     }
 
     public void close() {
+        initialized = false;
         toolsFetched = false;
         cachedTools = Collections.emptyList();
         toolsExpireAtNanos = 0;
-        initialized = false;
+        long deadline = System.nanoTime()
+                + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+        while (activeOperations.get() > 0
+                && System.nanoTime() - deadline < 0) {
+            Thread.onSpinWait();
+        }
+        if (activeOperations.get() > 0) {
+            log.warn("Closing MCP client with {} in-flight operations",
+                    activeOperations.get());
+        }
         transport.close();
     }
 
