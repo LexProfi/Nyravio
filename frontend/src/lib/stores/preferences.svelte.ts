@@ -102,9 +102,14 @@ async function update(
 			maxCustomInstructionsLength: response.maxCustomInstructionsLength
 		};
 		lastSavedAt = Date.now();
-	} catch {
+	} catch (err: unknown) {
 		preferences = previous;
-		saveError = 'Failed to save preferences';
+		if (err && typeof err === 'object' && 'body' in err) {
+			const body = (err as { body?: { message?: string } }).body;
+			saveError = body?.message ?? 'Failed to save preferences';
+		} else {
+			saveError = 'Failed to save preferences';
+		}
 	} finally {
 		isSaving = false;
 	}

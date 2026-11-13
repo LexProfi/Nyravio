@@ -125,6 +125,9 @@ public class PromptLibraryService {
         if (newVisibility == PromptVisibility.TENANT && prompt.getVisibility() != PromptVisibility.TENANT) {
             throw new IllegalArgumentException("Cannot escalate to TENANT visibility without admin privileges");
         }
+        if (newVisibility == PromptVisibility.PROJECT && request.projectId() == null) {
+            throw new IllegalArgumentException("projectId is required for PROJECT visibility");
+        }
         prompt.setVisibility(newVisibility);
         prompt.setProjectId(request.projectId());
 
@@ -456,8 +459,9 @@ public class PromptLibraryService {
     private boolean canView(PromptTemplate prompt, String userId) {
         return switch (prompt.getVisibility()) {
             case PRIVATE -> prompt.getOwnerId().equals(userId);
-            case PROJECT -> prompt.getProjectId() != null
-                    && memberRepository.existsByProjectIdAndUserId(prompt.getProjectId(), userId);
+            case PROJECT -> prompt.getOwnerId().equals(userId)
+                    || (prompt.getProjectId() != null
+                    && memberRepository.existsByProjectIdAndUserId(prompt.getProjectId(), userId));
             case TENANT -> true;
         };
     }

@@ -55,7 +55,10 @@ public class UserPreferencesPipelineStage implements PipelineStage {
 
     @Override
     public ChatCompletionRequest preDispatch(ChatCompletionRequest request, ProviderRoute route) {
-        String tenantId = resolveTenantId();
+        String tenantId = route.tenantId();
+        if (tenantId == null) {
+            tenantId = resolveTenantId();
+        }
         if (tenantId == null) {
             return request;
         }

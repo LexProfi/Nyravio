@@ -38,7 +38,11 @@ public class ReasoningModelAdaptationStage implements PipelineStage {
     @Override
     public ChatCompletionRequest preDispatch(
             ChatCompletionRequest request, ProviderRoute route) {
-        if (!isReasoningModel(request.modelIdentifier())) {
+        String resolvedModelId = request.auxiliaryFields() != null
+                ? request.auxiliaryFields().get("nyravio.resolved_model_id")
+                : null;
+        if (!isReasoningModel(request.modelIdentifier())
+                && !isReasoningModel(resolvedModelId)) {
             return request;
         }
 

@@ -48,11 +48,11 @@ export function createFact(req: CreateMemoryFactRequest): Promise<MemoryFact> {
 }
 
 export function updateFact(id: string, req: UpdateMemoryFactRequest): Promise<MemoryFact> {
-	return api.put<MemoryFact>(`${BASE}/facts/${id}`, req);
+	return api.put<MemoryFact>(`${BASE}/facts/${encodeURIComponent(id)}`, req);
 }
 
 export function deleteFact(id: string): Promise<void> {
-	return api.delete<void>(`${BASE}/facts/${id}`);
+	return api.delete<void>(`${BASE}/facts/${encodeURIComponent(id)}`);
 }
 
 export function batchForget(ids: string[]): Promise<{ forgotten: number }> {

@@ -116,7 +116,7 @@ public class MemoryController {
 
     @PostMapping("/facts/batch-forget")
     public ResponseEntity<Map<String, Integer>> batchForget(
-            @RequestBody List<String> factIds,
+            @RequestBody @jakarta.validation.constraints.Size(max = 500) List<String> factIds,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {

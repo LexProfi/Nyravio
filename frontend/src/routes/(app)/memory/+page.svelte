@@ -191,11 +191,15 @@
 		const file = input.files?.[0];
 		if (!file) return;
 		importFile = file;
+		importPreview = null;
 		try {
 			const text = await file.text();
 			const data = JSON.parse(text);
 			if (data.facts && Array.isArray(data.facts)) {
 				importPreview = data.facts.slice(0, 10);
+			} else {
+				toast.error('File does not contain a valid facts array');
+				importFile = null;
 			}
 		} catch {
 			toast.error('Invalid file format');
@@ -209,6 +213,10 @@
 		try {
 			const text = await importFile.text();
 			const data = JSON.parse(text);
+			if (!data.facts || !Array.isArray(data.facts)) {
+				toast.error('File does not contain a valid facts array');
+				return;
+			}
 			const result = await memoryStore.importMemories({
 				version: data.version ?? 1,
 				tenantId: data.tenantId,
