@@ -192,11 +192,12 @@
 			cancelEdit();
 		} else if (e.key === 'Tab') {
 			e.preventDefault();
+			const cell = editingCell;
 			commitEdit();
-			if (editingCell) {
-				const nextCol = editingCell.col + 1;
+			if (cell) {
+				const nextCol = cell.col + 1;
 				if (nextCol < columns.length) {
-					startEdit(editingCell.row, nextCol);
+					startEdit(cell.row, nextCol);
 				}
 			}
 		}

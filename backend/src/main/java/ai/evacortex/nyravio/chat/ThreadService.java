@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.chat;
 
+import ai.evacortex.nyravio.artifact.ArtifactRepository;
 import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
@@ -39,17 +40,20 @@ public class ThreadService {
 
     private final ThreadRepository threadRepository;
     private final MessageRepository messageRepository;
+    private final ArtifactRepository artifactRepository;
     private final ChatProperties chatProperties;
     private final AuditService auditService;
     private final ProjectAccessPolicy projectAccessPolicy;
 
     public ThreadService(ThreadRepository threadRepository,
                          MessageRepository messageRepository,
+                         ArtifactRepository artifactRepository,
                          ChatProperties chatProperties,
                          AuditService auditService,
                          ProjectAccessPolicy projectAccessPolicy) {
         this.threadRepository = threadRepository;
         this.messageRepository = messageRepository;
+        this.artifactRepository = artifactRepository;
         this.chatProperties = chatProperties;
         this.auditService = auditService;
         this.projectAccessPolicy = projectAccessPolicy;
@@ -273,6 +277,7 @@ public class ThreadService {
                 .findAllByIdInAndTenantIdAndOwnerId(threadIds, tenantId, ownerId);
 
         for (ChatThread thread : threads) {
+            artifactRepository.deleteAllByThreadId(thread.getId());
             messageRepository.deleteAllByThreadId(thread.getId());
             threadRepository.delete(thread);
         }
@@ -294,6 +299,7 @@ public class ThreadService {
                         threadId, tenantId, ownerId)
                 .orElseThrow(ThreadNotFoundException::new);
 
+        artifactRepository.deleteAllByThreadId(threadId);
         messageRepository.deleteAllByThreadId(threadId);
         threadRepository.delete(thread);
 
@@ -329,7 +335,26 @@ public class ThreadService {
 
     private static String escapeJson(String value) {
         if (value == null) return "";
-        return value.replace("\\", "\\\\").replace("\"", "\\\"")
-                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            switch (c) {
+                case '"' -> sb.append("\\\"");
+                case '\\' -> sb.append("\\\\");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                case '\b' -> sb.append("\\b");
+                case '\f' -> sb.append("\\f");
+                default -> {
+                    if (c < 0x20) {
+                        sb.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+                }
+            }
+        }
+        return sb.toString();
     }
 }

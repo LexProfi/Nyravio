@@ -116,9 +116,12 @@ function attemptConnect(attempt: number): void {
 	abortController = new AbortController();
 	const signal = abortController.signal;
 
+	let connectedSuccessfully = false;
+
 	const handlers: StreamHandlers = {
 		onConnected() {
 			connectionState = 'connected';
+			connectedSuccessfully = true;
 			resetHeartbeatTimer();
 		},
 		onEvent(event: RealtimeEvent) {
@@ -159,7 +162,7 @@ function attemptConnect(attempt: number): void {
 	connectEventStream(lastEventId, handlers, signal).then(() => {
 		clearHeartbeatTimer();
 		if (!stopped && connectionState !== 'disconnected' && !reconnectTimer) {
-			scheduleReconnect(attempt + 1, false);
+			scheduleReconnect(connectedSuccessfully ? 0 : attempt + 1, false);
 		}
 	});
 }

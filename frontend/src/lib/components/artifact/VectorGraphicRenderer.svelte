@@ -55,11 +55,15 @@
 		const stripped = raw
 			.replace(/<script[\s\S]*?<\/script>/gi, '')
 			.replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+			.replace(/<animate[\s\S]*?(?:\/>|<\/animate>)/gi, '')
+			.replace(/<set[\s\S]*?(?:\/>|<\/set>)/gi, '')
 			.replace(/\son\w+\s*=\s*"[^"]*"/gi, '')
 			.replace(/\son\w+\s*=\s*'[^']*'/gi, '')
 			.replace(/\son\w+\s*=\s*[^\s>"']*/gi, '')
 			.replace(/\bhref\s*=\s*["']?\s*javascript:/gi, 'href="')
-			.replace(/\bxlink:href\s*=\s*["']?\s*javascript:/gi, 'xlink:href="');
+			.replace(/\bxlink:href\s*=\s*["']?\s*javascript:/gi, 'xlink:href="')
+			.replace(/\bhref\s*=\s*["']?\s*data:/gi, 'href="')
+			.replace(/\bxlink:href\s*=\s*["']?\s*data:/gi, 'xlink:href="');
 		return stripped;
 	});
 

@@ -106,10 +106,16 @@ export function paginateRows(rows: string[][], page: number, pageSize: number): 
 }
 
 function escapeCsvField(value: string): string {
-	if (value.includes(',') || value.includes('"') || value.includes('\n')) {
-		return `"${value.replace(/"/g, '""')}"`;
+	// Prefix-neutralize formula injection: Excel/Sheets interpret cells starting
+	// with =, +, -, @, tab or carriage-return as formulas.
+	let safe = value;
+	if (/^[=+\-@\t\r]/.test(safe)) {
+		safe = "'" + safe;
 	}
-	return value;
+	if (safe.includes(',') || safe.includes('"') || safe.includes('\n')) {
+		return `"${safe.replace(/"/g, '""')}"`;
+	}
+	return safe;
 }
 
 export function exportAsCsv(columns: string[], rows: string[][]): string {

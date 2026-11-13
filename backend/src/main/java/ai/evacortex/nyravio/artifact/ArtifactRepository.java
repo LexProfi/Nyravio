@@ -35,4 +35,6 @@ public interface ArtifactRepository extends JpaRepository<Artifact, String> {
     List<Artifact> findAllByArtifactIdAndTenantIdOrderByVersionDesc(String artifactId, String tenantId);
 
     Optional<Artifact> findByArtifactIdAndTenantIdAndVersion(String artifactId, String tenantId, int version);
+
+    void deleteAllByThreadId(String threadId);
 }
