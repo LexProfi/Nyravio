@@ -78,7 +78,8 @@ public class GroupService {
                 .details("{\"name\":\"" + escapeJson(name) + "\"}")
                 .build());
 
-        log.info("Group created (id={}, name={}, tenant={})", saved.getId(), name, tenantId);
+        log.info("Group created (id={}, name={}, tenant={})", saved.getId(),
+                sanitizeForLog(name), tenantId);
         return saved;
     }
 
@@ -142,7 +143,8 @@ public class GroupService {
                 .details("{\"name\":\"" + escapeJson(group.getName()) + "\"}")
                 .build());
 
-        log.info("Group deleted (id={}, name={}, tenant={})", id, group.getName(), tenantId);
+        log.info("Group deleted (id={}, name={}, tenant={})", id,
+                sanitizeForLog(group.getName()), tenantId);
     }
 
     @Transactional
@@ -213,6 +215,11 @@ public class GroupService {
 
     public int countMembers(String groupId) {
         return (int) memberRepository.countByGroupId(groupId);
+    }
+
+    private static String sanitizeForLog(String value) {
+        if (value == null) return null;
+        return value.replace('\n', ' ').replace('\r', ' ');
     }
 
     private static String escapeJson(String value) {

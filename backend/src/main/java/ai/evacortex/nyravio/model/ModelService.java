@@ -86,7 +86,7 @@ public class ModelService {
                 .build());
 
         log.info("Model created (id={}, displayName={}, tenant={})",
-                saved.getId(), request.displayName(), tenantId);
+                saved.getId(), sanitizeForLog(request.displayName()), tenantId);
         return saved;
     }
 
@@ -250,7 +250,7 @@ public class ModelService {
                 .build());
 
         log.info("Model soft-deleted (id={}, displayName={}, tenant={})",
-                id, model.getDisplayName(), tenantId);
+                id, sanitizeForLog(model.getDisplayName()), tenantId);
     }
 
     @Transactional
@@ -281,7 +281,7 @@ public class ModelService {
                 .build());
 
         log.info("Model restored (id={}, displayName={}, tenant={})",
-                id, model.getDisplayName(), tenantId);
+                id, sanitizeForLog(model.getDisplayName()), tenantId);
         return saved;
     }
 
@@ -308,7 +308,7 @@ public class ModelService {
                 .build());
 
         log.info("Default model set (id={}, displayName={}, tenant={})",
-                id, model.getDisplayName(), tenantId);
+                id, sanitizeForLog(model.getDisplayName()), tenantId);
         return saved;
     }
 
@@ -342,6 +342,11 @@ public class ModelService {
                 .map(s -> s.strip().replaceAll("^\"|\"$", ""))
                 .filter(s -> !s.isEmpty())
                 .toList();
+    }
+
+    private static String sanitizeForLog(String value) {
+        if (value == null) return null;
+        return value.replace('\n', ' ').replace('\r', ' ');
     }
 
     private static String escapeJson(String value) {

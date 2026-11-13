@@ -70,6 +70,11 @@ public class SearxngSearchAdapter implements WebSearchProviderAdapter {
                 return List.of();
             }
 
+            if (!isAllowedUrl(request.baseUrl())) {
+                log.warn("SearXNG base URL rejected by SSRF filter");
+                return List.of();
+            }
+
             String encoded = URLEncoder.encode(
                     request.query(), StandardCharsets.UTF_8);
             String url = stripTrailingSlash(request.baseUrl())
@@ -138,5 +143,37 @@ public class SearxngSearchAdapter implements WebSearchProviderAdapter {
     private static String stripTrailingSlash(String url) {
         return url.endsWith("/")
                 ? url.substring(0, url.length() - 1) : url;
+    }
+
+    static boolean isAllowedUrl(String url) {
+        try {
+            URI uri = URI.create(url.strip());
+            String scheme = uri.getScheme();
+            if (scheme == null || (!"http".equals(scheme) && !"https".equals(scheme))) {
+                return false;
+            }
+            String host = uri.getHost();
+            if (host == null) return false;
+            host = host.toLowerCase(java.util.Locale.ROOT);
+            if ("localhost".equals(host) || "[::1]".equals(host)) return false;
+            if (host.startsWith("127.") || "0.0.0.0".equals(host)) return false;
+            if ("169.254.169.254".equals(host) || "metadata.google.internal".equals(host)) return false;
+            if (host.startsWith("169.254.")) return false;
+            if (host.startsWith("10.")) return false;
+            if (host.startsWith("192.168.")) return false;
+            if (host.startsWith("172.")) {
+                String[] parts = host.split("\\.");
+                if (parts.length >= 2) {
+                    try {
+                        int second = Integer.parseInt(parts[1]);
+                        if (second >= 16 && second <= 31) return false;
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 }

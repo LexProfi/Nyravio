@@ -38,6 +38,9 @@ public class FolderService {
     private static final Logger log = LoggerFactory.getLogger(FolderService.class);
     private static final TypeReference<List<FolderItem>> ITEM_LIST_TYPE =
             new TypeReference<>() {};
+    private static final int MAX_ITEMS_JSON_LENGTH = 65_536;
+    private static final int MAX_DATA_JSON_LENGTH = 65_536;
+    private static final int MAX_META_JSON_LENGTH = 16_384;
 
     private final FolderRepository folderRepository;
     private final AuditService auditService;
@@ -128,13 +131,16 @@ public class FolderService {
             folder.setExpanded(expanded);
         }
         if (items != null) {
+            validateJsonField(items, "items", MAX_ITEMS_JSON_LENGTH);
             validateItemCount(items);
             folder.setItems(items);
         }
         if (data != null) {
+            validateJsonField(data, "data", MAX_DATA_JSON_LENGTH);
             folder.setData(data);
         }
         if (meta != null) {
+            validateJsonField(meta, "meta", MAX_META_JSON_LENGTH);
             folder.setMeta(meta);
         }
 
@@ -205,7 +211,7 @@ public class FolderService {
         folderRepository.save(folder);
 
         log.info("Item added to folder: folderId={}, itemType={}, itemId={}",
-                folderId, itemType, itemId);
+                folderId, sanitizeForLog(itemType), sanitizeForLog(itemId));
         auditService.record(AuditEntry.builder(
                         tenantId, AuditAction.UPDATED, AuditResourceType.FOLDER)
                 .actorId(ownerId)
@@ -229,7 +235,7 @@ public class FolderService {
             folder.setItems(serializeItems(currentItems));
             folderRepository.save(folder);
             log.info("Item removed from folder: folderId={}, itemType={}, itemId={}",
-                    folderId, itemType, itemId);
+                    folderId, sanitizeForLog(itemType), sanitizeForLog(itemId));
             auditService.record(AuditEntry.builder(
                             tenantId, AuditAction.UPDATED, AuditResourceType.FOLDER)
                     .actorId(ownerId)
@@ -406,6 +412,24 @@ public class FolderService {
             throw new FolderLimitExceededException(
                     "items per folder", properties.maxItemsPerFolder());
         }
+    }
+
+    private void validateJsonField(String json, String fieldName, int maxLength) {
+        if (json.length() > maxLength) {
+            throw new IllegalArgumentException(
+                    "Folder " + fieldName + " exceeds maximum allowed size");
+        }
+        try {
+            objectMapper.readTree(json);
+        } catch (Exception e) {
+            throw new IllegalArgumentException(
+                    "Folder " + fieldName + " is not valid JSON");
+        }
+    }
+
+    private static String sanitizeForLog(String value) {
+        if (value == null) return null;
+        return value.replace('\n', ' ').replace('\r', ' ');
     }
 
     static String escapeJson(String value) {

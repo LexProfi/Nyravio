@@ -88,6 +88,7 @@ public class FileController {
         headers.setContentDisposition(ContentDisposition.attachment()
                 .filename(result.filename(), StandardCharsets.UTF_8)
                 .build());
+        headers.set("X-Content-Type-Options", "nosniff");
 
         return ResponseEntity.ok().headers(headers).body(result.data());
     }
