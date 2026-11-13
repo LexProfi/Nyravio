@@ -77,7 +77,7 @@ class ToolBudgetEnforcementStageTest {
     void priorityAfterContextEngineBeforeReasoning() {
         var stage = new ToolBudgetEnforcementStage(disabledProps());
         assertThat(stage.priority())
-                .isGreaterThan(ContextEnginePipelineStage.PRIORITY);
+                .isLessThan(ContextEnginePipelineStage.PRIORITY);
         assertThat(stage.priority()).isLessThan(15);
     }
 

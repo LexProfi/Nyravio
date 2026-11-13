@@ -441,7 +441,8 @@ class DefaultToolDispatcherTest {
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
         assertThat(((ToolCallResult.Success) result).content())
-                .isEqualTo("Z".repeat(McpToolOutputLimiter.MAX_RESULT_CHARS)
+                .isEqualTo("Z".repeat(McpToolOutputLimiter.MAX_RESULT_CHARS
+                        - McpToolOutputLimiter.TRUNCATION_NOTICE.length())
                         + McpToolOutputLimiter.TRUNCATION_NOTICE);
     }
 
@@ -468,7 +469,8 @@ class DefaultToolDispatcherTest {
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
         assertThat(((ToolCallResult.Success) result).content())
-                .isEqualTo("Q".repeat(McpToolOutputLimiter.MAX_RESULT_CHARS)
+                .isEqualTo("Q".repeat(McpToolOutputLimiter.MAX_RESULT_CHARS
+                        - McpToolOutputLimiter.TRUNCATION_NOTICE.length())
                         + McpToolOutputLimiter.TRUNCATION_NOTICE);
     }
 

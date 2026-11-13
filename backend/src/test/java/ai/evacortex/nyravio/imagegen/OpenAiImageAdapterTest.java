@@ -116,8 +116,6 @@ class OpenAiImageAdapterTest {
     void throwsOnApiError() throws Exception {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(429);
-        when(mockResponse.body()).thenReturn(
-                "{\"error\":{\"message\":\"Rate limit exceeded\"}}");
         doReturn(mockResponse).when(httpClient).send(any(), any());
 
         ProviderConnection conn = connection();

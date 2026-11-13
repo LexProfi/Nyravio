@@ -21,6 +21,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import org.junit.jupiter.api.Nested;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -157,5 +158,66 @@ class SearxngSearchAdapterTest {
         List<WebSearchResult> results = adapter.search(request);
 
         assertThat(results).hasSize(2);
+    }
+
+    @Nested
+    class IsAllowedUrl {
+
+        @Test
+        void rejectsLocalhost() {
+            assertThat(SearxngSearchAdapter.isAllowedUrl("http://localhost:8080/search")).isFalse();
+        }
+
+        @Test
+        void rejectsLoopback127() {
+            assertThat(SearxngSearchAdapter.isAllowedUrl("http://127.0.0.1:8080")).isFalse();
+        }
+
+        @Test
+        void rejects10Network() {
+            assertThat(SearxngSearchAdapter.isAllowedUrl("http://10.0.0.5:8080")).isFalse();
+        }
+
+        @Test
+        void rejects172PrivateRange() {
+            assertThat(SearxngSearchAdapter.isAllowedUrl("http://172.16.0.1:8080")).isFalse();
+            assertThat(SearxngSearchAdapter.isAllowedUrl("http://172.31.255.255")).isFalse();
+        }
+
+        @Test
+        void rejects192_168() {
+            assertThat(SearxngSearchAdapter.isAllowedUrl("http://192.168.1.1")).isFalse();
+        }
+
+        @Test
+        void rejectsAwsMetadata() {
+            assertThat(SearxngSearchAdapter.isAllowedUrl("http://169.254.169.254/latest")).isFalse();
+        }
+
+        @Test
+        void rejectsGoogleMetadata() {
+            assertThat(SearxngSearchAdapter.isAllowedUrl("http://metadata.google.internal")).isFalse();
+        }
+
+        @Test
+        void rejectsFileScheme() {
+            assertThat(SearxngSearchAdapter.isAllowedUrl("file:///etc/shadow")).isFalse();
+        }
+
+        @Test
+        void rejectsMalformedUri() {
+            assertThat(SearxngSearchAdapter.isAllowedUrl("garbage")).isFalse();
+        }
+
+        @Test
+        void allowsExternalHttps() {
+            assertThat(SearxngSearchAdapter.isAllowedUrl("https://searx.example.com/search")).isTrue();
+        }
+
+        @Test
+        void allows172OutsidePrivateRange() {
+            assertThat(SearxngSearchAdapter.isAllowedUrl("http://172.15.0.1/search")).isTrue();
+            assertThat(SearxngSearchAdapter.isAllowedUrl("http://172.32.0.1/search")).isTrue();
+        }
     }
 }

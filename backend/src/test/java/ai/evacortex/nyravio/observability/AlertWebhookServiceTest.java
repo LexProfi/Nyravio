@@ -114,6 +114,7 @@ class AlertWebhookServiceTest {
         assertThat(AlertWebhookService.escapeJson("has\"quote")).isEqualTo("has\\\"quote");
         assertThat(AlertWebhookService.escapeJson("back\\slash")).isEqualTo("back\\\\slash");
         assertThat(AlertWebhookService.escapeJson("new\nline")).isEqualTo("new\\nline");
+        assertThat(AlertWebhookService.escapeJson("return\rcarriage")).isEqualTo("return\\rcarriage");
         assertThat(AlertWebhookService.escapeJson("tab\there")).isEqualTo("tab\\there");
     }
 

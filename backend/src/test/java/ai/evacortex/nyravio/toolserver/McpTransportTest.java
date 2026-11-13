@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.toolserver;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -106,10 +107,10 @@ class McpTransportTest {
             raw = raw.replace(placeholder, correlated);
         }
         HttpResponse<InputStream> response = mock(HttpResponse.class);
-        when(response.statusCode()).thenReturn(original.statusCode());
-        when(response.headers()).thenReturn(original.headers());
-        when(response.body()).thenReturn(new ByteArrayInputStream(
-                raw.getBytes(StandardCharsets.UTF_8)));
+        doReturn(original.statusCode()).when(response).statusCode();
+        doReturn(original.headers()).when(response).headers();
+        doReturn(new ByteArrayInputStream(raw.getBytes(StandardCharsets.UTF_8)))
+                .when(response).body();
         return response;
     }
 
@@ -532,7 +533,7 @@ class McpTransportTest {
                 transport.sendRequest("tools/list", null).join())
                 .isInstanceOf(CompletionException.class)
                 .hasCauseInstanceOf(McpTransportException.class)
-                .hasMessageContaining("byte limit");
+                .hasRootCauseMessage("MCP response exceeds byte limit");
     }
 
     @Test

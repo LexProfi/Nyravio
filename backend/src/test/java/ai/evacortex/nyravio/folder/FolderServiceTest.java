@@ -65,6 +65,110 @@ class FolderServiceTest {
         return f;
     }
 
+    private void stubFolderLookup(Folder folder) {
+        when(folderRepository.findByIdAndTenantId(folder.getId(), TENANT))
+                .thenReturn(Optional.of(folder));
+    }
+
+    @Nested
+    class ValidateJsonField {
+
+        @Test
+        void rejectsInvalidJsonInDataField() {
+            Folder folder = makeFolder("Test");
+            stubFolderLookup(folder);
+
+            assertThatThrownBy(() -> service.updateFolder(
+                    folder.getId(), TENANT, OWNER,
+                    null, null, false, null, null,
+                    null, "not json", null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("not valid JSON");
+        }
+
+        @Test
+        void rejectsInvalidJsonInMetaField() {
+            Folder folder = makeFolder("Test");
+            stubFolderLookup(folder);
+
+            assertThatThrownBy(() -> service.updateFolder(
+                    folder.getId(), TENANT, OWNER,
+                    null, null, false, null, null,
+                    null, null, "{{bad"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("not valid JSON");
+        }
+
+        @Test
+        void rejectsInvalidJsonInItemsField() {
+            Folder folder = makeFolder("Test");
+            stubFolderLookup(folder);
+
+            assertThatThrownBy(() -> service.updateFolder(
+                    folder.getId(), TENANT, OWNER,
+                    null, null, false, null, null,
+                    "broken json", null, null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("not valid JSON");
+        }
+
+        @Test
+        void rejectsOversizedDataField() {
+            Folder folder = makeFolder("Test");
+            stubFolderLookup(folder);
+            String oversized = "{\"x\":\"" + "a".repeat(65536) + "\"}";
+
+            assertThatThrownBy(() -> service.updateFolder(
+                    folder.getId(), TENANT, OWNER,
+                    null, null, false, null, null,
+                    null, oversized, null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("exceeds maximum");
+        }
+
+        @Test
+        void rejectsOversizedMetaField() {
+            Folder folder = makeFolder("Test");
+            stubFolderLookup(folder);
+            String oversized = "{\"x\":\"" + "a".repeat(16384) + "\"}";
+
+            assertThatThrownBy(() -> service.updateFolder(
+                    folder.getId(), TENANT, OWNER,
+                    null, null, false, null, null,
+                    null, null, oversized))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("exceeds maximum");
+        }
+
+        @Test
+        void rejectsOversizedItemsField() {
+            Folder folder = makeFolder("Test");
+            stubFolderLookup(folder);
+            String oversized = "[" + "\"a\",".repeat(16400) + "\"a\"]";
+
+            assertThatThrownBy(() -> service.updateFolder(
+                    folder.getId(), TENANT, OWNER,
+                    null, null, false, null, null,
+                    oversized, null, null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("exceeds maximum");
+        }
+
+        @Test
+        void acceptsValidJsonInDataField() {
+            Folder folder = makeFolder("Test");
+            stubFolderLookup(folder);
+            when(folderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            Folder result = service.updateFolder(
+                    folder.getId(), TENANT, OWNER,
+                    null, null, false, null, null,
+                    null, "{\"key\":\"value\"}", null);
+
+            assertThat(result.getData()).isEqualTo("{\"key\":\"value\"}");
+        }
+    }
+
     @Nested
     class CreateFolder {
 

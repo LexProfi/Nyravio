@@ -71,8 +71,9 @@ class McpToolOutputLimiterTest {
         int copyLimit = McpToolOutputLimiter.MAX_RESULT_CHARS
                 - McpToolOutputLimiter.TRUNCATION_NOTICE.length();
         String prefix = "a".repeat(copyLimit - 1);
+        String padding = "x".repeat(McpToolOutputLimiter.TRUNCATION_NOTICE.length() + 10);
         String output = McpToolOutputLimiter.join(
-                List.of(content(prefix + "\uD83D\uDE80" + "other")));
+                List.of(content(prefix + "\uD83D\uDE80" + padding)));
         assertThat(output).isEqualTo(
                 prefix + McpToolOutputLimiter.TRUNCATION_NOTICE);
         assertThat(output.length()).isLessThanOrEqualTo(

@@ -102,7 +102,7 @@ class CompletionControllerTest {
         List<ServerSentEvent<String>> events = result.collectList().block();
 
         assertThat(events).hasSize(2);
-        assertContainsError(events.get(0), "No provider configured");
+        assertContainsError(events.get(0), "No configured model provider");
     }
 
     @Test

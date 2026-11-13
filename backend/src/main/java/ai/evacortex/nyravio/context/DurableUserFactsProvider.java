@@ -72,7 +72,7 @@ public class DurableUserFactsProvider implements ContentProvider {
             tokenCount = TokenEstimator.estimate(body);
         }
 
-        if (tokenCount > budgetTokens) {
+        if (facts.size() > 1 && tokenCount > budgetTokens) {
             return emptyBlock("user facts do not fit context budget");
         }
         MessageEntry message = new MessageEntry(

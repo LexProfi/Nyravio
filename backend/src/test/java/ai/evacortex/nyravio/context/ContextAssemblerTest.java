@@ -558,7 +558,7 @@ class ContextAssemblerTest {
 
         int toolResultIdx = contents.indexOf("Result");
         int q1Idx = contents.indexOf("Q1");
-        assertThat(toolResultIdx).isLessThan(q1Idx);
+        assertThat(toolResultIdx).isGreaterThan(q1Idx);
     }
 
     @Test

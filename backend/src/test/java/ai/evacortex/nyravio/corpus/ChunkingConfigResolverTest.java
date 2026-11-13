@@ -156,6 +156,31 @@ class ChunkingConfigResolverTest {
     }
 
     @Test
+    void overlapEqualToChunkSize_isClamped() {
+        AdminConfigEntry entry = new AdminConfigEntry(TENANT_ID, ChunkingConfigResolver.CONFIG_KEY);
+        entry.setConfigValue("{\"chunkSize\": 500, \"chunkOverlap\": 500}");
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT_ID, ChunkingConfigResolver.CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        ResolvedChunkingConfig config = resolver.resolve(TENANT_ID);
+        assertThat(config.chunkOverlap()).isEqualTo(499);
+        assertThat(config.chunkSize()).isEqualTo(500);
+    }
+
+    @Test
+    void overlapGreaterThanChunkSize_isClamped() {
+        AdminConfigEntry entry = new AdminConfigEntry(TENANT_ID, ChunkingConfigResolver.CONFIG_KEY);
+        entry.setConfigValue("{\"chunkSize\": 500, \"chunkOverlap\": 1000}");
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT_ID, ChunkingConfigResolver.CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        ResolvedChunkingConfig config = resolver.resolve(TENANT_ID);
+        assertThat(config.chunkOverlap()).isEqualTo(499);
+    }
+
+    @Test
     void chunkerFor_returnsCorrectInstance() {
         assertThat(ChunkingConfigResolver.chunkerFor(ChunkingStrategy.SENTENCES))
                 .isSameAs(SentenceChunker.INSTANCE);

@@ -519,7 +519,8 @@ class ToolLoopOrchestratorTest {
                     call.toolCallId(), call.name(), "done"));
         };
         ToolLoopOrchestrator orchestrator = new ToolLoopOrchestrator(
-                dispatcher, new ToolExecutionProperties(64, 10, 30, 1));
+                dispatcher, new ToolExecutionProperties(64, 10, 30, 1, 1,
+                        4L * 1024 * 1024, 64));
         List<StreamEvent> events = orchestrator.execute(minimalRequest(),
                 null, null, minimalContext(),
                 (req, rt, adapter) -> Flux.just(
@@ -796,7 +797,7 @@ class ToolLoopOrchestratorTest {
         assertThat(((StreamEvent.FinishEvent) last).reason())
                 .isEqualTo(FinishReason.LIMIT_REACHED);
         assertThat(((StreamEvent.FinishEvent) last).errorDetail())
-                .contains("Wall-clock timeout exceeded");
+                .contains("cancelled or deadline exceeded");
     }
 
     @Test
