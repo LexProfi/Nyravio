@@ -124,7 +124,7 @@ class IngestStage {
         // If parse is still in progress or pending, defer — revert to PENDING
         // so the job is retried on the next tick (spec §3.9)
         if (parseJob.getStatus() != JobStatus.COMPLETED) {
-            job.resetToPending();
+            job.deferToPending();
             ingestJobRepository.save(job);
             log.debug("Ingest deferred — parse not yet complete: fileId={}", job.getFileId());
             return false;
@@ -269,6 +269,7 @@ class IngestStage {
         });
 
         log.warn("Ingest job failed: jobId={}, fileId={}, reason={}",
-                job.getId(), job.getFileId(), reason);
+                job.getId(), job.getFileId(),
+                reason != null ? reason.replace('\n', ' ').replace('\r', ' ') : null);
     }
 }

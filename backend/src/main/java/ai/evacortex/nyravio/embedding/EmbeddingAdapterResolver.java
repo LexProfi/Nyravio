@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.embedding;
 import ai.evacortex.nyravio.admin.AdminConfigEntry;
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
 import ai.evacortex.nyravio.startup.ExternalServiceUrlProperties;
+import java.net.URI;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -108,6 +109,11 @@ public class EmbeddingAdapterResolver {
             if (entry.isPresent()) {
                 String override = extractUrl(entry.get().getConfigValue());
                 if (override != null && !override.isBlank()) {
+                    if (isBlockedUrl(override)) {
+                        log.warn("Per-tenant embedding URL blocked (private/reserved address): tenant={}",
+                                tenantId);
+                        return serviceUrls.embeddingUrl();
+                    }
                     return override;
                 }
             }
@@ -116,6 +122,37 @@ public class EmbeddingAdapterResolver {
                     tenantId, e.getMessage());
         }
         return serviceUrls.embeddingUrl();
+    }
+
+    static boolean isBlockedUrl(String url) {
+        try {
+            URI uri = URI.create(url);
+            String scheme = uri.getScheme();
+            if (scheme == null || (!scheme.equals("http") && !scheme.equals("https"))) {
+                return true;
+            }
+            String host = uri.getHost();
+            if (host == null) return true;
+            host = host.toLowerCase(java.util.Locale.ROOT);
+            if (host.equals("localhost") || host.equals("[::1]")) return true;
+            if (host.startsWith("127.") || host.equals("0.0.0.0")) return true;
+            // Cloud metadata
+            if (host.equals("169.254.169.254") || host.equals("metadata.google.internal")) return true;
+            // Link-local
+            if (host.startsWith("169.254.")) return true;
+            // Private ranges
+            if (host.startsWith("10.")) return true;
+            if (host.startsWith("192.168.")) return true;
+            if (host.startsWith("172.")) {
+                try {
+                    int second = Integer.parseInt(host.split("\\.")[1]);
+                    if (second >= 16 && second <= 31) return true;
+                } catch (NumberFormatException ignored) {}
+            }
+            return false;
+        } catch (Exception e) {
+            return true;
+        }
     }
 
     private String extractUrl(String configValue) {

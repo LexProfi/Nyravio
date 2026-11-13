@@ -180,7 +180,8 @@ class ExtractStage {
         });
 
         log.warn("Parse job failed: jobId={}, fileId={}, reason={}",
-                job.getId(), job.getFileId(), reason);
+                job.getId(), job.getFileId(),
+                reason != null ? reason.replace('\n', ' ').replace('\r', ' ') : null);
     }
 
     static boolean isTextFile(FileUpload file) {

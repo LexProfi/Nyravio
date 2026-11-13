@@ -55,15 +55,20 @@ function escapeHtml(text: string): string {
 export function highlightSnippet(snippet: string, query: string): string {
 	if (!snippet || !query.trim()) return escapeHtml(snippet ?? '');
 
-	const escaped = escapeHtml(snippet);
 	const terms = query
 		.trim()
 		.split(/\s+/)
 		.filter((t) => t.length >= 2)
 		.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
 
-	if (terms.length === 0) return escaped;
+	if (terms.length === 0) return escapeHtml(snippet);
 
 	const pattern = new RegExp(`(${terms.join('|')})`, 'gi');
-	return escaped.replace(pattern, '<mark>$1</mark>');
+	const parts = snippet.split(pattern);
+	return parts
+		.map((part, i) => {
+			const escaped = escapeHtml(part);
+			return i % 2 === 1 ? `<mark>${escaped}</mark>` : escaped;
+		})
+		.join('');
 }

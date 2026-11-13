@@ -131,10 +131,19 @@ public class AttachmentContextResolver {
     }
 
     private static boolean isText(FileUpload file) {
-        String type = file.getContentType().toLowerCase(java.util.Locale.ROOT);
-        String name = file.getOriginalFilename().toLowerCase(java.util.Locale.ROOT);
-        return type.startsWith("text/") || type.contains("json") || type.contains("xml")
-                || name.endsWith(".md") || name.endsWith(".log")
-                || name.endsWith(".yaml") || name.endsWith(".yml");
+        String type = file.getContentType();
+        String name = file.getOriginalFilename();
+        if (type != null) {
+            type = type.toLowerCase(java.util.Locale.ROOT);
+            if (type.startsWith("text/") || type.contains("json") || type.contains("xml")) {
+                return true;
+            }
+        }
+        if (name != null) {
+            name = name.toLowerCase(java.util.Locale.ROOT);
+            return name.endsWith(".md") || name.endsWith(".log")
+                    || name.endsWith(".yaml") || name.endsWith(".yml");
+        }
+        return false;
     }
 }

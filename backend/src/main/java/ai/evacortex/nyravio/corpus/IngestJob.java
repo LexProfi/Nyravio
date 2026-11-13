@@ -117,6 +117,12 @@ public class IngestJob {
         this.resetCount++;
     }
 
+    /** Revert to PENDING without incrementing resetCount (used for deferral, not stuck recovery). */
+    public void deferToPending() {
+        this.status = JobStatus.PENDING;
+        this.startedAt = null;
+    }
+
     public void incrementRetryCount() {
         int idx = Math.min(this.retryCount, BACKOFF_DELAYS_SECONDS.length - 1);
         this.nextRetryAt = Instant.now().plusSeconds(BACKOFF_DELAYS_SECONDS[idx]);

@@ -113,7 +113,7 @@ public class CorpusService {
                         .build());
 
         log.info("Corpus created: id={}, name='{}', scope={}", corpus.getId(),
-                corpus.getName(), corpus.getScope());
+                sanitizeForLog(corpus.getName()), corpus.getScope());
         return corpus;
     }
 
@@ -259,6 +259,7 @@ public class CorpusService {
                 .forEach(corpusBindingRepository::delete);
 
         for (FileUpload file : fileUploadRepository.findAllByCorpusId(corpusId)) {
+            parseJobRepository.findByFileId(file.getId()).ifPresent(parseJobRepository::delete);
             file.assignToCorpus(null);
             file.advanceIngestionStatus(FileIngestionStatus.UPLOADED);
             fileUploadRepository.save(file);
@@ -645,5 +646,10 @@ public class CorpusService {
             case PROJECT_PRIVATE -> projectAccessPolicy.canAccess(
                     corpus.getTenantId(), userId, corpus.getProjectId());
         };
+    }
+
+    private static String sanitizeForLog(String value) {
+        if (value == null) return null;
+        return value.replace('\n', ' ').replace('\r', ' ');
     }
 }

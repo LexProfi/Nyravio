@@ -107,6 +107,11 @@ class ChunkingConfigResolver {
                 chunkOverlap = val;
             }
         }
+        if (chunkOverlap >= chunkSize) {
+            log.warn("chunkOverlap ({}) >= chunkSize ({}), clamping to {}", chunkOverlap,
+                    chunkSize, chunkSize - 1);
+            chunkOverlap = chunkSize - 1;
+        }
         return new ResolvedChunkingConfig(strategy, chunkSize, chunkOverlap);
     }
 

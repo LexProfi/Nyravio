@@ -77,15 +77,19 @@
 	}
 
 	$effect(() => {
+		let cancelled = false;
 		if (corpusId) {
 			corpusStore.loadCorpusDetail(corpusId);
 			corpusStore.loadCorpusFiles(corpusId).then(() => {
-				corpusStore.startPolling(corpusId);
+				if (!cancelled) {
+					corpusStore.startPolling(corpusId);
+				}
 			});
 			selectedFileId = null;
 			fileDetail = null;
 		}
 		return () => {
+			cancelled = true;
 			corpusStore.stopPolling();
 			corpusStore.clearSearch();
 			corpusStore.clearChunks();

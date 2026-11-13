@@ -78,7 +78,7 @@
 	}
 
 	function navigateToFile(hit: SemanticSearchHit) {
-		const el = document.querySelector(`[data-file-id="${hit.fileId}"]`);
+		const el = document.querySelector(`[data-file-id="${CSS.escape(hit.fileId)}"]`);
 		if (el) {
 			el.scrollIntoView({ behavior: 'smooth', block: 'center' });
 			if (el instanceof HTMLElement) el.click();
