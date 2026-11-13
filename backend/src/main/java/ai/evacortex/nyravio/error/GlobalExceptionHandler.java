@@ -144,13 +144,13 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     public ResponseEntity<ErrorResponse> handleMethodNotAllowed(HttpRequestMethodNotSupportedException ex,
                                                                 HttpServletRequest request) {
-        return respond(HttpStatus.METHOD_NOT_ALLOWED, ex.getMessage(), request, null, null);
+        return respond(HttpStatus.METHOD_NOT_ALLOWED, "Request method not allowed", request, null, null);
     }
 
     @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
     public ResponseEntity<ErrorResponse> handleMediaTypeNotSupported(HttpMediaTypeNotSupportedException ex,
                                                                      HttpServletRequest request) {
-        return respond(HttpStatus.UNSUPPORTED_MEDIA_TYPE, ex.getMessage(), request, null, null);
+        return respond(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Media type not supported", request, null, null);
     }
 
     @ExceptionHandler(MissingServletRequestParameterException.class)

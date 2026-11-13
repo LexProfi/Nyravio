@@ -67,8 +67,16 @@ public class EventStreamController {
         Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast()
                 .onBackpressureBuffer(new LinkedBlockingQueue<>(properties.connectionOutputBufferSize()));
 
-        ConnectionEntry entry = registry.register(
-                claims.tenantId(), claims.subject(), connectionId, sink);
+        ConnectionEntry entry;
+        try {
+            entry = registry.register(
+                    claims.tenantId(), claims.subject(), connectionId, sink);
+        } catch (ConnectionLimitExceededException e) {
+            return Flux.just(ServerSentEvent.<String>builder()
+                    .event("error")
+                    .data("{\"message\":\"Connection limit exceeded\"}")
+                    .build());
+        }
 
         publisher.sendSystemConnected(entry);
 

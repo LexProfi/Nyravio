@@ -59,6 +59,10 @@ public class AlertWebhookService {
         if (properties.webhookUrl() == null || properties.webhookUrl().isBlank()) {
             return;
         }
+        if (!isAllowedScheme(properties.webhookUrl())) {
+            log.warn("Alert webhook URL uses unsupported scheme (only http/https allowed), skipping");
+            return;
+        }
 
         Instant now = Instant.now();
         AtomicBoolean suppressed = new AtomicBoolean(false);
@@ -148,5 +152,10 @@ public class AlertWebhookService {
             }
         }
         return sb.toString();
+    }
+
+    private static boolean isAllowedScheme(String url) {
+        String lower = url.strip().toLowerCase(Locale.ROOT);
+        return lower.startsWith("http://") || lower.startsWith("https://");
     }
 }

@@ -71,14 +71,21 @@ public class ConnectionRegistry {
             return;
         }
 
-        ConnectionEntry removed = connections.remove(connectionId);
+        ConnectionEntry removed;
+        synchronized (connections) {
+            removed = connections.remove(connectionId);
+        }
         if (removed != null) {
             removed.sink().tryEmitComplete();
             log.debug("Connection unregistered: tenant={}, user={}, id={}",
                     tenantId, removed.userId(), connectionId);
         }
 
-        tenants.computeIfPresent(tenantId, (k, v) -> v.isEmpty() ? null : v);
+        tenants.computeIfPresent(tenantId, (k, v) -> {
+            synchronized (v) {
+                return v.isEmpty() ? null : v;
+            }
+        });
     }
 
     public Collection<ConnectionEntry> getByTenant(String tenantId) {
