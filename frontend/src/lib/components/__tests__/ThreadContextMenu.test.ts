@@ -40,6 +40,7 @@ const baseProps = {
 	onrename: vi.fn(),
 	ontogglepin: vi.fn(),
 	onshare: vi.fn(),
+	onexport: vi.fn(),
 	onsysteminstructions: vi.fn(),
 	onarchive: vi.fn(),
 	ondelete: vi.fn()
@@ -51,6 +52,7 @@ describe('ThreadContextMenu', () => {
 		expect(screen.getByText('Rename')).toBeTruthy();
 		expect(screen.getByText('Pin')).toBeTruthy();
 		expect(screen.getByText('Share')).toBeTruthy();
+		expect(screen.getByText('Export')).toBeTruthy();
 		expect(screen.getByText('System instructions')).toBeTruthy();
 		expect(screen.getByText('Archive')).toBeTruthy();
 		expect(screen.getByText('Delete')).toBeTruthy();
@@ -76,6 +78,15 @@ describe('ThreadContextMenu', () => {
 		render(ThreadContextMenu, { ...baseProps, ontogglepin, onclose });
 		await fireEvent.click(screen.getByText('Pin'));
 		expect(ontogglepin).toHaveBeenCalledOnce();
+		expect(onclose).toHaveBeenCalledOnce();
+	});
+
+	it('calls onexport and onclose when Export is clicked', async () => {
+		const onexport = vi.fn();
+		const onclose = vi.fn();
+		render(ThreadContextMenu, { ...baseProps, onexport, onclose });
+		await fireEvent.click(screen.getByText('Export'));
+		expect(onexport).toHaveBeenCalledOnce();
 		expect(onclose).toHaveBeenCalledOnce();
 	});
 

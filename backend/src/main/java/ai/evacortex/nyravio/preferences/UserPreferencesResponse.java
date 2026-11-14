@@ -24,6 +24,17 @@ public record UserPreferencesResponse(
         String preferredResponseLanguage,
         Boolean autoRoutingEnabled,
         String personalDefaultModelId,
+        String sendBehavior,
+        String messageFontSize,
+        String codeBlockTheme,
+        Boolean autoTitleEnabled,
+        Boolean autoScrollEnabled,
+        Boolean notificationSound,
+        String thinkingBlockDefault,
+        Boolean notifySharedConversation,
+        Boolean notifySystemAnnouncements,
+        Boolean notifyQuotaWarnings,
+        String customKeybindings,
         int maxCustomInstructionsLength,
         Instant updatedAt
 ) {
@@ -37,11 +48,26 @@ public record UserPreferencesResponse(
                 prefs.getPreferredResponseLanguage(),
                 prefs.getAutoRoutingEnabled(),
                 prefs.getPersonalDefaultModelId(),
+                prefs.getSendBehavior() != null ? prefs.getSendBehavior().name() : null,
+                prefs.getMessageFontSize() != null ? prefs.getMessageFontSize().name() : null,
+                prefs.getCodeBlockTheme() != null ? prefs.getCodeBlockTheme().name() : null,
+                prefs.getAutoTitleEnabled(),
+                prefs.getAutoScrollEnabled(),
+                prefs.getNotificationSound(),
+                prefs.getThinkingBlockDefault() != null ? prefs.getThinkingBlockDefault().name() : null,
+                prefs.getNotifySharedConversation(),
+                prefs.getNotifySystemAnnouncements(),
+                prefs.getNotifyQuotaWarnings(),
+                prefs.getCustomKeybindings(),
                 maxLength,
                 prefs.getUpdatedAt());
     }
 
     public static UserPreferencesResponse empty(int maxLength) {
-        return new UserPreferencesResponse(null, null, null, null, null, null, null, maxLength, null);
+        return new UserPreferencesResponse(
+                null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null,
+                null, null, null, null,
+                maxLength, null);
     }
 }

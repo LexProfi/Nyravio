@@ -65,4 +65,9 @@ public sealed interface StreamEvent {
             implements StreamEvent {}
 
     record IterationComplete(int iteration) implements StreamEvent {}
+
+    record MemoryEvent(MemoryEventType type, int count,
+                       String summary) implements StreamEvent {
+        public enum MemoryEventType { RECALLED, STORED }
+    }
 }

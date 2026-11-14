@@ -64,6 +64,43 @@ public class UserPreferences {
     @Column(name = "personal_default_model_id", length = 255)
     private String personalDefaultModelId;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "send_behavior", length = 32)
+    private SendBehavior sendBehavior;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "message_font_size", length = 32)
+    private MessageFontSize messageFontSize;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "code_block_theme", length = 32)
+    private CodeBlockTheme codeBlockTheme;
+
+    @Column(name = "auto_title_enabled")
+    private Boolean autoTitleEnabled;
+
+    @Column(name = "auto_scroll_enabled")
+    private Boolean autoScrollEnabled;
+
+    @Column(name = "notification_sound")
+    private Boolean notificationSound;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "thinking_block_default", length = 32)
+    private ThinkingBlockDefault thinkingBlockDefault;
+
+    @Column(name = "notify_shared_conversation")
+    private Boolean notifySharedConversation;
+
+    @Column(name = "notify_system_announcements")
+    private Boolean notifySystemAnnouncements;
+
+    @Column(name = "notify_quota_warnings")
+    private Boolean notifyQuotaWarnings;
+
+    @Column(name = "custom_keybindings", columnDefinition = "TEXT")
+    private String customKeybindings;
+
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
@@ -124,6 +161,50 @@ public class UserPreferences {
 
     public void setPersonalDefaultModelId(String personalDefaultModelId) { this.personalDefaultModelId = personalDefaultModelId; }
 
+    public SendBehavior getSendBehavior() { return sendBehavior; }
+
+    public void setSendBehavior(SendBehavior sendBehavior) { this.sendBehavior = sendBehavior; }
+
+    public MessageFontSize getMessageFontSize() { return messageFontSize; }
+
+    public void setMessageFontSize(MessageFontSize messageFontSize) { this.messageFontSize = messageFontSize; }
+
+    public CodeBlockTheme getCodeBlockTheme() { return codeBlockTheme; }
+
+    public void setCodeBlockTheme(CodeBlockTheme codeBlockTheme) { this.codeBlockTheme = codeBlockTheme; }
+
+    public Boolean getAutoTitleEnabled() { return autoTitleEnabled; }
+
+    public void setAutoTitleEnabled(Boolean autoTitleEnabled) { this.autoTitleEnabled = autoTitleEnabled; }
+
+    public Boolean getAutoScrollEnabled() { return autoScrollEnabled; }
+
+    public void setAutoScrollEnabled(Boolean autoScrollEnabled) { this.autoScrollEnabled = autoScrollEnabled; }
+
+    public Boolean getNotificationSound() { return notificationSound; }
+
+    public void setNotificationSound(Boolean notificationSound) { this.notificationSound = notificationSound; }
+
+    public ThinkingBlockDefault getThinkingBlockDefault() { return thinkingBlockDefault; }
+
+    public void setThinkingBlockDefault(ThinkingBlockDefault thinkingBlockDefault) { this.thinkingBlockDefault = thinkingBlockDefault; }
+
+    public Boolean getNotifySharedConversation() { return notifySharedConversation; }
+
+    public void setNotifySharedConversation(Boolean notifySharedConversation) { this.notifySharedConversation = notifySharedConversation; }
+
+    public Boolean getNotifySystemAnnouncements() { return notifySystemAnnouncements; }
+
+    public void setNotifySystemAnnouncements(Boolean notifySystemAnnouncements) { this.notifySystemAnnouncements = notifySystemAnnouncements; }
+
+    public Boolean getNotifyQuotaWarnings() { return notifyQuotaWarnings; }
+
+    public void setNotifyQuotaWarnings(Boolean notifyQuotaWarnings) { this.notifyQuotaWarnings = notifyQuotaWarnings; }
+
+    public String getCustomKeybindings() { return customKeybindings; }
+
+    public void setCustomKeybindings(String customKeybindings) { this.customKeybindings = customKeybindings; }
+
     public Instant getUpdatedAt() { return updatedAt; }
 
     public boolean isEmpty() {
@@ -133,7 +214,18 @@ public class UserPreferences {
                 && codeStyle == null
                 && (preferredResponseLanguage == null || preferredResponseLanguage.isBlank())
                 && autoRoutingEnabled == null
-                && (personalDefaultModelId == null || personalDefaultModelId.isBlank());
+                && (personalDefaultModelId == null || personalDefaultModelId.isBlank())
+                && sendBehavior == null
+                && messageFontSize == null
+                && codeBlockTheme == null
+                && autoTitleEnabled == null
+                && autoScrollEnabled == null
+                && notificationSound == null
+                && thinkingBlockDefault == null
+                && notifySharedConversation == null
+                && notifySystemAnnouncements == null
+                && notifyQuotaWarnings == null
+                && (customKeybindings == null || customKeybindings.isBlank());
     }
 
     @Override

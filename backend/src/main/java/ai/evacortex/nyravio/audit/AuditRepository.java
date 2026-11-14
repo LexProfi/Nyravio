@@ -25,4 +25,7 @@ public interface AuditRepository extends JpaRepository<AuditEntry, UUID> {
             String tenantId, Instant from, Instant to);
 
     List<AuditEntry> findByTenantIdOrderByCreatedAtDesc(String tenantId);
+
+    List<AuditEntry> findByTenantIdAndResourceTypeAndResourceIdOrderByCreatedAtDesc(
+            String tenantId, AuditResourceType resourceType, String resourceId);
 }

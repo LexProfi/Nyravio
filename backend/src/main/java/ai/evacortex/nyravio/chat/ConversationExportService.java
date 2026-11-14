@@ -1,0 +1,86 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.chat;
+
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Locale;
+import org.springframework.stereotype.Service;
+
+@Service
+public class ConversationExportService {
+
+    private static final DateTimeFormatter DATE_FMT =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.ROOT)
+                    .withZone(ZoneOffset.UTC);
+
+    private final MessageRepository messageRepository;
+
+    public ConversationExportService(MessageRepository messageRepository) {
+        this.messageRepository = messageRepository;
+    }
+
+    public String exportAsMarkdown(ChatThread thread) {
+        List<ChatMessage> messages =
+                messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
+                        thread.getId());
+
+        StringBuilder sb = new StringBuilder();
+
+        // Header
+        String title = thread.getTitle() != null && !thread.getTitle().isBlank()
+                ? thread.getTitle() : "Untitled conversation";
+        sb.append("# ").append(title).append("\n\n");
+        if (thread.getCreatedAt() != null) {
+            sb.append("**Date:** ").append(DATE_FMT.format(thread.getCreatedAt())).append("\n");
+        }
+        if (thread.getModelId() != null) {
+            sb.append("**Model:** ").append(thread.getModelId()).append("\n");
+        }
+        sb.append("\n---\n\n");
+
+        // Messages
+        for (ChatMessage msg : messages) {
+            if (msg.getRole() == MessageRole.TOOL) {
+                continue;
+            }
+            if (msg.getContent() == null || msg.getContent().isBlank()) {
+                continue;
+            }
+
+            String roleLabel = formatRole(msg.getRole());
+            sb.append("### ").append(roleLabel);
+            if (msg.getModelId() != null && msg.getRole() == MessageRole.ASSISTANT) {
+                sb.append(" (").append(msg.getModelId()).append(")");
+            }
+            sb.append("\n\n");
+            sb.append(msg.getContent().strip());
+            sb.append("\n\n");
+        }
+
+        return sb.toString().stripTrailing() + "\n";
+    }
+
+    private static String formatRole(MessageRole role) {
+        if (role == null) return "Unknown";
+        return switch (role) {
+            case USER -> "User";
+            case ASSISTANT -> "Assistant";
+            case SYSTEM -> "System";
+            case TOOL -> "Tool";
+        };
+    }
+}

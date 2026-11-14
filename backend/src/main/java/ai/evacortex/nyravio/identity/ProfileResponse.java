@@ -22,15 +22,20 @@ public record ProfileResponse(
         String displayName,
         String role,
         boolean mfaEnabled,
+        String avatarUrl,
         Instant createdAt
 ) {
     public static ProfileResponse from(User user) {
+        String avatarUrl = user.getAvatarFileId() != null
+                ? "/api/files/" + user.getAvatarFileId() + "/content"
+                : null;
         return new ProfileResponse(
                 user.getId(),
                 user.getEmail(),
                 user.getDisplayName(),
                 user.getRole().name(),
                 user.isMfaEnabled(),
+                avatarUrl,
                 user.getCreatedAt());
     }
 }

@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.admin;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import ai.evacortex.nyravio.tenant.TenantContext;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
@@ -24,6 +25,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.event.EventListener;
 import org.springframework.test.context.ActiveProfiles;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -33,6 +37,25 @@ import tools.jackson.databind.node.ObjectNode;
 @ActiveProfiles("test")
 class AdminConfigServiceTest {
 
+    @TestConfiguration
+    static class EventCaptureConfig {
+        @Bean
+        ConfigEventCapture configEventCapture() {
+            return new ConfigEventCapture();
+        }
+    }
+
+    static class ConfigEventCapture {
+        final List<ConfigUpdatedEvent> events = new ArrayList<>();
+
+        @EventListener
+        void onConfigUpdated(ConfigUpdatedEvent event) {
+            events.add(event);
+        }
+
+        void clear() { events.clear(); }
+    }
+
     @Autowired
     private AdminConfigService configService;
 
@@ -40,11 +63,18 @@ class AdminConfigServiceTest {
     private AdminConfigRepository configRepository;
 
     @Autowired
+    private AdminConfigDefaultsRegistry defaultsRegistry;
+
+    @Autowired
+    private ConfigEventCapture eventCapture;
+
+    @Autowired
     private ObjectMapper objectMapper;
 
     @BeforeEach
     void setUp() {
         TenantContext.set("test-tenant");
+        eventCapture.clear();
     }
 
     @AfterEach
@@ -174,5 +204,201 @@ class AdminConfigServiceTest {
 
         assertThat(entry.getUpdatedBy()).isEqualTo("operator@acme.com");
         assertThat(entry.getUpdatedAt()).isNotNull();
+    }
+
+    // --- parseJson safety ---
+
+    @Test
+    void parseJsonReturnsEmptyObjectForMalformedJson() {
+        JsonNode result = configService.parseJson("not valid json {{{");
+        assertThat(result.isObject()).isTrue();
+        assertThat(result.isEmpty()).isTrue();
+    }
+
+    @Test
+    void parseJsonReturnsEmptyObjectForNull() {
+        JsonNode result = configService.parseJson(null);
+        assertThat(result.isObject()).isTrue();
+        assertThat(result.isEmpty()).isTrue();
+    }
+
+    @Test
+    void parseJsonReturnsEmptyObjectForBlank() {
+        JsonNode result = configService.parseJson("   ");
+        assertThat(result.isObject()).isTrue();
+    }
+
+    @Test
+    void parseJsonParsesValidJson() {
+        JsonNode result = configService.parseJson("{\"a\":1}");
+        assertThat(result.get("a").asInt()).isEqualTo(1);
+    }
+
+    // --- readWithDefaults ---
+
+    @Test
+    void readWithDefaultsReturnsDefaultsWhenNoStoredValue() {
+        ObjectNode defaults = objectMapper.createObjectNode();
+        defaults.put("color", "blue");
+        defaults.put("size", 10);
+        defaultsRegistry.register("theme.config", () -> defaults);
+
+        Optional<JsonNode> result = configService.readWithDefaults("theme.config");
+
+        assertThat(result).isPresent();
+        assertThat(result.get().get("color").stringValue()).isEqualTo("blue");
+        assertThat(result.get().get("size").asInt()).isEqualTo(10);
+    }
+
+    @Test
+    void readWithDefaultsMergesStoredValueOnTopOfDefaults() {
+        ObjectNode defaults = objectMapper.createObjectNode();
+        defaults.put("color", "blue");
+        defaults.put("size", 10);
+        defaults.put("shape", "circle");
+        defaultsRegistry.register("visual.config", () -> defaults);
+
+        ObjectNode override = objectMapper.createObjectNode();
+        override.put("color", "red");
+        configService.write("visual.config", override, "admin");
+
+        Optional<JsonNode> result = configService.readWithDefaults("visual.config");
+
+        assertThat(result).isPresent();
+        assertThat(result.get().get("color").stringValue()).isEqualTo("red");
+        assertThat(result.get().get("size").asInt()).isEqualTo(10);
+        assertThat(result.get().get("shape").stringValue()).isEqualTo("circle");
+    }
+
+    @Test
+    void readWithDefaultsReturnsStoredValueWhenNoDefaultsRegistered() {
+        ObjectNode stored = objectMapper.createObjectNode();
+        stored.put("key", "value");
+        configService.write("custom.only", stored, "admin");
+
+        Optional<JsonNode> result = configService.readWithDefaults("custom.only");
+
+        assertThat(result).isPresent();
+        assertThat(result.get().get("key").stringValue()).isEqualTo("value");
+    }
+
+    @Test
+    void readWithDefaultsReturnsEmptyWhenNeitherExist() {
+        Optional<JsonNode> result = configService.readWithDefaults("nonexistent.config");
+        assertThat(result).isEmpty();
+    }
+
+    // --- ConfigUpdatedEvent ---
+
+    @Test
+    void writePublishesConfigUpdatedEvent() {
+        ObjectNode value = objectMapper.createObjectNode();
+        value.put("x", 1);
+        configService.write("event.test", value, "admin");
+
+        assertThat(eventCapture.events).hasSize(1);
+        ConfigUpdatedEvent event = eventCapture.events.getFirst();
+        assertThat(event.getTenantId()).isEqualTo("test-tenant");
+        assertThat(event.getConfigKey()).isEqualTo("event.test");
+        assertThat(event.getAction()).isEqualTo(ConfigUpdatedEvent.Action.UPDATED);
+    }
+
+    // --- readLayered (per-model overrides) ---
+
+    @Test
+    void readLayeredReturnsDefaultsWhenNoStoredValues() {
+        ObjectNode defaults = objectMapper.createObjectNode();
+        defaults.put("temperature", 0.7);
+        defaults.put("maxTokens", 4096);
+        defaultsRegistry.register("llm.params", () -> defaults);
+
+        Optional<JsonNode> result = configService.readLayered("llm.params", "gpt-4o");
+
+        assertThat(result).isPresent();
+        assertThat(result.get().get("temperature").asDouble()).isEqualTo(0.7);
+        assertThat(result.get().get("maxTokens").asInt()).isEqualTo(4096);
+    }
+
+    @Test
+    void readLayeredMergesGlobalOnTopOfDefaults() {
+        ObjectNode defaults = objectMapper.createObjectNode();
+        defaults.put("temperature", 0.7);
+        defaults.put("maxTokens", 4096);
+        defaultsRegistry.register("llm.global", () -> defaults);
+
+        ObjectNode globalOverride = objectMapper.createObjectNode();
+        globalOverride.put("temperature", 0.9);
+        configService.write("llm.global", globalOverride, "admin");
+
+        Optional<JsonNode> result = configService.readLayered("llm.global", "gpt-4o");
+
+        assertThat(result).isPresent();
+        assertThat(result.get().get("temperature").asDouble()).isEqualTo(0.9);
+        assertThat(result.get().get("maxTokens").asInt()).isEqualTo(4096);
+    }
+
+    @Test
+    void readLayeredMergesModelOverrideOnTopOfGlobal() {
+        ObjectNode defaults = objectMapper.createObjectNode();
+        defaults.put("temperature", 0.7);
+        defaults.put("maxTokens", 4096);
+        defaults.put("topP", 1.0);
+        defaultsRegistry.register("llm.layered", () -> defaults);
+
+        ObjectNode globalOverride = objectMapper.createObjectNode();
+        globalOverride.put("temperature", 0.9);
+        configService.write("llm.layered", globalOverride, "admin");
+
+        ObjectNode modelOverride = objectMapper.createObjectNode();
+        modelOverride.put("maxTokens", 8192);
+        configService.write("llm.layered.model.gpt-4o", modelOverride, "admin");
+
+        Optional<JsonNode> result = configService.readLayered("llm.layered", "GPT-4o");
+
+        assertThat(result).isPresent();
+        assertThat(result.get().get("temperature").asDouble()).isEqualTo(0.9);  // from global
+        assertThat(result.get().get("maxTokens").asInt()).isEqualTo(8192);      // from model
+        assertThat(result.get().get("topP").asDouble()).isEqualTo(1.0);         // from defaults
+    }
+
+    @Test
+    void readLayeredNormalizesModelId() {
+        ObjectNode modelOverride = objectMapper.createObjectNode();
+        modelOverride.put("streaming", false);
+        configService.write("llm.norm.model.claude-3-opus", modelOverride, "admin");
+
+        Optional<JsonNode> result = configService.readLayered("llm.norm", "  Claude-3-Opus  ");
+
+        assertThat(result).isPresent();
+        assertThat(result.get().get("streaming").asBoolean()).isFalse();
+    }
+
+    @Test
+    void readLayeredReturnsEmptyWhenNothingExists() {
+        Optional<JsonNode> result = configService.readLayered("nonexistent.layered", "any-model");
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    void normalizeModelIdHandlesEdgeCases() {
+        assertThat(AdminConfigService.normalizeModelId(null)).isEmpty();
+        assertThat(AdminConfigService.normalizeModelId("  GPT-4o  ")).isEqualTo("gpt-4o");
+        assertThat(AdminConfigService.normalizeModelId("Claude-3-Opus")).isEqualTo("claude-3-opus");
+    }
+
+    @Test
+    void deletePublishesConfigUpdatedEvent() {
+        ObjectNode value = objectMapper.createObjectNode();
+        value.put("x", 1);
+        configService.write("delete.event", value, "admin");
+        eventCapture.clear();
+
+        configService.delete("delete.event");
+
+        assertThat(eventCapture.events).hasSize(1);
+        ConfigUpdatedEvent event = eventCapture.events.getFirst();
+        assertThat(event.getTenantId()).isEqualTo("test-tenant");
+        assertThat(event.getConfigKey()).isEqualTo("delete.event");
+        assertThat(event.getAction()).isEqualTo(ConfigUpdatedEvent.Action.DELETED);
     }
 }

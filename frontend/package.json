@@ -72,6 +72,7 @@
 		"@tiptap/pm": "^3.32.0",
 		"@tiptap/starter-kit": "^3.32.0",
 		"chart.js": "^4.6.1",
+		"katex": "^0.16.21",
 		"mermaid": "^11.4.0",
 		"qrcode": "^1.5.4",
 		"shiki": "^4.5.0",

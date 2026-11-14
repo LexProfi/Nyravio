@@ -1,0 +1,158 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.chat;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.when;
+
+import java.time.Instant;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+@ExtendWith(MockitoExtension.class)
+class ConversationExportServiceTest {
+
+    @Mock private MessageRepository messageRepository;
+
+    private ConversationExportService exportService;
+
+    @BeforeEach
+    void setUp() {
+        exportService = new ConversationExportService(messageRepository);
+    }
+
+    private ChatThread makeThread(String title, String modelId) {
+        return new ChatThread("tenant-1", "user-1", title, null, modelId, null);
+    }
+
+    private ChatMessage makeMessage(String threadId, MessageRole role, String content, String modelId) {
+        ChatMessage msg = new ChatMessage(threadId, "tenant-1", role, content, "text/plain");
+        if (modelId != null) {
+            msg.setModelId(modelId);
+        }
+        return msg;
+    }
+
+    @Test
+    void exportsConversationWithTitleAndMessages() {
+        ChatThread thread = makeThread("Test Chat", "gpt-4o");
+        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(thread.getId()))
+                .thenReturn(List.of(
+                        makeMessage(thread.getId(), MessageRole.USER, "Hello!", null),
+                        makeMessage(thread.getId(), MessageRole.ASSISTANT, "Hi there!", "gpt-4o")
+                ));
+
+        String result = exportService.exportAsMarkdown(thread);
+
+        assertThat(result).startsWith("# Test Chat");
+        assertThat(result).contains("**Model:** gpt-4o");
+        assertThat(result).contains("### User");
+        assertThat(result).contains("Hello!");
+        assertThat(result).contains("### Assistant (gpt-4o)");
+        assertThat(result).contains("Hi there!");
+    }
+
+    @Test
+    void usesUntitledForNullTitle() {
+        ChatThread thread = makeThread(null, null);
+        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(thread.getId()))
+                .thenReturn(List.of());
+
+        String result = exportService.exportAsMarkdown(thread);
+
+        assertThat(result).contains("# Untitled conversation");
+    }
+
+    @Test
+    void skipsToolMessages() {
+        ChatThread thread = makeThread("Chat", "model-1");
+        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(thread.getId()))
+                .thenReturn(List.of(
+                        makeMessage(thread.getId(), MessageRole.USER, "Search for X", null),
+                        makeMessage(thread.getId(), MessageRole.TOOL, "{\"result\":\"found\"}", null),
+                        makeMessage(thread.getId(), MessageRole.ASSISTANT, "Found it!", "model-1")
+                ));
+
+        String result = exportService.exportAsMarkdown(thread);
+
+        assertThat(result).doesNotContain("### Tool");
+        assertThat(result).doesNotContain("{\"result\"");
+        assertThat(result).contains("### User");
+        assertThat(result).contains("### Assistant");
+    }
+
+    @Test
+    void skipsBlankContent() {
+        ChatThread thread = makeThread("Chat", null);
+        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(thread.getId()))
+                .thenReturn(List.of(
+                        makeMessage(thread.getId(), MessageRole.USER, "Hi", null),
+                        makeMessage(thread.getId(), MessageRole.ASSISTANT, "", null),
+                        makeMessage(thread.getId(), MessageRole.ASSISTANT, "Reply", null)
+                ));
+
+        String result = exportService.exportAsMarkdown(thread);
+
+        long assistantCount = result.lines()
+                .filter(l -> l.contains("### Assistant"))
+                .count();
+        assertThat(assistantCount).isEqualTo(1);
+    }
+
+    @Test
+    void modelLabelOnlyForAssistant() {
+        ChatThread thread = makeThread("Chat", "model-1");
+        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(thread.getId()))
+                .thenReturn(List.of(
+                        makeMessage(thread.getId(), MessageRole.USER, "Hello", null)
+                ));
+
+        String result = exportService.exportAsMarkdown(thread);
+
+        assertThat(result).contains("### User\n");
+        assertThat(result).doesNotContain("### User (");
+    }
+
+    @Test
+    void emptyConversation() {
+        ChatThread thread = makeThread("Empty", null);
+        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(thread.getId()))
+                .thenReturn(List.of());
+
+        String result = exportService.exportAsMarkdown(thread);
+
+        assertThat(result).contains("# Empty");
+        assertThat(result).contains("---");
+        assertThat(result).endsWith("\n");
+    }
+
+    @Test
+    void endsWithNewline() {
+        ChatThread thread = makeThread("Chat", null);
+        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(thread.getId()))
+                .thenReturn(List.of(
+                        makeMessage(thread.getId(), MessageRole.USER, "Test", null)
+                ));
+
+        String result = exportService.exportAsMarkdown(thread);
+
+        assertThat(result).endsWith("\n");
+        assertThat(result).doesNotEndWith("\n\n");
+    }
+}

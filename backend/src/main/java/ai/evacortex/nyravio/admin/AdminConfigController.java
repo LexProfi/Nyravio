@@ -16,12 +16,15 @@ package ai.evacortex.nyravio.admin;
 
 import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
+import ai.evacortex.nyravio.audit.AuditRepository;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.identity.TokenClaims;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.regex.Pattern;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -30,9 +33,11 @@ import org.springframework.security.authentication.InsufficientAuthenticationExc
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
@@ -52,35 +57,63 @@ public class AdminConfigController {
 
     private final AdminConfigService configService;
     private final AuditService auditService;
+    private final AuditRepository auditRepository;
 
-    public AdminConfigController(AdminConfigService configService, AuditService auditService) {
+    public AdminConfigController(AdminConfigService configService,
+                                 AuditService auditService,
+                                 AuditRepository auditRepository) {
         this.configService = configService;
         this.auditService = auditService;
+        this.auditRepository = auditRepository;
     }
 
     /**
      * Lists all configuration entries for the current tenant.
+     * When {@code defaults=true}, values are merged with registered defaults.
      */
     @GetMapping
-    public ResponseEntity<List<AdminConfigResponse>> listAll(HttpServletRequest request) {
+    public ResponseEntity<List<AdminConfigResponse>> listAll(
+            @RequestParam(defaultValue = "false") boolean defaults,
+            HttpServletRequest request) {
         requireClaims(request);
         List<AdminConfigEntry> entries = configService.readAll();
         List<AdminConfigResponse> responses = entries.stream()
-                .map(e -> AdminConfigResponse.from(e, configService.parseJson(e.getConfigValue())))
+                .map(e -> {
+                    JsonNode value = defaults
+                            ? configService.readWithDefaults(e.getConfigKey())
+                                    .orElseGet(() -> configService.parseJson(e.getConfigValue()))
+                            : configService.parseJson(e.getConfigValue());
+                    return AdminConfigResponse.from(e, value);
+                })
                 .toList();
         return ResponseEntity.ok(responses);
     }
 
     /**
      * Reads a single configuration entry by key for the current tenant.
-     * Returns 404 if the key does not exist.
+     * When {@code defaults=true}, the stored value is merged with registered
+     * defaults so the caller sees the effective configuration.
+     * Returns 404 if the key does not exist and no defaults are registered.
      */
     @GetMapping("/{key}")
     public ResponseEntity<AdminConfigResponse> getByKey(
             @PathVariable String key,
+            @RequestParam(defaultValue = "false") boolean defaults,
             HttpServletRequest request) {
         validateKey(key);
-        requireClaims(request);
+        TokenClaims claims = requireClaims(request);
+
+        if (defaults) {
+            Optional<AdminConfigEntry> entry = configService.readEntry(key);
+            Optional<JsonNode> merged = configService.readWithDefaults(key);
+            if (merged.isEmpty()) {
+                return ResponseEntity.notFound().build();
+            }
+            AdminConfigEntry base = entry.orElseGet(() ->
+                    new AdminConfigEntry(claims.tenantId(), key));
+            return ResponseEntity.ok(AdminConfigResponse.from(base, merged.get()));
+        }
+
         return configService.readEntry(key)
                 .map(e -> ResponseEntity.ok(
                         AdminConfigResponse.from(e, configService.parseJson(e.getConfigValue()))))
@@ -113,6 +146,63 @@ public class AdminConfigController {
                 .build());
 
         return ResponseEntity.ok(AdminConfigResponse.from(entry, parsedValue));
+    }
+
+    /**
+     * Resets a configuration entry to its registered defaults by deleting
+     * the stored override. Returns the default values if registered,
+     * or 404 if no defaults exist for this key.
+     */
+    @PostMapping("/{key}/reset")
+    public ResponseEntity<AdminConfigResponse> resetKey(
+            @PathVariable String key,
+            HttpServletRequest request) {
+        validateKey(key);
+        TokenClaims claims = requireClaims(request);
+        configService.delete(key);
+
+        Optional<JsonNode> defaults = configService.getDefaultsRegistry().getDefault(key);
+        if (defaults.isEmpty()) {
+            return ResponseEntity.notFound().build();
+        }
+
+        auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.DELETED,
+                        AuditResourceType.SETTING)
+                .actorId(claims.subject())
+                .resourceId(key)
+                .sourceAddress(request.getRemoteAddr())
+                .details("{\"key\":\"" + key + "\",\"action\":\"reset_to_defaults\"}")
+                .build());
+
+        AdminConfigEntry placeholder = new AdminConfigEntry(claims.tenantId(), key);
+        return ResponseEntity.ok(AdminConfigResponse.from(placeholder, defaults.get()));
+    }
+
+    /**
+     * Returns the audit history for a specific configuration key.
+     * Each entry represents a write, reset or delete operation recorded
+     * by the audit subsystem.
+     */
+    @GetMapping("/{key}/history")
+    public ResponseEntity<List<ConfigHistoryEntry>> getHistory(
+            @PathVariable String key,
+            HttpServletRequest request) {
+        validateKey(key);
+        TokenClaims claims = requireClaims(request);
+
+        List<AuditEntry> entries = auditRepository
+                .findByTenantIdAndResourceTypeAndResourceIdOrderByCreatedAtDesc(
+                        claims.tenantId(), AuditResourceType.SETTING, key);
+
+        List<ConfigHistoryEntry> history = entries.stream()
+                .map(e -> new ConfigHistoryEntry(
+                        e.getAction().name(),
+                        e.getActorId(),
+                        e.getCreatedAt(),
+                        e.getDetails()))
+                .toList();
+
+        return ResponseEntity.ok(history);
     }
 
     /**

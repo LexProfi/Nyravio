@@ -105,7 +105,15 @@ describe('SettingsChatTab', () => {
 		const selected = (screen.getAllByRole('radio') as HTMLInputElement[])
 			.filter((radio) => radio.checked)
 			.map((radio) => radio.value);
-		expect(selected).toEqual(['BALANCED', 'NEUTRAL', 'STANDARD']);
+		expect(selected).toEqual([
+			'BALANCED',
+			'NEUTRAL',
+			'STANDARD',
+			'ENTER_SENDS',
+			'MEDIUM',
+			'AUTO',
+			'AUTO_COLLAPSE'
+		]);
 	});
 
 	it('renders response language input', () => {
@@ -121,6 +129,37 @@ describe('SettingsChatTab', () => {
 	it('renders reset to defaults link', () => {
 		render(SettingsChatTab);
 		expect(screen.getByText('Reset to defaults')).toBeTruthy();
+	});
+
+	it('renders send behavior radio group', () => {
+		render(SettingsChatTab);
+		expect(screen.getByText('Enter sends')).toBeTruthy();
+		expect(screen.getByText('Modifier sends')).toBeTruthy();
+	});
+
+	it('renders message font size radio group', () => {
+		render(SettingsChatTab);
+		expect(screen.getByText('Message font size')).toBeTruthy();
+	});
+
+	it('renders code block theme radio group', () => {
+		render(SettingsChatTab);
+		expect(screen.getByText('Code block theme')).toBeTruthy();
+	});
+
+	it('renders thinking block default radio group', () => {
+		render(SettingsChatTab);
+		expect(screen.getByText('Thinking block display')).toBeTruthy();
+		expect(screen.getByText('Auto-collapse')).toBeTruthy();
+		expect(screen.getByText('Always expanded')).toBeTruthy();
+		expect(screen.getByText('Always collapsed')).toBeTruthy();
+	});
+
+	it('renders chat behavior toggles', () => {
+		render(SettingsChatTab);
+		expect(screen.getByText('Auto-title conversations')).toBeTruthy();
+		expect(screen.getByText('Auto-scroll to new messages')).toBeTruthy();
+		expect(screen.getByText('Notification sound')).toBeTruthy();
 	});
 
 	it('loads preferences on mount', () => {

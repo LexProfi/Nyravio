@@ -18,10 +18,14 @@ import ai.evacortex.nyravio.identity.TokenClaims;
 import ai.evacortex.nyravio.task.BackgroundTaskService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -39,11 +43,14 @@ public class ThreadController {
 
     private final ThreadService threadService;
     private final BackgroundTaskService backgroundTaskService;
+    private final ConversationExportService exportService;
 
     public ThreadController(ThreadService threadService,
-                            BackgroundTaskService backgroundTaskService) {
+                            BackgroundTaskService backgroundTaskService,
+                            ConversationExportService exportService) {
         this.threadService = threadService;
         this.backgroundTaskService = backgroundTaskService;
+        this.exportService = exportService;
     }
 
     @PostMapping
@@ -100,6 +107,37 @@ public class ThreadController {
         ChatThread thread = threadService.getThread(
                 threadId, claims.tenantId(), claims.subject());
         return ResponseEntity.ok(ThreadResponse.from(thread));
+    }
+
+    @GetMapping("/{threadId}/export")
+    public ResponseEntity<byte[]> export(
+            @PathVariable String threadId,
+            @RequestParam(required = false, defaultValue = "markdown") String format,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        ChatThread thread = threadService.getThread(
+                threadId, claims.tenantId(), claims.subject());
+        String markdown = exportService.exportAsMarkdown(thread);
+        byte[] content = markdown.getBytes(StandardCharsets.UTF_8);
+
+        String filename = sanitizeFilename(thread.getTitle()) + ".md";
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(new MediaType("text", "markdown", StandardCharsets.UTF_8));
+        headers.setContentDisposition(
+                ContentDisposition.attachment().filename(filename, StandardCharsets.UTF_8).build());
+
+        return ResponseEntity.ok().headers(headers).body(content);
+    }
+
+    private static String sanitizeFilename(String title) {
+        if (title == null || title.isBlank()) return "conversation";
+        return title.strip()
+                .replaceAll("[^a-zA-Z0-9\\s_-]", "")
+                .replaceAll("\\s+", "_")
+                .substring(0, Math.min(title.strip().length(), 80));
     }
 
     @PatchMapping("/{threadId}")

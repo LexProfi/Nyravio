@@ -53,6 +53,10 @@
 	let sendPending = $state(false);
 
 	let textareaScrollTop = $state(0);
+	let inputHistory: string[] = $state([]);
+	let historyIndex = $state(-1);
+	let historyDraft = $state('');
+	const MAX_HISTORY = 50;
 
 	let showSlashOverlay = $state(false);
 	let slashFilter = $state('');
@@ -179,6 +183,39 @@
 				return;
 			}
 		}
+		if (
+			event.key === 'ArrowUp' &&
+			!composing &&
+			inputHistory.length > 0 &&
+			textarea &&
+			textarea.selectionStart === 0 &&
+			textarea.selectionEnd === 0 &&
+			!value.includes('\n')
+		) {
+			event.preventDefault();
+			if (historyIndex === -1) historyDraft = value;
+			const nextIndex = Math.min(historyIndex + 1, inputHistory.length - 1);
+			if (nextIndex !== historyIndex) {
+				historyIndex = nextIndex;
+				value = inputHistory[inputHistory.length - 1 - historyIndex];
+				resize();
+			}
+			return;
+		}
+
+		if (event.key === 'ArrowDown' && !composing && historyIndex >= 0 && textarea) {
+			event.preventDefault();
+			historyIndex -= 1;
+			if (historyIndex < 0) {
+				historyIndex = -1;
+				value = historyDraft;
+			} else {
+				value = inputHistory[inputHistory.length - 1 - historyIndex];
+			}
+			resize();
+			return;
+		}
+
 		if (event.key === 'Enter' && !event.shiftKey && !composing && !event.isComposing) {
 			event.preventDefault();
 			send();
@@ -272,10 +309,18 @@
 		sendPending = true;
 		try {
 			const accepted = await onsend(
-				trimmed, fileIds.length > 0 ? fileIds : undefined,
-				systemComponent, webSearchEnabled ? true : undefined
+				trimmed,
+				fileIds.length > 0 ? fileIds : undefined,
+				systemComponent,
+				webSearchEnabled ? true : undefined
 			);
 			if (accepted === false) return; // keep draft and uploads for retry
+			if (inputHistory[inputHistory.length - 1] !== trimmed) {
+				inputHistory.push(trimmed);
+				if (inputHistory.length > MAX_HISTORY) inputHistory.shift();
+			}
+			historyIndex = -1;
+			historyDraft = '';
 			if (value.trim() === trimmed) value = '';
 			if (systemComponent === promptLibraryStore.pendingSystemComponent) {
 				promptLibraryStore.clearPendingSystemComponent();
@@ -341,8 +386,18 @@
 					onclick={() => (showSystemPreview = !showSystemPreview)}
 					aria-expanded={showSystemPreview}
 				>
-					<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-						<path d="M12 2L2 7l10 5 10-5-10-5z" /><path d="M2 17l10 5 10-5" /><path d="M2 12l10 5 10-5" />
+					<svg
+						width="14"
+						height="14"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						aria-hidden="true"
+					>
+						<path d="M12 2L2 7l10 5 10-5-10-5z" /><path d="M2 17l10 5 10-5" /><path
+							d="M2 12l10 5 10-5"
+						/>
 					</svg>
 					<span>System prompt attached</span>
 				</button>
@@ -353,8 +408,8 @@
 						promptLibraryStore.clearPendingSystemComponent();
 						showSystemPreview = false;
 					}}
-					aria-label="Remove system prompt"
-				>&times;</button>
+					aria-label="Remove system prompt">&times;</button
+				>
 			</div>
 			{#if showSystemPreview}
 				<div class="system-injection-preview">
@@ -581,7 +636,9 @@
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-xl);
 		box-shadow: var(--shadow-sm);
-		transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+		transition:
+			border-color var(--duration-fast) var(--ease-out),
+			box-shadow var(--duration-fast) var(--ease-out);
 	}
 
 	.composer-row:focus-within {
@@ -900,8 +957,21 @@
 		cursor: pointer;
 	}
 
-	.system-injection-toggle { display: inline-flex; align-items: center; gap: var(--space-1); padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
-	.system-injection-toggle:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+	.system-injection-toggle {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1);
+		padding: 0;
+		border: 0;
+		background: transparent;
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+	}
+	.system-injection-toggle:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 2px;
+	}
 
 	.system-injection-badge:hover {
 		background: var(--color-surface-sunken);
@@ -922,7 +992,10 @@
 		line-height: 1;
 	}
 
-	.system-injection-remove:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+	.system-injection-remove:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 2px;
+	}
 
 	.system-injection-remove:hover {
 		color: var(--color-text-primary);
@@ -1078,7 +1151,15 @@
 	}
 
 	@media (max-width: 767px) {
-		.composer-row { padding: var(--space-1_5); }
-		.attach-btn, .web-search-btn, .send-btn, .stop-btn { width: var(--space-10); height: var(--space-10); }
+		.composer-row {
+			padding: var(--space-1_5);
+		}
+		.attach-btn,
+		.web-search-btn,
+		.send-btn,
+		.stop-btn {
+			width: var(--space-10);
+			height: var(--space-10);
+		}
 	}
 </style>

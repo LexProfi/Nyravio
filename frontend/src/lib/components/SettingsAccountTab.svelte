@@ -58,6 +58,15 @@
 	let mfaEnabled = $state(false);
 	let isLoadingProfile = $state(true);
 
+	// Data export
+	let isExporting = $state(false);
+
+	// Account deletion
+	let deletePassword = $state('');
+	let isDeletingAccount = $state(false);
+	let showDeleteConfirm = $state(false);
+	let deleteError = $state('');
+
 	// Sessions
 	let sessions: Session[] = $state([]);
 	let isLoadingSessions = $state(true);
@@ -140,6 +149,50 @@
 		} finally {
 			isRevokingAll = false;
 			showRevokeAllConfirm = false;
+		}
+	}
+
+	async function handleExportData() {
+		isExporting = true;
+		try {
+			const data = await api.get<Record<string, unknown>>('/api/user/profile/data-export');
+			const json = JSON.stringify(data, null, 2);
+			const blob = new Blob([json], { type: 'application/json' });
+			const url = URL.createObjectURL(blob);
+			const anchor = document.createElement('a');
+			anchor.href = url;
+			anchor.download = `nyravio-data-export-${new Date().toISOString().slice(0, 10)}.json`;
+			document.body.appendChild(anchor);
+			anchor.click();
+			document.body.removeChild(anchor);
+			URL.revokeObjectURL(url);
+			toast.success('Data exported successfully');
+		} catch {
+			toast.error('Failed to export data');
+		} finally {
+			isExporting = false;
+		}
+	}
+
+	async function handleDeleteAccount() {
+		if (!deletePassword) return;
+		isDeletingAccount = true;
+		deleteError = '';
+		try {
+			await api.post('/api/user/profile/delete-account', {
+				password: deletePassword
+			});
+			toast.success('Account scheduled for deletion');
+			showDeleteConfirm = false;
+			deletePassword = '';
+		} catch (err) {
+			if (err instanceof HttpError) {
+				deleteError = err.body.message || 'Failed to delete account';
+			} else {
+				deleteError = 'Failed to delete account';
+			}
+		} finally {
+			isDeletingAccount = false;
 		}
 	}
 
@@ -298,6 +351,74 @@
 						{/if}
 					</div>
 				{/each}
+			</div>
+		{/if}
+	</div>
+
+	<!-- Data Export -->
+	<div class="settings-section">
+		<h2 class="section-title">Export your data</h2>
+		<p class="section-desc">
+			Download a copy of your account data including profile, preferences, and settings.
+		</p>
+		<div>
+			<Button variant="secondary" size="sm" loading={isExporting} onclick={handleExportData}>
+				Export data
+			</Button>
+		</div>
+	</div>
+
+	<!-- Account Deletion -->
+	<div class="settings-section">
+		<h2 class="section-title danger-title">Delete account</h2>
+		<p class="section-desc">
+			Permanently delete your account and all associated data. This action has a 30-day grace period
+			during which your account can be recovered.
+		</p>
+		{#if !showDeleteConfirm}
+			<div>
+				<Button variant="destructive" size="sm" onclick={() => (showDeleteConfirm = true)}>
+					Delete account
+				</Button>
+			</div>
+		{:else}
+			<div class="delete-confirm-form">
+				{#if deleteError}
+					<div class="form-error" role="alert">{deleteError}</div>
+				{/if}
+				<div class="field-group">
+					<label for="delete-password" class="field-label">Enter your password to confirm</label>
+					<input
+						id="delete-password"
+						type="password"
+						class="field-input"
+						autocomplete="current-password"
+						bind:value={deletePassword}
+						disabled={isDeletingAccount}
+					/>
+				</div>
+				<div class="delete-confirm-actions">
+					<Button
+						variant="destructive"
+						size="sm"
+						loading={isDeletingAccount}
+						disabled={!deletePassword}
+						onclick={handleDeleteAccount}
+					>
+						Confirm deletion
+					</Button>
+					<Button
+						variant="ghost"
+						size="sm"
+						onclick={() => {
+							showDeleteConfirm = false;
+							deletePassword = '';
+							deleteError = '';
+						}}
+					>
+						Cancel
+					</Button>
+				</div>
 			</div>
 		{/if}
 	</div>
@@ -460,5 +581,21 @@
 		gap: var(--space-1);
 		font-size: var(--font-size-xs);
 		color: var(--color-text-tertiary);
+	}
+
+	.danger-title {
+		color: var(--color-feedback-error-fg);
+	}
+
+	.delete-confirm-form {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+		max-width: 360px;
+	}
+
+	.delete-confirm-actions {
+		display: flex;
+		gap: var(--space-2);
 	}
 </style>

@@ -15,7 +15,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { api } from '#lib/api/client.ts';
+	import { api, getApiBaseUrl, getAuthHeaders } from '#lib/api/client.ts';
 	import { authService } from '#lib/auth/service.svelte.ts';
 	import Button from '#lib/components/Button.svelte';
 	import Spinner from '#lib/components/Spinner.svelte';
@@ -26,6 +26,7 @@
 		displayName: string;
 		role: string;
 		mfaEnabled: boolean;
+		avatarUrl: string | null;
 		createdAt: string;
 	}
 
@@ -33,9 +34,21 @@
 	let isLoading = $state(true);
 	let displayName = $state('');
 	let isSaving = $state(false);
+	let isUploadingAvatar = $state(false);
+	let avatarInputRef: HTMLInputElement | undefined = $state(undefined);
 	const hasChanges = $derived.by(() => {
 		if (!profile) return false;
 		return displayName.trim() !== profile.displayName;
+	});
+
+	const avatarSrc = $derived.by(() => {
+		if (!profile?.avatarUrl) return null;
+		return `${getApiBaseUrl()}${profile.avatarUrl}`;
+	});
+
+	const initials = $derived.by(() => {
+		const name = profile?.displayName ?? '';
+		return name.charAt(0).toUpperCase() || '?';
 	});
 
 	onMount(async () => {
@@ -67,6 +80,69 @@
 			isSaving = false;
 		}
 	}
+
+	function triggerAvatarUpload() {
+		avatarInputRef?.click();
+	}
+
+	async function handleAvatarChange(e: Event) {
+		const input = e.target as HTMLInputElement;
+		const file = input.files?.[0];
+		if (!file) return;
+		input.value = '';
+
+		if (file.size > 2 * 1024 * 1024) {
+			toast.error('Avatar must be under 2 MB');
+			return;
+		}
+		if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(file.type)) {
+			toast.error('Only JPEG, PNG, GIF, and WebP images are allowed');
+			return;
+		}
+
+		isUploadingAvatar = true;
+		try {
+			const formData = new FormData();
+			formData.append('file', file);
+
+			const url = `${getApiBaseUrl()}/api/user/profile/avatar`;
+			const headers = getAuthHeaders();
+			delete headers['Content-Type'];
+
+			const response = await fetch(url, {
+				method: 'POST',
+				headers,
+				body: formData
+			});
+			if (!response.ok) {
+				const body = await response.json().catch(() => null);
+				throw new Error(body?.message ?? 'Upload failed');
+			}
+			const updated: Profile = await response.json();
+			profile = updated;
+			authService.updateAvatarUrl(updated.avatarUrl);
+			toast.success('Avatar updated');
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : 'Failed to upload avatar';
+			toast.error(msg);
+		} finally {
+			isUploadingAvatar = false;
+		}
+	}
+
+	async function handleRemoveAvatar() {
+		isUploadingAvatar = true;
+		try {
+			const updated = await api.delete<Profile>('/api/user/profile/avatar');
+			profile = updated;
+			authService.updateAvatarUrl(null);
+			toast.success('Avatar removed');
+		} catch {
+			toast.error('Failed to remove avatar');
+		} finally {
+			isUploadingAvatar = false;
+		}
+	}
 </script>
 
 {#if isLoading}
@@ -77,6 +153,48 @@
 	<div class="settings-section">
 		<h2 class="section-title">Profile</h2>
 		<p class="section-desc">Your personal information visible to other users.</p>
+
+		<div class="field-group">
+			<span class="field-label">Avatar</span>
+			<div class="avatar-row">
+				<div class="avatar-preview" aria-label="Profile avatar">
+					{#if avatarSrc}
+						<img src={avatarSrc} alt="Avatar" class="avatar-image" />
+					{:else}
+						<span class="avatar-initials">{initials}</span>
+					{/if}
+				</div>
+				<div class="avatar-actions">
+					<input
+						bind:this={avatarInputRef}
+						type="file"
+						accept="image/jpeg,image/png,image/gif,image/webp"
+						class="sr-only"
+						onchange={handleAvatarChange}
+						aria-label="Upload avatar"
+					/>
+					<Button
+						variant="secondary"
+						size="sm"
+						loading={isUploadingAvatar}
+						onclick={triggerAvatarUpload}
+					>
+						{profile?.avatarUrl ? 'Change' : 'Upload'}
+					</Button>
+					{#if profile?.avatarUrl}
+						<Button
+							variant="ghost"
+							size="sm"
+							disabled={isUploadingAvatar}
+							onclick={handleRemoveAvatar}
+						>
+							Remove
+						</Button>
+					{/if}
+				</div>
+			</div>
+			<span class="field-hint">JPEG, PNG, GIF, or WebP. Max 2 MB.</span>
+		</div>
 
 		<div class="field-group">
 			<label for="profile-name" class="field-label">Display name</label>
@@ -203,6 +321,55 @@
 	.field-hint {
 		font-size: var(--font-size-xs);
 		color: var(--color-text-tertiary);
+	}
+
+	.avatar-row {
+		display: flex;
+		align-items: center;
+		gap: var(--space-4);
+	}
+
+	.avatar-preview {
+		width: 64px;
+		height: 64px;
+		border-radius: var(--radius-full);
+		background: var(--color-accent-subtle-bg);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		overflow: hidden;
+		flex-shrink: 0;
+		border: 2px solid var(--color-border-subtle);
+	}
+
+	.avatar-image {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+
+	.avatar-initials {
+		font-size: var(--font-size-xl);
+		font-weight: var(--font-weight-semibold);
+		color: var(--color-accent-emphasis);
+	}
+
+	.avatar-actions {
+		display: flex;
+		gap: var(--space-2);
+		align-items: center;
+	}
+
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		margin: -1px;
+		overflow: hidden;
+		clip: rect(0, 0, 0, 0);
+		white-space: nowrap;
+		border-width: 0;
 	}
 
 	.field-value {

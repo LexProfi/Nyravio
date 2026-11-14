@@ -24,10 +24,17 @@ public record LoginResponse(
         String userId,
         String displayName,
         String role,
+        String avatarUrl,
         String trustedDeviceToken
 ) {
     public LoginResponse(String accessToken, String refreshToken, long expiresIn,
                          String userId, String displayName, String role) {
-        this(accessToken, refreshToken, expiresIn, userId, displayName, role, null);
+        this(accessToken, refreshToken, expiresIn, userId, displayName, role, null, null);
+    }
+
+    public LoginResponse(String accessToken, String refreshToken, long expiresIn,
+                         String userId, String displayName, String role,
+                         String avatarUrl) {
+        this(accessToken, refreshToken, expiresIn, userId, displayName, role, avatarUrl, null);
     }
 }

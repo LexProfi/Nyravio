@@ -13,8 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { describe, it, expect } from 'vitest';
-import { renderMarkdown, escapeHtml } from '../markdown';
+import { describe, it, expect, beforeAll } from 'vitest';
+import { renderMarkdown, escapeHtml, ensureKatexLoaded } from '../markdown';
 
 describe('escapeHtml', () => {
 	it('escapes angle brackets', () => {
@@ -380,5 +380,115 @@ describe('tables', () => {
 		const { html } = renderMarkdown(md);
 		expect(html).toContain('<th>Col</th>');
 		expect(html).toContain('<td>value</td>');
+	});
+});
+
+describe('citation markers', () => {
+	it('renders [1] as citation superscript', () => {
+		const { html } = renderMarkdown('According to sources [1], this is true.');
+		expect(html).toContain('<sup class="citation-marker" data-citation="1">1</sup>');
+	});
+
+	it('renders multiple citation markers', () => {
+		const { html } = renderMarkdown('See [1] and [2] for details.');
+		expect(html).toContain('data-citation="1"');
+		expect(html).toContain('data-citation="2"');
+	});
+
+	it('does not convert markdown links to citations', () => {
+		const { html } = renderMarkdown('[click here](https://example.com)');
+		expect(html).not.toContain('citation-marker');
+		expect(html).toContain('<a href="https://example.com"');
+	});
+
+	it('handles citation at end of sentence', () => {
+		const { html } = renderMarkdown('This is supported by research [3].');
+		expect(html).toContain('data-citation="3"');
+	});
+
+	it('does not match numbers above 99', () => {
+		const { html } = renderMarkdown('See [100] for more.');
+		expect(html).not.toContain('citation-marker');
+		expect(html).toContain('[100]');
+	});
+});
+
+describe('math rendering', () => {
+	// Load KaTeX before math tests
+	beforeAll(async () => {
+		await ensureKatexLoaded();
+	});
+
+	describe('block math ($$)', () => {
+		it('renders block math between $$ delimiters', () => {
+			const input = '$$\nx^2 + y^2 = z^2\n$$';
+			const { html } = renderMarkdown(input);
+			expect(html).toContain('math-block');
+			expect(html).toContain('katex');
+		});
+
+		it('renders multi-line block math', () => {
+			const input = '$$\n\\frac{a}{b}\n+\n\\frac{c}{d}\n$$';
+			const { html } = renderMarkdown(input);
+			expect(html).toContain('math-block');
+			expect(html).toContain('katex');
+		});
+
+		it('handles unclosed block math gracefully', () => {
+			const input = '$$\nx^2';
+			const { html } = renderMarkdown(input);
+			expect(html).toContain('math-block');
+		});
+
+		it('block math does not break surrounding content', () => {
+			const input = 'Before\n\n$$\nE = mc^2\n$$\n\nAfter';
+			const { html } = renderMarkdown(input);
+			expect(html).toContain('<p>Before</p>');
+			expect(html).toContain('<p>After</p>');
+			expect(html).toContain('math-block');
+		});
+	});
+
+	describe('inline math ($)', () => {
+		it('renders inline math with single $ delimiters', () => {
+			const input = 'The formula $x^2$ is quadratic.';
+			const { html } = renderMarkdown(input);
+			expect(html).toContain('katex');
+		});
+
+		it('does not match dollar amounts like $100', () => {
+			const input = 'It costs $100 and $200.';
+			const { html } = renderMarkdown(input);
+			expect(html).not.toContain('katex');
+		});
+
+		it('does not match empty $ delimiters', () => {
+			const input = 'Price is $ $';
+			const { html } = renderMarkdown(input);
+			expect(html).not.toContain('katex');
+		});
+
+		it('renders multiple inline math expressions', () => {
+			const input = 'Given $a$ and $b$, compute $a+b$.';
+			const { html } = renderMarkdown(input);
+			const katexCount = (html.match(/katex/g) || []).length;
+			expect(katexCount).toBeGreaterThanOrEqual(3);
+		});
+
+		it('does not interfere with code spans', () => {
+			const input = 'Use `$variable` in code';
+			const { html } = renderMarkdown(input);
+			expect(html).toContain('<code>$variable</code>');
+		});
+	});
+
+	describe('math fallback', () => {
+		it('block math contains the source latex', () => {
+			const input = '$$\nE = mc^2\n$$';
+			const { html } = renderMarkdown(input);
+			// Whether KaTeX renders it or falls back, the content should be present
+			expect(html).toContain('E');
+			expect(html).toContain('mc');
+		});
 	});
 });

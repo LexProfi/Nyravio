@@ -71,13 +71,35 @@ public class UserPreferencesService {
                                              String preferredResponseLanguage,
                                              Boolean autoRoutingEnabled,
                                              String personalDefaultModelId,
+                                             SendBehavior sendBehavior,
+                                             MessageFontSize messageFontSize,
+                                             CodeBlockTheme codeBlockTheme,
+                                             Boolean autoTitleEnabled,
+                                             Boolean autoScrollEnabled,
+                                             Boolean notificationSound,
+                                             ThinkingBlockDefault thinkingBlockDefault,
+                                             Boolean notifySharedConversation,
+                                             Boolean notifySystemAnnouncements,
+                                             Boolean notifyQuotaWarnings,
+                                             String customKeybindings,
                                              boolean customInstructionsProvided,
                                              boolean verbosityProvided,
                                              boolean formalityProvided,
                                              boolean codeStyleProvided,
                                              boolean languageProvided,
                                              boolean autoRoutingProvided,
-                                             boolean personalDefaultProvided) {
+                                             boolean personalDefaultProvided,
+                                             boolean sendBehaviorProvided,
+                                             boolean messageFontSizeProvided,
+                                             boolean codeBlockThemeProvided,
+                                             boolean autoTitleProvided,
+                                             boolean autoScrollProvided,
+                                             boolean notificationSoundProvided,
+                                             boolean thinkingBlockDefaultProvided,
+                                             boolean notifySharedConversationProvided,
+                                             boolean notifySystemAnnouncementsProvided,
+                                             boolean notifyQuotaWarningsProvided,
+                                             boolean customKeybindingsProvided) {
         int maxLength = resolveMaxCustomInstructionsLength(tenantId);
         if (customInstructionsProvided && customInstructions != null
                 && customInstructions.length() > maxLength) {
@@ -113,6 +135,39 @@ public class UserPreferencesService {
         }
         if (personalDefaultProvided) {
             prefs.setPersonalDefaultModelId(personalDefaultModelId);
+        }
+        if (sendBehaviorProvided) {
+            prefs.setSendBehavior(sendBehavior);
+        }
+        if (messageFontSizeProvided) {
+            prefs.setMessageFontSize(messageFontSize);
+        }
+        if (codeBlockThemeProvided) {
+            prefs.setCodeBlockTheme(codeBlockTheme);
+        }
+        if (autoTitleProvided) {
+            prefs.setAutoTitleEnabled(autoTitleEnabled);
+        }
+        if (autoScrollProvided) {
+            prefs.setAutoScrollEnabled(autoScrollEnabled);
+        }
+        if (notificationSoundProvided) {
+            prefs.setNotificationSound(notificationSound);
+        }
+        if (thinkingBlockDefaultProvided) {
+            prefs.setThinkingBlockDefault(thinkingBlockDefault);
+        }
+        if (notifySharedConversationProvided) {
+            prefs.setNotifySharedConversation(notifySharedConversation);
+        }
+        if (notifySystemAnnouncementsProvided) {
+            prefs.setNotifySystemAnnouncements(notifySystemAnnouncements);
+        }
+        if (notifyQuotaWarningsProvided) {
+            prefs.setNotifyQuotaWarnings(notifyQuotaWarnings);
+        }
+        if (customKeybindingsProvided) {
+            prefs.setCustomKeybindings(customKeybindings);
         }
 
         UserPreferences saved = repository.save(prefs);

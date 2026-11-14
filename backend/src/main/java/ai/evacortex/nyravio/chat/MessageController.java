@@ -34,6 +34,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -132,6 +133,22 @@ public class MessageController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         ChatMessage message = messageService.editMessage(
+                claims.tenantId(), claims.subject(),
+                threadId, messageId, body.content());
+        return ResponseEntity.ok(MessageResponse.from(message));
+    }
+
+    @PatchMapping("/{messageId}")
+    public ResponseEntity<MessageResponse> patch(
+            @PathVariable String threadId,
+            @PathVariable String messageId,
+            @Valid @RequestBody EditMessageRequest body,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        ChatMessage message = messageService.patchContent(
                 claims.tenantId(), claims.subject(),
                 threadId, messageId, body.content());
         return ResponseEntity.ok(MessageResponse.from(message));

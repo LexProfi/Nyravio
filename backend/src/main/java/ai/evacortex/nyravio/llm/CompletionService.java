@@ -170,6 +170,8 @@ public class CompletionService {
                 : orchestrator.execute(
                         prepared, route, adapter, toolContext, this::dispatch);
 
+        raw = prependMemoryEvent(prepared, raw);
+
         return pipeline.wrapStream(raw);
     }
 
@@ -333,6 +335,29 @@ public class CompletionService {
                 request.tools(), request.responseFormat(),
                 request.thinkingBudget(), null, request.metadata(),
                 request.auxiliaryFields());
+    }
+
+    private static Flux<StreamEvent> prependMemoryEvent(
+            ChatCompletionRequest prepared, Flux<StreamEvent> raw) {
+        if (prepared.auxiliaryFields() == null) {
+            return raw;
+        }
+        String countStr = prepared.auxiliaryFields().get("nyravio.memory_facts_count");
+        if (countStr == null) {
+            return raw;
+        }
+        try {
+            int count = Integer.parseInt(countStr);
+            if (count > 0) {
+                StreamEvent memoryEvent = new StreamEvent.MemoryEvent(
+                        StreamEvent.MemoryEvent.MemoryEventType.RECALLED,
+                        count, null);
+                return Flux.concat(Flux.just(memoryEvent), raw);
+            }
+        } catch (NumberFormatException ignored) {
+            // invalid count, skip
+        }
+        return raw;
     }
 
     private static boolean isAgentMode(ChatCompletionRequest request) {

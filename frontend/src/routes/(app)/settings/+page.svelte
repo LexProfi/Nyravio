@@ -23,9 +23,21 @@
 	import SettingsAccountTab from '#lib/components/SettingsAccountTab.svelte';
 	import SettingsShortcutsTab from '#lib/components/SettingsShortcutsTab.svelte';
 	import SettingsToolsTab from '#lib/components/SettingsToolsTab.svelte';
+	import SettingsNotificationsTab from '#lib/components/SettingsNotificationsTab.svelte';
+	import SettingsApiKeysTab from '#lib/components/SettingsApiKeysTab.svelte';
 	import SettingsAdminTab from '#lib/components/SettingsAdminTab.svelte';
+	import SettingsSearch from '#lib/components/SettingsSearch.svelte';
+	import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
+	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
+	import {
+		buildExportData,
+		downloadSettingsFile,
+		validateImportFile
+	} from '#lib/utils/settingsPortability.ts';
+	import { toast } from 'svelte-sonner';
 
 	let activeTab = $state('profile');
+	let importInputRef: HTMLInputElement | undefined = $state(undefined);
 
 	const isAdmin = $derived(
 		authService.user?.role === 'ADMIN' || authService.user?.role === 'SYSTEM_ADMIN'
@@ -39,7 +51,9 @@
 			{ id: 'accessibility', label: 'Accessibility' },
 			{ id: 'account', label: 'Account' },
 			{ id: 'shortcuts', label: 'Shortcuts' },
-			{ id: 'tools', label: 'Tools' }
+			{ id: 'notifications', label: 'Notifications' },
+			{ id: 'tools', label: 'Tools' },
+			{ id: 'api-keys', label: 'API Keys' }
 		];
 		if (isAdmin) {
 			base.push({ id: 'admin', label: 'Admin' });
@@ -47,8 +61,73 @@
 		return base;
 	});
 
+	const tabIds = $derived(tabs.map((t) => t.id));
+
+	function handleSearchNavigate(tab: string) {
+		activeTab = tab;
+	}
+
 	function handleBack() {
 		goto('/');
+	}
+
+	function handleExportSettings() {
+		const data = buildExportData(preferencesStore.preferences, {
+			timestampFormat: displaySettingsStore.timestampFormat,
+			sidebarDefault: displaySettingsStore.sidebarDefault
+		});
+		downloadSettingsFile(data);
+		toast.success('Settings exported');
+	}
+
+	function triggerImport() {
+		importInputRef?.click();
+	}
+
+	async function handleImportFile(e: Event) {
+		const input = e.target as HTMLInputElement;
+		const file = input.files?.[0];
+		if (!file) return;
+		input.value = '';
+
+		const text = await file.text();
+		const result = validateImportFile(text);
+		if (!result.valid || !result.data) {
+			toast.error(result.error ?? 'Invalid settings file');
+			return;
+		}
+
+		const data = result.data;
+		try {
+			const prefsToApply: Record<string, unknown> = {};
+			for (const [key, value] of Object.entries(data.preferences)) {
+				if (value !== undefined) {
+					prefsToApply[key] = value;
+				}
+			}
+			if (Object.keys(prefsToApply).length > 0) {
+				await preferencesStore.update(
+					prefsToApply as Parameters<typeof preferencesStore.update>[0]
+				);
+			}
+
+			if (data.display) {
+				if (data.display.timestampFormat) {
+					displaySettingsStore.setTimestampFormat(
+						data.display.timestampFormat as 'relative' | 'absolute'
+					);
+				}
+				if (data.display.sidebarDefault) {
+					displaySettingsStore.setSidebarDefault(
+						data.display.sidebarDefault as 'expanded' | 'collapsed'
+					);
+				}
+			}
+
+			toast.success('Settings imported');
+		} catch {
+			toast.error('Failed to import settings');
+		}
 	}
 </script>
 
@@ -72,7 +151,23 @@
 				<span>Chat</span>
 			</button>
 			<h1 class="settings-title">Settings</h1>
+			<div class="settings-header-actions">
+				<input
+					bind:this={importInputRef}
+					type="file"
+					accept=".json"
+					class="sr-only"
+					onchange={handleImportFile}
+					aria-label="Import settings"
+				/>
+				<button type="button" class="header-action-btn" onclick={triggerImport}> Import </button>
+				<button type="button" class="header-action-btn" onclick={handleExportSettings}>
+					Export
+				</button>
+			</div>
 		</header>
+
+		<SettingsSearch onNavigate={handleSearchNavigate} availableTabs={tabIds} />
 
 		<SettingsTabs {tabs} {activeTab} onchange={(id) => (activeTab = id)} />
 
@@ -94,8 +189,12 @@
 				<SettingsAccountTab />
 			{:else if activeTab === 'shortcuts'}
 				<SettingsShortcutsTab />
+			{:else if activeTab === 'notifications'}
+				<SettingsNotificationsTab />
 			{:else if activeTab === 'tools'}
 				<SettingsToolsTab />
+			{:else if activeTab === 'api-keys'}
+				<SettingsApiKeysTab />
 			{:else if activeTab === 'admin' && isAdmin}
 				<SettingsAdminTab />
 			{:else}
@@ -143,9 +242,45 @@
 
 	.settings-header {
 		display: flex;
-		flex-direction: column;
+		flex-wrap: wrap;
+		align-items: center;
 		gap: var(--space-3);
 		margin-bottom: var(--space-6);
+	}
+
+	.settings-header-actions {
+		display: flex;
+		gap: var(--space-2);
+		margin-left: auto;
+	}
+
+	.header-action-btn {
+		padding: var(--space-1) var(--space-3);
+		font-size: var(--font-size-xs);
+		font-family: var(--font-sans);
+		color: var(--color-text-secondary);
+		background: none;
+		border: 1px solid var(--color-border-default);
+		border-radius: var(--radius-md);
+		cursor: pointer;
+		transition: background-color var(--duration-fast) var(--ease-out);
+	}
+
+	.header-action-btn:hover {
+		background: var(--color-state-hover-bg);
+		color: var(--color-text-primary);
+	}
+
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		margin: -1px;
+		overflow: hidden;
+		clip: rect(0, 0, 0, 0);
+		white-space: nowrap;
+		border-width: 0;
 	}
 
 	.back-link {
@@ -160,6 +295,7 @@
 		cursor: pointer;
 		padding: var(--space-2) var(--space-3);
 		align-self: flex-start;
+		width: 100%;
 		transition: color var(--duration-fast) var(--ease-out);
 	}
 

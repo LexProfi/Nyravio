@@ -114,6 +114,19 @@ public class ContextAssembler {
         emitTelemetry(context, plan, blocks,
                 totalPromptTokens, durationMillis);
 
+        Map<String, String> aux = request.auxiliaryFields() != null
+                ? new java.util.HashMap<>(request.auxiliaryFields())
+                : new java.util.HashMap<>();
+
+        for (ContentBlock block : blocks) {
+            if (block.contentClass() == ContentClass.DURABLE_USER_FACTS
+                    && block.included() && block.itemCount() > 0) {
+                aux.put("nyravio.memory_facts_count",
+                        String.valueOf(block.itemCount()));
+                break;
+            }
+        }
+
         return new ChatCompletionRequest(
                 request.modelIdentifier(),
                 List.copyOf(assembled),
@@ -125,7 +138,7 @@ public class ContextAssembler {
                 request.thinkingBudget(),
                 request.routingHints(),
                 request.metadata(),
-                request.auxiliaryFields());
+                Collections.unmodifiableMap(aux));
     }
 
     AssemblyContext buildContext(

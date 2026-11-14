@@ -67,6 +67,17 @@ const MOCK_PREFS = {
 	preferredResponseLanguage: 'en',
 	autoRoutingEnabled: true,
 	personalDefaultModelId: null,
+	sendBehavior: null,
+	messageFontSize: null,
+	codeBlockTheme: null,
+	autoTitleEnabled: null,
+	autoScrollEnabled: null,
+	notificationSound: null,
+	thinkingBlockDefault: null,
+	notifySharedConversation: null,
+	notifySystemAnnouncements: null,
+	notifyQuotaWarnings: null,
+	customKeybindings: null,
 	maxCustomInstructionsLength: 2000
 };
 
@@ -250,5 +261,68 @@ describe('preferencesStore', () => {
 		preferencesStore.clearOnLogout();
 		expect(preferencesStore.preferences.autoRoutingEnabled).toBeNull();
 		expect(preferencesStore.preferences.personalDefaultModelId).toBeNull();
+	});
+
+	it('defaults chat preference fields to null', async () => {
+		const { preferencesStore } = await import('../preferences.svelte');
+		expect(preferencesStore.preferences.sendBehavior).toBeNull();
+		expect(preferencesStore.preferences.messageFontSize).toBeNull();
+		expect(preferencesStore.preferences.codeBlockTheme).toBeNull();
+		expect(preferencesStore.preferences.autoTitleEnabled).toBeNull();
+		expect(preferencesStore.preferences.autoScrollEnabled).toBeNull();
+		expect(preferencesStore.preferences.notificationSound).toBeNull();
+		expect(preferencesStore.preferences.thinkingBlockDefault).toBeNull();
+	});
+
+	it('loads chat preferences from API', async () => {
+		fetchMock.mockResolvedValue(
+			mockFetchJson({
+				...MOCK_PREFS,
+				sendBehavior: 'MODIFIER_SENDS',
+				messageFontSize: 'LARGE',
+				codeBlockTheme: 'DARK',
+				autoTitleEnabled: true,
+				autoScrollEnabled: false,
+				notificationSound: true,
+				thinkingBlockDefault: 'ALWAYS_EXPANDED'
+			})
+		);
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+		expect(preferencesStore.preferences.sendBehavior).toBe('MODIFIER_SENDS');
+		expect(preferencesStore.preferences.messageFontSize).toBe('LARGE');
+		expect(preferencesStore.preferences.codeBlockTheme).toBe('DARK');
+		expect(preferencesStore.preferences.autoTitleEnabled).toBe(true);
+		expect(preferencesStore.preferences.autoScrollEnabled).toBe(false);
+		expect(preferencesStore.preferences.notificationSound).toBe(true);
+		expect(preferencesStore.preferences.thinkingBlockDefault).toBe('ALWAYS_EXPANDED');
+	});
+
+	it('updates sendBehavior via API', async () => {
+		fetchMock.mockResolvedValueOnce(mockFetchJson(MOCK_PREFS));
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+
+		const updated = { ...MOCK_PREFS, sendBehavior: 'ENTER_SENDS' as const };
+		fetchMock.mockResolvedValueOnce(mockFetchJson(updated));
+		await preferencesStore.update({ sendBehavior: 'ENTER_SENDS' });
+		expect(preferencesStore.preferences.sendBehavior).toBe('ENTER_SENDS');
+	});
+
+	it('resets chat preferences on clearOnLogout', async () => {
+		fetchMock.mockResolvedValueOnce(
+			mockFetchJson({
+				...MOCK_PREFS,
+				sendBehavior: 'MODIFIER_SENDS',
+				notificationSound: true,
+				thinkingBlockDefault: 'ALWAYS_COLLAPSED'
+			})
+		);
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+		preferencesStore.clearOnLogout();
+		expect(preferencesStore.preferences.sendBehavior).toBeNull();
+		expect(preferencesStore.preferences.notificationSound).toBeNull();
+		expect(preferencesStore.preferences.thinkingBlockDefault).toBeNull();
 	});
 });

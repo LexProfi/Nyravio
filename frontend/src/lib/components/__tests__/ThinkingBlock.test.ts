@@ -18,7 +18,20 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/svelte';
 import ThinkingBlock from '../ThinkingBlock.svelte';
 
+const mockPrefs = vi.hoisted(() => ({
+	thinkingBlockDefault: null as string | null
+}));
+
+vi.mock('#lib/stores/preferences.svelte.ts', () => ({
+	preferencesStore: {
+		get preferences() {
+			return mockPrefs;
+		}
+	}
+}));
+
 beforeEach(() => {
+	mockPrefs.thinkingBlockDefault = null;
 	Object.assign(navigator, {
 		clipboard: { writeText: vi.fn().mockResolvedValue(undefined) }
 	});
@@ -64,5 +77,33 @@ describe('ThinkingBlock', () => {
 		const copyBtn = screen.getByLabelText('Copy thinking content');
 		await fireEvent.click(copyBtn);
 		expect(navigator.clipboard.writeText).toHaveBeenCalledWith('copy this');
+	});
+
+	it('expands by default when ALWAYS_EXPANDED preference is set', () => {
+		mockPrefs.thinkingBlockDefault = 'ALWAYS_EXPANDED';
+		render(ThinkingBlock, { content: 'visible thought', isStreaming: false });
+		expect(screen.getByText('visible thought')).toBeTruthy();
+	});
+
+	it('stays collapsed when ALWAYS_COLLAPSED preference is set', () => {
+		mockPrefs.thinkingBlockDefault = 'ALWAYS_COLLAPSED';
+		render(ThinkingBlock, { content: 'hidden thought', isStreaming: false });
+		expect(screen.queryByText('hidden thought')).toBeNull();
+	});
+
+	it('manual toggle overrides ALWAYS_COLLAPSED preference', async () => {
+		mockPrefs.thinkingBlockDefault = 'ALWAYS_COLLAPSED';
+		render(ThinkingBlock, { content: 'override collapsed', isStreaming: false });
+		expect(screen.queryByText('override collapsed')).toBeNull();
+		await fireEvent.click(screen.getByLabelText('Expand thinking'));
+		expect(screen.getByText('override collapsed')).toBeTruthy();
+	});
+
+	it('manual toggle overrides ALWAYS_EXPANDED preference', async () => {
+		mockPrefs.thinkingBlockDefault = 'ALWAYS_EXPANDED';
+		render(ThinkingBlock, { content: 'override expanded', isStreaming: false });
+		expect(screen.getByText('override expanded')).toBeTruthy();
+		await fireEvent.click(screen.getByLabelText('Collapse thinking'));
+		expect(screen.queryByText('override expanded')).toBeNull();
 	});
 });

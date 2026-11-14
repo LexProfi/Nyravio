@@ -79,7 +79,10 @@
 		if (!isOverlay) return;
 		restoreFocusTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		requestAnimationFrame(() => sidebarEl?.querySelector<HTMLElement>('button')?.focus());
-		return () => { restoreFocusTo?.focus(); restoreFocusTo = null; };
+		return () => {
+			restoreFocusTo?.focus();
+			restoreFocusTo = null;
+		};
 	});
 
 	async function handleLogout() {
@@ -142,11 +145,18 @@
 
 	function handleKeydown(e: KeyboardEvent) {
 		if (isOverlay && e.key === 'Tab' && sidebarEl) {
-			const elements = Array.from(sidebarEl.querySelectorAll<HTMLElement>(
-				'button:not(:disabled), input:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
-			)).filter((el) => el.getClientRects().length > 0);
-			const first = elements[0], last = elements[elements.length - 1];
-			if (first && last && (e.shiftKey ? document.activeElement === first : document.activeElement === last)) {
+			const elements = Array.from(
+				sidebarEl.querySelectorAll<HTMLElement>(
+					'button:not(:disabled), input:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
+				)
+			).filter((el) => el.getClientRects().length > 0);
+			const first = elements[0],
+				last = elements[elements.length - 1];
+			if (
+				first &&
+				last &&
+				(e.shiftKey ? document.activeElement === first : document.activeElement === last)
+			) {
 				e.preventDefault();
 				(e.shiftKey ? last : first).focus();
 			}
@@ -349,7 +359,11 @@
 			{#if authService.user}
 				<div class="footer-user">
 					<div class="footer-avatar">
-						{authService.user.displayName.charAt(0).toUpperCase()}
+						{#if authService.user.avatarUrl}
+							<img src={authService.user.avatarUrl} alt="" class="footer-avatar-img" />
+						{:else}
+							{authService.user.displayName.charAt(0).toUpperCase()}
+						{/if}
 					</div>
 					<span class="footer-name">{authService.user.displayName}</span>
 				</div>
@@ -596,6 +610,13 @@
 		font-size: var(--font-size-xs);
 		font-weight: var(--font-weight-semibold);
 		flex-shrink: 0;
+		overflow: hidden;
+	}
+
+	.footer-avatar-img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
 	}
 
 	.footer-name {

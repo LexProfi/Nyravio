@@ -119,7 +119,8 @@ public class SetupController {
         TokenPair tokens = tokenService.issueTokens(user.getId(), tenantId, user.getRole());
         LoginResponse response = new LoginResponse(
                 tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
-                user.getId(), user.getDisplayName(), user.getRole().name());
+                user.getId(), user.getDisplayName(), user.getRole().name(),
+                null);
 
         log.info("First user created via setup (userId={}, tenant={})", user.getId(), tenantId);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);

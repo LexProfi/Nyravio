@@ -392,6 +392,17 @@ describe('modelStore', () => {
 				formality: null,
 				codeStyle: null,
 				preferredResponseLanguage: null,
+				sendBehavior: null,
+				messageFontSize: null,
+				codeBlockTheme: null,
+				autoTitleEnabled: null,
+				autoScrollEnabled: null,
+				notificationSound: null,
+				thinkingBlockDefault: null,
+				notifySharedConversation: null,
+				notifySystemAnnouncements: null,
+				notifyQuotaWarnings: null,
+				customKeybindings: null,
 				maxCustomInstructionsLength: 2000
 			});
 			expect(modelStore.autoRoutingEnabled).toBe(false);
@@ -406,6 +417,17 @@ describe('modelStore', () => {
 				formality: null,
 				codeStyle: null,
 				preferredResponseLanguage: null,
+				sendBehavior: null,
+				messageFontSize: null,
+				codeBlockTheme: null,
+				autoTitleEnabled: null,
+				autoScrollEnabled: null,
+				notificationSound: null,
+				thinkingBlockDefault: null,
+				notifySharedConversation: null,
+				notifySystemAnnouncements: null,
+				notifyQuotaWarnings: null,
+				customKeybindings: null,
 				maxCustomInstructionsLength: 2000
 			});
 			expect(modelStore.personalDefaultModelId).toBe('claude-sonnet');
@@ -421,6 +443,17 @@ describe('modelStore', () => {
 				formality: null,
 				codeStyle: null,
 				preferredResponseLanguage: null,
+				sendBehavior: null,
+				messageFontSize: null,
+				codeBlockTheme: null,
+				autoTitleEnabled: null,
+				autoScrollEnabled: null,
+				notificationSound: null,
+				thinkingBlockDefault: null,
+				notifySharedConversation: null,
+				notifySystemAnnouncements: null,
+				notifyQuotaWarnings: null,
+				customKeybindings: null,
 				maxCustomInstructionsLength: 2000
 			});
 			expect(modelStore.autoRoutingEnabled).toBe(false);

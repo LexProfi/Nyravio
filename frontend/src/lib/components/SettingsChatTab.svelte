@@ -18,7 +18,11 @@
 		preferencesStore,
 		type Verbosity,
 		type Formality,
-		type CodeStyle
+		type CodeStyle,
+		type SendBehavior,
+		type MessageFontSize,
+		type CodeBlockTheme,
+		type ThinkingBlockDefault
 	} from '#lib/stores/preferences.svelte.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import Spinner from './Spinner.svelte';
@@ -95,6 +99,37 @@
 	function handleClearDefault() {
 		modelStore.clearPersonalDefault();
 		preferencesStore.update({ personalDefaultModelId: null });
+	}
+
+	function handleSendBehaviorChange(value: SendBehavior) {
+		preferencesStore.update({ sendBehavior: value });
+	}
+
+	function handleMessageFontSizeChange(value: MessageFontSize) {
+		preferencesStore.update({ messageFontSize: value });
+	}
+
+	function handleCodeBlockThemeChange(value: CodeBlockTheme) {
+		preferencesStore.update({ codeBlockTheme: value });
+	}
+
+	function handleThinkingBlockDefaultChange(value: ThinkingBlockDefault) {
+		preferencesStore.update({ thinkingBlockDefault: value });
+	}
+
+	function handleAutoTitleChange(e: Event) {
+		const checked = (e.target as HTMLInputElement).checked;
+		preferencesStore.update({ autoTitleEnabled: checked });
+	}
+
+	function handleAutoScrollChange(e: Event) {
+		const checked = (e.target as HTMLInputElement).checked;
+		preferencesStore.update({ autoScrollEnabled: checked });
+	}
+
+	function handleNotificationSoundChange(e: Event) {
+		const checked = (e.target as HTMLInputElement).checked;
+		preferencesStore.update({ notificationSound: checked });
 	}
 
 	function handleReset() {
@@ -275,6 +310,133 @@
 			/>
 		</section>
 
+		<section class="settings-section">
+			<h2 class="section-label">Send behavior</h2>
+			<p class="section-description">How pressing Enter works in the message composer.</p>
+			<SettingsRadioGroup
+				name="sendBehavior"
+				label="Send behavior"
+				value={prefs.sendBehavior ?? 'ENTER_SENDS'}
+				options={[
+					{
+						value: 'ENTER_SENDS',
+						label: 'Enter sends',
+						desc: 'Press Enter to send, Shift+Enter for new line'
+					},
+					{
+						value: 'MODIFIER_SENDS',
+						label: 'Modifier sends',
+						desc: 'Press Ctrl+Enter (⌘+Enter on Mac) to send'
+					}
+				]}
+				onchange={(value) => handleSendBehaviorChange(value as SendBehavior)}
+			/>
+		</section>
+
+		<section class="settings-section">
+			<h2 class="section-label">Message font size</h2>
+			<p class="section-description">Text size in chat messages.</p>
+			<SettingsRadioGroup
+				name="messageFontSize"
+				label="Message font size"
+				value={prefs.messageFontSize ?? 'MEDIUM'}
+				options={[
+					{ value: 'SMALL', label: 'Small', desc: 'Compact text for more content on screen' },
+					{ value: 'MEDIUM', label: 'Medium', desc: 'Default reading size' },
+					{ value: 'LARGE', label: 'Large', desc: 'Larger text for easier reading' }
+				]}
+				onchange={(value) => handleMessageFontSizeChange(value as MessageFontSize)}
+			/>
+		</section>
+
+		<section class="settings-section">
+			<h2 class="section-label">Code block theme</h2>
+			<p class="section-description">Syntax highlighting theme for code blocks.</p>
+			<SettingsRadioGroup
+				name="codeBlockTheme"
+				label="Code block theme"
+				value={prefs.codeBlockTheme ?? 'AUTO'}
+				options={[
+					{ value: 'LIGHT', label: 'Light', desc: 'Light background syntax highlighting' },
+					{ value: 'DARK', label: 'Dark', desc: 'Dark background syntax highlighting' },
+					{ value: 'AUTO', label: 'Auto', desc: 'Match the current interface theme' }
+				]}
+				onchange={(value) => handleCodeBlockThemeChange(value as CodeBlockTheme)}
+			/>
+		</section>
+
+		<section class="settings-section">
+			<h2 class="section-label">Thinking block display</h2>
+			<p class="section-description">Default behavior for AI reasoning blocks.</p>
+			<SettingsRadioGroup
+				name="thinkingBlockDefault"
+				label="Thinking block display"
+				value={prefs.thinkingBlockDefault ?? 'AUTO_COLLAPSE'}
+				options={[
+					{
+						value: 'AUTO_COLLAPSE',
+						label: 'Auto-collapse',
+						desc: 'Collapse after streaming completes'
+					},
+					{
+						value: 'ALWAYS_EXPANDED',
+						label: 'Always expanded',
+						desc: 'Keep reasoning visible at all times'
+					},
+					{
+						value: 'ALWAYS_COLLAPSED',
+						label: 'Always collapsed',
+						desc: 'Always hide reasoning content'
+					}
+				]}
+				onchange={(value) => handleThinkingBlockDefaultChange(value as ThinkingBlockDefault)}
+			/>
+		</section>
+
+		<section class="settings-section">
+			<h2 class="section-label">Chat behavior</h2>
+			<p class="section-description">Configure automatic features in the chat experience.</p>
+			<label class="toggle-row">
+				<input
+					type="checkbox"
+					class="toggle-input"
+					checked={prefs.autoTitleEnabled ?? true}
+					onchange={handleAutoTitleChange}
+				/>
+				<span class="toggle-switch"></span>
+				<span class="toggle-content">
+					<span class="toggle-label">Auto-title conversations</span>
+					<span class="toggle-desc">Automatically generate a title based on the first message</span>
+				</span>
+			</label>
+			<label class="toggle-row">
+				<input
+					type="checkbox"
+					class="toggle-input"
+					checked={prefs.autoScrollEnabled ?? true}
+					onchange={handleAutoScrollChange}
+				/>
+				<span class="toggle-switch"></span>
+				<span class="toggle-content">
+					<span class="toggle-label">Auto-scroll to new messages</span>
+					<span class="toggle-desc">Automatically scroll down as new content streams in</span>
+				</span>
+			</label>
+			<label class="toggle-row">
+				<input
+					type="checkbox"
+					class="toggle-input"
+					checked={prefs.notificationSound ?? false}
+					onchange={handleNotificationSoundChange}
+				/>
+				<span class="toggle-switch"></span>
+				<span class="toggle-content">
+					<span class="toggle-label">Notification sound</span>
+					<span class="toggle-desc">Play a sound when a response finishes generating</span>
+				</span>
+			</label>
+		</section>
+
 		<div class="reset-section">
 			<button type="button" class="reset-link" onclick={handleReset}>Reset to defaults</button>
 		</div>
@@ -389,7 +551,6 @@
 	.char-counter.near-limit {
 		color: var(--color-feedback-warning-fg);
 	}
-
 
 	.language-input {
 		max-width: 200px;

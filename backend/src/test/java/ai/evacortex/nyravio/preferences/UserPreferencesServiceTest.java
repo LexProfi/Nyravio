@@ -61,6 +61,26 @@ class UserPreferencesServiceTest {
         return new UserPreferences(TENANT, USER_ID);
     }
 
+    private UserPreferences updatePrefs(String customInstructions, Verbosity verbosity,
+                                        Formality formality, CodeStyle codeStyle, String language,
+                                        Boolean autoRoutingEnabled, String personalDefaultModelId,
+                                        boolean ciProvided, boolean verbosityProvided,
+                                        boolean formalityProvided, boolean codeStyleProvided,
+                                        boolean languageProvided, boolean autoRoutingProvided,
+                                        boolean personalDefaultProvided) {
+        return service.updatePreferences(TENANT, USER_ID,
+                customInstructions, verbosity, formality, codeStyle, language,
+                autoRoutingEnabled, personalDefaultModelId,
+                null, null, null, null, null, null, null,
+                null, null, null,
+                null,
+                ciProvided, verbosityProvided, formalityProvided, codeStyleProvided,
+                languageProvided, autoRoutingProvided, personalDefaultProvided,
+                false, false, false, false, false, false, false,
+                false, false, false,
+                false);
+    }
+
     @Nested
     class GetPreferences {
 
@@ -94,8 +114,7 @@ class UserPreferencesServiceTest {
             when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
             when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            UserPreferences result = service.updatePreferences(
-                    TENANT, USER_ID,
+            UserPreferences result = updatePrefs(
                     "Be concise", Verbosity.CONCISE, null, null, null,
                     null, null,
                     true, true, false, false, false, false, false);
@@ -114,8 +133,7 @@ class UserPreferencesServiceTest {
             when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.of(existing));
             when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            UserPreferences result = service.updatePreferences(
-                    TENANT, USER_ID,
+            UserPreferences result = updatePrefs(
                     null, null, Formality.FORMAL, null, null,
                     null, null,
                     false, false, true, false, false, false, false);
@@ -132,8 +150,7 @@ class UserPreferencesServiceTest {
             when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.of(existing));
             when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            UserPreferences result = service.updatePreferences(
-                    TENANT, USER_ID,
+            UserPreferences result = updatePrefs(
                     null, null, null, null, null,
                     null, null,
                     true, false, false, false, false, false, false);
@@ -145,8 +162,7 @@ class UserPreferencesServiceTest {
         void rejectsCustomInstructionsExceedingMaxLength() {
             String tooLong = "x".repeat(2001);
 
-            assertThatThrownBy(() -> service.updatePreferences(
-                    TENANT, USER_ID,
+            assertThatThrownBy(() -> updatePrefs(
                     tooLong, null, null, null, null,
                     null, null,
                     true, false, false, false, false, false, false))
@@ -161,8 +177,7 @@ class UserPreferencesServiceTest {
             when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
             when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            UserPreferences result = service.updatePreferences(
-                    TENANT, USER_ID,
+            UserPreferences result = updatePrefs(
                     exact, null, null, null, null,
                     null, null,
                     true, false, false, false, false, false, false);
@@ -172,8 +187,7 @@ class UserPreferencesServiceTest {
 
         @Test
         void rejectsInvalidLanguageTag() {
-            assertThatThrownBy(() -> service.updatePreferences(
-                    TENANT, USER_ID,
+            assertThatThrownBy(() -> updatePrefs(
                     null, null, null, null, "not a valid tag!!!",
                     null, null,
                     false, false, false, false, true, false, false))
@@ -187,8 +201,7 @@ class UserPreferencesServiceTest {
             when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
             when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            UserPreferences result = service.updatePreferences(
-                    TENANT, USER_ID,
+            UserPreferences result = updatePrefs(
                     null, null, null, null, "ru",
                     null, null,
                     false, false, false, false, true, false, false);
@@ -201,8 +214,7 @@ class UserPreferencesServiceTest {
             when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
             when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            UserPreferences result = service.updatePreferences(
-                    TENANT, USER_ID,
+            UserPreferences result = updatePrefs(
                     null, null, null, null, "en-GB",
                     null, null,
                     false, false, false, false, true, false, false);
@@ -215,8 +227,7 @@ class UserPreferencesServiceTest {
             when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
             when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            UserPreferences result = service.updatePreferences(
-                    TENANT, USER_ID,
+            UserPreferences result = updatePrefs(
                     "My instructions", Verbosity.DETAILED, Formality.FORMAL,
                     CodeStyle.MINIMAL, "ja",
                     null, null,
@@ -234,8 +245,7 @@ class UserPreferencesServiceTest {
             when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
             when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            UserPreferences result = service.updatePreferences(
-                    TENANT, USER_ID,
+            UserPreferences result = updatePrefs(
                     null, null, null, null, null,
                     true, null,
                     false, false, false, false, false, true, false);
@@ -249,8 +259,7 @@ class UserPreferencesServiceTest {
             when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
             when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            UserPreferences result = service.updatePreferences(
-                    TENANT, USER_ID,
+            UserPreferences result = updatePrefs(
                     null, null, null, null, null,
                     null, "gpt-4o",
                     false, false, false, false, false, false, true);
@@ -264,8 +273,7 @@ class UserPreferencesServiceTest {
             when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
             when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            UserPreferences result = service.updatePreferences(
-                    TENANT, USER_ID,
+            UserPreferences result = updatePrefs(
                     null, null, null, null, null,
                     false, "claude-sonnet",
                     false, false, false, false, false, true, true);
@@ -282,8 +290,7 @@ class UserPreferencesServiceTest {
             when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.of(existing));
             when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            UserPreferences result = service.updatePreferences(
-                    TENANT, USER_ID,
+            UserPreferences result = updatePrefs(
                     null, null, null, null, null,
                     null, null,
                     false, false, false, false, false, false, true);
@@ -300,8 +307,7 @@ class UserPreferencesServiceTest {
             when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.of(existing));
             when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            UserPreferences result = service.updatePreferences(
-                    TENANT, USER_ID,
+            UserPreferences result = updatePrefs(
                     "new instructions", null, null, null, null,
                     null, null,
                     true, false, false, false, false, false, false);
@@ -312,12 +318,277 @@ class UserPreferencesServiceTest {
         }
 
         @Test
-        void setsAllFieldsIncludingModelPreferences() {
+        void setsSendBehavior() {
             when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
             when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
             UserPreferences result = service.updatePreferences(
                     TENANT, USER_ID,
+                    null, null, null, null, null,
+                    null, null,
+                    SendBehavior.MODIFIER_SENDS, null, null, null, null, null, null,
+                    null, null, null,
+                    null,
+                    false, false, false, false, false, false, false,
+                    true, false, false, false, false, false, false,
+                    false, false, false,
+                    false);
+
+            assertThat(result.getSendBehavior()).isEqualTo(SendBehavior.MODIFIER_SENDS);
+        }
+
+        @Test
+        void setsMessageFontSize() {
+            when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
+            when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserPreferences result = service.updatePreferences(
+                    TENANT, USER_ID,
+                    null, null, null, null, null,
+                    null, null,
+                    null, MessageFontSize.LARGE, null, null, null, null, null,
+                    null, null, null,
+                    null,
+                    false, false, false, false, false, false, false,
+                    false, true, false, false, false, false, false,
+                    false, false, false,
+                    false);
+
+            assertThat(result.getMessageFontSize()).isEqualTo(MessageFontSize.LARGE);
+        }
+
+        @Test
+        void setsCodeBlockTheme() {
+            when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
+            when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserPreferences result = service.updatePreferences(
+                    TENANT, USER_ID,
+                    null, null, null, null, null,
+                    null, null,
+                    null, null, CodeBlockTheme.DARK, null, null, null, null,
+                    null, null, null,
+                    null,
+                    false, false, false, false, false, false, false,
+                    false, false, true, false, false, false, false,
+                    false, false, false,
+                    false);
+
+            assertThat(result.getCodeBlockTheme()).isEqualTo(CodeBlockTheme.DARK);
+        }
+
+        @Test
+        void setsAutoTitleEnabled() {
+            when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
+            when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserPreferences result = service.updatePreferences(
+                    TENANT, USER_ID,
+                    null, null, null, null, null,
+                    null, null,
+                    null, null, null, true, null, null, null,
+                    null, null, null,
+                    null,
+                    false, false, false, false, false, false, false,
+                    false, false, false, true, false, false, false,
+                    false, false, false,
+                    false);
+
+            assertThat(result.getAutoTitleEnabled()).isTrue();
+        }
+
+        @Test
+        void setsAutoScrollEnabled() {
+            when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
+            when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserPreferences result = service.updatePreferences(
+                    TENANT, USER_ID,
+                    null, null, null, null, null,
+                    null, null,
+                    null, null, null, null, false, null, null,
+                    null, null, null,
+                    null,
+                    false, false, false, false, false, false, false,
+                    false, false, false, false, true, false, false,
+                    false, false, false,
+                    false);
+
+            assertThat(result.getAutoScrollEnabled()).isFalse();
+        }
+
+        @Test
+        void setsNotificationSound() {
+            when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
+            when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserPreferences result = service.updatePreferences(
+                    TENANT, USER_ID,
+                    null, null, null, null, null,
+                    null, null,
+                    null, null, null, null, null, true, null,
+                    null, null, null,
+                    null,
+                    false, false, false, false, false, false, false,
+                    false, false, false, false, false, true, false,
+                    false, false, false,
+                    false);
+
+            assertThat(result.getNotificationSound()).isTrue();
+        }
+
+        @Test
+        void setsThinkingBlockDefault() {
+            when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
+            when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserPreferences result = service.updatePreferences(
+                    TENANT, USER_ID,
+                    null, null, null, null, null,
+                    null, null,
+                    null, null, null, null, null, null, ThinkingBlockDefault.ALWAYS_EXPANDED,
+                    null, null, null,
+                    null,
+                    false, false, false, false, false, false, false,
+                    false, false, false, false, false, false, true,
+                    false, false, false,
+                    false);
+
+            assertThat(result.getThinkingBlockDefault()).isEqualTo(ThinkingBlockDefault.ALWAYS_EXPANDED);
+        }
+
+        @Test
+        void setsAllChatPreferencesSimultaneously() {
+            when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
+            when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserPreferences result = service.updatePreferences(
+                    TENANT, USER_ID,
+                    null, null, null, null, null,
+                    null, null,
+                    SendBehavior.ENTER_SENDS, MessageFontSize.MEDIUM, CodeBlockTheme.AUTO,
+                    true, true, false, ThinkingBlockDefault.ALWAYS_COLLAPSED,
+                    null, null, null,
+                    null,
+                    false, false, false, false, false, false, false,
+                    true, true, true, true, true, true, true,
+                    false, false, false,
+                    false);
+
+            assertThat(result.getSendBehavior()).isEqualTo(SendBehavior.ENTER_SENDS);
+            assertThat(result.getMessageFontSize()).isEqualTo(MessageFontSize.MEDIUM);
+            assertThat(result.getCodeBlockTheme()).isEqualTo(CodeBlockTheme.AUTO);
+            assertThat(result.getAutoTitleEnabled()).isTrue();
+            assertThat(result.getAutoScrollEnabled()).isTrue();
+            assertThat(result.getNotificationSound()).isFalse();
+            assertThat(result.getThinkingBlockDefault()).isEqualTo(ThinkingBlockDefault.ALWAYS_COLLAPSED);
+        }
+
+        @Test
+        void setsNotifySharedConversation() {
+            when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
+            when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserPreferences result = service.updatePreferences(
+                    TENANT, USER_ID,
+                    null, null, null, null, null,
+                    null, null,
+                    null, null, null, null, null, null, null,
+                    true, null, null,
+                    null,
+                    false, false, false, false, false, false, false,
+                    false, false, false, false, false, false, false,
+                    true, false, false,
+                    false);
+
+            assertThat(result.getNotifySharedConversation()).isTrue();
+        }
+
+        @Test
+        void setsNotifySystemAnnouncements() {
+            when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
+            when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserPreferences result = service.updatePreferences(
+                    TENANT, USER_ID,
+                    null, null, null, null, null,
+                    null, null,
+                    null, null, null, null, null, null, null,
+                    null, false, null,
+                    null,
+                    false, false, false, false, false, false, false,
+                    false, false, false, false, false, false, false,
+                    false, true, false,
+                    false);
+
+            assertThat(result.getNotifySystemAnnouncements()).isFalse();
+        }
+
+        @Test
+        void setsNotifyQuotaWarnings() {
+            when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
+            when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserPreferences result = service.updatePreferences(
+                    TENANT, USER_ID,
+                    null, null, null, null, null,
+                    null, null,
+                    null, null, null, null, null, null, null,
+                    null, null, true,
+                    null,
+                    false, false, false, false, false, false, false,
+                    false, false, false, false, false, false, false,
+                    false, false, true,
+                    false);
+
+            assertThat(result.getNotifyQuotaWarnings()).isTrue();
+        }
+
+        @Test
+        void preservesNotificationPrefsWhenNotProvided() {
+            UserPreferences existing = makePrefs();
+            existing.setNotifySharedConversation(true);
+            existing.setNotifySystemAnnouncements(false);
+            existing.setNotifyQuotaWarnings(true);
+            when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.of(existing));
+            when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserPreferences result = updatePrefs(
+                    "new instructions", null, null, null, null,
+                    null, null,
+                    true, false, false, false, false, false, false);
+
+            assertThat(result.getNotifySharedConversation()).isTrue();
+            assertThat(result.getNotifySystemAnnouncements()).isFalse();
+            assertThat(result.getNotifyQuotaWarnings()).isTrue();
+        }
+
+        @Test
+        void preservesChatPreferencesWhenNotProvided() {
+            UserPreferences existing = makePrefs();
+            existing.setSendBehavior(SendBehavior.MODIFIER_SENDS);
+            existing.setMessageFontSize(MessageFontSize.LARGE);
+            existing.setNotificationSound(true);
+            when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.of(existing));
+            when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserPreferences result = updatePrefs(
+                    "new instructions", null, null, null, null,
+                    null, null,
+                    true, false, false, false, false, false, false);
+
+            assertThat(result.getCustomInstructions()).isEqualTo("new instructions");
+            assertThat(result.getSendBehavior()).isEqualTo(SendBehavior.MODIFIER_SENDS);
+            assertThat(result.getMessageFontSize()).isEqualTo(MessageFontSize.LARGE);
+            assertThat(result.getNotificationSound()).isTrue();
+        }
+
+        @Test
+        void setsAllFieldsIncludingModelPreferences() {
+            when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
+            when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserPreferences result = updatePrefs(
                     "Full config", Verbosity.DETAILED, Formality.FORMAL,
                     CodeStyle.VERBOSE, "en",
                     false, "gpt-4o",
@@ -337,8 +608,7 @@ class UserPreferencesServiceTest {
             when(repository.findByTenantIdAndUserId(TENANT, USER_ID)).thenReturn(Optional.empty());
             when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            service.updatePreferences(
-                    TENANT, USER_ID,
+            updatePrefs(
                     "test", null, null, null, null,
                     null, null,
                     true, false, false, false, false, false, false);
@@ -559,8 +829,7 @@ class UserPreferencesServiceTest {
                     .thenReturn(Optional.of(config));
 
             String tooLong = "x".repeat(101);
-            assertThatThrownBy(() -> service.updatePreferences(
-                    TENANT, USER_ID,
+            assertThatThrownBy(() -> updatePrefs(
                     tooLong, null, null, null, null,
                     null, null,
                     true, false, false, false, false, false, false))
@@ -722,6 +991,76 @@ class UserPreferencesServiceTest {
             UserPreferences prefs = makePrefs();
             prefs.setPersonalDefaultModelId("   ");
             assertThat(prefs.isEmpty()).isTrue();
+        }
+
+        @Test
+        void isNotEmptyWithSendBehavior() {
+            UserPreferences prefs = makePrefs();
+            prefs.setSendBehavior(SendBehavior.ENTER_SENDS);
+            assertThat(prefs.isEmpty()).isFalse();
+        }
+
+        @Test
+        void isNotEmptyWithMessageFontSize() {
+            UserPreferences prefs = makePrefs();
+            prefs.setMessageFontSize(MessageFontSize.LARGE);
+            assertThat(prefs.isEmpty()).isFalse();
+        }
+
+        @Test
+        void isNotEmptyWithCodeBlockTheme() {
+            UserPreferences prefs = makePrefs();
+            prefs.setCodeBlockTheme(CodeBlockTheme.DARK);
+            assertThat(prefs.isEmpty()).isFalse();
+        }
+
+        @Test
+        void isNotEmptyWithAutoTitleEnabled() {
+            UserPreferences prefs = makePrefs();
+            prefs.setAutoTitleEnabled(true);
+            assertThat(prefs.isEmpty()).isFalse();
+        }
+
+        @Test
+        void isNotEmptyWithAutoScrollEnabled() {
+            UserPreferences prefs = makePrefs();
+            prefs.setAutoScrollEnabled(false);
+            assertThat(prefs.isEmpty()).isFalse();
+        }
+
+        @Test
+        void isNotEmptyWithNotificationSound() {
+            UserPreferences prefs = makePrefs();
+            prefs.setNotificationSound(true);
+            assertThat(prefs.isEmpty()).isFalse();
+        }
+
+        @Test
+        void isNotEmptyWithThinkingBlockDefault() {
+            UserPreferences prefs = makePrefs();
+            prefs.setThinkingBlockDefault(ThinkingBlockDefault.AUTO_COLLAPSE);
+            assertThat(prefs.isEmpty()).isFalse();
+        }
+
+        @Test
+        void isNotEmptyWithNotifySharedConversation() {
+            UserPreferences prefs = makePrefs();
+            prefs.setNotifySharedConversation(true);
+            assertThat(prefs.isEmpty()).isFalse();
+        }
+
+        @Test
+        void isNotEmptyWithNotifySystemAnnouncements() {
+            UserPreferences prefs = makePrefs();
+            prefs.setNotifySystemAnnouncements(false);
+            assertThat(prefs.isEmpty()).isFalse();
+        }
+
+        @Test
+        void isNotEmptyWithNotifyQuotaWarnings() {
+            UserPreferences prefs = makePrefs();
+            prefs.setNotifyQuotaWarnings(true);
+            assertThat(prefs.isEmpty()).isFalse();
         }
 
         @Test

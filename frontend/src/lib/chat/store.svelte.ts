@@ -14,8 +14,8 @@
  */
 
 import { SvelteMap } from 'svelte/reactivity';
-import { api } from '#lib/api/client.ts';
-import { HttpError, RateLimitError } from '#lib/api/types.ts';
+import { api, getApiBaseUrl, getAuthHeaders } from '#lib/api/client.ts';
+import { HttpError, RateLimitError, NetworkError } from '#lib/api/types.ts';
 import { modelStore } from '#lib/model/store.svelte.ts';
 import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
 import { uploadStore } from '#lib/upload/store.svelte.ts';
@@ -59,6 +59,8 @@ let activeTaskId: string | null = $state(null);
 let activeTaskState: string | null = $state(null);
 let taskSteps: TaskStepInfo[] = $state([]);
 let followUpSuggestions: string[] = $state([]);
+let streamingModelId: string | null = $state(null);
+let memoryRecalledCount: number = $state(0);
 let abortController: AbortController | null = null;
 let activeManagedRequestId: string | null = null;
 let activeManagedThreadId: string | null = null;
@@ -301,6 +303,8 @@ async function sendMessage(
 	streamingContent = '';
 	streamingThinking = '';
 	streamingToolCalls = [];
+	streamingModelId = null;
+	memoryRecalledCount = 0;
 	lastUsage = null;
 	streamingError = null;
 	isStreaming = true;
@@ -372,6 +376,7 @@ async function sendMessage(
 		},
 		onModelResolved(modelId: string) {
 			modelStore.setAutoResolvedModel(modelId);
+			streamingModelId = modelId;
 		},
 		onThinking(text: string) {
 			streamingThinking += text;
@@ -392,6 +397,11 @@ async function sendMessage(
 				tc.status = 'completed';
 				tc.completedAt = Date.now();
 				streamingToolCalls = [...streamingToolCalls];
+			}
+		},
+		onMemoryEvent(event) {
+			if (event.type === 'recalled') {
+				memoryRecalledCount = event.count;
 			}
 		},
 		onApprovalRequired(request) {
@@ -603,6 +613,41 @@ async function deleteThread(threadId: string): Promise<void> {
 	}
 }
 
+async function exportThread(threadId: string): Promise<void> {
+	const url = `${getApiBaseUrl()}/api/threads/${encodeURIComponent(threadId)}/export`;
+	const headers = getAuthHeaders();
+	let response: Response;
+	try {
+		response = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
+	} catch (err) {
+		if (err instanceof DOMException && err.name === 'TimeoutError') {
+			throw new NetworkError('Export timed out');
+		}
+		throw new NetworkError('Export failed');
+	}
+	if (!response.ok) {
+		throw new HttpError(response.status, {
+			status: response.status,
+			message: response.statusText
+		});
+	}
+	const blob = await response.blob();
+	const disposition = response.headers.get('Content-Disposition');
+	let filename = 'conversation.md';
+	if (disposition) {
+		const match = disposition.match(/filename\*?=(?:UTF-8'')?["']?([^"';\n]+)/i);
+		if (match) filename = decodeURIComponent(match[1]);
+	}
+	const objectUrl = URL.createObjectURL(blob);
+	const anchor = document.createElement('a');
+	anchor.href = objectUrl;
+	anchor.download = filename;
+	document.body.appendChild(anchor);
+	anchor.click();
+	document.body.removeChild(anchor);
+	URL.revokeObjectURL(objectUrl);
+}
+
 async function shareThread(threadId: string): Promise<string> {
 	const result = await api.post<{ shareId: string }>(`/api/threads/${threadId}/share`);
 	threads = threads.map((t) => (t.id === threadId ? { ...t, shareId: result.shareId } : t));
@@ -656,6 +701,20 @@ function recentThreads(): ThreadSummary[] {
 	return threads.filter((t) => !t.pinned);
 }
 
+async function fetchSiblings(threadId: string, messageId: string): Promise<ChatMessage[]> {
+	const response = await api.get<ChatMessage[]>(
+		`/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}/siblings`
+	);
+	return response.map((m) => ({
+		...m,
+		role: (m.role as string).toLowerCase() as ChatMessage['role']
+	}));
+}
+
+async function switchToBranch(threadId: string): Promise<void> {
+	await loadMessages(threadId, true);
+}
+
 async function regenerateFrom(messageId: string): Promise<void> {
 	if (isStreaming) throw new Error('A message is already being streamed');
 	const threadId = activeThreadId;
@@ -703,6 +762,8 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	streamingContent = '';
 	streamingThinking = '';
 	streamingToolCalls = [];
+	streamingModelId = null;
+	memoryRecalledCount = 0;
 	lastUsage = null;
 	streamingError = null;
 	isStreaming = true;
@@ -761,6 +822,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 		},
 		onModelResolved(modelId: string) {
 			modelStore.setAutoResolvedModel(modelId);
+			streamingModelId = modelId;
 		},
 		onThinking(text: string) {
 			streamingThinking += text;
@@ -1132,6 +1194,12 @@ export const chatStore = {
 	get streamingToolCalls(): ToolCallInfo[] {
 		return streamingToolCalls;
 	},
+	get streamingModelId(): string | null {
+		return streamingModelId;
+	},
+	get memoryRecalledCount(): number {
+		return memoryRecalledCount;
+	},
 	get lastUsage(): UsageInfo | null {
 		return lastUsage;
 	},
@@ -1181,6 +1249,8 @@ export const chatStore = {
 	sendMessage,
 	regenerateFrom,
 	editAndResend,
+	fetchSiblings,
+	switchToBranch,
 	stopStreaming,
 	clearStreamingError,
 	retryLastMessage,
@@ -1188,6 +1258,7 @@ export const chatStore = {
 	togglePinThread,
 	archiveThread,
 	deleteThread,
+	exportThread,
 	shareThread,
 	revokeShare,
 	loadArchivedThreads,

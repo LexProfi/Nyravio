@@ -205,7 +205,8 @@ describe('dispatchChunk', () => {
 	it('treats provider content filtering as a failed generation', () => {
 		const cb = makeCallbacks();
 		const result = dispatchChunk(
-			{ choices: [{ delta: {}, index: 0, finish_reason: 'content_filter' }] }, cb
+			{ choices: [{ delta: {}, index: 0, finish_reason: 'content_filter' }] },
+			cb
 		);
 		expect(result).toBe(false);
 		expect(cb.finishReasons).toEqual([]);
@@ -359,6 +360,58 @@ describe('dispatchChunk', () => {
 				tool_call_id: 'call_xyz',
 				content: 'some result'
 			}
+		};
+		const result = dispatchChunk(chunk, cb);
+		expect(result).toBe(true);
+		expect(cb.errors).toHaveLength(0);
+	});
+
+	it('dispatches memory recalled event to onMemoryEvent callback', () => {
+		const cb = makeCallbacks();
+		const events: Array<{ type: string; count: number }> = [];
+		cb.onMemoryEvent = (event) => {
+			events.push(event);
+		};
+
+		const chunk: StreamChunk = {
+			memory: {
+				type: 'recalled',
+				count: 5,
+				summary: undefined
+			}
+		};
+		const result = dispatchChunk(chunk, cb);
+		expect(result).toBe(true);
+		expect(events).toHaveLength(1);
+		expect(events[0].type).toBe('recalled');
+		expect(events[0].count).toBe(5);
+	});
+
+	it('dispatches memory stored event to onMemoryEvent callback', () => {
+		const cb = makeCallbacks();
+		const events: Array<{ type: string; count: number; summary?: string }> = [];
+		cb.onMemoryEvent = (event) => {
+			events.push(event);
+		};
+
+		const chunk: StreamChunk = {
+			memory: {
+				type: 'stored',
+				count: 1,
+				summary: 'User prefers dark mode'
+			}
+		};
+		const result = dispatchChunk(chunk, cb);
+		expect(result).toBe(true);
+		expect(events).toHaveLength(1);
+		expect(events[0].summary).toBe('User prefers dark mode');
+	});
+
+	it('ignores memory event when onMemoryEvent callback is not provided', () => {
+		const cb = makeCallbacks();
+
+		const chunk: StreamChunk = {
+			memory: { type: 'recalled', count: 3 }
 		};
 		const result = dispatchChunk(chunk, cb);
 		expect(result).toBe(true);

@@ -91,7 +91,8 @@ describe('authService', () => {
 		expect(authService.user).toEqual({
 			id: 'user-1',
 			displayName: 'Test User',
-			role: 'user'
+			role: 'user',
+			avatarUrl: null
 		});
 		expect(result).toEqual(loginResp);
 		expect(storage.get('nyravio_rt')).toBe('rt-token-123');

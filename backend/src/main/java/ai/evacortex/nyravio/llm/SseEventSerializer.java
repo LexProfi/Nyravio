@@ -76,6 +76,8 @@ public class SseEventSerializer {
                     serializeTaskStateChange(taskStateChange);
             case StreamEvent.IterationComplete iterComplete ->
                     serializeIterationComplete(iterComplete);
+            case StreamEvent.MemoryEvent memoryEvent ->
+                    serializeMemoryEvent(memoryEvent);
         };
     }
 
@@ -329,6 +331,17 @@ public class SseEventSerializer {
         ObjectNode iter = root.putObject("iteration");
         iter.put("number", event.iteration());
         iter.put("completed", true);
+        return root.toString();
+    }
+
+    private String serializeMemoryEvent(StreamEvent.MemoryEvent event) {
+        ObjectNode root = objectMapper.createObjectNode();
+        ObjectNode memory = root.putObject("memory");
+        memory.put("type", event.type().name().toLowerCase(Locale.ROOT));
+        memory.put("count", event.count());
+        if (event.summary() != null) {
+            memory.put("summary", event.summary());
+        }
         return root.toString();
     }
 

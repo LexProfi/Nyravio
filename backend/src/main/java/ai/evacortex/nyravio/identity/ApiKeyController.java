@@ -23,7 +23,10 @@ import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
+import java.time.Instant;
+import java.util.Map;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -44,6 +47,25 @@ public class ApiKeyController {
         this.reauthService = reauthService;
         this.userRepository = userRepository;
         this.auditService = auditService;
+    }
+
+    @GetMapping
+    public ResponseEntity<Map<String, Object>> getApiKeyStatus(HttpServletRequest httpRequest) {
+        TokenClaims claims = requireClaims(httpRequest);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        User user = userRepository.findById(claims.subject()).orElse(null);
+        if (user == null || !claims.tenantId().equals(user.getTenantId())) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        boolean hasKey = user.getApiKeyHash() != null;
+        Instant expiresAt = user.getApiKeyExpiresAt();
+        boolean expired = hasKey && expiresAt != null && expiresAt.isBefore(Instant.now());
+        return ResponseEntity.ok(Map.of(
+                "hasKey", hasKey,
+                "expiresAt", expiresAt != null ? expiresAt.toString() : "",
+                "expired", expired));
     }
 
     @PostMapping

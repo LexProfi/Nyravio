@@ -15,7 +15,7 @@
 
 import { getAuthHeaders, attemptRefresh } from '#lib/api/client.ts';
 import { HttpError, RateLimitError, type ApiError } from '#lib/api/types.ts';
-import type { CompletionRequest, StreamChunk } from './types.ts';
+import type { CompletionRequest, StreamChunk, MemoryEventInfo } from './types.ts';
 
 export interface StreamCallbacks {
 	onContent(text: string): void;
@@ -67,6 +67,7 @@ export interface StreamCallbacks {
 		totalDurationMs?: number;
 	}): void;
 	onToolResult?(toolCallId: string, content: string): void;
+	onMemoryEvent?(event: MemoryEventInfo): void;
 }
 
 const COMPLETION_ENDPOINT = '/api/v1/chat/completions';
@@ -161,6 +162,15 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 
 	if (chunk.tool_result && callbacks.onToolResult) {
 		callbacks.onToolResult(chunk.tool_result.tool_call_id, chunk.tool_result.content);
+		return true;
+	}
+
+	if (chunk.memory && callbacks.onMemoryEvent) {
+		callbacks.onMemoryEvent({
+			type: chunk.memory.type,
+			count: chunk.memory.count,
+			summary: chunk.memory.summary
+		});
 		return true;
 	}
 

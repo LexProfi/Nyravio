@@ -69,6 +69,17 @@ public class UserPreferencesController {
         boolean languageProvided = body.has("preferredResponseLanguage");
         boolean autoRoutingProvided = body.has("autoRoutingEnabled");
         boolean personalDefaultProvided = body.has("personalDefaultModelId");
+        boolean sendBehaviorProvided = body.has("sendBehavior");
+        boolean messageFontSizeProvided = body.has("messageFontSize");
+        boolean codeBlockThemeProvided = body.has("codeBlockTheme");
+        boolean autoTitleProvided = body.has("autoTitleEnabled");
+        boolean autoScrollProvided = body.has("autoScrollEnabled");
+        boolean notificationSoundProvided = body.has("notificationSound");
+        boolean thinkingBlockDefaultProvided = body.has("thinkingBlockDefault");
+        boolean notifySharedConversationProvided = body.has("notifySharedConversation");
+        boolean notifySystemAnnouncementsProvided = body.has("notifySystemAnnouncements");
+        boolean notifyQuotaWarningsProvided = body.has("notifyQuotaWarnings");
+        boolean customKeybindingsProvided = body.has("customKeybindings");
 
         String customInstructions = ciProvided ? nodeToString(body.get("customInstructions")) : null;
         Verbosity verbosity = verbosityProvided ? parseEnum(Verbosity.class, body.get("verbosity")) : null;
@@ -77,13 +88,35 @@ public class UserPreferencesController {
         String language = languageProvided ? nodeToString(body.get("preferredResponseLanguage")) : null;
         Boolean autoRoutingEnabled = autoRoutingProvided ? nodeToBoolean(body.get("autoRoutingEnabled")) : null;
         String personalDefaultModelId = personalDefaultProvided ? nodeToString(body.get("personalDefaultModelId")) : null;
+        SendBehavior sendBehavior = sendBehaviorProvided ? parseEnum(SendBehavior.class, body.get("sendBehavior")) : null;
+        MessageFontSize messageFontSize = messageFontSizeProvided ? parseEnum(MessageFontSize.class, body.get("messageFontSize")) : null;
+        CodeBlockTheme codeBlockTheme = codeBlockThemeProvided ? parseEnum(CodeBlockTheme.class, body.get("codeBlockTheme")) : null;
+        Boolean autoTitleEnabled = autoTitleProvided ? nodeToBoolean(body.get("autoTitleEnabled")) : null;
+        Boolean autoScrollEnabled = autoScrollProvided ? nodeToBoolean(body.get("autoScrollEnabled")) : null;
+        Boolean notificationSound = notificationSoundProvided ? nodeToBoolean(body.get("notificationSound")) : null;
+        ThinkingBlockDefault thinkingBlockDefault = thinkingBlockDefaultProvided ? parseEnum(ThinkingBlockDefault.class, body.get("thinkingBlockDefault")) : null;
+        Boolean notifySharedConversation = notifySharedConversationProvided ? nodeToBoolean(body.get("notifySharedConversation")) : null;
+        Boolean notifySystemAnnouncements = notifySystemAnnouncementsProvided ? nodeToBoolean(body.get("notifySystemAnnouncements")) : null;
+        Boolean notifyQuotaWarnings = notifyQuotaWarningsProvided ? nodeToBoolean(body.get("notifyQuotaWarnings")) : null;
+        String customKeybindings = customKeybindingsProvided ? nodeToString(body.get("customKeybindings")) : null;
 
         UserPreferences saved = preferencesService.updatePreferences(
                 claims.tenantId(), claims.subject(),
                 customInstructions, verbosity, formality, codeStyle, language,
                 autoRoutingEnabled, personalDefaultModelId,
+                sendBehavior, messageFontSize, codeBlockTheme,
+                autoTitleEnabled, autoScrollEnabled, notificationSound,
+                thinkingBlockDefault,
+                notifySharedConversation, notifySystemAnnouncements, notifyQuotaWarnings,
+                customKeybindings,
                 ciProvided, verbosityProvided, formalityProvided, codeStyleProvided, languageProvided,
-                autoRoutingProvided, personalDefaultProvided);
+                autoRoutingProvided, personalDefaultProvided,
+                sendBehaviorProvided, messageFontSizeProvided, codeBlockThemeProvided,
+                autoTitleProvided, autoScrollProvided, notificationSoundProvided,
+                thinkingBlockDefaultProvided,
+                notifySharedConversationProvided, notifySystemAnnouncementsProvided,
+                notifyQuotaWarningsProvided,
+                customKeybindingsProvided);
 
         int maxLength = preferencesService.resolveMaxCustomInstructionsLength(claims.tenantId());
         return ResponseEntity.ok(UserPreferencesResponse.from(saved, maxLength));

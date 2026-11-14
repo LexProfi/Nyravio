@@ -15,8 +15,10 @@
 <script lang="ts">
 	import type { ChatMessage as ChatMessageType, ToolCallInfo } from '#lib/chat/types.ts';
 	import type { ApprovalRequest, TrustLevel } from '#lib/personalToolServers/types.ts';
-	import { renderMarkdown } from '#lib/chat/markdown.ts';
+	import { renderMarkdown, ensureKatexLoaded } from '#lib/chat/markdown.ts';
 	import { highlightHtmlText, countTextMatches, MIN_QUERY_LENGTH } from '#lib/chat/highlight.ts';
+	import { extractWebSources } from '#lib/chat/citations.ts';
+	import { api } from '#lib/api/client.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
 	import { formatTimestamp } from '#lib/utils/time.ts';
@@ -28,6 +30,12 @@
 	import ToolCallBlock from './ToolCallBlock.svelte';
 	import MessageActions from './MessageActions.svelte';
 	import MessageAttachmentCard from './MessageAttachmentCard.svelte';
+	import StatusIndicator from './StatusIndicator.svelte';
+	import BranchNavigation from './BranchNavigation.svelte';
+	import SourcePanel from './SourcePanel.svelte';
+	import InlineEditor from './InlineEditor.svelte';
+	import MemoryStoredIndicator from './MemoryStoredIndicator.svelte';
+	import MemoryRecalledBadge from './MemoryRecalledBadge.svelte';
 	import ArtifactReferenceCard from './artifact/ArtifactReferenceCard.svelte';
 
 	let {
@@ -49,7 +57,11 @@
 		onreject,
 		oncancelall,
 		onregenerateprompt = undefined,
-		onsuggestprompt = undefined
+		onsuggestprompt = undefined,
+		siblingIndex = -1,
+		siblingCount = 0,
+		onsiblingnavigate = undefined,
+		memoryRecalledCount = 0
 	}: {
 		message?: ChatMessageType;
 		isStreaming?: boolean;
@@ -70,7 +82,32 @@
 		oncancelall?: () => void;
 		onregenerateprompt?: (prompt: string) => void;
 		onsuggestprompt?: (prompt: string) => void;
+		siblingIndex?: number;
+		siblingCount?: number;
+		onsiblingnavigate?: (direction: 'previous' | 'next') => void;
+		memoryRecalledCount?: number;
 	} = $props();
+
+	let isEditingResponse = $state(false);
+	let editSaveError = $state('');
+
+	async function handleSaveResponseEdit(newContent: string) {
+		if (!message) return;
+		editSaveError = '';
+		try {
+			await api.patch(
+				`/api/threads/${encodeURIComponent(message.threadId)}/messages/${encodeURIComponent(message.id)}`,
+				{
+					content: newContent
+				}
+			);
+			message.content = newContent;
+			message.edited = true;
+			isEditingResponse = false;
+		} catch {
+			editSaveError = 'Failed to save edit';
+		}
+	}
 
 	const isUser = $derived(message?.role === 'user');
 	const displayContent = $derived(isStreaming ? streamingContent : (message?.content ?? ''));
@@ -78,11 +115,19 @@
 		isStreaming ? streamingThinking : (message?.thinkingContent ?? '')
 	);
 	const toolCalls = $derived(isStreaming ? streamingToolCalls : (message?.toolCalls ?? []));
+	const webSources = $derived(extractWebSources(toolCalls));
 	const attachments = $derived(message?.attachments ?? []);
 	const imageAttachments = $derived(attachments.filter((a) => isImageType(a.contentType)));
 	const fileAttachments = $derived(attachments.filter((a) => !isImageType(a.contentType)));
 
 	let imageUrls = $state<Record<string, string>>({});
+	let katexReady = $state(false);
+
+	$effect(() => {
+		ensureKatexLoaded().then((loaded) => {
+			if (loaded) katexReady = true;
+		});
+	});
 
 	$effect(() => {
 		const images = imageAttachments;
@@ -114,7 +159,11 @@
 		};
 	});
 
-	const parsed = $derived(renderMarkdown(displayContent));
+	// katexReady is read to force re-derive when KaTeX loads asynchronously
+	const parsed = $derived.by(() => {
+		void katexReady;
+		return renderMarkdown(displayContent);
+	});
 
 	interface Segment {
 		type: 'html' | 'code';
@@ -192,6 +241,12 @@
 			? formatTimestamp(message.createdAt, displaySettingsStore.timestampFormat)
 			: ''
 	);
+
+	const modelLabel = $derived.by(() => {
+		if (isUser || !message?.modelId) return null;
+		const model = modelStore.models.find((m) => m.id === message.modelId);
+		return model?.displayName ?? message.modelId;
+	});
 </script>
 
 <div class="chat-message" class:user={isUser} class:assistant={!isUser}>
@@ -215,25 +270,44 @@
 		</div>
 	{/if}
 
-	<!-- eslint-disable svelte/no-at-html-tags -- XSS-safe: all user input HTML-escaped in renderMarkdown -->
-	<div class="message-content">
-		{#each segments as segment, i (i)}
-			{#if segment.type === 'code' && segment.codeIndex !== undefined}
-				<CodeBlock
-					code={parsed.codeBlocks[segment.codeIndex].code}
-					language={parsed.codeBlocks[segment.codeIndex].language}
-					{searchQuery}
-					matchStartIndex={segment.codeMatchStart ?? 0}
-					{activeMatchIndex}
-				/>
-			{:else if segment.html}
-				{@html segment.html}
-			{/if}
-		{/each}
-		{#if isStreaming}
-			<span class="streaming-cursor" aria-hidden="true"></span>
+	{#if !isUser}
+		<MemoryStoredIndicator {toolCalls} />
+		<StatusIndicator {toolCalls} {isStreaming} />
+	{/if}
+
+	{#if isEditingResponse && message}
+		<InlineEditor
+			content={message.content}
+			onsave={handleSaveResponseEdit}
+			oncancel={() => {
+				isEditingResponse = false;
+				editSaveError = '';
+			}}
+		/>
+		{#if editSaveError}
+			<div class="edit-error" role="alert">{editSaveError}</div>
 		{/if}
-	</div>
+	{:else}
+		<!-- eslint-disable svelte/no-at-html-tags -- XSS-safe: all user input HTML-escaped in renderMarkdown -->
+		<div class="message-content">
+			{#each segments as segment, i (i)}
+				{#if segment.type === 'code' && segment.codeIndex !== undefined}
+					<CodeBlock
+						code={parsed.codeBlocks[segment.codeIndex].code}
+						language={parsed.codeBlocks[segment.codeIndex].language}
+						{searchQuery}
+						matchStartIndex={segment.codeMatchStart ?? 0}
+						{activeMatchIndex}
+					/>
+				{:else if segment.html}
+					{@html segment.html}
+				{/if}
+			{/each}
+			{#if isStreaming}
+				<span class="streaming-cursor" aria-hidden="true"></span>
+			{/if}
+		</div>
+	{/if}
 
 	{#if attachments.length > 0}
 		<div class="message-attachments">
@@ -272,8 +346,26 @@
 		</div>
 	{/if}
 
-	{#if timestamp || message?.edited}
+	{#if webSources.length > 0 && !isUser}
+		<SourcePanel sources={webSources} />
+	{/if}
+
+	{#if timestamp || message?.edited || modelLabel || siblingCount > 1 || memoryRecalledCount > 0}
 		<div class="message-meta">
+			{#if modelLabel}
+				<span class="model-badge" title={message?.modelId ?? ''}>{modelLabel}</span>
+			{/if}
+			{#if memoryRecalledCount > 0}
+				<MemoryRecalledBadge count={memoryRecalledCount} />
+			{/if}
+			{#if siblingCount > 1 && onsiblingnavigate}
+				<BranchNavigation
+					currentIndex={siblingIndex}
+					totalCount={siblingCount}
+					onprevious={() => onsiblingnavigate?.('previous')}
+					onnext={() => onsiblingnavigate?.('next')}
+				/>
+			{/if}
 			{#if timestamp}
 				<time class="message-time" datetime={message?.createdAt}>{timestamp}</time>
 			{/if}
@@ -293,6 +385,11 @@
 			feedback={message.feedback ?? null}
 			onregenerate={!isUser ? () => onregenerate?.(message.id) : undefined}
 			onedit={isUser ? (content) => onedit?.(message.id, content) : undefined}
+			oneditresponse={!isUser
+				? () => {
+						isEditingResponse = true;
+					}
+				: undefined}
 		/>
 	{/if}
 </div>
@@ -317,6 +414,12 @@
 		margin-left: auto;
 		background: var(--color-surface-elevated);
 		border-radius: var(--radius-lg);
+	}
+
+	.edit-error {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-error);
+		margin-top: var(--space-1);
 	}
 
 	.tool-calls-stack {
@@ -501,6 +604,15 @@
 		color: var(--color-text-tertiary);
 	}
 
+	.model-badge {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+		padding: var(--space-0_5) var(--space-1_5);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-sm);
+		font-weight: var(--font-weight-medium);
+	}
+
 	@media (prefers-reduced-motion: reduce) {
 		.streaming-cursor {
 			animation: none;
@@ -516,6 +628,40 @@
 	.message-content :global(.chat-search-match-active) {
 		background: var(--color-search-match-active-bg);
 		color: var(--color-search-match-active-fg);
+	}
+
+	.message-content :global(.citation-marker) {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 1.2em;
+		height: 1.2em;
+		padding: 0 3px;
+		margin: 0 1px;
+		border-radius: var(--radius-sm);
+		background: var(--color-accent-subtle);
+		color: var(--color-accent-default);
+		font-size: 0.7em;
+		font-weight: var(--font-weight-semibold);
+		cursor: default;
+		vertical-align: super;
+		line-height: 1;
+	}
+
+	.message-content :global(.math-block) {
+		overflow-x: auto;
+		padding: var(--space-2) 0;
+		text-align: center;
+	}
+
+	.message-content :global(.math-fallback) {
+		font-family: var(--font-mono);
+		font-size: var(--font-size-sm);
+		color: var(--color-text-secondary);
+	}
+
+	.message-content :global(.katex-display) {
+		margin: 0;
 	}
 
 	@media (hover: none) {

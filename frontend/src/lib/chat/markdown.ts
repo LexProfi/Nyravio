@@ -13,7 +13,42 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import type { KatexOptions } from 'katex';
+
 const SAFE_URL_RE = /^(?:https?:\/\/|mailto:)/i;
+
+let katexModule: typeof import('katex') | null = null;
+let katexLoadFailed = false;
+
+async function loadKatex(): Promise<typeof import('katex') | null> {
+	if (katexModule) return katexModule;
+	if (katexLoadFailed) return null;
+	try {
+		const [mod] = await Promise.all([import('katex'), import('katex/dist/katex.min.css')]);
+		katexModule = mod;
+		return katexModule;
+	} catch {
+		katexLoadFailed = true;
+		return null;
+	}
+}
+
+function renderKatexSync(latex: string, displayMode: boolean): string | null {
+	if (!katexModule) return null;
+	try {
+		return katexModule.default.renderToString(latex, {
+			displayMode,
+			throwOnError: false,
+			strict: false
+		} satisfies KatexOptions);
+	} catch {
+		return null;
+	}
+}
+
+export function ensureKatexLoaded(): Promise<boolean> {
+	return loadKatex().then((m) => m !== null);
+}
 
 export function escapeHtml(text: string): string {
 	return text
@@ -26,6 +61,16 @@ export function escapeHtml(text: string): string {
 
 function escapeAttr(value: string): string {
 	return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function renderInlineMath(text: string): string {
+	// Match $...$ but not $$, not preceded by \, not $123 (currency), and content must have non-space chars
+	return text.replace(/(?<!\$|\\)\$(?!\$)([^\n$]+?)\$(?!\d)/g, (_match: string, latex: string) => {
+		if (!latex.trim()) return _match;
+		const rendered = renderKatexSync(latex, false);
+		if (rendered) return rendered;
+		return `<code class="math-fallback">${escapeHtml(latex)}</code>`;
+	});
 }
 
 function renderInline(text: string): string {
@@ -54,6 +99,14 @@ function renderInline(text: string): string {
 
 	result = result.replace(/\*(.+?)\*/g, '<em>$1</em>');
 
+	result = result.replace(
+		/\[(\d{1,2})\](?!\()/g,
+		'<sup class="citation-marker" data-citation="$1">$1</sup>'
+	);
+
+	// Inline math — process after other formatting to avoid conflicts with code spans
+	result = renderInlineMath(result);
+
 	return result;
 }
 
@@ -75,6 +128,27 @@ export function renderMarkdown(source: string): ParseResult {
 
 	while (i < lines.length) {
 		const line = lines[i];
+
+		// Block math: $$ on its own line (or $$ with content on same line closing with $$)
+		if (line.trimEnd() === '$$') {
+			const mathLines: string[] = [];
+			i++;
+			while (i < lines.length && lines[i].trimEnd() !== '$$') {
+				mathLines.push(lines[i]);
+				i++;
+			}
+			if (i < lines.length) i++; // skip closing $$
+			const latex = mathLines.join('\n');
+			const rendered = renderKatexSync(latex, true);
+			if (rendered) {
+				htmlParts.push(`<div class="math-block">${rendered}</div>`);
+			} else {
+				htmlParts.push(
+					`<pre class="math-block math-fallback"><code>${escapeHtml(latex)}</code></pre>`
+				);
+			}
+			continue;
+		}
 
 		if (line.startsWith('```')) {
 			const language = line.slice(3).trim();
@@ -186,6 +260,7 @@ export function renderMarkdown(source: string): ParseResult {
 			lines[i].trim() !== '' &&
 			!/^#{1,6}\s/.test(lines[i]) &&
 			!lines[i].startsWith('```') &&
+			lines[i].trimEnd() !== '$$' &&
 			!lines[i].startsWith('> ') &&
 			lines[i] !== '>' &&
 			!/^(\s*)[*-]\s+/.test(lines[i]) &&

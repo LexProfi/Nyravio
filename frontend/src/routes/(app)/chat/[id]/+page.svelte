@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { tick, onMount, untrack } from 'svelte';
 	import { fly, fade } from 'svelte/transition';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
@@ -26,12 +27,14 @@
 	import { artifactStore } from '#lib/artifact/store.svelte.ts';
 	import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
+	import ModelSwitchDivider from '#lib/components/ModelSwitchDivider.svelte';
 	import ChatComposer from '#lib/components/ChatComposer.svelte';
 	import ChatSearchBar from '#lib/components/ChatSearchBar.svelte';
 	import ScrollToBottom from '#lib/components/ScrollToBottom.svelte';
 	import SuggestionChips from '#lib/components/SuggestionChips.svelte';
 	import Spinner from '#lib/components/Spinner.svelte';
 	import StreamingError from '#lib/errors/StreamingError.svelte';
+	import AriaAnnouncer from '#lib/components/AriaAnnouncer.svelte';
 	import AgentTaskProgress from '#lib/components/AgentTaskProgress.svelte';
 	import ArtifactCanvas from '#lib/components/artifact/ArtifactCanvas.svelte';
 	import ArtifactDivider from '#lib/components/artifact/ArtifactDivider.svelte';
@@ -57,6 +60,60 @@
 	let isDragging = $state(false);
 	let dragCounter = 0;
 	let searchTriggerElement: Element | null = null;
+
+	interface SiblingInfo {
+		ids: string[];
+		currentIndex: number;
+	}
+	const siblingCache = new SvelteMap<string, SiblingInfo>();
+	let siblingFetchPending = new SvelteSet<string>();
+
+	function getSiblingInfo(
+		messageId: string,
+		parentMessageId: string | undefined
+	): SiblingInfo | undefined {
+		if (!parentMessageId) return undefined;
+		const cached = siblingCache.get(parentMessageId);
+		if (cached) return cached;
+		if (!siblingFetchPending.has(parentMessageId)) {
+			siblingFetchPending.add(parentMessageId);
+			const threadId = chatStore.activeThreadId;
+			if (threadId) {
+				chatStore
+					.fetchSiblings(threadId, messageId)
+					.then((siblings) => {
+						if (siblings.length > 1) {
+							const ids = siblings.map((s) => s.id);
+							const idx = ids.indexOf(messageId);
+							siblingCache.set(parentMessageId, {
+								ids,
+								currentIndex: idx >= 0 ? idx : ids.length - 1
+							});
+						}
+						siblingFetchPending.delete(parentMessageId);
+					})
+					.catch(() => {
+						siblingFetchPending.delete(parentMessageId);
+					});
+			}
+		}
+		return undefined;
+	}
+
+	async function handleSiblingNavigate(
+		messageId: string,
+		parentMessageId: string,
+		direction: 'previous' | 'next'
+	) {
+		const info = siblingCache.get(parentMessageId);
+		if (!info) return;
+		const newIndex = direction === 'previous' ? info.currentIndex - 1 : info.currentIndex + 1;
+		if (newIndex < 0 || newIndex >= info.ids.length) return;
+		const threadId = chatStore.activeThreadId;
+		if (!threadId) return;
+		siblingCache.set(parentMessageId, { ...info, currentIndex: newIndex });
+		await chatStore.switchToBranch(threadId);
+	}
 
 	const canvasMode = $derived(artifactStore.canvasMode);
 	const isDesktop = $derived(breakpointStore.isWide);
@@ -474,6 +531,22 @@
 								<div class="empty-state">Send a message to start the conversation</div>
 							{/if}
 							{#each chatStore.messages as message, msgIdx (message.id)}
+								{@const prevMsg = msgIdx > 0 ? chatStore.messages[msgIdx - 1] : null}
+								{@const showModelDivider =
+									message.role === 'assistant' &&
+									message.modelId &&
+									prevMsg?.role === 'assistant' &&
+									prevMsg.modelId &&
+									message.modelId !== prevMsg.modelId}
+								{@const siblings = getSiblingInfo(message.id, message.parentMessageId)}
+								{#if showModelDivider}
+									<ModelSwitchDivider
+										modelName={modelStore.models.find((m) => m.id === message.modelId)
+											?.displayName ??
+											message.modelId ??
+											''}
+									/>
+								{/if}
 								<div class="message-row message-row--chat" in:messageTransition>
 									<ChatMessage
 										{message}
@@ -489,6 +562,11 @@
 											editContent = prompt;
 											editMessageId = '';
 										}}
+										siblingIndex={siblings?.currentIndex ?? -1}
+										siblingCount={siblings?.ids.length ?? 0}
+										onsiblingnavigate={message.parentMessageId
+											? (dir) => handleSiblingNavigate(message.id, message.parentMessageId!, dir)
+											: undefined}
 									/>
 								</div>
 							{/each}
@@ -499,6 +577,7 @@
 										streamingContent={chatStore.streamingContent}
 										streamingThinking={chatStore.streamingThinking}
 										streamingToolCalls={chatStore.streamingToolCalls}
+										memoryRecalledCount={chatStore.memoryRecalledCount}
 										pendingApprovals={chatStore.pendingApprovals}
 										onapprove={chatStore.approveToolCall}
 										onreject={chatStore.rejectToolCall}
@@ -545,6 +624,8 @@
 					<ScrollToBottom visible={!isAtBottom} {unreadCount} onclick={handleScrollToBottom} />
 				</div>
 			{/if}
+
+			<AriaAnnouncer />
 
 			<div class="chat-footer">
 				<div class="footer-inner">

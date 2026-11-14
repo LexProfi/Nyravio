@@ -27,6 +27,7 @@ export interface LoginResponse {
 	userId: string;
 	displayName: string;
 	role: string;
+	avatarUrl?: string | null;
 	trustedDeviceToken?: string;
 }
 

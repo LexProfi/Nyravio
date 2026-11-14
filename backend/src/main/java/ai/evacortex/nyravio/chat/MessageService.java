@@ -210,6 +210,55 @@ public class MessageService {
         return saved;
     }
 
+    @Transactional
+    public ChatMessage patchContent(String tenantId, String ownerId,
+                                    String threadId, String messageId,
+                                    String newContent) {
+        threadService.getThreadForOwner(threadId, tenantId, ownerId);
+
+        ChatMessage message = messageRepository.findByIdAndThreadId(messageId, threadId)
+                .filter(m -> m.getTenantId().equals(tenantId))
+                .orElseThrow(MessageNotFoundException::new);
+
+        if (message.getRole() != MessageRole.ASSISTANT || message.isTruncated()) {
+            throw new IllegalArgumentException(
+                    "Only active assistant messages can be patched");
+        }
+
+        if (newContent == null || newContent.isBlank()) {
+            throw new IllegalArgumentException("Patched content cannot be empty");
+        }
+        if (newContent.length() > chatProperties.maxEditContentLength()) {
+            throw new IllegalArgumentException(
+                    "Content exceeds maximum length of "
+                            + chatProperties.maxEditContentLength());
+        }
+
+        int nextVersion = versionRepository.countByMessageId(messageId) + 1;
+        MessageVersion version = new MessageVersion(
+                messageId, message.getContent(), nextVersion);
+        versionRepository.save(version);
+
+        message.setContent(newContent);
+        message.setEdited(true);
+        message.setEditCount(message.getEditCount() + 1);
+        ChatMessage saved = messageRepository.save(message);
+
+        auditService.record(AuditEntry.builder(tenantId,
+                        AuditAction.MESSAGE_EDITED,
+                        AuditResourceType.MESSAGE)
+                .actorId(ownerId)
+                .resourceId(messageId)
+                .details("{\"threadId\":\"" + escapeJson(threadId)
+                        + "\",\"version\":" + nextVersion
+                        + ",\"type\":\"inline_patch\"}")
+                .build());
+
+        log.info("Assistant message patched (id={}, threadId={}, version={}, tenant={})",
+                messageId, threadId, nextVersion, tenantId);
+        return saved;
+    }
+
     @Transactional(readOnly = true)
     public List<MessageVersionResponse> getMessageVersions(String tenantId, String ownerId,
                                                             String threadId, String messageId) {

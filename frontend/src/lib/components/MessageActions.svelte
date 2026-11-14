@@ -26,7 +26,8 @@
 		modelName = '',
 		feedback = null,
 		onregenerate,
-		onedit
+		onedit,
+		oneditresponse
 	}: {
 		content: string;
 		messageId: string;
@@ -36,6 +37,7 @@
 		feedback?: FeedbackInfo | null;
 		onregenerate?: () => void;
 		onedit?: (content: string) => void;
+		oneditresponse?: () => void;
 	} = $props();
 
 	let copied = $state(false);
@@ -220,6 +222,28 @@
 					aria-hidden="true"
 					><polyline points="23 4 23 10 17 10" /><path
 						d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"
+					/></svg
+				>
+			</button>
+		{/if}
+
+		{#if oneditresponse}
+			<button
+				type="button"
+				class="action-btn"
+				onclick={() => oneditresponse?.()}
+				aria-label="Edit response"
+			>
+				<svg
+					width="14"
+					height="14"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					aria-hidden="true"
+					><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path
+						d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"
 					/></svg
 				>
 			</button>

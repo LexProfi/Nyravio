@@ -19,6 +19,9 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -35,12 +38,24 @@ import tools.jackson.databind.node.ObjectNode;
 @Service
 public class AdminConfigService {
 
+    private static final Logger log = LoggerFactory.getLogger(AdminConfigService.class);
+
     private final AdminConfigRepository repository;
     private final ObjectMapper objectMapper;
+    private final AdminConfigDefaultsRegistry defaultsRegistry;
+    private final AdminConfigValidationRegistry validationRegistry;
+    private final ApplicationEventPublisher eventPublisher;
 
-    public AdminConfigService(AdminConfigRepository repository, ObjectMapper objectMapper) {
+    public AdminConfigService(AdminConfigRepository repository,
+                              ObjectMapper objectMapper,
+                              AdminConfigDefaultsRegistry defaultsRegistry,
+                              AdminConfigValidationRegistry validationRegistry,
+                              ApplicationEventPublisher eventPublisher) {
         this.repository = repository;
         this.objectMapper = objectMapper;
+        this.defaultsRegistry = defaultsRegistry;
+        this.validationRegistry = validationRegistry;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -74,6 +89,75 @@ public class AdminConfigService {
     }
 
     /**
+     * Returns the parsed JSON value for a config key, merged with registered
+     * defaults. If no stored value exists, returns the defaults alone.
+     * If no defaults are registered, returns the stored value alone.
+     * If neither exists, returns empty.
+     */
+    @Transactional(readOnly = true)
+    public Optional<JsonNode> readWithDefaults(String configKey) {
+        Optional<JsonNode> stored = read(configKey);
+        Optional<JsonNode> defaults = defaultsRegistry.getDefault(configKey);
+        if (stored.isEmpty() && defaults.isEmpty()) {
+            return Optional.empty();
+        }
+        JsonNode base = defaults.orElseGet(objectMapper::createObjectNode);
+        JsonNode override = stored.orElseGet(objectMapper::createObjectNode);
+        return Optional.of(deepMerge(base, override));
+    }
+
+    /**
+     * Returns a layered configuration value for a specific model, merged as:
+     * defaults → global stored value → per-model stored value.
+     *
+     * <p>The per-model key is derived as {@code configKey + ".model." + normalizedModelId},
+     * where the model ID is lowercased and trimmed. This allows operators to set
+     * model-specific overrides on top of global config.
+     *
+     * @param configKey the base configuration key (e.g., "llm.parameters")
+     * @param modelId   the model identifier to resolve per-model overrides for
+     * @return merged configuration, or empty if neither defaults nor stored values exist
+     */
+    @Transactional(readOnly = true)
+    public Optional<JsonNode> readLayered(String configKey, String modelId) {
+        String normalizedModelId = normalizeModelId(modelId);
+        String perModelKey = configKey + ".model." + normalizedModelId;
+
+        Optional<JsonNode> defaults = defaultsRegistry.getDefault(configKey);
+        Optional<JsonNode> globalStored = read(configKey);
+        Optional<JsonNode> modelStored = read(perModelKey);
+
+        if (defaults.isEmpty() && globalStored.isEmpty() && modelStored.isEmpty()) {
+            return Optional.empty();
+        }
+
+        JsonNode base = defaults.orElseGet(objectMapper::createObjectNode);
+        JsonNode global = globalStored.orElseGet(objectMapper::createObjectNode);
+        JsonNode model = modelStored.orElseGet(objectMapper::createObjectNode);
+
+        JsonNode merged = deepMerge(base, global);
+        merged = deepMerge(merged, model);
+        return Optional.of(merged);
+    }
+
+    /**
+     * Returns the defaults registry for external access (e.g., reset-to-defaults).
+     */
+    public AdminConfigDefaultsRegistry getDefaultsRegistry() {
+        return defaultsRegistry;
+    }
+
+    /**
+     * Normalizes a model ID to a canonical form for per-model config key derivation.
+     */
+    static String normalizeModelId(String modelId) {
+        if (modelId == null) {
+            return "";
+        }
+        return modelId.trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /**
      * Deep-merges the incoming JSON value into the existing entry (or creates
      * a new one). Fields present only in the existing value are preserved;
      * nested objects are merged recursively; arrays are replaced wholesale.
@@ -92,6 +176,11 @@ public class AdminConfigService {
     public AdminConfigEntry write(String configKey, JsonNode incomingValue,
                                   String description, String updatedBy) {
         String tenantId = TenantContext.require();
+
+        validationRegistry.validate(configKey, incomingValue).ifPresent(error -> {
+            throw new ConfigValidationException(error);
+        });
+
         AdminConfigEntry entry = repository.findByTenantIdAndConfigKey(tenantId, configKey)
                 .orElseGet(() -> new AdminConfigEntry(tenantId, configKey));
 
@@ -104,7 +193,10 @@ public class AdminConfigService {
         }
         entry.setUpdatedBy(updatedBy);
         entry.setUpdatedAt(Instant.now());
-        return repository.save(entry);
+        AdminConfigEntry saved = repository.save(entry);
+        eventPublisher.publishEvent(new ConfigUpdatedEvent(
+                this, tenantId, configKey, ConfigUpdatedEvent.Action.UPDATED));
+        return saved;
     }
 
     /**
@@ -114,6 +206,8 @@ public class AdminConfigService {
     public void delete(String configKey) {
         String tenantId = TenantContext.require();
         repository.deleteByTenantIdAndConfigKey(tenantId, configKey);
+        eventPublisher.publishEvent(new ConfigUpdatedEvent(
+                this, tenantId, configKey, ConfigUpdatedEvent.Action.DELETED));
     }
 
     /**
@@ -155,6 +249,11 @@ public class AdminConfigService {
         if (json == null || json.isBlank()) {
             return objectMapper.createObjectNode();
         }
-        return objectMapper.readTree(json);
+        try {
+            return objectMapper.readTree(json);
+        } catch (Exception e) {
+            log.warn("Malformed config JSON, falling back to empty object: {}", e.getMessage());
+            return objectMapper.createObjectNode();
+        }
     }
 }

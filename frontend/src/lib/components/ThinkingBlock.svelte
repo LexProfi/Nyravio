@@ -14,21 +14,30 @@
  -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
 
 	let { content, isStreaming = false }: { content: string; isStreaming?: boolean } = $props();
 
-	let expanded = $state(false);
+	let manualToggle: boolean | null = $state(null);
 	let prevStreaming = false;
 	let copied = $state(false);
 	let copyTimeout: ReturnType<typeof setTimeout> | null = null;
 
+	const thinkingPref = $derived(preferencesStore.preferences.thinkingBlockDefault);
 	const tokenEstimate = $derived(Math.round(content.length / 4));
+
+	const expanded = $derived.by(() => {
+		if (manualToggle !== null) return manualToggle;
+		if (thinkingPref === 'ALWAYS_EXPANDED') return true;
+		if (thinkingPref === 'ALWAYS_COLLAPSED') return false;
+		return isStreaming;
+	});
 
 	$effect(() => {
 		if (isStreaming && !prevStreaming) {
-			expanded = true;
+			manualToggle = null;
 		} else if (!isStreaming && prevStreaming) {
-			expanded = false;
+			manualToggle = null;
 		}
 		prevStreaming = isStreaming;
 	});
@@ -38,7 +47,7 @@
 	});
 
 	function toggle() {
-		expanded = !expanded;
+		manualToggle = !expanded;
 	}
 
 	function copyContent() {

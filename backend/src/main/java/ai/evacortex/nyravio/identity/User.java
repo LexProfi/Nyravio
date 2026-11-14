@@ -85,6 +85,9 @@ public class User {
     @Column(name = "api_key_expires_at")
     private Instant apiKeyExpiresAt;
 
+    @Column(name = "avatar_file_id", length = 255)
+    private String avatarFileId;
+
     @Column(name = "last_active")
     private Instant lastActive;
 
@@ -150,6 +153,9 @@ public class User {
     public boolean isLockedAt(Instant now) {
         return lockedUntil != null && now.isBefore(lockedUntil);
     }
+
+    public String getAvatarFileId() { return avatarFileId; }
+    public void setAvatarFileId(String avatarFileId) { this.avatarFileId = avatarFileId; }
 
     public Instant getLastActive() { return lastActive; }
     public void setLastActive(Instant lastActive) { this.lastActive = lastActive; }

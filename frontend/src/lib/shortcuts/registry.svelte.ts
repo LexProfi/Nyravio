@@ -16,6 +16,22 @@
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { ShortcutDefinition, ShortcutContext, KeyCombo } from './types.ts';
 
+/** System-reserved key combos that cannot be rebound (browser-level shortcuts). */
+const SYSTEM_RESERVED: readonly string[] = [
+	'primary+c',
+	'primary+v',
+	'primary+x',
+	'primary+z',
+	'primary+a',
+	'primary+w',
+	'primary+t',
+	'primary+l',
+	'primary+shift+t',
+	'primary+shift+n',
+	'primary+shift+j',
+	'primary+shift+i'
+];
+
 const DEFAULT_SHORTCUTS: readonly ShortcutDefinition[] = [
 	{
 		id: 'new-conversation',
@@ -148,6 +164,12 @@ const CONTEXT_LABELS: Record<ShortcutContext, string> = {
 let activeContext: ShortcutContext = $state('global');
 const supplementaryContexts = new SvelteSet<ShortcutContext>();
 const actionHandlers = new SvelteMap<string, () => void>();
+const customBindings = new SvelteMap<string, KeyCombo>();
+
+function comboKey(combo: KeyCombo): string {
+	const mods = [...combo.modifiers].sort().join('+');
+	return mods ? `${mods}+${combo.key.toLowerCase()}` : combo.key.toLowerCase();
+}
 
 export const shortcutStore = {
 	get shortcuts(): readonly ShortcutDefinition[] {
@@ -162,13 +184,69 @@ export const shortcutStore = {
 		return CONTEXT_LABELS;
 	},
 
+	get customBindings(): ReadonlyMap<string, KeyCombo> {
+		return customBindings;
+	},
+
 	setActiveContext(ctx: ShortcutContext): void {
 		activeContext = ctx;
 	},
 
 	getBinding(shortcutId: string): KeyCombo | undefined {
+		const custom = customBindings.get(shortcutId);
+		if (custom) return custom;
 		const def = DEFAULT_SHORTCUTS.find((s) => s.id === shortcutId);
 		return def?.defaultBinding;
+	},
+
+	setCustomBinding(shortcutId: string, combo: KeyCombo): void {
+		customBindings.set(shortcutId, combo);
+	},
+
+	resetBinding(shortcutId: string): void {
+		customBindings.delete(shortcutId);
+	},
+
+	resetAllBindings(): void {
+		customBindings.clear();
+	},
+
+	hasCustomBinding(shortcutId: string): boolean {
+		return customBindings.has(shortcutId);
+	},
+
+	/**
+	 * Returns the shortcut ID that currently uses the given combo, if any.
+	 */
+	findConflict(combo: KeyCombo, excludeId?: string): string | undefined {
+		const key = comboKey(combo);
+		for (const def of DEFAULT_SHORTCUTS) {
+			if (excludeId && def.id === excludeId) continue;
+			const binding = customBindings.get(def.id) ?? def.defaultBinding;
+			if (comboKey(binding) === key) return def.id;
+		}
+		return undefined;
+	},
+
+	isSystemReserved(combo: KeyCombo): boolean {
+		return SYSTEM_RESERVED.includes(comboKey(combo));
+	},
+
+	loadCustomBindings(bindings: Record<string, KeyCombo>): void {
+		customBindings.clear();
+		for (const [id, combo] of Object.entries(bindings)) {
+			if (DEFAULT_SHORTCUTS.some((s) => s.id === id)) {
+				customBindings.set(id, combo);
+			}
+		}
+	},
+
+	exportCustomBindings(): Record<string, KeyCombo> {
+		const result: Record<string, KeyCombo> = {};
+		for (const [id, combo] of customBindings) {
+			result[id] = combo;
+		}
+		return result;
 	},
 
 	addSupplementaryContext(ctx: ShortcutContext): void {
@@ -218,6 +296,7 @@ export const shortcutStore = {
 	clearOnLogout(): void {
 		actionHandlers.clear();
 		supplementaryContexts.clear();
+		customBindings.clear();
 		activeContext = 'global';
 	}
 };

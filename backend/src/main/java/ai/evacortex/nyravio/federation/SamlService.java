@@ -237,8 +237,10 @@ public class SamlService {
         log.info("SAML exchange completed (userId={}, provider={}, tenant={})",
                 user.getId(), provider.getProviderName(), user.getTenantId());
 
+        String avatarUrl = user.getAvatarFileId() != null
+                ? "/api/files/" + user.getAvatarFileId() + "/content" : null;
         return new LoginResponse(tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
-                user.getId(), user.getDisplayName(), user.getRole().name());
+                user.getId(), user.getDisplayName(), user.getRole().name(), avatarUrl);
     }
 
     private String buildAuthnRequest(FederationProvider provider) {

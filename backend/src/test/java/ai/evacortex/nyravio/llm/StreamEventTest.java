@@ -76,7 +76,9 @@ class StreamEventTest {
                 new StreamEvent.TaskStarted("t1", "running", "inline"),
                 new StreamEvent.TaskStep("t1", 1, "tool_call", "started", "search", null),
                 new StreamEvent.TaskStateChange("t1", "completed", "natural", 5, 10000L),
-                new StreamEvent.IterationComplete(0)
+                new StreamEvent.IterationComplete(0),
+                new StreamEvent.MemoryEvent(
+                        StreamEvent.MemoryEvent.MemoryEventType.RECALLED, 3, null)
         );
 
         for (StreamEvent event : events) {
@@ -96,6 +98,7 @@ class StreamEventTest {
                 case StreamEvent.TaskStep e -> "task_step";
                 case StreamEvent.TaskStateChange e -> "task_state_change";
                 case StreamEvent.IterationComplete e -> "iteration_complete";
+                case StreamEvent.MemoryEvent e -> "memory";
             };
             assertThat(type).isNotBlank();
         }

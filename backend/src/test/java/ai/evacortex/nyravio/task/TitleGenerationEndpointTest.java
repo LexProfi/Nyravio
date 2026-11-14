@@ -21,6 +21,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.chat.ChatThread;
+import ai.evacortex.nyravio.chat.ConversationExportService;
 import ai.evacortex.nyravio.chat.ThreadController;
 import ai.evacortex.nyravio.chat.ThreadNotFoundException;
 import ai.evacortex.nyravio.chat.ThreadResponse;
@@ -51,12 +52,14 @@ class TitleGenerationEndpointTest {
     private ThreadService threadService;
     @Mock
     private BackgroundTaskService backgroundTaskService;
+    @Mock
+    private ConversationExportService exportService;
 
     private ThreadController controller;
 
     @BeforeEach
     void setUp() {
-        controller = new ThreadController(threadService, backgroundTaskService);
+        controller = new ThreadController(threadService, backgroundTaskService, exportService);
     }
 
     @Test

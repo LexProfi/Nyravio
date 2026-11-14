@@ -171,7 +171,8 @@ public class AuthController {
 
         LoginResponse response = new LoginResponse(
                 tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
-                user.getId(), user.getDisplayName(), user.getRole().name());
+                user.getId(), user.getDisplayName(), user.getRole().name(),
+                avatarUrl(user));
 
         auditService.record(AuditEntry.builder(tenantId, AuditAction.LOGGED_IN, AuditResourceType.USER)
                 .actorId(user.getId())
@@ -260,7 +261,8 @@ public class AuthController {
 
         LoginResponse response = new LoginResponse(
                 tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
-                user.getId(), user.getDisplayName(), user.getRole().name(), trustedDeviceToken);
+                user.getId(), user.getDisplayName(), user.getRole().name(),
+                avatarUrl(user), trustedDeviceToken);
 
         auditService.record(AuditEntry.builder(claims.tenantId(),
                         isRecovery ? AuditAction.RECOVERY_CODE_USED : AuditAction.MFA_VERIFY_SUCCESS,
@@ -315,7 +317,8 @@ public class AuthController {
 
         LoginResponse response = new LoginResponse(
                 tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
-                user.getId(), user.getDisplayName(), user.getRole().name());
+                user.getId(), user.getDisplayName(), user.getRole().name(),
+                avatarUrl(user));
 
         return ResponseEntity.ok(response);
     }
@@ -348,6 +351,12 @@ public class AuthController {
 
     private static <T> ResponseEntity<T> unauthorized() {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+    }
+
+    private static String avatarUrl(User user) {
+        return user.getAvatarFileId() != null
+                ? "/api/files/" + user.getAvatarFileId() + "/content"
+                : null;
     }
 
     private void auditLoginFailed(String tenantId, String userId, String sourceAddress, String reason) {

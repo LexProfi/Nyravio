@@ -25,6 +25,7 @@ export interface AuthUser {
 	id: string;
 	displayName: string;
 	role: string;
+	avatarUrl: string | null;
 }
 
 let accessToken: string | null = $state(null);
@@ -105,7 +106,8 @@ function setSession(response: LoginResponse): void {
 	user = {
 		id: response.userId,
 		displayName: response.displayName,
-		role: response.role
+		role: response.role,
+		avatarUrl: response.avatarUrl ?? null
 	};
 	if (response.trustedDeviceToken) {
 		storeTrustedDeviceToken(response.trustedDeviceToken);
@@ -204,6 +206,12 @@ async function initialize(): Promise<void> {
 	initialized = true;
 }
 
+function updateAvatarUrl(avatarUrl: string | null): void {
+	if (user) {
+		user = { ...user, avatarUrl };
+	}
+}
+
 export const authService = {
 	get user() {
 		return user;
@@ -220,5 +228,6 @@ export const authService = {
 	refresh: silentRefresh,
 	initialize,
 	createSession: setSession,
-	clearTrustedDeviceToken
+	clearTrustedDeviceToken,
+	updateAvatarUrl
 };

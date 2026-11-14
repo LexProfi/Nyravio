@@ -224,6 +224,87 @@ class UserPreferencesIntegrationTest {
     }
 
     @Test
+    void putSetsChatPreferences() throws Exception {
+        mockMvc.perform(put("/api/preferences")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "sendBehavior":"MODIFIER_SENDS",
+                                  "messageFontSize":"LARGE",
+                                  "codeBlockTheme":"DARK",
+                                  "autoTitleEnabled":true,
+                                  "autoScrollEnabled":false,
+                                  "notificationSound":true,
+                                  "thinkingBlockDefault":"ALWAYS_EXPANDED"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sendBehavior").value("MODIFIER_SENDS"))
+                .andExpect(jsonPath("$.messageFontSize").value("LARGE"))
+                .andExpect(jsonPath("$.codeBlockTheme").value("DARK"))
+                .andExpect(jsonPath("$.autoTitleEnabled").value(true))
+                .andExpect(jsonPath("$.autoScrollEnabled").value(false))
+                .andExpect(jsonPath("$.notificationSound").value(true))
+                .andExpect(jsonPath("$.thinkingBlockDefault").value("ALWAYS_EXPANDED"));
+    }
+
+    @Test
+    void putDeepMergesChatPreferencesWithExisting() throws Exception {
+        mockMvc.perform(put("/api/preferences")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"customInstructions":"Keep","sendBehavior":"ENTER_SENDS"}
+                                """))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(put("/api/preferences")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"messageFontSize":"SMALL","notificationSound":false}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.customInstructions").value("Keep"))
+                .andExpect(jsonPath("$.sendBehavior").value("ENTER_SENDS"))
+                .andExpect(jsonPath("$.messageFontSize").value("SMALL"))
+                .andExpect(jsonPath("$.notificationSound").value(false));
+    }
+
+    @Test
+    void putRejectsInvalidSendBehavior() throws Exception {
+        mockMvc.perform(put("/api/preferences")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"sendBehavior":"INVALID"}
+                                """))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void putClearsChatPreferencesWhenNull() throws Exception {
+        mockMvc.perform(put("/api/preferences")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"sendBehavior":"ENTER_SENDS","notificationSound":true}
+                                """))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(put("/api/preferences")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"sendBehavior":null,"notificationSound":null}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sendBehavior").doesNotExist())
+                .andExpect(jsonPath("$.notificationSound").doesNotExist());
+    }
+
+    @Test
     void deleteResetsPreferences() throws Exception {
         mockMvc.perform(put("/api/preferences")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)

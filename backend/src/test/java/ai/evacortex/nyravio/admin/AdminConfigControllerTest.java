@@ -43,6 +43,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -336,6 +337,190 @@ class AdminConfigControllerTest {
                 .andExpect(jsonPath("$.description").value("test desc"))
                 .andExpect(jsonPath("$.updatedBy").isString())
                 .andExpect(jsonPath("$.updatedAt").isString());
+    }
+
+    // --- Defaults query parameter ---
+
+    @Test
+    void getByKeyWithDefaultsMergesRegisteredDefaults() throws Exception {
+        String token = loginAndGetAccessToken("admin-cfg@example.com", "password123A");
+
+        // Register defaults for a key
+        ObjectNode defaults = objectMapper.createObjectNode();
+        defaults.put("color", "blue");
+        defaults.put("size", 10);
+        configService.getDefaultsRegistry().register("ui.theme", () -> defaults);
+
+        // Write a partial override
+        writeConfigEntry("ui.theme", "{\"color\":\"red\"}");
+
+        mockMvc.perform(get("/api/admin/config/ui.theme")
+                        .param("defaults", "true")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.value.color").value("red"))   // overridden
+                .andExpect(jsonPath("$.value.size").value(10));       // from defaults
+    }
+
+    @Test
+    void getByKeyWithDefaultsReturnsDefaultsWhenNoStoredValue() throws Exception {
+        String token = loginAndGetAccessToken("admin-cfg@example.com", "password123A");
+
+        ObjectNode defaults = objectMapper.createObjectNode();
+        defaults.put("enabled", true);
+        configService.getDefaultsRegistry().register("feature.defaults", () -> defaults);
+
+        mockMvc.perform(get("/api/admin/config/feature.defaults")
+                        .param("defaults", "true")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.value.enabled").value(true));
+    }
+
+    @Test
+    void getByKeyWithDefaultsReturns404WhenNeitherExist() throws Exception {
+        String token = loginAndGetAccessToken("admin-cfg@example.com", "password123A");
+
+        mockMvc.perform(get("/api/admin/config/no.defaults.no.stored")
+                        .param("defaults", "true")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isNotFound());
+    }
+
+    // --- Reset to defaults ---
+
+    @Test
+    void resetDeletesOverrideAndReturnsDefaults() throws Exception {
+        String token = loginAndGetAccessToken("admin-cfg@example.com", "password123A");
+
+        ObjectNode defaults = objectMapper.createObjectNode();
+        defaults.put("mode", "standard");
+        configService.getDefaultsRegistry().register("reset.test", () -> defaults);
+
+        // Write an override
+        writeConfigEntry("reset.test", "{\"mode\":\"custom\"}");
+
+        mockMvc.perform(post("/api/admin/config/reset.test/reset")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.value.mode").value("standard"));
+
+        // Verify override was deleted
+        mockMvc.perform(get("/api/admin/config/reset.test")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void resetReturns404WhenNoDefaultsRegistered() throws Exception {
+        String token = loginAndGetAccessToken("admin-cfg@example.com", "password123A");
+
+        mockMvc.perform(post("/api/admin/config/no.defaults/reset")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void resetDeniedForRegularUser() throws Exception {
+        String token = loginAndGetAccessToken("user-cfg@example.com", "password123A");
+
+        mockMvc.perform(post("/api/admin/config/any.key/reset")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isForbidden());
+    }
+
+    // --- History ---
+
+    @Test
+    void historyReturnsEmptyListForKeyWithNoAuditEntries() throws Exception {
+        String token = loginAndGetAccessToken("admin-cfg@example.com", "password123A");
+
+        mockMvc.perform(get("/api/admin/config/no.history/history")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void historyReturnsEntriesAfterWrite() throws Exception {
+        String token = loginAndGetAccessToken("admin-cfg@example.com", "password123A");
+
+        // Write a config entry (this creates an audit entry)
+        mockMvc.perform(put("/api/admin/config/history.test")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"value\":{\"x\":1}}"))
+                .andExpect(status().isOk());
+
+        // Audit is async — wait briefly for the worker to flush
+        Thread.sleep(200);
+
+        mockMvc.perform(get("/api/admin/config/history.test/history")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].action").value("UPDATED"))
+                .andExpect(jsonPath("$[0].actorId").isNotEmpty())
+                .andExpect(jsonPath("$[0].timestamp").isNotEmpty())
+                .andExpect(jsonPath("$[0].details").isNotEmpty());
+    }
+
+    @Test
+    void historyReturnsMultipleEntriesInDescOrder() throws Exception {
+        String token = loginAndGetAccessToken("admin-cfg@example.com", "password123A");
+
+        // Write twice
+        mockMvc.perform(put("/api/admin/config/multi.history")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"value\":{\"v\":1}}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(put("/api/admin/config/multi.history")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"value\":{\"v\":2}}"))
+                .andExpect(status().isOk());
+
+        Thread.sleep(200);
+
+        mockMvc.perform(get("/api/admin/config/multi.history/history")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
+    }
+
+    @Test
+    void historyIncludesDeleteAction() throws Exception {
+        String token = loginAndGetAccessToken("admin-cfg@example.com", "password123A");
+
+        // Write then delete
+        mockMvc.perform(put("/api/admin/config/del.history")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"value\":{\"x\":1}}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(delete("/api/admin/config/del.history")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isNoContent());
+
+        Thread.sleep(200);
+
+        mockMvc.perform(get("/api/admin/config/del.history/history")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].action").value("DELETED"));
+    }
+
+    @Test
+    void historyDeniedForRegularUser() throws Exception {
+        String token = loginAndGetAccessToken("user-cfg@example.com", "password123A");
+
+        mockMvc.perform(get("/api/admin/config/any.key/history")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isForbidden());
     }
 
     // --- Helpers ---

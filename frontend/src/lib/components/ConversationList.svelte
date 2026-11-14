@@ -105,6 +105,12 @@
 		}
 	}
 
+	async function handleExport() {
+		if (menuThread) {
+			await chatStore.exportThread(menuThread.id);
+		}
+	}
+
 	function handleDeleteRequest() {
 		if (menuThread) {
 			deleteThread = menuThread;
@@ -199,6 +205,7 @@
 		onrename={handleRename}
 		ontogglepin={handleTogglePin}
 		onshare={handleShare}
+		onexport={handleExport}
 		onsysteminstructions={handleSystemInstructions}
 		onarchive={handleArchive}
 		ondelete={handleDeleteRequest}

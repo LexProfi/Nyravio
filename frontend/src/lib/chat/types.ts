@@ -90,6 +90,21 @@ export interface ChatMessage {
 	editCount?: number;
 	feedback?: FeedbackInfo | null;
 	reactions?: ReactionInfo[];
+	modelId?: string;
+}
+
+export interface WebSource {
+	index: number;
+	title: string;
+	url: string;
+	content: string;
+	domain: string;
+}
+
+export interface MemoryEventInfo {
+	type: 'recalled' | 'stored';
+	count: number;
+	summary?: string;
 }
 
 export interface CompletionRequest {
@@ -178,6 +193,11 @@ export interface StreamChunk {
 	tool_result?: {
 		tool_call_id: string;
 		content: string;
+	};
+	memory?: {
+		type: 'recalled' | 'stored';
+		count: number;
+		summary?: string;
 	};
 }
 

@@ -153,4 +153,65 @@ class MessageServiceBranchTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Only active user");
     }
+
+    @Test
+    void patchContentUpdatesAssistantMessageWithoutTruncation() {
+        MessageRepository repository = mock(MessageRepository.class);
+        MessageVersionRepository versions = mock(MessageVersionRepository.class);
+        ThreadService threads = mock(ThreadService.class);
+        ChatProperties properties = mock(ChatProperties.class);
+        when(properties.maxEditContentLength()).thenReturn(100_000);
+        MessageService service = new MessageService(repository, versions, threads,
+                properties, mock(AuditService.class));
+
+        ChatMessage answer = new ChatMessage("thread", "tenant",
+                MessageRole.ASSISTANT, "Original answer", "text/plain");
+        when(repository.findByIdAndThreadId(answer.getId(), "thread"))
+                .thenReturn(Optional.of(answer));
+        when(repository.save(any(ChatMessage.class))).thenAnswer(i -> i.getArgument(0));
+
+        ChatMessage patched = service.patchContent("tenant", "owner", "thread",
+                answer.getId(), "Corrected answer");
+
+        assertThat(patched.getContent()).isEqualTo("Corrected answer");
+        assertThat(patched.isEdited()).isTrue();
+        assertThat(patched.getEditCount()).isEqualTo(1);
+        verify(versions).save(any(MessageVersion.class));
+    }
+
+    @Test
+    void patchContentRejectsUserMessage() {
+        MessageRepository repository = mock(MessageRepository.class);
+        ThreadService threads = mock(ThreadService.class);
+        MessageService service = new MessageService(repository,
+                mock(MessageVersionRepository.class), threads,
+                mock(ChatProperties.class), mock(AuditService.class));
+        ChatMessage question = new ChatMessage("thread", "tenant",
+                MessageRole.USER, "Question", "text/plain");
+        when(repository.findByIdAndThreadId(question.getId(), "thread"))
+                .thenReturn(Optional.of(question));
+
+        assertThatThrownBy(() -> service.patchContent("tenant", "owner",
+                "thread", question.getId(), "Modified"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Only active assistant");
+    }
+
+    @Test
+    void patchContentRejectsEmptyContent() {
+        MessageRepository repository = mock(MessageRepository.class);
+        ThreadService threads = mock(ThreadService.class);
+        MessageService service = new MessageService(repository,
+                mock(MessageVersionRepository.class), threads,
+                mock(ChatProperties.class), mock(AuditService.class));
+        ChatMessage answer = new ChatMessage("thread", "tenant",
+                MessageRole.ASSISTANT, "Answer", "text/plain");
+        when(repository.findByIdAndThreadId(answer.getId(), "thread"))
+                .thenReturn(Optional.of(answer));
+
+        assertThatThrownBy(() -> service.patchContent("tenant", "owner",
+                "thread", answer.getId(), "  "))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Patched content cannot be empty");
+    }
 }
