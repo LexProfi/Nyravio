@@ -46,13 +46,13 @@
 
 	onMount(() => {
 		if (!preferencesStore.loaded) {
-			preferencesStore.load();
+			void preferencesStore.load();
 		}
 		return () => {
 			if (debounceTimer) {
 				clearTimeout(debounceTimer);
 				if (pendingUpdate) {
-					preferencesStore.update(pendingUpdate);
+					void preferencesStore.update(pendingUpdate);
 					pendingUpdate = null;
 				}
 			}
@@ -63,7 +63,7 @@
 		if (debounceTimer) clearTimeout(debounceTimer);
 		pendingUpdate = partial;
 		debounceTimer = setTimeout(() => {
-			preferencesStore.update(partial);
+			void preferencesStore.update(partial);
 			pendingUpdate = null;
 		}, 500);
 	}
@@ -74,15 +74,15 @@
 	}
 
 	function handleVerbosityChange(value: Verbosity) {
-		preferencesStore.update({ verbosity: value });
+		void preferencesStore.update({ verbosity: value });
 	}
 
 	function handleFormalityChange(value: Formality) {
-		preferencesStore.update({ formality: value });
+		void preferencesStore.update({ formality: value });
 	}
 
 	function handleCodeStyleChange(value: CodeStyle) {
-		preferencesStore.update({ codeStyle: value });
+		void preferencesStore.update({ codeStyle: value });
 	}
 
 	function handleLanguageInput(e: Event) {
@@ -93,43 +93,43 @@
 	function handleAutoRoutingChange(e: Event) {
 		const checked = (e.target as HTMLInputElement).checked;
 		modelStore.setAutoRouting(checked);
-		preferencesStore.update({ autoRoutingEnabled: checked });
+		void preferencesStore.update({ autoRoutingEnabled: checked });
 	}
 
 	function handleClearDefault() {
 		modelStore.clearPersonalDefault();
-		preferencesStore.update({ personalDefaultModelId: null });
+		void preferencesStore.update({ personalDefaultModelId: null });
 	}
 
 	function handleSendBehaviorChange(value: SendBehavior) {
-		preferencesStore.update({ sendBehavior: value });
+		void preferencesStore.update({ sendBehavior: value });
 	}
 
 	function handleMessageFontSizeChange(value: MessageFontSize) {
-		preferencesStore.update({ messageFontSize: value });
+		void preferencesStore.update({ messageFontSize: value });
 	}
 
 	function handleCodeBlockThemeChange(value: CodeBlockTheme) {
-		preferencesStore.update({ codeBlockTheme: value });
+		void preferencesStore.update({ codeBlockTheme: value });
 	}
 
 	function handleThinkingBlockDefaultChange(value: ThinkingBlockDefault) {
-		preferencesStore.update({ thinkingBlockDefault: value });
+		void preferencesStore.update({ thinkingBlockDefault: value });
 	}
 
 	function handleAutoTitleChange(e: Event) {
 		const checked = (e.target as HTMLInputElement).checked;
-		preferencesStore.update({ autoTitleEnabled: checked });
+		void preferencesStore.update({ autoTitleEnabled: checked });
 	}
 
 	function handleAutoScrollChange(e: Event) {
 		const checked = (e.target as HTMLInputElement).checked;
-		preferencesStore.update({ autoScrollEnabled: checked });
+		void preferencesStore.update({ autoScrollEnabled: checked });
 	}
 
 	function handleNotificationSoundChange(e: Event) {
 		const checked = (e.target as HTMLInputElement).checked;
-		preferencesStore.update({ notificationSound: checked });
+		void preferencesStore.update({ notificationSound: checked });
 	}
 
 	function handleReset() {
@@ -138,7 +138,7 @@
 
 	function confirmReset() {
 		showResetConfirm = false;
-		preferencesStore.reset();
+		void preferencesStore.reset();
 	}
 
 	function cancelReset() {

@@ -111,7 +111,7 @@
 
 	function persistBindings() {
 		const bindings = shortcutStore.exportCustomBindings();
-		preferencesStore.update({ customKeybindings: JSON.stringify(bindings) });
+		void preferencesStore.update({ customKeybindings: JSON.stringify(bindings) });
 	}
 
 	function getConflictLabel(id: string): string {

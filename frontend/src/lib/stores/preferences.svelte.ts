@@ -134,7 +134,7 @@ async function update(
 	partial: Partial<Omit<UserPreferences, 'maxCustomInstructionsLength'>>
 ): Promise<void> {
 	const previous = { ...preferences };
-	preferences = { ...preferences, ...partial };
+	preferences = { ...previous, ...partial };
 	isSaving = true;
 	saveError = null;
 	try {

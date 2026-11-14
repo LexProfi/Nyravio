@@ -20,23 +20,23 @@
 
 	onMount(() => {
 		if (!preferencesStore.loaded) {
-			preferencesStore.load();
+			void preferencesStore.load();
 		}
 	});
 
 	function handleSharedConversationChange(e: Event) {
 		const checked = (e.target as HTMLInputElement).checked;
-		preferencesStore.update({ notifySharedConversation: checked });
+		void preferencesStore.update({ notifySharedConversation: checked });
 	}
 
 	function handleSystemAnnouncementsChange(e: Event) {
 		const checked = (e.target as HTMLInputElement).checked;
-		preferencesStore.update({ notifySystemAnnouncements: checked });
+		void preferencesStore.update({ notifySystemAnnouncements: checked });
 	}
 
 	function handleQuotaWarningsChange(e: Event) {
 		const checked = (e.target as HTMLInputElement).checked;
-		preferencesStore.update({ notifyQuotaWarnings: checked });
+		void preferencesStore.update({ notifyQuotaWarnings: checked });
 	}
 </script>
 

@@ -32,7 +32,7 @@
 		if (selectedId) {
 			modelStore.selectModel(selectedId);
 			modelStore.setPersonalDefault(selectedId);
-			preferencesStore.update({ personalDefaultModelId: selectedId });
+			void preferencesStore.update({ personalDefaultModelId: selectedId });
 		}
 		oncontinue();
 	}

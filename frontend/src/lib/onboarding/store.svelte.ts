@@ -175,7 +175,7 @@ function completeOnboarding(): void {
 
 function persistDefaultPreferences(): void {
 	if (preferencesStore.preferences.verbosity == null) {
-		preferencesStore.update({
+		void preferencesStore.update({
 			autoRoutingEnabled: true,
 			verbosity: 'BALANCED',
 			formality: 'NEUTRAL',
