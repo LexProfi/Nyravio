@@ -77,10 +77,14 @@ class WhisperSpeechToTextAdapterTest {
     }
 
     @Test
-    void supportsWhisperModels() {
+    void supportsTranscriptionModels() {
         assertThat(adapter.supports("whisper-1")).isTrue();
         assertThat(adapter.supports("whisper-large-v3")).isTrue();
+        assertThat(adapter.supports("gpt-transcribe")).isTrue();
+        assertThat(adapter.supports("gpt-4o-transcribe")).isTrue();
+        assertThat(adapter.supports("gpt-4o-mini-transcribe")).isTrue();
         assertThat(adapter.supports("gpt-4o")).isFalse();
+        assertThat(adapter.supports("gpt-4")).isFalse();
         assertThat(adapter.supports(null)).isFalse();
     }
 

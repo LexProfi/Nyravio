@@ -146,7 +146,9 @@ public record SpeechToTextConfig(
                     }
                 }
             }
-            return Collections.unmodifiableList(result);
+            return result.isEmpty()
+                    ? defaultValue
+                    : Collections.unmodifiableList(result);
         }
         return defaultValue;
     }

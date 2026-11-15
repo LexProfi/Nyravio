@@ -77,7 +77,11 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
 
     @Override
     public boolean supports(String modelId) {
-        return modelId != null && modelId.startsWith("whisper");
+        if (modelId == null) return false;
+        return modelId.startsWith("whisper")
+                || modelId.startsWith("gpt-4o-transcribe")
+                || modelId.startsWith("gpt-4o-mini-transcribe")
+                || modelId.equals("gpt-transcribe");
     }
 
     @Override
@@ -311,9 +315,15 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
     private static void applyCustomHeaders(HttpRequest.Builder builder,
                                             ProviderConnection connection) {
         Map<String, String> customHeaders = connection.customHeaders();
-        if (customHeaders != null) {
-            customHeaders.forEach(builder::header);
-        }
+        if (customHeaders == null) return;
+        customHeaders.forEach((name, value) -> {
+            String lower = name.toLowerCase(Locale.ROOT);
+            if ("authorization".equals(lower)
+                    || "content-type".equals(lower)) {
+                return;
+            }
+            builder.header(name, value);
+        });
     }
 
     private static void applyAuth(HttpRequest.Builder builder,

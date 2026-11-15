@@ -43,6 +43,7 @@ let abortController: AbortController | null = null;
 let onTranscriptCallback: ((text: string) => void) | null = null;
 let maxDurationSeconds = MAX_DURATION_DEFAULT;
 let errorResetTimer: ReturnType<typeof setTimeout> | null = null;
+let recordingStartTime: number = 0;
 
 const _isSupported = typeof navigator !== 'undefined' ? isRecordingSupported() : false;
 
@@ -116,9 +117,10 @@ async function startListening(
 		analyserNode = recorderHandle.getAnalyserNode();
 		state = 'listening';
 		duration = 0;
+		recordingStartTime = Date.now();
 
 		durationTimer = setInterval(() => {
-			duration += DURATION_UPDATE_INTERVAL / 1000;
+			duration = (Date.now() - recordingStartTime) / 1000;
 		}, DURATION_UPDATE_INTERVAL);
 
 		startSilenceDetection(analyserNode);

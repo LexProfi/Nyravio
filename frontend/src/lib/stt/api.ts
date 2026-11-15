@@ -61,6 +61,9 @@ export async function transcribe(
 		} catch {
 			// use default message
 		}
+		if (response.status === 503 && message.toLowerCase().includes('not enabled')) {
+			throw new Error('Speech-to-text has been disabled by your administrator.');
+		}
 		throw new Error(message);
 	}
 
