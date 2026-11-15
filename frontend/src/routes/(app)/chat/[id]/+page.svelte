@@ -36,6 +36,7 @@
 	import StreamingError from '#lib/errors/StreamingError.svelte';
 	import AriaAnnouncer from '#lib/components/AriaAnnouncer.svelte';
 	import AgentTaskProgress from '#lib/components/AgentTaskProgress.svelte';
+	import StreamingWaitIndicator from '#lib/components/StreamingWaitIndicator.svelte';
 	import ArtifactCanvas from '#lib/components/artifact/ArtifactCanvas.svelte';
 	import ArtifactDivider from '#lib/components/artifact/ArtifactDivider.svelte';
 	import { corpusStore } from '#lib/corpus/store.svelte.ts';
@@ -587,6 +588,14 @@
 											editContent = prompt;
 											editMessageId = '';
 										}}
+									/>
+								</div>
+							{/if}
+							{#if chatStore.isStreaming && !chatStore.streamingContent && !chatStore.streamingThinking && chatStore.streamWaitPhase !== 'none'}
+								<div class="message-row message-row--chat" in:messageTransition>
+									<StreamingWaitIndicator
+										phase={chatStore.streamWaitPhase}
+										oncancel={chatStore.stopStreaming}
 									/>
 								</div>
 							{/if}

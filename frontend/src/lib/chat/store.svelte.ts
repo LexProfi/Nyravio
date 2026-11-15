@@ -63,6 +63,36 @@ let streamingModelId: string | null = $state(null);
 let memoryRecalledCount: number = $state(0);
 let abortController: AbortController | null = null;
 let activeManagedRequestId: string | null = null;
+let streamWaitPhase: 'none' | 'waiting' | 'slow' = $state('none');
+let streamWaitTimer1: ReturnType<typeof setTimeout> | null = null;
+let streamWaitTimer2: ReturnType<typeof setTimeout> | null = null;
+
+function startStreamWaitTimers(): void {
+	clearStreamWaitTimers();
+	streamWaitPhase = 'none';
+	streamWaitTimer1 = setTimeout(() => {
+		if (isStreaming && !streamingContent && !streamingThinking) {
+			streamWaitPhase = 'waiting';
+		}
+	}, 10_000);
+	streamWaitTimer2 = setTimeout(() => {
+		if (isStreaming && !streamingContent && !streamingThinking) {
+			streamWaitPhase = 'slow';
+		}
+	}, 30_000);
+}
+
+function clearStreamWaitTimers(): void {
+	if (streamWaitTimer1) {
+		clearTimeout(streamWaitTimer1);
+		streamWaitTimer1 = null;
+	}
+	if (streamWaitTimer2) {
+		clearTimeout(streamWaitTimer2);
+		streamWaitTimer2 = null;
+	}
+	streamWaitPhase = 'none';
+}
 let activeManagedThreadId: string | null = null;
 let titleUpdateSubscribed = false;
 let titleUpdateUnsubscribe: (() => void) | null = null;
@@ -308,6 +338,7 @@ async function sendMessage(
 	lastUsage = null;
 	streamingError = null;
 	isStreaming = true;
+	startStreamWaitTimers();
 	abortController = new AbortController();
 	lastSentContent = content;
 	lastSentThreadId = targetThreadId;
@@ -360,6 +391,7 @@ async function sendMessage(
 		// another send, edit or regeneration from this thread.
 		void loadMessages(capturedThreadId, true).finally(() => {
 			isStreaming = false;
+			clearStreamWaitTimers();
 			abortController = null;
 			activeManagedRequestId = null;
 			activeManagedThreadId = null;
@@ -372,6 +404,7 @@ async function sendMessage(
 
 	const callbacks: StreamCallbacks = {
 		onContent(text: string) {
+			clearStreamWaitTimers();
 			streamingContent += text;
 		},
 		onModelResolved(modelId: string) {
@@ -379,6 +412,7 @@ async function sendMessage(
 			streamingModelId = modelId;
 		},
 		onThinking(text: string) {
+			clearStreamWaitTimers();
 			streamingThinking += text;
 		},
 		onToolCall(
@@ -480,6 +514,7 @@ async function sendMessage(
 				streamingToolCalls = [];
 				void loadMessages(capturedThreadId, true).finally(() => {
 					isStreaming = false;
+					clearStreamWaitTimers();
 					abortController = null;
 					activeManagedRequestId = null;
 					activeManagedThreadId = null;
@@ -518,6 +553,7 @@ async function sendMessage(
 			streamingToolCalls = [];
 			void loadMessages(capturedThreadId, true).finally(() => {
 				isStreaming = false;
+				clearStreamWaitTimers();
 				abortController = null;
 				activeManagedRequestId = null;
 				activeManagedThreadId = null;
@@ -767,6 +803,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	lastUsage = null;
 	streamingError = null;
 	isStreaming = true;
+	startStreamWaitTimers();
 	abortController = new AbortController();
 	lastRegenerateMessageId = messageId;
 	activeManagedRequestId = request.auxiliary_fields?.request_id ?? null;
@@ -810,6 +847,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 		artifactStore.finalizeStreamingArtifacts(capturedThreadId);
 		void loadMessages(capturedThreadId, true).finally(() => {
 			isStreaming = false;
+			clearStreamWaitTimers();
 			abortController = null;
 			activeManagedRequestId = null;
 			activeManagedThreadId = null;
@@ -818,6 +856,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 
 	const callbacks: StreamCallbacks = {
 		onContent(text: string) {
+			clearStreamWaitTimers();
 			streamingContent += text;
 		},
 		onModelResolved(modelId: string) {
@@ -825,6 +864,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			streamingModelId = modelId;
 		},
 		onThinking(text: string) {
+			clearStreamWaitTimers();
 			streamingThinking += text;
 		},
 		onToolCall(
@@ -920,6 +960,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 				streamingToolCalls = [];
 				void loadMessages(capturedThreadId, true).finally(() => {
 					isStreaming = false;
+					clearStreamWaitTimers();
 					abortController = null;
 					activeManagedRequestId = null;
 					activeManagedThreadId = null;
@@ -958,6 +999,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			streamingToolCalls = [];
 			void loadMessages(capturedThreadId, true).finally(() => {
 				isStreaming = false;
+				clearStreamWaitTimers();
 				abortController = null;
 				activeManagedRequestId = null;
 				activeManagedThreadId = null;
@@ -1110,6 +1152,7 @@ function clearOnLogout(): void {
 	streamingToolCalls = [];
 	lastUsage = null;
 	isStreaming = false;
+	clearStreamWaitTimers();
 	uploadStore.clearAll();
 	preferencesStore.clearOnLogout();
 	artifactStore.clearOnLogout();
@@ -1241,6 +1284,9 @@ export const chatStore = {
 	},
 	get followUpSuggestions(): string[] {
 		return followUpSuggestions;
+	},
+	get streamWaitPhase(): 'none' | 'waiting' | 'slow' {
+		return streamWaitPhase;
 	},
 	loadThreads,
 	loadMessages,
