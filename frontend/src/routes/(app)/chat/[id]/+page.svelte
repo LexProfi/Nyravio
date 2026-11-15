@@ -62,6 +62,17 @@
 	let dragCounter = 0;
 	let searchTriggerElement: Element | null = null;
 
+	const hasMultipleModels = $derived.by(() => {
+		const modelIds = new Set<string>();
+		for (const msg of chatStore.messages) {
+			if (msg.role === 'assistant' && msg.modelId) {
+				modelIds.add(msg.modelId);
+				if (modelIds.size > 1) return true;
+			}
+		}
+		return false;
+	});
+
 	interface SiblingInfo {
 		ids: string[];
 		currentIndex: number;
@@ -552,6 +563,7 @@
 									<ChatMessage
 										{message}
 										artifacts={artifactStore.getArtifactsForMessage(message.id)}
+										showModelBadge={hasMultipleModels}
 										onregenerate={handleRegenerate}
 										onedit={handleEdit}
 										onartifactclick={(artifactId) => artifactStore.setActiveArtifact(artifactId)}

@@ -62,7 +62,8 @@
 		siblingIndex = -1,
 		siblingCount = 0,
 		onsiblingnavigate = undefined,
-		memoryRecalledCount = 0
+		memoryRecalledCount = 0,
+		showModelBadge = true
 	}: {
 		message?: ChatMessageType;
 		isStreaming?: boolean;
@@ -87,6 +88,7 @@
 		siblingCount?: number;
 		onsiblingnavigate?: (direction: 'previous' | 'next') => void;
 		memoryRecalledCount?: number;
+		showModelBadge?: boolean;
 	} = $props();
 
 	let isEditingResponse = $state(false);
@@ -253,7 +255,7 @@
 	);
 
 	const modelLabel = $derived.by(() => {
-		if (isUser || !message?.modelId) return null;
+		if (isUser || !message?.modelId || !showModelBadge) return null;
 		const model = modelStore.models.find((m) => m.id === message.modelId);
 		return model?.displayName ?? message.modelId;
 	});
