@@ -43,11 +43,14 @@
 			}}
 		/>
 		<div class="source-info">
-			<!-- eslint-disable svelte/no-navigation-without-resolve -- External URL, not SvelteKit route -->
-			<a href={source.url} class="source-title" target="_blank" rel="noopener noreferrer">
-				{source.title}
-			</a>
-			<!-- eslint-enable svelte/no-navigation-without-resolve -->
+			<div class="source-title-row">
+				<!-- eslint-disable svelte/no-navigation-without-resolve -- External URL, not SvelteKit route -->
+				<a href={source.url} class="source-title" target="_blank" rel="noopener noreferrer">
+					{source.title}
+				</a>
+				<!-- eslint-enable svelte/no-navigation-without-resolve -->
+				<span class="source-type-badge">Web</span>
+			</div>
 			<span class="source-domain">{source.domain}</span>
 		</div>
 	</div>
@@ -107,6 +110,29 @@
 		flex-direction: column;
 		gap: 2px;
 		min-width: 0;
+	}
+
+	.source-title-row {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1_5);
+		min-width: 0;
+	}
+
+	.source-type-badge {
+		font-size: 0.625rem;
+		font-weight: 500;
+		padding: 1px 5px;
+		border-radius: var(--radius-full);
+		background: oklch(0.92 0.04 250);
+		color: oklch(0.35 0.08 250);
+		flex-shrink: 0;
+		white-space: nowrap;
+	}
+
+	:global(:root.dark) .source-type-badge {
+		background: oklch(0.28 0.04 250);
+		color: oklch(0.78 0.06 250);
 	}
 
 	.source-title {

@@ -33,6 +33,7 @@
 	import StatusIndicator from './StatusIndicator.svelte';
 	import BranchNavigation from './BranchNavigation.svelte';
 	import SourcePanel from './SourcePanel.svelte';
+	import CitationTooltip from './CitationTooltip.svelte';
 	import InlineEditor from './InlineEditor.svelte';
 	import MemoryStoredIndicator from './MemoryStoredIndicator.svelte';
 	import MemoryRecalledBadge from './MemoryRecalledBadge.svelte';
@@ -116,12 +117,21 @@
 	);
 	const toolCalls = $derived(isStreaming ? streamingToolCalls : (message?.toolCalls ?? []));
 	const webSources = $derived(extractWebSources(toolCalls));
+	const webSourceMap = $derived(new Map(webSources.map((s) => [s.index, s])));
 	const attachments = $derived(message?.attachments ?? []);
 	const imageAttachments = $derived(attachments.filter((a) => isImageType(a.contentType)));
 	const fileAttachments = $derived(attachments.filter((a) => !isImageType(a.contentType)));
 
 	let imageUrls = $state<Record<string, string>>({});
 	let katexReady = $state(false);
+	let tooltipSource = $state<{
+		source: import('#lib/chat/types.ts').WebSource;
+		x: number;
+		y: number;
+	} | null>(null);
+	let tooltipTimer = $state<ReturnType<typeof setTimeout> | null>(null);
+	let highlightCitationIndex = $state(-1);
+	let sourcePanelExpanded = $state(false);
 
 	$effect(() => {
 		ensureKatexLoaded().then((loaded) => {
@@ -247,6 +257,62 @@
 		const model = modelStore.models.find((m) => m.id === message.modelId);
 		return model?.displayName ?? message.modelId;
 	});
+
+	function getCitationIndex(el: Element): number | null {
+		const marker = el.closest('.citation-marker') as HTMLElement | null;
+		if (!marker) return null;
+		const idx = parseInt(marker.dataset.citation ?? '', 10);
+		return Number.isFinite(idx) ? idx : null;
+	}
+
+	function handleContentMouseover(e: MouseEvent) {
+		const idx = getCitationIndex(e.target as Element);
+		if (idx === null || !webSourceMap.has(idx)) {
+			clearTooltipTimer();
+			return;
+		}
+		if (tooltipTimer) return;
+		tooltipTimer = setTimeout(() => {
+			const source = webSourceMap.get(idx);
+			if (!source) return;
+			const rect = (e.target as Element).getBoundingClientRect();
+			tooltipSource = { source, x: rect.left, y: rect.bottom + 4 };
+		}, 400);
+	}
+
+	function handleContentMouseout(e: MouseEvent) {
+		const idx = getCitationIndex(e.target as Element);
+		if (idx !== null) {
+			clearTooltipTimer();
+			tooltipSource = null;
+		}
+	}
+
+	function handleContentClick(e: MouseEvent) {
+		const idx = getCitationIndex(e.target as Element);
+		if (idx === null || !webSourceMap.has(idx)) return;
+		clearTooltipTimer();
+		tooltipSource = null;
+		highlightCitationIndex = idx;
+		sourcePanelExpanded = true;
+		requestAnimationFrame(() => {
+			const msgId = message?.id ?? '';
+			const anchor = document.getElementById(`source-${msgId}-${idx}`);
+			if (anchor) {
+				anchor.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+			}
+			setTimeout(() => {
+				highlightCitationIndex = -1;
+			}, 2000);
+		});
+	}
+
+	function clearTooltipTimer() {
+		if (tooltipTimer) {
+			clearTimeout(tooltipTimer);
+			tooltipTimer = null;
+		}
+	}
 </script>
 
 <div class="chat-message" class:user={isUser} class:assistant={!isUser}>
@@ -289,7 +355,29 @@
 		{/if}
 	{:else}
 		<!-- eslint-disable svelte/no-at-html-tags -- XSS-safe: all user input HTML-escaped in renderMarkdown -->
-		<div class="message-content">
+		<!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events a11y_mouse_events_have_key_events -->
+		<div
+			class="message-content"
+			onmouseover={webSources.length > 0 ? handleContentMouseover : undefined}
+			onmouseout={webSources.length > 0 ? handleContentMouseout : undefined}
+			onfocus={webSources.length > 0
+				? () => {
+						/* tooltip handled by mouseover */
+					}
+				: undefined}
+			onblur={webSources.length > 0
+				? () => {
+						clearTooltipTimer();
+						tooltipSource = null;
+					}
+				: undefined}
+			onclick={webSources.length > 0 ? handleContentClick : undefined}
+			onkeydown={webSources.length > 0
+				? (e) => {
+						if (e.key === 'Enter' || e.key === ' ') handleContentClick(e as unknown as MouseEvent);
+					}
+				: undefined}
+		>
 			{#each segments as segment, i (i)}
 				{#if segment.type === 'code' && segment.codeIndex !== undefined}
 					<CodeBlock
@@ -347,7 +435,16 @@
 	{/if}
 
 	{#if webSources.length > 0 && !isUser}
-		<SourcePanel sources={webSources} />
+		<SourcePanel
+			sources={webSources}
+			messageId={message?.id ?? ''}
+			highlightIndex={highlightCitationIndex}
+			bind:expanded={sourcePanelExpanded}
+		/>
+	{/if}
+
+	{#if tooltipSource}
+		<CitationTooltip source={tooltipSource.source} x={tooltipSource.x} y={tooltipSource.y} />
 	{/if}
 
 	{#if timestamp || message?.edited || modelLabel || siblingCount > 1 || memoryRecalledCount > 0}
@@ -643,9 +740,15 @@
 		color: var(--color-accent-default);
 		font-size: 0.7em;
 		font-weight: var(--font-weight-semibold);
-		cursor: default;
+		cursor: pointer;
 		vertical-align: super;
 		line-height: 1;
+		transition: background-color var(--duration-fast) var(--ease-out);
+	}
+
+	.message-content :global(.citation-marker:hover) {
+		background: var(--color-accent-base);
+		color: var(--color-accent-text);
 	}
 
 	.message-content :global(.math-block) {

@@ -16,26 +16,30 @@
 	import type { WebSource } from '#lib/chat/types.ts';
 	import SourceCard from './SourceCard.svelte';
 
-	let { sources }: { sources: WebSource[] } = $props();
+	let {
+		sources,
+		messageId = '',
+		highlightIndex = -1,
+		expanded = $bindable(false)
+	}: {
+		sources: WebSource[];
+		messageId?: string;
+		highlightIndex?: number;
+		expanded?: boolean;
+	} = $props();
 
-	let expanded = $state(false);
+	function anchorId(index: number): string {
+		return messageId ? `source-${messageId}-${index}` : `source-${index}`;
+	}
 
-	const inlineSources = $derived(sources.length <= 3 ? sources : []);
-	const collapsedSources = $derived(sources.length > 3 ? sources : []);
-	const hasCollapsed = $derived(collapsedSources.length > 0);
+	function expandAll() {
+		expanded = true;
+	}
 </script>
 
 {#if sources.length > 0}
-	<div class="source-panel">
-		{#if inlineSources.length > 0}
-			<div class="source-cards">
-				{#each inlineSources as source (source.index)}
-					<SourceCard {source} />
-				{/each}
-			</div>
-		{/if}
-
-		{#if hasCollapsed}
+	<div class="source-panel" role="region" aria-label="Sources">
+		<div class="source-panel-header">
 			<button
 				type="button"
 				class="source-toggle"
@@ -57,7 +61,7 @@
 					<path d="M12 16v-4" />
 					<path d="M12 8h.01" />
 				</svg>
-				<span>Based on {collapsedSources.length} sources</span>
+				<span>Based on {sources.length} source{sources.length !== 1 ? 's' : ''}</span>
 				<svg
 					width="12"
 					height="12"
@@ -75,13 +79,23 @@
 				</svg>
 			</button>
 
-			{#if expanded}
-				<div class="source-cards">
-					{#each collapsedSources as source (source.index)}
-						<SourceCard {source} />
-					{/each}
-				</div>
+			{#if expanded && sources.length > 3}
+				<button type="button" class="show-all-btn" onclick={expandAll}> Show all </button>
 			{/if}
+		</div>
+
+		{#if expanded}
+			<div class="source-cards">
+				{#each sources as source (source.index)}
+					<div
+						id={anchorId(source.index)}
+						class="source-card-wrapper"
+						class:highlighted={highlightIndex === source.index}
+					>
+						<SourceCard {source} />
+					</div>
+				{/each}
+			</div>
 		{/if}
 	</div>
 {/if}
@@ -91,34 +105,61 @@
 		margin-top: var(--space-3);
 	}
 
+	.source-panel-header {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+
 	.source-cards {
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
+		margin-top: var(--space-2);
 	}
 
 	.source-toggle {
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
-		width: 100%;
+		flex: 1;
 		padding: var(--space-2) var(--space-3);
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-md);
-		background: var(--color-bg-secondary);
+		background: var(--color-surface-sunken);
 		font-family: var(--font-sans);
 		font-size: var(--font-size-sm);
 		color: var(--color-text-secondary);
 		cursor: pointer;
-		margin-bottom: var(--space-2);
 		transition:
 			background var(--duration-fast) var(--ease-out),
 			border-color var(--duration-fast) var(--ease-out);
 	}
 
 	.source-toggle:hover {
-		background: var(--color-bg-hover);
-		border-color: var(--color-border-hover);
+		background: var(--color-state-hover-bg);
+		border-color: var(--color-border-focus);
+	}
+
+	.source-toggle:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
+	}
+
+	.show-all-btn {
+		border: none;
+		background: none;
+		padding: var(--space-1) var(--space-2);
+		font-family: var(--font-sans);
+		font-size: var(--font-size-xs);
+		color: var(--color-accent-base);
+		cursor: pointer;
+		white-space: nowrap;
+		flex-shrink: 0;
+	}
+
+	.show-all-btn:hover {
+		text-decoration: underline;
 	}
 
 	.chevron {
@@ -130,10 +171,34 @@
 		transform: rotate(180deg);
 	}
 
+	.source-card-wrapper {
+		scroll-margin-top: var(--space-4);
+	}
+
+	.source-card-wrapper.highlighted {
+		outline: 2px solid var(--color-accent-base);
+		outline-offset: 2px;
+		border-radius: var(--radius-md);
+		animation: highlight-pulse 1.5s ease-out;
+	}
+
+	@keyframes highlight-pulse {
+		0% {
+			outline-color: var(--color-accent-base);
+		}
+		100% {
+			outline-color: transparent;
+		}
+	}
+
 	@media (prefers-reduced-motion: reduce) {
 		.source-toggle,
 		.chevron {
 			transition: none;
+		}
+		.source-card-wrapper.highlighted {
+			animation: none;
+			outline-color: var(--color-accent-base);
 		}
 	}
 </style>
