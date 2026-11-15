@@ -20,6 +20,7 @@
 	import type { PromptTemplate } from '#lib/promptLibrary/types.ts';
 	import { autocompleteStore } from '#lib/chat/autocomplete.svelte.ts';
 	import { sttStore } from '#lib/stt/store.svelte.ts';
+	import { hapticPulse } from '#lib/utils/haptic.ts';
 	import AttachmentStrip from './AttachmentStrip.svelte';
 	import GhostText from './GhostText.svelte';
 	import MicButton from './MicButton.svelte';
@@ -328,6 +329,7 @@
 				promptLibraryStore.clearPendingSystemComponent();
 			}
 			autocompleteStore.clear();
+			hapticPulse();
 			uploadStore.clearAll();
 			if (textarea) {
 				textarea.style.height = 'auto';

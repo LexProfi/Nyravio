@@ -15,6 +15,7 @@
 <script lang="ts">
 	import type { ThreadSummary } from '#lib/chat/types.ts';
 	import { formatRelativeShort } from '#lib/chat/dateGroups.ts';
+	import { hapticPulse } from '#lib/utils/haptic.ts';
 
 	let {
 		thread,
@@ -54,6 +55,7 @@
 
 	function handleContextMenu(e: MouseEvent) {
 		e.preventDefault();
+		hapticPulse();
 		oncontextmenu?.({ x: e.clientX, y: e.clientY });
 	}
 
