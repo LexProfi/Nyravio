@@ -44,6 +44,7 @@
 	import { errorStore } from '#lib/errors/store.svelte.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { RateLimitError } from '#lib/api/types.ts';
+	import { loadDraft, saveDraft, removeDraft } from '#lib/chat/draftStore.svelte.ts';
 	import { toast } from 'svelte-sonner';
 
 	let { data } = $props();
@@ -61,13 +62,18 @@
 	let isDragging = $state(false);
 	let dragCounter = 0;
 	let searchTriggerElement: Element | null = null;
+	let draftSaveTimer = 0;
+	let lastDraftContent = '';
 
 	const hasMultipleModels = $derived.by(() => {
-		const modelIds = new Set<string>();
+		let firstModelId: string | null = null;
 		for (const msg of chatStore.messages) {
 			if (msg.role === 'assistant' && msg.modelId) {
-				modelIds.add(msg.modelId);
-				if (modelIds.size > 1) return true;
+				if (firstModelId === null) {
+					firstModelId = msg.modelId;
+				} else if (msg.modelId !== firstModelId) {
+					return true;
+				}
 			}
 		}
 		return false;
@@ -168,8 +174,15 @@
 
 		untrack(() => {
 			const prevThreadId = chatStore.activeThreadId;
-			if (prevThreadId && prevThreadId !== threadId && messageContainer) {
-				scrollPositionStore.save(prevThreadId, messageContainer.scrollTop, isAtBottom);
+			if (prevThreadId && prevThreadId !== threadId) {
+				if (messageContainer) {
+					scrollPositionStore.save(prevThreadId, messageContainer.scrollTop, isAtBottom);
+				}
+				clearTimeout(draftSaveTimer);
+				if (lastDraftContent.trim()) {
+					saveDraft(prevThreadId, lastDraftContent);
+				}
+				lastDraftContent = '';
 			}
 
 			chatStore
@@ -188,6 +201,13 @@
 			chatSearchStore.close();
 			unreadCount = 0;
 			skipAnimation = true;
+			editContent = '';
+			editMessageId = '';
+
+			const draft = loadDraft(threadId);
+			if (draft) {
+				editContent = draft;
+			}
 
 			const capturedThreadId = threadId;
 			tick().then(() => {
@@ -258,6 +278,10 @@
 			observer?.disconnect();
 			cancelAnimationFrame(scrollRafId);
 			cancelAnimationFrame(searchDebounceTimer);
+			clearTimeout(draftSaveTimer);
+			if (lastDraftContent.trim() && chatStore.activeThreadId) {
+				saveDraft(chatStore.activeThreadId, lastDraftContent);
+			}
 			if (chatStore.activeThreadId && messageContainer) {
 				scrollPositionStore.save(chatStore.activeThreadId, messageContainer.scrollTop, isAtBottom);
 			}
@@ -345,6 +369,9 @@
 			}
 			editContent = '';
 			editMessageId = '';
+			clearTimeout(draftSaveTimer);
+			lastDraftContent = '';
+			removeDraft(data.threadId);
 			return true;
 		} catch (err) {
 			if (err instanceof RateLimitError) {
@@ -354,6 +381,15 @@
 			}
 			return false;
 		}
+	}
+
+	function handleDraftChange(content: string) {
+		lastDraftContent = content;
+		clearTimeout(draftSaveTimer);
+		const threadId = data.threadId;
+		draftSaveTimer = window.setTimeout(() => {
+			saveDraft(threadId, content);
+		}, 2000);
 	}
 
 	function handleStop() {
@@ -661,6 +697,7 @@
 					<ChatComposer
 						onsend={handleSend}
 						onstop={handleStop}
+						ondraftchange={handleDraftChange}
 						isStreaming={chatStore.isStreaming}
 						disabled={chatStore.isLoadingMessages}
 						prefill={editContent}

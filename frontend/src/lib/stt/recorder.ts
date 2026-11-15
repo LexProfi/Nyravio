@@ -80,6 +80,9 @@ export async function startRecording(
 	}
 
 	const audioContext = new AudioContext();
+	if (audioContext.state === 'suspended') {
+		await audioContext.resume();
+	}
 	const source = audioContext.createMediaStreamSource(stream);
 	const analyser = audioContext.createAnalyser();
 	analyser.fftSize = 64;

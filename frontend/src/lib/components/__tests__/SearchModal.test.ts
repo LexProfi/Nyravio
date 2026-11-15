@@ -188,7 +188,7 @@ describe('SearchModal', () => {
 		mockTotal = 1;
 		render(SearchModal, { open: true, onclose: vi.fn() });
 		expect(screen.getByText('Test Chat')).toBeTruthy();
-		expect(screen.getByText('1 result')).toBeTruthy();
+		expect(screen.getByText('Showing 1 result')).toBeTruthy();
 	});
 
 	it('renders empty state when no results and query present', () => {
@@ -273,7 +273,7 @@ describe('SearchModal', () => {
 		];
 		mockTotal = 2;
 		render(SearchModal, { open: true, onclose: vi.fn() });
-		expect(screen.getByText('2 results')).toBeTruthy();
+		expect(screen.getByText('Showing 2 results')).toBeTruthy();
 	});
 
 	it('has clear all button in history section', () => {

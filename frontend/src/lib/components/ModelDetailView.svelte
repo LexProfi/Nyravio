@@ -43,6 +43,7 @@
 	}
 </script>
 
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div class="detail-view" role="region" aria-label="Model details" onkeydown={handleKeydown}>
 	<div class="detail-header">
 		<button type="button" class="back-btn" onclick={onback} aria-label="Back to model list">

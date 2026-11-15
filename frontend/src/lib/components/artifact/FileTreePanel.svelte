@@ -277,10 +277,6 @@
 		margin-left: var(--space-1);
 	}
 
-	.tree-children {
-		/* No additional styling — indentation handled by padding-left on items */
-	}
-
 	@media (prefers-reduced-motion: reduce) {
 		.tree-chevron {
 			transition: none;

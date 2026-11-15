@@ -993,11 +993,6 @@
 		background: color-mix(in srgb, var(--color-feedback-success-fg, #16a34a) 12%, transparent);
 	}
 
-	.scope-project {
-		color: var(--color-feedback-warning-fg);
-		background: color-mix(in srgb, var(--color-feedback-warning-fg) 12%, transparent);
-	}
-
 	.collection-card-description {
 		font-size: var(--font-size-sm);
 		color: var(--color-text-secondary);
@@ -1005,6 +1000,7 @@
 		margin: 0;
 		display: -webkit-box;
 		-webkit-line-clamp: 2;
+		line-clamp: 2;
 		-webkit-box-orient: vertical;
 		overflow: hidden;
 		word-break: break-word;

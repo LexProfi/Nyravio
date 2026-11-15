@@ -129,7 +129,7 @@
 		<div class="semantic-search-recents" role="list" aria-label="Recent searches">
 			<span class="recents-label">Recent searches</span>
 			{#each corpusStore.recentSearches as q (q)}
-				<button type="button" class="recent-item" role="listitem" onclick={() => executeSearch(q)}>
+				<button type="button" class="recent-item" onclick={() => executeSearch(q)}>
 					<svg
 						width="12"
 						height="12"

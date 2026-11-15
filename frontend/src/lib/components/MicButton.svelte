@@ -15,6 +15,7 @@
 <script lang="ts">
 	import { sttStore } from '#lib/stt/store.svelte.ts';
 	import { toast } from 'svelte-sonner';
+	import { fly, fade } from 'svelte/transition';
 
 	let {
 		onTranscript,
@@ -27,7 +28,7 @@
 	} = $props();
 
 	let canvas: HTMLCanvasElement | undefined = $state(undefined);
-	let animationFrame: number | null = $state(null);
+	let animationFrame: number | null = null;
 
 	const sttState = $derived(sttStore.state);
 	const isListening = $derived(sttState === 'listening');
@@ -39,7 +40,6 @@
 		}
 	});
 
-	// Cleanup recording on component destroy
 	$effect(() => {
 		return () => {
 			if (sttStore.state !== 'idle') {
@@ -51,9 +51,6 @@
 	$effect(() => {
 		if (isListening && sttStore.analyserNode && canvas) {
 			drawWaveform();
-		} else if (animationFrame !== null) {
-			cancelAnimationFrame(animationFrame);
-			animationFrame = null;
 		}
 
 		return () => {
@@ -133,33 +130,42 @@
 
 <div class="mic-container" class:mic-active={isListening} class:mic-processing={isProcessing}>
 	{#if isListening}
-		<div class="mic-waveform">
-			<canvas bind:this={canvas} width="96" height="32" aria-hidden="true"></canvas>
+		<div class="mic-recording-strip" transition:fly={{ x: 20, duration: 200 }}>
+			<div class="mic-waveform">
+				<canvas bind:this={canvas} width="96" height="32" aria-hidden="true"></canvas>
+			</div>
+			<span class="mic-duration" aria-live="off">{formatDuration(sttStore.duration)}</span>
+			{#if sttStore.silenceProgress > 0}
+				<svg
+					class="silence-arc"
+					width="20"
+					height="20"
+					viewBox="0 0 20 20"
+					aria-hidden="true"
+					transition:fade={{ duration: 150 }}
+				>
+					<circle
+						cx="10"
+						cy="10"
+						r="8"
+						fill="none"
+						stroke="var(--color-border-default)"
+						stroke-width="2"
+					/>
+					<circle
+						cx="10"
+						cy="10"
+						r="8"
+						fill="none"
+						stroke="var(--color-interactive-destructive)"
+						stroke-width="2"
+						stroke-dasharray={2 * Math.PI * 8}
+						stroke-dashoffset={2 * Math.PI * 8 * (1 - sttStore.silenceProgress)}
+						transform="rotate(-90 10 10)"
+					/>
+				</svg>
+			{/if}
 		</div>
-		<span class="mic-duration" aria-live="off">{formatDuration(sttStore.duration)}</span>
-		{#if sttStore.silenceProgress > 0}
-			<svg class="silence-arc" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-				<circle
-					cx="10"
-					cy="10"
-					r="8"
-					fill="none"
-					stroke="var(--color-border-default)"
-					stroke-width="2"
-				/>
-				<circle
-					cx="10"
-					cy="10"
-					r="8"
-					fill="none"
-					stroke="var(--color-interactive-destructive)"
-					stroke-width="2"
-					stroke-dasharray={2 * Math.PI * 8}
-					stroke-dashoffset={2 * Math.PI * 8 * (1 - sttStore.silenceProgress)}
-					transform="rotate(-90 10 10)"
-				/>
-			</svg>
-		{/if}
 	{/if}
 
 	<button
@@ -186,8 +192,20 @@
 				stroke="currentColor"
 				stroke-width="2"
 				aria-hidden="true"
+				in:fade={{ duration: 150 }}
 			>
 				<path d="M21 12a9 9 0 1 1-6.219-8.56" />
+			</svg>
+		{:else if isListening}
+			<svg
+				width="18"
+				height="18"
+				viewBox="0 0 24 24"
+				fill="currentColor"
+				aria-hidden="true"
+				in:fade={{ duration: 150 }}
+			>
+				<rect x="6" y="6" width="12" height="12" rx="2" />
 			</svg>
 		{:else}
 			<svg
@@ -224,7 +242,14 @@
 		gap: var(--space-1);
 	}
 
+	.mic-recording-strip {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+	}
+
 	.mic-btn {
+		position: relative;
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -257,12 +282,23 @@
 
 	.mic-btn-active {
 		color: var(--color-interactive-destructive);
-		animation: mic-pulse 1.5s ease-in-out infinite;
+		background: color-mix(in srgb, var(--color-interactive-destructive) 12%, transparent);
+	}
+
+	.mic-btn-active::after {
+		content: '';
+		position: absolute;
+		inset: -3px;
+		border-radius: var(--radius-full);
+		border: 2px solid var(--color-interactive-destructive);
+		opacity: 0.4;
+		animation: recording-ring 2s ease-in-out infinite;
+		will-change: transform, opacity;
 	}
 
 	.mic-btn-active:hover:not(:disabled) {
 		color: var(--color-interactive-destructive-hover);
-		background: var(--color-surface-sunken);
+		background: color-mix(in srgb, var(--color-interactive-destructive) 18%, transparent);
 	}
 
 	.mic-btn-processing {
@@ -307,13 +343,15 @@
 		border: 0;
 	}
 
-	@keyframes mic-pulse {
+	@keyframes recording-ring {
 		0%,
 		100% {
-			opacity: 1;
+			transform: scale(1);
+			opacity: 0.4;
 		}
 		50% {
-			opacity: 0.6;
+			transform: scale(1.12);
+			opacity: 0.1;
 		}
 	}
 
@@ -324,7 +362,7 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.mic-btn-active {
+		.mic-btn-active::after {
 			animation: none;
 		}
 		.mic-spinner {

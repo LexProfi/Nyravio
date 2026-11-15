@@ -23,7 +23,12 @@ vi.mock('#lib/chat/store.svelte.ts', () => ({
 		isStreaming: false,
 		streamingThinking: '',
 		streamingToolCalls: [],
-		streamingError: null
+		streamingError: null,
+		pendingApprovals: [],
+		messages: [],
+		activeThreadId: null,
+		threads: [],
+		streamStoppedByUser: false
 	}
 }));
 

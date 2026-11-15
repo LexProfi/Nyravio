@@ -375,7 +375,19 @@
 		{/if}
 
 		{#if showForm && editingUser}
-			<div class="form-overlay">
+			<div
+				class="form-overlay"
+				role="dialog"
+				aria-modal="true"
+				aria-label="Edit user"
+				tabindex="-1"
+				onclick={(e) => {
+					if (e.target === e.currentTarget) closeForm();
+				}}
+				onkeydown={(e) => {
+					if (e.key === 'Escape') closeForm();
+				}}
+			>
 				<div class="form-card">
 					<h3 class="form-title">Edit user</h3>
 					<form
@@ -387,7 +399,7 @@
 						novalidate
 					>
 						<div class="form-row">
-							<label class="form-label">Email</label>
+							<span class="form-label">Email</span>
 							<span class="form-value">{editingUser.email}</span>
 						</div>
 						<div class="form-row">
@@ -414,7 +426,7 @@
 							{/if}
 						</div>
 						<div class="form-row">
-							<label class="form-label">Status</label>
+							<span class="form-label">Status</span>
 							<span class="form-value">
 								{editingUser.enabled ? 'Active' : 'Disabled'}
 								{#if editingUser.locked}
@@ -423,11 +435,11 @@
 							</span>
 						</div>
 						<div class="form-row">
-							<label class="form-label">MFA</label>
+							<span class="form-label">MFA</span>
 							<span class="form-value">{editingUser.mfaEnabled ? 'Enabled' : 'Not enrolled'}</span>
 						</div>
 						<div class="form-row">
-							<label class="form-label">Created</label>
+							<span class="form-label">Created</span>
 							<span class="form-value">{formatDateTime(editingUser.createdAt)}</span>
 						</div>
 						<div class="form-actions">

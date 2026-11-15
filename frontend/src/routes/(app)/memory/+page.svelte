@@ -1265,27 +1265,6 @@
 		text-align: right;
 	}
 
-	.form-input {
-		height: var(--space-10);
-		padding: 0 var(--space-3);
-		border: 1px solid var(--color-border-default);
-		border-radius: var(--radius-md);
-		background: var(--color-surface);
-		font-size: var(--font-size-sm);
-		color: var(--color-text-primary);
-	}
-
-	.form-input:focus {
-		outline: none;
-		border-color: var(--color-border-focus);
-		box-shadow: 0 0 0 1px var(--color-border-focus);
-	}
-
-	.form-hint {
-		font-size: var(--font-size-xs);
-		color: var(--color-text-disabled);
-	}
-
 	.form-select {
 		height: var(--space-10);
 		padding: 0 var(--space-3);

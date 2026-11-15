@@ -25,7 +25,7 @@ export type SttState = 'idle' | 'listening' | 'processing' | 'error';
 
 const SILENCE_THRESHOLD = 10;
 const SILENCE_DURATION_MS = 3000;
-const DURATION_UPDATE_INTERVAL = 100;
+const DURATION_UPDATE_INTERVAL = 1000;
 const MAX_DURATION_DEFAULT = 300;
 const TRANSCRIPTION_TIMEOUT_MS = 90_000;
 
@@ -58,6 +58,7 @@ function resetTimers() {
 	}
 	silenceStart = null;
 	silenceProgress = 0;
+	silenceData = null;
 }
 
 function clearErrorResetTimer() {
@@ -67,14 +68,18 @@ function clearErrorResetTimer() {
 	}
 }
 
+let silenceData: Uint8Array<ArrayBuffer> | null = null;
+
 function isSilent(analyser: AnalyserNode): boolean {
-	const data = new Uint8Array(analyser.frequencyBinCount);
-	analyser.getByteFrequencyData(data);
-	let sum = 0;
-	for (let i = 0; i < data.length; i++) {
-		sum += data[i];
+	if (!silenceData || silenceData.length !== analyser.frequencyBinCount) {
+		silenceData = new Uint8Array(analyser.frequencyBinCount);
 	}
-	const avg = sum / data.length;
+	analyser.getByteFrequencyData(silenceData);
+	let sum = 0;
+	for (let i = 0; i < silenceData.length; i++) {
+		sum += silenceData[i];
+	}
+	const avg = sum / silenceData.length;
 	return avg < SILENCE_THRESHOLD;
 }
 

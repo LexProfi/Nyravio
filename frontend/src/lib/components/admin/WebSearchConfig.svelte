@@ -207,7 +207,8 @@
 					<input
 						id="ws-credential"
 						class="form-input"
-						type="text"
+						type="password"
+						autocomplete="off"
 						placeholder="env:TAVILY_KEY"
 						bind:value={credential}
 						aria-describedby="ws-credential-hint"

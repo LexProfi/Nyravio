@@ -84,7 +84,7 @@
 		}
 	}
 
-	function applyValues(cfg: PersonalMemoryConfig) {
+	function applyValues(cfg: PersonalMemoryConfig, updateSnapshot = true) {
 		memoryModuleEnabled = cfg.memoryModuleEnabled ?? DEFAULTS.memoryModuleEnabled!;
 		autoInjectionEnabled = cfg.autoInjectionEnabled ?? DEFAULTS.autoInjectionEnabled!;
 		toolExposureEnabled = cfg.toolExposureEnabled ?? DEFAULTS.toolExposureEnabled!;
@@ -94,19 +94,21 @@
 		perConversationMemoryExtractionDefault =
 			cfg.perConversationMemoryExtractionDefault ??
 			DEFAULTS.perConversationMemoryExtractionDefault!;
-		serverSnapshot = JSON.stringify({
-			memoryModuleEnabled,
-			autoInjectionEnabled,
-			toolExposureEnabled,
-			maxFactsPerUser,
-			topKRetrieval,
-			minRelevanceScore,
-			perConversationMemoryExtractionDefault
-		});
+		if (updateSnapshot) {
+			serverSnapshot = JSON.stringify({
+				memoryModuleEnabled,
+				autoInjectionEnabled,
+				toolExposureEnabled,
+				maxFactsPerUser,
+				topKRetrieval,
+				minRelevanceScore,
+				perConversationMemoryExtractionDefault
+			});
+		}
 	}
 
 	function resetToDefaults() {
-		applyValues(DEFAULTS);
+		applyValues(DEFAULTS, false);
 	}
 
 	async function handleSave() {

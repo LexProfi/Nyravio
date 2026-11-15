@@ -36,11 +36,11 @@
 	let menuRef: HTMLDivElement | undefined = $state(undefined);
 	let focusedIndex = $state(0);
 
-	const items = [
+	const items = $derived([
 		{ label: 'Download', action: ondownload },
 		{ label: 'Copy path', action: oncopypath },
 		{ label: 'Copy content', action: oncopycontent }
-	];
+	]);
 
 	const clampedX = $derived(Math.min(x, window.innerWidth - 180));
 	const clampedY = $derived(Math.min(y, window.innerHeight - 140));

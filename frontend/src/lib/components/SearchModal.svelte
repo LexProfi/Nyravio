@@ -53,11 +53,18 @@
 
 		function handleKeydown(e: KeyboardEvent) {
 			if (e.key === 'Tab' && dialogRef) {
-				const elements = Array.from(dialogRef.querySelectorAll<HTMLElement>(
-					'button:not(:disabled), input:not(:disabled), select:not(:disabled), [href], [tabindex]:not([tabindex="-1"])'
-				)).filter((el) => el.getClientRects().length > 0);
-				const first = elements[0], last = elements[elements.length - 1];
-				if (first && last && (e.shiftKey ? document.activeElement === first : document.activeElement === last)) {
+				const elements = Array.from(
+					dialogRef.querySelectorAll<HTMLElement>(
+						'button:not(:disabled), input:not(:disabled), select:not(:disabled), [href], [tabindex]:not([tabindex="-1"])'
+					)
+				).filter((el) => el.getClientRects().length > 0);
+				const first = elements[0],
+					last = elements[elements.length - 1];
+				if (
+					first &&
+					last &&
+					(e.shiftKey ? document.activeElement === first : document.activeElement === last)
+				) {
 					e.preventDefault();
 					(e.shiftKey ? last : first).focus();
 				}
@@ -240,7 +247,11 @@
 				</div>
 			{:else if showResults}
 				<div class="search-total">
-					<span>Showing {searchStore.results.length} result{searchStore.results.length === 1 ? '' : 's'}</span>
+					<span
+						>Showing {searchStore.results.length} result{searchStore.results.length === 1
+							? ''
+							: 's'}</span
+					>
 				</div>
 				{#each searchStore.results as result, i (result.threadId)}
 					<!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -463,6 +474,7 @@
 		line-height: var(--leading-relaxed);
 		display: -webkit-box;
 		-webkit-line-clamp: 2;
+		line-clamp: 2;
 		-webkit-box-orient: vertical;
 		overflow: hidden;
 	}

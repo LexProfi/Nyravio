@@ -119,6 +119,7 @@
 		class="rich-doc-toolbar"
 		role="toolbar"
 		aria-label="Formatting"
+		tabindex={-1}
 		style:--fade-duration={fadeDuration}
 		onmousedown={(e) => e.preventDefault()}
 	>

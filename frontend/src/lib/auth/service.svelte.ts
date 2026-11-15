@@ -179,12 +179,12 @@ async function silentRefresh(): Promise<boolean> {
 }
 
 async function logout(): Promise<void> {
+	clearSession();
 	try {
 		await api.post('/api/auth/logout');
 	} catch {
 		// best-effort — server may be unreachable
 	}
-	clearSession();
 }
 
 async function initialize(): Promise<void> {

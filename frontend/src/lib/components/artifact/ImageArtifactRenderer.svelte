@@ -305,21 +305,21 @@
 				<p>Unrecognized image content</p>
 			</div>
 		{:else}
-			<img
-				src={imageSrc}
-				alt="Generated content"
-				class="main-image"
-				class:loaded={imageLoaded}
-				onload={onImageLoad}
-				onerror={onImageError}
+			<button
+				type="button"
+				class="lightbox-trigger"
 				onclick={openLightbox}
-				onkeydown={(e) => {
-					if (e.key === 'Enter') openLightbox();
-				}}
-				tabindex="0"
-				role="button"
 				aria-label="Open in lightbox"
-			/>
+			>
+				<img
+					src={imageSrc}
+					alt="Generated content"
+					class="main-image"
+					class:loaded={imageLoaded}
+					onload={onImageLoad}
+					onerror={onImageError}
+				/>
+			</button>
 			{#if isStreaming}
 				<div class="streaming-overlay">
 					<span class="streaming-cursor" aria-hidden="true" aria-live="off"></span>
@@ -501,6 +501,14 @@
 		justify-content: center;
 		padding: var(--space-4);
 		position: relative;
+	}
+
+	.lightbox-trigger {
+		display: contents;
+		cursor: zoom-in;
+		background: none;
+		border: none;
+		padding: 0;
 	}
 
 	.main-image {

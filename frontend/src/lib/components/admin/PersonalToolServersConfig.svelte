@@ -79,25 +79,27 @@
 		}
 	}
 
-	function applyValues(cfg: PersonalToolServersConfig) {
+	function applyValues(cfg: PersonalToolServersConfig, updateSnapshot = true) {
 		enabled = cfg.enabled ?? DEFAULTS.enabled!;
 		maxServersPerUser = String(cfg.maxServersPerUser ?? DEFAULTS.maxServersPerUser);
 		blanketApprovalRequired = cfg.blanketApprovalRequired ?? DEFAULTS.blanketApprovalRequired!;
 		trustLevelsEnabled = cfg.trustLevelsEnabled ?? DEFAULTS.trustLevelsEnabled!;
 		adminAuditVisible = cfg.adminAuditVisible ?? DEFAULTS.adminAuditVisible!;
 		complianceVisible = cfg.complianceVisible ?? DEFAULTS.complianceVisible!;
-		serverSnapshot = JSON.stringify({
-			enabled,
-			maxServersPerUser,
-			blanketApprovalRequired,
-			trustLevelsEnabled,
-			adminAuditVisible,
-			complianceVisible
-		});
+		if (updateSnapshot) {
+			serverSnapshot = JSON.stringify({
+				enabled,
+				maxServersPerUser,
+				blanketApprovalRequired,
+				trustLevelsEnabled,
+				adminAuditVisible,
+				complianceVisible
+			});
+		}
 	}
 
 	function resetToDefaults() {
-		applyValues(DEFAULTS);
+		applyValues(DEFAULTS, false);
 	}
 
 	async function handleSave() {

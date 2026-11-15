@@ -78,8 +78,6 @@
 	let testingIndex = $state<number | null>(null);
 	let testResult = $state<{ index: number; data: ConnectionTestResult } | null>(null);
 
-	const canSave = $derived(formBaseUrl.trim().length > 0);
-
 	const baseUrlPlaceholder = $derived(
 		BASE_URL_HINTS[formProviderType] ?? 'https://api.example.com'
 	);
@@ -167,10 +165,26 @@
 				return parsed as Record<string, string>;
 			}
 		} catch {
-			// ignore parse errors
+			return undefined;
 		}
 		return undefined;
 	}
+
+	function isValidJsonObject(val: string): boolean {
+		if (!val.trim()) return true;
+		try {
+			const parsed = JSON.parse(val.trim());
+			return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
+		} catch {
+			return false;
+		}
+	}
+
+	const headersJsonError = $derived(
+		formCustomHeaders.trim() && !isValidJsonObject(formCustomHeaders) ? 'Invalid JSON object' : ''
+	);
+
+	const canSave = $derived(formBaseUrl.trim().length > 0 && !headersJsonError);
 
 	function buildTimeouts(): ConnectionTimeouts | undefined {
 		const c = parseFloat(formConnectSeconds);
@@ -413,7 +427,19 @@
 		{/if}
 
 		{#if showForm}
-			<div class="form-overlay">
+			<div
+				class="form-overlay"
+				role="dialog"
+				aria-modal="true"
+				aria-label={editingIndex != null ? 'Edit provider' : 'Add provider'}
+				tabindex="-1"
+				onclick={(e) => {
+					if (e.target === e.currentTarget) closeForm();
+				}}
+				onkeydown={(e) => {
+					if (e.key === 'Escape') closeForm();
+				}}
+			>
 				<div class="form-card">
 					<h3 class="form-title">
 						{editingIndex != null ? 'Edit provider' : 'Add provider'}
@@ -531,7 +557,11 @@
 											bind:value={formCustomHeaders}
 											rows={3}
 											placeholder={'{"X-Custom": "value"}'}></textarea>
-										<span class="form-hint">JSON object of header key-value pairs</span>
+										{#if headersJsonError}
+											<span class="form-error">{headersJsonError}</span>
+										{:else}
+											<span class="form-hint">JSON object of header key-value pairs</span>
+										{/if}
 									</div>
 									<div class="form-row-triple">
 										<div class="form-row">
@@ -929,6 +959,11 @@
 	.form-hint {
 		font-size: var(--font-size-xs);
 		color: var(--color-text-disabled);
+	}
+
+	.form-error {
+		font-size: var(--font-size-xs);
+		color: var(--color-feedback-error-fg);
 	}
 
 	.form-actions {

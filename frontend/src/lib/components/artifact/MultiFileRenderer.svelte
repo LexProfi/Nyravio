@@ -299,7 +299,8 @@
 			</div>
 		</div>
 
-		<!-- Resize handle -->
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<div
 			class="tree-resize-handle"
 			class:dragging={draggingTree}
@@ -439,10 +440,10 @@
 		<!-- File content -->
 		<div class="content-body">
 			{#if previewMode && FilePreviewFrame && entryPoint}
+				{@const PreviewFrame = FilePreviewFrame}
 				{@const entryFile = fileMap.get(entryPoint)}
 				{#if entryFile}
-					<svelte:component
-						this={FilePreviewFrame}
+					<PreviewFrame
 						{entryFile}
 						{files}
 						dark={document.documentElement.dataset.theme === 'dark'}

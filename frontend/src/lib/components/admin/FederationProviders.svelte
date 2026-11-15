@@ -270,7 +270,19 @@
 		{/if}
 
 		{#if showForm}
-			<div class="form-overlay">
+			<div
+				class="form-overlay"
+				role="dialog"
+				aria-modal="true"
+				aria-label={editingId ? 'Edit provider' : 'Add provider'}
+				tabindex="-1"
+				onclick={(e) => {
+					if (e.target === e.currentTarget) closeForm();
+				}}
+				onkeydown={(e) => {
+					if (e.key === 'Escape') closeForm();
+				}}
+			>
 				<div class="form-card">
 					<h3 class="form-title">{editingId ? 'Edit provider' : 'Add provider'}</h3>
 					<form

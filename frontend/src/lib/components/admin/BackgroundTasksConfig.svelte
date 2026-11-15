@@ -115,7 +115,7 @@
 		}
 	}
 
-	function applyValues(cfg: BackgroundTasksConfig) {
+	function applyValues(cfg: BackgroundTasksConfig, updateSnapshot = true) {
 		autoTitlingEnabled = cfg.autoTitlingEnabled ?? DEFAULTS.autoTitlingEnabled!;
 		localTaskModel = cfg.localTaskModel ?? '';
 		externalTaskModel = cfg.externalTaskModel ?? '';
@@ -140,29 +140,31 @@
 			cfg.autocompleteMaxOutputTokens ?? DEFAULTS.autocompleteMaxOutputTokens
 		);
 		defaultMaxOutputTokens = String(cfg.defaultMaxOutputTokens ?? DEFAULTS.defaultMaxOutputTokens);
-		serverSnapshot = JSON.stringify({
-			autoTitlingEnabled,
-			localTaskModel,
-			externalTaskModel,
-			titleGenerationPrompt,
-			syncTimeoutSeconds,
-			titleMaxOutputTokens,
-			followUpSuggestionsEnabled,
-			followUpGenerationPrompt,
-			followUpSuggestionMaxOutputTokens,
-			autocompleteEnabled,
-			autocompleteMaxInputLength,
-			emojiGenerationPrompt,
-			autocompleteGenerationPrompt,
-			imagePromptGenerationPrompt,
-			voiceModePromptOverride,
-			autocompleteMaxOutputTokens,
-			defaultMaxOutputTokens
-		});
+		if (updateSnapshot) {
+			serverSnapshot = JSON.stringify({
+				autoTitlingEnabled,
+				localTaskModel,
+				externalTaskModel,
+				titleGenerationPrompt,
+				syncTimeoutSeconds,
+				titleMaxOutputTokens,
+				followUpSuggestionsEnabled,
+				followUpGenerationPrompt,
+				followUpSuggestionMaxOutputTokens,
+				autocompleteEnabled,
+				autocompleteMaxInputLength,
+				emojiGenerationPrompt,
+				autocompleteGenerationPrompt,
+				imagePromptGenerationPrompt,
+				voiceModePromptOverride,
+				autocompleteMaxOutputTokens,
+				defaultMaxOutputTokens
+			});
+		}
 	}
 
 	function resetToDefaults() {
-		applyValues(DEFAULTS);
+		applyValues(DEFAULTS, false);
 	}
 
 	async function handleSave() {
@@ -233,6 +235,13 @@
 		<div class="config-form">
 			<div class="form-section">
 				<h4 class="form-section-title">Model selection</h4>
+
+				{#if modelStore.models.length === 0}
+					<p class="form-hint form-hint-info">
+						No models configured yet. Add models in the Models tab to select task-specific models
+						here.
+					</p>
+				{/if}
 
 				<div class="form-row">
 					<label class="form-label" for="bt-local-model">Local task model</label>
@@ -578,6 +587,11 @@
 		color: var(--color-text-tertiary);
 		margin: 0;
 		line-height: 1.4;
+	}
+
+	.form-hint-info {
+		color: var(--color-text-secondary);
+		font-style: italic;
 	}
 
 	.toggle-label {

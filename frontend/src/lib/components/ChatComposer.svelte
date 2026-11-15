@@ -29,6 +29,7 @@
 	let {
 		onsend,
 		onstop,
+		ondraftchange,
 		isStreaming = false,
 		disabled = false,
 		placeholder = 'Send a message...',
@@ -41,6 +42,7 @@
 			webSearchEnabled?: boolean
 		) => boolean | void | Promise<boolean | void>;
 		onstop?: () => void;
+		ondraftchange?: (content: string) => void;
 		isStreaming?: boolean;
 		disabled?: boolean;
 		placeholder?: string;
@@ -133,6 +135,8 @@
 		) {
 			autocompleteStore.requestCompletion(value);
 		}
+
+		ondraftchange?.(value);
 	}
 
 	function handleKeydown(event: KeyboardEvent) {

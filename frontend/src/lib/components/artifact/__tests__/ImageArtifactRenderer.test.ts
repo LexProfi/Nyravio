@@ -102,14 +102,15 @@ describe('ImageArtifactRenderer', () => {
 		expect(navigator.clipboard.writeText).toHaveBeenCalledWith(url);
 	});
 
-	it('image has lightbox trigger attributes', () => {
+	it('image has lightbox trigger button', () => {
 		const { container } = render(ImageArtifactRenderer, {
 			content: 'https://example.com/photo.png',
 			isStreaming: false
 		});
-		const img = container.querySelector('img.main-image') as HTMLElement;
-		expect(img.getAttribute('role')).toBe('button');
-		expect(img.getAttribute('aria-label')).toBe('Open in lightbox');
+		const btn = container.querySelector('button.lightbox-trigger') as HTMLElement;
+		expect(btn).toBeTruthy();
+		expect(btn.getAttribute('aria-label')).toBe('Open in lightbox');
+		expect(btn.querySelector('img.main-image')).toBeTruthy();
 	});
 
 	it('opens lightbox on image click', async () => {
@@ -117,8 +118,8 @@ describe('ImageArtifactRenderer', () => {
 			content: 'https://example.com/photo.png',
 			isStreaming: false
 		});
-		const img = container.querySelector('img.main-image') as HTMLElement;
-		await fireEvent.click(img);
+		const btn = container.querySelector('button.lightbox-trigger') as HTMLElement;
+		await fireEvent.click(btn);
 		expect(container.querySelector('.lightbox-overlay')).toBeTruthy();
 	});
 

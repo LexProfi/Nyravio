@@ -138,7 +138,9 @@ export const adminApi = {
 	},
 
 	discoverToolServerTools(id: string): Promise<ToolDiscoveryResponse> {
-		return api.get<ToolDiscoveryResponse>(`${TOOL_SERVERS_BASE}/${encodeURIComponent(id)}/tools`);
+		return api.post<ToolDiscoveryResponse>(
+			`${TOOL_SERVERS_BASE}/${encodeURIComponent(id)}/discover`
+		);
 	},
 
 	getToolServerHealth(id: string): Promise<HealthCheckResponse> {
@@ -146,7 +148,9 @@ export const adminApi = {
 	},
 
 	checkToolServerHealth(id: string): Promise<HealthCheckResponse> {
-		return api.post<HealthCheckResponse>(`${TOOL_SERVERS_BASE}/${encodeURIComponent(id)}/health`);
+		return api.post<HealthCheckResponse>(
+			`${TOOL_SERVERS_BASE}/${encodeURIComponent(id)}/health/check`
+		);
 	},
 
 	listModels(): Promise<AdminModelResponse[]> {

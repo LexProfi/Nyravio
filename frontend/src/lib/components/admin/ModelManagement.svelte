@@ -21,7 +21,8 @@
 		AdminCreateModelRequest,
 		AdminUpdateModelRequest,
 		ModelVisibility,
-		ModelOrigin
+		ModelOrigin,
+		ProviderConnectionResponse
 	} from '#lib/admin/types.ts';
 	import { SvelteSet } from 'svelte/reactivity';
 	import Spinner from '../Spinner.svelte';
@@ -63,6 +64,7 @@
 	};
 
 	let models = $state<AdminModelResponse[]>([]);
+	let providers = $state<ProviderConnectionResponse[]>([]);
 	let loading = $state(true);
 	let error = $state('');
 
@@ -101,8 +103,6 @@
 	let deleteTargetName = $state('');
 	let settingDefaultId = $state<string | null>(null);
 
-	const canSave = $derived(formDisplayName.trim().length > 0 && formBaseModelId.trim().length > 0);
-
 	const displayModels = $derived.by(() => {
 		let result = showDeleted ? models : models.filter((m) => !m.deleted);
 		if (search.trim()) {
@@ -131,7 +131,12 @@
 		loading = true;
 		error = '';
 		try {
-			models = await adminApi.listModels();
+			const [modelsResult, providersResult] = await Promise.all([
+				adminApi.listModels(),
+				adminApi.listLlmProviders().catch(() => [] as ProviderConnectionResponse[])
+			]);
+			models = modelsResult;
+			providers = providersResult;
 		} catch (err) {
 			error = err instanceof Error ? err.message : 'Failed to load models';
 		} finally {
@@ -230,6 +235,32 @@
 		const trimmed = val.trim();
 		return trimmed.length > 0 ? trimmed : undefined;
 	}
+
+	function isValidJsonOrEmpty(val: string): boolean {
+		if (!val.trim()) return true;
+		try {
+			JSON.parse(val.trim());
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
+	const paramsJsonError = $derived(
+		formParameterOverrides.trim() && !isValidJsonOrEmpty(formParameterOverrides)
+			? 'Invalid JSON'
+			: ''
+	);
+	const metadataJsonError = $derived(
+		formMetadata.trim() && !isValidJsonOrEmpty(formMetadata) ? 'Invalid JSON' : ''
+	);
+
+	const canSave = $derived(
+		formDisplayName.trim().length > 0 &&
+			formBaseModelId.trim().length > 0 &&
+			!paramsJsonError &&
+			!metadataJsonError
+	);
 
 	function optNum(val: string): number | undefined {
 		const n = parseFloat(val);
@@ -566,7 +597,19 @@
 		{/if}
 
 		{#if showForm}
-			<div class="form-overlay">
+			<div
+				class="form-overlay"
+				role="dialog"
+				aria-modal="true"
+				aria-label={editingId ? 'Edit model' : 'Add model'}
+				tabindex="-1"
+				onclick={(e) => {
+					if (e.target === e.currentTarget) closeForm();
+				}}
+				onkeydown={(e) => {
+					if (e.key === 'Escape') closeForm();
+				}}
+			>
 				<div class="form-card">
 					<h3 class="form-title">{editingId ? 'Edit model' : 'Add model'}</h3>
 					<form
@@ -721,14 +764,21 @@
 							{#if expandedGroups.has('provider')}
 								<div class="form-group-fields">
 									<div class="form-row">
-										<label class="form-label" for="m-provider">Provider connection ID</label>
-										<input
+										<label class="form-label" for="m-provider">Provider connection</label>
+										<select
 											id="m-provider"
-											type="text"
-											class="form-input form-input-mono"
+											class="form-input"
 											bind:value={formProviderConnectionId}
-											placeholder="Connection index or identifier"
-										/>
+										>
+											<option value="">None (use default routing)</option>
+											{#each providers.filter((p) => p.enabled) as p (p.connectionIndex)}
+												<option value={String(p.connectionIndex)}>
+													{p.providerType} #{p.connectionIndex}{p.credentialHint
+														? ` — ${p.credentialHint}`
+														: ''}
+												</option>
+											{/each}
+										</select>
 									</div>
 								</div>
 							{/if}
@@ -950,7 +1000,11 @@
 											bind:value={formParameterOverrides}
 											rows={2}
 											placeholder={'{"temperature": 0.7}'}></textarea>
-										<span class="form-hint">JSON object</span>
+										{#if paramsJsonError}
+											<span class="form-error">{paramsJsonError}</span>
+										{:else}
+											<span class="form-hint">JSON object</span>
+										{/if}
 									</div>
 									<div class="form-row">
 										<label class="form-label" for="m-long">Long description</label>
@@ -979,7 +1033,11 @@
 											bind:value={formMetadata}
 											rows={2}
 											placeholder={'{"key": "value"}'}></textarea>
-										<span class="form-hint">JSON object</span>
+										{#if metadataJsonError}
+											<span class="form-error">{metadataJsonError}</span>
+										{:else}
+											<span class="form-hint">JSON object</span>
+										{/if}
 									</div>
 								</div>
 							{/if}
@@ -1358,6 +1416,11 @@
 	.form-hint {
 		font-size: var(--font-size-xs);
 		color: var(--color-text-disabled);
+	}
+
+	.form-error {
+		font-size: var(--font-size-xs);
+		color: var(--color-feedback-error-fg);
 	}
 
 	.form-actions {

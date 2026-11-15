@@ -48,7 +48,8 @@
 	const pinnedIds = $derived(modelStore.pinnedModelIds);
 
 	const favoriteModels: ModelInfo[] = $derived.by(() => {
-		if (pinnedIds.size === 0 || search.trim() || activeFilters.size > 0 || groupingMode !== 'flat') return [];
+		if (pinnedIds.size === 0 || search.trim() || activeFilters.size > 0 || groupingMode !== 'flat')
+			return [];
 		return modelStore.models.filter((m) => pinnedIds.has(m.id));
 	});
 
@@ -187,7 +188,12 @@
 	function handleKeydown(e: KeyboardEvent) {
 		if (!open || detailModelId) return;
 		// Enter belongs to focused controls (filters, favorites, details), not the listbox.
-		if (e.key === 'Enter' && (e.target as HTMLElement)?.closest('button:not([role="option"])')) return;
+		if (
+			e.key === 'Enter' &&
+			e.target instanceof HTMLElement &&
+			e.target.closest('button:not([role="option"])')
+		)
+			return;
 
 		switch (e.key) {
 			case 'Escape':
@@ -400,51 +406,64 @@
 							aria-activedescendant={focusedOptionId}
 						/>
 					</div>
-					<button type="button" class="advanced-toggle" aria-expanded={showAdvanced} onclick={() => (showAdvanced = !showAdvanced)}>
+					<button
+						type="button"
+						class="advanced-toggle"
+						aria-expanded={showAdvanced}
+						onclick={() => (showAdvanced = !showAdvanced)}
+					>
 						<span>Filters &amp; sorting</span>
-						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
+						<svg
+							width="14"
+							height="14"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg
+						>
 					</button>
 					{#if showAdvanced}
-					<div class="filter-row">
-						<div class="filter-buttons" role="group" aria-label="Capability filters">
-							{#each CAPABILITY_FILTER_LIST as cap (cap)}
-								<button
-									type="button"
-									class="filter-btn"
-									class:active={activeFilters.has(cap)}
-									aria-pressed={activeFilters.has(cap)}
-									onclick={() => toggleFilter(cap)}
-								>
-									<CapabilityBadge capability={cap} compact />
+						<div class="filter-row">
+							<div class="filter-buttons" role="group" aria-label="Capability filters">
+								{#each CAPABILITY_FILTER_LIST as cap (cap)}
+									<button
+										type="button"
+										class="filter-btn"
+										class:active={activeFilters.has(cap)}
+										aria-pressed={activeFilters.has(cap)}
+										onclick={() => toggleFilter(cap)}
+									>
+										<CapabilityBadge capability={cap} compact />
+									</button>
+								{/each}
+							</div>
+							{#if hasActiveFilters}
+								<button type="button" class="clear-filters-btn" onclick={clearAllFilters}>
+									Clear all
 								</button>
-							{/each}
+							{/if}
 						</div>
-						{#if hasActiveFilters}
-							<button type="button" class="clear-filters-btn" onclick={clearAllFilters}>
-								Clear all
-							</button>
-						{/if}
-					</div>
-					<div class="grouping-row">
-						<button
-							type="button"
-							class="grouping-btn"
-							class:active={groupingMode === 'flat'}
-							onclick={() => setGrouping('flat')}>All</button
-						>
-						<button
-							type="button"
-							class="grouping-btn"
-							class:active={groupingMode === 'alphabetical'}
-							onclick={() => setGrouping('alphabetical')}>A–Z</button
-						>
-						<button
-							type="button"
-							class="grouping-btn"
-							class:active={groupingMode === 'capability'}
-							onclick={() => setGrouping('capability')}>By Capability</button
-						>
-					</div>
+						<div class="grouping-row">
+							<button
+								type="button"
+								class="grouping-btn"
+								class:active={groupingMode === 'flat'}
+								onclick={() => setGrouping('flat')}>All</button
+							>
+							<button
+								type="button"
+								class="grouping-btn"
+								class:active={groupingMode === 'alphabetical'}
+								onclick={() => setGrouping('alphabetical')}>A–Z</button
+							>
+							<button
+								type="button"
+								class="grouping-btn"
+								class:active={groupingMode === 'capability'}
+								onclick={() => setGrouping('capability')}>By Capability</button
+							>
+						</div>
 					{/if}
 					<div
 						class="picker-list"
@@ -536,7 +555,7 @@
 									No models match your search
 								</div>
 							{:else}
-								{#each displayList as model, i (model.id)}
+								{#each displayList as model (model.id)}
 									<ModelPickerItem
 										{model}
 										active={model.id === activeModelId}
@@ -588,51 +607,64 @@
 							aria-activedescendant={focusedOptionId}
 						/>
 					</div>
-					<button type="button" class="advanced-toggle" aria-expanded={showAdvanced} onclick={() => (showAdvanced = !showAdvanced)}>
+					<button
+						type="button"
+						class="advanced-toggle"
+						aria-expanded={showAdvanced}
+						onclick={() => (showAdvanced = !showAdvanced)}
+					>
 						<span>Filters &amp; sorting</span>
-						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
+						<svg
+							width="14"
+							height="14"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg
+						>
 					</button>
 					{#if showAdvanced}
-					<div class="filter-row">
-						<div class="filter-buttons" role="group" aria-label="Capability filters">
-							{#each CAPABILITY_FILTER_LIST as cap (cap)}
-								<button
-									type="button"
-									class="filter-btn"
-									class:active={activeFilters.has(cap)}
-									aria-pressed={activeFilters.has(cap)}
-									onclick={() => toggleFilter(cap)}
-								>
-									<CapabilityBadge capability={cap} compact />
+						<div class="filter-row">
+							<div class="filter-buttons" role="group" aria-label="Capability filters">
+								{#each CAPABILITY_FILTER_LIST as cap (cap)}
+									<button
+										type="button"
+										class="filter-btn"
+										class:active={activeFilters.has(cap)}
+										aria-pressed={activeFilters.has(cap)}
+										onclick={() => toggleFilter(cap)}
+									>
+										<CapabilityBadge capability={cap} compact />
+									</button>
+								{/each}
+							</div>
+							{#if hasActiveFilters}
+								<button type="button" class="clear-filters-btn" onclick={clearAllFilters}>
+									Clear all
 								</button>
-							{/each}
+							{/if}
 						</div>
-						{#if hasActiveFilters}
-							<button type="button" class="clear-filters-btn" onclick={clearAllFilters}>
-								Clear all
-							</button>
-						{/if}
-					</div>
-					<div class="grouping-row">
-						<button
-							type="button"
-							class="grouping-btn"
-							class:active={groupingMode === 'flat'}
-							onclick={() => setGrouping('flat')}>All</button
-						>
-						<button
-							type="button"
-							class="grouping-btn"
-							class:active={groupingMode === 'alphabetical'}
-							onclick={() => setGrouping('alphabetical')}>A–Z</button
-						>
-						<button
-							type="button"
-							class="grouping-btn"
-							class:active={groupingMode === 'capability'}
-							onclick={() => setGrouping('capability')}>By Capability</button
-						>
-					</div>
+						<div class="grouping-row">
+							<button
+								type="button"
+								class="grouping-btn"
+								class:active={groupingMode === 'flat'}
+								onclick={() => setGrouping('flat')}>All</button
+							>
+							<button
+								type="button"
+								class="grouping-btn"
+								class:active={groupingMode === 'alphabetical'}
+								onclick={() => setGrouping('alphabetical')}>A–Z</button
+							>
+							<button
+								type="button"
+								class="grouping-btn"
+								class:active={groupingMode === 'capability'}
+								onclick={() => setGrouping('capability')}>By Capability</button
+							>
+						</div>
 					{/if}
 					<div
 						class="picker-list"
@@ -724,7 +756,7 @@
 									No models match your search
 								</div>
 							{:else}
-								{#each displayList as model, i (model.id)}
+								{#each displayList as model (model.id)}
 									<ModelPickerItem
 										{model}
 										active={model.id === activeModelId}
@@ -933,9 +965,17 @@
 		justify-content: space-between;
 	}
 
-	.advanced-toggle:hover { background: var(--color-state-hover-bg); color: var(--color-text-primary); }
-	.advanced-toggle:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
-	.advanced-toggle[aria-expanded='true'] svg { transform: rotate(180deg); }
+	.advanced-toggle:hover {
+		background: var(--color-state-hover-bg);
+		color: var(--color-text-primary);
+	}
+	.advanced-toggle:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
+	}
+	.advanced-toggle[aria-expanded='true'] svg {
+		transform: rotate(180deg);
+	}
 
 	.filter-row {
 		display: flex;

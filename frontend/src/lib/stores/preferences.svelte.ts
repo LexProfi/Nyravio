@@ -139,7 +139,7 @@ async function update(
 	saveError = null;
 	try {
 		const response = await api.put<PreferencesResponse>('/api/preferences', partial);
-		preferences = {
+		const fromServer: UserPreferences = {
 			customInstructions: response.customInstructions,
 			verbosity: response.verbosity,
 			formality: response.formality,
@@ -160,6 +160,9 @@ async function update(
 			customKeybindings: response.customKeybindings ?? null,
 			maxCustomInstructionsLength: response.maxCustomInstructionsLength
 		};
+		if (JSON.stringify(fromServer) !== JSON.stringify(preferences)) {
+			preferences = fromServer;
+		}
 		lastSavedAt = Date.now();
 	} catch (err: unknown) {
 		preferences = previous;

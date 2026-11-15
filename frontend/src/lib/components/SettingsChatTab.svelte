@@ -33,6 +33,67 @@
 	let pendingUpdate: Record<string, unknown> | null = null;
 	let showResetConfirm = $state(false);
 
+	const VERBOSITY_OPTIONS = [
+		{ value: 'CONCISE', label: 'Concise', desc: 'Short, to-the-point responses' },
+		{ value: 'BALANCED', label: 'Balanced', desc: 'Default level of detail' },
+		{ value: 'DETAILED', label: 'Detailed', desc: 'Thorough explanations and examples' }
+	];
+
+	const FORMALITY_OPTIONS = [
+		{ value: 'CASUAL', label: 'Casual', desc: 'Conversational and friendly' },
+		{ value: 'NEUTRAL', label: 'Neutral', desc: 'Default natural tone' },
+		{ value: 'FORMAL', label: 'Formal', desc: 'Professional and structured' }
+	];
+
+	const CODE_STYLE_OPTIONS = [
+		{ value: 'MINIMAL', label: 'Minimal', desc: 'Omit comments unless requested' },
+		{ value: 'STANDARD', label: 'Standard', desc: 'Default code formatting' },
+		{ value: 'VERBOSE', label: 'Verbose', desc: 'Include thorough comments' }
+	];
+
+	const SEND_BEHAVIOR_OPTIONS = [
+		{
+			value: 'ENTER_SENDS',
+			label: 'Enter sends',
+			desc: 'Press Enter to send, Shift+Enter for new line'
+		},
+		{
+			value: 'MODIFIER_SENDS',
+			label: 'Modifier sends',
+			desc: 'Press Ctrl+Enter (⌘+Enter on Mac) to send'
+		}
+	];
+
+	const MESSAGE_FONT_SIZE_OPTIONS = [
+		{ value: 'SMALL', label: 'Small', desc: 'Compact text for more content on screen' },
+		{ value: 'MEDIUM', label: 'Medium', desc: 'Default reading size' },
+		{ value: 'LARGE', label: 'Large', desc: 'Larger text for easier reading' }
+	];
+
+	const CODE_BLOCK_THEME_OPTIONS = [
+		{ value: 'LIGHT', label: 'Light', desc: 'Light background syntax highlighting' },
+		{ value: 'DARK', label: 'Dark', desc: 'Dark background syntax highlighting' },
+		{ value: 'AUTO', label: 'Auto', desc: 'Match the current interface theme' }
+	];
+
+	const THINKING_BLOCK_OPTIONS = [
+		{
+			value: 'AUTO_COLLAPSE',
+			label: 'Auto-collapse',
+			desc: 'Collapse after streaming completes'
+		},
+		{
+			value: 'ALWAYS_EXPANDED',
+			label: 'Always expanded',
+			desc: 'Keep reasoning visible at all times'
+		},
+		{
+			value: 'ALWAYS_COLLAPSED',
+			label: 'Always collapsed',
+			desc: 'Always hide reasoning content'
+		}
+	];
+
 	const prefs = $derived(preferencesStore.preferences);
 	const charCount = $derived((prefs.customInstructions ?? '').length);
 	const maxChars = $derived(prefs.maxCustomInstructionsLength);
@@ -256,11 +317,7 @@
 				name="verbosity"
 				label="Verbosity"
 				value={prefs.verbosity ?? 'BALANCED'}
-				options={[
-					{ value: 'CONCISE', label: 'Concise', desc: 'Short, to-the-point responses' },
-					{ value: 'BALANCED', label: 'Balanced', desc: 'Default level of detail' },
-					{ value: 'DETAILED', label: 'Detailed', desc: 'Thorough explanations and examples' }
-				]}
+				options={VERBOSITY_OPTIONS}
 				onchange={(value) => handleVerbosityChange(value as Verbosity)}
 			/>
 		</section>
@@ -272,11 +329,7 @@
 				name="formality"
 				label="Formality"
 				value={prefs.formality ?? 'NEUTRAL'}
-				options={[
-					{ value: 'CASUAL', label: 'Casual', desc: 'Conversational and friendly' },
-					{ value: 'NEUTRAL', label: 'Neutral', desc: 'Default natural tone' },
-					{ value: 'FORMAL', label: 'Formal', desc: 'Professional and structured' }
-				]}
+				options={FORMALITY_OPTIONS}
 				onchange={(value) => handleFormalityChange(value as Formality)}
 			/>
 		</section>
@@ -288,11 +341,7 @@
 				name="codeStyle"
 				label="Code style"
 				value={prefs.codeStyle ?? 'STANDARD'}
-				options={[
-					{ value: 'MINIMAL', label: 'Minimal', desc: 'Omit comments unless requested' },
-					{ value: 'STANDARD', label: 'Standard', desc: 'Default code formatting' },
-					{ value: 'VERBOSE', label: 'Verbose', desc: 'Include thorough comments' }
-				]}
+				options={CODE_STYLE_OPTIONS}
 				onchange={(value) => handleCodeStyleChange(value as CodeStyle)}
 			/>
 		</section>
@@ -317,18 +366,7 @@
 				name="sendBehavior"
 				label="Send behavior"
 				value={prefs.sendBehavior ?? 'ENTER_SENDS'}
-				options={[
-					{
-						value: 'ENTER_SENDS',
-						label: 'Enter sends',
-						desc: 'Press Enter to send, Shift+Enter for new line'
-					},
-					{
-						value: 'MODIFIER_SENDS',
-						label: 'Modifier sends',
-						desc: 'Press Ctrl+Enter (⌘+Enter on Mac) to send'
-					}
-				]}
+				options={SEND_BEHAVIOR_OPTIONS}
 				onchange={(value) => handleSendBehaviorChange(value as SendBehavior)}
 			/>
 		</section>
@@ -340,11 +378,7 @@
 				name="messageFontSize"
 				label="Message font size"
 				value={prefs.messageFontSize ?? 'MEDIUM'}
-				options={[
-					{ value: 'SMALL', label: 'Small', desc: 'Compact text for more content on screen' },
-					{ value: 'MEDIUM', label: 'Medium', desc: 'Default reading size' },
-					{ value: 'LARGE', label: 'Large', desc: 'Larger text for easier reading' }
-				]}
+				options={MESSAGE_FONT_SIZE_OPTIONS}
 				onchange={(value) => handleMessageFontSizeChange(value as MessageFontSize)}
 			/>
 		</section>
@@ -356,11 +390,7 @@
 				name="codeBlockTheme"
 				label="Code block theme"
 				value={prefs.codeBlockTheme ?? 'AUTO'}
-				options={[
-					{ value: 'LIGHT', label: 'Light', desc: 'Light background syntax highlighting' },
-					{ value: 'DARK', label: 'Dark', desc: 'Dark background syntax highlighting' },
-					{ value: 'AUTO', label: 'Auto', desc: 'Match the current interface theme' }
-				]}
+				options={CODE_BLOCK_THEME_OPTIONS}
 				onchange={(value) => handleCodeBlockThemeChange(value as CodeBlockTheme)}
 			/>
 		</section>
@@ -372,23 +402,7 @@
 				name="thinkingBlockDefault"
 				label="Thinking block display"
 				value={prefs.thinkingBlockDefault ?? 'AUTO_COLLAPSE'}
-				options={[
-					{
-						value: 'AUTO_COLLAPSE',
-						label: 'Auto-collapse',
-						desc: 'Collapse after streaming completes'
-					},
-					{
-						value: 'ALWAYS_EXPANDED',
-						label: 'Always expanded',
-						desc: 'Keep reasoning visible at all times'
-					},
-					{
-						value: 'ALWAYS_COLLAPSED',
-						label: 'Always collapsed',
-						desc: 'Always hide reasoning content'
-					}
-				]}
+				options={THINKING_BLOCK_OPTIONS}
 				onchange={(value) => handleThinkingBlockDefaultChange(value as ThinkingBlockDefault)}
 			/>
 		</section>
@@ -720,12 +734,5 @@
 	.reset-link:focus-visible {
 		outline: 2px solid var(--color-border-focus);
 		outline-offset: 2px;
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.radio-option,
-		.radio-indicator {
-			transition: none;
-		}
 	}
 </style>
