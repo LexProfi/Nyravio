@@ -438,3 +438,15 @@ export interface AdminUpdateModelRequest {
 	locked?: boolean;
 	metadata?: string;
 }
+
+export interface SpeechToTextConfig {
+	enabled?: boolean;
+	defaultProvider?: string;
+	defaultLanguage?: string;
+	maxDurationSeconds?: number;
+	maxFileSizeMb?: number;
+	allowedFormats?: string[];
+	whisperModel?: string;
+	whisperEndpoint?: string;
+	callTimeoutSeconds?: number;
+}

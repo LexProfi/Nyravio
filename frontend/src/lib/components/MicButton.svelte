@@ -1,0 +1,316 @@
+<!--
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ -->
+<script lang="ts">
+	import { sttStore } from '#lib/stt/store.svelte.ts';
+	import { toast } from 'svelte-sonner';
+
+	let {
+		onTranscript,
+		disabled = false,
+		maxDurationSeconds = 300
+	}: {
+		onTranscript: (text: string) => void;
+		disabled?: boolean;
+		maxDurationSeconds?: number;
+	} = $props();
+
+	let canvas: HTMLCanvasElement | undefined = $state(undefined);
+	let animationFrame: number | null = $state(null);
+
+	const sttState = $derived(sttStore.state);
+	const isListening = $derived(sttState === 'listening');
+	const isProcessing = $derived(sttState === 'processing');
+
+	$effect(() => {
+		if (sttState === 'error' && sttStore.errorMessage) {
+			toast.error(sttStore.errorMessage);
+		}
+	});
+
+	$effect(() => {
+		if (isListening && sttStore.analyserNode && canvas) {
+			drawWaveform();
+		} else if (animationFrame !== null) {
+			cancelAnimationFrame(animationFrame);
+			animationFrame = null;
+		}
+
+		return () => {
+			if (animationFrame !== null) {
+				cancelAnimationFrame(animationFrame);
+				animationFrame = null;
+			}
+		};
+	});
+
+	function drawWaveform() {
+		if (!canvas || !sttStore.analyserNode) return;
+		const ctx = canvas.getContext('2d');
+		if (!ctx) return;
+
+		const analyser = sttStore.analyserNode;
+		const bufferLength = analyser.frequencyBinCount;
+		const data = new Uint8Array(bufferLength);
+		const width = canvas.width;
+		const height = canvas.height;
+		const barCount = 16;
+		const barWidth = Math.floor(width / barCount) - 1;
+		const step = Math.max(1, Math.floor(bufferLength / barCount));
+
+		function draw() {
+			if (!ctx || !canvas) return;
+			analyser.getByteFrequencyData(data);
+
+			ctx.clearRect(0, 0, width, height);
+			for (let i = 0; i < barCount; i++) {
+				const value = data[i * step] / 255;
+				const barHeight = Math.max(2, value * height * 0.9);
+				const x = i * (barWidth + 1);
+				const y = (height - barHeight) / 2;
+
+				ctx.fillStyle = 'var(--color-interactive-destructive, #e53935)';
+				ctx.beginPath();
+				ctx.roundRect(x, y, barWidth, barHeight, 1);
+				ctx.fill();
+			}
+
+			animationFrame = requestAnimationFrame(draw);
+		}
+
+		draw();
+	}
+
+	function formatDuration(seconds: number): string {
+		const m = Math.floor(seconds / 60);
+		const s = Math.floor(seconds % 60);
+		return `${m}:${s.toString().padStart(2, '0')}`;
+	}
+
+	function handleClick() {
+		if (isProcessing) return;
+		sttStore.toggle(onTranscript, maxDurationSeconds);
+	}
+
+	function handleKeydown(e: KeyboardEvent) {
+		if (e.key === 'Escape' && (isListening || isProcessing)) {
+			e.preventDefault();
+			sttStore.cancel();
+		}
+	}
+</script>
+
+<svelte:window onkeydown={handleKeydown} />
+
+<div class="mic-container" class:mic-active={isListening} class:mic-processing={isProcessing}>
+	{#if isListening}
+		<div class="mic-waveform">
+			<canvas bind:this={canvas} width="96" height="32" aria-hidden="true"></canvas>
+		</div>
+		<span class="mic-duration" aria-live="off">{formatDuration(sttStore.duration)}</span>
+		{#if sttStore.silenceProgress > 0}
+			<svg class="silence-arc" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+				<circle
+					cx="10"
+					cy="10"
+					r="8"
+					fill="none"
+					stroke="var(--color-border-default)"
+					stroke-width="2"
+				/>
+				<circle
+					cx="10"
+					cy="10"
+					r="8"
+					fill="none"
+					stroke="var(--color-interactive-destructive)"
+					stroke-width="2"
+					stroke-dasharray={2 * Math.PI * 8}
+					stroke-dashoffset={2 * Math.PI * 8 * (1 - sttStore.silenceProgress)}
+					transform="rotate(-90 10 10)"
+				/>
+			</svg>
+		{/if}
+	{/if}
+
+	<button
+		type="button"
+		class="mic-btn"
+		class:mic-btn-active={isListening}
+		class:mic-btn-processing={isProcessing}
+		onclick={handleClick}
+		disabled={disabled || isProcessing}
+		aria-label={isListening
+			? 'Stop dictation'
+			: isProcessing
+				? 'Transcribing audio...'
+				: 'Start dictation'}
+		title={isListening ? 'Stop dictation' : isProcessing ? 'Transcribing...' : 'Start dictation'}
+	>
+		{#if isProcessing}
+			<svg
+				class="mic-spinner"
+				width="18"
+				height="18"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				aria-hidden="true"
+			>
+				<path d="M21 12a9 9 0 1 1-6.219-8.56" />
+			</svg>
+		{:else}
+			<svg
+				width="18"
+				height="18"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				aria-hidden="true"
+			>
+				<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+				<path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+				<line x1="12" y1="19" x2="12" y2="22" />
+			</svg>
+		{/if}
+	</button>
+</div>
+
+<div class="sr-only" aria-live="polite">
+	{#if isListening}
+		Recording audio. Press Escape to cancel.
+	{:else if isProcessing}
+		Transcribing audio, please wait.
+	{/if}
+</div>
+
+<style>
+	.mic-container {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+	}
+
+	.mic-btn {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: var(--space-10);
+		height: var(--space-10);
+		border: none;
+		border-radius: var(--radius-full);
+		background: transparent;
+		color: var(--color-text-secondary);
+		cursor: pointer;
+		transition:
+			color var(--duration-fast) var(--ease-out),
+			background-color var(--duration-fast) var(--ease-out);
+	}
+
+	.mic-btn:hover:not(:disabled) {
+		color: var(--color-text-primary);
+		background: var(--color-surface-sunken);
+	}
+
+	.mic-btn:disabled {
+		opacity: var(--opacity-disabled);
+		cursor: not-allowed;
+	}
+
+	.mic-btn:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 2px;
+	}
+
+	.mic-btn-active {
+		color: var(--color-interactive-destructive);
+		animation: mic-pulse 1.5s ease-in-out infinite;
+	}
+
+	.mic-btn-active:hover:not(:disabled) {
+		color: var(--color-interactive-destructive-hover);
+		background: var(--color-surface-sunken);
+	}
+
+	.mic-btn-processing {
+		color: var(--color-text-tertiary);
+	}
+
+	.mic-waveform {
+		display: flex;
+		align-items: center;
+	}
+
+	.mic-waveform canvas {
+		display: block;
+		border-radius: var(--radius-sm);
+	}
+
+	.mic-duration {
+		font-size: var(--font-size-xs);
+		font-variant-numeric: tabular-nums;
+		color: var(--color-interactive-destructive);
+		min-width: 2.5em;
+		text-align: center;
+	}
+
+	.silence-arc {
+		flex-shrink: 0;
+	}
+
+	.mic-spinner {
+		animation: spin 1s linear infinite;
+	}
+
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		margin: -1px;
+		overflow: hidden;
+		clip: rect(0, 0, 0, 0);
+		white-space: nowrap;
+		border: 0;
+	}
+
+	@keyframes mic-pulse {
+		0%,
+		100% {
+			opacity: 1;
+		}
+		50% {
+			opacity: 0.6;
+		}
+	}
+
+	@keyframes spin {
+		to {
+			transform: rotate(360deg);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.mic-btn-active {
+			animation: none;
+		}
+		.mic-spinner {
+			animation: none;
+		}
+	}
+</style>

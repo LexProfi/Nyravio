@@ -1,0 +1,187 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.stt;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import ai.evacortex.nyravio.llm.AuthStrategy;
+import ai.evacortex.nyravio.llm.ProviderConnection;
+import ai.evacortex.nyravio.llm.ProviderType;
+import java.io.IOException;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import tools.jackson.databind.ObjectMapper;
+
+@SuppressWarnings("unchecked")
+@ExtendWith(MockitoExtension.class)
+class WhisperSpeechToTextAdapterTest {
+
+    @Mock
+    private HttpClient httpClient;
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private WhisperSpeechToTextAdapter adapter;
+
+    @BeforeEach
+    void setUp() {
+        adapter = new WhisperSpeechToTextAdapter(objectMapper, httpClient);
+    }
+
+    private ProviderConnection dummyConnection() {
+        return new ProviderConnection(
+                ProviderType.OPENAI_COMPATIBLE, 0,
+                "https://api.openai.com", "sk-test",
+                AuthStrategy.BEARER_TOKEN, true,
+                List.of(), List.of(), Map.of(), null);
+    }
+
+    private SpeechToTextConfig defaultConfig() {
+        return SpeechToTextConfig.defaults();
+    }
+
+    private SpeechToTextRequest dummyRequest() {
+        return new SpeechToTextRequest(
+                new byte[]{1, 2, 3}, "audio.webm", "audio/webm",
+                null, dummyConnection());
+    }
+
+    @Test
+    void providerNameIsOpenai() {
+        assertThat(adapter.providerName()).isEqualTo("openai");
+    }
+
+    @Test
+    void supportsWhisperModels() {
+        assertThat(adapter.supports("whisper-1")).isTrue();
+        assertThat(adapter.supports("whisper-large-v3")).isTrue();
+        assertThat(adapter.supports("gpt-4o")).isFalse();
+        assertThat(adapter.supports(null)).isFalse();
+    }
+
+    @Test
+    void successfulTranscription() throws Exception {
+        String responseBody = """
+                {
+                    "text": "Hello world",
+                    "language": "en",
+                    "duration": 2.5
+                }
+                """;
+        HttpResponse<String> mockResponse = mock(HttpResponse.class);
+        when(mockResponse.statusCode()).thenReturn(200);
+        when(mockResponse.body()).thenReturn(responseBody);
+        doReturn(mockResponse).when(httpClient).send(any(), any());
+
+        SpeechToTextResult result = adapter.transcribe(
+                dummyRequest(), defaultConfig());
+
+        assertThat(result.text()).isEqualTo("Hello world");
+        assertThat(result.detectedLanguage()).isEqualTo("en");
+        assertThat(result.durationMs()).isEqualTo(2500L);
+    }
+
+    @Test
+    void rateLimitedThrowsCorrectErrorCode() throws Exception {
+        HttpResponse<String> mockResponse = mock(HttpResponse.class);
+        when(mockResponse.statusCode()).thenReturn(429);
+        doReturn(mockResponse).when(httpClient).send(any(), any());
+
+        assertThatThrownBy(() -> adapter.transcribe(
+                dummyRequest(), defaultConfig()))
+                .isInstanceOf(SpeechToTextException.class)
+                .satisfies(ex -> assertThat(
+                        ((SpeechToTextException) ex).errorCode())
+                        .isEqualTo(SpeechToTextException.ErrorCode
+                                .PROVIDER_RATE_LIMITED));
+    }
+
+    @Test
+    void fileTooLargeThrowsCorrectErrorCode() throws Exception {
+        HttpResponse<String> mockResponse = mock(HttpResponse.class);
+        when(mockResponse.statusCode()).thenReturn(413);
+        doReturn(mockResponse).when(httpClient).send(any(), any());
+
+        assertThatThrownBy(() -> adapter.transcribe(
+                dummyRequest(), defaultConfig()))
+                .isInstanceOf(SpeechToTextException.class)
+                .satisfies(ex -> assertThat(
+                        ((SpeechToTextException) ex).errorCode())
+                        .isEqualTo(SpeechToTextException.ErrorCode
+                                .AUDIO_TOO_LARGE));
+    }
+
+    @Test
+    void serverErrorThrowsTranscriptionFailed() throws Exception {
+        HttpResponse<String> mockResponse = mock(HttpResponse.class);
+        when(mockResponse.statusCode()).thenReturn(500);
+        when(mockResponse.body()).thenReturn(
+                "{\"error\":{\"message\":\"Internal error\"}}");
+        doReturn(mockResponse).when(httpClient).send(any(), any());
+
+        assertThatThrownBy(() -> adapter.transcribe(
+                dummyRequest(), defaultConfig()))
+                .isInstanceOf(SpeechToTextException.class)
+                .satisfies(ex -> assertThat(
+                        ((SpeechToTextException) ex).errorCode())
+                        .isEqualTo(SpeechToTextException.ErrorCode
+                                .TRANSCRIPTION_FAILED));
+    }
+
+    @Test
+    void ioExceptionThrowsProviderUnavailable() throws Exception {
+        doThrow(new IOException("Connection refused"))
+                .when(httpClient).send(any(), any());
+
+        assertThatThrownBy(() -> adapter.transcribe(
+                dummyRequest(), defaultConfig()))
+                .isInstanceOf(SpeechToTextException.class)
+                .satisfies(ex -> assertThat(
+                        ((SpeechToTextException) ex).errorCode())
+                        .isEqualTo(SpeechToTextException.ErrorCode
+                                .PROVIDER_UNAVAILABLE));
+    }
+
+    @Test
+    void noCredentialThrowsProviderUnavailable() {
+        ProviderConnection noCredConn = new ProviderConnection(
+                ProviderType.OPENAI_COMPATIBLE, 0,
+                "https://api.openai.com", null,
+                AuthStrategy.BEARER_TOKEN, true,
+                List.of(), List.of(), Map.of(), null);
+
+        SpeechToTextRequest request = new SpeechToTextRequest(
+                new byte[]{1, 2, 3}, "audio.webm", "audio/webm",
+                null, noCredConn);
+
+        assertThatThrownBy(() -> adapter.transcribe(
+                request, defaultConfig()))
+                .isInstanceOf(SpeechToTextException.class)
+                .hasMessageContaining("no credential");
+    }
+}

@@ -151,6 +151,13 @@ const DEFAULT_SHORTCUTS: readonly ShortcutDefinition[] = [
 		context: 'canvas',
 		defaultBinding: { key: 'd', modifiers: ['primary', 'alt'] },
 		rebindable: true
+	},
+	{
+		id: 'toggle-dictation',
+		label: 'Toggle dictation',
+		context: 'chat',
+		defaultBinding: { key: 'v', modifiers: ['primary', 'shift'] },
+		rebindable: true
 	}
 ];
 

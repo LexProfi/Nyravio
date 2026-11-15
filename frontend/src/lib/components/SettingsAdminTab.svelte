@@ -26,6 +26,7 @@
 	import PersonalToolServersConfig from './admin/PersonalToolServersConfig.svelte';
 	import WebSearchConfig from './admin/WebSearchConfig.svelte';
 	import ImageGenerationConfig from './admin/ImageGenerationConfig.svelte';
+	import SpeechToTextConfig from './admin/SpeechToTextConfig.svelte';
 	import KnowledgeBase from './admin/KnowledgeBase.svelte';
 
 	let expandedSections = new SvelteSet(['models']);
@@ -433,6 +434,40 @@
 		{#if expandedSections.has('image-generation')}
 			<div class="section-body">
 				<ImageGenerationConfig />
+			</div>
+		{/if}
+	</div>
+
+	<div class="admin-section">
+		<button
+			type="button"
+			class="section-header"
+			onclick={() => toggleSection('speech-to-text')}
+			aria-expanded={expandedSections.has('speech-to-text')}
+		>
+			<div class="section-header-text">
+				<h3 class="section-title">Speech-to-Text</h3>
+				<p class="section-desc">Configure voice dictation via Whisper-compatible providers</p>
+			</div>
+			<svg
+				width="16"
+				height="16"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				class="chevron"
+				class:expanded={expandedSections.has('speech-to-text')}
+				aria-hidden="true"
+			>
+				<polyline points="6 9 12 15 18 9" />
+			</svg>
+		</button>
+		{#if expandedSections.has('speech-to-text')}
+			<div class="section-body">
+				<SpeechToTextConfig />
 			</div>
 		{/if}
 	</div>

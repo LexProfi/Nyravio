@@ -19,8 +19,10 @@
 	import { promptLibraryStore } from '#lib/promptLibrary/store.svelte.ts';
 	import type { PromptTemplate } from '#lib/promptLibrary/types.ts';
 	import { autocompleteStore } from '#lib/chat/autocomplete.svelte.ts';
+	import { sttStore } from '#lib/stt/store.svelte.ts';
 	import AttachmentStrip from './AttachmentStrip.svelte';
 	import GhostText from './GhostText.svelte';
+	import MicButton from './MicButton.svelte';
 	import { toast } from 'svelte-sonner';
 
 	let {
@@ -348,6 +350,15 @@
 		}
 	}
 
+	function handleTranscript(text: string) {
+		if (value && !value.endsWith(' ') && !value.endsWith('\n')) {
+			value += ' ';
+		}
+		value += text;
+		resize();
+		textarea?.focus();
+	}
+
 	const canSend = $derived(
 		value.trim().length > 0 &&
 			!isStreaming &&
@@ -530,6 +541,12 @@
 					/>
 				</svg>
 			</button>
+			{#if sttStore.isSupported}
+				<MicButton
+					onTranscript={handleTranscript}
+					disabled={isStreaming || disabled || sendPending}
+				/>
+			{/if}
 			{#if isStreaming}
 				<button type="button" class="stop-btn" onclick={stop} aria-label="Stop generating">
 					<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

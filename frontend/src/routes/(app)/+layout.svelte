@@ -41,6 +41,7 @@
 	import ErrorBanner from '#lib/errors/ErrorBanner.svelte';
 	import SessionExpiredModal from '#lib/errors/SessionExpiredModal.svelte';
 	import { heartbeatService } from '#lib/errors/heartbeat.svelte.ts';
+	import { sttStore } from '#lib/stt/store.svelte.ts';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -81,6 +82,25 @@
 		});
 		shortcutStore.registerAction('open-search', () => {
 			showSearch = !showSearch;
+		});
+		shortcutStore.registerAction('toggle-dictation', () => {
+			// Handled by MicButton via sttStore — this triggers the toggle
+			const composerInput = document.querySelector<HTMLTextAreaElement>('.composer textarea');
+			if (composerInput) {
+				sttStore.toggle((text: string) => {
+					const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
+						HTMLTextAreaElement.prototype,
+						'value'
+					)?.set;
+					if (nativeInputValueSetter) {
+						const current = composerInput.value;
+						const sep = current && !current.endsWith(' ') && !current.endsWith('\n') ? ' ' : '';
+						nativeInputValueSetter.call(composerInput, current + sep + text);
+						composerInput.dispatchEvent(new Event('input', { bubbles: true }));
+					}
+					composerInput.focus();
+				});
+			}
 		});
 
 		commandStore.registerMany([
@@ -184,6 +204,7 @@
 			shortcutStore.unregisterAction('show-shortcuts');
 			shortcutStore.unregisterAction('open-palette');
 			shortcutStore.unregisterAction('open-search');
+			shortcutStore.unregisterAction('toggle-dictation');
 			commandStore.unregisterMany([
 				'cmd-new-conversation',
 				'cmd-toggle-sidebar',
