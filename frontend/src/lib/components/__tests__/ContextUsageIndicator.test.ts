@@ -86,16 +86,26 @@ describe('ContextUsageIndicator', () => {
 		expect(container.querySelector('.usage-fill.alert')).toBeTruthy();
 	});
 
-	it('shows tooltip with token details on click', async () => {
+	it('shows panel with breakdown on click', async () => {
 		render(ContextUsageIndicator, {
 			usage: makeUsage({ promptTokens: 500, completionTokens: 200, totalTokens: 700 }),
 			contextWindow: 4096
 		});
 		const trigger = screen.getByRole('button');
 		await fireEvent.click(trigger);
-		expect(screen.getByText('Total')).toBeTruthy();
-		expect(screen.getByText('Prompt')).toBeTruthy();
+		expect(screen.getByText('Conversation history')).toBeTruthy();
 		expect(screen.getByText('Completion')).toBeTruthy();
+		expect(screen.getByText('Available for response')).toBeTruthy();
+	});
+
+	it('shows available tokens in panel', async () => {
+		render(ContextUsageIndicator, {
+			usage: makeUsage({ totalTokens: 1000 }),
+			contextWindow: 4096
+		});
+		const trigger = screen.getByRole('button');
+		await fireEvent.click(trigger);
+		expect(screen.getByText('3,096')).toBeTruthy();
 	});
 
 	it('caps percentage at 100', () => {
@@ -104,5 +114,56 @@ describe('ContextUsageIndicator', () => {
 			contextWindow: 4096
 		});
 		expect(screen.getByText('100%')).toBeTruthy();
+	});
+
+	it('shows "Context filling up" warning at 75%', async () => {
+		render(ContextUsageIndicator, {
+			usage: makeUsage({ totalTokens: 760 }),
+			contextWindow: 1000
+		});
+		const trigger = screen.getByRole('button');
+		await fireEvent.click(trigger);
+		expect(screen.getByText('Context filling up')).toBeTruthy();
+	});
+
+	it('shows "Context nearly full" warning at 90%', async () => {
+		render(ContextUsageIndicator, {
+			usage: makeUsage({ totalTokens: 920 }),
+			contextWindow: 1000
+		});
+		const trigger = screen.getByRole('button');
+		await fireEvent.click(trigger);
+		expect(screen.getByText('Context nearly full')).toBeTruthy();
+	});
+
+	it('shows "Context full" warning at 100%', async () => {
+		render(ContextUsageIndicator, {
+			usage: makeUsage({ totalTokens: 1000 }),
+			contextWindow: 1000
+		});
+		const trigger = screen.getByRole('button');
+		await fireEvent.click(trigger);
+		expect(screen.getByText('Context full \u2014 oldest messages may be excluded')).toBeTruthy();
+	});
+
+	it('shows reasoning tokens when present', async () => {
+		render(ContextUsageIndicator, {
+			usage: makeUsage({ reasoningTokens: 150, totalTokens: 850 }),
+			contextWindow: 4096
+		});
+		const trigger = screen.getByRole('button');
+		await fireEvent.click(trigger);
+		expect(screen.getByText('Reasoning')).toBeTruthy();
+	});
+
+	it('shows panel header with context window total', async () => {
+		render(ContextUsageIndicator, {
+			usage: makeUsage({ totalTokens: 700 }),
+			contextWindow: 4096
+		});
+		const trigger = screen.getByRole('button');
+		await fireEvent.click(trigger);
+		expect(screen.getByText('Context window')).toBeTruthy();
+		expect(screen.getByText('4,096 tokens')).toBeTruthy();
 	});
 });
