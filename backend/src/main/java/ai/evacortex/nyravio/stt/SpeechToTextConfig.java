@@ -50,7 +50,8 @@ public record SpeechToTextConfig(
     static final int DEFAULT_CALL_TIMEOUT_SECONDS = 60;
 
     static final List<String> DEFAULT_ALLOWED_FORMATS = List.of(
-            "webm", "mp3", "wav", "m4a", "ogg", "mp4", "mpeg", "mpga");
+            "webm", "mp3", "wav", "m4a", "ogg", "mp4", "mpeg", "mpga",
+            "flac");
 
     static final String FIELD_ENABLED = "enabled";
     static final String FIELD_DEFAULT_PROVIDER = "defaultProvider";

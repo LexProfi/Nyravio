@@ -29,7 +29,7 @@
 		defaultLanguage: 'auto',
 		maxDurationSeconds: 300,
 		maxFileSizeMb: 25,
-		allowedFormats: ['webm', 'mp3', 'wav', 'm4a', 'ogg', 'mp4', 'mpeg', 'mpga'],
+		allowedFormats: ['webm', 'mp3', 'wav', 'm4a', 'ogg', 'mp4', 'mpeg', 'mpga', 'flac'],
 		whisperModel: 'whisper-1',
 		whisperEndpoint: '',
 		callTimeoutSeconds: 60
@@ -56,12 +56,12 @@
 			enabled,
 			defaultProvider,
 			defaultLanguage,
-			maxDurationSeconds,
-			maxFileSizeMb,
+			maxDurationSeconds: String(maxDurationSeconds),
+			maxFileSizeMb: String(maxFileSizeMb),
 			allowedFormatsText,
 			whisperModel,
 			whisperEndpoint,
-			callTimeoutSeconds
+			callTimeoutSeconds: String(callTimeoutSeconds)
 		})
 	);
 
