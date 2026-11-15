@@ -15,7 +15,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { api, getApiBaseUrl, getAuthHeaders } from '#lib/api/client.ts';
+	import { api, getApiBaseUrl, getAuthHeaders, fetchBlobUrl } from '#lib/api/client.ts';
 	import { authService } from '#lib/auth/service.svelte.ts';
 	import Button from '#lib/components/Button.svelte';
 	import Spinner from '#lib/components/Spinner.svelte';
@@ -41,25 +41,45 @@
 		return displayName.trim() !== profile.displayName;
 	});
 
-	const avatarSrc = $derived.by(() => {
-		if (!profile?.avatarUrl) return null;
-		return `${getApiBaseUrl()}${profile.avatarUrl}`;
-	});
+	let avatarBlobSrc = $state<string | null>(null);
+
+	function loadAvatarBlob(url: string | null) {
+		if (avatarBlobSrc) {
+			URL.revokeObjectURL(avatarBlobSrc);
+			avatarBlobSrc = null;
+		}
+		if (!url) return;
+		fetchBlobUrl(url, 'avatar')
+			.then((blobUrl) => {
+				avatarBlobSrc = blobUrl;
+			})
+			.catch(() => {
+				avatarBlobSrc = null;
+			});
+	}
 
 	const initials = $derived.by(() => {
 		const name = profile?.displayName ?? '';
 		return name.charAt(0).toUpperCase() || '?';
 	});
 
-	onMount(async () => {
-		try {
-			profile = await api.get<Profile>('/api/user/profile');
-			displayName = profile.displayName;
-		} catch {
-			toast.error('Failed to load profile');
-		} finally {
-			isLoading = false;
-		}
+	onMount(() => {
+		api
+			.get<Profile>('/api/user/profile')
+			.then((p) => {
+				profile = p;
+				displayName = p.displayName;
+				loadAvatarBlob(p.avatarUrl);
+			})
+			.catch(() => {
+				toast.error('Failed to load profile');
+			})
+			.finally(() => {
+				isLoading = false;
+			});
+		return () => {
+			if (avatarBlobSrc) URL.revokeObjectURL(avatarBlobSrc);
+		};
 	});
 
 	async function handleSave() {
@@ -121,6 +141,7 @@
 			const updated: Profile = await response.json();
 			profile = updated;
 			authService.updateAvatarUrl(updated.avatarUrl);
+			loadAvatarBlob(updated.avatarUrl);
 			toast.success('Avatar updated');
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : 'Failed to upload avatar';
@@ -136,6 +157,7 @@
 			const updated = await api.delete<Profile>('/api/user/profile/avatar');
 			profile = updated;
 			authService.updateAvatarUrl(null);
+			loadAvatarBlob(null);
 			toast.success('Avatar removed');
 		} catch {
 			toast.error('Failed to remove avatar');
@@ -158,8 +180,8 @@
 			<span class="field-label">Avatar</span>
 			<div class="avatar-row">
 				<div class="avatar-preview" aria-label="Profile avatar">
-					{#if avatarSrc}
-						<img src={avatarSrc} alt="Avatar" class="avatar-image" />
+					{#if avatarBlobSrc}
+						<img src={avatarBlobSrc} alt="Avatar" class="avatar-image" />
 					{:else}
 						<span class="avatar-initials">{initials}</span>
 					{/if}

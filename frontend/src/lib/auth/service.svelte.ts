@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { api, configureAuth } from '../api/client';
+import { api, configureAuth, fetchBlobUrl } from '../api/client';
 import { HttpError, type LoginResponse, type LoginResult, isMfaChallenge } from '../api/types';
 import { errorStore } from '#lib/errors/store.svelte.ts';
 
@@ -30,6 +30,7 @@ export interface AuthUser {
 
 let accessToken: string | null = $state(null);
 let user: AuthUser | null = $state(null);
+let avatarBlobUrl: string | null = $state(null);
 let tokenExpiresAt: number = $state(0);
 let initialized: boolean = $state(false);
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -109,6 +110,7 @@ function setSession(response: LoginResponse): void {
 		role: response.role,
 		avatarUrl: response.avatarUrl ?? null
 	};
+	loadAvatarBlob(user.avatarUrl);
 	if (response.trustedDeviceToken) {
 		storeTrustedDeviceToken(response.trustedDeviceToken);
 	}
@@ -118,6 +120,10 @@ function setSession(response: LoginResponse): void {
 function clearSession(): void {
 	accessToken = null;
 	user = null;
+	if (avatarBlobUrl) {
+		URL.revokeObjectURL(avatarBlobUrl);
+		avatarBlobUrl = null;
+	}
 	tokenExpiresAt = 0;
 	clearRefreshToken();
 	if (refreshTimer) {
@@ -206,15 +212,34 @@ async function initialize(): Promise<void> {
 	initialized = true;
 }
 
+function loadAvatarBlob(url: string | null): void {
+	if (avatarBlobUrl) {
+		URL.revokeObjectURL(avatarBlobUrl);
+		avatarBlobUrl = null;
+	}
+	if (!url) return;
+	fetchBlobUrl(url, 'avatar')
+		.then((blobUrl) => {
+			avatarBlobUrl = blobUrl;
+		})
+		.catch(() => {
+			avatarBlobUrl = null;
+		});
+}
+
 function updateAvatarUrl(avatarUrl: string | null): void {
 	if (user) {
 		user = { ...user, avatarUrl };
+		loadAvatarBlob(avatarUrl);
 	}
 }
 
 export const authService = {
 	get user() {
 		return user;
+	},
+	get avatarBlobUrl() {
+		return avatarBlobUrl;
 	},
 	get isAuthenticated() {
 		return accessToken !== null;

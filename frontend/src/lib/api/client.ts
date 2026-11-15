@@ -339,7 +339,7 @@ export async function downloadFile(fileId: string, filename: string): Promise<vo
 	URL.revokeObjectURL(objectUrl);
 }
 
-async function fetchBlobUrl(path: string, errorLabel: string): Promise<string> {
+export async function fetchBlobUrl(path: string, errorLabel: string): Promise<string> {
 	const url = `${BASE_URL}${path}`;
 
 	async function doFetch(isRetry: boolean): Promise<Response> {

@@ -359,8 +359,8 @@
 			{#if authService.user}
 				<div class="footer-user">
 					<div class="footer-avatar">
-						{#if authService.user.avatarUrl}
-							<img src={authService.user.avatarUrl} alt="" class="footer-avatar-img" />
+						{#if authService.avatarBlobUrl}
+							<img src={authService.avatarBlobUrl} alt="" class="footer-avatar-img" />
 						{:else}
 							{authService.user.displayName.charAt(0).toUpperCase()}
 						{/if}

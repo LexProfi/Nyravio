@@ -134,7 +134,17 @@ async function update(
 	partial: Partial<Omit<UserPreferences, 'maxCustomInstructionsLength'>>
 ): Promise<void> {
 	const previous = { ...preferences };
-	preferences = { ...previous, ...partial };
+
+	// Only reassign the reactive object if values actually differ —
+	// avoids a full component-tree re-render for a no-op change.
+	const current = preferences as unknown as Record<string, unknown>;
+	const needsOptimisticUpdate = Object.entries(partial).some(
+		([key, value]) => current[key] !== value
+	);
+	if (needsOptimisticUpdate) {
+		preferences = { ...previous, ...partial };
+	}
+
 	isSaving = true;
 	saveError = null;
 	try {
