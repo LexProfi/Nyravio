@@ -22,21 +22,32 @@
 	let prevThinking = $state('');
 	let prevToolCallCount = $state(0);
 	let prevErrorMessage = $state('');
+	let prevApprovalCount = $state(0);
+	let prevActiveThreadId = $state<string | null>(null);
 
 	$effect(() => {
 		const streaming = chatStore.isStreaming;
 		const thinking = chatStore.streamingThinking;
 		const toolCalls = chatStore.streamingToolCalls;
 		const error = chatStore.streamingError;
+		const approvals = chatStore.pendingApprovals;
+		const messages = chatStore.messages;
+		const threadId = chatStore.activeThreadId;
 
 		if (streaming && !prevIsStreaming) {
 			politeMessage = 'Assistant is responding';
 		} else if (!streaming && prevIsStreaming) {
-			politeMessage = 'Response complete';
+			if (chatStore.streamStoppedByUser) {
+				assertiveMessage = 'Generation stopped';
+			} else {
+				politeMessage = 'Response complete';
+			}
 		}
 
 		if (thinking && !prevThinking) {
 			politeMessage = 'Assistant is thinking';
+		} else if (!thinking && prevThinking && streaming) {
+			politeMessage = 'Reasoning complete. Answer follows.';
 		}
 
 		if (toolCalls.length > prevToolCallCount) {
@@ -45,14 +56,28 @@
 			politeMessage = `Using ${name}`;
 		}
 
+		if (approvals.length > prevApprovalCount) {
+			const latest = approvals[approvals.length - 1];
+			const name = latest?.toolName ?? 'tool';
+			assertiveMessage = `Tool ${name} requires approval`;
+		}
+
 		if (error && error.message !== prevErrorMessage) {
 			assertiveMessage = `Error: ${error.message}`;
+		}
+
+		if (threadId && threadId !== prevActiveThreadId && messages.length > 0) {
+			const thread = chatStore.threads.find((t) => t.id === threadId);
+			const title = thread?.title ?? 'Untitled';
+			politeMessage = `Conversation: ${title}. ${messages.length} messages.`;
 		}
 
 		prevIsStreaming = streaming;
 		prevThinking = thinking;
 		prevToolCallCount = toolCalls.length;
 		prevErrorMessage = error?.message ?? '';
+		prevApprovalCount = approvals.length;
+		prevActiveThreadId = threadId;
 	});
 </script>
 

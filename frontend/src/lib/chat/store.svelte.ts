@@ -47,6 +47,7 @@ const messagesCache: SvelteMap<string, ChatMessage[]> = new SvelteMap();
 let streamingContent: string = $state('');
 let streamingThinking: string = $state('');
 let isStreaming: boolean = $state(false);
+let streamStoppedByUser: boolean = $state(false);
 let isLoadingThreads: boolean = $state(false);
 let isLoadingMessages: boolean = $state(false);
 let streamingToolCalls: ToolCallInfo[] = $state([]);
@@ -337,6 +338,7 @@ async function sendMessage(
 	memoryRecalledCount = 0;
 	lastUsage = null;
 	streamingError = null;
+	streamStoppedByUser = false;
 	isStreaming = true;
 	startStreamWaitTimers();
 	abortController = new AbortController();
@@ -576,6 +578,7 @@ async function sendMessage(
 
 function stopStreaming(): void {
 	if (abortController && !abortController.signal.aborted) {
+		streamStoppedByUser = true;
 		// Keep the aborted signal visible to stream callbacks until the
 		// server has committed the cancellation/branch rollback.
 		abortController.abort();
@@ -802,6 +805,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	memoryRecalledCount = 0;
 	lastUsage = null;
 	streamingError = null;
+	streamStoppedByUser = false;
 	isStreaming = true;
 	startStreamWaitTimers();
 	abortController = new AbortController();
@@ -1287,6 +1291,9 @@ export const chatStore = {
 	},
 	get streamWaitPhase(): 'none' | 'waiting' | 'slow' {
 		return streamWaitPhase;
+	},
+	get streamStoppedByUser(): boolean {
+		return streamStoppedByUser;
 	},
 	loadThreads,
 	loadMessages,
