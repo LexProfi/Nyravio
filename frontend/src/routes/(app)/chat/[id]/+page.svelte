@@ -32,7 +32,7 @@
 	import ChatSearchBar from '#lib/components/ChatSearchBar.svelte';
 	import ScrollToBottom from '#lib/components/ScrollToBottom.svelte';
 	import SuggestionChips from '#lib/components/SuggestionChips.svelte';
-	import Spinner from '#lib/components/Spinner.svelte';
+	import ChatMessageSkeleton from '#lib/components/ChatMessageSkeleton.svelte';
 	import StreamingError from '#lib/errors/StreamingError.svelte';
 	import AriaAnnouncer from '#lib/components/AriaAnnouncer.svelte';
 	import AgentTaskProgress from '#lib/components/AgentTaskProgress.svelte';
@@ -508,7 +508,7 @@
 
 			{#if chatStore.isLoadingMessages}
 				<div class="loading-state">
-					<Spinner size="lg" />
+					<ChatMessageSkeleton />
 				</div>
 			{:else}
 				<ChatSearchBar
