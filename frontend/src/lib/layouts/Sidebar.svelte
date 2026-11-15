@@ -468,6 +468,8 @@
 		bottom: 0;
 		z-index: var(--z-modal);
 		box-shadow: var(--shadow-lg);
+		padding-top: env(safe-area-inset-top, 0px);
+		padding-left: env(safe-area-inset-left, 0px);
 	}
 
 	.sidebar-compact {
@@ -585,7 +587,7 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
-		padding: var(--space-2) var(--space-3);
+		padding: var(--space-2) var(--space-3) max(var(--space-2), env(safe-area-inset-bottom, 0px));
 		border-top: 1px solid var(--color-border-subtle);
 		flex-shrink: 0;
 	}

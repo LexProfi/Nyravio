@@ -84,7 +84,8 @@ describe('themeStore', () => {
 
 		vi.stubGlobal('localStorage', mockStorage);
 		vi.stubGlobal('document', {
-			documentElement: { classList: mockClassList }
+			documentElement: { classList: mockClassList },
+			querySelector: () => null
 		});
 
 		const media = createMockMatchMedia(false);

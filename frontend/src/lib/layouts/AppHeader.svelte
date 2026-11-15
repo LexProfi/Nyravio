@@ -140,8 +140,9 @@
 	.app-header {
 		display: flex;
 		align-items: center;
-		height: var(--space-12);
-		padding: 0 var(--space-3);
+		height: calc(var(--space-12) + env(safe-area-inset-top, 0px));
+		padding: env(safe-area-inset-top, 0px) max(var(--space-3), env(safe-area-inset-right, 0px)) 0
+			max(var(--space-3), env(safe-area-inset-left, 0px));
 		border-bottom: 1px solid var(--color-border-subtle);
 		background-color: var(--color-surface);
 		flex-shrink: 0;

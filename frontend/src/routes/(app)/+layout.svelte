@@ -42,6 +42,8 @@
 	import SessionExpiredModal from '#lib/errors/SessionExpiredModal.svelte';
 	import { heartbeatService } from '#lib/errors/heartbeat.svelte.ts';
 	import { sttStore } from '#lib/stt/store.svelte.ts';
+	import BottomTabBar from '#lib/components/BottomTabBar.svelte';
+	import { createSwipeListener } from '#lib/gestures/swipe.ts';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -179,6 +181,17 @@
 		eventStore.connect();
 		heartbeatService.start();
 
+		const destroySwipe = breakpointStore.isCompact
+			? createSwipeListener(window, {
+					onSwipeRight: () => {
+						if (!sidebarOpen) sidebarOpen = true;
+					},
+					onSwipeLeft: () => {
+						if (sidebarOpen) sidebarOpen = false;
+					}
+				})
+			: undefined;
+
 		const unsubscribe = eventStore.subscribe('*', (event) => {
 			if (event.type.startsWith('system.')) return;
 			const notification = mapEventToNotification(event);
@@ -209,6 +222,7 @@
 				'cmd-personal-workspace'
 			]);
 			unsubscribe();
+			destroySwipe?.();
 			heartbeatService.stop();
 		};
 	});
@@ -297,6 +311,15 @@
 	</div>
 </div>
 
+{#if breakpointStore.isCompact}
+	<BottomTabBar
+		onchat={handleNewChat}
+		onsearch={() => (showSearch = true)}
+		onprojects={() => goto('/projects')}
+		onsettings={() => goto('/settings')}
+	/>
+{/if}
+
 <SessionExpiredModal />
 <ShortcutsPanel open={showShortcutsPanel} onclose={closeShortcutsPanel} />
 <CommandPalette open={showPalette} onclose={closePalette} />
@@ -339,11 +362,18 @@
 		min-width: 0;
 		min-height: 0;
 		overflow: hidden;
+		padding-right: env(safe-area-inset-right, 0px);
 	}
 
 	.app-content {
 		flex: 1;
 		min-height: 0;
 		overflow: hidden;
+	}
+
+	@media (max-width: 767px) {
+		.app-content {
+			padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+		}
 	}
 </style>

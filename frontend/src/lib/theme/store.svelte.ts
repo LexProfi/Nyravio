@@ -30,11 +30,18 @@ function readSystemTheme(): ResolvedTheme {
 	return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
+const THEME_COLORS: Record<ResolvedTheme, string> = {
+	light: '#f5f5f7',
+	dark: '#2b2b36'
+};
+
 function applyToDocument(theme: ResolvedTheme): void {
 	if (typeof document === 'undefined') return;
 	const root = document.documentElement;
 	root.classList.remove('light', 'dark');
 	root.classList.add(theme);
+	const meta = document.querySelector('meta[name="theme-color"]');
+	if (meta) meta.setAttribute('content', THEME_COLORS[theme]);
 }
 
 function persistPreference(pref: ThemePreference): void {

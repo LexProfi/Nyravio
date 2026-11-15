@@ -37,6 +37,12 @@
 		fontScaleStore.initialize();
 		await authService.initialize();
 		ready = true;
+
+		if ('serviceWorker' in navigator) {
+			navigator.serviceWorker.register('/sw.js').catch(() => {
+				// SW registration failed — offline shell unavailable, non-critical
+			});
+		}
 	});
 </script>
 
