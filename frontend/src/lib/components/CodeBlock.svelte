@@ -74,6 +74,7 @@
 
 	let copied = $state(false);
 	let expanded = $state(false);
+	let wordWrap = $state(false);
 	let copyTimeout: ReturnType<typeof setTimeout> | null = null;
 
 	const lines = $derived(code.split('\n'));
@@ -99,6 +100,31 @@
 		{#if language}
 			<span class="code-lang">{language}</span>
 		{/if}
+		<button
+			type="button"
+			class="wrap-btn"
+			onclick={() => (wordWrap = !wordWrap)}
+			aria-label={wordWrap ? 'Disable word wrap' : 'Enable word wrap'}
+			aria-pressed={wordWrap}
+			title={wordWrap ? 'Disable word wrap' : 'Enable word wrap'}
+		>
+			<svg
+				width="14"
+				height="14"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				aria-hidden="true"
+			>
+				<line x1="3" y1="6" x2="21" y2="6" />
+				<path d="M3 12h15a3 3 0 1 1 0 6h-4" />
+				<polyline points="16 16 14 18 16 20" />
+				<line x1="3" y1="18" x2="10" y2="18" />
+			</svg>
+		</button>
 		<button
 			type="button"
 			class="copy-btn"
@@ -133,7 +159,7 @@
 			{/if}
 		</button>
 	</div>
-	<div class="code-body">
+	<div class="code-body" class:word-wrap={wordWrap}>
 		{#if showLineNumbers}
 			<div class="line-numbers" aria-hidden="true">
 				<!-- eslint-disable-next-line @typescript-eslint/no-unused-vars -->
@@ -216,7 +242,6 @@
 		color: var(--color-text-tertiary);
 		cursor: pointer;
 		border-radius: var(--radius-sm);
-		margin-left: auto;
 		transition:
 			color var(--duration-fast) var(--ease-out),
 			background-color var(--duration-fast) var(--ease-out);
@@ -235,6 +260,45 @@
 	.code-body {
 		display: flex;
 		overflow-x: auto;
+	}
+
+	.code-body.word-wrap {
+		overflow-x: visible;
+	}
+
+	.code-body.word-wrap code {
+		white-space: pre-wrap;
+		word-break: break-all;
+	}
+
+	.wrap-btn {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: var(--space-1);
+		border: none;
+		background: transparent;
+		color: var(--color-text-tertiary);
+		cursor: pointer;
+		border-radius: var(--radius-sm);
+		margin-left: auto;
+		transition:
+			color var(--duration-fast) var(--ease-out),
+			background-color var(--duration-fast) var(--ease-out);
+	}
+
+	.wrap-btn:hover {
+		color: var(--color-text-primary);
+		background: var(--color-state-hover-bg);
+	}
+
+	.wrap-btn[aria-pressed='true'] {
+		color: var(--color-accent-base);
+	}
+
+	.wrap-btn:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 2px;
 	}
 
 	.line-numbers {
