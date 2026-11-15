@@ -101,27 +101,7 @@ async function load(): Promise<void> {
 	isLoading = true;
 	try {
 		const response = await api.get<PreferencesResponse>('/api/preferences');
-		preferences = {
-			customInstructions: response.customInstructions,
-			verbosity: response.verbosity,
-			formality: response.formality,
-			codeStyle: response.codeStyle,
-			preferredResponseLanguage: response.preferredResponseLanguage,
-			autoRoutingEnabled: response.autoRoutingEnabled ?? null,
-			personalDefaultModelId: response.personalDefaultModelId ?? null,
-			sendBehavior: response.sendBehavior ?? null,
-			messageFontSize: response.messageFontSize ?? null,
-			codeBlockTheme: response.codeBlockTheme ?? null,
-			autoTitleEnabled: response.autoTitleEnabled ?? null,
-			autoScrollEnabled: response.autoScrollEnabled ?? null,
-			notificationSound: response.notificationSound ?? null,
-			thinkingBlockDefault: response.thinkingBlockDefault ?? null,
-			notifySharedConversation: response.notifySharedConversation ?? null,
-			notifySystemAnnouncements: response.notifySystemAnnouncements ?? null,
-			notifyQuotaWarnings: response.notifyQuotaWarnings ?? null,
-			customKeybindings: response.customKeybindings ?? null,
-			maxCustomInstructionsLength: response.maxCustomInstructionsLength
-		};
+		applyPartial(preferences, snapshotResponse(response));
 		loaded = true;
 	} catch {
 		// non-fatal — user can retry
@@ -130,52 +110,60 @@ async function load(): Promise<void> {
 	}
 }
 
+// Mutate only the properties that actually changed — Svelte 5 deep proxy
+// tracks property-level reads, so only bindings that read the specific
+// changed property will re-render, instead of the entire component tree.
+function applyPartial(target: UserPreferences, source: Record<string, unknown>): void {
+	const t = target as unknown as Record<string, unknown>;
+	for (const [key, value] of Object.entries(source)) {
+		if (t[key] !== value) {
+			t[key] = value;
+		}
+	}
+}
+
+function snapshotResponse(response: PreferencesResponse): Record<string, unknown> {
+	return {
+		customInstructions: response.customInstructions,
+		verbosity: response.verbosity,
+		formality: response.formality,
+		codeStyle: response.codeStyle,
+		preferredResponseLanguage: response.preferredResponseLanguage,
+		autoRoutingEnabled: response.autoRoutingEnabled ?? null,
+		personalDefaultModelId: response.personalDefaultModelId ?? null,
+		sendBehavior: response.sendBehavior ?? null,
+		messageFontSize: response.messageFontSize ?? null,
+		codeBlockTheme: response.codeBlockTheme ?? null,
+		autoTitleEnabled: response.autoTitleEnabled ?? null,
+		autoScrollEnabled: response.autoScrollEnabled ?? null,
+		notificationSound: response.notificationSound ?? null,
+		thinkingBlockDefault: response.thinkingBlockDefault ?? null,
+		notifySharedConversation: response.notifySharedConversation ?? null,
+		notifySystemAnnouncements: response.notifySystemAnnouncements ?? null,
+		notifyQuotaWarnings: response.notifyQuotaWarnings ?? null,
+		customKeybindings: response.customKeybindings ?? null,
+		maxCustomInstructionsLength: response.maxCustomInstructionsLength
+	};
+}
+
 async function update(
 	partial: Partial<Omit<UserPreferences, 'maxCustomInstructionsLength'>>
 ): Promise<void> {
 	const previous = { ...preferences };
 
-	// Only reassign the reactive object if values actually differ —
-	// avoids a full component-tree re-render for a no-op change.
-	const current = preferences as unknown as Record<string, unknown>;
-	const needsOptimisticUpdate = Object.entries(partial).some(
-		([key, value]) => current[key] !== value
-	);
-	if (needsOptimisticUpdate) {
-		preferences = { ...previous, ...partial };
-	}
+	// Mutate in-place so only the changed property triggers re-render.
+	applyPartial(preferences, partial as Record<string, unknown>);
 
 	isSaving = true;
 	saveError = null;
 	try {
 		const response = await api.put<PreferencesResponse>('/api/preferences', partial);
-		const fromServer: UserPreferences = {
-			customInstructions: response.customInstructions,
-			verbosity: response.verbosity,
-			formality: response.formality,
-			codeStyle: response.codeStyle,
-			preferredResponseLanguage: response.preferredResponseLanguage,
-			autoRoutingEnabled: response.autoRoutingEnabled ?? null,
-			personalDefaultModelId: response.personalDefaultModelId ?? null,
-			sendBehavior: response.sendBehavior ?? null,
-			messageFontSize: response.messageFontSize ?? null,
-			codeBlockTheme: response.codeBlockTheme ?? null,
-			autoTitleEnabled: response.autoTitleEnabled ?? null,
-			autoScrollEnabled: response.autoScrollEnabled ?? null,
-			notificationSound: response.notificationSound ?? null,
-			thinkingBlockDefault: response.thinkingBlockDefault ?? null,
-			notifySharedConversation: response.notifySharedConversation ?? null,
-			notifySystemAnnouncements: response.notifySystemAnnouncements ?? null,
-			notifyQuotaWarnings: response.notifyQuotaWarnings ?? null,
-			customKeybindings: response.customKeybindings ?? null,
-			maxCustomInstructionsLength: response.maxCustomInstructionsLength
-		};
-		if (JSON.stringify(fromServer) !== JSON.stringify(preferences)) {
-			preferences = fromServer;
-		}
+		// Reconcile server state — only touch properties that differ.
+		applyPartial(preferences, snapshotResponse(response));
 		lastSavedAt = Date.now();
 	} catch (err: unknown) {
-		preferences = previous;
+		// Rollback to previous state, property by property.
+		applyPartial(preferences, previous as unknown as Record<string, unknown>);
 		if (err && typeof err === 'object' && 'body' in err) {
 			const body = (err as { body?: { message?: string } }).body;
 			saveError = body?.message ?? 'Failed to save preferences';
@@ -190,7 +178,10 @@ async function update(
 async function reset(): Promise<void> {
 	const previous = { ...preferences };
 	const maxLen = preferences.maxCustomInstructionsLength;
-	preferences = { ...DEFAULT_PREFERENCES, maxCustomInstructionsLength: maxLen };
+	applyPartial(preferences, {
+		...DEFAULT_PREFERENCES,
+		maxCustomInstructionsLength: maxLen
+	} as unknown as Record<string, unknown>);
 	isSaving = true;
 	saveError = null;
 	try {
@@ -198,7 +189,7 @@ async function reset(): Promise<void> {
 		lastSavedAt = Date.now();
 		loaded = false;
 	} catch {
-		preferences = previous;
+		applyPartial(preferences, previous as unknown as Record<string, unknown>);
 		saveError = 'Failed to reset preferences';
 	} finally {
 		isSaving = false;
@@ -206,7 +197,7 @@ async function reset(): Promise<void> {
 }
 
 function clearOnLogout(): void {
-	preferences = { ...DEFAULT_PREFERENCES };
+	applyPartial(preferences, { ...DEFAULT_PREFERENCES } as unknown as Record<string, unknown>);
 	isLoading = false;
 	isSaving = false;
 	saveError = null;

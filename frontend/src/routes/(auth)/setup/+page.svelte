@@ -146,22 +146,27 @@
 {:else}
 	<div class="setup-card">
 		<div class="setup-header">
-			<div class="setup-icon" aria-hidden="true">
-				<svg
-					width="32"
-					height="32"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="1.5"
+			<svg class="setup-logo" width="48" height="48" viewBox="0 0 32 32" aria-hidden="true">
+				<rect width="32" height="32" rx="7" fill="var(--color-accent-emphasis)" />
+				<path
+					d="M10 22V10l12 12V10"
+					stroke="#fff"
+					stroke-width="2.5"
 					stroke-linecap="round"
 					stroke-linejoin="round"
-				>
-					<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-				</svg>
-			</div>
+					fill="none"
+				/>
+			</svg>
 			<h1 class="setup-title">Welcome to Nyravio</h1>
 			<p class="setup-subtitle">Create your administrator account to get started</p>
+			<p class="setup-byline">
+				Developed by <a
+					href="https://evacortex.ai"
+					target="_blank"
+					rel="noopener noreferrer"
+					class="setup-byline-link">EvaCortex Lab</a
+				>
+			</p>
 		</div>
 
 		<form onsubmit={handleSubmit} class="setup-form" novalidate>
@@ -299,15 +304,7 @@
 		text-align: center;
 	}
 
-	.setup-icon {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 56px;
-		height: 56px;
-		border-radius: var(--radius-xl);
-		background-color: var(--color-accent-subtle-bg);
-		color: var(--color-accent-base);
+	.setup-logo {
 		margin-bottom: var(--space-3);
 	}
 
@@ -323,6 +320,22 @@
 		font-size: var(--font-size-sm);
 		color: var(--color-text-secondary);
 		margin: var(--space-2) 0 0;
+	}
+
+	.setup-byline {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+		margin: var(--space-1) 0 0;
+	}
+
+	.setup-byline-link {
+		color: var(--color-text-tertiary);
+		text-decoration: underline;
+		text-underline-offset: 2px;
+	}
+
+	.setup-byline-link:hover {
+		color: var(--color-accent);
 	}
 
 	.setup-form {

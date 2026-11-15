@@ -114,7 +114,20 @@
 			</button>
 		</div>
 	{:else}
-		<span class="header-title">Nyravio</span>
+		<span class="header-brand">
+			<svg class="header-logo" width="18" height="18" viewBox="0 0 32 32" aria-hidden="true">
+				<rect width="32" height="32" rx="7" fill="var(--color-accent-emphasis)" />
+				<path
+					d="M10 22V10l12 12V10"
+					stroke="#fff"
+					stroke-width="2.5"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					fill="none"
+				/>
+			</svg>
+			<span class="header-title">Nyravio</span>
+		</span>
 	{/if}
 
 	{#if page.url.pathname !== '/'}
@@ -174,9 +187,19 @@
 		outline-offset: -2px;
 	}
 
+	.header-brand {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1_5);
+	}
+
+	.header-logo {
+		flex-shrink: 0;
+	}
+
 	.header-title {
 		font-size: var(--font-size-sm);
-		font-weight: var(--font-weight-medium);
+		font-weight: var(--font-weight-semibold);
 		color: var(--color-text-primary);
 	}
 

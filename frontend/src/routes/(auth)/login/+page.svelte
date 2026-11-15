@@ -290,8 +290,27 @@
 {:else}
 	<div class="login-card">
 		<div class="login-header">
+			<svg class="login-logo" width="48" height="48" viewBox="0 0 32 32" aria-hidden="true">
+				<rect width="32" height="32" rx="7" fill="var(--color-accent-emphasis)" />
+				<path
+					d="M10 22V10l12 12V10"
+					stroke="#fff"
+					stroke-width="2.5"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					fill="none"
+				/>
+			</svg>
 			<h1 class="login-title">Nyravio</h1>
 			<p class="login-subtitle">Sign in to your workspace</p>
+			<p class="login-byline">
+				Developed by <a
+					href="https://evacortex.ai"
+					target="_blank"
+					rel="noopener noreferrer"
+					class="login-byline-link">EvaCortex Lab</a
+				>
+			</p>
 		</div>
 
 		<form onsubmit={handleSubmit} class="login-form" novalidate>
@@ -418,10 +437,30 @@
 		letter-spacing: -0.03em;
 	}
 
+	.login-logo {
+		margin-bottom: var(--space-3);
+	}
+
 	.login-subtitle {
 		font-size: var(--font-size-sm);
 		color: var(--color-text-secondary);
 		margin: var(--space-2) 0 0;
+	}
+
+	.login-byline {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+		margin: var(--space-1) 0 0;
+	}
+
+	.login-byline-link {
+		color: var(--color-text-tertiary);
+		text-decoration: underline;
+		text-underline-offset: 2px;
+	}
+
+	.login-byline-link:hover {
+		color: var(--color-accent);
 	}
 
 	.login-form {

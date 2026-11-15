@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { toast } from 'svelte-sonner';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import type { ThreadSummary } from '#lib/chat/types.ts';
 	import { groupByDate } from '#lib/chat/dateGroups.ts';
@@ -83,7 +84,11 @@
 
 	async function handleTogglePin() {
 		if (menuThread) {
-			await chatStore.togglePinThread(menuThread.id);
+			try {
+				await chatStore.togglePinThread(menuThread.id);
+			} catch {
+				toast.error('Failed to update pin status');
+			}
 		}
 	}
 
@@ -101,13 +106,21 @@
 
 	async function handleArchive() {
 		if (menuThread) {
-			await chatStore.archiveThread(menuThread.id);
+			try {
+				await chatStore.archiveThread(menuThread.id);
+			} catch {
+				toast.error('Failed to archive conversation');
+			}
 		}
 	}
 
 	async function handleExport() {
 		if (menuThread) {
-			await chatStore.exportThread(menuThread.id);
+			try {
+				await chatStore.exportThread(menuThread.id);
+			} catch {
+				toast.error('Failed to export conversation');
+			}
 		}
 	}
 
@@ -119,8 +132,13 @@
 
 	async function confirmDelete() {
 		if (deleteThread) {
-			await chatStore.deleteThread(deleteThread.id);
-			deleteThread = null;
+			try {
+				await chatStore.deleteThread(deleteThread.id);
+				deleteThread = null;
+			} catch {
+				toast.error('Failed to delete conversation');
+				deleteThread = null;
+			}
 		}
 	}
 

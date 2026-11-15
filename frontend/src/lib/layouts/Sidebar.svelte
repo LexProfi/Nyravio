@@ -437,6 +437,14 @@
 					</svg>
 				</button>
 			</div>
+			<span class="footer-byline"
+				>Developed by <a
+					href="https://evacortex.ai"
+					target="_blank"
+					rel="noopener noreferrer"
+					class="footer-byline-link">EvaCortex Lab</a
+				></span
+			>
 		</div>
 	</nav>
 {/if}
@@ -585,6 +593,7 @@
 
 	.sidebar-footer {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-2);
 		padding: var(--space-2) var(--space-3) max(var(--space-2), env(safe-area-inset-bottom, 0px));
@@ -664,6 +673,24 @@
 	.footer-icon-btn:focus-visible {
 		outline: 2px solid var(--color-border-focus);
 		outline-offset: -2px;
+	}
+
+	.footer-byline {
+		width: 100%;
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+		text-align: center;
+		padding-top: var(--space-0_5);
+	}
+
+	.footer-byline-link {
+		color: var(--color-text-tertiary);
+		text-decoration: underline;
+		text-underline-offset: 2px;
+	}
+
+	.footer-byline-link:hover {
+		color: var(--color-accent);
 	}
 
 	@media (prefers-reduced-motion: reduce) {

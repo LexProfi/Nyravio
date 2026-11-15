@@ -15,6 +15,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { toast } from 'svelte-sonner';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { formatTimestamp } from '#lib/utils/time.ts';
@@ -35,6 +36,8 @@
 		restoringIds.add(thread.id);
 		try {
 			await chatStore.unarchiveThread(thread.id);
+		} catch {
+			toast.error('Failed to restore conversation');
 		} finally {
 			restoringIds.delete(thread.id);
 		}
@@ -46,7 +49,11 @@
 
 	async function confirmDelete() {
 		if (deleteTarget) {
-			await chatStore.deleteThread(deleteTarget.id);
+			try {
+				await chatStore.deleteThread(deleteTarget.id);
+			} catch {
+				toast.error('Failed to delete conversation');
+			}
 			deleteTarget = null;
 		}
 	}

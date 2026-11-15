@@ -151,6 +151,19 @@
 		aria-haspopup="listbox"
 		aria-expanded={isOpen}
 	>
+		{#if projectStore.activeContext.type === 'personal'}
+			<svg class="trigger-logo" width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
+				<rect width="32" height="32" rx="7" fill="var(--color-accent-emphasis)" />
+				<path
+					d="M10 22V10l12 12V10"
+					stroke="#fff"
+					stroke-width="2.5"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					fill="none"
+				/>
+			</svg>
+		{/if}
 		<span class="trigger-label" title={currentLabel}>{currentLabel}</span>
 		<svg
 			class="trigger-chevron"
@@ -304,6 +317,10 @@
 	.switcher-trigger:focus-visible {
 		outline: 2px solid var(--color-border-focus);
 		outline-offset: -2px;
+	}
+
+	.trigger-logo {
+		flex-shrink: 0;
 	}
 
 	.trigger-label {

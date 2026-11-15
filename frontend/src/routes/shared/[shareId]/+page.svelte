@@ -54,7 +54,20 @@
 
 <div class="shared-page">
 	<header class="shared-header">
-		<a href={resolve('/(app)')} class="shared-brand">Nyravio</a>
+		<a href={resolve('/(app)')} class="shared-brand">
+			<svg class="shared-logo" width="20" height="20" viewBox="0 0 32 32" aria-hidden="true">
+				<rect width="32" height="32" rx="7" fill="var(--color-accent-emphasis)" />
+				<path
+					d="M10 22V10l12 12V10"
+					stroke="#fff"
+					stroke-width="2.5"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					fill="none"
+				/>
+			</svg>
+			Nyravio
+		</a>
 		{#if thread}
 			<div class="shared-header-info">
 				<h1 class="shared-title">{thread.title ?? 'Untitled conversation'}</h1>
@@ -106,10 +119,17 @@
 	}
 
 	.shared-brand {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1_5);
 		font-size: var(--font-size-base);
 		font-weight: var(--font-weight-semibold);
 		color: var(--color-text-primary);
 		text-decoration: none;
+		flex-shrink: 0;
+	}
+
+	.shared-logo {
 		flex-shrink: 0;
 	}
 

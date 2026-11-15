@@ -485,6 +485,9 @@ function isImageMime(contentType: string): boolean {
 }
 
 async function openPreview(corpusId: string, file: CorpusFile) {
+	if (previewBlobUrl) {
+		URL.revokeObjectURL(previewBlobUrl);
+	}
 	previewFileId = file.id;
 	previewContentType = file.contentType;
 	previewFilename = file.originalFilename;
