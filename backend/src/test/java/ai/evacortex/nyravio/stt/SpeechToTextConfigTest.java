@@ -40,7 +40,7 @@ class SpeechToTextConfigTest {
                 .thenReturn(Optional.empty());
 
         SpeechToTextConfig config = SpeechToTextConfig.resolve(
-                adminConfigService, objectMapper);
+                adminConfigService);
 
         assertThat(config.enabled())
                 .isEqualTo(SpeechToTextConfig.DEFAULT_ENABLED);
@@ -79,7 +79,7 @@ class SpeechToTextConfigTest {
                 .thenReturn(Optional.of(node));
 
         SpeechToTextConfig config = SpeechToTextConfig.resolve(
-                adminConfigService, objectMapper);
+                adminConfigService);
 
         assertThat(config.enabled()).isTrue();
         assertThat(config.defaultLanguage()).isEqualTo("ru");
@@ -103,7 +103,7 @@ class SpeechToTextConfigTest {
                 .thenReturn(Optional.of(node));
 
         SpeechToTextConfig config = SpeechToTextConfig.resolve(
-                adminConfigService, objectMapper);
+                adminConfigService);
 
         assertThat(config.maxDurationSeconds())
                 .isEqualTo(SpeechToTextConfig.DEFAULT_MAX_DURATION_SECONDS);
@@ -121,7 +121,7 @@ class SpeechToTextConfigTest {
                 .thenReturn(Optional.of(node));
 
         SpeechToTextConfig config = SpeechToTextConfig.resolve(
-                adminConfigService, objectMapper);
+                adminConfigService);
 
         assertThat(config.whisperModel())
                 .isEqualTo(SpeechToTextConfig.DEFAULT_WHISPER_MODEL);
@@ -138,7 +138,7 @@ class SpeechToTextConfigTest {
                 .thenReturn(Optional.of(node));
 
         SpeechToTextConfig config = SpeechToTextConfig.resolve(
-                adminConfigService, objectMapper);
+                adminConfigService);
 
         assertThat(config.whisperEndpoint())
                 .isEqualTo("https://my-whisper.example.com");

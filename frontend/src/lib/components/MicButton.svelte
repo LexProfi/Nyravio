@@ -39,6 +39,15 @@
 		}
 	});
 
+	// Cleanup recording on component destroy
+	$effect(() => {
+		return () => {
+			if (sttStore.state !== 'idle') {
+				sttStore.cancel();
+			}
+		};
+	});
+
 	$effect(() => {
 		if (isListening && sttStore.analyserNode && canvas) {
 			drawWaveform();
@@ -55,6 +64,14 @@
 		};
 	});
 
+	function resolveBarColor(): string {
+		if (canvas) {
+			const resolved = getComputedStyle(canvas).getPropertyValue('--color-interactive-destructive');
+			if (resolved.trim()) return resolved.trim();
+		}
+		return '#e53935';
+	}
+
 	function drawWaveform() {
 		if (!canvas || !sttStore.analyserNode) return;
 		const ctx = canvas.getContext('2d');
@@ -68,9 +85,10 @@
 		const barCount = 16;
 		const barWidth = Math.floor(width / barCount) - 1;
 		const step = Math.max(1, Math.floor(bufferLength / barCount));
+		const barColor = resolveBarColor();
 
 		function draw() {
-			if (!ctx || !canvas) return;
+			if (!ctx || !canvas || !sttStore.analyserNode) return;
 			analyser.getByteFrequencyData(data);
 
 			ctx.clearRect(0, 0, width, height);
@@ -80,7 +98,7 @@
 				const x = i * (barWidth + 1);
 				const y = (height - barHeight) / 2;
 
-				ctx.fillStyle = 'var(--color-interactive-destructive, #e53935)';
+				ctx.fillStyle = barColor;
 				ctx.beginPath();
 				ctx.roundRect(x, y, barWidth, barHeight, 1);
 				ctx.fill();

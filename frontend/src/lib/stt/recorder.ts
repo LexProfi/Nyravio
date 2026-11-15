@@ -92,6 +92,7 @@ export async function startRecording(
 	const chunks: Blob[] = [];
 	let state: RecorderState = 'recording';
 	let maxDurationTimer: ReturnType<typeof setTimeout> | null = null;
+	let pendingStopReject: ((reason: Error) => void) | null = null;
 
 	recorder.ondataavailable = (e) => {
 		if (e.data.size > 0) {
@@ -123,26 +124,48 @@ export async function startRecording(
 
 	return {
 		stop(): Promise<Blob> {
-			if (state !== 'recording') {
+			if (state === 'idle') {
 				return Promise.resolve(new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }));
 			}
+			if (state === 'stopping') {
+				return new Promise((_, reject) => {
+					pendingStopReject = reject;
+				});
+			}
 			state = 'stopping';
-			return new Promise((resolve) => {
+			return new Promise((resolve, reject) => {
+				pendingStopReject = reject;
 				recorder.onstop = () => {
 					state = 'idle';
+					pendingStopReject = null;
 					cleanup();
 					resolve(new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }));
 				};
-				recorder.stop();
+				try {
+					recorder.stop();
+				} catch (err) {
+					state = 'idle';
+					pendingStopReject = null;
+					cleanup();
+					reject(err);
+				}
 			});
 		},
 
 		cancel() {
 			if (state === 'idle') return;
 			state = 'idle';
+			if (pendingStopReject) {
+				pendingStopReject(new Error('Recording cancelled'));
+				pendingStopReject = null;
+			}
 			if (recorder.state !== 'inactive') {
 				recorder.onstop = null;
-				recorder.stop();
+				try {
+					recorder.stop();
+				} catch {
+					// already inactive
+				}
 			}
 			cleanup();
 		},

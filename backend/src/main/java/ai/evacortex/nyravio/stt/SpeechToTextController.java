@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.identity.TokenClaims;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.InsufficientAuthenticationException;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -48,6 +49,12 @@ public class SpeechToTextController {
     }
 
     private static TokenClaims requireClaims(HttpServletRequest request) {
-        return (TokenClaims) request.getAttribute("tokenClaims");
+        TokenClaims claims =
+                (TokenClaims) request.getAttribute("tokenClaims");
+        if (claims == null) {
+            throw new InsufficientAuthenticationException(
+                    "Authentication required");
+        }
+        return claims;
     }
 }

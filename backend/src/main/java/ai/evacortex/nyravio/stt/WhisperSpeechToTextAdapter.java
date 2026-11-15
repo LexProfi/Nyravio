@@ -22,7 +22,11 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,6 +45,13 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
             "/v1/audio/transcriptions";
     private static final Duration DEFAULT_CONNECT_TIMEOUT =
             Duration.ofSeconds(5);
+    private static final Pattern LANGUAGE_PATTERN =
+            Pattern.compile("^[a-zA-Z]{2,3}$");
+    private static final Set<String> ALLOWED_MIME_TYPES = Set.of(
+            "audio/webm", "audio/mp3", "audio/mpeg", "audio/wav",
+            "audio/x-wav", "audio/mp4", "audio/m4a", "audio/ogg",
+            "audio/x-m4a", "video/webm", "audio/mpga", "audio/flac",
+            "audio/x-flac");
 
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
@@ -75,7 +86,7 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
         String boundary = "----NyravioSTT" + UUID.randomUUID()
                 .toString().replace("-", "");
         String model = config.whisperModel();
-        String language = request.languageHint();
+        String language = sanitizeLanguage(request.languageHint());
 
         byte[] multipartBody = buildMultipartBody(
                 boundary, request.audioData(), request.filename(),
@@ -93,6 +104,7 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
                 .POST(HttpRequest.BodyPublishers.ofByteArray(multipartBody));
 
         applyAuth(httpBuilder, request.connection());
+        applyCustomHeaders(httpBuilder, request.connection());
 
         try {
             HttpResponse<String> response = httpClient.send(
@@ -111,13 +123,12 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
                         "Audio file exceeds provider size limit");
             }
             if (status >= 400) {
-                String errorDetail = extractErrorMessage(response.body());
                 log.warn("Whisper API returned HTTP {}: {}",
-                        status, errorDetail);
+                        status, extractErrorMessage(response.body()));
                 throw new SpeechToTextException(
                         SpeechToTextException.ErrorCode.TRANSCRIPTION_FAILED,
-                        "Transcription provider returned HTTP " + status
-                                + ": " + errorDetail);
+                        "Transcription failed (provider returned HTTP "
+                                + status + ")");
             }
 
             return parseResponse(response.body());
@@ -209,9 +220,9 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
             textParts.append(language).append(crlf);
         }
 
-        // file field header
-        String safeFilename = filename != null ? filename : "audio.webm";
-        String safeMime = mimeType != null ? mimeType : "audio/webm";
+        // file field header — sanitize to prevent header injection
+        String safeFilename = sanitizeFilename(filename);
+        String safeMime = sanitizeMimeType(mimeType);
         textParts.append("--").append(boundary).append(crlf);
         textParts.append("Content-Disposition: form-data; name=\"file\"; ")
                 .append("filename=\"").append(safeFilename).append("\"")
@@ -235,28 +246,74 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
 
     private String resolveEndpoint(ProviderConnection connection,
                                     SpeechToTextConfig config) {
-        // Custom whisper endpoint takes priority
+        String endpoint;
         if (config.whisperEndpoint() != null
                 && !config.whisperEndpoint().isBlank()) {
-            String custom = config.whisperEndpoint();
+            String custom = config.whisperEndpoint().strip();
             if (custom.endsWith("/")) {
                 custom = custom.substring(0, custom.length() - 1);
             }
-            // If the endpoint already has the path, use as-is
-            if (custom.contains("/v1/audio/")) {
-                return custom;
+            endpoint = custom.endsWith(TRANSCRIPTIONS_PATH)
+                    ? custom
+                    : custom + TRANSCRIPTIONS_PATH;
+        } else {
+            String baseUrl = connection.baseUrl();
+            if (baseUrl == null || baseUrl.isBlank()) {
+                baseUrl = "https://api.openai.com";
             }
-            return custom + TRANSCRIPTIONS_PATH;
+            if (baseUrl.endsWith("/")) {
+                baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
+            }
+            endpoint = baseUrl + TRANSCRIPTIONS_PATH;
         }
+        validateEndpointUrl(endpoint);
+        return endpoint;
+    }
 
-        String baseUrl = connection.baseUrl();
-        if (baseUrl == null || baseUrl.isBlank()) {
-            baseUrl = "https://api.openai.com";
+    private static void validateEndpointUrl(String url) {
+        URI uri = URI.create(url);
+        String scheme = uri.getScheme();
+        if (scheme == null
+                || (!"http".equals(scheme) && !"https".equals(scheme))) {
+            throw new SpeechToTextException(
+                    SpeechToTextException.ErrorCode.PROVIDER_UNAVAILABLE,
+                    "Invalid transcription endpoint URL scheme");
         }
-        if (baseUrl.endsWith("/")) {
-            baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
+    }
+
+    private static String sanitizeFilename(String name) {
+        if (name == null || name.isBlank()) {
+            return "audio.webm";
         }
-        return baseUrl + TRANSCRIPTIONS_PATH;
+        return name.replaceAll("[\"\\r\\n/\\\\]", "_");
+    }
+
+    private static String sanitizeMimeType(String mimeType) {
+        if (mimeType != null && ALLOWED_MIME_TYPES.contains(
+                mimeType.toLowerCase(Locale.ROOT))) {
+            return mimeType;
+        }
+        return "audio/webm";
+    }
+
+    private static String sanitizeLanguage(String language) {
+        if (language == null || language.isBlank()
+                || "auto".equals(language)) {
+            return null;
+        }
+        if (!LANGUAGE_PATTERN.matcher(language).matches()) {
+            log.warn("Invalid language hint rejected: {}", language);
+            return null;
+        }
+        return language;
+    }
+
+    private static void applyCustomHeaders(HttpRequest.Builder builder,
+                                            ProviderConnection connection) {
+        Map<String, String> customHeaders = connection.customHeaders();
+        if (customHeaders != null) {
+            customHeaders.forEach(builder::header);
+        }
     }
 
     private static void applyAuth(HttpRequest.Builder builder,

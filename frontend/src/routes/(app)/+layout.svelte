@@ -84,22 +84,15 @@
 			showSearch = !showSearch;
 		});
 		shortcutStore.registerAction('toggle-dictation', () => {
-			// Handled by MicButton via sttStore — this triggers the toggle
-			const composerInput = document.querySelector<HTMLTextAreaElement>('.composer textarea');
-			if (composerInput) {
-				sttStore.toggle((text: string) => {
-					const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
-						HTMLTextAreaElement.prototype,
-						'value'
-					)?.set;
-					if (nativeInputValueSetter) {
-						const current = composerInput.value;
-						const sep = current && !current.endsWith(' ') && !current.endsWith('\n') ? ' ' : '';
-						nativeInputValueSetter.call(composerInput, current + sep + text);
-						composerInput.dispatchEvent(new Event('input', { bubbles: true }));
-					}
-					composerInput.focus();
-				});
+			if (sttStore.state === 'listening') {
+				// Stop uses the callback already registered by MicButton
+				void sttStore.stopAndTranscribe();
+			} else if (sttStore.state === 'idle') {
+				// Find composer's MicButton click to start via its callback
+				const micBtn = document.querySelector<HTMLButtonElement>('.mic-btn');
+				if (micBtn && !micBtn.disabled) {
+					micBtn.click();
+				}
 			}
 		});
 

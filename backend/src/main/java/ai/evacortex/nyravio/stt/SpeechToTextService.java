@@ -23,7 +23,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
-import tools.jackson.databind.ObjectMapper;
 
 @Service
 public class SpeechToTextService {
@@ -34,23 +33,20 @@ public class SpeechToTextService {
     private final List<SpeechToTextProviderAdapter> adapters;
     private final SttConnectionResolver connectionResolver;
     private final AdminConfigService adminConfigService;
-    private final ObjectMapper objectMapper;
 
     public SpeechToTextService(
             List<SpeechToTextProviderAdapter> adapters,
             SttConnectionResolver connectionResolver,
-            AdminConfigService adminConfigService,
-            ObjectMapper objectMapper) {
+            AdminConfigService adminConfigService) {
         this.adapters = adapters;
         this.connectionResolver = connectionResolver;
         this.adminConfigService = adminConfigService;
-        this.objectMapper = objectMapper;
     }
 
     public TranscriptionResponse transcribe(MultipartFile audio,
                                              String languageHint) {
         SpeechToTextConfig config = SpeechToTextConfig.resolve(
-                adminConfigService, objectMapper);
+                adminConfigService);
 
         if (!config.enabled()) {
             throw new SpeechToTextException(
@@ -121,7 +117,16 @@ public class SpeechToTextService {
         }
 
         String filename = audio.getOriginalFilename();
-        if (filename != null && filename.contains(".")) {
+        if (filename == null || !filename.contains(".")) {
+            String contentType = audio.getContentType();
+            if (contentType == null || !contentType.startsWith("audio/")) {
+                throw new SpeechToTextException(
+                        SpeechToTextException.ErrorCode.UNSUPPORTED_FORMAT,
+                        "Cannot determine audio format. Allowed: "
+                                + String.join(", ",
+                                        config.allowedFormats()));
+            }
+        } else {
             String ext = filename
                     .substring(filename.lastIndexOf('.') + 1)
                     .toLowerCase(Locale.ROOT);

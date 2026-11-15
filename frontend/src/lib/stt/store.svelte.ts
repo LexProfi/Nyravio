@@ -27,6 +27,7 @@ const SILENCE_THRESHOLD = 10;
 const SILENCE_DURATION_MS = 3000;
 const DURATION_UPDATE_INTERVAL = 100;
 const MAX_DURATION_DEFAULT = 300;
+const TRANSCRIPTION_TIMEOUT_MS = 90_000;
 
 let state: SttState = $state('idle');
 let duration: number = $state(0);
@@ -41,6 +42,9 @@ let silenceStart: number | null = null;
 let abortController: AbortController | null = null;
 let onTranscriptCallback: ((text: string) => void) | null = null;
 let maxDurationSeconds = MAX_DURATION_DEFAULT;
+let errorResetTimer: ReturnType<typeof setTimeout> | null = null;
+
+const _isSupported = typeof navigator !== 'undefined' ? isRecordingSupported() : false;
 
 function resetTimers() {
 	if (durationTimer) {
@@ -53,6 +57,13 @@ function resetTimers() {
 	}
 	silenceStart = null;
 	silenceProgress = 0;
+}
+
+function clearErrorResetTimer() {
+	if (errorResetTimer) {
+		clearTimeout(errorResetTimer);
+		errorResetTimer = null;
+	}
 }
 
 function isSilent(analyser: AnalyserNode): boolean {
@@ -93,6 +104,7 @@ async function startListening(
 ): Promise<void> {
 	if (state === 'listening' || state === 'processing') return;
 
+	clearErrorResetTimer();
 	onTranscriptCallback = onTranscript;
 	maxDurationSeconds = configMaxDuration ?? MAX_DURATION_DEFAULT;
 	errorMessage = null;
@@ -137,6 +149,8 @@ async function startListening(
 async function stopAndTranscribe(): Promise<void> {
 	if (state !== 'listening' || !recorderHandle) return;
 
+	// Immediately transition to prevent concurrent calls
+	state = 'processing';
 	resetTimers();
 	const handle = recorderHandle;
 	recorderHandle = null;
@@ -153,20 +167,27 @@ async function stopAndTranscribe(): Promise<void> {
 	}
 
 	analyserNode = null;
-	state = 'processing';
 	abortController = new AbortController();
+	const timeoutId = setTimeout(() => abortController?.abort(), TRANSCRIPTION_TIMEOUT_MS);
 
 	try {
 		const result = await transcribe(blob, undefined, abortController.signal);
+		clearTimeout(timeoutId);
 		abortController = null;
 
 		if (result.text && result.text.trim()) {
 			onTranscriptCallback?.(result.text.trim());
+		} else {
+			errorMessage = 'No speech detected. Try again.';
+			state = 'error';
+			scheduleErrorReset();
+			return;
 		}
 
 		state = 'idle';
 		duration = 0;
 	} catch (err: unknown) {
+		clearTimeout(timeoutId);
 		abortController = null;
 		if (err instanceof DOMException && err.name === 'AbortError') {
 			state = 'idle';
@@ -180,6 +201,7 @@ async function stopAndTranscribe(): Promise<void> {
 }
 
 function cancel(): void {
+	clearErrorResetTimer();
 	resetTimers();
 
 	if (abortController) {
@@ -208,7 +230,9 @@ function toggle(onTranscript: (text: string) => void, configMaxDuration?: number
 }
 
 function scheduleErrorReset() {
-	setTimeout(() => {
+	clearErrorResetTimer();
+	errorResetTimer = setTimeout(() => {
+		errorResetTimer = null;
 		if (state === 'error') {
 			state = 'idle';
 			errorMessage = null;
@@ -234,7 +258,7 @@ export const sttStore = {
 		return silenceProgress;
 	},
 	get isSupported() {
-		return isRecordingSupported();
+		return _isSupported;
 	},
 	startListening,
 	stopAndTranscribe,

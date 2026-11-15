@@ -20,7 +20,7 @@ import org.springframework.http.HttpStatus;
 public class SpeechToTextException extends NyravioException {
 
     public enum ErrorCode {
-        DISABLED(HttpStatus.CONFLICT),
+        DISABLED(HttpStatus.SERVICE_UNAVAILABLE),
         PROVIDER_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE),
         TRANSCRIPTION_FAILED(HttpStatus.BAD_GATEWAY),
         AUDIO_TOO_LONG(HttpStatus.BAD_REQUEST),

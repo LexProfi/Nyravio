@@ -22,7 +22,6 @@ import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 
 public record SpeechToTextConfig(
         boolean enabled,
@@ -63,8 +62,7 @@ public record SpeechToTextConfig(
     static final String FIELD_WHISPER_ENDPOINT = "whisperEndpoint";
     static final String FIELD_CALL_TIMEOUT_SECONDS = "callTimeoutSeconds";
 
-    static SpeechToTextConfig resolve(AdminConfigService adminConfigService,
-                                      ObjectMapper objectMapper) {
+    static SpeechToTextConfig resolve(AdminConfigService adminConfigService) {
         try {
             Optional<JsonNode> configOpt = adminConfigService.read(CONFIG_KEY);
             if (configOpt.isEmpty()) {

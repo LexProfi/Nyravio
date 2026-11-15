@@ -58,7 +58,7 @@ class SpeechToTextServiceTest {
         lenient().when(adapter.supports("whisper-1")).thenReturn(true);
         service = new SpeechToTextService(
                 List.of(adapter), connectionResolver,
-                adminConfigService, objectMapper);
+                adminConfigService);
     }
 
     private void enableStt() {
