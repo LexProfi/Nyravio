@@ -47,12 +47,6 @@
 	);
 
 	$effect(() => {
-		if (open && thread && !thread.shareId) {
-			createShareLink();
-		}
-	});
-
-	$effect(() => {
 		if (open) {
 			copied = false;
 			revoked = false;
@@ -171,6 +165,11 @@
 			<button type="button" class="revoke-link" onclick={revokeLink} disabled={isRevoking}>
 				{isRevoking ? 'Revoking…' : 'Revoke link'}
 			</button>
+		{:else}
+			<p class="share-hint">Anyone with the link will be able to read this conversation.</p>
+			<Button variant="primary" onclick={createShareLink} loading={isCreatingLink}>
+				Create share link
+			</Button>
 		{/if}
 
 		<div class="share-actions">
@@ -222,6 +221,12 @@
 	}
 
 	.share-revoked {
+		font-size: var(--font-size-sm);
+		color: var(--color-text-secondary);
+		margin: 0;
+	}
+
+	.share-hint {
 		font-size: var(--font-size-sm);
 		color: var(--color-text-secondary);
 		margin: 0;

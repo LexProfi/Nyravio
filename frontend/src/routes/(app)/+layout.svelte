@@ -300,7 +300,7 @@
 
 	<div class="app-main">
 		{#if showHeader}
-			<AppHeader ontogglesidebar={toggleSidebar} />
+			<AppHeader ontogglesidebar={toggleSidebar} sidebaropen={sidebarOpen} />
 		{/if}
 
 		<ErrorBanner />

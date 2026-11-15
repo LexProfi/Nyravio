@@ -210,7 +210,7 @@ class EmbeddedVectorIndex implements VectorIndex {
             return;
         }
 
-        indexLock.readLock().lock();
+        indexLock.writeLock().lock();
         try {
             for (DocumentChunk chunk : chunks) {
                 if (chunk.getEmbedding() == null || chunk.getEmbedding().isBlank()) {
@@ -229,7 +229,7 @@ class EmbeddedVectorIndex implements VectorIndex {
                         chunk.getChunkIndex(), chunk.getTextContent(), vec);
             }
         } finally {
-            indexLock.readLock().unlock();
+            indexLock.writeLock().unlock();
         }
     }
 
@@ -273,7 +273,7 @@ class EmbeddedVectorIndex implements VectorIndex {
     }
 
     private void removeByPredicate(Predicate<ChunkMeta> predicate) {
-        indexLock.readLock().lock();
+        indexLock.writeLock().lock();
         try {
             List<Integer> toRemove = new ArrayList<>();
             metaByOrdinal.forEach((ordinal, meta) -> {
@@ -293,7 +293,7 @@ class EmbeddedVectorIndex implements VectorIndex {
                 }
             }
         } finally {
-            indexLock.readLock().unlock();
+            indexLock.writeLock().unlock();
         }
     }
 }

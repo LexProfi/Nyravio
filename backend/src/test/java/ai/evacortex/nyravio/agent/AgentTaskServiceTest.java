@@ -237,25 +237,19 @@ class AgentTaskServiceTest {
     @Test
     void incrementIterationCount() {
         AgentTask task = newTask();
-        assertThat(task.getIterationCount()).isZero();
-        when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
 
         service.incrementIterationCount(task);
 
-        assertThat(task.getIterationCount()).isEqualTo(1);
-        verify(taskRepository).save(task);
+        verify(taskRepository).incrementIterationCount(task.getId());
     }
 
     @Test
     void incrementToolCalls() {
         AgentTask task = newTask();
-        assertThat(task.getTotalToolCalls()).isZero();
-        when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
 
         service.incrementToolCalls(task, 3);
 
-        assertThat(task.getTotalToolCalls()).isEqualTo(3);
-        verify(taskRepository).save(task);
+        verify(taskRepository).incrementToolCalls(task.getId(), 3);
     }
 
     // ---- Step recording ----
@@ -356,19 +350,12 @@ class AgentTaskServiceTest {
     @Test
     void addTokenUsageAccumulatesValues() {
         AgentTask task = newTask();
-        assertThat(task.getTotalInputTokens()).isZero();
-        assertThat(task.getTotalOutputTokens()).isZero();
-        when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
 
         service.addTokenUsage(task, 100, 50);
-
-        assertThat(task.getTotalInputTokens()).isEqualTo(100);
-        assertThat(task.getTotalOutputTokens()).isEqualTo(50);
+        verify(taskRepository).addTokenUsage(task.getId(), 100, 50);
 
         service.addTokenUsage(task, 200, 80);
-
-        assertThat(task.getTotalInputTokens()).isEqualTo(300);
-        assertThat(task.getTotalOutputTokens()).isEqualTo(130);
+        verify(taskRepository).addTokenUsage(task.getId(), 200, 80);
     }
 
     // ---- Recovery ----

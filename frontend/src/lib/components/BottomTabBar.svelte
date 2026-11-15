@@ -169,7 +169,7 @@
 	}
 
 	.tab-item:focus-visible {
-		outline: 2px solid var(--color-focus-ring);
+		outline: 2px solid var(--color-border-focus);
 		outline-offset: -2px;
 		border-radius: var(--radius-sm, 4px);
 	}

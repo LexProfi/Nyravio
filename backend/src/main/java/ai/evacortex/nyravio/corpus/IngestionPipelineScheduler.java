@@ -22,7 +22,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
+
 
 /**
  * Drives the three-stage document ingestion pipeline on a fixed tick.
@@ -99,7 +99,6 @@ class IngestionPipelineScheduler {
         }
     }
 
-    @Transactional
     @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
     void recoverStuckJobs() {
         try {

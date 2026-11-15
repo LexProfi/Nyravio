@@ -26,9 +26,10 @@
 
 	interface Props {
 		ontogglesidebar: () => void;
+		sidebaropen?: boolean;
 	}
 
-	let { ontogglesidebar }: Props = $props();
+	let { ontogglesidebar, sidebaropen = false }: Props = $props();
 
 	const contextWindow = $derived.by(() => {
 		if (modelStore.selectedModel) return modelStore.selectedModel.contextWindow;
@@ -57,7 +58,12 @@
 </script>
 
 <header class="app-header">
-	<button class="header-toggle" onclick={ontogglesidebar} aria-label="Toggle navigation">
+	<button
+		class="header-toggle"
+		onclick={ontogglesidebar}
+		aria-label={sidebaropen ? 'Close navigation' : 'Open navigation'}
+		aria-expanded={sidebaropen}
+	>
 		<svg
 			width="20"
 			height="20"

@@ -71,9 +71,9 @@ class HealthEndpointIntegrationTest {
     }
 
     @Test
-    void prometheusEndpointExposesMetrics() throws Exception {
+    void prometheusEndpointRequiresAuthentication() throws Exception {
         mockMvc.perform(get("/actuator/prometheus"))
-                .andExpect(status().isOk());
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

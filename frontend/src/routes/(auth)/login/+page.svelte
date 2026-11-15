@@ -204,6 +204,10 @@
 	}
 </script>
 
+<div aria-live="polite" class="sr-only">
+	{#if showMfaStep}Two-step verification required. Enter your authentication code.{/if}
+</div>
+
 {#if showMfaStep}
 	<div class="login-card">
 		<div class="login-header">
@@ -290,27 +294,8 @@
 {:else}
 	<div class="login-card">
 		<div class="login-header">
-			<svg class="login-logo" width="48" height="48" viewBox="0 0 32 32" aria-hidden="true">
-				<rect width="32" height="32" rx="7" fill="var(--color-accent-emphasis)" />
-				<path
-					d="M10 22V10l12 12V10"
-					stroke="#fff"
-					stroke-width="2.5"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					fill="none"
-				/>
-			</svg>
 			<h1 class="login-title">Nyravio</h1>
 			<p class="login-subtitle">Sign in to your workspace</p>
-			<p class="login-byline">
-				Developed by <a
-					href="https://evacortex.ai"
-					target="_blank"
-					rel="noopener noreferrer"
-					class="login-byline-link">EvaCortex Lab</a
-				>
-			</p>
 		</div>
 
 		<form onsubmit={handleSubmit} class="login-form" novalidate>
@@ -412,6 +397,14 @@
 						? 'Dark'
 						: 'Light'}
 			</button>
+			<p class="login-byline">
+				Developed by <a
+					href="https://evacortex.ai"
+					target="_blank"
+					rel="noopener noreferrer"
+					class="login-byline-link">EvaCortex Lab</a
+				>
+			</p>
 		</div>
 	</div>
 {/if}
@@ -435,10 +428,6 @@
 		color: var(--color-text-primary);
 		margin: 0;
 		letter-spacing: -0.03em;
-	}
-
-	.login-logo {
-		margin-bottom: var(--space-3);
 	}
 
 	.login-subtitle {
@@ -517,7 +506,9 @@
 
 	.login-footer {
 		display: flex;
-		justify-content: center;
+		flex-direction: column;
+		align-items: center;
+		gap: var(--space-3);
 	}
 
 	.theme-toggle {
@@ -626,5 +617,17 @@
 	.mfa-link:focus-visible {
 		outline: 2px solid var(--color-border-focus);
 		outline-offset: 2px;
+	}
+
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		margin: -1px;
+		overflow: hidden;
+		clip: rect(0, 0, 0, 0);
+		white-space: nowrap;
+		border-width: 0;
 	}
 </style>

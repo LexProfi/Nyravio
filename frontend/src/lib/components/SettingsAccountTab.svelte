@@ -17,6 +17,7 @@
 	import { toast } from 'svelte-sonner';
 	import { api } from '#lib/api/client.ts';
 	import { HttpError } from '#lib/api/types.ts';
+	import { authService } from '#lib/auth/service.svelte.ts';
 	import { formatTimestamp } from '#lib/utils/time.ts';
 	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
 	import Button from '#lib/components/Button.svelte';
@@ -183,8 +184,8 @@
 				password: deletePassword
 			});
 			toast.success('Account scheduled for deletion');
-			showDeleteConfirm = false;
-			deletePassword = '';
+			await authService.logout();
+			window.location.href = '/login';
 		} catch (err) {
 			if (err instanceof HttpError) {
 				deleteError = err.body.message || 'Failed to delete account';

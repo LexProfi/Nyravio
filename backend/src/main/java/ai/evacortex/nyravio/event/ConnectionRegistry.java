@@ -19,6 +19,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.codec.ServerSentEvent;
@@ -33,9 +34,15 @@ public class ConnectionRegistry {
     private final RealtimeEventProperties properties;
     private final ConcurrentHashMap<String, ConcurrentHashMap<String, ConnectionEntry>> tenants =
             new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, ReentrantLock> tenantLocks =
+            new ConcurrentHashMap<>();
 
     public ConnectionRegistry(RealtimeEventProperties properties) {
         this.properties = properties;
+    }
+
+    private ReentrantLock lockFor(String tenantId) {
+        return tenantLocks.computeIfAbsent(tenantId, k -> new ReentrantLock());
     }
 
     public ConnectionEntry register(String tenantId, String userId, String connectionId,
@@ -43,7 +50,9 @@ public class ConnectionRegistry {
         ConcurrentHashMap<String, ConnectionEntry> connections =
                 tenants.computeIfAbsent(tenantId, k -> new ConcurrentHashMap<>());
 
-        synchronized (connections) {
+        ReentrantLock lock = lockFor(tenantId);
+        lock.lock();
+        try {
             if (connections.size() >= properties.maxConnectionsPerTenant()) {
                 throw new ConnectionLimitExceededException(
                         "Tenant connection limit exceeded: " + properties.maxConnectionsPerTenant());
@@ -62,6 +71,8 @@ public class ConnectionRegistry {
 
             log.debug("Connection registered: tenant={}, user={}, id={}", tenantId, userId, connectionId);
             return entry;
+        } finally {
+            lock.unlock();
         }
     }
 
@@ -72,8 +83,12 @@ public class ConnectionRegistry {
         }
 
         ConnectionEntry removed;
-        synchronized (connections) {
+        ReentrantLock lock = lockFor(tenantId);
+        lock.lock();
+        try {
             removed = connections.remove(connectionId);
+        } finally {
+            lock.unlock();
         }
         if (removed != null) {
             removed.sink().tryEmitComplete();
@@ -82,8 +97,11 @@ public class ConnectionRegistry {
         }
 
         tenants.computeIfPresent(tenantId, (k, v) -> {
-            synchronized (v) {
+            lock.lock();
+            try {
                 return v.isEmpty() ? null : v;
+            } finally {
+                lock.unlock();
             }
         });
     }

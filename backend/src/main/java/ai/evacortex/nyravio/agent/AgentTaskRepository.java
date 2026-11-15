@@ -60,4 +60,23 @@ public interface AgentTaskRepository extends JpaRepository<AgentTask, String> {
                         @Param("expectedState") TaskState expectedState,
                         @Param("newState") TaskState newState,
                         @Param("now") Instant now);
+
+    @Modifying
+    @Query("UPDATE AgentTask t SET t.iterationCount = t.iterationCount + 1 "
+            + "WHERE t.id = :taskId")
+    void incrementIterationCount(@Param("taskId") String taskId);
+
+    @Modifying
+    @Query("UPDATE AgentTask t SET t.totalToolCalls = t.totalToolCalls + :count "
+            + "WHERE t.id = :taskId")
+    void incrementToolCalls(@Param("taskId") String taskId,
+                            @Param("count") int count);
+
+    @Modifying
+    @Query("UPDATE AgentTask t SET t.totalInputTokens = t.totalInputTokens + :input, "
+            + "t.totalOutputTokens = t.totalOutputTokens + :output "
+            + "WHERE t.id = :taskId")
+    void addTokenUsage(@Param("taskId") String taskId,
+                       @Param("input") int input,
+                       @Param("output") int output);
 }

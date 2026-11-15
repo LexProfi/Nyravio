@@ -216,24 +216,18 @@ public class AgentTaskService {
 
     @Transactional
     public void incrementIterationCount(AgentTask task) {
-        task.setIterationCount(task.getIterationCount() + 1);
-        taskRepository.save(task);
+        taskRepository.incrementIterationCount(task.getId());
     }
 
     @Transactional
     public void incrementToolCalls(AgentTask task, int count) {
-        task.setTotalToolCalls(task.getTotalToolCalls() + count);
-        taskRepository.save(task);
+        taskRepository.incrementToolCalls(task.getId(), count);
     }
 
     @Transactional
     public void addTokenUsage(AgentTask task, int inputTokens,
                               int outputTokens) {
-        task.setTotalInputTokens(
-                task.getTotalInputTokens() + inputTokens);
-        task.setTotalOutputTokens(
-                task.getTotalOutputTokens() + outputTokens);
-        taskRepository.save(task);
+        taskRepository.addTokenUsage(task.getId(), inputTokens, outputTokens);
     }
 
     // ---- Recovery ----

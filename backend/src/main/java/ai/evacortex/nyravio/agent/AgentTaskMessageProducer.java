@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -43,6 +44,7 @@ final class AgentTaskMessageProducer {
     private final String modelId;
     private final int maxToolCallsPerIteration;
 
+    private final ReentrantLock lock = new ReentrantLock();
     private ToolCallAccumulator currentAccumulator;
     private final List<StreamEvent.ToolResultEvent> pendingResults =
             new ArrayList<>();
@@ -66,55 +68,75 @@ final class AgentTaskMessageProducer {
                 new ToolCallAccumulator(maxToolCallsPerIteration);
     }
 
-    synchronized void observe(StreamEvent event) {
-        switch (event) {
-            case StreamEvent.ToolCallDelta delta -> {
-                hasToolCallsThisIteration = true;
-                currentAccumulator.observe(event);
-            }
-            case StreamEvent.ToolResultEvent result ->
-                    pendingResults.add(result);
-            case StreamEvent.ContentDelta delta -> {
-                if (!hasToolCallsThisIteration
-                        && delta.text() != null) {
-                    iterationContent.append(delta.text());
+    void observe(StreamEvent event) {
+        lock.lock();
+        try {
+            switch (event) {
+                case StreamEvent.ToolCallDelta delta -> {
+                    hasToolCallsThisIteration = true;
+                    currentAccumulator.observe(event);
                 }
-            }
-            case StreamEvent.StatusEvent status -> {
-                if (status.phase() == StatusPhase.COMPLETED
-                        && status.detail() != null
-                        && status.detail().contains(
-                                TOOL_EXECUTION_COMPLETED)) {
-                    flushIteration();
+                case StreamEvent.ToolResultEvent result ->
+                        pendingResults.add(result);
+                case StreamEvent.ContentDelta delta -> {
+                    if (!hasToolCallsThisIteration
+                            && delta.text() != null) {
+                        iterationContent.append(delta.text());
+                    }
                 }
+                case StreamEvent.StatusEvent status -> {
+                    if (status.phase() == StatusPhase.COMPLETED
+                            && status.detail() != null
+                            && status.detail().contains(
+                                    TOOL_EXECUTION_COMPLETED)) {
+                        flushIteration();
+                    }
+                }
+                default -> {}
             }
-            default -> {}
+        } finally {
+            lock.unlock();
         }
     }
 
-    synchronized void flushRemaining() {
-        List<AccumulatedToolCall> calls =
-                currentAccumulator.getAccumulatedCalls();
-        if (!calls.isEmpty()) {
-            flushIteration();
+    void flushRemaining() {
+        lock.lock();
+        try {
+            List<AccumulatedToolCall> calls =
+                    currentAccumulator.getAccumulatedCalls();
+            if (!calls.isEmpty()) {
+                flushIteration();
+            }
+        } finally {
+            lock.unlock();
         }
     }
 
-    synchronized void persistCancellationMessage(int stepsCompleted, String reason) {
-        String content = "Task cancelled by user after "
-                + stepsCompleted + " steps";
-        if (reason != null && !reason.isBlank()
-                && !"User cancelled".equalsIgnoreCase(reason)) {
-            content += ": " + reason;
+    void persistCancellationMessage(int stepsCompleted, String reason) {
+        lock.lock();
+        try {
+            String content = "Task cancelled by user after "
+                    + stepsCompleted + " steps";
+            if (reason != null && !reason.isBlank()
+                    && !"User cancelled".equalsIgnoreCase(reason)) {
+                content += ": " + reason;
+            }
+            persistSystemMessage(content);
+        } finally {
+            lock.unlock();
         }
-        persistSystemMessage(content);
     }
 
-    synchronized void persistFailureMessage(int stepsCompleted, String errorDetail) {
-        String detail = errorDetail != null ? errorDetail : "unknown error";
-        String content = "Task failed: " + detail
-                + " during step " + stepsCompleted;
-        persistSystemMessage(content);
+    void persistFailureMessage(int stepsCompleted, String errorDetail) {
+        lock.lock();
+        try {
+            String detail = errorDetail != null ? errorDetail : "unknown error";
+            String content = "Task failed: " + detail
+                    + " during step " + stepsCompleted;
+            persistSystemMessage(content);
+        } finally {
+            lock.unlock();
+        }
     }
 
     private void flushIteration() {

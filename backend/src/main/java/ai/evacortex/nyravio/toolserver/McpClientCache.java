@@ -176,29 +176,37 @@ public class McpClientCache {
         if (connectionId == null) {
             return;
         }
-        for (CacheKey key : cache.keySet()) {
-            if (key.tenantId().equals(tenantId)
-                    && key.ownerType().equals(ownerType)
-                    && key.ownerId().equals(ownerId)
-                    && connectionId.equals(key.connectionId())) {
+        synchronized (capacityLock) {
+            List<CacheKey> keysToRemove = new ArrayList<>();
+            for (CacheKey key : cache.keySet()) {
+                if (key.tenantId().equals(tenantId)
+                        && key.ownerType().equals(ownerType)
+                        && key.ownerId().equals(ownerId)
+                        && connectionId.equals(key.connectionId())) {
+                    keysToRemove.add(key);
+                }
+            }
+            for (CacheKey key : keysToRemove) {
                 closeEntry(key);
             }
         }
     }
 
     public void evictAll(String tenantId) {
-        List<CacheKey> keysToRemove = new ArrayList<>();
-        cache.keySet().forEach(key -> {
-            if (key.tenantId().equals(tenantId)) {
-                keysToRemove.add(key);
+        synchronized (capacityLock) {
+            List<CacheKey> keysToRemove = new ArrayList<>();
+            cache.keySet().forEach(key -> {
+                if (key.tenantId().equals(tenantId)) {
+                    keysToRemove.add(key);
+                }
+            });
+            for (CacheKey key : keysToRemove) {
+                closeEntry(key);
             }
-        });
-        for (CacheKey key : keysToRemove) {
-            closeEntry(key);
-        }
-        if (!keysToRemove.isEmpty()) {
-            log.info("Evicted {} MCP client(s) for tenant={}",
-                    keysToRemove.size(), tenantId);
+            if (!keysToRemove.isEmpty()) {
+                log.info("Evicted {} MCP client(s) for tenant={}",
+                        keysToRemove.size(), tenantId);
+            }
         }
     }
 
@@ -231,12 +239,16 @@ public class McpClientCache {
     void evictIdleClients() {
         long now = System.nanoTime();
         synchronized (capacityLock) {
+            List<CacheKey> keysToEvict = new ArrayList<>();
             for (Map.Entry<CacheKey, Long> entry : lastUsed.entrySet()) {
                 McpClient client = cache.get(entry.getKey());
                 if (now - entry.getValue() >= IDLE_NANOS
                         && client != null && !client.hasActiveOperations()) {
-                    closeEntry(entry.getKey());
+                    keysToEvict.add(entry.getKey());
                 }
+            }
+            for (CacheKey key : keysToEvict) {
+                closeEntry(key);
             }
         }
     }
