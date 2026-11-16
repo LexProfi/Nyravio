@@ -30,6 +30,16 @@ public record ProviderConnection(
         ConnectionTimeouts timeouts
 ) {
 
+    /**
+     * Returns a copy with a different credential value.
+     */
+    public ProviderConnection withCredential(String newCredential) {
+        return new ProviderConnection(
+                providerType, connectionIndex, baseUrl, newCredential,
+                authStrategy, enabled, allowedModels, tags,
+                customHeaders, timeouts);
+    }
+
     @Override
     public String toString() {
         return "ProviderConnection[providerType=" + providerType

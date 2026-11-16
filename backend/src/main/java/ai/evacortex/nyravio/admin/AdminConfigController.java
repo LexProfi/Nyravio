@@ -83,7 +83,9 @@ public class AdminConfigController {
                             ? configService.readWithDefaults(e.getConfigKey())
                                     .orElseGet(() -> configService.parseJson(e.getConfigValue()))
                             : configService.parseJson(e.getConfigValue());
-                    return AdminConfigResponse.from(e, value);
+                    JsonNode masked = configService.maskSecretFields(
+                            e.getConfigKey(), value);
+                    return AdminConfigResponse.from(e, masked);
                 })
                 .toList();
         return ResponseEntity.ok(responses);
@@ -111,12 +113,17 @@ public class AdminConfigController {
             }
             AdminConfigEntry base = entry.orElseGet(() ->
                     new AdminConfigEntry(claims.tenantId(), key));
-            return ResponseEntity.ok(AdminConfigResponse.from(base, merged.get()));
+            JsonNode masked = configService.maskSecretFields(key, merged.get());
+            return ResponseEntity.ok(AdminConfigResponse.from(base, masked));
         }
 
         return configService.readEntry(key)
-                .map(e -> ResponseEntity.ok(
-                        AdminConfigResponse.from(e, configService.parseJson(e.getConfigValue()))))
+                .map(e -> {
+                    JsonNode value = configService.parseJson(e.getConfigValue());
+                    JsonNode masked = configService.maskSecretFields(key, value);
+                    return ResponseEntity.ok(
+                            AdminConfigResponse.from(e, masked));
+                })
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
@@ -135,7 +142,8 @@ public class AdminConfigController {
         AdminConfigEntry entry = configService.write(
                 key, body.value(), body.description(), claims.subject());
 
-        JsonNode parsedValue = configService.parseJson(entry.getConfigValue());
+        JsonNode parsedValue = configService.maskSecretFields(
+                key, configService.parseJson(entry.getConfigValue()));
 
         auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.UPDATED,
                         AuditResourceType.SETTING)

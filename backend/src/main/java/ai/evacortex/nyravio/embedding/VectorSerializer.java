@@ -68,6 +68,16 @@ public final class VectorSerializer {
         return s;
     }
 
+    /**
+     * Converts a float array to the pgvector text literal for use
+     * in native SQL queries with {@code cast(:param AS vector)}.
+     * Same format as {@link #serialize} but returns the bracket-wrapped
+     * string without null handling (throws on null input).
+     */
+    public static String toPgvectorLiteral(float[] vector) {
+        return serialize(vector);
+    }
+
     public static float[] deserialize(String text) {
         if (text == null || text.isBlank()) {
             return null;

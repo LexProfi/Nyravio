@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.observability;
 
+import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -38,19 +39,24 @@ public class AlertWebhookService {
 
     private final AlertingProperties properties;
     private final HttpClient httpClient;
+    private final OutboundEndpointValidator endpointValidator;
     private final ConcurrentHashMap<String, Instant> lastFiredByEvent = new ConcurrentHashMap<>();
     private final String instanceId;
 
     @Autowired
-    public AlertWebhookService(AlertingProperties properties) {
+    public AlertWebhookService(AlertingProperties properties,
+                               OutboundEndpointValidator endpointValidator) {
         this(properties, HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(properties.timeoutSeconds()))
-                .build());
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .build(), endpointValidator);
     }
 
-    AlertWebhookService(AlertingProperties properties, HttpClient httpClient) {
+    AlertWebhookService(AlertingProperties properties, HttpClient httpClient,
+                        OutboundEndpointValidator endpointValidator) {
         this.properties = properties;
         this.httpClient = httpClient;
+        this.endpointValidator = endpointValidator;
         String hostname = System.getenv("HOSTNAME");
         this.instanceId = (hostname != null && !hostname.isBlank()) ? hostname : "unknown";
     }
@@ -59,8 +65,8 @@ public class AlertWebhookService {
         if (properties.webhookUrl() == null || properties.webhookUrl().isBlank()) {
             return;
         }
-        if (!isAllowedScheme(properties.webhookUrl())) {
-            log.warn("Alert webhook URL uses unsupported scheme (only http/https allowed), skipping");
+        if (!endpointValidator.isSafe(properties.webhookUrl())) {
+            log.warn("Alert webhook URL rejected by SSRF validation, skipping");
             return;
         }
 
@@ -154,8 +160,4 @@ public class AlertWebhookService {
         return sb.toString();
     }
 
-    private static boolean isAllowedScheme(String url) {
-        String lower = url.strip().toLowerCase(Locale.ROOT);
-        return lower.startsWith("http://") || lower.startsWith("https://");
-    }
 }

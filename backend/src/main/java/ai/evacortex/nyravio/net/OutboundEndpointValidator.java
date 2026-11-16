@@ -1,0 +1,154 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.net;
+
+import java.net.Inet4Address;
+import java.net.Inet6Address;
+import java.net.InetAddress;
+import java.net.URI;
+import java.net.UnknownHostException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+/**
+ * Validates outbound HTTP endpoints against SSRF-prohibited network ranges.
+ *
+ * <p>Resolves hostnames via DNS and checks each resolved address against
+ * blocked IP ranges (loopback, link-local, site-local, multicast, carrier-grade
+ * NAT, unique-local IPv6, documentation ranges). Shared across all HTTP
+ * adapters that use admin-configurable URLs.
+ */
+@Service
+public class OutboundEndpointValidator {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(OutboundEndpointValidator.class);
+
+    /**
+     * Validates an outbound URL. Throws {@link IllegalArgumentException}
+     * if the URL resolves to a prohibited network address.
+     *
+     * @param url the endpoint URL to validate
+     * @return the parsed URI
+     * @throws IllegalArgumentException if the URL is invalid or resolves
+     *         to a blocked address
+     */
+    public URI validate(String url) {
+        return validate(url, false);
+    }
+
+    /**
+     * Validates an outbound URL with optional private-network access.
+     *
+     * @param url the endpoint URL to validate
+     * @param allowPrivateNetworks if true, skips IP range checks
+     *        (explicit admin opt-in for trusted LAN endpoints)
+     * @return the parsed URI
+     * @throws IllegalArgumentException if the URL is invalid or resolves
+     *         to a blocked address
+     */
+    public URI validate(String url, boolean allowPrivateNetworks) {
+        if (url == null || url.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Outbound endpoint must not be empty");
+        }
+        URI uri = URI.create(url.strip());
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+
+        if (scheme == null
+                || !(scheme.equalsIgnoreCase("http")
+                        || scheme.equalsIgnoreCase("https"))
+                || host == null
+                || uri.getRawUserInfo() != null
+                || uri.getFragment() != null) {
+            throw new IllegalArgumentException(
+                    "Invalid outbound endpoint: must use http or https "
+                            + "without embedded credentials");
+        }
+
+        if (allowPrivateNetworks) {
+            return uri;
+        }
+
+        try {
+            InetAddress[] addresses = InetAddress.getAllByName(host);
+            if (addresses.length == 0) {
+                throw new IllegalArgumentException(
+                        "Outbound host did not resolve");
+            }
+            for (InetAddress address : addresses) {
+                if (isForbiddenAddress(address)) {
+                    throw new IllegalArgumentException(
+                            "Outbound endpoint resolves to a prohibited "
+                                    + "network address");
+                }
+            }
+        } catch (UnknownHostException ex) {
+            throw new IllegalArgumentException(
+                    "Outbound endpoint hostname could not be resolved", ex);
+        }
+        return uri;
+    }
+
+    /**
+     * Non-throwing variant: returns true if the URL passes validation.
+     */
+    public boolean isSafe(String url) {
+        return isSafe(url, false);
+    }
+
+    /**
+     * Non-throwing variant with private-network toggle.
+     */
+    public boolean isSafe(String url, boolean allowPrivateNetworks) {
+        try {
+            validate(url, allowPrivateNetworks);
+            return true;
+        } catch (Exception e) {
+            log.debug("Outbound endpoint rejected: {} — {}", url,
+                    e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Checks whether the given address falls into a prohibited network range.
+     * Shared with {@code McpEndpointPolicy}.
+     */
+    public static boolean isForbiddenAddress(InetAddress address) {
+        if (address.isAnyLocalAddress()
+                || address.isLoopbackAddress()
+                || address.isLinkLocalAddress()
+                || address.isSiteLocalAddress()
+                || address.isMulticastAddress()) {
+            return true;
+        }
+        byte[] raw = address.getAddress();
+        if (address instanceof Inet6Address) {
+            // fc00::/7 unique-local plus IPv4-mapped and other exotic forms.
+            return (raw[0] & 0xfe) == 0xfc || raw[0] == 0;
+        }
+        if (address instanceof Inet4Address) {
+            int a = raw[0] & 0xff, b = raw[1] & 0xff;
+            // 0.x.x.x, 224+, 100.64-127 (CGNAT), 198.18-19 (benchmarking)
+            return a == 0 || a >= 224
+                    || (a == 100 && b >= 64 && b <= 127)
+                    || (a == 198 && (b == 18 || b == 19));
+        }
+        return true;
+    }
+}

@@ -19,6 +19,7 @@ import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.identity.TokenClaims;
+import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.net.URI;
@@ -63,13 +64,16 @@ public class ProviderCatalogueController {
     private final ProviderCatalogueService catalogueService;
     private final ProviderAuthenticator authenticator;
     private final AuditService auditService;
+    private final OutboundEndpointValidator endpointValidator;
 
     public ProviderCatalogueController(ProviderCatalogueService catalogueService,
                                        ProviderAuthenticator authenticator,
-                                       AuditService auditService) {
+                                       AuditService auditService,
+                                       OutboundEndpointValidator endpointValidator) {
         this.catalogueService = catalogueService;
         this.authenticator = authenticator;
         this.auditService = auditService;
+        this.endpointValidator = endpointValidator;
     }
 
     @GetMapping
@@ -201,6 +205,10 @@ public class ProviderCatalogueController {
                                                           TokenClaims claims) {
         long start = System.currentTimeMillis();
         try {
+            boolean allowPrivate =
+                    conn.providerType() == ProviderType.LOCAL;
+            endpointValidator.validate(conn.baseUrl(), allowPrivate);
+
             HttpRequest.Builder builder = HttpRequest.newBuilder()
                     .uri(URI.create(conn.baseUrl()))
                     .timeout(TEST_TIMEOUT)
@@ -210,6 +218,7 @@ public class ProviderCatalogueController {
 
             HttpResponse<Void> response = HttpClient.newBuilder()
                     .connectTimeout(TEST_TIMEOUT)
+                    .followRedirects(HttpClient.Redirect.NEVER)
                     .build()
                     .send(builder.build(), HttpResponse.BodyHandlers.discarding());
 

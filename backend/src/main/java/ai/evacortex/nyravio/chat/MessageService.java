@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.search.MessageEmbeddingService;
 import java.time.Instant;
 import java.util.List;
 import org.slf4j.Logger;
@@ -43,18 +44,21 @@ public class MessageService {
     private final ThreadService threadService;
     private final ChatProperties chatProperties;
     private final AuditService auditService;
+    private final MessageEmbeddingService messageEmbeddingService;
     private ChatTurnRequestRepository turnRequests;
 
     public MessageService(MessageRepository messageRepository,
                           MessageVersionRepository versionRepository,
                           ThreadService threadService,
                           ChatProperties chatProperties,
-                          AuditService auditService) {
+                          AuditService auditService,
+                          MessageEmbeddingService messageEmbeddingService) {
         this.messageRepository = messageRepository;
         this.versionRepository = versionRepository;
         this.threadService = threadService;
         this.chatProperties = chatProperties;
         this.auditService = auditService;
+        this.messageEmbeddingService = messageEmbeddingService;
     }
 
     @Autowired
@@ -128,6 +132,11 @@ public class MessageService {
 
         log.info("Message created (id={}, threadId={}, role={}, tenant={})",
                 saved.getId(), threadId, role, tenantId);
+
+        if (role == MessageRole.USER || role == MessageRole.ASSISTANT) {
+            messageEmbeddingService.embedAsync(saved.getId(), tenantId);
+        }
+
         return saved;
     }
 

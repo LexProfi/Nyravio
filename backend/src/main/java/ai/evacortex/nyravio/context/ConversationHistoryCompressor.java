@@ -77,7 +77,8 @@ public final class ConversationHistoryCompressor {
             return TRUNCATION_MARKER;
         }
 
-        int maxChars = availableTokens * TokenEstimator.CHARS_PER_TOKEN;
+        int maxChars = (int) (availableTokens * TokenEstimator.CHARS_PER_TOKEN_DEFAULT
+                / TokenEstimator.SAFETY_MARGIN);
         if (maxChars >= content.length()) {
             return content;
         }

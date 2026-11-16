@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
@@ -40,22 +41,27 @@ public class AdminConfigService {
 
     private static final Logger log = LoggerFactory.getLogger(AdminConfigService.class);
 
+    private static final String SECRET_MASK = "******";
+
     private final AdminConfigRepository repository;
     private final ObjectMapper objectMapper;
     private final AdminConfigDefaultsRegistry defaultsRegistry;
     private final AdminConfigValidationRegistry validationRegistry;
     private final ApplicationEventPublisher eventPublisher;
+    private final AdminConfigEncryption encryption;
 
     public AdminConfigService(AdminConfigRepository repository,
                               ObjectMapper objectMapper,
                               AdminConfigDefaultsRegistry defaultsRegistry,
                               AdminConfigValidationRegistry validationRegistry,
-                              ApplicationEventPublisher eventPublisher) {
+                              ApplicationEventPublisher eventPublisher,
+                              AdminConfigEncryption encryption) {
         this.repository = repository;
         this.objectMapper = objectMapper;
         this.defaultsRegistry = defaultsRegistry;
         this.validationRegistry = validationRegistry;
         this.eventPublisher = eventPublisher;
+        this.encryption = encryption;
     }
 
     /**
@@ -187,7 +193,8 @@ public class AdminConfigService {
         JsonNode existingValue = parseJson(entry.getConfigValue());
         JsonNode merged = deepMerge(existingValue, incomingValue);
 
-        entry.setConfigValue(objectMapper.writeValueAsString(merged));
+        JsonNode encrypted = encryptSecretFields(configKey, merged);
+        entry.setConfigValue(objectMapper.writeValueAsString(encrypted));
         if (description != null) {
             entry.setDescription(description);
         }
@@ -243,6 +250,55 @@ public class AdminConfigService {
             }
         }
         return merged;
+    }
+
+    JsonNode encryptSecretFields(String configKey, JsonNode node) {
+        Set<String> secretPaths = encryption.getSecretFieldPaths();
+        if (secretPaths.isEmpty() || !node.isObject()) {
+            return node;
+        }
+        ObjectNode result = (ObjectNode) node.deepCopy();
+        for (String path : secretPaths) {
+            if (!path.startsWith(configKey + ".")) {
+                continue;
+            }
+            String fieldName = path.substring(configKey.length() + 1);
+            JsonNode fieldNode = result.get(fieldName);
+            if (fieldNode != null && fieldNode.isString()) {
+                String value = fieldNode.asString();
+                if (value != null && !value.isBlank()
+                        && !encryption.isEncrypted(value)) {
+                    result.put(fieldName, encryption.encrypt(value));
+                }
+            }
+        }
+        return result;
+    }
+
+    public JsonNode maskSecretFields(String configKey, JsonNode node) {
+        Set<String> secretPaths = encryption.getSecretFieldPaths();
+        if (secretPaths.isEmpty() || !node.isObject()) {
+            return node;
+        }
+        ObjectNode result = (ObjectNode) node.deepCopy();
+        for (String path : secretPaths) {
+            if (!path.startsWith(configKey + ".")) {
+                continue;
+            }
+            String fieldName = path.substring(configKey.length() + 1);
+            JsonNode fieldNode = result.get(fieldName);
+            if (fieldNode != null && fieldNode.isString()) {
+                String value = fieldNode.asString();
+                if (value != null && !value.isBlank()) {
+                    result.put(fieldName, SECRET_MASK);
+                }
+            }
+        }
+        return result;
+    }
+
+    public String decryptField(String value) {
+        return encryption.decrypt(value);
     }
 
     JsonNode parseJson(String json) {

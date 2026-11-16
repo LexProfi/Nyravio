@@ -5,8 +5,7 @@
  */
 package ai.evacortex.nyravio.toolserver;
 
-import java.net.Inet4Address;
-import java.net.Inet6Address;
+import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
@@ -51,21 +50,6 @@ final class McpEndpointPolicy {
     }
 
     static boolean isForbiddenAddress(InetAddress address) {
-        if (address.isAnyLocalAddress() || address.isLoopbackAddress()
-                || address.isLinkLocalAddress() || address.isSiteLocalAddress()
-                || address.isMulticastAddress()) {
-            return true;
-        }
-        byte[] raw = address.getAddress();
-        if (address instanceof Inet6Address) {
-            // fc00::/7 unique-local plus IPv4-mapped and other exotic address forms.
-            return (raw[0] & 0xfe) == 0xfc || raw[0] == 0;
-        }
-        if (address instanceof Inet4Address) {
-            int a = raw[0] & 0xff, b = raw[1] & 0xff;
-            return a == 0 || a >= 224 || (a == 100 && b >= 64 && b <= 127)
-                    || (a == 198 && (b == 18 || b == 19));
-        }
-        return true;
+        return OutboundEndpointValidator.isForbiddenAddress(address);
     }
 }

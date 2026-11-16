@@ -37,22 +37,27 @@ import org.slf4j.LoggerFactory;
 public class V34__Pgvector_embeddings extends BaseJavaMigration {
 
     private static final Logger log = LoggerFactory.getLogger(V34__Pgvector_embeddings.class);
+    private static final int DEFAULT_DIMENSIONS = 1536;
 
     @Override
     public void migrate(Context context) throws Exception {
         String productName = context.getConnection().getMetaData()
                 .getDatabaseProductName();
 
+        int dimensions = resolveConfiguredDimensions();
+
         Connection conn = context.getConnection();
         try (Statement stmt = conn.createStatement()) {
             if (productName.contains("PostgreSQL") && tryEnablePgvector(conn)) {
                 stmt.execute(
-                        "ALTER TABLE document_chunks ADD COLUMN embedding vector(1536)");
+                        "ALTER TABLE document_chunks ADD COLUMN embedding vector("
+                        + dimensions + ")");
                 stmt.execute(
                         "CREATE INDEX idx_document_chunks_embedding "
                         + "ON document_chunks USING hnsw "
                         + "(embedding vector_cosine_ops)");
-                log.info("V34: pgvector extension enabled — using native vector column + HNSW index");
+                log.info("V34: pgvector extension enabled — vector({}) column + HNSW index",
+                        dimensions);
             } else {
                 stmt.execute(
                         "ALTER TABLE document_chunks ADD COLUMN embedding TEXT");
@@ -63,6 +68,21 @@ public class V34__Pgvector_embeddings extends BaseJavaMigration {
                 }
             }
         }
+    }
+
+    private static int resolveConfiguredDimensions() {
+        String envValue = System.getenv("NYRAVIO_EMBEDDING_DIMENSIONS");
+        if (envValue != null && !envValue.isBlank()) {
+            try {
+                int dim = Integer.parseInt(envValue.strip());
+                if (dim > 0 && dim <= 4096) {
+                    return dim;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+            log.warn("Invalid NYRAVIO_EMBEDDING_DIMENSIONS={}, using default 1536", envValue);
+        }
+        return DEFAULT_DIMENSIONS;
     }
 
     private static boolean tryEnablePgvector(Connection conn) {

@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.websearch;
 
+import ai.evacortex.nyravio.admin.AdminConfigEncryption;
 import ai.evacortex.nyravio.admin.AdminConfigService;
 import ai.evacortex.nyravio.secret.SecretResolutionService;
 import java.util.List;
@@ -36,12 +37,14 @@ public class WebSearchService {
     private final AdminConfigService adminConfigService;
     private final SecretResolutionService secretResolutionService;
     private final ObjectMapper objectMapper;
+    private final AdminConfigEncryption encryption;
 
     public WebSearchService(
             List<WebSearchProviderAdapter> adapterList,
             AdminConfigService adminConfigService,
             SecretResolutionService secretResolutionService,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            AdminConfigEncryption encryption) {
         this.adapters = adapterList.stream()
                 .collect(Collectors.toMap(
                         WebSearchProviderAdapter::providerName,
@@ -49,6 +52,7 @@ public class WebSearchService {
         this.adminConfigService = adminConfigService;
         this.secretResolutionService = secretResolutionService;
         this.objectMapper = objectMapper;
+        this.encryption = encryption;
     }
 
     public boolean isEnabled() {
@@ -56,7 +60,8 @@ public class WebSearchService {
     }
 
     public WebSearchConfig resolveConfig() {
-        return WebSearchConfig.resolve(adminConfigService, objectMapper);
+        return WebSearchConfig.resolve(
+                adminConfigService, objectMapper, encryption);
     }
 
     public List<WebSearchResult> search(String query, Integer maxResults) {

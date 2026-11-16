@@ -19,10 +19,10 @@ import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.admin.AdminConfigEntry;
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
+import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import ai.evacortex.nyravio.startup.ExternalServiceUrlProperties;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -36,6 +36,9 @@ class EmbeddingAdapterResolverTest {
 
     @Mock private AdminConfigRepository adminConfigRepository;
 
+    private final OutboundEndpointValidator endpointValidator =
+            new OutboundEndpointValidator();
+
     private EmbeddingAdapterResolver resolver;
 
     @BeforeEach
@@ -46,7 +49,8 @@ class EmbeddingAdapterResolverTest {
         EmbeddingProperties props = new EmbeddingProperties(
                 1536, "text-embedding-3-small", 60, 2, 100, 300);
         resolver = new EmbeddingAdapterResolver(
-                adminConfigRepository, serviceUrls, props, new ObjectMapper());
+                adminConfigRepository, serviceUrls, props, new ObjectMapper(),
+                endpointValidator);
     }
 
     @Test
@@ -79,7 +83,8 @@ class EmbeddingAdapterResolverTest {
         EmbeddingProperties props = new EmbeddingProperties(
                 1536, "text-embedding-3-small", 60, 2, 100, 300);
         EmbeddingAdapterResolver noUrlResolver = new EmbeddingAdapterResolver(
-                adminConfigRepository, noUrls, props, new ObjectMapper());
+                adminConfigRepository, noUrls, props, new ObjectMapper(),
+                endpointValidator);
 
         when(adminConfigRepository.findByTenantIdAndConfigKey(
                 TENANT_ID, EmbeddingAdapterResolver.CONFIG_KEY))
@@ -101,7 +106,8 @@ class EmbeddingAdapterResolverTest {
         EmbeddingProperties props = new EmbeddingProperties(
                 1536, "text-embedding-3-small", 60, 2, 100, 300);
         EmbeddingAdapterResolver noUrlResolver = new EmbeddingAdapterResolver(
-                adminConfigRepository, noUrls, props, new ObjectMapper());
+                adminConfigRepository, noUrls, props, new ObjectMapper(),
+                endpointValidator);
         assertThat(noUrlResolver.isConfigured()).isFalse();
     }
 
@@ -149,79 +155,4 @@ class EmbeddingAdapterResolverTest {
         assertThat(resolver.dimensions()).isEqualTo(1536);
     }
 
-    @Nested
-    class IsBlockedUrl {
-
-        @Test
-        void blocksLocalhost() {
-            assertThat(EmbeddingAdapterResolver.isBlockedUrl("http://localhost:8080/embed")).isTrue();
-        }
-
-        @Test
-        void blocksIpv6Loopback() {
-            assertThat(EmbeddingAdapterResolver.isBlockedUrl("http://[::1]:8080/embed")).isTrue();
-        }
-
-        @Test
-        void blocksLoopback127() {
-            assertThat(EmbeddingAdapterResolver.isBlockedUrl("http://127.0.0.1:8080/embed")).isTrue();
-        }
-
-        @Test
-        void blocksAllZeros() {
-            assertThat(EmbeddingAdapterResolver.isBlockedUrl("http://0.0.0.0:8080/embed")).isTrue();
-        }
-
-        @Test
-        void blocks10Network() {
-            assertThat(EmbeddingAdapterResolver.isBlockedUrl("http://10.0.0.5:8080/embed")).isTrue();
-        }
-
-        @Test
-        void blocks172PrivateRange() {
-            assertThat(EmbeddingAdapterResolver.isBlockedUrl("http://172.16.0.1:8080/embed")).isTrue();
-            assertThat(EmbeddingAdapterResolver.isBlockedUrl("http://172.31.255.255/embed")).isTrue();
-        }
-
-        @Test
-        void allows172OutsidePrivateRange() {
-            assertThat(EmbeddingAdapterResolver.isBlockedUrl("http://172.15.0.1/embed")).isFalse();
-            assertThat(EmbeddingAdapterResolver.isBlockedUrl("http://172.32.0.1/embed")).isFalse();
-        }
-
-        @Test
-        void blocks192_168() {
-            assertThat(EmbeddingAdapterResolver.isBlockedUrl("http://192.168.1.1/embed")).isTrue();
-        }
-
-        @Test
-        void blocksAwsMetadata() {
-            assertThat(EmbeddingAdapterResolver.isBlockedUrl("http://169.254.169.254/latest/meta-data")).isTrue();
-        }
-
-        @Test
-        void blocksGoogleMetadata() {
-            assertThat(EmbeddingAdapterResolver.isBlockedUrl("http://metadata.google.internal/computeMetadata")).isTrue();
-        }
-
-        @Test
-        void blocksLinkLocal() {
-            assertThat(EmbeddingAdapterResolver.isBlockedUrl("http://169.254.1.1/something")).isTrue();
-        }
-
-        @Test
-        void blocksFileScheme() {
-            assertThat(EmbeddingAdapterResolver.isBlockedUrl("file:///etc/passwd")).isTrue();
-        }
-
-        @Test
-        void blocksMalformedUri() {
-            assertThat(EmbeddingAdapterResolver.isBlockedUrl("not a url at all")).isTrue();
-        }
-
-        @Test
-        void allowsExternalUrl() {
-            assertThat(EmbeddingAdapterResolver.isBlockedUrl("https://api.openai.com/v1/embeddings")).isFalse();
-        }
-    }
 }

@@ -1,0 +1,121 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.search;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import ai.evacortex.nyravio.chat.ChatMessage;
+import ai.evacortex.nyravio.chat.MessageRepository;
+import ai.evacortex.nyravio.chat.MessageRole;
+import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
+import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+@ExtendWith(MockitoExtension.class)
+class MessageEmbeddingServiceTest {
+
+    @Mock private MessageRepository messageRepository;
+    @Mock private EmbeddingAdapterResolver embeddingAdapterResolver;
+    @Mock private EmbeddingAdapter embeddingAdapter;
+
+    private MessageEmbeddingService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new MessageEmbeddingService(messageRepository, embeddingAdapterResolver);
+    }
+
+    @Test
+    void embedsMessageWithSubstantiveContent() {
+        ChatMessage msg = new ChatMessage("thread", "tenant",
+                MessageRole.USER, "This is a substantive message for testing",
+                "text/plain");
+        when(embeddingAdapterResolver.resolve("tenant"))
+                .thenReturn(Optional.of(embeddingAdapter));
+        when(messageRepository.findById(msg.getId()))
+                .thenReturn(Optional.of(msg));
+        when(embeddingAdapter.encode(any()))
+                .thenReturn(new float[]{0.1f, 0.2f, 0.3f});
+
+        service.embedAsync(msg.getId(), "tenant");
+
+        verify(messageRepository).save(msg);
+    }
+
+    @Test
+    void skipsWhenNoEmbeddingAdapter() {
+        when(embeddingAdapterResolver.resolve("tenant"))
+                .thenReturn(Optional.empty());
+
+        service.embedAsync("msg-1", "tenant");
+
+        verify(messageRepository, never()).save(any());
+    }
+
+    @Test
+    void skipsShortContent() {
+        ChatMessage msg = new ChatMessage("thread", "tenant",
+                MessageRole.USER, "short", "text/plain");
+        when(embeddingAdapterResolver.resolve("tenant"))
+                .thenReturn(Optional.of(embeddingAdapter));
+        when(messageRepository.findById(msg.getId()))
+                .thenReturn(Optional.of(msg));
+
+        service.embedAsync(msg.getId(), "tenant");
+
+        verify(messageRepository, never()).save(any());
+    }
+
+    @Test
+    void skipsAlreadyEmbeddedMessage() {
+        ChatMessage msg = new ChatMessage("thread", "tenant",
+                MessageRole.USER, "Already embedded message content here",
+                "text/plain");
+        msg.setEmbedding("[0.1,0.2,0.3]");
+        when(embeddingAdapterResolver.resolve("tenant"))
+                .thenReturn(Optional.of(embeddingAdapter));
+        when(messageRepository.findById(msg.getId()))
+                .thenReturn(Optional.of(msg));
+
+        service.embedAsync(msg.getId(), "tenant");
+
+        verify(messageRepository, never()).save(any());
+    }
+
+    @Test
+    void handlesEncodingErrorGracefully() {
+        ChatMessage msg = new ChatMessage("thread", "tenant",
+                MessageRole.USER, "This message will fail to encode properly",
+                "text/plain");
+        when(embeddingAdapterResolver.resolve("tenant"))
+                .thenReturn(Optional.of(embeddingAdapter));
+        when(messageRepository.findById(msg.getId()))
+                .thenReturn(Optional.of(msg));
+        when(embeddingAdapter.encode(any()))
+                .thenThrow(new RuntimeException("Encoding failed"));
+
+        service.embedAsync(msg.getId(), "tenant");
+
+        verify(messageRepository, never()).save(any());
+    }
+}

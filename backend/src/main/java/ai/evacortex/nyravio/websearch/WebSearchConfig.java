@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.websearch;
 
+import ai.evacortex.nyravio.admin.AdminConfigEncryption;
 import ai.evacortex.nyravio.admin.AdminConfigService;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -60,18 +61,22 @@ public record WebSearchConfig(
     static final String FIELD_PIPELINE_MODE_ENABLED = "pipelineModeEnabled";
 
     static WebSearchConfig resolve(AdminConfigService adminConfigService,
-                                   ObjectMapper objectMapper) {
+                                   ObjectMapper objectMapper,
+                                   AdminConfigEncryption encryption) {
         try {
             Optional<JsonNode> configOpt = adminConfigService.read(CONFIG_KEY);
             if (configOpt.isEmpty()) {
                 return defaults();
             }
             JsonNode config = configOpt.get();
+            String rawCredential = textOrNull(config, FIELD_CREDENTIAL);
+            String credential = rawCredential != null
+                    ? encryption.decrypt(rawCredential) : null;
             return new WebSearchConfig(
                     booleanOr(config, FIELD_ENABLED, DEFAULT_ENABLED),
                     textOr(config, FIELD_PROVIDER, DEFAULT_PROVIDER),
                     intOr(config, FIELD_RESULT_COUNT, DEFAULT_RESULT_COUNT),
-                    textOrNull(config, FIELD_CREDENTIAL),
+                    credential,
                     textOrNull(config, FIELD_SELF_HOSTED_URL),
                     intOr(config, FIELD_TIMEOUT_SECONDS,
                             DEFAULT_TIMEOUT_SECONDS),

@@ -21,6 +21,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface MessageRepository extends JpaRepository<ChatMessage, String> {
 
@@ -51,4 +52,29 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
     @Query("UPDATE ChatMessage m SET m.activeGeneration = false "
             + "WHERE m.threadId = :threadId AND m.tenantId = :tenantId")
     int clearActiveGenerations(String threadId, String tenantId);
+
+    /**
+     * Cosine similarity search on message embeddings using pgvector.
+     * Returns thread_id, similarity grouped by thread (best match per thread).
+     * Only searches messages owned by the specified user via thread ownership.
+     */
+    @Query(value = """
+            SELECT DISTINCT ON (t.id)
+                   t.id AS thread_id,
+                   t.title,
+                   t.project_id,
+                   t.updated_at,
+                   1 - (m.embedding <=> cast(:queryVector AS vector)) AS similarity
+            FROM chat_messages m
+            JOIN chat_threads t ON t.id = m.thread_id
+            WHERE m.tenant_id = :tenantId
+              AND t.owner_id = :userId
+              AND m.embedding IS NOT NULL
+              AND m.truncated = false
+            ORDER BY t.id, m.embedding <=> cast(:queryVector AS vector)
+            """, nativeQuery = true)
+    List<Object[]> findSimilarMessageThreads(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("queryVector") String queryVector);
 }

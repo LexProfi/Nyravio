@@ -15,10 +15,13 @@
 package ai.evacortex.nyravio.websearch;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
+import ai.evacortex.nyravio.admin.AdminConfigEncryption;
 import ai.evacortex.nyravio.admin.AdminConfigService;
 import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -32,7 +35,17 @@ class WebSearchConfigTest {
     @Mock
     private AdminConfigService adminConfigService;
 
+    @Mock
+    private AdminConfigEncryption encryption;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @BeforeEach
+    void setUp() {
+        org.mockito.Mockito.lenient()
+                .when(encryption.decrypt(anyString()))
+                .thenAnswer(inv -> inv.getArgument(0));
+    }
 
     @Test
     void defaultsReturnsExpectedValues() {
@@ -56,7 +69,7 @@ class WebSearchConfigTest {
                 .thenReturn(Optional.empty());
 
         WebSearchConfig config = WebSearchConfig.resolve(
-                adminConfigService, objectMapper);
+                adminConfigService, objectMapper, encryption);
 
         assertThat(config).isEqualTo(WebSearchConfig.defaults());
     }
@@ -74,7 +87,7 @@ class WebSearchConfigTest {
                 .thenReturn(Optional.of(node));
 
         WebSearchConfig config = WebSearchConfig.resolve(
-                adminConfigService, objectMapper);
+                adminConfigService, objectMapper, encryption);
 
         assertThat(config.enabled()).isTrue();
         assertThat(config.provider()).isEqualTo("brave");
@@ -98,7 +111,7 @@ class WebSearchConfigTest {
                 .thenReturn(Optional.of(node));
 
         WebSearchConfig config = WebSearchConfig.resolve(
-                adminConfigService, objectMapper);
+                adminConfigService, objectMapper, encryption);
 
         assertThat(config.enabled()).isFalse();
         assertThat(config.provider()).isEqualTo("tavily");
@@ -112,7 +125,7 @@ class WebSearchConfigTest {
                 .thenThrow(new RuntimeException("db error"));
 
         WebSearchConfig config = WebSearchConfig.resolve(
-                adminConfigService, objectMapper);
+                adminConfigService, objectMapper, encryption);
 
         assertThat(config).isEqualTo(WebSearchConfig.defaults());
     }
@@ -126,7 +139,7 @@ class WebSearchConfigTest {
                 .thenReturn(Optional.of(node));
 
         WebSearchConfig config = WebSearchConfig.resolve(
-                adminConfigService, objectMapper);
+                adminConfigService, objectMapper, encryption);
 
         assertThat(config.credential()).isNull();
         assertThat(config.selfHostedUrl()).isNull();
@@ -141,7 +154,7 @@ class WebSearchConfigTest {
                 .thenReturn(Optional.of(node));
 
         WebSearchConfig config = WebSearchConfig.resolve(
-                adminConfigService, objectMapper);
+                adminConfigService, objectMapper, encryption);
 
         assertThat(config.credential()).isNull();
         assertThat(config.selfHostedUrl()).isNull();

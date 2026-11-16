@@ -17,12 +17,14 @@ package ai.evacortex.nyravio.observability;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import java.net.http.HttpClient;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -30,10 +32,17 @@ import org.junit.jupiter.api.Test;
 
 class AlertWebhookServiceTest {
 
+    private static OutboundEndpointValidator permissiveValidator() {
+        OutboundEndpointValidator v = mock(OutboundEndpointValidator.class);
+        when(v.isSafe(anyString())).thenReturn(true);
+        return v;
+    }
+
     @Test
     void fireSkipsWhenNoUrlConfigured() {
         AlertingProperties props = new AlertingProperties(null, 300, 5);
-        AlertWebhookService service = new AlertWebhookService(props);
+        AlertWebhookService service = new AlertWebhookService(
+                props, permissiveValidator());
 
         assertThatCode(() -> service.fire("test.event", Map.of("key", "value")))
                 .doesNotThrowAnyException();
@@ -42,7 +51,8 @@ class AlertWebhookServiceTest {
     @Test
     void fireSkipsWhenUrlIsBlank() {
         AlertingProperties props = new AlertingProperties("", 300, 5);
-        AlertWebhookService service = new AlertWebhookService(props);
+        AlertWebhookService service = new AlertWebhookService(
+                props, permissiveValidator());
 
         assertThatCode(() -> service.fire("test.event", Map.of()))
                 .doesNotThrowAnyException();
@@ -50,8 +60,10 @@ class AlertWebhookServiceTest {
 
     @Test
     void fireHandlesUnreachableUrlGracefully() {
-        AlertingProperties props = new AlertingProperties("http://localhost:1/nonexistent", 300, 5);
-        AlertWebhookService service = new AlertWebhookService(props);
+        AlertingProperties props = new AlertingProperties(
+                "http://localhost:1/nonexistent", 300, 5);
+        AlertWebhookService service = new AlertWebhookService(
+                props, permissiveValidator());
 
         assertThatCode(() -> service.fire("test.event", Map.of("detail", "value")))
                 .doesNotThrowAnyException();
@@ -59,12 +71,15 @@ class AlertWebhookServiceTest {
 
     @Test
     void fireRespectsDeduplicationCooldown() {
-        AlertingProperties props = new AlertingProperties("http://localhost:1/hook", 300, 5);
+        AlertingProperties props = new AlertingProperties(
+                "http://localhost:1/hook", 300, 5);
         HttpClient mockClient = mock(HttpClient.class);
         when(mockClient.sendAsync(any(), any()))
-                .thenReturn(CompletableFuture.failedFuture(new RuntimeException("test")));
+                .thenReturn(CompletableFuture.failedFuture(
+                        new RuntimeException("test")));
 
-        AlertWebhookService service = new AlertWebhookService(props, mockClient);
+        AlertWebhookService service = new AlertWebhookService(
+                props, mockClient, permissiveValidator());
 
         service.fire("dedup.test", Map.of());
         service.fire("dedup.test", Map.of());
@@ -74,12 +89,15 @@ class AlertWebhookServiceTest {
 
     @Test
     void fireDifferentEventsNotDeduplicated() {
-        AlertingProperties props = new AlertingProperties("http://localhost:1/hook", 300, 5);
+        AlertingProperties props = new AlertingProperties(
+                "http://localhost:1/hook", 300, 5);
         HttpClient mockClient = mock(HttpClient.class);
         when(mockClient.sendAsync(any(), any()))
-                .thenReturn(CompletableFuture.failedFuture(new RuntimeException("test")));
+                .thenReturn(CompletableFuture.failedFuture(
+                        new RuntimeException("test")));
 
-        AlertWebhookService service = new AlertWebhookService(props, mockClient);
+        AlertWebhookService service = new AlertWebhookService(
+                props, mockClient, permissiveValidator());
 
         service.fire("event.a", Map.of());
         service.fire("event.b", Map.of());
@@ -89,8 +107,10 @@ class AlertWebhookServiceTest {
 
     @Test
     void fireHandlesNullDetails() {
-        AlertingProperties props = new AlertingProperties("http://localhost:1/nonexistent", 300, 5);
-        AlertWebhookService service = new AlertWebhookService(props);
+        AlertingProperties props = new AlertingProperties(
+                "http://localhost:1/nonexistent", 300, 5);
+        AlertWebhookService service = new AlertWebhookService(
+                props, permissiveValidator());
 
         assertThatCode(() -> service.fire("test.event", null))
                 .doesNotThrowAnyException();
@@ -100,7 +120,8 @@ class AlertWebhookServiceTest {
     void fireSkipsHttpWhenNoUrlConfigured() {
         AlertingProperties props = new AlertingProperties(null, 300, 5);
         HttpClient mockClient = mock(HttpClient.class);
-        AlertWebhookService service = new AlertWebhookService(props, mockClient);
+        AlertWebhookService service = new AlertWebhookService(
+                props, mockClient, permissiveValidator());
 
         service.fire("test.event", Map.of());
 

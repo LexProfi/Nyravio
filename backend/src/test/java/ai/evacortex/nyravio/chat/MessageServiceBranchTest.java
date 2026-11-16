@@ -22,6 +22,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.search.MessageEmbeddingService;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -36,7 +37,8 @@ class MessageServiceBranchTest {
         ChatProperties properties = mock(ChatProperties.class);
         when(properties.maxEditContentLength()).thenReturn(100_000);
         MessageService service = new MessageService(repository, versions, threads,
-                properties, mock(AuditService.class));
+                properties, mock(AuditService.class),
+                mock(MessageEmbeddingService.class));
 
         ChatMessage question = new ChatMessage("thread", "tenant",
                 MessageRole.USER, "Old question", "text/plain");
@@ -72,7 +74,8 @@ class MessageServiceBranchTest {
                         java.util.UUID.randomUUID().toString(), "thread", "tenant", "owner")));
         MessageService service = new MessageService(messages,
                 mock(MessageVersionRepository.class), threads,
-                mock(ChatProperties.class), mock(AuditService.class));
+                mock(ChatProperties.class), mock(AuditService.class),
+                mock(MessageEmbeddingService.class));
         service.configureTurnRequests(turns);
 
         assertThatThrownBy(() -> service.createManualUserMessage(
@@ -94,7 +97,8 @@ class MessageServiceBranchTest {
                         java.util.UUID.randomUUID().toString(), "thread", "tenant", "owner")));
         MessageService service = new MessageService(messages,
                 mock(MessageVersionRepository.class), threads,
-                mock(ChatProperties.class), mock(AuditService.class));
+                mock(ChatProperties.class), mock(AuditService.class),
+                mock(MessageEmbeddingService.class));
         service.configureTurnRequests(turns);
 
         assertThatThrownBy(() -> service.editMessage(
@@ -109,7 +113,8 @@ class MessageServiceBranchTest {
         MessageRepository messages = mock(MessageRepository.class);
         MessageService service = new MessageService(messages,
                 mock(MessageVersionRepository.class), mock(ThreadService.class),
-                mock(ChatProperties.class), mock(AuditService.class));
+                mock(ChatProperties.class), mock(AuditService.class),
+                mock(MessageEmbeddingService.class));
         when(messages.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
                 org.mockito.ArgumentMatchers.eq("thread"), any()))
                 .thenReturn(org.springframework.data.domain.Page.empty());
@@ -128,7 +133,8 @@ class MessageServiceBranchTest {
                 mock(MessageVersionRepository.class),
                 mock(ThreadService.class),
                 mock(ChatProperties.class),
-                mock(AuditService.class));
+                mock(AuditService.class),
+                mock(MessageEmbeddingService.class));
 
         service.clearActiveGenerations("tenant-a", "thread-a");
 
@@ -141,7 +147,8 @@ class MessageServiceBranchTest {
         ThreadService threads = mock(ThreadService.class);
         MessageService service = new MessageService(repository,
                 mock(MessageVersionRepository.class), threads,
-                mock(ChatProperties.class), mock(AuditService.class));
+                mock(ChatProperties.class), mock(AuditService.class),
+                mock(MessageEmbeddingService.class));
         ChatMessage archived = new ChatMessage("thread", "tenant",
                 MessageRole.USER, "Archived", "text/plain");
         archived.setTruncated(true);
@@ -162,7 +169,8 @@ class MessageServiceBranchTest {
         ChatProperties properties = mock(ChatProperties.class);
         when(properties.maxEditContentLength()).thenReturn(100_000);
         MessageService service = new MessageService(repository, versions, threads,
-                properties, mock(AuditService.class));
+                properties, mock(AuditService.class),
+                mock(MessageEmbeddingService.class));
 
         ChatMessage answer = new ChatMessage("thread", "tenant",
                 MessageRole.ASSISTANT, "Original answer", "text/plain");
@@ -185,7 +193,8 @@ class MessageServiceBranchTest {
         ThreadService threads = mock(ThreadService.class);
         MessageService service = new MessageService(repository,
                 mock(MessageVersionRepository.class), threads,
-                mock(ChatProperties.class), mock(AuditService.class));
+                mock(ChatProperties.class), mock(AuditService.class),
+                mock(MessageEmbeddingService.class));
         ChatMessage question = new ChatMessage("thread", "tenant",
                 MessageRole.USER, "Question", "text/plain");
         when(repository.findByIdAndThreadId(question.getId(), "thread"))
@@ -203,7 +212,8 @@ class MessageServiceBranchTest {
         ThreadService threads = mock(ThreadService.class);
         MessageService service = new MessageService(repository,
                 mock(MessageVersionRepository.class), threads,
-                mock(ChatProperties.class), mock(AuditService.class));
+                mock(ChatProperties.class), mock(AuditService.class),
+                mock(MessageEmbeddingService.class));
         ChatMessage answer = new ChatMessage("thread", "tenant",
                 MessageRole.ASSISTANT, "Answer", "text/plain");
         when(repository.findByIdAndThreadId(answer.getId(), "thread"))

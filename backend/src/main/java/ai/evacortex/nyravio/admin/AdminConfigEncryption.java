@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.admin;
 
 import ai.evacortex.nyravio.identity.IdentityProperties;
 import ai.evacortex.nyravio.secret.SecretResolutionService;
+import jakarta.annotation.PostConstruct;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Arrays;
@@ -68,10 +69,11 @@ public class AdminConfigEncryption {
         Arrays.fill(derivedKey, (byte) 0);
     }
 
-    /**
-     * Registers a field path as a secret field that should be encrypted at rest.
-     * Format: "configKey.fieldName" (e.g., "llm.provider.apiKey").
-     */
+    @PostConstruct
+    void registerBuiltInSecretFields() {
+        registerSecretField("web_search.credential");
+    }
+
     public void registerSecretField(String fieldPath) {
         secretFieldPaths.add(fieldPath);
     }

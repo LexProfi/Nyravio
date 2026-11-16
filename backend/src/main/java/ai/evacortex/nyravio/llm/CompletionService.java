@@ -87,6 +87,7 @@ public class CompletionService {
         this.modelService = modelService;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
         log.info("CompletionService initialized with {} adapter(s): {}",
                 adapters.size(), adapters.keySet());
@@ -222,6 +223,14 @@ public class CompletionService {
                 }
 
                 return adapter.translateStream(route, response.body());
+            } catch (IllegalStateException e) {
+                log.error("Pipeline validation failed during dispatch for {} connection {}: {}",
+                        route.connection().providerType(),
+                        route.connection().connectionIndex(),
+                        e.getMessage());
+                return Flux.just(new StreamEvent.FinishEvent(
+                        FinishReason.ERROR,
+                        "A required pipeline stage failed"));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 log.warn("Provider dispatch interrupted for {} connection {}",

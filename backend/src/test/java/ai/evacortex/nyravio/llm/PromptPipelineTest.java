@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.llm;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -428,6 +429,250 @@ class PromptPipelineTest {
                 .expectNext(new StreamEvent.ContentDelta("Hello"))
                 .expectNext(new StreamEvent.FinishEvent(
                         FinishReason.STOP, null))
+                .verifyComplete();
+    }
+
+    @Test
+    void wrapStreamRequiredStagePerChunkExceptionAbortsStream() {
+        PipelineStage requiredThrowingStage = new PipelineStage() {
+            @Override
+            public int priority() { return 5; }
+
+            @Override
+            public boolean required() { return true; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+
+            @Override
+            public Optional<StreamEvent> perChunk(StreamEvent event) {
+                throw new RuntimeException("required perChunk failed");
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(
+                List.of(requiredThrowingStage));
+        Flux<StreamEvent> stream = Flux.just(
+                new StreamEvent.ContentDelta("Hello"),
+                new StreamEvent.ContentDelta("World"),
+                new StreamEvent.FinishEvent(
+                        FinishReason.STOP, null));
+
+        StepVerifier.create(pipeline.wrapStream(stream))
+                .expectNextMatches(event ->
+                        event instanceof StreamEvent.FinishEvent fe
+                                && fe.reason() == FinishReason.ERROR
+                                && fe.errorDetail().contains("Required pipeline stage failed"))
+                .verifyComplete();
+    }
+
+    @Test
+    void wrapStreamRequiredStageErrorSuppressesSubsequentEvents() {
+        PipelineStage requiredThrowingOnSecond = new PipelineStage() {
+            private int callCount = 0;
+
+            @Override
+            public int priority() { return 5; }
+
+            @Override
+            public boolean required() { return true; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+
+            @Override
+            public Optional<StreamEvent> perChunk(StreamEvent event) {
+                callCount++;
+                if (callCount >= 2) {
+                    throw new RuntimeException("fail on second event");
+                }
+                return Optional.of(event);
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(
+                List.of(requiredThrowingOnSecond));
+        Flux<StreamEvent> stream = Flux.just(
+                new StreamEvent.ContentDelta("First"),
+                new StreamEvent.ContentDelta("Second"),
+                new StreamEvent.ContentDelta("Third"),
+                new StreamEvent.FinishEvent(
+                        FinishReason.STOP, null));
+
+        StepVerifier.create(pipeline.wrapStream(stream))
+                .expectNext(new StreamEvent.ContentDelta("First"))
+                .expectNextMatches(event ->
+                        event instanceof StreamEvent.FinishEvent fe
+                                && fe.reason() == FinishReason.ERROR)
+                .verifyComplete();
+    }
+
+    @Test
+    void preDispatchRequiredStageExceptionThrowsIllegalState() {
+        PipelineStage failing = new PipelineStage() {
+            @Override
+            public int priority() { return 1; }
+
+            @Override
+            public boolean required() { return true; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                throw new RuntimeException("boom");
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(List.of(failing));
+        assertThatThrownBy(() ->
+                pipeline.applyPreDispatch(minimalRequest("m"), testRoute()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Required pipeline stage failed");
+    }
+
+    @Test
+    void preDispatchRequiredStageNullThrowsIllegalState() {
+        PipelineStage nullStage = new PipelineStage() {
+            @Override
+            public int priority() { return 1; }
+
+            @Override
+            public boolean required() { return true; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return null;
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(List.of(nullStage));
+        assertThatThrownBy(() ->
+                pipeline.applyPreDispatch(minimalRequest("m"), testRoute()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("returned null");
+    }
+
+    @Test
+    void validateFinalRequestRequiredStageExceptionWrapsInIllegalState() {
+        PipelineStage failing = new PipelineStage() {
+            @Override
+            public int priority() { return 1; }
+
+            @Override
+            public boolean required() { return true; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+
+            @Override
+            public ChatCompletionRequest beforeModelDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                throw new NullPointerException("unexpected null");
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(List.of(failing));
+        assertThatThrownBy(() ->
+                pipeline.validateFinalRequest(
+                        minimalRequest("m"), testRoute()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Required validation stage failed");
+    }
+
+    @Test
+    void validateFinalRequestRequiredStageNullThrows() {
+        PipelineStage nullStage = new PipelineStage() {
+            @Override
+            public int priority() { return 1; }
+
+            @Override
+            public boolean required() { return true; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+
+            @Override
+            public ChatCompletionRequest beforeModelDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return null;
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(List.of(nullStage));
+        assertThatThrownBy(() ->
+                pipeline.validateFinalRequest(
+                        minimalRequest("m"), testRoute()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Required validation returned null");
+    }
+
+    @Test
+    void validateFinalRequestSkipsNonRequiredStages() {
+        PipelineStage optional = new PipelineStage() {
+            @Override
+            public int priority() { return 1; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+
+            @Override
+            public ChatCompletionRequest beforeModelDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                throw new RuntimeException("should not be called");
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(List.of(optional));
+        ChatCompletionRequest result = pipeline.validateFinalRequest(
+                minimalRequest("m"), testRoute());
+        assertThat(result).isNotNull();
+    }
+
+    @Test
+    void wrapStreamRequiredStageReturnsEmptyAbortsStream() {
+        PipelineStage filterStage = new PipelineStage() {
+            @Override
+            public int priority() { return 5; }
+
+            @Override
+            public boolean required() { return true; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+
+            @Override
+            public Optional<StreamEvent> perChunk(StreamEvent event) {
+                return Optional.empty();
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(
+                List.of(filterStage));
+        Flux<StreamEvent> stream = Flux.just(
+                new StreamEvent.ContentDelta("data"),
+                new StreamEvent.FinishEvent(
+                        FinishReason.STOP, null));
+
+        StepVerifier.create(pipeline.wrapStream(stream))
                 .verifyComplete();
     }
 

@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.corpus;
 
+import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import ai.evacortex.nyravio.startup.ExternalServiceUrlProperties;
 import java.io.IOException;
 import java.net.URI;
@@ -53,7 +54,8 @@ class DocumentExtractorClient {
 
     DocumentExtractorClient(ExternalServiceUrlProperties serviceUrls,
                             IngestionProperties config,
-                            ObjectMapper objectMapper) {
+                            ObjectMapper objectMapper,
+                            OutboundEndpointValidator endpointValidator) {
         this.extractorUrl = serviceUrls.extractorUrl();
         this.timeoutSeconds = config.extractorTimeoutSeconds();
         this.profile = config.extractorProfile();
@@ -61,7 +63,11 @@ class DocumentExtractorClient {
         this.objectMapper = objectMapper;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(Math.min(timeoutSeconds, 30)))
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
+        if (isConfigured()) {
+            endpointValidator.validate(this.extractorUrl);
+        }
     }
 
     boolean isConfigured() {
@@ -80,7 +86,56 @@ class DocumentExtractorClient {
             return Optional.empty();
         }
 
-        String boundary = "----NyravioExtract" + UUID.randomUUID().toString().replace("-", "");
+        if (isTikaEndpoint()) {
+            return extractViaTika(fileBytes, filename, contentType);
+        }
+
+        return extractViaCustomProtocol(fileBytes, filename, contentType);
+    }
+
+    private boolean isTikaEndpoint() {
+        return "tika".equalsIgnoreCase(profile) || extractorUrl.contains(":9998");
+    }
+
+    private Optional<String> extractViaTika(byte[] fileBytes,
+                                            String filename,
+                                            String contentType)
+            throws IOException {
+        String base = extractorUrl.endsWith("/")
+                ? extractorUrl : extractorUrl + "/";
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(base + "tika"))
+                .timeout(Duration.ofSeconds(timeoutSeconds))
+                .header("Content-Type", contentType)
+                .header("Accept", "text/plain")
+                .PUT(HttpRequest.BodyPublishers.ofByteArray(fileBytes))
+                .build();
+
+        try {
+            HttpResponse<String> response = httpClient.send(
+                    request, HttpResponse.BodyHandlers.ofString());
+
+            if (response.statusCode() >= 400) {
+                throw new IOException("Tika returned HTTP " + response.statusCode());
+            }
+
+            String text = response.body();
+            if (text == null || text.isBlank()) {
+                throw new IOException("Tika returned empty content for " + filename);
+            }
+            return Optional.of(text.strip());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Tika extraction interrupted", e);
+        }
+    }
+
+    private Optional<String> extractViaCustomProtocol(byte[] fileBytes,
+                                                       String filename,
+                                                       String contentType)
+            throws IOException {
+        String boundary = "----NyravioExtract"
+                + UUID.randomUUID().toString().replace("-", "");
         byte[] body = buildMultipartBody(boundary, fileBytes, filename, contentType);
 
         HttpRequest request = HttpRequest.newBuilder()
@@ -88,7 +143,8 @@ class DocumentExtractorClient {
                         ? extractorUrl + "extract"
                         : extractorUrl + "/extract"))
                 .timeout(Duration.ofSeconds(timeoutSeconds))
-                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .header("Content-Type",
+                        "multipart/form-data; boundary=" + boundary)
                 .header("Accept", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body))
                 .build();
@@ -98,7 +154,8 @@ class DocumentExtractorClient {
                     request, HttpResponse.BodyHandlers.ofString());
 
             if (response.statusCode() >= 400) {
-                throw new IOException("Extractor returned HTTP " + response.statusCode()
+                throw new IOException("Extractor returned HTTP "
+                        + response.statusCode()
                         + ": " + truncate(response.body(), 500));
             }
 

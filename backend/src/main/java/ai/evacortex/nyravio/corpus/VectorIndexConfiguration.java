@@ -21,6 +21,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.context.event.EventListener;
 
 /**
@@ -56,6 +57,14 @@ class VectorIndexConfiguration {
         VectorIndex index = event.getApplicationContext().getBean(VectorIndex.class);
         if (index instanceof EmbeddedVectorIndex embedded) {
             embedded.initialize();
+        }
+    }
+
+    @EventListener(ContextClosedEvent.class)
+    void shutdownEmbeddedIndex(ContextClosedEvent event) {
+        VectorIndex index = event.getApplicationContext().getBean(VectorIndex.class);
+        if (index instanceof EmbeddedVectorIndex embedded) {
+            embedded.shutdown();
         }
     }
 

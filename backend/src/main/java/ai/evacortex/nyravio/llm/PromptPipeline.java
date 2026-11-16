@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -62,6 +63,8 @@ public class PromptPipeline {
                     continue;
                 }
                 current = result;
+            } catch (IllegalStateException e) {
+                throw e;
             } catch (Exception e) {
                 if (stage.required()) {
                     throw new IllegalStateException("Required pipeline stage failed: "
@@ -76,18 +79,27 @@ public class PromptPipeline {
         return current;
     }
 
-    /** Revalidate the final prompt on every tool-loop dispatch. */
     public ChatCompletionRequest validateFinalRequest(
             ChatCompletionRequest request, ProviderRoute route) {
         ChatCompletionRequest current = request;
         for (PipelineStage stage : stages) {
             if (stage.required()) {
-                ChatCompletionRequest next = stage.beforeModelDispatch(current, route);
-                if (next == null) {
-                    throw new IllegalStateException("Required validation returned null: "
-                            + stage.getClass().getSimpleName());
+                try {
+                    ChatCompletionRequest next =
+                            stage.beforeModelDispatch(current, route);
+                    if (next == null) {
+                        throw new IllegalStateException(
+                                "Required validation returned null: "
+                                        + stage.getClass().getSimpleName());
+                    }
+                    current = next;
+                } catch (IllegalStateException e) {
+                    throw e;
+                } catch (Exception e) {
+                    throw new IllegalStateException(
+                            "Required validation stage failed: "
+                                    + stage.getClass().getSimpleName(), e);
                 }
-                current = next;
             }
         }
         return current;
@@ -97,23 +109,36 @@ public class PromptPipeline {
         if (stages.isEmpty()) {
             return stream;
         }
-        return stream.mapNotNull(event -> {
+        AtomicBoolean aborted = new AtomicBoolean(false);
+        return stream.concatMap(event -> {
+            if (aborted.get()) {
+                return Flux.empty();
+            }
             StreamEvent current = event;
             for (PipelineStage stage : stages) {
                 try {
                     Optional<StreamEvent> result =
                             stage.perChunk(current);
                     if (result.isEmpty()) {
-                        return null;
+                        return Flux.empty();
                     }
                     current = result.get();
                 } catch (Exception e) {
+                    if (stage.required()) {
+                        log.error("Required pipeline stage {} perChunk "
+                                        + "failed, aborting stream",
+                                stage.getClass().getSimpleName(), e);
+                        aborted.set(true);
+                        return Flux.just(new StreamEvent.FinishEvent(
+                                FinishReason.ERROR,
+                                "Required pipeline stage failed"));
+                    }
                     log.warn("Pipeline stage {} perChunk threw, "
                                     + "passing through",
                             stage.getClass().getSimpleName(), e);
                 }
             }
-            return current;
+            return Flux.just(current);
         });
     }
 }

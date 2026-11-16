@@ -24,8 +24,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.chat.ChatThread;
+import ai.evacortex.nyravio.chat.MessageRepository;
 import ai.evacortex.nyravio.chat.ThreadRepository;
 import ai.evacortex.nyravio.corpus.VectorSearchService;
+import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
 import ai.evacortex.nyravio.search.KeywordSearchStrategy.KeywordHit;
 import java.time.Instant;
 import java.util.List;
@@ -48,6 +50,10 @@ class HybridSearchServiceTest {
     @Mock
     private VectorSearchService vectorSearchService;
     @Mock
+    private EmbeddingAdapterResolver embeddingAdapterResolver;
+    @Mock
+    private MessageRepository messageRepository;
+    @Mock
     private SnippetGenerator snippetGenerator;
     @Mock
     private ThreadRepository threadRepository;
@@ -60,6 +66,7 @@ class HybridSearchServiceTest {
                 30, 50, 200, 5, true, 500, 2, 20, 200, 60, 0.25, 2);
         service = new HybridSearchService(
                 keywordStrategy, vectorSearchService,
+                embeddingAdapterResolver, messageRepository,
                 props, snippetGenerator, threadRepository);
     }
 

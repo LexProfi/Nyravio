@@ -26,6 +26,7 @@ import io.github.jbellis.jvector.vector.types.VectorFloat;
 import io.github.jbellis.jvector.vector.types.VectorTypeSupport;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -73,6 +74,7 @@ class EmbeddedVectorIndex implements VectorIndex {
     private final ConcurrentHashMap<Integer, ChunkMeta> metaByOrdinal = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Integer> ordinalByChunkId = new ConcurrentHashMap<>();
     private final AtomicInteger nextOrdinal = new AtomicInteger(0);
+    private final AtomicInteger deletedNodeCount = new AtomicInteger(0);
 
     private volatile GraphIndexBuilder graphBuilder;
     private volatile boolean initialized = false;
@@ -104,6 +106,7 @@ class EmbeddedVectorIndex implements VectorIndex {
             metaByOrdinal.clear();
             ordinalByChunkId.clear();
             nextOrdinal.set(0);
+            deletedNodeCount.set(0);
 
             // Create an empty RAVV for the builder — dimensions are fixed
             MapRandomAccessVectorValues ravv =
@@ -249,6 +252,9 @@ class EmbeddedVectorIndex implements VectorIndex {
         removeByPredicate(meta -> meta.fileId().equals(fileId));
     }
 
+    /** Threshold: compact when deleted count exceeds this fraction of total ordinals. */
+    static final double COMPACTION_THRESHOLD = 0.25;
+
     /**
      * @return current number of active (non-deleted) indexed vectors
      */
@@ -256,8 +262,90 @@ class EmbeddedVectorIndex implements VectorIndex {
         return metaByOrdinal.size();
     }
 
+    /** @return number of deleted-but-not-yet-compacted ordinal slots */
+    int deletedCount() {
+        return deletedNodeCount.get();
+    }
+
     boolean isInitialized() {
         return initialized;
+    }
+
+    /**
+     * Rebuild the graph from surviving in-memory entries, reclaiming memory
+     * from deleted vectors and resetting ordinals. Called automatically when
+     * deletions exceed {@link #COMPACTION_THRESHOLD} of total ordinals.
+     */
+    void compact() {
+        if (!initialized) {
+            return;
+        }
+        indexLock.writeLock().lock();
+        try {
+            int before = nextOrdinal.get();
+            int active = metaByOrdinal.size();
+
+            // Snapshot surviving entries with their vectors
+            record Snapshot(ChunkMeta meta, VectorFloat<?> vector) {}
+            List<Snapshot> surviving = new ArrayList<>(active);
+            for (var entry : metaByOrdinal.entrySet()) {
+                VectorFloat<?> vec = vectors.get(entry.getKey());
+                if (vec != null) {
+                    surviving.add(new Snapshot(entry.getValue(), vec));
+                }
+            }
+
+            // Clear all maps
+            vectors.clear();
+            metaByOrdinal.clear();
+            ordinalByChunkId.clear();
+            nextOrdinal.set(0);
+            deletedNodeCount.set(0);
+
+            // Rebuild with fresh graph
+            MapRandomAccessVectorValues ravv =
+                    new MapRandomAccessVectorValues(vectors, dimensions);
+            graphBuilder = GraphIndexBuilder
+                    .builder(ravv, VectorSimilarityFunction.COSINE,
+                            DEFAULT_MAX_CONNECTIONS)
+                    .withBeamWidth(DEFAULT_BEAM_WIDTH)
+                    .withNeighborOverflow(1.2f)
+                    .withAlpha(1.2f)
+                    .build();
+
+            // Re-insert surviving entries with fresh ordinals
+            for (Snapshot snap : surviving) {
+                ChunkMeta meta = snap.meta();
+                int ordinal = nextOrdinal.getAndIncrement();
+                vectors.put(ordinal, snap.vector());
+                metaByOrdinal.put(ordinal, meta);
+                ordinalByChunkId.put(meta.chunkId(), ordinal);
+                graphBuilder.addGraphNode(ordinal, snap.vector());
+            }
+
+            log.info("Embedded vector index compacted: {} ordinals -> {} active entries",
+                    before, surviving.size());
+        } finally {
+            indexLock.writeLock().unlock();
+        }
+    }
+
+    /**
+     * Release resources. Called on application shutdown.
+     */
+    void shutdown() {
+        indexLock.writeLock().lock();
+        try {
+            initialized = false;
+            vectors.clear();
+            metaByOrdinal.clear();
+            ordinalByChunkId.clear();
+            deletedNodeCount.set(0);
+            graphBuilder = null;
+            log.info("Embedded vector index shut down");
+        } finally {
+            indexLock.writeLock().unlock();
+        }
     }
 
     private void addToIndex(String chunkId, String tenantId, String corpusId,
@@ -272,7 +360,11 @@ class EmbeddedVectorIndex implements VectorIndex {
         graphBuilder.addGraphNode(ordinal, vf);
     }
 
+    /** Minimum total ordinals before compaction can be triggered. */
+    static final int COMPACTION_MIN_ORDINALS = 100;
+
     private void removeByPredicate(Predicate<ChunkMeta> predicate) {
+        boolean needsCompaction = false;
         indexLock.writeLock().lock();
         try {
             List<Integer> toRemove = new ArrayList<>();
@@ -285,15 +377,27 @@ class EmbeddedVectorIndex implements VectorIndex {
                 ChunkMeta meta = metaByOrdinal.remove(ordinal);
                 if (meta != null) {
                     graphBuilder.markNodeDeleted(ordinal);
-                    // Keep vectors in the map — JVector's MapRandomAccessVectorValues
-                    // still references them for scoring during search. The graph's
-                    // markNodeDeleted + our Bits filter ensures they're excluded
-                    // from results.
+                    // Vectors are kept in the map — JVector's graph traversal
+                    // still references them for scoring intermediate nodes.
+                    // They will be cleaned up during compaction.
                     ordinalByChunkId.remove(meta.chunkId());
+                    deletedNodeCount.incrementAndGet();
                 }
+            }
+            // Check if compaction is warranted (only above minimum size)
+            int totalOrdinals = nextOrdinal.get();
+            if (totalOrdinals >= COMPACTION_MIN_ORDINALS
+                    && (double) deletedNodeCount.get() / totalOrdinals
+                            > COMPACTION_THRESHOLD) {
+                needsCompaction = true;
             }
         } finally {
             indexLock.writeLock().unlock();
+        }
+        if (needsCompaction) {
+            log.info("Deleted entries exceed {}% threshold, triggering compaction",
+                    (int) (COMPACTION_THRESHOLD * 100));
+            compact();
         }
     }
 }

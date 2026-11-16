@@ -82,6 +82,9 @@ public class ChatMessage {
     @Column(name = "edit_count", nullable = false)
     private int editCount;
 
+    @Column(columnDefinition = "TEXT")
+    private String embedding;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -145,6 +148,9 @@ public class ChatMessage {
 
     public int getEditCount() { return editCount; }
     public void setEditCount(int editCount) { this.editCount = editCount; }
+
+    public String getEmbedding() { return embedding; }
+    public void setEmbedding(String embedding) { this.embedding = embedding; }
 
     public Instant getCreatedAt() { return createdAt; }
 

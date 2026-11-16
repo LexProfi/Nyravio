@@ -262,14 +262,14 @@ class ProviderCatalogueControllerTest {
                         .content("""
                                 {
                                     "providerType": "OPENAI_COMPATIBLE",
-                                    "baseUrl": "https://new.openai.com",
+                                    "baseUrl": "https://api.anthropic.com",
                                     "credential": "sk-new-credential",
                                     "authStrategy": "BEARER_TOKEN",
                                     "enabled": false
                                 }
                                 """))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.baseUrl").value("https://new.openai.com"))
+                .andExpect(jsonPath("$.baseUrl").value("https://api.anthropic.com"))
                 .andExpect(jsonPath("$.enabled").value(false))
                 .andExpect(jsonPath("$.credentialHint").value("****tial"));
     }

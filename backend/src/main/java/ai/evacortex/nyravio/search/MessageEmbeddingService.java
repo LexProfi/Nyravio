@@ -1,0 +1,83 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.search;
+
+import ai.evacortex.nyravio.chat.ChatMessage;
+import ai.evacortex.nyravio.chat.MessageRepository;
+import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
+import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
+import ai.evacortex.nyravio.embedding.VectorSerializer;
+import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Async;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Asynchronously embeds chat message content for semantic search.
+ *
+ * <p>Only user and assistant messages with substantive content are embedded.
+ * Tool calls and system messages are excluded. Embedding failures are
+ * silently logged — search degrades to keyword-only for unembedded messages.
+ */
+@Service
+public class MessageEmbeddingService {
+
+    private static final Logger log = LoggerFactory.getLogger(MessageEmbeddingService.class);
+
+    static final int MIN_CONTENT_LENGTH = 10;
+
+    private final MessageRepository messageRepository;
+    private final EmbeddingAdapterResolver embeddingAdapterResolver;
+
+    MessageEmbeddingService(MessageRepository messageRepository,
+                            EmbeddingAdapterResolver embeddingAdapterResolver) {
+        this.messageRepository = messageRepository;
+        this.embeddingAdapterResolver = embeddingAdapterResolver;
+    }
+
+    @Async
+    @Transactional
+    public void embedAsync(String messageId, String tenantId) {
+        try {
+            Optional<EmbeddingAdapter> adapterOpt = embeddingAdapterResolver.resolve(tenantId);
+            if (adapterOpt.isEmpty()) {
+                return;
+            }
+
+            Optional<ChatMessage> msgOpt = messageRepository.findById(messageId);
+            if (msgOpt.isEmpty()) {
+                return;
+            }
+
+            ChatMessage msg = msgOpt.get();
+            if (msg.getEmbedding() != null) {
+                return;
+            }
+
+            String content = msg.getContent();
+            if (content == null || content.length() < MIN_CONTENT_LENGTH) {
+                return;
+            }
+
+            float[] vector = adapterOpt.get().encode(content);
+            msg.setEmbedding(VectorSerializer.serialize(vector));
+            messageRepository.save(msg);
+        } catch (Exception e) {
+            log.debug("Failed to embed message {}: {}", messageId, e.getMessage());
+        }
+    }
+}

@@ -26,8 +26,10 @@ import java.util.Locale;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.TransactionSystemException;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -93,6 +95,18 @@ public class SetupController {
 
         String tenantId = tenantProperties.defaultId();
 
+        try {
+            return doSetup(request, tenantId);
+        } catch (TransactionSystemException | DataIntegrityViolationException e) {
+            log.warn("Concurrent setup race detected for tenant {}", tenantId);
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                    "status", 409,
+                    "error", "Conflict",
+                    "message", "Setup has already been completed."));
+        }
+    }
+
+    private ResponseEntity<?> doSetup(SetupRequest request, String tenantId) {
         if (adminConfigRepository.findByTenantIdAndConfigKey(tenantId, SETUP_COMPLETED_KEY).isPresent()) {
             log.warn("Setup rejected: setup already completed for tenant {}", tenantId);
             return ResponseEntity.status(HttpStatus.CONFLICT).build();

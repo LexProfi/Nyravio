@@ -268,6 +268,78 @@ class EmbeddedVectorIndexTest {
         // Should not throw
     }
 
+    @Test
+    void deletedCount_tracksDeletedNodes() {
+        DocumentChunk c1 = createChunk("c1", "corpus-1", "file-1",
+                0, "first", new float[]{0.9f, 0.1f, 0.0f, 0.0f});
+        DocumentChunk c2 = createChunk("c2", "corpus-2", "file-2",
+                0, "second", new float[]{0.0f, 0.9f, 0.1f, 0.0f});
+
+        when(documentChunkRepository.findAll(any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(c1, c2)));
+        index.initialize();
+        assertThat(index.deletedCount()).isEqualTo(0);
+
+        index.afterCorpusChunksDeleted("corpus-2");
+
+        assertThat(index.deletedCount()).isEqualTo(1);
+        assertThat(index.size()).isEqualTo(1);
+    }
+
+    @Test
+    void compact_rebuildsGraphAndResetsCounters() {
+        DocumentChunk c1 = createChunk("c1", "corpus-1", "file-1",
+                0, "surviving", new float[]{0.9f, 0.1f, 0.0f, 0.0f});
+        DocumentChunk c2 = createChunk("c2", "corpus-2", "file-2",
+                0, "deleted", new float[]{0.0f, 0.9f, 0.1f, 0.0f});
+
+        when(documentChunkRepository.findAll(any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(c1, c2)));
+        index.initialize();
+
+        index.afterCorpusChunksDeleted("corpus-2");
+        assertThat(index.deletedCount()).isEqualTo(1);
+
+        index.compact();
+
+        assertThat(index.size()).isEqualTo(1);
+        assertThat(index.deletedCount()).isEqualTo(0);
+
+        // Verify surviving chunk is still searchable after compaction
+        List<VectorSearchResult> results = index.findSimilar(
+                TENANT_ID, List.of("corpus-1"),
+                new float[]{0.9f, 0.1f, 0.0f, 0.0f}, 10);
+        assertThat(results).hasSize(1);
+        assertThat(results.get(0).chunkId()).isEqualTo("c1");
+    }
+
+    @Test
+    void shutdown_releasesResources() {
+        DocumentChunk chunk = createChunk("c1", "corpus-1", "file-1",
+                0, "content", new float[]{0.5f, 0.3f, 0.1f, 0.1f});
+
+        when(documentChunkRepository.findAll(any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(chunk)));
+        index.initialize();
+        assertThat(index.isInitialized()).isTrue();
+
+        index.shutdown();
+
+        assertThat(index.isInitialized()).isFalse();
+        assertThat(index.size()).isEqualTo(0);
+        // findSimilar returns empty after shutdown
+        List<VectorSearchResult> results = index.findSimilar(
+                TENANT_ID, List.of("corpus-1"),
+                new float[]{0.5f, 0.3f, 0.1f, 0.1f}, 10);
+        assertThat(results).isEmpty();
+    }
+
+    @Test
+    void compact_noOpBeforeInitialization() {
+        index.compact();
+        // Should not throw
+    }
+
     private DocumentChunk createChunk(String id, String corpusId, String fileId,
                                       int chunkIndex, String text, float[] embedding) {
         DocumentChunk chunk = new DocumentChunk(

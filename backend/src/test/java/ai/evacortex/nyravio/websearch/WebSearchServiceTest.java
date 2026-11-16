@@ -16,11 +16,13 @@ package ai.evacortex.nyravio.websearch;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ai.evacortex.nyravio.admin.AdminConfigEncryption;
 import ai.evacortex.nyravio.admin.AdminConfigService;
 import ai.evacortex.nyravio.secret.SecretResolutionException;
 import ai.evacortex.nyravio.secret.SecretResolutionService;
@@ -45,6 +47,9 @@ class WebSearchServiceTest {
     private SecretResolutionService secretResolutionService;
 
     @Mock
+    private AdminConfigEncryption encryption;
+
+    @Mock
     private TavilySearchAdapter tavilyAdapter;
 
     @Mock
@@ -57,11 +62,15 @@ class WebSearchServiceTest {
     void setUp() {
         when(tavilyAdapter.providerName()).thenReturn("tavily");
         when(braveAdapter.providerName()).thenReturn("brave");
+        org.mockito.Mockito.lenient()
+                .when(encryption.decrypt(anyString()))
+                .thenAnswer(inv -> inv.getArgument(0));
         service = new WebSearchService(
                 List.of(tavilyAdapter, braveAdapter),
                 adminConfigService,
                 secretResolutionService,
-                objectMapper);
+                objectMapper,
+                encryption);
     }
 
     @Test

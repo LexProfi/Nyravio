@@ -18,8 +18,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
+import ai.evacortex.nyravio.llm.ProviderType;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import java.util.List;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 class TokenEstimatorTest {
@@ -35,13 +37,15 @@ class TokenEstimatorTest {
     }
 
     @Test
-    void fourCharStringReturnsOne() {
-        assertThat(TokenEstimator.estimate("abcd")).isEqualTo(1);
+    void fourCharStringEstimate() {
+        // ceil(ceil(4 / 3.0) * 1.05) = ceil(2 * 1.05) = 3
+        assertThat(TokenEstimator.estimate("abcd")).isEqualTo(3);
     }
 
     @Test
-    void fiveCharStringReturnsTwo() {
-        assertThat(TokenEstimator.estimate("abcde")).isEqualTo(2);
+    void fiveCharStringEstimate() {
+        // ceil(ceil(5 / 3.0) * 1.05) = ceil(2 * 1.05) = 3
+        assertThat(TokenEstimator.estimate("abcde")).isEqualTo(3);
     }
 
     @Test
@@ -104,6 +108,96 @@ class TokenEstimatorTest {
     @Test
     void largeStringDoesNotOverflow() {
         String large = "x".repeat(1_000_000);
-        assertThat(TokenEstimator.estimate(large)).isEqualTo(250_000);
+        // ceil(ceil(1_000_000 / 3.0) * 1.05) = ceil(333_334 * 1.05) = 350_001
+        assertThat(TokenEstimator.estimate(large)).isEqualTo(350_001);
+    }
+
+    @Nested
+    class ProviderSpecificEstimation {
+
+        @Test
+        void anthropicUsesHigherCharsPerToken() {
+            String text = "a]".repeat(100); // 200 chars
+            int defaultTokens = TokenEstimator.estimate(text);
+            int anthropicTokens = TokenEstimator.estimate(text, ProviderType.ANTHROPIC);
+            // Anthropic ratio 3.5 > default 3.0, so fewer tokens
+            assertThat(anthropicTokens).isLessThan(defaultTokens);
+        }
+
+        @Test
+        void googleUsesHighestCharsPerToken() {
+            String text = "x".repeat(300);
+            int googleTokens = TokenEstimator.estimate(text, ProviderType.GOOGLE);
+            int openaiTokens = TokenEstimator.estimate(text, ProviderType.OPENAI_COMPATIBLE);
+            // Google ratio 3.7 > OpenAI 3.3, so fewer tokens
+            assertThat(googleTokens).isLessThan(openaiTokens);
+        }
+
+        @Test
+        void localUsesDefaultRatio() {
+            String text = "x".repeat(100);
+            int localTokens = TokenEstimator.estimate(text, ProviderType.LOCAL);
+            int defaultTokens = TokenEstimator.estimate(text);
+            // Both use 3.0 chars-per-token
+            assertThat(localTokens).isEqualTo(defaultTokens);
+        }
+
+        @Test
+        void nullProviderUsesDefault() {
+            String text = "x".repeat(100);
+            assertThat(TokenEstimator.estimate(text, null))
+                    .isEqualTo(TokenEstimator.estimate(text));
+        }
+    }
+
+    @Nested
+    class DetectProvider {
+
+        @Test
+        void detectsClaude() {
+            assertThat(TokenEstimator.detectProvider("claude-3-opus"))
+                    .isEqualTo(ProviderType.ANTHROPIC);
+            assertThat(TokenEstimator.detectProvider("Claude-3.5-Sonnet"))
+                    .isEqualTo(ProviderType.ANTHROPIC);
+        }
+
+        @Test
+        void detectsGpt() {
+            assertThat(TokenEstimator.detectProvider("gpt-4o"))
+                    .isEqualTo(ProviderType.OPENAI_COMPATIBLE);
+            assertThat(TokenEstimator.detectProvider("o3-mini"))
+                    .isEqualTo(ProviderType.OPENAI_COMPATIBLE);
+            assertThat(TokenEstimator.detectProvider("o4-mini"))
+                    .isEqualTo(ProviderType.OPENAI_COMPATIBLE);
+        }
+
+        @Test
+        void detectsGemini() {
+            assertThat(TokenEstimator.detectProvider("gemini-2.0-flash"))
+                    .isEqualTo(ProviderType.GOOGLE);
+            assertThat(TokenEstimator.detectProvider("models/gemini-pro"))
+                    .isEqualTo(ProviderType.GOOGLE);
+        }
+
+        @Test
+        void detectsLocal() {
+            assertThat(TokenEstimator.detectProvider("llama-3.1-70b"))
+                    .isEqualTo(ProviderType.LOCAL);
+            assertThat(TokenEstimator.detectProvider("mistral-large"))
+                    .isEqualTo(ProviderType.LOCAL);
+            assertThat(TokenEstimator.detectProvider("qwen2-72b"))
+                    .isEqualTo(ProviderType.LOCAL);
+        }
+
+        @Test
+        void returnsNullForUnknown() {
+            assertThat(TokenEstimator.detectProvider("some-custom-model"))
+                    .isNull();
+        }
+
+        @Test
+        void returnsNullForNullInput() {
+            assertThat(TokenEstimator.detectProvider(null)).isNull();
+        }
     }
 }

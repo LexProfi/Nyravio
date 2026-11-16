@@ -14,11 +14,16 @@
  */
 package ai.evacortex.nyravio.search;
 
+import ai.evacortex.nyravio.chat.MessageRepository;
 import ai.evacortex.nyravio.chat.ThreadRepository;
 import ai.evacortex.nyravio.corpus.VectorSearchService;
+import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
+import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
+import ai.evacortex.nyravio.embedding.VectorSerializer;
 import ai.evacortex.nyravio.search.KeywordSearchStrategy.KeywordHit;
 import ai.evacortex.nyravio.search.RankFusion.FusedResult;
 import ai.evacortex.nyravio.search.RankFusion.SemanticHit;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -40,17 +45,23 @@ public class HybridSearchService {
 
     private final KeywordSearchStrategy keywordStrategy;
     private final VectorSearchService vectorSearchService;
+    private final EmbeddingAdapterResolver embeddingAdapterResolver;
+    private final MessageRepository messageRepository;
     private final HybridSearchProperties properties;
     private final SnippetGenerator snippetGenerator;
     private final ThreadRepository threadRepository;
 
     HybridSearchService(KeywordSearchStrategy keywordStrategy,
                         VectorSearchService vectorSearchService,
+                        EmbeddingAdapterResolver embeddingAdapterResolver,
+                        MessageRepository messageRepository,
                         HybridSearchProperties properties,
                         SnippetGenerator snippetGenerator,
                         ThreadRepository threadRepository) {
         this.keywordStrategy = keywordStrategy;
         this.vectorSearchService = vectorSearchService;
+        this.embeddingAdapterResolver = embeddingAdapterResolver;
+        this.messageRepository = messageRepository;
         this.properties = properties;
         this.snippetGenerator = snippetGenerator;
         this.threadRepository = threadRepository;
@@ -162,8 +173,8 @@ public class HybridSearchService {
         }
 
         try {
-            return CompletableFuture.<List<SemanticHit>>supplyAsync(
-                    List::of,
+            return CompletableFuture.supplyAsync(
+                    () -> executeSemanticSearch(tenantId, userId, query),
                     SEARCH_EXECUTOR)
                     .orTimeout(timeoutSeconds, TimeUnit.SECONDS)
                     .join();
@@ -171,5 +182,38 @@ public class HybridSearchService {
             log.warn("Semantic search path failed: {}", e.getMessage());
             return List.of();
         }
+    }
+
+    private List<SemanticHit> executeSemanticSearch(String tenantId,
+                                                     String userId,
+                                                     String query) {
+        EmbeddingAdapter adapter = embeddingAdapterResolver.resolve(tenantId)
+                .orElse(null);
+        if (adapter == null) {
+            return List.of();
+        }
+
+        float[] queryVector = adapter.encode(query);
+        String vectorStr = VectorSerializer.toPgvectorLiteral(queryVector);
+
+        List<Object[]> rows = messageRepository.findSimilarMessageThreads(
+                tenantId, userId, vectorStr);
+
+        double minRelevance = properties.semanticMinRelevance();
+        List<SemanticHit> hits = new ArrayList<>(rows.size());
+        for (Object[] row : rows) {
+            String threadId = (String) row[0];
+            String title = (String) row[1];
+            String projectId = (String) row[2];
+            Instant updatedAt = row[3] instanceof Instant i ? i
+                    : ((java.sql.Timestamp) row[3]).toInstant();
+            double similarity = ((Number) row[4]).doubleValue();
+
+            if (similarity >= minRelevance) {
+                hits.add(new SemanticHit(threadId, title, projectId,
+                        updatedAt, similarity));
+            }
+        }
+        return hits;
     }
 }
