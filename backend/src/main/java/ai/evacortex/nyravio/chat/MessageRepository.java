@@ -83,6 +83,7 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
                   AND t.owner_id = :userId
                   AND m.embedding IS NOT NULL
                   AND m.truncated = false
+                  AND (:projectId IS NULL OR t.project_id = :projectId)
                 ORDER BY t.id, m.embedding <=> cast(:queryVector AS vector)
             ) sub
             ORDER BY similarity DESC
@@ -92,5 +93,6 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
             @Param("tenantId") String tenantId,
             @Param("userId") String userId,
             @Param("queryVector") String queryVector,
+            @Param("projectId") String projectId,
             @Param("maxResults") int maxResults);
 }

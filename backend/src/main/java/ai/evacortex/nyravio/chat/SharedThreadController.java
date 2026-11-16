@@ -44,15 +44,15 @@ public class SharedThreadController {
     }
 
     @GetMapping("/{shareId}")
-    public ResponseEntity<ThreadResponse> getSharedThread(
+    public ResponseEntity<SharedThreadResponse> getSharedThread(
             @PathVariable String shareId) {
         String tenantId = TenantContext.require();
         ChatThread thread = threadService.getThreadByShareId(tenantId, shareId);
-        return ResponseEntity.ok(ThreadResponse.from(thread));
+        return ResponseEntity.ok(SharedThreadResponse.from(thread));
     }
 
     @GetMapping("/{shareId}/messages")
-    public ResponseEntity<Page<MessageResponse>> getSharedMessages(
+    public ResponseEntity<Page<SharedMessageResponse>> getSharedMessages(
             @PathVariable String shareId, Pageable pageable) {
         String tenantId = TenantContext.require();
         ChatThread thread = threadService.getThreadByShareId(tenantId, shareId);
@@ -67,8 +67,8 @@ public class SharedThreadController {
         Map<String, List<ReactionResponse>> reactionsByMessage =
                 reactionService.batchLoadReactions(messageIds);
 
-        Page<MessageResponse> page = messagePage.map(m ->
-                MessageResponse.from(m, List.of(),
+        Page<SharedMessageResponse> page = messagePage.map(m ->
+                SharedMessageResponse.from(m,
                         reactionsByMessage.getOrDefault(m.getId(), List.of()),
                         null));
         return ResponseEntity.ok(page);

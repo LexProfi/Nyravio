@@ -937,6 +937,50 @@ class PromptPipelineTest {
                 null, null, null);
     }
 
+    @Test
+    void safetyAbortCancelsUpstreamSubscription() {
+        // Verifies that the abort signal actually cancels the upstream source,
+        // which is critical for closing the HTTP connection to the LLM provider.
+        java.util.concurrent.atomic.AtomicBoolean upstreamCancelled =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+
+        PipelineStage safetyFilter = new PipelineStage() {
+            @Override
+            public int priority() { return 1; }
+
+            @Override
+            public StageCategory category() { return StageCategory.SAFETY; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+
+            @Override
+            public Optional<StreamEvent> perChunk(StreamEvent event) {
+                return Optional.empty(); // block all
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(List.of(safetyFilter));
+
+        // Simulate an infinite upstream (like an SSE connection to LLM provider)
+        Flux<StreamEvent> infiniteStream = Flux.<StreamEvent>generate(sink ->
+                        sink.next(new StreamEvent.ContentDelta("chunk")))
+                .doOnCancel(() -> upstreamCancelled.set(true));
+
+        StepVerifier.create(pipeline.wrapStream(infiniteStream))
+                .expectNextMatches(event ->
+                        event instanceof StreamEvent.FinishEvent fe
+                                && fe.reason() == FinishReason.ERROR)
+                .verifyComplete();
+
+        assertThat(upstreamCancelled.get())
+                .as("Upstream subscription should be cancelled when safety stage aborts")
+                .isTrue();
+    }
+
     private static ProviderRoute testRoute() {
         return new ProviderRoute(
                 new ProviderConnection(

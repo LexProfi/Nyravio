@@ -243,6 +243,36 @@ class HybridSearchServiceTest {
     }
 
     @Test
+    void keywordResultsSurviveWhenSemanticFails() {
+        // Error isolation: keyword results should be returned even if
+        // semantic path throws, and vice versa.
+        HybridSearchProperties hybridProps = new HybridSearchProperties(
+                30, 50, 200, 5, true, 500, 2, 20, 200, 60, 0.25, 2);
+        HybridSearchService hybridService = new HybridSearchService(
+                keywordStrategy, vectorSearchService,
+                embeddingAdapterResolver, messageRepository,
+                hybridProps, snippetGenerator, threadRepository, true);
+
+        List<KeywordHit> keywordHits = List.of(
+                new KeywordHit("t1", "Thread One", null, NOW, 0.9));
+        when(keywordStrategy.searchConversations(
+                any(), any(), any(), any(), anyInt()))
+                .thenReturn(keywordHits);
+        when(snippetGenerator.generate(any(), any(), anyInt(), anyInt()))
+                .thenReturn("snippet");
+        when(vectorSearchService.isAvailable(TENANT_ID)).thenReturn(true);
+        when(embeddingAdapterResolver.resolve(TENANT_ID))
+                .thenThrow(new RuntimeException("embedding service down"));
+
+        List<ConversationSearchResult> results =
+                hybridService.searchConversations(TENANT_ID, USER_ID,
+                        "test query", null, 30);
+
+        assertThat(results).hasSize(1);
+        assertThat(results.getFirst().threadId()).isEqualTo("t1");
+    }
+
+    @Test
     void projectIdPassedToKeywordStrategy() {
         when(keywordStrategy.searchConversations(
                 any(), any(), any(), eq("proj-1"), anyInt()))

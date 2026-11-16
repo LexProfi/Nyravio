@@ -116,7 +116,7 @@ public class HybridSearchService implements DisposableBean {
                 searchExecutor)
                 .orTimeout(timeout, TimeUnit.SECONDS);
         var semanticFuture = CompletableFuture.supplyAsync(
-                () -> runSemanticPath(tenantId, userId, trimmed,
+                () -> runSemanticPath(tenantId, userId, trimmed, projectId,
                         fetchLimit),
                 searchExecutor)
                 .orTimeout(timeout, TimeUnit.SECONDS);
@@ -125,10 +125,14 @@ public class HybridSearchService implements DisposableBean {
         List<SemanticHit> semanticHits;
         try {
             keywordHits = keywordFuture.join();
+        } catch (Exception e) {
+            log.warn("Keyword search failed: {}", e.getMessage());
+            keywordHits = List.of();
+        }
+        try {
             semanticHits = semanticFuture.join();
         } catch (Exception e) {
-            log.warn("Parallel search failed: {}", e.getMessage());
-            keywordHits = List.of();
+            log.warn("Semantic search failed: {}", e.getMessage());
             semanticHits = List.of();
         }
 
@@ -201,19 +205,22 @@ public class HybridSearchService implements DisposableBean {
     }
 
     private List<SemanticHit> runSemanticPath(String tenantId, String userId,
-                                              String query, int maxResults) {
+                                              String query, String projectId,
+                                              int maxResults) {
         if (!properties.hybridModeEnabled()
                 || !pgvectorNativeQueryEnabled
                 || !vectorSearchService.isAvailable(tenantId)) {
             return List.of();
         }
 
-        return executeSemanticSearch(tenantId, userId, query, maxResults);
+        return executeSemanticSearch(tenantId, userId, query, projectId,
+                maxResults);
     }
 
     private List<SemanticHit> executeSemanticSearch(String tenantId,
                                                      String userId,
                                                      String query,
+                                                     String projectId,
                                                      int maxResults) {
         EmbeddingAdapter adapter = embeddingAdapterResolver.resolve(tenantId)
                 .orElse(null);
@@ -225,20 +232,20 @@ public class HybridSearchService implements DisposableBean {
         String vectorStr = VectorSerializer.toPgvectorLiteral(queryVector);
 
         List<Object[]> rows = messageRepository.findSimilarMessageThreads(
-                tenantId, userId, vectorStr, maxResults);
+                tenantId, userId, vectorStr, projectId, maxResults);
 
         double minRelevance = properties.semanticMinRelevance();
         List<SemanticHit> hits = new ArrayList<>(rows.size());
         for (Object[] row : rows) {
             String threadId = (String) row[0];
             String title = (String) row[1];
-            String projectId = (String) row[2];
+            String rowProjectId = (String) row[2];
             Instant updatedAt = row[3] instanceof Instant i ? i
                     : ((java.sql.Timestamp) row[3]).toInstant();
             double similarity = ((Number) row[4]).doubleValue();
 
             if (similarity >= minRelevance) {
-                hits.add(new SemanticHit(threadId, title, projectId,
+                hits.add(new SemanticHit(threadId, title, rowProjectId,
                         updatedAt, similarity));
             }
         }

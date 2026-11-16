@@ -66,7 +66,8 @@ class DocumentExtractorClient {
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
         if (isConfigured()) {
-            endpointValidator.validate(this.extractorUrl);
+            endpointValidator.validate(this.extractorUrl,
+                    serviceUrls.allowPrivateNetworks());
         }
     }
 

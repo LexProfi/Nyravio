@@ -254,25 +254,57 @@ public class AdminConfigService {
 
     JsonNode encryptSecretFields(String configKey, JsonNode node) {
         Set<String> secretPaths = encryption.getSecretFieldPaths();
-        if (secretPaths.isEmpty() || !node.isObject()) {
+        if (secretPaths.isEmpty()) {
             return node;
         }
+        if (node.isObject()) {
+            return encryptObjectFields(configKey, (ObjectNode) node, secretPaths);
+        }
+        if (node.isArray()) {
+            return encryptArrayElements(configKey, node, secretPaths);
+        }
+        return node;
+    }
+
+    private ObjectNode encryptObjectFields(String configKey, ObjectNode node,
+                                           Set<String> secretPaths) {
         ObjectNode result = (ObjectNode) node.deepCopy();
-        for (String path : secretPaths) {
-            if (!path.startsWith(configKey + ".")) {
-                continue;
-            }
-            String fieldName = path.substring(configKey.length() + 1);
-            JsonNode fieldNode = result.get(fieldName);
-            if (fieldNode != null && fieldNode.isString()) {
-                String value = fieldNode.asString();
-                if (value != null && !value.isBlank()
-                        && !encryption.isEncrypted(value)) {
-                    result.put(fieldName, encryption.encrypt(value));
+        for (Map.Entry<String, JsonNode> field : result.properties()) {
+            String fieldName = field.getKey();
+            JsonNode fieldNode = field.getValue();
+            String fullPath = configKey + "." + fieldName;
+
+            if (fieldNode.isString()) {
+                if (secretPaths.contains(fullPath)) {
+                    String value = fieldNode.asString();
+                    if (value != null && !value.isBlank()
+                            && !encryption.isEncrypted(value)) {
+                        result.put(fieldName, encryption.encrypt(value));
+                    }
                 }
+            } else if (fieldNode.isObject()) {
+                result.set(fieldName,
+                        encryptObjectFields(fullPath, (ObjectNode) fieldNode, secretPaths));
+            } else if (fieldNode.isArray()) {
+                result.set(fieldName,
+                        encryptArrayElements(fullPath, fieldNode, secretPaths));
             }
         }
         return result;
+    }
+
+    private JsonNode encryptArrayElements(String configKey, JsonNode arrayNode,
+                                          Set<String> secretPaths) {
+        var resultArray = objectMapper.createArrayNode();
+        for (JsonNode element : arrayNode) {
+            if (element.isObject()) {
+                resultArray.add(
+                        encryptObjectFields(configKey, (ObjectNode) element, secretPaths));
+            } else {
+                resultArray.add(element.deepCopy());
+            }
+        }
+        return resultArray;
     }
 
     public JsonNode maskSecretFields(String configKey, JsonNode node) {

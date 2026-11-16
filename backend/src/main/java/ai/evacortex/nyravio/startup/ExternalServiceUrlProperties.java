@@ -22,5 +22,6 @@ public record ExternalServiceUrlProperties(
         String encoderUrl,
         String extractorUrl,
         String embeddingUrl,
-        String defaultProviderUrl) {
+        String defaultProviderUrl,
+        boolean allowPrivateNetworks) {
 }

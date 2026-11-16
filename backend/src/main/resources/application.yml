@@ -94,6 +94,7 @@ nyravio:
     telemetry-max-records: 200
     telemetry-max-age-seconds: 3600
   services:
+    allow-private-networks: false # Docker-internal services (Tika, etc.) require explicit opt-in
     # retrieval-url:
     # encoder-url:
     # extractor-url:

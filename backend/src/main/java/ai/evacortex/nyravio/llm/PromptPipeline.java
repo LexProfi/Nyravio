@@ -23,7 +23,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 
 @Service
@@ -118,7 +117,7 @@ public class PromptPipeline {
         Sinks.Empty<Void> abortSignal = Sinks.empty();
 
         return stream
-                .takeUntilOther(abortSignal.asMono().then(Mono.never()))
+                .takeUntilOther(abortSignal.asMono())
                 .concatMap(event -> {
             if (aborted.get()) {
                 return Flux.empty();

@@ -73,6 +73,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/mcp-oauth/callback").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/setup").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/setup/status").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/shared/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/health/**", "/actuator/health/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/prometheus").authenticated()
                         .requestMatchers(HttpMethod.GET, "/favicon.ico").permitAll()

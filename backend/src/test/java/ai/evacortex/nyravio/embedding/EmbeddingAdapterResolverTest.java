@@ -45,7 +45,7 @@ class EmbeddingAdapterResolverTest {
     void setUp() {
         ExternalServiceUrlProperties serviceUrls =
                 new ExternalServiceUrlProperties(null, null, null,
-                        "http://embedding:8080", null);
+                        "http://embedding:8080", null, false);
         EmbeddingProperties props = new EmbeddingProperties(
                 1536, "text-embedding-3-small", 60, 2, 100, 300);
         resolver = new EmbeddingAdapterResolver(
@@ -79,7 +79,7 @@ class EmbeddingAdapterResolverTest {
     @Test
     void returnsEmpty_whenNoUrlConfigured() {
         ExternalServiceUrlProperties noUrls =
-                new ExternalServiceUrlProperties(null, null, null, null, null);
+                new ExternalServiceUrlProperties(null, null, null, null, null, false);
         EmbeddingProperties props = new EmbeddingProperties(
                 1536, "text-embedding-3-small", 60, 2, 100, 300);
         EmbeddingAdapterResolver noUrlResolver = new EmbeddingAdapterResolver(
@@ -102,7 +102,7 @@ class EmbeddingAdapterResolverTest {
     @Test
     void isConfigured_falseWhenSystemUrlMissing() {
         ExternalServiceUrlProperties noUrls =
-                new ExternalServiceUrlProperties(null, null, null, null, null);
+                new ExternalServiceUrlProperties(null, null, null, null, null, false);
         EmbeddingProperties props = new EmbeddingProperties(
                 1536, "text-embedding-3-small", 60, 2, 100, 300);
         EmbeddingAdapterResolver noUrlResolver = new EmbeddingAdapterResolver(

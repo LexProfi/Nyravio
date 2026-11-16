@@ -23,10 +23,12 @@ import org.springframework.core.annotation.Order;
 import org.springframework.http.CacheControl;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.core.io.Resource;
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.resource.PathResourceResolver;
 
+import java.io.IOException;
 import java.util.concurrent.TimeUnit;
 
 @Configuration
@@ -64,6 +66,30 @@ public class SpaWebConfig implements WebMvcConfigurer {
         registry.addResourceHandler("/**")
                 .addResourceLocations(FRONTEND_DIR)
                 .resourceChain(true)
-                .addResolver(new PathResourceResolver());
+                .addResolver(new PathResourceResolver() {
+                    @Override
+                    protected Resource getResource(String resourcePath,
+                                                   Resource location) throws IOException {
+                        Resource resource = super.getResource(resourcePath, location);
+                        if (resource != null && resource.isReadable()) {
+                            return resource;
+                        }
+                        // SPA fallback: return index.html for client-side routes
+                        // (paths without a file extension).
+                        if (resourcePath != null && !hasFileExtension(resourcePath)) {
+                            Resource fallback = location.createRelative("index.html");
+                            if (fallback.isReadable()) {
+                                return fallback;
+                            }
+                        }
+                        return resource;
+                    }
+
+                    private boolean hasFileExtension(String path) {
+                        int lastSlash = path.lastIndexOf('/');
+                        int lastDot = path.lastIndexOf('.');
+                        return lastDot > lastSlash && lastDot < path.length() - 1;
+                    }
+                });
     }
 }
