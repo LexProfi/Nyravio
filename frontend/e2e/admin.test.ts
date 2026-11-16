@@ -16,6 +16,55 @@ import { expect, test } from '@playwright/test';
 import { mockAuthenticatedApi, navigateTo } from './helpers';
 
 async function mockAdminEndpoints(page: import('@playwright/test').Page) {
+	// Admin config — return 404 so config components apply safe defaults.
+	// Without this, the base catch-all returns `[]` for /api/admin/config/*
+	// and components crash reading .value on an array.
+	await page.route(/\/api\/admin\/config\//, (route) =>
+		route.fulfill({ status: 404, contentType: 'application/json', body: '{}' })
+	);
+
+	// Federation providers
+	await page.route(/\/api\/admin\/federation\/providers(\?|$)/, (route) =>
+		route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify([])
+		})
+	);
+
+	// Tool servers
+	await page.route(/\/api\/admin\/tool-servers(\?|$)/, (route) =>
+		route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify([])
+		})
+	);
+
+	// Context engine telemetry
+	await page.route(/\/api\/admin\/context-engine\/telemetry/, (route) =>
+		route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify({ enabled: false, records: [] })
+		})
+	);
+
+	// Corpora admin — paginated (used by KnowledgeBase)
+	await page.route(/\/api\/corpora\/admin/, (route) =>
+		route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify({
+				content: [],
+				totalPages: 0,
+				totalElements: 0,
+				number: 0,
+				size: 20
+			})
+		})
+	);
+
 	await page.route(/\/api\/admin\/llm-providers(\?|$|\/\d)/, (route) => {
 		if (route.request().method() === 'GET') {
 			return route.fulfill({
@@ -151,15 +200,13 @@ test.describe('Admin settings — LLM Providers', () => {
 	});
 
 	test('test connection button sends request', async ({ page }) => {
-		let testCalled = false;
-		await page.route('**/api/admin/llm-providers/0/test', (route) => {
-			testCalled = true;
-			return route.fulfill({
+		await page.route('**/api/admin/llm-providers/0/test', (route) =>
+			route.fulfill({
 				status: 200,
 				contentType: 'application/json',
 				body: JSON.stringify({ success: true, latencyMs: 120 })
-			});
-		});
+			})
+		);
 
 		await navigateTo(page, '/settings');
 		await page.getByRole('tab', { name: /admin/i }).click();
@@ -169,8 +216,12 @@ test.describe('Admin settings — LLM Providers', () => {
 
 		const testBtn = page.getByText('Test connection');
 		if (await testBtn.isVisible()) {
+			const reqPromise = page.waitForRequest(
+				(req) => req.url().includes('/api/admin/llm-providers/0/test'),
+				{ timeout: 5_000 }
+			);
 			await testBtn.click();
-			expect(testCalled).toBe(true);
+			await reqPromise;
 		}
 	});
 });
@@ -208,11 +259,9 @@ test.describe('Admin settings — Model Management', () => {
 	});
 
 	test('delete model shows confirmation dialog', async ({ page }) => {
-		let deleteCalled = false;
-		await page.route('**/api/models/model-1/delete', (route) => {
-			deleteCalled = true;
-			return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
-		});
+		await page.route('**/api/models/model-1/delete', (route) =>
+			route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
+		);
 
 		await navigateTo(page, '/settings');
 		await page.getByRole('tab', { name: /admin/i }).click();
@@ -226,8 +275,12 @@ test.describe('Admin settings — Model Management', () => {
 
 			const dialog = page.locator('[role="alertdialog"]');
 			if (await dialog.isVisible()) {
+				const reqPromise = page.waitForRequest(
+					(req) => req.url().includes('/api/models/model-1/delete'),
+					{ timeout: 5_000 }
+				);
 				await dialog.getByRole('button', { name: /delete/i }).click();
-				expect(deleteCalled).toBe(true);
+				await reqPromise;
 			}
 		}
 	});
@@ -246,5 +299,306 @@ test.describe('Admin settings — User Management', () => {
 		const section = page.locator('button[aria-expanded]').filter({ hasText: /^User Management/i });
 		await ensureExpanded(section);
 		await expect(page.getByText('admin@test.local')).toBeVisible({ timeout: 10_000 });
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Config-based sections — blank screen regression tests
+// ---------------------------------------------------------------------------
+
+/** Navigate to admin settings and expand a section by title. */
+async function goToAdminAndExpand(page: import('@playwright/test').Page, title: string) {
+	await navigateTo(page, '/settings');
+	const adminTab = page.getByRole('tab', { name: /admin/i });
+	await expect(adminTab).toBeVisible({ timeout: 10_000 });
+	await adminTab.click();
+	await expect(page.locator('.admin-notice')).toBeVisible({ timeout: 5_000 });
+
+	const header = page
+		.locator('button[aria-expanded]')
+		.filter({ hasText: new RegExp(`^${title}`, 'i') });
+	await expect(header).toBeVisible();
+	const expanded = await header.getAttribute('aria-expanded');
+	if (expanded !== 'true') await header.click();
+}
+
+test.describe('Admin config sections — expand without blank screen', () => {
+	test.beforeEach(async ({ page }) => {
+		await mockAuthenticatedApi(page);
+		await mockAdminEndpoints(page);
+	});
+
+	const configSections = [
+		'Background Tasks',
+		'System Prompt',
+		'Personal Memory',
+		'Personal Tool Servers',
+		'Web Search',
+		'Image Generation',
+		'Speech-to-Text'
+	];
+
+	for (const title of configSections) {
+		test(`"${title}" section expands and renders without crash`, async ({ page }) => {
+			await goToAdminAndExpand(page, title);
+
+			// Wait for config component to finish loading
+			const spinner = page.locator('.config-panel .loading-state');
+			await expect(spinner).not.toBeVisible({ timeout: 8_000 });
+
+			// Settings page must still be visible — not a blank screen
+			await expect(page.locator('.settings-page')).toBeVisible();
+			await expect(page.locator('.admin-notice')).toBeVisible();
+		});
+	}
+
+	const otherSections = [
+		'Federation Providers',
+		'Tool Servers',
+		'Knowledge Base',
+		'Context Engine'
+	];
+
+	for (const title of otherSections) {
+		test(`"${title}" section expands without crash`, async ({ page }) => {
+			await goToAdminAndExpand(page, title);
+			await expect(page.locator('.settings-page')).toBeVisible();
+			await expect(page.locator('.admin-notice')).toBeVisible();
+		});
+	}
+});
+
+test.describe('Admin — SystemPromptConfig radio buttons', () => {
+	test.beforeEach(async ({ page }) => {
+		await mockAuthenticatedApi(page);
+		await mockAdminEndpoints(page);
+	});
+
+	test('radio buttons render with Replace pre-selected by default', async ({ page }) => {
+		await goToAdminAndExpand(page, 'System Prompt');
+		await expect(page.locator('.config-panel .loading-state')).not.toBeVisible({ timeout: 8_000 });
+
+		const replaceRadio = page.locator('input[type="radio"][value="replace"]');
+		const appendRadio = page.locator('input[type="radio"][value="append"]');
+
+		await expect(replaceRadio).toBeVisible();
+		await expect(appendRadio).toBeVisible();
+		await expect(replaceRadio).toBeChecked();
+		await expect(appendRadio).not.toBeChecked();
+	});
+
+	test('switching to Append does not cause blank screen', async ({ page }) => {
+		await goToAdminAndExpand(page, 'System Prompt');
+		await expect(page.locator('.config-panel .loading-state')).not.toBeVisible({ timeout: 8_000 });
+
+		const appendRadio = page.locator('input[type="radio"][value="append"]');
+		await appendRadio.click();
+
+		// Page must remain intact
+		await expect(page.locator('.settings-page')).toBeVisible();
+		await expect(page.locator('.admin-notice')).toBeVisible();
+		await expect(appendRadio).toBeChecked();
+
+		// Save button should be enabled after the change
+		const saveBtn = page.getByRole('button', { name: /save changes/i });
+		await expect(saveBtn).toBeEnabled();
+	});
+
+	test('switching radio buttons back and forth keeps page stable', async ({ page }) => {
+		await goToAdminAndExpand(page, 'System Prompt');
+		await expect(page.locator('.config-panel .loading-state')).not.toBeVisible({ timeout: 8_000 });
+
+		const replaceRadio = page.locator('input[type="radio"][value="replace"]');
+		const appendRadio = page.locator('input[type="radio"][value="append"]');
+
+		await appendRadio.click();
+		await expect(appendRadio).toBeChecked();
+
+		await replaceRadio.click();
+		await expect(replaceRadio).toBeChecked();
+
+		await expect(page.locator('.settings-page')).toBeVisible();
+		await expect(page.locator('.admin-notice')).toBeVisible();
+	});
+
+	test('textarea is editable and enables save', async ({ page }) => {
+		await goToAdminAndExpand(page, 'System Prompt');
+		await expect(page.locator('.config-panel .loading-state')).not.toBeVisible({ timeout: 8_000 });
+
+		const textarea = page.locator('#sp-default-prompt');
+		await expect(textarea).toBeVisible();
+		await textarea.fill('Test system instructions');
+		await expect(textarea).toHaveValue('Test system instructions');
+
+		const saveBtn = page.getByRole('button', { name: /save changes/i });
+		await expect(saveBtn).toBeEnabled();
+	});
+});
+
+test.describe('Admin — config sections checkbox interaction', () => {
+	test.beforeEach(async ({ page }) => {
+		await mockAuthenticatedApi(page);
+		await mockAdminEndpoints(page);
+	});
+
+	test('Background Tasks checkboxes are interactive without crash', async ({ page }) => {
+		await goToAdminAndExpand(page, 'Background Tasks');
+		await expect(page.locator('.config-panel .loading-state')).not.toBeVisible({ timeout: 8_000 });
+
+		const checkboxes = page.locator('.section-body:visible input[type="checkbox"]');
+		const count = await checkboxes.count();
+		expect(count).toBeGreaterThan(0);
+
+		const first = checkboxes.first();
+		const wasChecked = await first.isChecked();
+		await first.click();
+		if (wasChecked) {
+			await expect(first).not.toBeChecked();
+		} else {
+			await expect(first).toBeChecked();
+		}
+
+		await expect(page.locator('.settings-page')).toBeVisible();
+	});
+
+	test('Personal Memory checkboxes toggle without crash', async ({ page }) => {
+		await goToAdminAndExpand(page, 'Personal Memory');
+		await expect(page.locator('.config-panel .loading-state')).not.toBeVisible({ timeout: 8_000 });
+
+		const checkboxes = page.locator('.section-body:visible input[type="checkbox"]');
+		const count = await checkboxes.count();
+		expect(count).toBeGreaterThan(0);
+
+		await checkboxes.first().click();
+		await expect(page.locator('.settings-page')).toBeVisible();
+		await expect(page.locator('.admin-notice')).toBeVisible();
+	});
+
+	test('Web Search checkboxes toggle without crash', async ({ page }) => {
+		await goToAdminAndExpand(page, 'Web Search');
+		await expect(page.locator('.config-panel .loading-state')).not.toBeVisible({ timeout: 8_000 });
+
+		const checkboxes = page.locator('.section-body:visible input[type="checkbox"]');
+		const count = await checkboxes.count();
+		expect(count).toBeGreaterThan(0);
+
+		await checkboxes.first().click();
+		await expect(page.locator('.settings-page')).toBeVisible();
+	});
+
+	test('Image Generation checkboxes toggle without crash', async ({ page }) => {
+		await goToAdminAndExpand(page, 'Image Generation');
+		await expect(page.locator('.config-panel .loading-state')).not.toBeVisible({ timeout: 8_000 });
+
+		const checkboxes = page.locator('.section-body:visible input[type="checkbox"]');
+		const count = await checkboxes.count();
+		expect(count).toBeGreaterThan(0);
+
+		await checkboxes.first().click();
+		await expect(page.locator('.settings-page')).toBeVisible();
+	});
+});
+
+test.describe('Admin — section collapse/expand stability', () => {
+	test.beforeEach(async ({ page }) => {
+		await mockAuthenticatedApi(page);
+		await mockAdminEndpoints(page);
+	});
+
+	test('collapsing and re-expanding System Prompt keeps form intact', async ({ page }) => {
+		await goToAdminAndExpand(page, 'System Prompt');
+		await expect(page.locator('.config-panel .loading-state')).not.toBeVisible({ timeout: 8_000 });
+
+		const textarea = page.locator('#sp-default-prompt');
+		await expect(textarea).toBeVisible();
+
+		// Collapse
+		const header = page.locator('button[aria-expanded]').filter({ hasText: /^System Prompt/i });
+		await header.click();
+		await expect(textarea).not.toBeVisible();
+
+		// Re-expand
+		await header.click();
+		await expect(page.locator('#sp-default-prompt')).toBeVisible({ timeout: 8_000 });
+		await expect(page.locator('.settings-page')).toBeVisible();
+	});
+
+	test('expanding multiple config sections simultaneously', async ({ page }) => {
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /admin/i }).click();
+		await expect(page.locator('.admin-notice')).toBeVisible({ timeout: 5_000 });
+
+		// Expand three config-based sections
+		for (const title of ['System Prompt', 'Background Tasks', 'Web Search']) {
+			const header = page
+				.locator('button[aria-expanded]')
+				.filter({ hasText: new RegExp(`^${title}`, 'i') });
+			const expanded = await header.getAttribute('aria-expanded');
+			if (expanded !== 'true') await header.click();
+		}
+
+		// All should have section bodies visible
+		const bodies = page.locator('.section-body');
+		const count = await bodies.count();
+		// At least 3 (models default + our 3)
+		expect(count).toBeGreaterThanOrEqual(3);
+
+		await expect(page.locator('.settings-page')).toBeVisible();
+		await expect(page.locator('.admin-notice')).toBeVisible();
+	});
+});
+
+test.describe('Admin — tab switching stability', () => {
+	test.beforeEach(async ({ page }) => {
+		await mockAuthenticatedApi(page);
+		await mockAdminEndpoints(page);
+	});
+
+	test('switching away from admin and back preserves page', async ({ page }) => {
+		await navigateTo(page, '/settings');
+		const adminTab = page.getByRole('tab', { name: /admin/i });
+		await expect(adminTab).toBeVisible({ timeout: 10_000 });
+		await adminTab.click();
+		await expect(page.locator('.admin-notice')).toBeVisible({ timeout: 5_000 });
+
+		// Switch to Profile
+		await page.getByRole('tab', { name: /profile/i }).click();
+		await expect(page.locator('.admin-notice')).not.toBeVisible();
+
+		// Switch back
+		await adminTab.click();
+		await expect(page.locator('.admin-notice')).toBeVisible({ timeout: 5_000 });
+		await expect(page.locator('.settings-page')).toBeVisible();
+	});
+
+	test('switching from admin to each tab does not cause blank screen', async ({ page }) => {
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /admin/i }).click();
+		await expect(page.locator('.admin-notice')).toBeVisible({ timeout: 5_000 });
+
+		for (const tabName of [
+			'Profile',
+			'Chat',
+			'Display',
+			'Accessibility',
+			'Account',
+			'Shortcuts',
+			'Notifications',
+			'Tools',
+			'API Keys'
+		]) {
+			const tab = page.getByRole('tab', { name: new RegExp(tabName, 'i') });
+			await tab.click();
+			await expect(page.locator('.settings-page')).toBeVisible();
+		}
+	});
+
+	test('all 14 admin section headers have aria-expanded attribute', async ({ page }) => {
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /admin/i }).click();
+		await expect(page.locator('.admin-notice')).toBeVisible({ timeout: 5_000 });
+
+		const headers = page.locator('.admin-settings button[aria-expanded]');
+		await expect(headers).toHaveCount(14);
 	});
 });
