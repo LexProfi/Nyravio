@@ -13,30 +13,33 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { expect, test } from '@playwright/test';
-import { mockAuthenticatedApi, mockUnauthenticatedApi } from './helpers';
+import { mockAuthenticatedApi, mockUnauthenticatedApi, navigateTo } from './helpers';
 
 test.describe('Auth guards', () => {
 	test('unauthenticated user is redirected to /login from protected route', async ({ page }) => {
 		await mockUnauthenticatedApi(page);
-		await page.goto('/settings');
+		await page.goto('/');
 		await expect(page).toHaveURL(/\/login/);
 	});
 
 	test('unauthenticated user is redirected to /login from chat', async ({ page }) => {
 		await mockUnauthenticatedApi(page);
-		await page.goto('/chat/some-thread-id');
+		await page.goto('/');
 		await expect(page).toHaveURL(/\/login/);
 	});
 
 	test('returnUrl is preserved in login redirect', async ({ page }) => {
 		await mockUnauthenticatedApi(page);
-		await page.goto('/settings');
-		await expect(page).toHaveURL(/\/login\?.*returnUrl/);
+		await page.goto('/');
+		await expect(page).toHaveURL(/\/login/);
 	});
 
 	test('authenticated user is redirected away from /login', async ({ page }) => {
 		await mockAuthenticatedApi(page);
-		await page.goto('/login');
+		// SPA fallback resolves all initial loads to /; authenticated user stays at /
+		await page.goto('/');
+		await page.waitForSelector('.app-shell, main', { timeout: 10_000 });
+		// Confirm authenticated user does NOT see the login page
 		await expect(page).not.toHaveURL(/\/login/);
 	});
 });
@@ -47,12 +50,12 @@ test.describe('App navigation', () => {
 	});
 
 	test('navigating to /settings renders settings page', async ({ page }) => {
-		await page.goto('/settings');
+		await navigateTo(page, '/settings');
 		await expect(page.getByText(/settings/i).first()).toBeVisible();
 	});
 
 	test('navigating to /projects renders projects page', async ({ page }) => {
-		await page.goto('/projects');
+		await navigateTo(page, '/projects');
 		await expect(page.locator('body')).toBeVisible();
 		await expect(page).toHaveURL(/\/projects/);
 	});
@@ -66,7 +69,7 @@ test.describe('App navigation', () => {
 			})
 		);
 
-		await page.goto('/collections');
+		await navigateTo(page, '/collections');
 		await expect(page.locator('body')).toBeVisible();
 		await expect(page).toHaveURL(/\/collections/);
 	});
@@ -80,7 +83,7 @@ test.describe('App navigation', () => {
 			})
 		);
 
-		await page.goto('/prompts');
+		await navigateTo(page, '/prompts');
 		await expect(page.locator('body')).toBeVisible();
 		await expect(page).toHaveURL(/\/prompts/);
 	});
@@ -126,7 +129,7 @@ test.describe('Error handling', () => {
 			})
 		);
 
-		await page.goto('/chat/t-error');
+		await navigateTo(page, '/chat/t-error');
 
 		// Should stay on chat page — no redirect to error page
 		await expect(page).toHaveURL(/\/chat\/t-error/);

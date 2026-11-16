@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { expect, test } from '@playwright/test';
-import { mockAuthenticatedApi } from './helpers';
+import { mockAuthenticatedApi, navigateTo } from './helpers';
 
 test.describe('Settings page', () => {
 	test.beforeEach(async ({ page }) => {
@@ -21,7 +21,7 @@ test.describe('Settings page', () => {
 	});
 
 	test('renders settings heading and tabs', async ({ page }) => {
-		await page.goto('/settings');
+		await navigateTo(page, '/settings');
 
 		await expect(page.getByText(/settings/i).first()).toBeVisible();
 
@@ -32,7 +32,7 @@ test.describe('Settings page', () => {
 	});
 
 	test('clicking a tab shows its panel', async ({ page }) => {
-		await page.goto('/settings');
+		await navigateTo(page, '/settings');
 
 		const displayTab = page.getByRole('tab', { name: /display/i });
 		await displayTab.click({ force: true });
@@ -41,7 +41,7 @@ test.describe('Settings page', () => {
 	});
 
 	test('back button navigates to home', async ({ page }) => {
-		await page.goto('/settings');
+		await navigateTo(page, '/settings');
 
 		const backBtn = page.locator('button[aria-label*="ack"]').first();
 		if (await backBtn.isVisible()) {
@@ -51,7 +51,7 @@ test.describe('Settings page', () => {
 	});
 
 	test('accessibility tab is available', async ({ page }) => {
-		await page.goto('/settings');
+		await navigateTo(page, '/settings');
 
 		const accessibilityTab = page.getByRole('tab', { name: /accessibility/i });
 		await expect(accessibilityTab).toBeVisible();
@@ -60,7 +60,7 @@ test.describe('Settings page', () => {
 	});
 
 	test('account tab is available', async ({ page }) => {
-		await page.goto('/settings');
+		await navigateTo(page, '/settings');
 
 		const accountTab = page.getByRole('tab', { name: /account/i });
 		await expect(accountTab).toBeVisible();
@@ -69,7 +69,7 @@ test.describe('Settings page', () => {
 	});
 
 	test('admin tab is visible for admin users', async ({ page }) => {
-		await page.goto('/settings');
+		await navigateTo(page, '/settings');
 
 		// Our mock user has role ADMIN, so admin tab should be present
 		const adminTab = page.getByRole('tab', { name: /admin/i });
@@ -77,7 +77,7 @@ test.describe('Settings page', () => {
 	});
 
 	test('search filters settings', async ({ page }) => {
-		await page.goto('/settings');
+		await navigateTo(page, '/settings');
 
 		const searchInput = page.locator('input[type="search"], input[placeholder*="earch"]').first();
 		if (await searchInput.isVisible()) {

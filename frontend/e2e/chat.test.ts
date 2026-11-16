@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { expect, test } from '@playwright/test';
-import { mockAuthenticatedApi } from './helpers';
+import { mockAuthenticatedApi, navigateTo } from './helpers';
 
 test.describe('New chat page', () => {
 	test.beforeEach(async ({ page }) => {
@@ -39,8 +39,8 @@ test.describe('New chat page', () => {
 
 	test('model picker is visible', async ({ page }) => {
 		await page.goto('/');
-		// Model picker should display the loaded model name
-		await expect(page.getByText(/test model/i)).toBeVisible();
+		// Model picker defaults to "Auto" mode
+		await expect(page.getByText(/auto/i).first()).toBeVisible();
 	});
 });
 
@@ -69,11 +69,7 @@ test.describe('Chat conversation flow', () => {
 					].join('')
 				});
 			}
-			return route.fulfill({
-				status: 200,
-				contentType: 'application/json',
-				body: '[]'
-			});
+			return route.continue();
 		});
 
 		await page.goto('/');
@@ -118,24 +114,29 @@ test.describe('Chat conversation flow', () => {
 			})
 		);
 
-		await page.route('**/api/threads', (route) => {
+		await page.route(/\/api\/threads(\?|$)/, (route) => {
 			if (route.request().method() === 'GET') {
 				return route.fulfill({
 					status: 200,
 					contentType: 'application/json',
-					body: JSON.stringify([
-						{
-							id: 't-existing',
-							title: 'Test Thread',
-							updatedAt: new Date().toISOString()
-						}
-					])
+					body: JSON.stringify({
+						content: [
+							{
+								id: 't-existing',
+								title: 'Test Thread',
+								updatedAt: new Date().toISOString()
+							}
+						],
+						totalPages: 1,
+						totalElements: 1,
+						number: 0
+					})
 				});
 			}
 			return route.continue();
 		});
 
-		await page.goto('/chat/t-existing');
+		await navigateTo(page, '/chat/t-existing');
 
 		await expect(page.getByText('What is Nyravio?')).toBeVisible();
 		await expect(page.getByText('Nyravio is an open-source AI workspace.')).toBeVisible();
@@ -150,7 +151,7 @@ test.describe('Chat conversation flow', () => {
 			})
 		);
 
-		await page.goto('/chat/t-missing');
+		await navigateTo(page, '/chat/t-missing');
 
 		// Should show a toast or error indication — page should remain navigable
 		await expect(page.locator('body')).toBeVisible();

@@ -14,10 +14,18 @@
  */
 import type { Page } from '@playwright/test';
 
-/** Seed localStorage with a refresh token so the app's initialize() can restore a session. */
+const EMPTY_PAGE = JSON.stringify({
+	content: [],
+	totalPages: 0,
+	totalElements: 0,
+	number: 0
+});
+
+/** Seed localStorage so the app restores a session and skips onboarding. */
 export async function seedRefreshToken(page: Page): Promise<void> {
 	await page.addInitScript(() => {
 		localStorage.setItem('nyravio_rt', 'e2e-refresh-token');
+		localStorage.setItem('nyravio_onboarding_completed_e2e-user', 'true');
 	});
 }
 
@@ -25,7 +33,18 @@ export async function seedRefreshToken(page: Page): Promise<void> {
 export async function mockAuthenticatedApi(page: Page): Promise<void> {
 	await seedRefreshToken(page);
 
-	await page.route('**/api/auth/refresh', (route) =>
+	// ── Catch-all MUST be registered FIRST ──
+	// Playwright uses LIFO (last-registered = highest priority).
+	// First-registered = lowest priority = true fallback.
+	// Use regex anchored to ://host/api/ so we don't intercept Vite dev
+	// module requests like /src/lib/api/client.ts.
+	await page.route(/^https?:\/\/[^/]+\/api\//, (route) =>
+		route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
+	);
+
+	// ── Specific routes (registered after catch-all → higher priority) ──
+
+	await page.route(/^https?:\/\/[^/]+\/api\/auth\/refresh$/, (route) =>
 		route.fulfill({
 			status: 200,
 			contentType: 'application/json',
@@ -41,7 +60,7 @@ export async function mockAuthenticatedApi(page: Page): Promise<void> {
 		})
 	);
 
-	await page.route('**/api/setup/status', (route) =>
+	await page.route(/^https?:\/\/[^/]+\/api\/setup\/status/, (route) =>
 		route.fulfill({
 			status: 200,
 			contentType: 'application/json',
@@ -49,34 +68,44 @@ export async function mockAuthenticatedApi(page: Page): Promise<void> {
 		})
 	);
 
-	await page.route('**/api/threads', (route) => {
+	// Threads — paginated: app expects { content: [], totalPages, ... }
+	await page.route(/^https?:\/\/[^/]+\/api\/threads(\?|$)/, (route) => {
 		if (route.request().method() === 'GET') {
 			return route.fulfill({
 				status: 200,
 				contentType: 'application/json',
-				body: JSON.stringify([])
+				body: EMPTY_PAGE
 			});
 		}
 		return route.continue();
 	});
 
-	await page.route('**/api/models', (route) =>
+	await page.route(/^https?:\/\/[^/]+\/api\/models(\?|$)/, (route) =>
 		route.fulfill({
 			status: 200,
 			contentType: 'application/json',
 			body: JSON.stringify([
 				{
 					id: 'test-model-1',
-					name: 'Test Model',
-					provider: 'openai',
+					displayName: 'Test Model',
+					baseModelId: 'test-model',
+					providerConnectionId: null,
+					capabilities: 'chat',
 					contextWindow: 128000,
-					enabled: true
+					maxOutputTokens: 4096,
+					costTier: null,
+					iconBadge: null,
+					defaultModel: true,
+					pinned: false,
+					displayOrder: 0,
+					shortDescription: null,
+					longDescription: null
 				}
 			])
 		})
 	);
 
-	await page.route('**/api/preferences', (route) => {
+	await page.route(/^https?:\/\/[^/]+\/api\/preferences/, (route) => {
 		if (route.request().method() === 'GET') {
 			return route.fulfill({
 				status: 200,
@@ -92,15 +121,16 @@ export async function mockAuthenticatedApi(page: Page): Promise<void> {
 		return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
 	});
 
-	await page.route('**/api/projects', (route) =>
+	// Projects — paginated: app expects { content: [], totalPages, ... }
+	await page.route(/^https?:\/\/[^/]+\/api\/projects(\?|$)/, (route) =>
 		route.fulfill({
 			status: 200,
 			contentType: 'application/json',
-			body: JSON.stringify([])
+			body: EMPTY_PAGE
 		})
 	);
 
-	await page.route('**/api/auth/verify', (route) =>
+	await page.route(/^https?:\/\/[^/]+\/api\/auth\/verify/, (route) =>
 		route.fulfill({
 			status: 200,
 			contentType: 'application/json',
@@ -114,7 +144,7 @@ export async function mockAuthenticatedApi(page: Page): Promise<void> {
 	);
 
 	// SSE event stream — return empty and hold open
-	await page.route('**/api/events/**', (route) =>
+	await page.route(/^https?:\/\/[^/]+\/api\/events\//, (route) =>
 		route.fulfill({
 			status: 200,
 			contentType: 'text/event-stream',
@@ -122,7 +152,7 @@ export async function mockAuthenticatedApi(page: Page): Promise<void> {
 		})
 	);
 
-	await page.route('**/api/tasks/autocomplete/enabled', (route) =>
+	await page.route(/^https?:\/\/[^/]+\/api\/tasks\//, (route) =>
 		route.fulfill({
 			status: 200,
 			contentType: 'application/json',
@@ -130,7 +160,52 @@ export async function mockAuthenticatedApi(page: Page): Promise<void> {
 		})
 	);
 
-	await page.route('**/api/corpora/**', (route) =>
+	await page.route(/^https?:\/\/[^/]+\/api\/corpora\//, (route) =>
+		route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify([])
+		})
+	);
+
+	// User profile — required by settings page
+	await page.route(/^https?:\/\/[^/]+\/api\/user\/profile/, (route) => {
+		if (route.request().method() === 'GET') {
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					userId: 'e2e-user',
+					displayName: 'E2E User',
+					email: 'e2e@test.local',
+					avatarUrl: null,
+					mfaEnabled: false
+				})
+			});
+		}
+		return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+	});
+
+	// User sessions — required by settings account tab
+	await page.route(/^https?:\/\/[^/]+\/api\/user\/sessions/, (route) =>
+		route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify([])
+		})
+	);
+
+	// User API keys — required by settings API keys tab
+	await page.route(/^https?:\/\/[^/]+\/api\/user\/api-key/, (route) =>
+		route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify({ hasKey: false })
+		})
+	);
+
+	// User tool servers — required by settings tools tab
+	await page.route(/^https?:\/\/[^/]+\/api\/user\/tool-servers/, (route) =>
 		route.fulfill({
 			status: 200,
 			contentType: 'application/json',
@@ -139,9 +214,42 @@ export async function mockAuthenticatedApi(page: Page): Promise<void> {
 	);
 }
 
+/**
+ * Navigate to a route via SvelteKit client-side routing.
+ * Direct page.goto() to non-root routes fails with adapter-static's
+ * fallback: the SvelteKit client router replaces the URL with '/' during
+ * bootstrap from the shell HTML.
+ *
+ * Workaround: go to '/' first (which always works), wait for the app shell
+ * to render, inject a temporary anchor element, and use Playwright's real
+ * mouse click (trusted event) so SvelteKit's router intercepts it.
+ */
+export async function navigateTo(page: Page, path: string): Promise<void> {
+	if (path === '/') {
+		await page.goto('/');
+		return;
+	}
+	// Load root first — SvelteKit SPA initializes correctly at /
+	await page.goto('/');
+	await page.waitForSelector('.app-shell, main', { timeout: 10_000 });
+	// Inject a visible anchor and use Playwright's real click (trusted event)
+	// so SvelteKit's document-level click handler intercepts the navigation.
+	await page.evaluate((p) => {
+		const a = document.createElement('a');
+		a.href = p;
+		a.textContent = '__e2e_nav__';
+		a.id = '__e2e_nav_link';
+		a.style.cssText = 'position:fixed;top:0;left:0;z-index:99999;';
+		document.body.appendChild(a);
+	}, path);
+	await page.click('#__e2e_nav_link');
+	await page.evaluate(() => document.getElementById('__e2e_nav_link')?.remove());
+	await page.waitForURL(`**${path}`, { timeout: 5_000 });
+}
+
 /** Mock API for the unauthenticated state (no refresh token, setup not required). */
 export async function mockUnauthenticatedApi(page: Page): Promise<void> {
-	await page.route('**/api/setup/status', (route) =>
+	await page.route(/^https?:\/\/[^/]+\/api\/setup\/status/, (route) =>
 		route.fulfill({
 			status: 200,
 			contentType: 'application/json',
@@ -149,14 +257,14 @@ export async function mockUnauthenticatedApi(page: Page): Promise<void> {
 		})
 	);
 
-	await page.route('**/api/auth/refresh', (route) =>
+	await page.route(/^https?:\/\/[^/]+\/api\/auth\/refresh$/, (route) =>
 		route.fulfill({ status: 401, contentType: 'application/json', body: '{}' })
 	);
 }
 
 /** Mock API for the first-launch state where setup is required. */
 export async function mockSetupRequiredApi(page: Page): Promise<void> {
-	await page.route('**/api/setup/status', (route) =>
+	await page.route(/^https?:\/\/[^/]+\/api\/setup\/status/, (route) =>
 		route.fulfill({
 			status: 200,
 			contentType: 'application/json',
@@ -164,7 +272,7 @@ export async function mockSetupRequiredApi(page: Page): Promise<void> {
 		})
 	);
 
-	await page.route('**/api/auth/refresh', (route) =>
+	await page.route(/^https?:\/\/[^/]+\/api\/auth\/refresh$/, (route) =>
 		route.fulfill({ status: 401, contentType: 'application/json', body: '{}' })
 	);
 }
