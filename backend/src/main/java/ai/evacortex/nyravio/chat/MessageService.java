@@ -29,6 +29,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class MessageService {
@@ -134,7 +136,18 @@ public class MessageService {
                 saved.getId(), threadId, role, tenantId);
 
         if (role == MessageRole.USER || role == MessageRole.ASSISTANT) {
-            messageEmbeddingService.embedAsync(saved.getId(), tenantId);
+            String savedId = saved.getId();
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(
+                        new TransactionSynchronization() {
+                            @Override
+                            public void afterCommit() {
+                                messageEmbeddingService.embedAsync(savedId, tenantId);
+                            }
+                        });
+            } else {
+                messageEmbeddingService.embedAsync(savedId, tenantId);
+            }
         }
 
         return saved;
@@ -203,6 +216,7 @@ public class MessageService {
         message.setContent(newContent);
         message.setEdited(true);
         message.setEditCount(message.getEditCount() + 1);
+        message.setEmbedding(null);
         ChatMessage saved = messageRepository.save(message);
 
         auditService.record(AuditEntry.builder(tenantId,
@@ -216,6 +230,8 @@ public class MessageService {
 
         log.info("Message edited (id={}, threadId={}, version={}, tenant={})",
                 messageId, threadId, nextVersion, tenantId);
+
+        triggerReEmbed(saved.getId(), tenantId);
         return saved;
     }
 
@@ -251,6 +267,7 @@ public class MessageService {
         message.setContent(newContent);
         message.setEdited(true);
         message.setEditCount(message.getEditCount() + 1);
+        message.setEmbedding(null);
         ChatMessage saved = messageRepository.save(message);
 
         auditService.record(AuditEntry.builder(tenantId,
@@ -265,6 +282,8 @@ public class MessageService {
 
         log.info("Assistant message patched (id={}, threadId={}, version={}, tenant={})",
                 messageId, threadId, nextVersion, tenantId);
+
+        triggerReEmbed(saved.getId(), tenantId);
         return saved;
     }
 
@@ -327,6 +346,20 @@ public class MessageService {
             size = defaultSize;
         }
         return PageRequest.of(pageable.getPageNumber(), size);
+    }
+
+    private void triggerReEmbed(String messageId, String tenantId) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            messageEmbeddingService.reEmbedAsync(messageId, tenantId);
+                        }
+                    });
+        } else {
+            messageEmbeddingService.reEmbedAsync(messageId, tenantId);
+        }
     }
 
     private static String escapeJson(String value) {

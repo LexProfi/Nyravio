@@ -67,7 +67,7 @@ class HybridSearchServiceTest {
         service = new HybridSearchService(
                 keywordStrategy, vectorSearchService,
                 embeddingAdapterResolver, messageRepository,
-                props, snippetGenerator, threadRepository);
+                props, snippetGenerator, threadRepository, false);
     }
 
     @Test

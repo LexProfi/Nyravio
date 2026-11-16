@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.context;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.PipelineStage;
 import ai.evacortex.nyravio.llm.ProviderRoute;
+import ai.evacortex.nyravio.llm.StageCategory;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -40,7 +41,9 @@ public class ContextEnginePipelineStage implements PipelineStage {
     }
 
     @Override
-    public boolean required() { return properties.enabled(); }
+    public StageCategory category() {
+        return properties.enabled() ? StageCategory.REQUIRED : StageCategory.OPTIONAL;
+    }
 
     @Override
     public ChatCompletionRequest beforeModelDispatch(

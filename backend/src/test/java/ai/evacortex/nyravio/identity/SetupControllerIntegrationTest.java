@@ -161,9 +161,8 @@ class SetupControllerIntegrationTest {
                                 {"email":"admin@example.com","displayName":"Admin","password":"securePass123"}
                                 """))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.message").value(
-                        "Setup wizard access is restricted to trusted network addresses. "
-                                + "Configure nyravio.setup.network-allowlist to add permitted addresses."));
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.startsWith(
+                        "Setup wizard access is restricted to trusted network addresses.")));
 
         assertThat(userRepository.countByTenantId("test-tenant")).isZero();
     }

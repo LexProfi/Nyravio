@@ -80,7 +80,8 @@ public class V52__Chat_message_embeddings extends BaseJavaMigration {
         Savepoint sp = null;
         try {
             sp = conn.setSavepoint("pgvector_check_v52");
-            try (var rs = conn.createStatement().executeQuery(
+            try (Statement stmt = conn.createStatement();
+                 var rs = stmt.executeQuery(
                     "SELECT 1 FROM pg_extension WHERE extname = 'vector'")) {
                 boolean exists = rs.next();
                 conn.releaseSavepoint(sp);

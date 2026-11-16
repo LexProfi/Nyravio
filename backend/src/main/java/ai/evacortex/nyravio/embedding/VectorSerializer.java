@@ -75,6 +75,9 @@ public final class VectorSerializer {
      * string without null handling (throws on null input).
      */
     public static String toPgvectorLiteral(float[] vector) {
+        if (vector == null) {
+            throw new IllegalArgumentException("Vector must not be null");
+        }
         return serialize(vector);
     }
 

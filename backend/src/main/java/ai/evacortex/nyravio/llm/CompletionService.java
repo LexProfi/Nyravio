@@ -21,6 +21,7 @@ import ai.evacortex.nyravio.model.ModelNotFoundException;
 import ai.evacortex.nyravio.model.ModelService;
 import ai.evacortex.nyravio.model.ModelRepository;
 import ai.evacortex.nyravio.model.RegisteredModel;
+import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.io.IOException;
 import java.io.InputStream;
@@ -59,6 +60,7 @@ public class CompletionService {
     private final AgentOrchestrationConfig agentConfig;
     private final ModelRepository modelRepository;
     private final ModelService modelService;
+    private final OutboundEndpointValidator endpointValidator;
     private final HttpClient httpClient;
 
     @Autowired
@@ -71,7 +73,8 @@ public class CompletionService {
                              AgentTaskOrchestrator agentOrchestrator,
                              AgentOrchestrationConfig agentConfig,
                              ModelRepository modelRepository,
-                             ModelService modelService) {
+                             ModelService modelService,
+                             OutboundEndpointValidator endpointValidator) {
         this.catalogueService = catalogueService;
         this.router = router;
         this.adapters = adapterList != null
@@ -85,6 +88,7 @@ public class CompletionService {
         this.agentConfig = agentConfig;
         this.modelRepository = modelRepository;
         this.modelService = modelService;
+        this.endpointValidator = endpointValidator;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NEVER)
@@ -105,7 +109,11 @@ public class CompletionService {
                              ModelRepository modelRepository) {
         this(catalogueService, router, adapterList, authenticator,
                 pipeline, orchestrator, agentOrchestrator, agentConfig,
-                modelRepository, (ModelService) null);
+                modelRepository, null, null,
+                HttpClient.newBuilder()
+                        .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
+                        .followRedirects(HttpClient.Redirect.NEVER)
+                        .build());
     }
 
     CompletionService(ProviderCatalogueService catalogueService,
@@ -117,6 +125,23 @@ public class CompletionService {
                       AgentTaskOrchestrator agentOrchestrator,
                       AgentOrchestrationConfig agentConfig,
                       ModelRepository modelRepository,
+                      HttpClient httpClient) {
+        this(catalogueService, router, adapterList, authenticator,
+                pipeline, orchestrator, agentOrchestrator, agentConfig,
+                modelRepository, null, null, httpClient);
+    }
+
+    CompletionService(ProviderCatalogueService catalogueService,
+                      LlmRouter router,
+                      List<LlmAdapter> adapterList,
+                      ProviderAuthenticator authenticator,
+                      PromptPipeline pipeline,
+                      ToolLoopOrchestrator orchestrator,
+                      AgentTaskOrchestrator agentOrchestrator,
+                      AgentOrchestrationConfig agentConfig,
+                      ModelRepository modelRepository,
+                      ModelService modelService,
+                      OutboundEndpointValidator endpointValidator,
                       HttpClient httpClient) {
         this.catalogueService = catalogueService;
         this.router = router;
@@ -130,7 +155,8 @@ public class CompletionService {
         this.agentOrchestrator = agentOrchestrator;
         this.agentConfig = agentConfig;
         this.modelRepository = modelRepository;
-        this.modelService = null;
+        this.modelService = modelService;
+        this.endpointValidator = endpointValidator;
         this.httpClient = httpClient;
         log.info("CompletionService initialized with {} adapter(s): {}",
                 adapters.size(), adapters.keySet());
@@ -189,6 +215,16 @@ public class CompletionService {
                 String endpoint = adapter.resolveEndpoint(route, validated);
                 String url = route.connection().baseUrl() + endpoint;
 
+                // Defence in depth: re-validate the provider URL at request
+                // time. Admin-configured URLs are validated on save, but DNS
+                // records may change between configuration and use.
+                // LOCAL providers (Ollama, etc.) may use private-network addresses.
+                if (endpointValidator != null) {
+                    boolean allowPrivate =
+                            route.connection().providerType() == ProviderType.LOCAL;
+                    endpointValidator.validate(url, allowPrivate);
+                }
+
                 Duration readTimeout = resolveReadTimeout(route.connection());
                 HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
                         .uri(URI.create(url))
@@ -231,6 +267,15 @@ public class CompletionService {
                 return Flux.just(new StreamEvent.FinishEvent(
                         FinishReason.ERROR,
                         "A required pipeline stage failed"));
+            } catch (IllegalArgumentException e) {
+                // Outbound endpoint validation failure — SSRF protection.
+                log.warn("Outbound endpoint blocked for {} connection {}: {}",
+                        route.connection().providerType(),
+                        route.connection().connectionIndex(),
+                        e.getMessage());
+                return Flux.just(new StreamEvent.FinishEvent(
+                        FinishReason.ERROR,
+                        "Provider endpoint is not reachable"));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 log.warn("Provider dispatch interrupted for {} connection {}",

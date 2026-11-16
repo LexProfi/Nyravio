@@ -151,6 +151,69 @@ class TokenEstimatorTest {
     }
 
     @Nested
+    class ContentAwareEstimation {
+
+        @Test
+        void russianTextEstimatesMoreTokens() {
+            // Cyrillic text should produce more tokens than same-length English.
+            String russian = "Привет мир, это тестовое сообщение на русском языке.";
+            String english = "Hello world, this is a test message in English language.";
+            int russianTokens = TokenEstimator.estimate(russian);
+            int englishTokens = TokenEstimator.estimate(english);
+            // Russian text needs more tokens for the same semantic content.
+            assertThat(russianTokens).isGreaterThan(englishTokens);
+        }
+
+        @Test
+        void chineseTextEstimatesMoreTokens() {
+            String chinese = "你好世界这是一条测试消息用中文写的";
+            String english = "Hello world test message in English";
+            // Similar char length but CJK should estimate more tokens.
+            int chineseTokens = TokenEstimator.estimate(chinese);
+            int englishTokens = TokenEstimator.estimate(english);
+            assertThat(chineseTokens).isGreaterThan(englishTokens);
+        }
+
+        @Test
+        void codeTextEstimatesMoreTokens() {
+            String code = "if (x == 0) { return []; } else { a = b[i]; }";
+            String prose = "The quick brown fox jumps over the lazy dog now";
+            int codeTokens = TokenEstimator.estimate(code);
+            int proseTokens = TokenEstimator.estimate(prose);
+            // Code with many brackets/symbols should estimate more tokens.
+            assertThat(codeTokens).isGreaterThan(proseTokens);
+        }
+
+        @Test
+        void englishProseContentFactorIsOne() {
+            // Pure ASCII prose should have factor 1.0.
+            double factor = TokenEstimator.detectContentFactor(
+                    "The quick brown fox jumps over the lazy dog");
+            assertThat(factor).isEqualTo(1.0);
+        }
+
+        @Test
+        void dominantCyrillicReducesFactor() {
+            // Mostly Cyrillic text should get a factor < 1.0.
+            double factor = TokenEstimator.detectContentFactor(
+                    "Это полностью русский текст без единого слова на английском");
+            assertThat(factor).isLessThan(1.0);
+        }
+
+        @Test
+        void dominantCjkReducesFactor() {
+            double factor = TokenEstimator.detectContentFactor(
+                    "你好世界这是一条完全用中文写的测试消息");
+            assertThat(factor).isLessThan(1.0);
+        }
+
+        @Test
+        void emptyStringContentFactorIsOne() {
+            assertThat(TokenEstimator.detectContentFactor("")).isEqualTo(1.0);
+        }
+    }
+
+    @Nested
     class DetectProvider {
 
         @Test

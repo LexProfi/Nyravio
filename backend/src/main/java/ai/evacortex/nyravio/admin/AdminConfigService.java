@@ -276,25 +276,56 @@ public class AdminConfigService {
     }
 
     public JsonNode maskSecretFields(String configKey, JsonNode node) {
-        Set<String> secretPaths = encryption.getSecretFieldPaths();
-        if (secretPaths.isEmpty() || !node.isObject()) {
+        if (node == null || node.isNull()) {
             return node;
         }
+        // Defence in depth: mask registered secret fields AND any encrypted values
+        // that might be exposed through the generic admin config API.
+        if (node.isObject()) {
+            return maskObjectFields(configKey, (ObjectNode) node);
+        }
+        if (node.isArray()) {
+            return maskArrayElements(configKey, node);
+        }
+        return node;
+    }
+
+    private ObjectNode maskObjectFields(String configKey, ObjectNode node) {
+        Set<String> secretPaths = encryption.getSecretFieldPaths();
         ObjectNode result = (ObjectNode) node.deepCopy();
-        for (String path : secretPaths) {
-            if (!path.startsWith(configKey + ".")) {
-                continue;
-            }
-            String fieldName = path.substring(configKey.length() + 1);
-            JsonNode fieldNode = result.get(fieldName);
-            if (fieldNode != null && fieldNode.isString()) {
+        for (Map.Entry<String, JsonNode> field : result.properties()) {
+            String fieldName = field.getKey();
+            JsonNode fieldNode = field.getValue();
+            String fullPath = configKey + "." + fieldName;
+
+            if (fieldNode.isString()) {
                 String value = fieldNode.asString();
                 if (value != null && !value.isBlank()) {
-                    result.put(fieldName, SECRET_MASK);
+                    // Mask if registered as secret or if already encrypted
+                    if (secretPaths.contains(fullPath)
+                            || encryption.isEncrypted(value)) {
+                        result.put(fieldName, SECRET_MASK);
+                    }
                 }
+            } else if (fieldNode.isObject()) {
+                result.set(fieldName, maskObjectFields(fullPath, (ObjectNode) fieldNode));
+            } else if (fieldNode.isArray()) {
+                result.set(fieldName, maskArrayElements(fullPath, fieldNode));
             }
         }
         return result;
+    }
+
+    private JsonNode maskArrayElements(String configKey, JsonNode arrayNode) {
+        var resultArray = objectMapper.createArrayNode();
+        for (JsonNode element : arrayNode) {
+            if (element.isObject()) {
+                resultArray.add(maskObjectFields(configKey, (ObjectNode) element));
+            } else {
+                resultArray.add(element.deepCopy());
+            }
+        }
+        return resultArray;
     }
 
     public String decryptField(String value) {

@@ -12,5 +12,17 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+import { authService } from '#lib/auth/service.svelte.ts';
+import type { LayoutLoad } from './$types';
+
 export const prerender = false;
 export const ssr = false;
+
+let initPromise: Promise<void> | null = null;
+
+export const load: LayoutLoad = async () => {
+	if (!initPromise) {
+		initPromise = authService.initialize();
+	}
+	await initPromise;
+};

@@ -48,32 +48,33 @@ public class PromptPipeline {
             ChatCompletionRequest request, ProviderRoute route) {
         ChatCompletionRequest current = request;
         for (PipelineStage stage : stages) {
+            StageCategory cat = stage.category();
             try {
                 ChatCompletionRequest result =
                         stage.preDispatch(current, route);
                 if (result == null) {
-                    if (stage.required()) {
+                    if (cat.isFailClosed()) {
                         throw new IllegalStateException("Required pipeline stage returned null: "
                                 + stage.getClass().getSimpleName());
                     }
-                    log.warn("Pipeline stage {} (priority {}) returned "
+                    log.warn("Pipeline stage {} (priority {}, {}) returned "
                                     + "null, skipping",
                             stage.getClass().getSimpleName(),
-                            stage.priority());
+                            stage.priority(), cat);
                     continue;
                 }
                 current = result;
             } catch (IllegalStateException e) {
                 throw e;
             } catch (Exception e) {
-                if (stage.required()) {
+                if (cat.isFailClosed()) {
                     throw new IllegalStateException("Required pipeline stage failed: "
                             + stage.getClass().getSimpleName(), e);
                 }
-                log.warn("Pipeline stage {} (priority {}) threw, "
+                log.warn("Pipeline stage {} (priority {}, {}) threw, "
                                 + "skipping",
                         stage.getClass().getSimpleName(),
-                        stage.priority(), e);
+                        stage.priority(), cat, e);
             }
         }
         return current;
@@ -83,7 +84,7 @@ public class PromptPipeline {
             ChatCompletionRequest request, ProviderRoute route) {
         ChatCompletionRequest current = request;
         for (PipelineStage stage : stages) {
-            if (stage.required()) {
+            if (stage.category().isFailClosed()) {
                 try {
                     ChatCompletionRequest next =
                             stage.beforeModelDispatch(current, route);
@@ -116,26 +117,39 @@ public class PromptPipeline {
             }
             StreamEvent current = event;
             for (PipelineStage stage : stages) {
+                StageCategory cat = stage.category();
                 try {
                     Optional<StreamEvent> result =
                             stage.perChunk(current);
                     if (result.isEmpty()) {
+                        if (cat == StageCategory.SAFETY) {
+                            // A SAFETY stage blocking content means the
+                            // stream must not continue — already-sent SSE
+                            // fragments cannot be recalled.
+                            log.warn("Safety stage {} blocked content, "
+                                            + "aborting stream",
+                                    stage.getClass().getSimpleName());
+                            aborted.set(true);
+                            return Flux.just(new StreamEvent.FinishEvent(
+                                    FinishReason.ERROR,
+                                    "Content blocked by safety policy"));
+                        }
                         return Flux.empty();
                     }
                     current = result.get();
                 } catch (Exception e) {
-                    if (stage.required()) {
-                        log.error("Required pipeline stage {} perChunk "
+                    if (cat.isFailClosed()) {
+                        log.error("{} pipeline stage {} perChunk "
                                         + "failed, aborting stream",
-                                stage.getClass().getSimpleName(), e);
+                                cat, stage.getClass().getSimpleName(), e);
                         aborted.set(true);
                         return Flux.just(new StreamEvent.FinishEvent(
                                 FinishReason.ERROR,
                                 "Required pipeline stage failed"));
                     }
-                    log.warn("Pipeline stage {} perChunk threw, "
+                    log.warn("Pipeline stage {} ({}) perChunk threw, "
                                     + "passing through",
-                            stage.getClass().getSimpleName(), e);
+                            stage.getClass().getSimpleName(), cat, e);
                 }
             }
             return Flux.just(current);

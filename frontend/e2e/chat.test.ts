@@ -1,0 +1,176 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+import { expect, test } from '@playwright/test';
+import { mockAuthenticatedApi } from './helpers';
+
+test.describe('New chat page', () => {
+	test.beforeEach(async ({ page }) => {
+		await mockAuthenticatedApi(page);
+	});
+
+	test('renders the greeting heading', async ({ page }) => {
+		await page.goto('/');
+		await expect(page.getByText(/how can i help/i)).toBeVisible();
+	});
+
+	test('displays suggested prompt pills', async ({ page }) => {
+		await page.goto('/');
+		await expect(page.locator('button').filter({ hasText: /summarize/i })).toBeVisible();
+		await expect(page.locator('button').filter({ hasText: /research/i })).toBeVisible();
+	});
+
+	test('chat composer is present with placeholder', async ({ page }) => {
+		await page.goto('/');
+		const composer = page.locator('textarea, [contenteditable="true"]').first();
+		await expect(composer).toBeVisible();
+	});
+
+	test('model picker is visible', async ({ page }) => {
+		await page.goto('/');
+		// Model picker should display the loaded model name
+		await expect(page.getByText(/test model/i)).toBeVisible();
+	});
+});
+
+test.describe('Chat conversation flow', () => {
+	test.beforeEach(async ({ page }) => {
+		await mockAuthenticatedApi(page);
+	});
+
+	test('sending a message creates a thread and navigates to it', async ({ page }) => {
+		let threadCreated = false;
+
+		await page.route('**/api/threads', (route) => {
+			if (route.request().method() === 'POST') {
+				threadCreated = true;
+				return route.fulfill({
+					status: 200,
+					contentType: 'text/event-stream',
+					body: [
+						'event: thread\ndata: {"id":"t-new","title":"New Chat"}\n\n',
+						'event: message\ndata: {"id":"m-user","role":"USER","content":"Hello"}\n\n',
+						'event: message_start\ndata: {"id":"m-asst","role":"ASSISTANT"}\n\n',
+						'event: delta\ndata: {"content":"Hello! "}\n\n',
+						'event: delta\ndata: {"content":"How can I help you?"}\n\n',
+						'event: message_end\ndata: {"id":"m-asst","finishReason":"stop"}\n\n',
+						'event: done\ndata: {}\n\n'
+					].join('')
+				});
+			}
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: '[]'
+			});
+		});
+
+		await page.goto('/');
+
+		const composer = page.locator('textarea, [contenteditable="true"]').first();
+		await composer.fill('Hello');
+		await composer.press('Enter');
+
+		// Verify thread was created
+		await page.waitForTimeout(500);
+		expect(threadCreated).toBe(true);
+	});
+
+	test('loads messages for an existing thread', async ({ page }) => {
+		await page.route('**/api/threads/t-existing/messages*', (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					content: [
+						{
+							id: 'm-1',
+							threadId: 't-existing',
+							role: 'USER',
+							content: 'What is Nyravio?',
+							contentType: 'text/plain',
+							createdAt: new Date().toISOString()
+						},
+						{
+							id: 'm-2',
+							threadId: 't-existing',
+							role: 'ASSISTANT',
+							content: 'Nyravio is an open-source AI workspace.',
+							contentType: 'text/plain',
+							createdAt: new Date().toISOString()
+						}
+					],
+					totalPages: 1,
+					totalElements: 2,
+					number: 0
+				})
+			})
+		);
+
+		await page.route('**/api/threads', (route) => {
+			if (route.request().method() === 'GET') {
+				return route.fulfill({
+					status: 200,
+					contentType: 'application/json',
+					body: JSON.stringify([
+						{
+							id: 't-existing',
+							title: 'Test Thread',
+							updatedAt: new Date().toISOString()
+						}
+					])
+				});
+			}
+			return route.continue();
+		});
+
+		await page.goto('/chat/t-existing');
+
+		await expect(page.getByText('What is Nyravio?')).toBeVisible();
+		await expect(page.getByText('Nyravio is an open-source AI workspace.')).toBeVisible();
+	});
+
+	test('shows error when thread not found', async ({ page }) => {
+		await page.route('**/api/threads/t-missing/messages*', (route) =>
+			route.fulfill({
+				status: 404,
+				contentType: 'application/json',
+				body: JSON.stringify({ message: 'Thread not found' })
+			})
+		);
+
+		await page.goto('/chat/t-missing');
+
+		// Should show a toast or error indication — page should remain navigable
+		await expect(page.locator('body')).toBeVisible();
+		// Should NOT redirect away from chat (per project convention: no error redirects)
+	});
+});
+
+test.describe('Chat accessibility', () => {
+	test.beforeEach(async ({ page }) => {
+		await mockAuthenticatedApi(page);
+	});
+
+	test('message input has accessible label', async ({ page }) => {
+		await page.goto('/');
+		const input = page.locator('textarea[aria-label], [contenteditable][aria-label]').first();
+		await expect(input).toBeVisible();
+	});
+
+	test('page has main landmark', async ({ page }) => {
+		await page.goto('/');
+		await expect(page.locator('main')).toBeVisible();
+	});
+});

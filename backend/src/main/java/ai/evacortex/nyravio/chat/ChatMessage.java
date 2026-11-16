@@ -82,7 +82,7 @@ public class ChatMessage {
     @Column(name = "edit_count", nullable = false)
     private int editCount;
 
-    @Column(columnDefinition = "TEXT")
+    @Column(name = "embedding", columnDefinition = "TEXT")
     private String embedding;
 
     @Column(name = "created_at", nullable = false)

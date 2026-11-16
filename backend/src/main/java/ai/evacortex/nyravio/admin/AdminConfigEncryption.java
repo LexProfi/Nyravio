@@ -72,6 +72,9 @@ public class AdminConfigEncryption {
     @PostConstruct
     void registerBuiltInSecretFields() {
         registerSecretField("web_search.credential");
+        registerSecretField("embedding.credential");
+        registerSecretField("speech_to_text.credential");
+        registerSecretField("image_generation.credential");
     }
 
     public void registerSecretField(String fieldPath) {

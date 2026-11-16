@@ -23,7 +23,25 @@ public interface PipelineStage {
     ChatCompletionRequest preDispatch(ChatCompletionRequest request,
                                       ProviderRoute route);
 
-    /** Fail closed when a mandatory context or safety stage fails. */
+    /**
+     * Stage classification that determines failure semantics.
+     *
+     * <p>Override this to declare the stage's error-handling contract:
+     * <ul>
+     *   <li>{@link StageCategory#OPTIONAL} — default; failure is logged, pipeline continues.</li>
+     *   <li>{@link StageCategory#REQUIRED} — failure stops the pipeline.</li>
+     *   <li>{@link StageCategory#SAFETY} — failure stops the pipeline; an empty
+     *       {@code perChunk} result aborts the stream entirely.</li>
+     *   <li>{@link StageCategory#TRANSFORM} — pure transformation; failure continues.</li>
+     * </ul>
+     */
+    default StageCategory category() {
+        // Backward-compatible: stages that override required() still work.
+        return required() ? StageCategory.REQUIRED : StageCategory.OPTIONAL;
+    }
+
+    /** @deprecated Use {@link #category()} instead. Retained for backward compatibility. */
+    @Deprecated(forRemoval = true)
     default boolean required() { return false; }
 
     /** Final validation before each provider dispatch, including tool continuations. */

@@ -676,6 +676,258 @@ class PromptPipelineTest {
                 .verifyComplete();
     }
 
+    // --- StageCategory.SAFETY tests ---
+
+    @Test
+    void safetyStageBlockingPerChunkAbortsStreamWithError() {
+        PipelineStage safetyFilter = new PipelineStage() {
+            private int callCount = 0;
+
+            @Override
+            public int priority() { return 1; }
+
+            @Override
+            public StageCategory category() { return StageCategory.SAFETY; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+
+            @Override
+            public Optional<StreamEvent> perChunk(StreamEvent event) {
+                callCount++;
+                if (callCount >= 2) {
+                    return Optional.empty(); // block second chunk
+                }
+                return Optional.of(event);
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(List.of(safetyFilter));
+        Flux<StreamEvent> stream = Flux.just(
+                new StreamEvent.ContentDelta("Safe"),
+                new StreamEvent.ContentDelta("Blocked"),
+                new StreamEvent.ContentDelta("Never"));
+
+        StepVerifier.create(pipeline.wrapStream(stream))
+                .expectNext(new StreamEvent.ContentDelta("Safe"))
+                .expectNextMatches(event ->
+                        event instanceof StreamEvent.FinishEvent fe
+                                && fe.reason() == FinishReason.ERROR
+                                && fe.errorDetail().contains("Content blocked by safety policy"))
+                .verifyComplete();
+    }
+
+    @Test
+    void safetyStageExceptionAbortsStreamLikeRequired() {
+        PipelineStage safetyStage = new PipelineStage() {
+            @Override
+            public int priority() { return 1; }
+
+            @Override
+            public StageCategory category() { return StageCategory.SAFETY; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+
+            @Override
+            public Optional<StreamEvent> perChunk(StreamEvent event) {
+                throw new RuntimeException("safety check error");
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(List.of(safetyStage));
+        Flux<StreamEvent> stream = Flux.just(
+                new StreamEvent.ContentDelta("Hello"));
+
+        StepVerifier.create(pipeline.wrapStream(stream))
+                .expectNextMatches(event ->
+                        event instanceof StreamEvent.FinishEvent fe
+                                && fe.reason() == FinishReason.ERROR
+                                && fe.errorDetail().contains("Required pipeline stage failed"))
+                .verifyComplete();
+    }
+
+    @Test
+    void safetyStagePreDispatchFailureThrows() {
+        PipelineStage safetyStage = new PipelineStage() {
+            @Override
+            public int priority() { return 1; }
+
+            @Override
+            public StageCategory category() { return StageCategory.SAFETY; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                throw new RuntimeException("safety pre-dispatch failure");
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(List.of(safetyStage));
+        assertThatThrownBy(() ->
+                pipeline.applyPreDispatch(minimalRequest("m"), testRoute()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Required pipeline stage failed");
+    }
+
+    @Test
+    void safetyStagePreDispatchNullThrows() {
+        PipelineStage safetyStage = new PipelineStage() {
+            @Override
+            public int priority() { return 1; }
+
+            @Override
+            public StageCategory category() { return StageCategory.SAFETY; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return null;
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(List.of(safetyStage));
+        assertThatThrownBy(() ->
+                pipeline.applyPreDispatch(minimalRequest("m"), testRoute()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("returned null");
+    }
+
+    @Test
+    void safetyStageBlockSuppressesAllSubsequentEvents() {
+        PipelineStage safetyBlock = new PipelineStage() {
+            @Override
+            public int priority() { return 1; }
+
+            @Override
+            public StageCategory category() { return StageCategory.SAFETY; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+
+            @Override
+            public Optional<StreamEvent> perChunk(StreamEvent event) {
+                return Optional.empty();
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(List.of(safetyBlock));
+        Flux<StreamEvent> stream = Flux.just(
+                new StreamEvent.ContentDelta("First"),
+                new StreamEvent.ContentDelta("Second"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        StepVerifier.create(pipeline.wrapStream(stream))
+                .expectNextMatches(event ->
+                        event instanceof StreamEvent.FinishEvent fe
+                                && fe.reason() == FinishReason.ERROR)
+                .verifyComplete();
+    }
+
+    @Test
+    void safetyStagePassesValidatesFinalRequest() {
+        PipelineStage safetyStage = new PipelineStage() {
+            @Override
+            public int priority() { return 1; }
+
+            @Override
+            public StageCategory category() { return StageCategory.SAFETY; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+
+            @Override
+            public ChatCompletionRequest beforeModelDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                throw new RuntimeException("safety validation failed");
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(List.of(safetyStage));
+        assertThatThrownBy(() ->
+                pipeline.validateFinalRequest(minimalRequest("m"), testRoute()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Required validation stage failed");
+    }
+
+    @Test
+    void categoryBackwardCompatibleWithRequired() {
+        PipelineStage legacyRequired = new PipelineStage() {
+            @Override
+            public int priority() { return 1; }
+
+            @SuppressWarnings("deprecation")
+            @Override
+            public boolean required() { return true; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                throw new RuntimeException("legacy failure");
+            }
+        };
+
+        assertThat(legacyRequired.category()).isEqualTo(StageCategory.REQUIRED);
+
+        PromptPipeline pipeline = new PromptPipeline(List.of(legacyRequired));
+        assertThatThrownBy(() ->
+                pipeline.applyPreDispatch(minimalRequest("m"), testRoute()))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void transformStageContinuesOnFailure() {
+        PipelineStage transformStage = new PipelineStage() {
+            @Override
+            public int priority() { return 1; }
+
+            @Override
+            public StageCategory category() { return StageCategory.TRANSFORM; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                throw new RuntimeException("transform error");
+            }
+        };
+
+        PipelineStage normalStage = new PipelineStage() {
+            @Override
+            public int priority() { return 10; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return new ChatCompletionRequest(
+                        "after-transform",
+                        request.messages(), request.streaming(),
+                        request.samplingParameters(), request.maxOutputTokens(),
+                        request.tools(), request.responseFormat(),
+                        request.thinkingBudget(), request.routingHints(),
+                        request.metadata(), request.auxiliaryFields());
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(
+                List.of(transformStage, normalStage));
+        ChatCompletionRequest result =
+                pipeline.applyPreDispatch(minimalRequest("m"), testRoute());
+
+        assertThat(result.modelIdentifier()).isEqualTo("after-transform");
+    }
+
     private static ChatCompletionRequest minimalRequest(String model) {
         return new ChatCompletionRequest(
                 model,

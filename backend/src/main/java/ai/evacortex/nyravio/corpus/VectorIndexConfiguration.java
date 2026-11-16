@@ -15,6 +15,9 @@
 package ai.evacortex.nyravio.corpus;
 
 import ai.evacortex.nyravio.embedding.EmbeddingProperties;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -44,6 +47,7 @@ class VectorIndexConfiguration {
                             EmbeddingProperties embeddingProperties) {
         if (isPgvectorAvailable(dataSource)) {
             log.info("Vector index: pgvector (PostgreSQL native)");
+            validatePgvectorColumnDimensions(dataSource, embeddingProperties.dimensions());
             return new PgvectorVectorIndex(documentChunkRepository);
         }
         log.info("Vector index: embedded (JVector in-process ANN, {} dimensions)",
@@ -57,6 +61,13 @@ class VectorIndexConfiguration {
         VectorIndex index = event.getApplicationContext().getBean(VectorIndex.class);
         if (index instanceof EmbeddedVectorIndex embedded) {
             embedded.initialize();
+            try {
+                MeterRegistry registry = event.getApplicationContext()
+                        .getBean(MeterRegistry.class);
+                embedded.registerMetrics(registry);
+            } catch (Exception e) {
+                log.debug("MeterRegistry not available, skipping vector index metrics");
+            }
         }
     }
 
@@ -68,13 +79,45 @@ class VectorIndexConfiguration {
         }
     }
 
+    /**
+     * Checks that the pgvector column dimension in chat_messages matches
+     * the configured EmbeddingProperties.dimensions(). A mismatch means
+     * the migration ran with a different dimension than the current config,
+     * which will cause silent insert failures or truncation.
+     */
+    private static void validatePgvectorColumnDimensions(DataSource dataSource,
+                                                          int configuredDimensions) {
+        try (var conn = dataSource.getConnection();
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(
+                     "SELECT atttypmod FROM pg_attribute a "
+                     + "JOIN pg_class c ON a.attrelid = c.oid "
+                     + "WHERE c.relname = 'chat_messages' "
+                     + "AND a.attname = 'embedding' "
+                     + "AND a.atttypmod > 0")) {
+            if (rs.next()) {
+                int columnDimensions = rs.getInt(1);
+                if (columnDimensions != configuredDimensions) {
+                    log.error("DIMENSION MISMATCH: pgvector column chat_messages.embedding "
+                            + "has {} dimensions but nyravio.embedding.dimensions is configured "
+                            + "as {}. Embedding inserts will fail. Either re-run the migration "
+                            + "or update the configuration to match.",
+                            columnDimensions, configuredDimensions);
+                }
+            }
+        } catch (Exception e) {
+            log.debug("Could not validate pgvector column dimensions: {}", e.getMessage());
+        }
+    }
+
     private static boolean isPgvectorAvailable(DataSource dataSource) {
         try (var conn = dataSource.getConnection()) {
             String productName = conn.getMetaData().getDatabaseProductName();
             if (productName == null || !productName.contains("PostgreSQL")) {
                 return false;
             }
-            try (var rs = conn.createStatement().executeQuery(
+            try (var stmt = conn.createStatement();
+                 var rs = stmt.executeQuery(
                     "SELECT 1 FROM pg_extension WHERE extname = 'vector'")) {
                 return rs.next();
             }

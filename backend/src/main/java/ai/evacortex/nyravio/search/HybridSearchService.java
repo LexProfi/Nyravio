@@ -23,6 +23,7 @@ import ai.evacortex.nyravio.embedding.VectorSerializer;
 import ai.evacortex.nyravio.search.KeywordSearchStrategy.KeywordHit;
 import ai.evacortex.nyravio.search.RankFusion.FusedResult;
 import ai.evacortex.nyravio.search.RankFusion.SemanticHit;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -30,19 +31,20 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-public class HybridSearchService {
+public class HybridSearchService implements DisposableBean {
 
     private static final Logger log = LoggerFactory.getLogger(HybridSearchService.class);
 
-    private static final ExecutorService SEARCH_EXECUTOR =
-            Executors.newVirtualThreadPerTaskExecutor();
-
+    private final ExecutorService searchExecutor;
     private final KeywordSearchStrategy keywordStrategy;
     private final VectorSearchService vectorSearchService;
     private final EmbeddingAdapterResolver embeddingAdapterResolver;
@@ -50,6 +52,21 @@ public class HybridSearchService {
     private final HybridSearchProperties properties;
     private final SnippetGenerator snippetGenerator;
     private final ThreadRepository threadRepository;
+    private final boolean pgvectorNativeQueryEnabled;
+
+    @Autowired
+    HybridSearchService(KeywordSearchStrategy keywordStrategy,
+                        VectorSearchService vectorSearchService,
+                        EmbeddingAdapterResolver embeddingAdapterResolver,
+                        MessageRepository messageRepository,
+                        HybridSearchProperties properties,
+                        SnippetGenerator snippetGenerator,
+                        ThreadRepository threadRepository,
+                        DataSource dataSource) {
+        this(keywordStrategy, vectorSearchService, embeddingAdapterResolver,
+                messageRepository, properties, snippetGenerator, threadRepository,
+                detectPgvector(dataSource));
+    }
 
     HybridSearchService(KeywordSearchStrategy keywordStrategy,
                         VectorSearchService vectorSearchService,
@@ -57,7 +74,8 @@ public class HybridSearchService {
                         MessageRepository messageRepository,
                         HybridSearchProperties properties,
                         SnippetGenerator snippetGenerator,
-                        ThreadRepository threadRepository) {
+                        ThreadRepository threadRepository,
+                        boolean pgvectorNativeQueryEnabled) {
         this.keywordStrategy = keywordStrategy;
         this.vectorSearchService = vectorSearchService;
         this.embeddingAdapterResolver = embeddingAdapterResolver;
@@ -65,6 +83,13 @@ public class HybridSearchService {
         this.properties = properties;
         this.snippetGenerator = snippetGenerator;
         this.threadRepository = threadRepository;
+        this.pgvectorNativeQueryEnabled = pgvectorNativeQueryEnabled;
+        this.searchExecutor = Executors.newVirtualThreadPerTaskExecutor();
+    }
+
+    @Override
+    public void destroy() {
+        searchExecutor.close();
     }
 
     @Transactional(readOnly = true)
@@ -79,14 +104,14 @@ public class HybridSearchService {
         }
 
         int effectiveLimit = normalizeLimit(limit);
-        int keywordFetchLimit = effectiveLimit * properties.keywordFetchMultiplier();
+        int fetchLimit = effectiveLimit * properties.keywordFetchMultiplier();
         int timeout = properties.perPathTimeoutSeconds();
 
         List<KeywordHit> keywordHits = runKeywordPath(
-                tenantId, userId, trimmed, projectId, keywordFetchLimit, timeout);
+                tenantId, userId, trimmed, projectId, fetchLimit, timeout);
 
         List<SemanticHit> semanticHits = runSemanticPath(
-                tenantId, userId, trimmed, timeout);
+                tenantId, userId, trimmed, fetchLimit, timeout);
 
         List<FusedResult> fused = RankFusion.fuse(
                 keywordHits, semanticHits, properties.fusionOffsetConstant());
@@ -156,7 +181,7 @@ public class HybridSearchService {
             return CompletableFuture.supplyAsync(
                     () -> keywordStrategy.searchConversations(
                             tenantId, userId, query, projectId, limit),
-                    SEARCH_EXECUTOR)
+                    searchExecutor)
                     .orTimeout(timeoutSeconds, TimeUnit.SECONDS)
                     .join();
         } catch (Exception e) {
@@ -166,16 +191,19 @@ public class HybridSearchService {
     }
 
     private List<SemanticHit> runSemanticPath(String tenantId, String userId,
-                                              String query, int timeoutSeconds) {
+                                              String query, int maxResults,
+                                              int timeoutSeconds) {
         if (!properties.hybridModeEnabled()
+                || !pgvectorNativeQueryEnabled
                 || !vectorSearchService.isAvailable(tenantId)) {
             return List.of();
         }
 
         try {
             return CompletableFuture.supplyAsync(
-                    () -> executeSemanticSearch(tenantId, userId, query),
-                    SEARCH_EXECUTOR)
+                    () -> executeSemanticSearch(tenantId, userId,
+                            query, maxResults),
+                    searchExecutor)
                     .orTimeout(timeoutSeconds, TimeUnit.SECONDS)
                     .join();
         } catch (Exception e) {
@@ -186,7 +214,8 @@ public class HybridSearchService {
 
     private List<SemanticHit> executeSemanticSearch(String tenantId,
                                                      String userId,
-                                                     String query) {
+                                                     String query,
+                                                     int maxResults) {
         EmbeddingAdapter adapter = embeddingAdapterResolver.resolve(tenantId)
                 .orElse(null);
         if (adapter == null) {
@@ -197,7 +226,7 @@ public class HybridSearchService {
         String vectorStr = VectorSerializer.toPgvectorLiteral(queryVector);
 
         List<Object[]> rows = messageRepository.findSimilarMessageThreads(
-                tenantId, userId, vectorStr);
+                tenantId, userId, vectorStr, maxResults);
 
         double minRelevance = properties.semanticMinRelevance();
         List<SemanticHit> hits = new ArrayList<>(rows.size());
@@ -215,5 +244,26 @@ public class HybridSearchService {
             }
         }
         return hits;
+    }
+
+    private static boolean detectPgvector(DataSource dataSource) {
+        if (dataSource == null) {
+            return false;
+        }
+        try (var conn = dataSource.getConnection()) {
+            String productName = conn.getMetaData().getDatabaseProductName();
+            if (productName == null || !productName.contains("PostgreSQL")) {
+                return false;
+            }
+            try (var stmt = conn.createStatement();
+                 var rs = stmt.executeQuery(
+                    "SELECT 1 FROM pg_extension WHERE extname = 'vector'")) {
+                return rs.next();
+            }
+        } catch (SQLException e) {
+            log.debug("pgvector detection failed, native vector query disabled: {}",
+                    e.getMessage());
+            return false;
+        }
     }
 }

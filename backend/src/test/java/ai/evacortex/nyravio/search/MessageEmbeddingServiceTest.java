@@ -56,6 +56,7 @@ class MessageEmbeddingServiceTest {
                 .thenReturn(Optional.of(msg));
         when(embeddingAdapter.encode(any()))
                 .thenReturn(new float[]{0.1f, 0.2f, 0.3f});
+        when(embeddingAdapter.dimensions()).thenReturn(3);
 
         service.embedAsync(msg.getId(), "tenant");
 
@@ -117,5 +118,57 @@ class MessageEmbeddingServiceTest {
         service.embedAsync(msg.getId(), "tenant");
 
         verify(messageRepository, never()).save(any());
+    }
+
+    @Test
+    void rejectsDimensionMismatch() {
+        ChatMessage msg = new ChatMessage("thread", "tenant",
+                MessageRole.USER, "This is a substantive message for testing",
+                "text/plain");
+        when(embeddingAdapterResolver.resolve("tenant"))
+                .thenReturn(Optional.of(embeddingAdapter));
+        when(messageRepository.findById(msg.getId()))
+                .thenReturn(Optional.of(msg));
+        when(embeddingAdapter.encode(any()))
+                .thenReturn(new float[]{0.1f, 0.2f, 0.3f});
+        when(embeddingAdapter.dimensions()).thenReturn(1536);
+
+        service.embedAsync(msg.getId(), "tenant");
+
+        verify(messageRepository, never()).save(any());
+    }
+
+    @Test
+    void reEmbedAsyncClearsAndRecomputes() {
+        ChatMessage msg = new ChatMessage("thread", "tenant",
+                MessageRole.USER, "Content that was edited and needs re-embedding",
+                "text/plain");
+        msg.setEmbedding("[0.1,0.2,0.3]");
+        when(embeddingAdapterResolver.resolve("tenant"))
+                .thenReturn(Optional.of(embeddingAdapter));
+        when(messageRepository.findById(msg.getId()))
+                .thenReturn(Optional.of(msg));
+        when(embeddingAdapter.encode(any()))
+                .thenReturn(new float[]{0.4f, 0.5f, 0.6f});
+        when(embeddingAdapter.dimensions()).thenReturn(3);
+
+        service.reEmbedAsync(msg.getId(), "tenant");
+
+        verify(messageRepository).save(msg);
+    }
+
+    @Test
+    void reEmbedAsyncClearsEmbeddingForShortContent() {
+        ChatMessage msg = new ChatMessage("thread", "tenant",
+                MessageRole.USER, "short", "text/plain");
+        msg.setEmbedding("[0.1,0.2,0.3]");
+        when(embeddingAdapterResolver.resolve("tenant"))
+                .thenReturn(Optional.of(embeddingAdapter));
+        when(messageRepository.findById(msg.getId()))
+                .thenReturn(Optional.of(msg));
+
+        service.reEmbedAsync(msg.getId(), "tenant");
+
+        verify(messageRepository).save(msg);
     }
 }

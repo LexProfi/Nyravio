@@ -24,6 +24,7 @@ import io.github.jbellis.jvector.vector.VectorSimilarityFunction;
 import io.github.jbellis.jvector.vector.VectorizationProvider;
 import io.github.jbellis.jvector.vector.types.VectorFloat;
 import io.github.jbellis.jvector.vector.types.VectorTypeSupport;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -96,6 +97,19 @@ class EmbeddedVectorIndex implements VectorIndex {
     }
 
     /**
+     * Register Micrometer gauges for monitoring index health.
+     */
+    void registerMetrics(MeterRegistry registry) {
+        registry.gauge("nyravio.vector.index.size", this, idx -> idx.size());
+        registry.gauge("nyravio.vector.index.deleted", this, idx -> idx.deletedCount());
+        registry.gauge("nyravio.vector.index.dimensions", this, idx -> idx.dimensions);
+        registry.gauge("nyravio.vector.index.compaction.ratio", this, idx -> {
+            int total = idx.nextOrdinal.get();
+            return total == 0 ? 0.0 : (double) idx.deletedNodeCount.get() / total;
+        });
+    }
+
+    /**
      * Build the in-memory index from all document chunks with embeddings.
      * Called once at startup via ApplicationReadyEvent.
      */
@@ -159,12 +173,11 @@ class EmbeddedVectorIndex implements VectorIndex {
     @Override
     public List<VectorSearchResult> findSimilar(String tenantId, List<String> corpusIds,
                                                  float[] queryVector, int maxResults) {
-        if (!initialized || metaByOrdinal.isEmpty()) {
-            return List.of();
-        }
-
         indexLock.readLock().lock();
         try {
+            if (!initialized || metaByOrdinal.isEmpty()) {
+                return List.of();
+            }
             VectorFloat<?> queryVec = VTS.createFloatVector(queryVector);
 
             // Build the corpus + tenant filter as a Bits predicate
@@ -209,12 +222,11 @@ class EmbeddedVectorIndex implements VectorIndex {
 
     @Override
     public void afterChunksStored(List<DocumentChunk> chunks) {
-        if (!initialized) {
-            return;
-        }
-
         indexLock.writeLock().lock();
         try {
+            if (!initialized) {
+                return;
+            }
             for (DocumentChunk chunk : chunks) {
                 if (chunk.getEmbedding() == null || chunk.getEmbedding().isBlank()) {
                     continue;
@@ -238,17 +250,11 @@ class EmbeddedVectorIndex implements VectorIndex {
 
     @Override
     public void afterCorpusChunksDeleted(String corpusId) {
-        if (!initialized) {
-            return;
-        }
         removeByPredicate(meta -> meta.corpusId().equals(corpusId));
     }
 
     @Override
     public void afterFileChunksDeleted(String fileId) {
-        if (!initialized) {
-            return;
-        }
         removeByPredicate(meta -> meta.fileId().equals(fileId));
     }
 
@@ -364,9 +370,11 @@ class EmbeddedVectorIndex implements VectorIndex {
     static final int COMPACTION_MIN_ORDINALS = 100;
 
     private void removeByPredicate(Predicate<ChunkMeta> predicate) {
-        boolean needsCompaction = false;
         indexLock.writeLock().lock();
         try {
+            if (!initialized) {
+                return;
+            }
             List<Integer> toRemove = new ArrayList<>();
             metaByOrdinal.forEach((ordinal, meta) -> {
                 if (predicate.test(meta)) {
@@ -384,20 +392,20 @@ class EmbeddedVectorIndex implements VectorIndex {
                     deletedNodeCount.incrementAndGet();
                 }
             }
-            // Check if compaction is warranted (only above minimum size)
+            // Compact under the same write lock to prevent a race window where
+            // concurrent afterChunksStored inserts could be lost between unlock
+            // and compact's re-lock. ReentrantReadWriteLock allows re-entrant
+            // write lock acquisition by the same thread.
             int totalOrdinals = nextOrdinal.get();
             if (totalOrdinals >= COMPACTION_MIN_ORDINALS
                     && (double) deletedNodeCount.get() / totalOrdinals
                             > COMPACTION_THRESHOLD) {
-                needsCompaction = true;
+                log.info("Deleted entries exceed {}% threshold, triggering compaction",
+                        (int) (COMPACTION_THRESHOLD * 100));
+                compact();
             }
         } finally {
             indexLock.writeLock().unlock();
-        }
-        if (needsCompaction) {
-            log.info("Deleted entries exceed {}% threshold, triggering compaction",
-                    (int) (COMPACTION_THRESHOLD * 100));
-            compact();
         }
     }
 }

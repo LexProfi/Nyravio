@@ -19,6 +19,7 @@ import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.PipelineStage;
 import ai.evacortex.nyravio.llm.ProviderRoute;
+import ai.evacortex.nyravio.llm.StageCategory;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import java.util.ArrayList;
 import java.util.List;
@@ -51,7 +52,9 @@ public class ToolBudgetEnforcementStage implements PipelineStage {
     }
 
     @Override
-    public boolean required() { return properties.enabled(); }
+    public StageCategory category() {
+        return properties.enabled() ? StageCategory.REQUIRED : StageCategory.OPTIONAL;
+    }
 
     @Override
     public ChatCompletionRequest beforeModelDispatch(

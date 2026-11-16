@@ -59,22 +59,28 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
      * Only searches messages owned by the specified user via thread ownership.
      */
     @Query(value = """
-            SELECT DISTINCT ON (t.id)
-                   t.id AS thread_id,
-                   t.title,
-                   t.project_id,
-                   t.updated_at,
-                   1 - (m.embedding <=> cast(:queryVector AS vector)) AS similarity
-            FROM chat_messages m
-            JOIN chat_threads t ON t.id = m.thread_id
-            WHERE m.tenant_id = :tenantId
-              AND t.owner_id = :userId
-              AND m.embedding IS NOT NULL
-              AND m.truncated = false
-            ORDER BY t.id, m.embedding <=> cast(:queryVector AS vector)
+            SELECT thread_id, title, project_id, updated_at, similarity
+            FROM (
+                SELECT DISTINCT ON (t.id)
+                       t.id AS thread_id,
+                       t.title,
+                       t.project_id,
+                       t.updated_at,
+                       1 - (m.embedding <=> cast(:queryVector AS vector)) AS similarity
+                FROM chat_messages m
+                JOIN chat_threads t ON t.id = m.thread_id
+                WHERE m.tenant_id = :tenantId
+                  AND t.owner_id = :userId
+                  AND m.embedding IS NOT NULL
+                  AND m.truncated = false
+                ORDER BY t.id, m.embedding <=> cast(:queryVector AS vector)
+            ) sub
+            ORDER BY similarity DESC
+            LIMIT :maxResults
             """, nativeQuery = true)
     List<Object[]> findSimilarMessageThreads(
             @Param("tenantId") String tenantId,
             @Param("userId") String userId,
-            @Param("queryVector") String queryVector);
+            @Param("queryVector") String queryVector,
+            @Param("maxResults") int maxResults);
 }

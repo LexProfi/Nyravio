@@ -24,7 +24,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Asynchronously embeds chat message content for semantic search.
@@ -32,6 +31,10 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>Only user and assistant messages with substantive content are embedded.
  * Tool calls and system messages are excluded. Embedding failures are
  * silently logged — search degrades to keyword-only for unembedded messages.
+ *
+ * <p>Validates returned vector dimensions against the adapter's declared
+ * dimensionality to catch mismatches between the embedding provider and
+ * the database column before a cryptic pgvector error occurs.
  */
 @Service
 public class MessageEmbeddingService {
@@ -50,7 +53,6 @@ public class MessageEmbeddingService {
     }
 
     @Async
-    @Transactional
     public void embedAsync(String messageId, String tenantId) {
         try {
             Optional<EmbeddingAdapter> adapterOpt = embeddingAdapterResolver.resolve(tenantId);
@@ -68,16 +70,60 @@ public class MessageEmbeddingService {
                 return;
             }
 
-            String content = msg.getContent();
-            if (content == null || content.length() < MIN_CONTENT_LENGTH) {
-                return;
-            }
-
-            float[] vector = adapterOpt.get().encode(content);
-            msg.setEmbedding(VectorSerializer.serialize(vector));
-            messageRepository.save(msg);
+            embedAndStore(msg, adapterOpt.get());
         } catch (Exception e) {
             log.debug("Failed to embed message {}: {}", messageId, e.getMessage());
         }
+    }
+
+    /**
+     * Clears the existing embedding and re-computes it asynchronously.
+     * Called after message content is edited or patched.
+     */
+    @Async
+    public void reEmbedAsync(String messageId, String tenantId) {
+        try {
+            Optional<EmbeddingAdapter> adapterOpt = embeddingAdapterResolver.resolve(tenantId);
+            if (adapterOpt.isEmpty()) {
+                return;
+            }
+
+            Optional<ChatMessage> msgOpt = messageRepository.findById(messageId);
+            if (msgOpt.isEmpty()) {
+                return;
+            }
+
+            ChatMessage msg = msgOpt.get();
+            msg.setEmbedding(null);
+
+            String content = msg.getContent();
+            if (content == null || content.length() < MIN_CONTENT_LENGTH) {
+                messageRepository.save(msg);
+                return;
+            }
+
+            embedAndStore(msg, adapterOpt.get());
+        } catch (Exception e) {
+            log.debug("Failed to re-embed message {}: {}", messageId, e.getMessage());
+        }
+    }
+
+    private void embedAndStore(ChatMessage msg, EmbeddingAdapter adapter) {
+        String content = msg.getContent();
+        if (content == null || content.length() < MIN_CONTENT_LENGTH) {
+            return;
+        }
+
+        float[] vector = adapter.encode(content);
+        int expected = adapter.dimensions();
+        if (vector.length != expected) {
+            log.warn("Embedding dimension mismatch for message {}: "
+                    + "got {} but expected {}. Skipping storage.",
+                    msg.getId(), vector.length, expected);
+            return;
+        }
+
+        msg.setEmbedding(VectorSerializer.serialize(vector));
+        messageRepository.save(msg);
     }
 }

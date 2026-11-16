@@ -20,17 +20,40 @@ import ai.evacortex.nyravio.llm.ToolDefinition;
 import java.util.List;
 import java.util.Locale;
 
+/**
+ * Heuristic token count estimator with content-aware and provider-specific
+ * adjustments.
+ *
+ * <p>CJK/Cyrillic text and code typically produce more tokens per character
+ * than English prose. The estimator samples the content to detect dominant
+ * script and applies a tighter chars-per-token ratio when needed.
+ *
+ * <p>Safety margin ensures estimates lean conservative (over-count),
+ * preventing context-window overflows.
+ */
 public final class TokenEstimator {
 
     static final int MESSAGE_OVERHEAD = 4;
     static final int TOOL_OVERHEAD = 8;
     static final double SAFETY_MARGIN = 1.05;
 
+    // Provider-specific English-prose chars-per-token ratios.
     static final double CHARS_PER_TOKEN_OPENAI = 3.3;
     static final double CHARS_PER_TOKEN_ANTHROPIC = 3.5;
     static final double CHARS_PER_TOKEN_GOOGLE = 3.7;
     static final double CHARS_PER_TOKEN_LOCAL = 3.0;
     static final double CHARS_PER_TOKEN_DEFAULT = 3.0;
+
+    // Adjustment factors for non-English content.
+    // CJK characters are typically 1-2 tokens each (not 1 char = 0.3 tokens).
+    static final double CJK_RATIO_FACTOR = 0.45;
+    // Cyrillic (Russian etc.) is ~1.5-2 chars per token.
+    static final double CYRILLIC_RATIO_FACTOR = 0.6;
+    // Code has more special tokens, shorter words.
+    static final double CODE_RATIO_FACTOR = 0.75;
+
+    // Fraction of text sampled for script detection (first + last portions).
+    private static final int SAMPLE_SIZE = 200;
 
     private TokenEstimator() {}
 
@@ -43,7 +66,9 @@ public final class TokenEstimator {
             return 0;
         }
         double ratio = charsPerToken(provider);
-        int base = (int) Math.ceil(text.length() / ratio);
+        double contentFactor = detectContentFactor(text);
+        double effectiveRatio = ratio * contentFactor;
+        int base = (int) Math.ceil(text.length() / effectiveRatio);
         return (int) Math.ceil(base * SAFETY_MARGIN);
     }
 
@@ -96,6 +121,88 @@ public final class TokenEstimator {
             total += estimateToolDefinition(tool);
         }
         return total;
+    }
+
+    /**
+     * Detects the dominant content type and returns a ratio adjustment factor.
+     * Values &lt; 1.0 mean more tokens per character than English prose.
+     */
+    static double detectContentFactor(String text) {
+        int len = text.length();
+        if (len == 0) {
+            return 1.0;
+        }
+
+        // Sample start and end for efficiency on large texts.
+        int sampleLen = Math.min(len, SAMPLE_SIZE);
+        int cjk = 0, cyrillic = 0, code = 0, total = 0;
+
+        for (int i = 0; i < sampleLen; i++) {
+            char c = text.charAt(i);
+            total++;
+            if (isCjk(c)) {
+                cjk++;
+            } else if (isCyrillic(c)) {
+                cyrillic++;
+            } else if (isCodeIndicator(c)) {
+                code++;
+            }
+        }
+        // Also sample from the end if text is longer than sample.
+        if (len > SAMPLE_SIZE * 2) {
+            for (int i = len - sampleLen; i < len; i++) {
+                char c = text.charAt(i);
+                total++;
+                if (isCjk(c)) {
+                    cjk++;
+                } else if (isCyrillic(c)) {
+                    cyrillic++;
+                } else if (isCodeIndicator(c)) {
+                    code++;
+                }
+            }
+        }
+
+        if (total == 0) {
+            return 1.0;
+        }
+
+        double cjkFraction = (double) cjk / total;
+        double cyrillicFraction = (double) cyrillic / total;
+        double codeFraction = (double) code / total;
+
+        // Weighted blend of factors based on content composition.
+        // CJK-dominant text → strong adjustment; mixed → proportional.
+        if (cjkFraction > 0.3) {
+            return CJK_RATIO_FACTOR + (1.0 - CJK_RATIO_FACTOR) * (1.0 - cjkFraction);
+        }
+        if (cyrillicFraction > 0.3) {
+            return CYRILLIC_RATIO_FACTOR + (1.0 - CYRILLIC_RATIO_FACTOR) * (1.0 - cyrillicFraction);
+        }
+        if (codeFraction > 0.15) {
+            return CODE_RATIO_FACTOR + (1.0 - CODE_RATIO_FACTOR) * (1.0 - codeFraction);
+        }
+
+        return 1.0;
+    }
+
+    private static boolean isCjk(char c) {
+        return (c >= 0x4E00 && c <= 0x9FFF)    // CJK Unified Ideographs
+                || (c >= 0x3040 && c <= 0x309F)  // Hiragana
+                || (c >= 0x30A0 && c <= 0x30FF)  // Katakana
+                || (c >= 0xAC00 && c <= 0xD7AF)  // Hangul Syllables
+                || (c >= 0x3400 && c <= 0x4DBF); // CJK Extension A
+    }
+
+    private static boolean isCyrillic(char c) {
+        return (c >= 0x0400 && c <= 0x04FF)     // Cyrillic
+                || (c >= 0x0500 && c <= 0x052F); // Cyrillic Supplement
+    }
+
+    private static boolean isCodeIndicator(char c) {
+        return c == '{' || c == '}' || c == '(' || c == ')'
+                || c == '[' || c == ']' || c == ';' || c == '='
+                || c == '<' || c == '>';
     }
 
     static double charsPerToken(ProviderType provider) {

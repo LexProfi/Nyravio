@@ -18,7 +18,6 @@
 	import { Toaster } from 'svelte-sonner';
 	import Spinner from '#lib/components/Spinner.svelte';
 	import { themeStore } from '#lib/theme/store.svelte.ts';
-	import { authService } from '#lib/auth/service.svelte.ts';
 	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
@@ -29,13 +28,12 @@
 	let { children }: LayoutProps = $props();
 	let ready = $state(false);
 
-	onMount(async () => {
+	onMount(() => {
 		themeStore.initialize();
 		breakpointStore.initialize();
 		reducedMotionStore.initialize();
 		displaySettingsStore.initialize();
 		fontScaleStore.initialize();
-		await authService.initialize();
 		ready = true;
 
 		if ('serviceWorker' in navigator) {

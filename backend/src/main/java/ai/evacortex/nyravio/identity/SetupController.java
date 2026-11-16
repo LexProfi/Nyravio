@@ -45,12 +45,15 @@ public class SetupController {
     private static final Logger log = LoggerFactory.getLogger(SetupController.class);
     private static final String SETUP_COMPLETED_KEY = "setup.completed";
 
+    private static final String SETUP_TOKEN_HEADER = "X-Setup-Token";
+
     private final UserRepository userRepository;
     private final PasswordService passwordService;
     private final TokenService tokenService;
     private final TenantProperties tenantProperties;
     private final AdminConfigRepository adminConfigRepository;
     private final NetworkAllowlistChecker networkAllowlistChecker;
+    private final String setupToken;
 
     public SetupController(UserRepository userRepository, PasswordService passwordService,
                            TokenService tokenService, TenantProperties tenantProperties,
@@ -62,6 +65,7 @@ public class SetupController {
         this.tenantProperties = tenantProperties;
         this.adminConfigRepository = adminConfigRepository;
         this.networkAllowlistChecker = new NetworkAllowlistChecker(setupProperties.networkAllowlist());
+        this.setupToken = setupProperties.token();
     }
 
     @GetMapping("/status")
@@ -83,14 +87,16 @@ public class SetupController {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
         }
 
-        if (!networkAllowlistChecker.isAllowed(httpRequest.getRemoteAddr())) {
-            log.warn("Setup rejected: remote address {} not in network allowlist",
+        if (!isSetupAccessAllowed(httpRequest)) {
+            log.warn("Setup rejected: remote address {} not in network allowlist "
+                            + "and no valid setup token provided",
                     httpRequest.getRemoteAddr());
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
                     "status", 403,
                     "error", "Forbidden",
                     "message", "Setup wizard access is restricted to trusted network addresses. "
-                            + "Configure nyravio.setup.network-allowlist to add permitted addresses."));
+                            + "Configure nyravio.setup.network-allowlist to add permitted addresses, "
+                            + "or set NYRAVIO_SETUP_TOKEN and send it as the X-Setup-Token header."));
         }
 
         String tenantId = tenantProperties.defaultId();
@@ -104,6 +110,21 @@ public class SetupController {
                     "error", "Conflict",
                     "message", "Setup has already been completed."));
         }
+    }
+
+    private boolean isSetupAccessAllowed(HttpServletRequest httpRequest) {
+        // Setup token takes priority — recommended for Docker/reverse-proxy.
+        // Constant-time comparison prevents timing attacks on the token.
+        if (setupToken != null && !setupToken.isBlank()) {
+            String presentedToken = httpRequest.getHeader(SETUP_TOKEN_HEADER);
+            if (presentedToken != null
+                    && java.security.MessageDigest.isEqual(
+                            setupToken.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                            presentedToken.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+                return true;
+            }
+        }
+        return networkAllowlistChecker.isAllowed(httpRequest.getRemoteAddr());
     }
 
     private ResponseEntity<?> doSetup(SetupRequest request, String tenantId) {
