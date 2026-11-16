@@ -222,7 +222,9 @@ class EmbeddedVectorIndex implements VectorIndex {
 
     @Override
     public void afterChunksStored(List<DocumentChunk> chunks) {
-        indexLock.writeLock().lock();
+        // Read lock: JVector's GraphIndexBuilder supports concurrent insertions.
+        // Only full rebuilds (initialize, compact) need the write lock.
+        indexLock.readLock().lock();
         try {
             if (!initialized) {
                 return;
@@ -244,7 +246,7 @@ class EmbeddedVectorIndex implements VectorIndex {
                         chunk.getChunkIndex(), chunk.getTextContent(), vec);
             }
         } finally {
-            indexLock.writeLock().unlock();
+            indexLock.readLock().unlock();
         }
     }
 

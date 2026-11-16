@@ -58,7 +58,7 @@ public class SharedThreadController {
         ChatThread thread = threadService.getThreadByShareId(tenantId, shareId);
 
         Page<ChatMessage> messagePage = messageService
-                .listMessagesByThreadId(thread.getId(), pageable);
+                .listMessagesByThreadId(thread.getId(), tenantId, pageable);
 
         Set<String> messageIds = messagePage.getContent().stream()
                 .map(ChatMessage::getId)

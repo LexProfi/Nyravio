@@ -24,6 +24,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Asynchronously embeds chat message content for semantic search.
@@ -53,6 +54,7 @@ public class MessageEmbeddingService {
     }
 
     @Async
+    @Transactional
     public void embedAsync(String messageId, String tenantId) {
         try {
             Optional<EmbeddingAdapter> adapterOpt = embeddingAdapterResolver.resolve(tenantId);
@@ -81,6 +83,7 @@ public class MessageEmbeddingService {
      * Called after message content is edited or patched.
      */
     @Async
+    @Transactional
     public void reEmbedAsync(String messageId, String tenantId) {
         try {
             Optional<EmbeddingAdapter> adapterOpt = embeddingAdapterResolver.resolve(tenantId);
@@ -94,11 +97,10 @@ public class MessageEmbeddingService {
             }
 
             ChatMessage msg = msgOpt.get();
-            msg.setEmbedding(null);
 
             String content = msg.getContent();
             if (content == null || content.length() < MIN_CONTENT_LENGTH) {
-                messageRepository.save(msg);
+                messageRepository.updateEmbedding(messageId, null);
                 return;
             }
 
@@ -123,7 +125,7 @@ public class MessageEmbeddingService {
             return;
         }
 
-        msg.setEmbedding(VectorSerializer.serialize(vector));
-        messageRepository.save(msg);
+        messageRepository.updateEmbedding(
+                msg.getId(), VectorSerializer.serialize(vector));
     }
 }

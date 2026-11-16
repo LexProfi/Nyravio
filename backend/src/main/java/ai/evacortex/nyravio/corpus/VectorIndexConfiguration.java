@@ -80,33 +80,36 @@ class VectorIndexConfiguration {
     }
 
     /**
-     * Checks that the pgvector column dimension in chat_messages matches
-     * the configured EmbeddingProperties.dimensions(). A mismatch means
-     * the migration ran with a different dimension than the current config,
-     * which will cause silent insert failures or truncation.
+     * Checks that pgvector column dimensions in both chat_messages and
+     * document_chunks match the configured EmbeddingProperties.dimensions().
+     * A mismatch means the migration ran with a different dimension than the
+     * current config, which will cause insert failures at runtime.
      */
     private static void validatePgvectorColumnDimensions(DataSource dataSource,
                                                           int configuredDimensions) {
-        try (var conn = dataSource.getConnection();
-             Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery(
-                     "SELECT atttypmod FROM pg_attribute a "
-                     + "JOIN pg_class c ON a.attrelid = c.oid "
-                     + "WHERE c.relname = 'chat_messages' "
-                     + "AND a.attname = 'embedding' "
-                     + "AND a.atttypmod > 0")) {
-            if (rs.next()) {
-                int columnDimensions = rs.getInt(1);
-                if (columnDimensions != configuredDimensions) {
-                    log.error("DIMENSION MISMATCH: pgvector column chat_messages.embedding "
-                            + "has {} dimensions but nyravio.embedding.dimensions is configured "
-                            + "as {}. Embedding inserts will fail. Either re-run the migration "
-                            + "or update the configuration to match.",
-                            columnDimensions, configuredDimensions);
+        for (String table : new String[]{"document_chunks", "chat_messages"}) {
+            try (var conn = dataSource.getConnection();
+                 Statement stmt = conn.createStatement();
+                 ResultSet rs = stmt.executeQuery(
+                         "SELECT atttypmod FROM pg_attribute a "
+                         + "JOIN pg_class c ON a.attrelid = c.oid "
+                         + "WHERE c.relname = '" + table + "' "
+                         + "AND a.attname = 'embedding' "
+                         + "AND a.atttypmod > 0")) {
+                if (rs.next()) {
+                    int columnDimensions = rs.getInt(1);
+                    if (columnDimensions != configuredDimensions) {
+                        log.error("DIMENSION MISMATCH: pgvector column {}.embedding "
+                                + "has {} dimensions but nyravio.embedding.dimensions "
+                                + "is configured as {}. Embedding inserts will fail. "
+                                + "Either re-run the migration or update the configuration.",
+                                table, columnDimensions, configuredDimensions);
+                    }
                 }
+            } catch (Exception e) {
+                log.debug("Could not validate pgvector column dimensions for {}: {}",
+                        table, e.getMessage());
             }
-        } catch (Exception e) {
-            log.debug("Could not validate pgvector column dimensions: {}", e.getMessage());
         }
     }
 

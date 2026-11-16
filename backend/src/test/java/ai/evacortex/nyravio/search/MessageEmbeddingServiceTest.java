@@ -15,6 +15,9 @@
 package ai.evacortex.nyravio.search;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -60,7 +63,7 @@ class MessageEmbeddingServiceTest {
 
         service.embedAsync(msg.getId(), "tenant");
 
-        verify(messageRepository).save(msg);
+        verify(messageRepository).updateEmbedding(eq(msg.getId()), anyString());
     }
 
     @Test
@@ -70,7 +73,7 @@ class MessageEmbeddingServiceTest {
 
         service.embedAsync("msg-1", "tenant");
 
-        verify(messageRepository, never()).save(any());
+        verify(messageRepository, never()).updateEmbedding(any(), any());
     }
 
     @Test
@@ -84,7 +87,7 @@ class MessageEmbeddingServiceTest {
 
         service.embedAsync(msg.getId(), "tenant");
 
-        verify(messageRepository, never()).save(any());
+        verify(messageRepository, never()).updateEmbedding(any(), any());
     }
 
     @Test
@@ -100,7 +103,7 @@ class MessageEmbeddingServiceTest {
 
         service.embedAsync(msg.getId(), "tenant");
 
-        verify(messageRepository, never()).save(any());
+        verify(messageRepository, never()).updateEmbedding(any(), any());
     }
 
     @Test
@@ -117,7 +120,7 @@ class MessageEmbeddingServiceTest {
 
         service.embedAsync(msg.getId(), "tenant");
 
-        verify(messageRepository, never()).save(any());
+        verify(messageRepository, never()).updateEmbedding(any(), any());
     }
 
     @Test
@@ -135,7 +138,7 @@ class MessageEmbeddingServiceTest {
 
         service.embedAsync(msg.getId(), "tenant");
 
-        verify(messageRepository, never()).save(any());
+        verify(messageRepository, never()).updateEmbedding(any(), any());
     }
 
     @Test
@@ -154,7 +157,7 @@ class MessageEmbeddingServiceTest {
 
         service.reEmbedAsync(msg.getId(), "tenant");
 
-        verify(messageRepository).save(msg);
+        verify(messageRepository).updateEmbedding(eq(msg.getId()), anyString());
     }
 
     @Test
@@ -169,6 +172,6 @@ class MessageEmbeddingServiceTest {
 
         service.reEmbedAsync(msg.getId(), "tenant");
 
-        verify(messageRepository).save(msg);
+        verify(messageRepository).updateEmbedding(eq(msg.getId()), isNull());
     }
 }

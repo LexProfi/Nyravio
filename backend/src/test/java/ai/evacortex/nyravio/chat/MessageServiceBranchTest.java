@@ -119,7 +119,7 @@ class MessageServiceBranchTest {
                 org.mockito.ArgumentMatchers.eq("thread"), any()))
                 .thenReturn(org.springframework.data.domain.Page.empty());
 
-        assertThat(service.listMessagesByThreadId("thread",
+        assertThat(service.listMessagesByThreadId("thread", "tenant-1",
                 org.springframework.data.domain.PageRequest.of(0, 50)))
                 .isEmpty();
         verify(messages).findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(

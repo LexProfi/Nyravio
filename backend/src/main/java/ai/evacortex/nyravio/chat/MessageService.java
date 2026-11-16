@@ -328,7 +328,13 @@ public class MessageService {
     }
 
     @Transactional(readOnly = true)
-    public Page<ChatMessage> listMessagesByThreadId(String threadId, Pageable pageable) {
+    public Page<ChatMessage> listMessagesByThreadId(String threadId,
+                                                     String tenantId,
+                                                     Pageable pageable) {
+        // Defense-in-depth: verify the thread belongs to the expected tenant
+        // even though the controller already checked via getThreadByShareId.
+        threadService.verifyThreadTenant(threadId, tenantId);
+
         Pageable capped = capPageSize(pageable, MAX_PAGE_SIZE, DEFAULT_PAGE_SIZE);
         boolean newestFirst = pageable.getSort().getOrderFor("createdAt") != null
                 && pageable.getSort().getOrderFor("createdAt").isDescending();

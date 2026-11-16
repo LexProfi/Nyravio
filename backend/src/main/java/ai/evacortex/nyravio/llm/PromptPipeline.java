@@ -23,6 +23,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 
 @Service
 public class PromptPipeline {
@@ -111,7 +113,13 @@ public class PromptPipeline {
             return stream;
         }
         AtomicBoolean aborted = new AtomicBoolean(false);
-        return stream.concatMap(event -> {
+        // Abort signal cancels the upstream subscription (closes provider
+        // HTTP connection) when a safety/required stage triggers termination.
+        Sinks.Empty<Void> abortSignal = Sinks.empty();
+
+        return stream
+                .takeUntilOther(abortSignal.asMono().then(Mono.never()))
+                .concatMap(event -> {
             if (aborted.get()) {
                 return Flux.empty();
             }
@@ -130,6 +138,7 @@ public class PromptPipeline {
                                             + "aborting stream",
                                     stage.getClass().getSimpleName());
                             aborted.set(true);
+                            abortSignal.tryEmitEmpty();
                             return Flux.just(new StreamEvent.FinishEvent(
                                     FinishReason.ERROR,
                                     "Content blocked by safety policy"));
@@ -143,6 +152,7 @@ public class PromptPipeline {
                                         + "failed, aborting stream",
                                 cat, stage.getClass().getSimpleName(), e);
                         aborted.set(true);
+                        abortSignal.tryEmitEmpty();
                         return Flux.just(new StreamEvent.FinishEvent(
                                 FinishReason.ERROR,
                                 "Required pipeline stage failed"));

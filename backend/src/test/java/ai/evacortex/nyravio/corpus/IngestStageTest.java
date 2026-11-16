@@ -62,7 +62,7 @@ class IngestStageTest {
                 5000, 10000, 12000, 15000, 10, 30, 3, 3, 2000,
                 1500, 200, "sentences", 60, "auto", false, 10);
         EmbeddingProperties embeddingProps = new EmbeddingProperties(
-                1536, "text-embedding-3-small", 60, 2, 100, 300);
+                3, "text-embedding-3-small", 60, 2, 100, 300);
         stage = new IngestStage(ingestJobRepository, parseJobRepository,
                 fileUploadRepository, documentChunkRepository,
                 chunkingConfigResolver, embeddingAdapterResolver, vectorIndex,
@@ -472,7 +472,7 @@ class IngestStageTest {
                 "doc.txt", "/path/doc.txt", 100L, "text/plain");
 
         EmbeddingAdapter mockAdapter = org.mockito.Mockito.mock(EmbeddingAdapter.class);
-        float[] vec = {0.1f, 0.2f};
+        float[] vec = {0.1f, 0.2f, 0.3f};
         when(mockAdapter.encodeBatch(any())).thenAnswer(inv -> {
             @SuppressWarnings("unchecked")
             List<String> texts = inv.getArgument(0);

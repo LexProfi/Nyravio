@@ -54,6 +54,15 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
     int clearActiveGenerations(String threadId, String tenantId);
 
     /**
+     * Targeted embedding update — avoids full JPA merge on a potentially
+     * detached entity. Safe to call from async embedding threads.
+     */
+    @Modifying
+    @Query("UPDATE ChatMessage m SET m.embedding = :embedding WHERE m.id = :id")
+    int updateEmbedding(@Param("id") String id,
+                        @Param("embedding") String embedding);
+
+    /**
      * Cosine similarity search on message embeddings using pgvector.
      * Returns thread_id, similarity grouped by thread (best match per thread).
      * Only searches messages owned by the specified user via thread ownership.
@@ -70,6 +79,7 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
                 FROM chat_messages m
                 JOIN chat_threads t ON t.id = m.thread_id
                 WHERE m.tenant_id = :tenantId
+                  AND t.tenant_id = :tenantId
                   AND t.owner_id = :userId
                   AND m.embedding IS NOT NULL
                   AND m.truncated = false

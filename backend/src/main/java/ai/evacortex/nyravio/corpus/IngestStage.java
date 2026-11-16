@@ -173,10 +173,12 @@ class IngestStage {
             if (embeddings != null && i < embeddings.size() && embeddings.get(i) != null) {
                 float[] vec = embeddings.get(i);
                 if (vec.length != embeddingProperties.dimensions()) {
-                    log.warn("Embedding dimension mismatch: expected={}, actual={}, chunkIndex={}",
+                    log.warn("Embedding dimension mismatch: expected={}, actual={}, "
+                            + "chunkIndex={}. Skipping embedding for this chunk.",
                             embeddingProperties.dimensions(), vec.length, i);
+                } else {
+                    entity.setEmbedding(VectorSerializer.serialize(vec));
                 }
-                entity.setEmbedding(VectorSerializer.serialize(vec));
             }
 
             entities.add(entity);

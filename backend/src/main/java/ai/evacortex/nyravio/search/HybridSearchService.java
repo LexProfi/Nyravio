@@ -107,11 +107,30 @@ public class HybridSearchService implements DisposableBean {
         int fetchLimit = effectiveLimit * properties.keywordFetchMultiplier();
         int timeout = properties.perPathTimeoutSeconds();
 
-        List<KeywordHit> keywordHits = runKeywordPath(
-                tenantId, userId, trimmed, projectId, fetchLimit, timeout);
+        // Launch both paths in parallel — total latency is max(keyword, semantic)
+        // rather than keyword + semantic. Per-path timeout prevents one slow
+        // path from blocking the overall response.
+        var keywordFuture = CompletableFuture.supplyAsync(
+                () -> runKeywordPath(tenantId, userId, trimmed, projectId,
+                        fetchLimit),
+                searchExecutor)
+                .orTimeout(timeout, TimeUnit.SECONDS);
+        var semanticFuture = CompletableFuture.supplyAsync(
+                () -> runSemanticPath(tenantId, userId, trimmed,
+                        fetchLimit),
+                searchExecutor)
+                .orTimeout(timeout, TimeUnit.SECONDS);
 
-        List<SemanticHit> semanticHits = runSemanticPath(
-                tenantId, userId, trimmed, fetchLimit, timeout);
+        List<KeywordHit> keywordHits;
+        List<SemanticHit> semanticHits;
+        try {
+            keywordHits = keywordFuture.join();
+            semanticHits = semanticFuture.join();
+        } catch (Exception e) {
+            log.warn("Parallel search failed: {}", e.getMessage());
+            keywordHits = List.of();
+            semanticHits = List.of();
+        }
 
         List<FusedResult> fused = RankFusion.fuse(
                 keywordHits, semanticHits, properties.fusionOffsetConstant());
@@ -176,40 +195,20 @@ public class HybridSearchService implements DisposableBean {
 
     private List<KeywordHit> runKeywordPath(String tenantId, String userId,
                                             String query, String projectId,
-                                            int limit, int timeoutSeconds) {
-        try {
-            return CompletableFuture.supplyAsync(
-                    () -> keywordStrategy.searchConversations(
-                            tenantId, userId, query, projectId, limit),
-                    searchExecutor)
-                    .orTimeout(timeoutSeconds, TimeUnit.SECONDS)
-                    .join();
-        } catch (Exception e) {
-            log.warn("Keyword search path failed: {}", e.getMessage());
-            return List.of();
-        }
+                                            int limit) {
+        return keywordStrategy.searchConversations(
+                tenantId, userId, query, projectId, limit);
     }
 
     private List<SemanticHit> runSemanticPath(String tenantId, String userId,
-                                              String query, int maxResults,
-                                              int timeoutSeconds) {
+                                              String query, int maxResults) {
         if (!properties.hybridModeEnabled()
                 || !pgvectorNativeQueryEnabled
                 || !vectorSearchService.isAvailable(tenantId)) {
             return List.of();
         }
 
-        try {
-            return CompletableFuture.supplyAsync(
-                    () -> executeSemanticSearch(tenantId, userId,
-                            query, maxResults),
-                    searchExecutor)
-                    .orTimeout(timeoutSeconds, TimeUnit.SECONDS)
-                    .join();
-        } catch (Exception e) {
-            log.warn("Semantic search path failed: {}", e.getMessage());
-            return List.of();
-        }
+        return executeSemanticSearch(tenantId, userId, query, maxResults);
     }
 
     private List<SemanticHit> executeSemanticSearch(String tenantId,

@@ -258,7 +258,9 @@ public class CompletionService {
                                     response.statusCode())));
                 }
 
-                return adapter.translateStream(route, response.body());
+                InputStream responseBody = response.body();
+                return adapter.translateStream(route, responseBody)
+                        .doFinally(signal -> closeQuietly(responseBody));
             } catch (IllegalStateException e) {
                 log.error("Pipeline validation failed during dispatch for {} connection {}: {}",
                         route.connection().providerType(),
@@ -444,11 +446,24 @@ public class CompletionService {
                         : route.correlationId());
     }
 
+    /** Headers that custom provider configuration must never override. */
+    private static final java.util.Set<String> BLOCKED_CUSTOM_HEADERS = java.util.Set.of(
+            "authorization", "proxy-authorization", "host",
+            "content-type", "content-length", "accept",
+            "connection", "transfer-encoding", "te", "upgrade");
+
     private void applyCustomHeaders(HttpRequest.Builder builder,
                                     ProviderConnection connection) {
         Map<String, String> customHeaders = connection.customHeaders();
         if (customHeaders != null) {
-            customHeaders.forEach(builder::header);
+            customHeaders.forEach((name, value) -> {
+                if (BLOCKED_CUSTOM_HEADERS.contains(
+                        name.toLowerCase(java.util.Locale.ROOT))) {
+                    log.warn("Blocked custom header override attempt: {}", name);
+                } else {
+                    builder.header(name, value);
+                }
+            });
         }
     }
 
@@ -459,6 +474,16 @@ public class CompletionService {
             return Duration.ofSeconds(timeouts.readSeconds());
         }
         return DEFAULT_READ_TIMEOUT;
+    }
+
+    private static void closeQuietly(InputStream stream) {
+        if (stream != null) {
+            try {
+                stream.close();
+            } catch (IOException ignored) {
+                // Best-effort cleanup — stream may already be closed
+            }
+        }
     }
 
     private String extractProviderErrorDetail(int statusCode) {

@@ -227,6 +227,17 @@ public class ThreadService {
                 .orElseThrow(ThreadNotFoundException::new);
     }
 
+    /**
+     * Defense-in-depth check: verifies a thread belongs to the given tenant.
+     * Throws ThreadNotFoundException if the thread does not exist or belongs
+     * to a different tenant.
+     */
+    @Transactional(readOnly = true)
+    public void verifyThreadTenant(String threadId, String tenantId) {
+        threadRepository.findByIdAndTenantId(threadId, tenantId)
+                .orElseThrow(ThreadNotFoundException::new);
+    }
+
     @Transactional
     public int batchArchive(String tenantId, String ownerId, List<String> threadIds) {
         validateBatchSize(threadIds);

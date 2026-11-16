@@ -94,8 +94,12 @@ public final class VectorSerializer {
         }
         String[] parts = trimmed.split(",");
         float[] vector = new float[parts.length];
-        for (int i = 0; i < parts.length; i++) {
-            vector[i] = Float.parseFloat(parts[i].strip());
+        try {
+            for (int i = 0; i < parts.length; i++) {
+                vector[i] = Float.parseFloat(parts[i].strip());
+            }
+        } catch (NumberFormatException e) {
+            return null;
         }
         return vector;
     }
