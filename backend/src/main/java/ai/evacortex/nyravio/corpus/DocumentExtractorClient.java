@@ -17,7 +17,9 @@ package ai.evacortex.nyravio.corpus;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import ai.evacortex.nyravio.startup.ExternalServiceUrlProperties;
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -52,6 +54,12 @@ class DocumentExtractorClient {
     private final String profile;
     private final boolean ocrEnabled;
 
+    /** Original hostname from the configured URL — used as Host header value. */
+    private final String originalHost;
+
+    /** IP-pinned base URL — requests connect to the resolved IP, not DNS. */
+    private final String pinnedBaseUrl;
+
     DocumentExtractorClient(ExternalServiceUrlProperties serviceUrls,
                             IngestionProperties config,
                             ObjectMapper objectMapper,
@@ -68,6 +76,36 @@ class DocumentExtractorClient {
         if (isConfigured()) {
             endpointValidator.validate(this.extractorUrl,
                     serviceUrls.allowPrivateNetworks());
+            // DNS pinning: resolve once at startup and lock the IP address.
+            // Prevents DNS rebinding between the SSRF validation above and
+            // actual HTTP requests — the JDK HttpClient would otherwise
+            // perform its own unchecked DNS resolution per request.
+            URI parsed = URI.create(this.extractorUrl.strip());
+            this.originalHost = parsed.getHost();
+            this.pinnedBaseUrl = pinUrl(parsed);
+        } else {
+            this.originalHost = null;
+            this.pinnedBaseUrl = null;
+        }
+    }
+
+    private static String pinUrl(URI uri) {
+        String host = uri.getHost();
+        try {
+            InetAddress resolved = InetAddress.getByName(host);
+            String ip = resolved.getHostAddress();
+            // IPv6 addresses must be wrapped in brackets for URI syntax
+            String ipHost = resolved instanceof java.net.Inet6Address
+                    ? "[" + ip + "]" : ip;
+            int port = uri.getPort();
+            String portPart = port > 0 ? ":" + port : "";
+            String path = uri.getRawPath() != null ? uri.getRawPath() : "";
+            return uri.getScheme() + "://" + ipHost + portPart + path;
+        } catch (UnknownHostException e) {
+            // Shouldn't happen — validator already resolved successfully.
+            // Fall back to original URL (no pinning).
+            log.warn("DNS pinning failed for {}: {}", host, e.getMessage());
+            return uri.toString();
         }
     }
 
@@ -102,11 +140,12 @@ class DocumentExtractorClient {
                                             String filename,
                                             String contentType)
             throws IOException {
-        String base = extractorUrl.endsWith("/")
-                ? extractorUrl : extractorUrl + "/";
+        String base = pinnedBaseUrl.endsWith("/")
+                ? pinnedBaseUrl : pinnedBaseUrl + "/";
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(base + "tika"))
                 .timeout(Duration.ofSeconds(timeoutSeconds))
+                .header("Host", originalHost)
                 .header("Content-Type", contentType)
                 .header("Accept", "text/plain")
                 .PUT(HttpRequest.BodyPublishers.ofByteArray(fileBytes))
@@ -140,10 +179,11 @@ class DocumentExtractorClient {
         byte[] body = buildMultipartBody(boundary, fileBytes, filename, contentType);
 
         HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(extractorUrl.endsWith("/")
-                        ? extractorUrl + "extract"
-                        : extractorUrl + "/extract"))
+                .uri(URI.create(pinnedBaseUrl.endsWith("/")
+                        ? pinnedBaseUrl + "extract"
+                        : pinnedBaseUrl + "/extract"))
                 .timeout(Duration.ofSeconds(timeoutSeconds))
+                .header("Host", originalHost)
                 .header("Content-Type",
                         "multipart/form-data; boundary=" + boundary)
                 .header("Accept", "application/json")

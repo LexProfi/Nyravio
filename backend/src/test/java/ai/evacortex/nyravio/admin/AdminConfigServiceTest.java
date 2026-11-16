@@ -31,6 +31,7 @@ import org.springframework.context.event.EventListener;
 import org.springframework.test.context.ActiveProfiles;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 @SpringBootTest
@@ -70,6 +71,9 @@ class AdminConfigServiceTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private AdminConfigEncryption encryption;
 
     @BeforeEach
     void setUp() {
@@ -400,5 +404,106 @@ class AdminConfigServiceTest {
         assertThat(event.getTenantId()).isEqualTo("test-tenant");
         assertThat(event.getConfigKey()).isEqualTo("delete.event");
         assertThat(event.getAction()).isEqualTo(ConfigUpdatedEvent.Action.DELETED);
+    }
+
+    // --- encryptSecretFields: array and nested traversal ---
+
+    @Test
+    void encryptSecretFieldsEncryptsInsideArrayElements() {
+        encryption.registerSecretField("catalogue.providers.credential");
+
+        ObjectNode provider1 = objectMapper.createObjectNode();
+        provider1.put("name", "openai");
+        provider1.put("credential", "sk-secret-1");
+
+        ObjectNode provider2 = objectMapper.createObjectNode();
+        provider2.put("name", "anthropic");
+        provider2.put("credential", "sk-secret-2");
+
+        ArrayNode providers = objectMapper.createArrayNode();
+        providers.add(provider1);
+        providers.add(provider2);
+
+        ObjectNode root = objectMapper.createObjectNode();
+        root.set("providers", providers);
+
+        JsonNode result = configService.encryptSecretFields("catalogue", root);
+
+        // Names must remain plaintext
+        assertThat(result.get("providers").get(0).get("name").asString())
+                .isEqualTo("openai");
+        assertThat(result.get("providers").get(1).get("name").asString())
+                .isEqualTo("anthropic");
+
+        // Credentials must be encrypted
+        String enc1 = result.get("providers").get(0).get("credential").asString();
+        String enc2 = result.get("providers").get(1).get("credential").asString();
+        assertThat(encryption.isEncrypted(enc1)).isTrue();
+        assertThat(encryption.isEncrypted(enc2)).isTrue();
+        assertThat(encryption.decrypt(enc1)).isEqualTo("sk-secret-1");
+        assertThat(encryption.decrypt(enc2)).isEqualTo("sk-secret-2");
+    }
+
+    @Test
+    void encryptSecretFieldsEncryptsNestedObjectFields() {
+        encryption.registerSecretField("deep.nested.inner.secret");
+
+        ObjectNode inner = objectMapper.createObjectNode();
+        inner.put("secret", "my-password");
+        inner.put("label", "visible");
+
+        ObjectNode nested = objectMapper.createObjectNode();
+        nested.set("inner", inner);
+
+        ObjectNode root = objectMapper.createObjectNode();
+        root.set("nested", nested);
+
+        JsonNode result = configService.encryptSecretFields("deep", root);
+
+        assertThat(result.get("nested").get("inner").get("label").asString())
+                .isEqualTo("visible");
+
+        String encrypted = result.get("nested").get("inner").get("secret").asString();
+        assertThat(encryption.isEncrypted(encrypted)).isTrue();
+        assertThat(encryption.decrypt(encrypted)).isEqualTo("my-password");
+    }
+
+    @Test
+    void encryptSecretFieldsSkipsAlreadyEncryptedValues() {
+        encryption.registerSecretField("skip.test.credential");
+
+        String preEncrypted = encryption.encrypt("original-value");
+
+        ObjectNode root = objectMapper.createObjectNode();
+        root.put("credential", preEncrypted);
+
+        JsonNode result = configService.encryptSecretFields("skip.test", root);
+
+        // Value should not be double-encrypted
+        String resultValue = result.get("credential").asString();
+        assertThat(resultValue).isEqualTo(preEncrypted);
+        assertThat(encryption.decrypt(resultValue)).isEqualTo("original-value");
+    }
+
+    @Test
+    void maskSecretFieldsMasksArrayElementSecrets() {
+        encryption.registerSecretField("mask.arr.providers.apiKey");
+
+        ObjectNode p1 = objectMapper.createObjectNode();
+        p1.put("name", "svc-a");
+        p1.put("apiKey", encryption.encrypt("real-key"));
+
+        ArrayNode providers = objectMapper.createArrayNode();
+        providers.add(p1);
+
+        ObjectNode root = objectMapper.createObjectNode();
+        root.set("providers", providers);
+
+        JsonNode masked = configService.maskSecretFields("mask.arr", root);
+
+        assertThat(masked.get("providers").get(0).get("name").asString())
+                .isEqualTo("svc-a");
+        assertThat(masked.get("providers").get(0).get("apiKey").asString())
+                .isEqualTo("******");
     }
 }

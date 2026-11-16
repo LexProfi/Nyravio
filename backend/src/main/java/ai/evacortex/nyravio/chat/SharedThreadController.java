@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.chat;
 
 import ai.evacortex.nyravio.tenant.TenantContext;
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -34,18 +35,22 @@ public class SharedThreadController {
     private final ThreadService threadService;
     private final MessageService messageService;
     private final ReactionService reactionService;
+    private final SharedEndpointRateLimiter rateLimiter;
 
     public SharedThreadController(ThreadService threadService,
                                   MessageService messageService,
-                                  ReactionService reactionService) {
+                                  ReactionService reactionService,
+                                  SharedEndpointRateLimiter rateLimiter) {
         this.threadService = threadService;
         this.messageService = messageService;
         this.reactionService = reactionService;
+        this.rateLimiter = rateLimiter;
     }
 
     @GetMapping("/{shareId}")
     public ResponseEntity<SharedThreadResponse> getSharedThread(
-            @PathVariable String shareId) {
+            @PathVariable String shareId, HttpServletRequest request) {
+        rateLimiter.checkRate(request.getRemoteAddr());
         String tenantId = TenantContext.require();
         ChatThread thread = threadService.getThreadByShareId(tenantId, shareId);
         return ResponseEntity.ok(SharedThreadResponse.from(thread));
@@ -53,7 +58,9 @@ public class SharedThreadController {
 
     @GetMapping("/{shareId}/messages")
     public ResponseEntity<Page<SharedMessageResponse>> getSharedMessages(
-            @PathVariable String shareId, Pageable pageable) {
+            @PathVariable String shareId, Pageable pageable,
+            HttpServletRequest request) {
+        rateLimiter.checkRate(request.getRemoteAddr());
         String tenantId = TenantContext.require();
         ChatThread thread = threadService.getThreadByShareId(tenantId, shareId);
 
