@@ -44,10 +44,9 @@ test.describe('Settings page', () => {
 		await navigateTo(page, '/settings');
 
 		const backBtn = page.locator('button[aria-label*="ack"]').first();
-		if (await backBtn.isVisible()) {
-			await backBtn.click({ force: true });
-			await expect(page).not.toHaveURL(/\/settings/);
-		}
+		await expect(backBtn).toBeVisible();
+		await backBtn.click({ force: true });
+		await expect(page).not.toHaveURL(/\/settings/);
 	});
 
 	test('accessibility tab is available', async ({ page }) => {
@@ -80,10 +79,9 @@ test.describe('Settings page', () => {
 		await navigateTo(page, '/settings');
 
 		const searchInput = page.locator('input[type="search"], input[placeholder*="earch"]').first();
-		if (await searchInput.isVisible()) {
-			await searchInput.fill('theme');
-			// After filtering, at least some settings content should remain
-			await expect(page.locator('[role="tabpanel"]')).toBeVisible();
-		}
+		await expect(searchInput).toBeVisible();
+		await searchInput.fill('theme');
+		// After filtering, at least some settings content should remain
+		await expect(page.locator('[role="tabpanel"]')).toBeVisible();
 	});
 });

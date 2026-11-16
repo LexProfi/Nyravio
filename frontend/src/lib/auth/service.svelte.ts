@@ -185,12 +185,21 @@ async function silentRefresh(): Promise<boolean> {
 }
 
 async function logout(): Promise<void> {
-	clearSession();
+	// Cancel proactive refresh first to prevent race: the timer could fire
+	// during the await below and restore the session we're trying to end.
+	if (refreshTimer) {
+		clearTimeout(refreshTimer);
+		refreshTimer = null;
+	}
+	// Remove refresh token so a concurrent silentRefresh() cannot succeed.
+	clearRefreshToken();
 	try {
+		// accessToken is still set — the server call can authenticate.
 		await api.post('/api/auth/logout');
 	} catch {
 		// best-effort — server may be unreachable
 	}
+	clearSession();
 }
 
 async function initialize(): Promise<void> {

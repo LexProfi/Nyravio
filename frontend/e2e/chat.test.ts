@@ -50,11 +50,8 @@ test.describe('Chat conversation flow', () => {
 	});
 
 	test('sending a message creates a thread and navigates to it', async ({ page }) => {
-		let threadCreated = false;
-
 		await page.route('**/api/threads', (route) => {
 			if (route.request().method() === 'POST') {
-				threadCreated = true;
 				return route.fulfill({
 					status: 200,
 					contentType: 'text/event-stream',
@@ -76,11 +73,12 @@ test.describe('Chat conversation flow', () => {
 
 		const composer = page.locator('textarea, [contenteditable="true"]').first();
 		await composer.fill('Hello');
-		await composer.press('Enter');
 
-		// Verify thread was created
-		await page.waitForTimeout(500);
-		expect(threadCreated).toBe(true);
+		const responsePromise = page.waitForRequest(
+			(req) => req.url().includes('/api/threads') && req.method() === 'POST'
+		);
+		await composer.press('Enter');
+		await responsePromise;
 	});
 
 	test('loads messages for an existing thread', async ({ page }) => {

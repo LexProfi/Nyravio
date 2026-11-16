@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { expect, test } from '@playwright/test';
-import { mockAuthenticatedApi, mockUnauthenticatedApi, navigateTo } from './helpers';
+import { mockAuthenticatedApi, navigateTo } from './helpers';
 
 test.describe('Sign out', () => {
 	test('sign out button clears session and redirects to login', async ({ page }) => {

@@ -89,6 +89,7 @@ const DEFAULT_PREFERENCES: UserPreferences = {
 	maxCustomInstructionsLength: 2000
 };
 
+// eslint-disable-next-line prefer-const -- $state() rune requires let for Svelte 5 reactivity
 let preferences: UserPreferences = $state({ ...DEFAULT_PREFERENCES });
 let isLoading: boolean = $state(false);
 let isSaving: boolean = $state(false);
