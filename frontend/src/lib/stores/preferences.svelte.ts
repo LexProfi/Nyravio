@@ -15,7 +15,6 @@
 
 import { api } from '#lib/api/client.ts';
 import { HttpError } from '#lib/api/types.ts';
-import { errorStore } from '#lib/errors/store.svelte.ts';
 
 export type Verbosity = 'CONCISE' | 'BALANCED' | 'DETAILED';
 export type Formality = 'CASUAL' | 'NEUTRAL' | 'FORMAL';
@@ -98,22 +97,38 @@ let isSaving: boolean = $state(false);
 let saveError: string | null = $state(null);
 let lastSavedAt: number | null = $state(null);
 let loaded: boolean = $state(false);
-let requestEpoch = 0;
+
+// Session guard: prevents writes after logout and avoids epoch collision
+// across user sessions by using a unique token per login.
+let sessionToken: object = {};
+
+// Sequential save queue: at most one PUT in flight at a time.
+// While a save is in flight, incoming partial updates accumulate
+// into queuedPartial and are sent as a single merged PUT when
+// the current save completes.
+let saveInFlight = false;
+let queuedPartial: Record<string, unknown> | null = null;
 
 async function load(): Promise<void> {
 	if (isLoading) return;
 	isLoading = true;
+	const token = sessionToken;
 	try {
 		const response = await api.get<PreferencesResponse>('/api/preferences');
+		if (token !== sessionToken) return; // session changed
 		applyPartial(preferences, snapshotResponse(response));
 		loaded = true;
 	} catch (err: unknown) {
+		if (token !== sessionToken) return;
 		if (err instanceof HttpError && err.status === 401) {
-			errorStore.dismissSessionExpired();
+			// Don't dismiss the session expired modal — let user see it.
+			// Just mark that loading finished without data.
 		}
 		// non-fatal — user can retry
 	} finally {
-		isLoading = false;
+		if (token === sessionToken) {
+			isLoading = false;
+		}
 	}
 }
 
@@ -156,57 +171,71 @@ function snapshotResponse(response: PreferencesResponse): Record<string, unknown
 async function update(
 	partial: Partial<Omit<UserPreferences, 'maxCustomInstructionsLength'>>
 ): Promise<void> {
-	const previous = { ...preferences };
-
-	// Mutate in-place so only the changed property triggers re-render.
+	// Apply optimistic update immediately so the UI reflects the change.
 	applyPartial(preferences, partial as Record<string, unknown>);
 
-	// Capture the current epoch BEFORE the await. If another update()
-	// fires while this one is in flight, it increments the epoch and
-	// this response becomes stale — we must not overwrite newer state.
-	const epoch = ++requestEpoch;
+	if (saveInFlight) {
+		// A save is already in progress — accumulate this partial into
+		// the queue instead of firing a concurrent PUT.
+		queuedPartial = { ...(queuedPartial ?? {}), ...(partial as Record<string, unknown>) };
+		return;
+	}
 
+	await doSave(partial as Record<string, unknown>);
+}
+
+async function doSave(partial: Record<string, unknown>): Promise<void> {
+	const token = sessionToken;
+	const previous = { ...preferences };
+
+	saveInFlight = true;
 	isSaving = true;
 	saveError = null;
+
 	try {
 		const response = await api.put<PreferencesResponse>('/api/preferences', partial);
-		if (epoch === requestEpoch) {
-			// Reconcile server state — only touch properties that differ.
-			applyPartial(preferences, snapshotResponse(response));
-			lastSavedAt = Date.now();
-		}
-		// epoch !== requestEpoch → a newer request is in flight; discard
-		// this stale response to prevent out-of-order overwrites.
+		if (token !== sessionToken) return; // session changed during save
+		// Reconcile server state — only touch properties that differ.
+		applyPartial(preferences, snapshotResponse(response));
+		lastSavedAt = Date.now();
 	} catch (err: unknown) {
-		if (epoch === requestEpoch) {
-			// Rollback to previous state, property by property.
-			applyPartial(preferences, previous as unknown as Record<string, unknown>);
-			if (err instanceof HttpError && err.status === 401) {
-				// Session expired during preferences save.  The global
-				// onAuthFailure handler has already shown the full-screen
-				// SessionExpiredModal, but covering the entire settings page
-				// is jarring for a background save.  Dismiss the modal and
-				// show an inline error so the user stays oriented.
-				errorStore.dismissSessionExpired();
-				saveError = 'Session expired — sign in to save changes';
-			} else if (err && typeof err === 'object' && 'body' in err) {
-				const body = (err as { body?: { message?: string } }).body;
-				saveError = body?.message ?? 'Failed to save preferences';
-			} else {
-				saveError = 'Failed to save preferences';
-			}
+		if (token !== sessionToken) return;
+		// Rollback to previous state, property by property.
+		applyPartial(preferences, previous as unknown as Record<string, unknown>);
+		if (err instanceof HttpError && err.status === 401) {
+			// Session truly expired. Don't dismiss the global modal —
+			// the user needs to re-authenticate. Show inline context.
+			saveError = 'Session expired — sign in to save changes';
+		} else if (err && typeof err === 'object' && 'body' in err) {
+			const body = (err as { body?: { message?: string } }).body;
+			saveError = body?.message ?? 'Failed to save preferences';
+		} else {
+			saveError = 'Failed to save preferences';
 		}
-		// epoch !== requestEpoch → newer request owns error handling.
 	} finally {
-		if (epoch === requestEpoch) {
-			isSaving = false;
+		if (token === sessionToken) {
+			saveInFlight = false;
+
+			// Process accumulated queue — merge was done during update()
+			if (queuedPartial) {
+				const queued = queuedPartial;
+				queuedPartial = null;
+				await doSave(queued);
+			} else {
+				isSaving = false;
+			}
 		}
 	}
 }
 
 async function reset(): Promise<void> {
+	const token = sessionToken;
 	const previous = { ...preferences };
 	const maxLen = preferences.maxCustomInstructionsLength;
+
+	// Cancel any queued save — reset supersedes pending updates.
+	queuedPartial = null;
+
 	applyPartial(preferences, {
 		...DEFAULT_PREFERENCES,
 		maxCustomInstructionsLength: maxLen
@@ -215,29 +244,37 @@ async function reset(): Promise<void> {
 	saveError = null;
 	try {
 		await api.delete('/api/preferences');
+		if (token !== sessionToken) return;
 		lastSavedAt = Date.now();
 		loaded = false;
 	} catch (err: unknown) {
+		if (token !== sessionToken) return;
 		applyPartial(preferences, previous as unknown as Record<string, unknown>);
 		if (err instanceof HttpError && err.status === 401) {
-			errorStore.dismissSessionExpired();
 			saveError = 'Session expired — sign in to reset preferences';
 		} else {
 			saveError = 'Failed to reset preferences';
 		}
 	} finally {
-		isSaving = false;
+		if (token === sessionToken) {
+			isSaving = false;
+		}
 	}
 }
 
 function clearOnLogout(): void {
+	// New session token invalidates all in-flight requests from
+	// the previous session — their callbacks will early-return.
+	sessionToken = {};
+	queuedPartial = null;
+	saveInFlight = false;
+
 	applyPartial(preferences, { ...DEFAULT_PREFERENCES } as unknown as Record<string, unknown>);
 	isLoading = false;
 	isSaving = false;
 	saveError = null;
 	lastSavedAt = null;
 	loaded = false;
-	requestEpoch = 0;
 }
 
 export const preferencesStore = {

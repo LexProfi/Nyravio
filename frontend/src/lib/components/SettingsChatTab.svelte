@@ -115,9 +115,12 @@
 
 	function scheduleUpdate(partial: Record<string, unknown>) {
 		if (debounceTimer) clearTimeout(debounceTimer);
-		pendingUpdate = partial;
+		// Accumulate changes by key so that e.g. customInstructions input
+		// followed by language input does not lose the instructions change.
+		pendingUpdate = { ...(pendingUpdate ?? {}), ...partial };
+		const merged = pendingUpdate;
 		debounceTimer = setTimeout(() => {
-			void preferencesStore.update(partial);
+			void preferencesStore.update(merged);
 			pendingUpdate = null;
 		}, 500);
 	}
