@@ -85,3 +85,299 @@ test.describe('Settings page', () => {
 		await expect(page.locator('[role="tabpanel"]')).toBeVisible();
 	});
 });
+
+// ---------------------------------------------------------------------------
+// Chat tab — toggle & radio button interaction stability
+// ---------------------------------------------------------------------------
+
+/** Full preferences mock matching the real backend shape. */
+const FULL_PREFERENCES = {
+	customInstructions: null,
+	verbosity: null,
+	formality: null,
+	codeStyle: null,
+	preferredResponseLanguage: null,
+	autoRoutingEnabled: null,
+	personalDefaultModelId: null,
+	sendBehavior: null,
+	messageFontSize: null,
+	codeBlockTheme: null,
+	autoTitleEnabled: true,
+	autoScrollEnabled: true,
+	notificationSound: false,
+	thinkingBlockDefault: null,
+	notifySharedConversation: true,
+	notifySystemAnnouncements: true,
+	notifyQuotaWarnings: true,
+	customKeybindings: null,
+	maxCustomInstructionsLength: 2000,
+	updatedAt: null
+};
+
+/**
+ * Override the base mock with a realistic preferences endpoint that
+ * returns proper field names and echoes writes back.
+ */
+async function mockRealisticPreferences(page: import('@playwright/test').Page) {
+	let stored = { ...FULL_PREFERENCES };
+
+	// Unroute the base mock first (registered in helpers), then re-register
+	// with LIFO priority so our version wins.
+	await page.route(/^https?:\/\/[^/]+\/api\/preferences/, (route) => {
+		if (route.request().method() === 'GET') {
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify(stored)
+			});
+		}
+		if (route.request().method() === 'PUT') {
+			const body = route.request().postDataJSON();
+			stored = { ...stored, ...body, updatedAt: new Date().toISOString() };
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify(stored)
+			});
+		}
+		if (route.request().method() === 'DELETE') {
+			stored = { ...FULL_PREFERENCES };
+			return route.fulfill({ status: 204 });
+		}
+		return route.continue();
+	});
+}
+
+test.describe('Chat settings — toggle & radio interactions', () => {
+	test.beforeEach(async ({ page }) => {
+		await mockAuthenticatedApi(page);
+		await mockRealisticPreferences(page);
+	});
+
+	test('all Chat behavior toggles are clickable without blank screen', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /chat/i }).click();
+
+		const toggleLabels = [
+			'Auto-title conversations',
+			'Auto-scroll to new messages',
+			'Notification sound'
+		];
+
+		for (const label of toggleLabels) {
+			const row = page.locator('.toggle-row', { hasText: label });
+			await expect(row).toBeVisible({ timeout: 5_000 });
+			await row.click();
+			// Page content must still be visible
+			await expect(page.locator('.chat-settings')).toBeVisible();
+			await expect(page.locator('.settings-page')).toBeVisible();
+		}
+
+		expect(errors).toHaveLength(0);
+	});
+
+	test('Notification sound toggle round-trip does not crash', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /chat/i }).click();
+
+		const row = page.locator('.toggle-row', { hasText: 'Notification sound' });
+		await expect(row).toBeVisible({ timeout: 5_000 });
+
+		// Toggle on — set up response listener BEFORE clicking
+		const putResp1 = page.waitForResponse(
+			(resp) => resp.url().includes('/api/preferences') && resp.request().method() === 'PUT',
+			{ timeout: 5_000 }
+		);
+		await row.click();
+		await putResp1;
+		await expect(page.locator('.settings-page')).toBeVisible();
+
+		// Toggle off
+		const putResp2 = page.waitForResponse(
+			(resp) => resp.url().includes('/api/preferences') && resp.request().method() === 'PUT',
+			{ timeout: 5_000 }
+		);
+		await row.click();
+		await putResp2;
+		await expect(page.locator('.settings-page')).toBeVisible();
+
+		expect(errors).toHaveLength(0);
+	});
+
+	test('Verbosity radio group switch does not crash', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /chat/i }).click();
+
+		// Find the Verbosity radio group
+		const radioGroup = page.locator('[role="radiogroup"][aria-label="Verbosity"]');
+		await expect(radioGroup).toBeVisible({ timeout: 5_000 });
+
+		// Click "Concise"
+		await radioGroup.locator('.radio-option', { hasText: 'Concise' }).click();
+		await expect(page.locator('.settings-page')).toBeVisible();
+		await expect(page.locator('.chat-settings')).toBeVisible();
+
+		// Click "Detailed"
+		await radioGroup.locator('.radio-option', { hasText: 'Detailed' }).click();
+		await expect(page.locator('.settings-page')).toBeVisible();
+
+		expect(errors).toHaveLength(0);
+	});
+
+	test('Formality radio group switch does not crash', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /chat/i }).click();
+
+		const radioGroup = page.locator('[role="radiogroup"][aria-label="Formality"]');
+		await expect(radioGroup).toBeVisible({ timeout: 5_000 });
+
+		await radioGroup.locator('.radio-option', { hasText: 'Casual' }).click();
+		await expect(page.locator('.settings-page')).toBeVisible();
+
+		await radioGroup.locator('.radio-option', { hasText: 'Formal' }).click();
+		await expect(page.locator('.settings-page')).toBeVisible();
+
+		expect(errors).toHaveLength(0);
+	});
+
+	test('Send behavior radio switch does not crash', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /chat/i }).click();
+
+		const radioGroup = page.locator('[role="radiogroup"][aria-label="Send behavior"]');
+		await expect(radioGroup).toBeVisible({ timeout: 5_000 });
+
+		await radioGroup.locator('.radio-option', { hasText: 'Modifier sends' }).click();
+		await expect(page.locator('.settings-page')).toBeVisible();
+
+		expect(errors).toHaveLength(0);
+	});
+
+	test('all radio groups cycle through options without crash', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /chat/i }).click();
+
+		const radioGroups = page.locator('[role="radiogroup"]');
+		const count = await radioGroups.count();
+		expect(count).toBeGreaterThan(0);
+
+		for (let g = 0; g < count; g++) {
+			const group = radioGroups.nth(g);
+			const options = group.locator('.radio-option');
+			const optCount = await options.count();
+			for (let o = 0; o < optCount; o++) {
+				await options.nth(o).click();
+				await expect(page.locator('.settings-page')).toBeVisible();
+			}
+		}
+
+		expect(errors).toHaveLength(0);
+	});
+
+	test('Auto-routing toggle does not crash', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /chat/i }).click();
+
+		const row = page.locator('.toggle-row', { hasText: 'Auto-routing' });
+		await expect(row).toBeVisible({ timeout: 5_000 });
+
+		await row.click();
+		await expect(page.locator('.settings-page')).toBeVisible();
+		await expect(page.locator('.chat-settings')).toBeVisible();
+
+		expect(errors).toHaveLength(0);
+	});
+
+	test('preferences save failure shows error without blank screen', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		// Override PUT to return 500
+		await page.route(/^https?:\/\/[^/]+\/api\/preferences/, (route) => {
+			if (route.request().method() === 'PUT') {
+				return route.fulfill({
+					status: 500,
+					contentType: 'application/json',
+					body: JSON.stringify({ message: 'Internal server error' })
+				});
+			}
+			return route.fallback();
+		});
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /chat/i }).click();
+
+		const row = page.locator('.toggle-row', { hasText: 'Notification sound' });
+		await expect(row).toBeVisible({ timeout: 5_000 });
+		await row.click();
+
+		// Page must stay visible even on save error
+		await expect(page.locator('.settings-page')).toBeVisible();
+		await expect(page.locator('.chat-settings')).toBeVisible();
+
+		expect(errors).toHaveLength(0);
+	});
+
+	test('preferences save with 401 does not crash page', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /chat/i }).click();
+
+		const row = page.locator('.toggle-row', { hasText: 'Notification sound' });
+		await expect(row).toBeVisible({ timeout: 5_000 });
+
+		// Override PUT to return 401 AND make refresh fail — AFTER navigating
+		await page.route(/^https?:\/\/[^/]+\/api\/preferences/, (route) => {
+			if (route.request().method() === 'PUT') {
+				return route.fulfill({
+					status: 401,
+					contentType: 'application/json',
+					body: JSON.stringify({ message: 'Unauthorized' })
+				});
+			}
+			return route.fallback();
+		});
+		await page.route(/^https?:\/\/[^/]+\/api\/auth\/refresh$/, (route) =>
+			route.fulfill({
+				status: 401,
+				contentType: 'application/json',
+				body: JSON.stringify({ message: 'Token expired' })
+			})
+		);
+
+		await row.click();
+
+		// Page should not go completely blank — the DOM structure survives
+		// (session expired modal may appear over the top)
+		await page.waitForTimeout(1_000);
+		const shellVisible = await page.locator('.app-shell').isVisible();
+		const pageVisible = await page.locator('.settings-page').isVisible();
+		// At least ONE of these containers should still be in the DOM
+		expect(shellVisible || pageVisible).toBe(true);
+
+		expect(errors).toHaveLength(0);
+	});
+});
