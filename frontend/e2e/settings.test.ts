@@ -584,6 +584,211 @@ test.describe('Chat settings — toggle & radio interactions', () => {
 
 		expect(errors).toHaveLength(0);
 	});
+
+	test('rapid toggle: click same toggle 6 times without waiting', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /chat/i }).click();
+
+		const row = page.locator('.toggle-row', { hasText: 'Notification sound' });
+		await expect(row).toBeVisible({ timeout: 5_000 });
+
+		// Fire 6 rapid clicks with no pause between them
+		for (let i = 0; i < 6; i++) {
+			await row.click({ force: true });
+		}
+
+		// Give any async saves time to settle
+		await page.waitForTimeout(1_500);
+
+		// Page must remain fully intact
+		await expect(page.locator('.settings-page')).toBeVisible();
+		await expect(page.locator('.chat-settings')).toBeVisible();
+		// All 3 toggles must still be in the DOM
+		for (const label of [
+			'Auto-title conversations',
+			'Auto-scroll to new messages',
+			'Notification sound'
+		]) {
+			await expect(page.locator('.toggle-row', { hasText: label })).toBeVisible();
+		}
+
+		expect(errors).toHaveLength(0);
+	});
+
+	test('rapid toggle: click different toggles without waiting for responses', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		// Delay PUT by 300ms to simulate network latency and trigger race conditions
+		await page.route(/^https?:\/\/[^/]+\/api\/preferences/, (route) => {
+			if (route.request().method() === 'PUT') {
+				const body = route.request().postDataJSON();
+				return new Promise((resolve) => {
+					setTimeout(() => {
+						resolve(
+							route.fulfill({
+								status: 200,
+								contentType: 'application/json',
+								body: JSON.stringify({
+									...FULL_PREFERENCES,
+									...body,
+									updatedAt: new Date().toISOString()
+								})
+							})
+						);
+					}, 300);
+				});
+			}
+			return route.fallback();
+		});
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /chat/i }).click();
+
+		const toggleLabels = [
+			'Auto-title conversations',
+			'Auto-scroll to new messages',
+			'Notification sound'
+		];
+
+		// Click all 3 toggles as fast as possible — each fires a PUT while the previous is in-flight
+		for (const label of toggleLabels) {
+			const row = page.locator('.toggle-row', { hasText: label });
+			await expect(row).toBeVisible({ timeout: 5_000 });
+			await row.click({ force: true });
+		}
+
+		// Wait for all delayed responses to settle
+		await page.waitForTimeout(1_500);
+
+		// Every section of the chat settings must still be visible
+		await expect(page.locator('.settings-page')).toBeVisible();
+		await expect(page.locator('.chat-settings')).toBeVisible();
+		for (const label of toggleLabels) {
+			await expect(page.locator('.toggle-row', { hasText: label })).toBeVisible();
+		}
+
+		// Radio groups must also survive
+		await expect(page.locator('[role="radiogroup"]').first()).toBeVisible();
+
+		expect(errors).toHaveLength(0);
+	});
+
+	test('toggle then switch tabs and back — content remains stable', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /chat/i }).click();
+
+		const row = page.locator('.toggle-row', { hasText: 'Auto-title conversations' });
+		await expect(row).toBeVisible({ timeout: 5_000 });
+		await row.click();
+
+		// Switch to Display tab
+		await page.getByRole('tab', { name: /display/i }).click();
+		await expect(page.locator('[role="tabpanel"]')).toBeVisible();
+
+		// Switch back to Chat tab
+		await page.getByRole('tab', { name: /chat/i }).click();
+
+		// All chat content must reappear intact
+		await expect(page.locator('.chat-settings')).toBeVisible();
+		for (const label of [
+			'Auto-title conversations',
+			'Auto-scroll to new messages',
+			'Notification sound'
+		]) {
+			await expect(page.locator('.toggle-row', { hasText: label })).toBeVisible();
+		}
+		await expect(page.locator('[role="radiogroup"]').first()).toBeVisible();
+
+		expect(errors).toHaveLength(0);
+	});
+
+	test('rapid toggle with 500 errors does not blank the screen', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		// All PUT requests fail with 500
+		await page.route(/^https?:\/\/[^/]+\/api\/preferences/, (route) => {
+			if (route.request().method() === 'PUT') {
+				return route.fulfill({
+					status: 500,
+					contentType: 'application/json',
+					body: JSON.stringify({ message: 'Internal server error' })
+				});
+			}
+			return route.fallback();
+		});
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /chat/i }).click();
+
+		// Click every toggle twice (on then off) with failing saves
+		const toggleLabels = [
+			'Auto-title conversations',
+			'Auto-scroll to new messages',
+			'Notification sound'
+		];
+		for (const label of toggleLabels) {
+			const row = page.locator('.toggle-row', { hasText: label });
+			await expect(row).toBeVisible({ timeout: 5_000 });
+			await row.click({ force: true });
+			await row.click({ force: true });
+		}
+
+		await page.waitForTimeout(1_000);
+
+		// Page must stay fully visible
+		await expect(page.locator('.settings-page')).toBeVisible();
+		await expect(page.locator('.chat-settings')).toBeVisible();
+		for (const label of toggleLabels) {
+			await expect(page.locator('.toggle-row', { hasText: label })).toBeVisible();
+		}
+
+		expect(errors).toHaveLength(0);
+	});
+
+	test('interleaved toggle and radio changes do not cause DOM teardown', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /chat/i }).click();
+
+		// Toggle
+		const toggle = page.locator('.toggle-row', { hasText: 'Notification sound' });
+		await expect(toggle).toBeVisible({ timeout: 5_000 });
+		await toggle.click();
+
+		// Radio
+		const radioGroup = page.locator('[role="radiogroup"][aria-label="Verbosity"]');
+		await expect(radioGroup).toBeVisible();
+		await radioGroup.locator('.radio-option', { hasText: 'Concise' }).click();
+
+		// Toggle again
+		await toggle.click();
+
+		// Radio again
+		await radioGroup.locator('.radio-option', { hasText: 'Detailed' }).click();
+
+		// Toggle once more
+		await toggle.click();
+
+		await page.waitForTimeout(500);
+
+		// Everything must be stable
+		await expect(page.locator('.settings-page')).toBeVisible();
+		await expect(page.locator('.chat-settings')).toBeVisible();
+		await expect(toggle).toBeVisible();
+		await expect(radioGroup).toBeVisible();
+
+		expect(errors).toHaveLength(0);
+	});
 });
 
 // ---------------------------------------------------------------------------

@@ -201,11 +201,16 @@
 </script>
 
 <div class="chat-settings">
-	{#if preferencesStore.isLoading}
+	{#if preferencesStore.isLoading && !preferencesStore.loaded}
 		<div class="loading-state" role="status">
 			<Spinner size="md" />
 		</div>
-	{:else}
+	{/if}
+
+	<div
+		class="chat-settings-content"
+		class:visually-hidden={preferencesStore.isLoading && !preferencesStore.loaded}
+	>
 		<section class="settings-section">
 			<h2 class="section-label">Model selection</h2>
 			<p class="section-description">Control how models are selected for new conversations.</p>
@@ -411,7 +416,7 @@
 		{#if preferencesStore.isSaving}
 			<p class="save-status" role="status">Saving…</p>
 		{/if}
-	{/if}
+	</div>
 </div>
 
 <ConfirmDialog
@@ -430,6 +435,14 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-6);
+	}
+
+	.chat-settings-content {
+		display: contents;
+	}
+
+	.visually-hidden {
+		display: none;
 	}
 
 	.loading-state {

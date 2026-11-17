@@ -41,11 +41,16 @@
 </script>
 
 <div class="notifications-settings">
-	{#if preferencesStore.isLoading}
+	{#if preferencesStore.isLoading && !preferencesStore.loaded}
 		<div class="loading-state">
 			<span class="loading-text">Loading notification preferences…</span>
 		</div>
-	{:else}
+	{/if}
+
+	<div
+		class="notifications-content"
+		class:visually-hidden={preferencesStore.isLoading && !preferencesStore.loaded}
+	>
 		<section class="settings-section">
 			<h2 class="section-label">Notification categories</h2>
 			<p class="section-description">Choose which types of notifications you want to receive.</p>
@@ -108,7 +113,7 @@
 		{#if preferencesStore.isSaving}
 			<p class="save-status" role="status">Saving…</p>
 		{/if}
-	{/if}
+	</div>
 </div>
 
 <style>
@@ -117,6 +122,14 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-6);
+	}
+
+	.notifications-content {
+		display: contents;
+	}
+
+	.visually-hidden {
+		display: none;
 	}
 
 	.loading-state {
