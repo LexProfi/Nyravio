@@ -370,13 +370,110 @@ test.describe('Chat settings — toggle & radio interactions', () => {
 
 		await row.click();
 
-		// Page should not go completely blank — the DOM structure survives
-		// (session expired modal may appear over the top)
+		// Page must stay fully visible — no blank screen, no full-screen modal
 		await page.waitForTimeout(1_000);
-		const shellVisible = await page.locator('.app-shell').isVisible();
-		const pageVisible = await page.locator('.settings-page').isVisible();
-		// At least ONE of these containers should still be in the DOM
-		expect(shellVisible || pageVisible).toBe(true);
+		await expect(page.locator('.settings-page')).toBeVisible();
+		await expect(page.locator('.chat-settings')).toBeVisible();
+
+		// SessionExpiredModal must NOT appear — the preferences store
+		// suppresses it and shows an inline error instead
+		const sessionModal = page.locator('.session-modal');
+		await expect(sessionModal).not.toBeVisible();
+
+		// Inline save-error must be shown
+		const saveStatus = page.locator('.save-status');
+		await expect(saveStatus).toBeVisible();
+
+		expect(errors).toHaveLength(0);
+	});
+
+	test('all toggles survive 401 without SessionExpiredModal', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /chat/i }).click();
+
+		// Let initial render settle
+		await expect(page.locator('.chat-settings')).toBeVisible({ timeout: 5_000 });
+
+		// Override PUT→401 and refresh→401 AFTER the page has loaded
+		await page.route(/^https?:\/\/[^/]+\/api\/preferences/, (route) => {
+			if (route.request().method() === 'PUT') {
+				return route.fulfill({
+					status: 401,
+					contentType: 'application/json',
+					body: JSON.stringify({ message: 'Unauthorized' })
+				});
+			}
+			return route.fallback();
+		});
+		await page.route(/^https?:\/\/[^/]+\/api\/auth\/refresh$/, (route) =>
+			route.fulfill({
+				status: 401,
+				contentType: 'application/json',
+				body: JSON.stringify({ message: 'Token expired' })
+			})
+		);
+
+		const toggleLabels = [
+			'Auto-title conversations',
+			'Auto-scroll to new messages',
+			'Notification sound'
+		];
+
+		for (const label of toggleLabels) {
+			const row = page.locator('.toggle-row', { hasText: label });
+			await expect(row).toBeVisible();
+			await row.click();
+			// Settings page must remain visible after each click
+			await expect(page.locator('.settings-page')).toBeVisible();
+			await expect(page.locator('.chat-settings')).toBeVisible();
+			// No full-screen session modal
+			await expect(page.locator('.session-modal')).not.toBeVisible();
+		}
+
+		expect(errors).toHaveLength(0);
+	});
+
+	test('radio group change with 401 shows inline error, not modal', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /chat/i }).click();
+		await expect(page.locator('.chat-settings')).toBeVisible({ timeout: 5_000 });
+
+		// Override PUT→401 and refresh→401
+		await page.route(/^https?:\/\/[^/]+\/api\/preferences/, (route) => {
+			if (route.request().method() === 'PUT') {
+				return route.fulfill({
+					status: 401,
+					contentType: 'application/json',
+					body: JSON.stringify({ message: 'Unauthorized' })
+				});
+			}
+			return route.fallback();
+		});
+		await page.route(/^https?:\/\/[^/]+\/api\/auth\/refresh$/, (route) =>
+			route.fulfill({
+				status: 401,
+				contentType: 'application/json',
+				body: JSON.stringify({ message: 'Token expired' })
+			})
+		);
+
+		// Click a radio option
+		const radioGroup = page.locator('[role="radiogroup"][aria-label="Verbosity"]');
+		await expect(radioGroup).toBeVisible({ timeout: 5_000 });
+		await radioGroup.locator('.radio-option', { hasText: 'Concise' }).click();
+
+		await page.waitForTimeout(500);
+
+		// Settings must remain visible, no session modal
+		await expect(page.locator('.settings-page')).toBeVisible();
+		await expect(page.locator('.chat-settings')).toBeVisible();
+		await expect(page.locator('.session-modal')).not.toBeVisible();
 
 		expect(errors).toHaveLength(0);
 	});

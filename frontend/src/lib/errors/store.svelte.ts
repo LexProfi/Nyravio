@@ -116,6 +116,11 @@ function setSessionExpired(url: string): void {
 	returnUrl = url;
 }
 
+function dismissSessionExpired(): void {
+	sessionExpired = false;
+	returnUrl = null;
+}
+
 function setOffline(serverUnreachable: boolean): void {
 	clearBackOnlineTimer();
 	backOnlineBanner = false;
@@ -188,6 +193,7 @@ export const errorStore = {
 	setRateLimit,
 	clearRateLimit,
 	setSessionExpired,
+	dismissSessionExpired,
 	setOffline,
 	clearOffline,
 	showMaintenance,

@@ -14,6 +14,8 @@
  */
 
 import { api } from '#lib/api/client.ts';
+import { HttpError } from '#lib/api/types.ts';
+import { errorStore } from '#lib/errors/store.svelte.ts';
 
 export type Verbosity = 'CONCISE' | 'BALANCED' | 'DETAILED';
 export type Formality = 'CASUAL' | 'NEUTRAL' | 'FORMAL';
@@ -104,7 +106,10 @@ async function load(): Promise<void> {
 		const response = await api.get<PreferencesResponse>('/api/preferences');
 		applyPartial(preferences, snapshotResponse(response));
 		loaded = true;
-	} catch {
+	} catch (err: unknown) {
+		if (err instanceof HttpError && err.status === 401) {
+			errorStore.dismissSessionExpired();
+		}
 		// non-fatal — user can retry
 	} finally {
 		isLoading = false;
@@ -165,7 +170,15 @@ async function update(
 	} catch (err: unknown) {
 		// Rollback to previous state, property by property.
 		applyPartial(preferences, previous as unknown as Record<string, unknown>);
-		if (err && typeof err === 'object' && 'body' in err) {
+		if (err instanceof HttpError && err.status === 401) {
+			// Session expired during preferences save.  The global
+			// onAuthFailure handler has already shown the full-screen
+			// SessionExpiredModal, but covering the entire settings page
+			// is jarring for a background save.  Dismiss the modal and
+			// show an inline error so the user stays oriented.
+			errorStore.dismissSessionExpired();
+			saveError = 'Session expired — sign in to save changes';
+		} else if (err && typeof err === 'object' && 'body' in err) {
 			const body = (err as { body?: { message?: string } }).body;
 			saveError = body?.message ?? 'Failed to save preferences';
 		} else {
@@ -189,9 +202,14 @@ async function reset(): Promise<void> {
 		await api.delete('/api/preferences');
 		lastSavedAt = Date.now();
 		loaded = false;
-	} catch {
+	} catch (err: unknown) {
 		applyPartial(preferences, previous as unknown as Record<string, unknown>);
-		saveError = 'Failed to reset preferences';
+		if (err instanceof HttpError && err.status === 401) {
+			errorStore.dismissSessionExpired();
+			saveError = 'Session expired — sign in to reset preferences';
+		} else {
+			saveError = 'Failed to reset preferences';
+		}
 	} finally {
 		isSaving = false;
 	}
