@@ -67,6 +67,15 @@ jobs:
         working-directory: frontend
         run: npm run build
 
+      - name: Install Playwright browsers
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: E2E tests
+        working-directory: frontend
+        run: npx playwright test
+        timeout-minutes: 10
+
   safety:
     name: Repository safety
     runs-on: ubuntu-latest

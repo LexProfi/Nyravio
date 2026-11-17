@@ -67,6 +67,13 @@ class McpTransport {
                     Thread.ofPlatform().daemon(true)
                             .name("mcp-response-deadline").unstarted(r));
 
+    /** Exposed for orderly shutdown via {@code StaticExecutorShutdownHook}. */
+    public static ExecutorService staticExecutor() { return VIRTUAL_EXECUTOR; }
+
+    /** Exposed for orderly shutdown via {@code StaticExecutorShutdownHook}. */
+    public static ScheduledExecutorService staticWatchdog() { return RESPONSE_WATCHDOG; }
+
+
     private final HttpClient httpClient;
     private final McpPinnedHttpClient pinnedClient;
     private final String endpoint;

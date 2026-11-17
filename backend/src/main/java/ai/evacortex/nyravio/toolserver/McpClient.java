@@ -74,6 +74,17 @@ public class McpClient {
     private static final ExecutorService VIRTUAL_EXECUTOR =
             Executors.newVirtualThreadPerTaskExecutor();
 
+    /** Exposed for orderly shutdown via {@code StaticExecutorShutdownHook}. */
+    public static ExecutorService staticExecutor() { return VIRTUAL_EXECUTOR; }
+
+    /** Delegates to package-private {@code McpTransport.staticExecutor()}. */
+    public static ExecutorService transportStaticExecutor() { return McpTransport.staticExecutor(); }
+
+    /** Delegates to package-private {@code McpTransport.staticWatchdog()}. */
+    public static java.util.concurrent.ScheduledExecutorService transportStaticWatchdog() {
+        return McpTransport.staticWatchdog();
+    }
+
     private final McpTransport transport;
     private final ObjectMapper objectMapper;
     private final Duration initTimeout;

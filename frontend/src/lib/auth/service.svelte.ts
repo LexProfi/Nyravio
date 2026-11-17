@@ -191,15 +191,22 @@ async function logout(): Promise<void> {
 		clearTimeout(refreshTimer);
 		refreshTimer = null;
 	}
-	// Remove refresh token so a concurrent silentRefresh() cannot succeed.
-	clearRefreshToken();
+	// Capture the access token before clearing the session — the server
+	// call needs it for authenticated logout, but we clear local state
+	// first so concurrent code paths see an unauthenticated state
+	// immediately (defense-in-depth: no stale token usage window).
+	const token = accessToken;
+	clearSession();
 	try {
-		// accessToken is still set — the server call can authenticate.
-		await api.post('/api/auth/logout');
+		if (token) {
+			await fetch('/api/auth/logout', {
+				method: 'POST',
+				headers: { Authorization: `Bearer ${token}` }
+			});
+		}
 	} catch {
 		// best-effort — server may be unreachable
 	}
-	clearSession();
 }
 
 async function initialize(): Promise<void> {

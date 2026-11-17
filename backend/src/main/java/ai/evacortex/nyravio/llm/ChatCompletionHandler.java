@@ -65,6 +65,9 @@ public class ChatCompletionHandler {
     private static final ExecutorService VIRTUAL_EXECUTOR =
             Executors.newVirtualThreadPerTaskExecutor();
 
+    /** Exposed for orderly shutdown via {@code StaticExecutorShutdownHook}. */
+    public static ExecutorService staticExecutor() { return VIRTUAL_EXECUTOR; }
+
     private final MessageService messageService;
     private final MessageRepository messageRepository;
     private final MessageAttachmentRepository attachmentRepository;

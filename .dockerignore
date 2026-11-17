@@ -13,6 +13,17 @@ nyravio-ops
 release-output
 .artifacts
 
+# Secrets and credentials
+credentials.json
+secrets.yaml
+*.jks
+*.runlog
+.claude/settings.local.json
+*.local.md
+
+# Local embedded database (dev/test)
+backend/data
+
 # Confidential specifications
 spec
 

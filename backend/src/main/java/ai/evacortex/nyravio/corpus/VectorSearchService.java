@@ -56,6 +56,10 @@ public class VectorSearchService {
 
     private static final ExecutorService SEARCH_EXECUTOR =
             Executors.newVirtualThreadPerTaskExecutor();
+
+    /** Exposed for orderly shutdown via {@code StaticExecutorShutdownHook}. */
+    public static ExecutorService staticExecutor() { return SEARCH_EXECUTOR; }
+
     // Limits real in-flight retrieval even if providers disregard interruption.
     private static final Semaphore SEARCH_PERMITS = new Semaphore(64);
 

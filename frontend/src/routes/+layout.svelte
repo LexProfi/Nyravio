@@ -41,6 +41,15 @@
 				// SW registration failed — offline shell unavailable, non-critical
 			});
 		}
+
+		// Global safety net — catch promise rejections that escape try/catch
+		// blocks in stores and async handlers. Without this, failed background
+		// API calls or store operations can silently disappear.
+		function onUnhandledRejection(event: PromiseRejectionEvent): void {
+			console.error('[nyravio] Unhandled promise rejection:', event.reason);
+		}
+		window.addEventListener('unhandledrejection', onUnhandledRejection);
+		return () => window.removeEventListener('unhandledrejection', onUnhandledRejection);
 	});
 </script>
 

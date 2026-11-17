@@ -59,6 +59,9 @@ public class BackgroundTaskService {
     private static final ExecutorService VIRTUAL_EXECUTOR =
             Executors.newVirtualThreadPerTaskExecutor();
 
+    /** Exposed for orderly shutdown via {@code StaticExecutorShutdownHook}. */
+    public static ExecutorService staticExecutor() { return VIRTUAL_EXECUTOR; }
+
     private final CompletionService completionService;
     private final AdminConfigService adminConfigService;
     private final ThreadService threadService;
