@@ -133,7 +133,7 @@ Start Nyravio:
 docker compose up -d --build
 ```
 
-Open **http://localhost:8080**, complete the initial administrator setup, and add your model provider.
+Open **http://localhost:8080** and complete the initial administrator setup. If your browser is not on the default loopback allowlist (e.g., when accessing the container from another host), set `NYRAVIO_SETUP_TOKEN` in `.env` and enter the token in the setup form. After setup, add your model provider.
 
 For more configuration options, see [.env.example](.env.example) and [compose.yaml](compose.yaml). Knowledge retrieval requires a configured embedding provider; optional tool and search capabilities use the integrations you enable.
 

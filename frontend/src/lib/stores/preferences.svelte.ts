@@ -171,6 +171,9 @@ function snapshotResponse(response: PreferencesResponse): Record<string, unknown
 async function update(
 	partial: Partial<Omit<UserPreferences, 'maxCustomInstructionsLength'>>
 ): Promise<void> {
+	// Snapshot before optimistic mutation so rollback restores the real prior state.
+	const rollback = { ...preferences };
+
 	// Apply optimistic update immediately so the UI reflects the change.
 	applyPartial(preferences, partial as Record<string, unknown>);
 
@@ -181,12 +184,15 @@ async function update(
 		return;
 	}
 
-	await doSave(partial as Record<string, unknown>);
+	await doSave(partial as Record<string, unknown>, rollback);
 }
 
-async function doSave(partial: Record<string, unknown>): Promise<void> {
+async function doSave(
+	partial: Record<string, unknown>,
+	rollback?: Record<string, unknown>
+): Promise<void> {
 	const token = sessionToken;
-	const previous = { ...preferences };
+	const previous = rollback ?? { ...preferences };
 
 	saveInFlight = true;
 	isSaving = true;
