@@ -15,6 +15,7 @@
 
 import { api } from '#lib/api/client.ts';
 import { HttpError } from '#lib/api/types.ts';
+import { errorStore } from '#lib/errors/store.svelte.ts';
 
 export type Verbosity = 'CONCISE' | 'BALANCED' | 'DETAILED';
 export type Formality = 'CASUAL' | 'NEUTRAL' | 'FORMAL';
@@ -121,8 +122,10 @@ async function load(): Promise<void> {
 	} catch (err: unknown) {
 		if (token !== sessionToken) return;
 		if (err instanceof HttpError && err.status === 401) {
-			// Don't dismiss the session expired modal — let user see it.
-			// Just mark that loading finished without data.
+			// Suppress the full-viewport SessionExpiredModal so the
+			// settings page can show its own inline session-expired message
+			// instead of a blank dark overlay.
+			errorStore.dismissSessionExpired();
 		}
 		// non-fatal — user can retry
 	} finally {
@@ -209,8 +212,9 @@ async function doSave(
 		// Rollback to previous state, property by property.
 		applyPartial(preferences, previous as unknown as Record<string, unknown>);
 		if (err instanceof HttpError && err.status === 401) {
-			// Session truly expired. Don't dismiss the global modal —
-			// the user needs to re-authenticate. Show inline context.
+			// Suppress the full-viewport SessionExpiredModal — settings
+			// handles 401 inline to avoid a blank dark overlay.
+			errorStore.dismissSessionExpired();
 			saveError = 'Session expired — sign in to save changes';
 		} else if (err && typeof err === 'object' && 'body' in err) {
 			const body = (err as { body?: { message?: string } }).body;
@@ -257,6 +261,7 @@ async function reset(): Promise<void> {
 		if (token !== sessionToken) return;
 		applyPartial(preferences, previous as unknown as Record<string, unknown>);
 		if (err instanceof HttpError && err.status === 401) {
+			errorStore.dismissSessionExpired();
 			saveError = 'Session expired — sign in to reset preferences';
 		} else {
 			saveError = 'Failed to reset preferences';
