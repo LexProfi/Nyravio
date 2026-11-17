@@ -97,10 +97,10 @@ class DocumentExtractorClient {
             String path = uri.getRawPath() != null ? uri.getRawPath() : "";
             return uri.getScheme() + "://" + ipHost + portPart + path;
         } catch (UnknownHostException e) {
-            // Shouldn't happen — validator already resolved successfully.
-            // Fall back to original URL (no pinning).
-            log.warn("DNS pinning failed for {}: {}", host, e.getMessage());
-            return uri.toString();
+            // Fail closed: if DNS pinning fails, do not fall back to the
+            // original hostname — that would allow DNS TOCTOU bypass.
+            throw new IllegalStateException(
+                    "DNS pinning failed for extractor host " + host + ": " + e.getMessage(), e);
         }
     }
 
