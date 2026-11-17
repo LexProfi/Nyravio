@@ -111,12 +111,59 @@ export async function mockAuthenticatedApi(page: Page): Promise<void> {
 				status: 200,
 				contentType: 'application/json',
 				body: JSON.stringify({
-					theme: 'system',
-					language: 'en',
-					fontSize: 14,
-					sendWithEnter: true
+					customInstructions: null,
+					verbosity: null,
+					formality: null,
+					codeStyle: null,
+					preferredResponseLanguage: null,
+					autoRoutingEnabled: null,
+					personalDefaultModelId: null,
+					sendBehavior: null,
+					messageFontSize: null,
+					codeBlockTheme: null,
+					autoTitleEnabled: null,
+					autoScrollEnabled: null,
+					notificationSound: null,
+					thinkingBlockDefault: null,
+					notifySharedConversation: null,
+					notifySystemAnnouncements: null,
+					notifyQuotaWarnings: null,
+					customKeybindings: null,
+					maxCustomInstructionsLength: 2000
 				})
 			});
+		}
+		if (route.request().method() === 'PUT') {
+			const body = route.request().postDataJSON();
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					customInstructions: null,
+					verbosity: null,
+					formality: null,
+					codeStyle: null,
+					preferredResponseLanguage: null,
+					autoRoutingEnabled: null,
+					personalDefaultModelId: null,
+					sendBehavior: null,
+					messageFontSize: null,
+					codeBlockTheme: null,
+					autoTitleEnabled: null,
+					autoScrollEnabled: null,
+					notificationSound: null,
+					thinkingBlockDefault: null,
+					notifySharedConversation: null,
+					notifySystemAnnouncements: null,
+					notifyQuotaWarnings: null,
+					customKeybindings: null,
+					maxCustomInstructionsLength: 2000,
+					...body
+				})
+			});
+		}
+		if (route.request().method() === 'DELETE') {
+			return route.fulfill({ status: 204 });
 		}
 		return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
 	});

@@ -477,4 +477,112 @@ test.describe('Chat settings — toggle & radio interactions', () => {
 
 		expect(errors).toHaveLength(0);
 	});
+
+	test('toggle survives GET returning wrong shape then PUT returning full shape', async ({
+		page
+	}) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		// Override preferences: GET returns wrong fields (simulating failed/stale
+		// load), BUT PUT returns correct full response like a real backend.
+		await page.route(/^https?:\/\/[^/]+\/api\/preferences/, (route) => {
+			if (route.request().method() === 'GET') {
+				return route.fulfill({
+					status: 200,
+					contentType: 'application/json',
+					body: JSON.stringify({
+						theme: 'system',
+						language: 'en',
+						fontSize: 14,
+						sendWithEnter: true
+					})
+				});
+			}
+			if (route.request().method() === 'PUT') {
+				const body = route.request().postDataJSON();
+				return route.fulfill({
+					status: 200,
+					contentType: 'application/json',
+					body: JSON.stringify({ ...FULL_PREFERENCES, ...body })
+				});
+			}
+			return route.continue();
+		});
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /chat/i }).click();
+
+		const toggleLabels = [
+			'Auto-title conversations',
+			'Auto-scroll to new messages',
+			'Notification sound'
+		];
+
+		for (const label of toggleLabels) {
+			const row = page.locator('.toggle-row', { hasText: label });
+			await expect(row).toBeVisible({ timeout: 5_000 });
+			await row.click();
+			// Verify page doesn't blank out
+			await expect(page.locator('.chat-settings')).toBeVisible();
+			await expect(page.locator('.settings-page')).toBeVisible();
+		}
+
+		expect(errors).toHaveLength(0);
+	});
+
+	test('toggle survives delayed PUT response', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		// PUT responds after 500ms delay (simulating real network)
+		await page.route(/^https?:\/\/[^/]+\/api\/preferences/, (route) => {
+			if (route.request().method() === 'GET') {
+				return route.fulfill({
+					status: 200,
+					contentType: 'application/json',
+					body: JSON.stringify(FULL_PREFERENCES)
+				});
+			}
+			if (route.request().method() === 'PUT') {
+				const body = route.request().postDataJSON();
+				return new Promise((resolve) => {
+					setTimeout(() => {
+						resolve(
+							route.fulfill({
+								status: 200,
+								contentType: 'application/json',
+								body: JSON.stringify({
+									...FULL_PREFERENCES,
+									...body,
+									updatedAt: new Date().toISOString()
+								})
+							})
+						);
+					}, 500);
+				});
+			}
+			return route.continue();
+		});
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /chat/i }).click();
+
+		const row = page.locator('.toggle-row', { hasText: 'Notification sound' });
+		await expect(row).toBeVisible({ timeout: 5_000 });
+		await row.click();
+
+		// Immediately check — during the 500ms delay, page must not blank
+		await expect(page.locator('.chat-settings')).toBeVisible();
+		await expect(page.locator('.settings-page')).toBeVisible();
+
+		// Wait for response to arrive
+		await page.waitForTimeout(1000);
+
+		// Check again after response
+		await expect(page.locator('.chat-settings')).toBeVisible();
+		await expect(page.locator('.settings-page')).toBeVisible();
+
+		expect(errors).toHaveLength(0);
+	});
 });
