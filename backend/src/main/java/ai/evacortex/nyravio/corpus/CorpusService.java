@@ -34,6 +34,7 @@ import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -42,6 +43,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class CorpusService {
 
     private static final Logger log = LoggerFactory.getLogger(CorpusService.class);
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final int DEFAULT_PAGE_SIZE = 20;
 
     private final CorpusRepository corpusRepository;
     private final CorpusBindingRepository corpusBindingRepository;
@@ -157,6 +160,7 @@ public class CorpusService {
     @Transactional(readOnly = true)
     public Page<CorpusResponse> listUserCorpora(String tenantId, String userId,
                                                  String search, Pageable pageable) {
+        pageable = capPageSize(pageable);
         Page<Corpus> page;
         if (search != null && !search.isBlank()) {
             page = corpusRepository.searchByOwner(
@@ -171,6 +175,7 @@ public class CorpusService {
     @Transactional(readOnly = true)
     public Page<CorpusResponse> listTenantSharedCorpora(String tenantId, String search,
                                                          Pageable pageable) {
+        pageable = capPageSize(pageable);
         Page<Corpus> page;
         if (search != null && !search.isBlank()) {
             page = corpusRepository.searchTenantShared(
@@ -186,6 +191,7 @@ public class CorpusService {
     public Page<CorpusResponse> listProjectCorpora(String tenantId, String userId,
                                                     Role role, String projectId,
                                                     String search, Pageable pageable) {
+        pageable = capPageSize(pageable);
         if (!projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
             throw new ForbiddenOperationException("Not authorized for this project");
         }
@@ -204,6 +210,7 @@ public class CorpusService {
     public Page<CorpusResponse> listTenantSharedCorporaAdmin(
             String tenantId, String userId, Role role,
             String search, Pageable pageable) {
+        pageable = capPageSize(pageable);
         if (role != Role.ADMIN && role != Role.SYSTEM_ADMIN) {
             throw new ForbiddenOperationException("Admin access required");
         }
@@ -355,6 +362,7 @@ public class CorpusService {
     @Transactional(readOnly = true)
     public Page<FileUpload> listCorpusFiles(String tenantId, String userId, Role role,
                                              String corpusId, Pageable pageable) {
+        pageable = capPageSize(pageable);
         Corpus corpus = corpusRepository.findByIdAndTenantId(corpusId, tenantId)
                 .orElse(null);
         if (corpus == null) {
@@ -397,6 +405,7 @@ public class CorpusService {
     public Page<DocumentChunk> listFileChunks(String tenantId, String userId, Role role,
                                                String corpusId, String fileId,
                                                Pageable pageable) {
+        pageable = capPageSize(pageable);
         Corpus corpus = corpusRepository.findByIdAndTenantId(corpusId, tenantId)
                 .orElse(null);
         if (corpus == null) {
@@ -651,5 +660,13 @@ public class CorpusService {
     private static String sanitizeForLog(String value) {
         if (value == null) return null;
         return value.replace('\n', ' ').replace('\r', ' ');
+    }
+
+    private static Pageable capPageSize(Pageable pageable) {
+        int size = pageable.getPageSize();
+        if (size > MAX_PAGE_SIZE) {
+            size = DEFAULT_PAGE_SIZE;
+        }
+        return PageRequest.of(pageable.getPageNumber(), size);
     }
 }

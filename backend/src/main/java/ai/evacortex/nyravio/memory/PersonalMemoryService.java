@@ -30,6 +30,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,6 +42,8 @@ public class PersonalMemoryService {
     static final int MAX_CONTENT_LENGTH = 2000;
     static final int MAX_IMPORT_SIZE = 1000;
     public static final int DEFAULT_TOP_K = 10;
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final int DEFAULT_PAGE_SIZE = 20;
 
     static final Set<String> KNOWN_CATEGORIES = Set.of(
             "identity",
@@ -241,6 +244,7 @@ public class PersonalMemoryService {
     @Transactional(readOnly = true)
     public Page<UserFact> listFacts(String tenantId, String userId,
                                      String search, String category, Pageable pageable) {
+        pageable = capPageSize(pageable);
         boolean hasSearch = search != null && !search.isBlank();
         boolean hasCategory = category != null && !category.isBlank();
 
@@ -494,6 +498,7 @@ public class PersonalMemoryService {
     @Transactional(readOnly = true)
     public Page<FactCorrection> listCorrections(String tenantId, String userId,
                                                  Pageable pageable) {
+        pageable = capPageSize(pageable);
         return correctionRepository
                 .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(tenantId, userId, pageable);
     }
@@ -530,4 +535,11 @@ public class PersonalMemoryService {
         return sb.toString();
     }
 
+    private static Pageable capPageSize(Pageable pageable) {
+        int size = pageable.getPageSize();
+        if (size > MAX_PAGE_SIZE) {
+            size = DEFAULT_PAGE_SIZE;
+        }
+        return PageRequest.of(pageable.getPageNumber(), size);
+    }
 }

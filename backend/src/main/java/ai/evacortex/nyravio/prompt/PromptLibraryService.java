@@ -27,6 +27,7 @@ import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,6 +40,8 @@ public class PromptLibraryService {
     static final int MAX_PROJECT_PROMPTS = 200;
     static final int MAX_TENANT_PROMPTS = 100;
     static final int MAX_FEATURED = 10;
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final int DEFAULT_PAGE_SIZE = 20;
     static final int MAX_VARIABLES = 20;
     static final int MAX_BODY_SIZE = 50_000;
     static final int MAX_TITLE_LENGTH = 120;
@@ -220,6 +223,7 @@ public class PromptLibraryService {
     public Page<PromptTemplate> listAccessiblePrompts(String tenantId, String userId,
                                                        String search, String category,
                                                        Pageable pageable) {
+        pageable = capPageSize(pageable);
         List<String> projectIds = memberRepository.findProjectIdsByUserId(userId);
         if (projectIds.isEmpty()) {
             projectIds = List.of("__none__");
@@ -464,5 +468,13 @@ public class PromptLibraryService {
                     && memberRepository.existsByProjectIdAndUserId(prompt.getProjectId(), userId));
             case TENANT -> true;
         };
+    }
+
+    private static Pageable capPageSize(Pageable pageable) {
+        int size = pageable.getPageSize();
+        if (size > MAX_PAGE_SIZE) {
+            size = DEFAULT_PAGE_SIZE;
+        }
+        return PageRequest.of(pageable.getPageNumber(), size);
     }
 }

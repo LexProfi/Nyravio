@@ -23,6 +23,9 @@ package ai.evacortex.nyravio.embedding;
  */
 public final class VectorSerializer {
 
+    /** Maximum supported embedding dimensions. Prevents OOM on corrupted input. */
+    private static final int MAX_DIMENSIONS = 16_384;
+
     private VectorSerializer() {}
 
     /**
@@ -92,7 +95,10 @@ public final class VectorSerializer {
         if (trimmed.isEmpty()) {
             return new float[0];
         }
-        String[] parts = trimmed.split(",");
+        String[] parts = trimmed.split(",", MAX_DIMENSIONS + 1);
+        if (parts.length > MAX_DIMENSIONS) {
+            return null;
+        }
         float[] vector = new float[parts.length];
         try {
             for (int i = 0; i < parts.length; i++) {

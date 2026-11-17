@@ -65,9 +65,11 @@ public class PasswordResetController {
             HttpServletRequest httpRequest) {
 
         String tenantId = resolveTenant(tenantHeader);
-        // Same response for every email, even when SMTP isn't available.
+        // Same 200 response regardless of email validity or SMTP availability
+        // to prevent user enumeration and service-state disclosure.
         if (!notificationService.isAvailable()) {
-            return ResponseEntity.status(503).build();
+            log.warn("Password reset requested but notification service is unavailable");
+            return ResponseEntity.ok().build();
         }
         resetService.requestReset(request.email(), tenantId);
 

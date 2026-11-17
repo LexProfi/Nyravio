@@ -34,6 +34,7 @@ import com.nimbusds.jose.proc.SecurityContext;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.proc.DefaultJWTClaimsVerifier;
 import com.nimbusds.jwt.proc.DefaultJWTProcessor;
+import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -110,6 +111,8 @@ public class OidcService {
                 .filter(FederationProvider::isEnabled)
                 .filter(p -> p.getProtocol() == FederationProtocol.OIDC)
                 .orElseThrow(FederationProviderNotFoundException::new);
+
+        validateRedirectUri(redirectUri);
 
         OidcMetadataCache.OidcDiscovery discovery = metadataCache.getDiscovery(provider.getIssuerUrl());
 
@@ -293,6 +296,36 @@ public class OidcService {
             return Base64.getUrlEncoder().withoutPadding().encodeToString(hash);
         } catch (Exception e) {
             throw new IllegalStateException("SHA-256 not available", e);
+        }
+    }
+
+    /**
+     * Validate that the redirect URI is a safe, relative path on this server.
+     * Only paths starting with "/" are accepted (same-origin navigation).
+     * Absolute URIs, protocol-relative URIs, and special schemes are rejected
+     * to prevent open redirect attacks.
+     */
+    private void validateRedirectUri(String redirectUri) {
+        if (redirectUri == null || redirectUri.isBlank()) {
+            throw new IllegalArgumentException("Redirect URI must not be empty");
+        }
+        // Block protocol-relative URIs (//evil.com) and absolute URIs
+        if (redirectUri.startsWith("//")) {
+            throw new IllegalArgumentException("Invalid redirect URI");
+        }
+        try {
+            URI uri = URI.create(redirectUri);
+            if (uri.getScheme() != null) {
+                throw new IllegalArgumentException("Invalid redirect URI: absolute URIs are not allowed");
+            }
+        } catch (IllegalArgumentException e) {
+            if (e.getMessage() != null && e.getMessage().startsWith("Invalid redirect URI")) {
+                throw e;
+            }
+            throw new IllegalArgumentException("Invalid redirect URI");
+        }
+        if (!redirectUri.startsWith("/")) {
+            throw new IllegalArgumentException("Invalid redirect URI: must be an absolute path");
         }
     }
 
