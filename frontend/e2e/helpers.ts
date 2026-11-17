@@ -59,9 +59,14 @@ export async function mockAuthenticatedApi(page: Page): Promise<MockApiTracker> 
 	// Use regex anchored to ://host/api/ so we don't intercept Vite dev
 	// module requests like /src/lib/api/client.ts.
 	await page.route(/^https?:\/\/[^/]+\/api\//, (route) => {
+		const method = route.request().method();
 		const url = route.request().url();
-		tracker.unmockedCalls.push(`${route.request().method()} ${url}`);
-		return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+		tracker.unmockedCalls.push(`${method} ${url}`);
+		return route.fulfill({
+			status: 500,
+			contentType: 'application/json',
+			body: JSON.stringify({ message: `Unmocked API call: ${method} ${url}` })
+		});
 	});
 
 	// ── Specific routes (registered after catch-all → higher priority) ──
