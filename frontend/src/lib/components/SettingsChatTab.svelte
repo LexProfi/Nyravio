@@ -555,6 +555,7 @@
 	}
 
 	.toggle-row {
+		position: relative;
 		display: flex;
 		align-items: flex-start;
 		gap: var(--space-3);
