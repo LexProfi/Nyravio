@@ -98,6 +98,7 @@ let isSaving: boolean = $state(false);
 let saveError: string | null = $state(null);
 let lastSavedAt: number | null = $state(null);
 let loaded: boolean = $state(false);
+let requestEpoch = 0;
 
 async function load(): Promise<void> {
 	if (isLoading) return;
@@ -160,32 +161,46 @@ async function update(
 	// Mutate in-place so only the changed property triggers re-render.
 	applyPartial(preferences, partial as Record<string, unknown>);
 
+	// Capture the current epoch BEFORE the await. If another update()
+	// fires while this one is in flight, it increments the epoch and
+	// this response becomes stale — we must not overwrite newer state.
+	const epoch = ++requestEpoch;
+
 	isSaving = true;
 	saveError = null;
 	try {
 		const response = await api.put<PreferencesResponse>('/api/preferences', partial);
-		// Reconcile server state — only touch properties that differ.
-		applyPartial(preferences, snapshotResponse(response));
-		lastSavedAt = Date.now();
-	} catch (err: unknown) {
-		// Rollback to previous state, property by property.
-		applyPartial(preferences, previous as unknown as Record<string, unknown>);
-		if (err instanceof HttpError && err.status === 401) {
-			// Session expired during preferences save.  The global
-			// onAuthFailure handler has already shown the full-screen
-			// SessionExpiredModal, but covering the entire settings page
-			// is jarring for a background save.  Dismiss the modal and
-			// show an inline error so the user stays oriented.
-			errorStore.dismissSessionExpired();
-			saveError = 'Session expired — sign in to save changes';
-		} else if (err && typeof err === 'object' && 'body' in err) {
-			const body = (err as { body?: { message?: string } }).body;
-			saveError = body?.message ?? 'Failed to save preferences';
-		} else {
-			saveError = 'Failed to save preferences';
+		if (epoch === requestEpoch) {
+			// Reconcile server state — only touch properties that differ.
+			applyPartial(preferences, snapshotResponse(response));
+			lastSavedAt = Date.now();
 		}
+		// epoch !== requestEpoch → a newer request is in flight; discard
+		// this stale response to prevent out-of-order overwrites.
+	} catch (err: unknown) {
+		if (epoch === requestEpoch) {
+			// Rollback to previous state, property by property.
+			applyPartial(preferences, previous as unknown as Record<string, unknown>);
+			if (err instanceof HttpError && err.status === 401) {
+				// Session expired during preferences save.  The global
+				// onAuthFailure handler has already shown the full-screen
+				// SessionExpiredModal, but covering the entire settings page
+				// is jarring for a background save.  Dismiss the modal and
+				// show an inline error so the user stays oriented.
+				errorStore.dismissSessionExpired();
+				saveError = 'Session expired — sign in to save changes';
+			} else if (err && typeof err === 'object' && 'body' in err) {
+				const body = (err as { body?: { message?: string } }).body;
+				saveError = body?.message ?? 'Failed to save preferences';
+			} else {
+				saveError = 'Failed to save preferences';
+			}
+		}
+		// epoch !== requestEpoch → newer request owns error handling.
 	} finally {
-		isSaving = false;
+		if (epoch === requestEpoch) {
+			isSaving = false;
+		}
 	}
 }
 
@@ -222,6 +237,7 @@ function clearOnLogout(): void {
 	saveError = null;
 	lastSavedAt = null;
 	loaded = false;
+	requestEpoch = 0;
 }
 
 export const preferencesStore = {

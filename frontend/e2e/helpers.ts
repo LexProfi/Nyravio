@@ -29,8 +29,28 @@ export async function seedRefreshToken(page: Page): Promise<void> {
 	});
 }
 
+/** Tracks API calls that fell through to the catch-all mock. */
+export interface MockApiTracker {
+	/** URLs of API requests that hit the catch-all instead of a specific mock. */
+	unmockedCalls: string[];
+	/**
+	 * Assert that no API calls hit the catch-all.
+	 * Useful for strict tests that want to verify all API calls are explicitly mocked.
+	 */
+	assertNoUnmockedCalls(): void;
+}
+
 /** Intercept backend endpoints with canned responses suitable for an authenticated session. */
-export async function mockAuthenticatedApi(page: Page): Promise<void> {
+export async function mockAuthenticatedApi(page: Page): Promise<MockApiTracker> {
+	const tracker: MockApiTracker = {
+		unmockedCalls: [],
+		assertNoUnmockedCalls() {
+			if (this.unmockedCalls.length > 0) {
+				throw new Error(`Unmocked API calls hit catch-all:\n${this.unmockedCalls.join('\n')}`);
+			}
+		}
+	};
+
 	await seedRefreshToken(page);
 
 	// ── Catch-all MUST be registered FIRST ──
@@ -38,9 +58,11 @@ export async function mockAuthenticatedApi(page: Page): Promise<void> {
 	// First-registered = lowest priority = true fallback.
 	// Use regex anchored to ://host/api/ so we don't intercept Vite dev
 	// module requests like /src/lib/api/client.ts.
-	await page.route(/^https?:\/\/[^/]+\/api\//, (route) =>
-		route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
-	);
+	await page.route(/^https?:\/\/[^/]+\/api\//, (route) => {
+		const url = route.request().url();
+		tracker.unmockedCalls.push(`${route.request().method()} ${url}`);
+		return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+	});
 
 	// ── Specific routes (registered after catch-all → higher priority) ──
 
@@ -259,6 +281,8 @@ export async function mockAuthenticatedApi(page: Page): Promise<void> {
 			body: JSON.stringify([])
 		})
 	);
+
+	return tracker;
 }
 
 /**

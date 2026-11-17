@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.chat;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
@@ -38,6 +39,14 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
 
     List<ChatMessage> findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
             String threadId);
+
+    /** Shared/public access — returns only messages with the specified roles. */
+    Page<ChatMessage> findAllByThreadIdAndTruncatedFalseAndRoleInOrderByCreatedAtAscIdAsc(
+            String threadId, Collection<MessageRole> roles, Pageable pageable);
+
+    /** Shared/public access (newest-first) — returns only messages with the specified roles. */
+    Page<ChatMessage> findAllByThreadIdAndTruncatedFalseAndRoleInOrderByCreatedAtDescIdDesc(
+            String threadId, Collection<MessageRole> roles, Pageable pageable);
 
     long countByThreadIdAndTenantId(String threadId, String tenantId);
 

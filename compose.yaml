@@ -30,6 +30,17 @@ services:
       NYRAVIO_MCP_OAUTH_CLIENT_ID: ${NYRAVIO_MCP_OAUTH_CLIENT_ID:-}
       NYRAVIO_MCP_OAUTH_REDIRECT_URI: ${NYRAVIO_MCP_OAUTH_REDIRECT_URI:-}
       NYRAVIO_SPA_ENABLED: "true"
+      # ── Setup wizard access control ──
+      # Docker bridge networks assign container-internal IPs (e.g. 172.x.x.x)
+      # that do NOT match the default loopback allowlist below. For Docker
+      # deployments, the RECOMMENDED approach is to set NYRAVIO_SETUP_TOKEN
+      # in your .env file and pass it as the X-Setup-Token header when calling
+      # POST /api/setup. The token bypasses the network allowlist entirely.
+      #
+      # If you prefer network-based access control instead, add your Docker
+      # subnet to NYRAVIO_SETUP_NETWORKALLOWLIST (e.g. "172.16.0.0/12,127.0.0.1,::1")
+      # or configure server.forward-headers-strategy=native with a trusted reverse proxy.
+      NYRAVIO_SETUP_TOKEN: "${NYRAVIO_SETUP_TOKEN:-}"
       NYRAVIO_SETUP_NETWORKALLOWLIST: "${NYRAVIO_SETUP_NETWORKALLOWLIST:-127.0.0.1,::1}"
       NYRAVIO_SERVICES_EXTRACTOR_URL: "http://tika:9998"
       NYRAVIO_SERVICES_ALLOW_PRIVATE_NETWORKS: "true"
@@ -39,11 +50,19 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      tika:
+        condition: service_healthy
     restart: unless-stopped
 
   tika:
     image: apache/tika:3.1.0.0
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:9998/tika || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     deploy:
       resources:
         limits:

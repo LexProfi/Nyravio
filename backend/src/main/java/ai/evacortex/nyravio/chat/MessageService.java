@@ -346,6 +346,29 @@ public class MessageService {
                 : messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(threadId, capped);
     }
 
+    /**
+     * Lists messages visible in a shared (public) thread view.
+     * Excludes SYSTEM and TOOL messages — only USER and ASSISTANT
+     * roles are appropriate for unauthenticated shared access.
+     * Filtering is done in SQL so pagination metadata is accurate.
+     */
+    @Transactional(readOnly = true)
+    public Page<ChatMessage> listSharedMessagesByThreadId(String threadId,
+                                                           String tenantId,
+                                                           Pageable pageable) {
+        threadService.verifyThreadTenant(threadId, tenantId);
+
+        Pageable capped = capPageSize(pageable, MAX_PAGE_SIZE, DEFAULT_PAGE_SIZE);
+        List<MessageRole> publicRoles = List.of(MessageRole.USER, MessageRole.ASSISTANT);
+        boolean newestFirst = pageable.getSort().getOrderFor("createdAt") != null
+                && pageable.getSort().getOrderFor("createdAt").isDescending();
+        return newestFirst
+                ? messageRepository.findAllByThreadIdAndTruncatedFalseAndRoleInOrderByCreatedAtDescIdDesc(
+                        threadId, publicRoles, capped)
+                : messageRepository.findAllByThreadIdAndTruncatedFalseAndRoleInOrderByCreatedAtAscIdAsc(
+                        threadId, publicRoles, capped);
+    }
+
     private static Pageable capPageSize(Pageable pageable, int max, int defaultSize) {
         int size = pageable.getPageSize();
         if (size > max) {

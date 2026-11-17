@@ -54,9 +54,6 @@ class DocumentExtractorClient {
     private final String profile;
     private final boolean ocrEnabled;
 
-    /** Original hostname from the configured URL — used as Host header value. */
-    private final String originalHost;
-
     /** IP-pinned base URL — requests connect to the resolved IP, not DNS. */
     private final String pinnedBaseUrl;
 
@@ -81,10 +78,8 @@ class DocumentExtractorClient {
             // actual HTTP requests — the JDK HttpClient would otherwise
             // perform its own unchecked DNS resolution per request.
             URI parsed = URI.create(this.extractorUrl.strip());
-            this.originalHost = parsed.getHost();
             this.pinnedBaseUrl = pinUrl(parsed);
         } else {
-            this.originalHost = null;
             this.pinnedBaseUrl = null;
         }
     }
@@ -142,10 +137,14 @@ class DocumentExtractorClient {
             throws IOException {
         String base = pinnedBaseUrl.endsWith("/")
                 ? pinnedBaseUrl : pinnedBaseUrl + "/";
+        // The request URI uses the IP-pinned base URL for SSRF prevention
+        // (DNS pinning). We do NOT set a Host header because JDK HttpClient
+        // treats it as a restricted header and silently ignores manual values.
+        // Tika does not perform hostname-based virtual hosting, so the
+        // IP-derived Host header is acceptable.
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(base + "tika"))
                 .timeout(Duration.ofSeconds(timeoutSeconds))
-                .header("Host", originalHost)
                 .header("Content-Type", contentType)
                 .header("Accept", "text/plain")
                 .PUT(HttpRequest.BodyPublishers.ofByteArray(fileBytes))
@@ -178,12 +177,13 @@ class DocumentExtractorClient {
                 + UUID.randomUUID().toString().replace("-", "");
         byte[] body = buildMultipartBody(boundary, fileBytes, filename, contentType);
 
+        // Host header not set — see extractViaTika() for rationale.
+        // IP-pinned URL is intentional (SSRF prevention via DNS pinning).
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(pinnedBaseUrl.endsWith("/")
                         ? pinnedBaseUrl + "extract"
                         : pinnedBaseUrl + "/extract"))
                 .timeout(Duration.ofSeconds(timeoutSeconds))
-                .header("Host", originalHost)
                 .header("Content-Type",
                         "multipart/form-data; boundary=" + boundary)
                 .header("Accept", "application/json")
