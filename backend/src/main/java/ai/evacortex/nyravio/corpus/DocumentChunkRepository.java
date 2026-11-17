@@ -94,8 +94,10 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, St
     @Modifying
     @Transactional
     @Query(value = "UPDATE document_chunks SET embedding = cast(:embedding AS vector) "
-            + "WHERE id = :id", nativeQuery = true)
-    void updateEmbedding(@Param("id") String id, @Param("embedding") String embedding);
+            + "WHERE id = :id AND tenant_id = :tenantId", nativeQuery = true)
+    void updateEmbedding(@Param("id") String id,
+                         @Param("tenantId") String tenantId,
+                         @Param("embedding") String embedding);
 
     /**
      * Clear all embeddings for a file's chunks, preparing them for
@@ -103,7 +105,9 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, St
      */
     @Modifying
     @Transactional
-    @Query(value = "UPDATE document_chunks SET embedding = NULL WHERE file_id = :fileId",
+    @Query(value = "UPDATE document_chunks SET embedding = NULL "
+            + "WHERE file_id = :fileId AND tenant_id = :tenantId",
             nativeQuery = true)
-    void clearEmbeddingsByFileId(@Param("fileId") String fileId);
+    void clearEmbeddingsByFileId(@Param("fileId") String fileId,
+                                 @Param("tenantId") String tenantId);
 }

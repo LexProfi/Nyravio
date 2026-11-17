@@ -14,6 +14,9 @@
  */
 package ai.evacortex.nyravio.embedding;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 /**
  * Serializes and deserializes embedding vectors to/from the pgvector
  * text format {@code [0.1,0.2,0.3]}.
@@ -22,6 +25,8 @@ package ai.evacortex.nyravio.embedding;
  * text-to-vector casting and is also valid for H2 TEXT column storage.
  */
 public final class VectorSerializer {
+
+    private static final Logger log = LoggerFactory.getLogger(VectorSerializer.class);
 
     /** Maximum supported embedding dimensions. Prevents OOM on corrupted input. */
     private static final int MAX_DIMENSIONS = 16_384;
@@ -51,12 +56,6 @@ public final class VectorSerializer {
     }
 
     /**
-     * Deserialize a pgvector text representation back to a float array.
-     *
-     * @param text the serialized vector string
-     * @return the float array, or null if the input is null or empty
-     */
-    /**
      * Format a float value for pgvector, avoiding scientific notation
      * (e.g. {@code 1.0E-4}) that pgvector may not parse.
      * Uses {@link Float#toString} for normal values and falls back
@@ -84,6 +83,12 @@ public final class VectorSerializer {
         return serialize(vector);
     }
 
+    /**
+     * Deserialize a pgvector text representation back to a float array.
+     *
+     * @param text the serialized vector string
+     * @return the float array, or null if the input is null, empty or malformed
+     */
     public static float[] deserialize(String text) {
         if (text == null || text.isBlank()) {
             return null;
@@ -97,6 +102,8 @@ public final class VectorSerializer {
         }
         String[] parts = trimmed.split(",", MAX_DIMENSIONS + 1);
         if (parts.length > MAX_DIMENSIONS) {
+            log.warn("Vector deserialization rejected: {} dimensions exceeds limit {}",
+                    parts.length, MAX_DIMENSIONS);
             return null;
         }
         float[] vector = new float[parts.length];
@@ -105,6 +112,7 @@ public final class VectorSerializer {
                 vector[i] = Float.parseFloat(parts[i].strip());
             }
         } catch (NumberFormatException e) {
+            log.warn("Vector deserialization failed: malformed float value in input");
             return null;
         }
         return vector;
