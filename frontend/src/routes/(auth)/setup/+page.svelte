@@ -33,6 +33,8 @@
 	let email = $state('');
 	let password = $state('');
 	let confirmPassword = $state('');
+	let setupToken = $state('');
+	let showTokenField = $state(false);
 	let loading = $state(false);
 	let checking = $state(true);
 	let error = $state('');
@@ -94,6 +96,10 @@
 		loading = true;
 
 		try {
+			const headers: Record<string, string> = {};
+			if (setupToken.trim()) {
+				headers['X-Setup-Token'] = setupToken.trim();
+			}
 			const response = await api.post<LoginResponse>(
 				'/api/setup',
 				{
@@ -101,7 +107,8 @@
 					displayName: displayName.trim(),
 					password
 				},
-				true
+				true,
+				headers
 			);
 			authService.createSession(response);
 			await goto('/', { replaceState: true });
@@ -112,8 +119,10 @@
 					return;
 				}
 				if (err.status === 403) {
-					error =
-						'Setup access is restricted to trusted network addresses. Contact your server administrator.';
+					showTokenField = true;
+					error = setupToken.trim()
+						? 'Invalid setup token. Check the NYRAVIO_SETUP_TOKEN value in your server configuration.'
+						: 'Setup access is restricted. Enter the setup token from your server configuration, or contact your administrator.';
 				} else if (err.status === 400 && err.body.fieldErrors) {
 					fieldErrors = parseFieldErrors(err.body.fieldErrors);
 					error = 'Please correct the errors below.';
@@ -174,6 +183,17 @@
 				<div id="setup-form-error" class="setup-error" role="alert">
 					{error}
 				</div>
+			{/if}
+
+			{#if showTokenField}
+				<Input
+					type="password"
+					label="Setup Token"
+					placeholder="Paste NYRAVIO_SETUP_TOKEN value"
+					autocomplete="off"
+					bind:value={setupToken}
+					disabled={loading}
+				/>
 			{/if}
 
 			<Input

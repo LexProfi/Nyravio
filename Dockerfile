@@ -39,8 +39,11 @@ RUN sed -i 's/\r$//' gradlew && chmod +x gradlew && ./gradlew --version
 
 # Resolve dependencies in a separate layer so they are cached across builds.
 # This avoids re-downloading ~200 MB of artifacts when only source changes.
+# Retry once on transient TLS failures (e.g. Shibboleth Maven repository).
 COPY backend/build.gradle.kts backend/settings.gradle.kts ./
-RUN ./gradlew dependencies --no-daemon || true
+RUN ./gradlew dependencies --no-daemon 2>&1 || \
+    (echo "--- Retrying dependency resolution after transient failure ---" && \
+     sleep 5 && ./gradlew dependencies --no-daemon)
 
 COPY backend/src/ src/
 
