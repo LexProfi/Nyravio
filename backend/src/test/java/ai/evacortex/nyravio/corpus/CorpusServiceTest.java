@@ -285,7 +285,7 @@ class CorpusServiceTest {
         service.reingestFile(TENANT_ID, USER_ID, Role.USER,
                 corpus.getId(), "file-1");
 
-        verify(documentChunkRepository).deleteAllByFileId("file-1");
+        verify(documentChunkRepository).deleteAllByFileId("file-1", TENANT_ID);
         verify(vectorIndex).afterFileChunksDeleted("file-1");
         verify(ingestJobRepository).delete(ingestJob);
         verify(auditService).record(any(AuditEntry.class));
@@ -339,7 +339,7 @@ class CorpusServiceTest {
                 corpus.getId(), "file-1");
 
         verify(vectorIndex).afterFileChunksDeleted("file-1");
-        verify(documentChunkRepository).deleteAllByFileId("file-1");
+        verify(documentChunkRepository).deleteAllByFileId("file-1", TENANT_ID);
         verify(ingestJobRepository).delete(ingestJob);
         verify(parseJobRepository).delete(parseJob);
         assertThat(file.getCorpusId()).isNull();

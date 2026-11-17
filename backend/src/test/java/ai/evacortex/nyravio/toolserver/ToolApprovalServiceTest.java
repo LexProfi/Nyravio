@@ -55,7 +55,7 @@ class ToolApprovalServiceTest {
         service.submitDecision(handle.approvalId(),
                 new ApprovalDecisionRequest(
                         ApprovalDecision.APPROVED, null),
-                "user-1");
+                "user-1", "t1");
 
         assertThat(handle.future()).isDone();
         assertThat(handle.future().join())
@@ -69,7 +69,7 @@ class ToolApprovalServiceTest {
         service.submitDecision(handle.approvalId(),
                 new ApprovalDecisionRequest(
                         ApprovalDecision.REJECTED, null),
-                "user-1");
+                "user-1", "t1");
 
         assertThat(handle.future()).isDone();
         assertThat(handle.future().join())
@@ -84,7 +84,7 @@ class ToolApprovalServiceTest {
                 new ApprovalDecisionRequest(
                         ApprovalDecision.APPROVED,
                         TrustLevel.SESSION),
-                "user-1");
+                "user-1", "t1");
 
         verify(trustService).grantSessionTrust(
                 "conv-1", "personal::Gmail::send_email");
@@ -101,7 +101,7 @@ class ToolApprovalServiceTest {
         service.submitDecision(handle.approvalId(),
                 new ApprovalDecisionRequest(
                         ApprovalDecision.APPROVED, TrustLevel.SESSION),
-                "user-1");
+                "user-1", "t1");
         assertThat(handle.future()).isCompletedWithValue(ApprovalDecision.APPROVED);
     }
 
@@ -113,7 +113,7 @@ class ToolApprovalServiceTest {
                 new ApprovalDecisionRequest(
                         ApprovalDecision.APPROVED,
                         TrustLevel.ALWAYS),
-                "user-1");
+                "user-1", "t1");
 
         verify(trustService).grantPersistentTrust(
                 "t1", "user-1",
@@ -129,9 +129,21 @@ class ToolApprovalServiceTest {
                 service.submitDecision("nonexistent",
                         new ApprovalDecisionRequest(
                                 ApprovalDecision.APPROVED, null),
-                        "user-1"))
+                        "user-1", "t1"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("not found");
+    }
+
+    @Test
+    void submitDecisionNullTenantThrows() {
+        var handle = service.requestApproval(testRequest());
+        assertThatThrownBy(() ->
+                service.submitDecision(handle.approvalId(),
+                        new ApprovalDecisionRequest(
+                                ApprovalDecision.APPROVED, null),
+                        "user-1", null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("tenantId");
     }
 
     @Test
@@ -156,7 +168,7 @@ class ToolApprovalServiceTest {
                 service.submitDecision(handle.approvalId(),
                         new ApprovalDecisionRequest(
                                 ApprovalDecision.APPROVED, null),
-                        "other-user"))
+                        "other-user", "t1"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("does not own");
 
@@ -172,7 +184,7 @@ class ToolApprovalServiceTest {
         assertThatThrownBy(() -> service.submitDecision(
                 handle.approvalId(),
                 new ApprovalDecisionRequest(ApprovalDecision.APPROVED,
-                        TrustLevel.ALWAYS), "user-1"))
+                        TrustLevel.ALWAYS), "user-1", "t1"))
                 .isInstanceOf(IllegalArgumentException.class);
         org.mockito.Mockito.verifyNoInteractions(trustService);
     }
@@ -186,7 +198,7 @@ class ToolApprovalServiceTest {
         service.submitDecision(handle.approvalId(),
                 new ApprovalDecisionRequest(
                         ApprovalDecision.APPROVED, TrustLevel.ALWAYS),
-                "user-1");
+                "user-1", "t1");
 
         assertThat(handle.future().join()).isEqualTo(ApprovalDecision.APPROVED);
         org.mockito.Mockito.verifyNoInteractions(trustService);
@@ -241,7 +253,7 @@ class ToolApprovalServiceTest {
         service.submitDecision(handle.approvalId(),
                 new ApprovalDecisionRequest(
                         ApprovalDecision.APPROVED, null),
-                "user-1");
+                "user-1", "t1");
 
         assertThat(service.getPending(handle.approvalId()))
                 .isNull();

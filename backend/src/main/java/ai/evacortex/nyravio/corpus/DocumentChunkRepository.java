@@ -26,8 +26,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, String> {
 
-    List<DocumentChunk> findAllByFileIdOrderByChunkIndexAsc(String fileId);
-
     Page<DocumentChunk> findAllByCorpusIdAndTenantIdOrderByChunkIndexAsc(
             String corpusId, String tenantId, Pageable pageable);
 
@@ -47,16 +45,19 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, St
             @Param("tenantId") String tenantId);
 
     @Modifying
-    @Query("DELETE FROM DocumentChunk c WHERE c.corpusId = :corpusId")
-    void deleteAllByCorpusId(@Param("corpusId") String corpusId);
+    @Query("DELETE FROM DocumentChunk c WHERE c.corpusId = :corpusId AND c.tenantId = :tenantId")
+    void deleteAllByCorpusId(@Param("corpusId") String corpusId,
+                             @Param("tenantId") String tenantId);
 
     @Modifying
-    @Query("DELETE FROM DocumentChunk c WHERE c.fileId = :fileId")
-    void deleteAllByFileId(@Param("fileId") String fileId);
+    @Query("DELETE FROM DocumentChunk c WHERE c.fileId = :fileId AND c.tenantId = :tenantId")
+    void deleteAllByFileId(@Param("fileId") String fileId,
+                           @Param("tenantId") String tenantId);
 
     @Modifying
-    @Query("DELETE FROM DocumentChunk c WHERE c.ingestJobId = :ingestJobId")
-    void deleteAllByIngestJobId(@Param("ingestJobId") String ingestJobId);
+    @Query("DELETE FROM DocumentChunk c WHERE c.ingestJobId = :ingestJobId AND c.tenantId = :tenantId")
+    void deleteAllByIngestJobId(@Param("ingestJobId") String ingestJobId,
+                                @Param("tenantId") String tenantId);
 
     /**
      * Cosine similarity search using pgvector's {@code <=>} operator.

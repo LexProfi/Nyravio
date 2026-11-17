@@ -151,7 +151,7 @@ class IngestStage {
 
         // Delete any existing chunks for this file (re-ingestion idempotency)
         vectorIndex.afterFileChunksDeleted(job.getFileId());
-        documentChunkRepository.deleteAllByFileId(job.getFileId());
+        documentChunkRepository.deleteAllByFileId(job.getFileId(), job.getTenantId());
 
         // Encode chunks via embedding adapter (if configured)
         List<float[]> embeddings = encodeChunks(chunks, job.getTenantId());

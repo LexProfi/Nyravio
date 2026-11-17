@@ -44,9 +44,19 @@ public record ProviderConnectionResponse(
                 conn.enabled(),
                 conn.allowedModels(),
                 conn.tags(),
-                conn.customHeaders(),
+                redactHeaders(conn.customHeaders()),
                 conn.timeouts()
         );
+    }
+
+    private static Map<String, String> redactHeaders(Map<String, String> headers) {
+        if (headers == null || headers.isEmpty()) {
+            return headers;
+        }
+        return headers.entrySet().stream()
+                .collect(java.util.stream.Collectors.toMap(
+                        Map.Entry::getKey,
+                        e -> redactCredential(e.getValue())));
     }
 
     private static String redactCredential(String credential) {

@@ -269,7 +269,7 @@ class IngestStageTest {
         stage.processBatch();
 
         verify(vectorIndex).afterFileChunksDeleted(FILE_ID);
-        verify(documentChunkRepository).deleteAllByFileId(FILE_ID);
+        verify(documentChunkRepository).deleteAllByFileId(FILE_ID, TENANT_ID);
     }
 
     @Test

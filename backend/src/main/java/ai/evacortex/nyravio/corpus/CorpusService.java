@@ -260,7 +260,7 @@ public class CorpusService {
         }
 
         vectorIndex.afterCorpusChunksDeleted(corpusId);
-        documentChunkRepository.deleteAllByCorpusId(corpusId);
+        documentChunkRepository.deleteAllByCorpusId(corpusId, tenantId);
         ingestJobRepository.deleteAll(ingestJobRepository.findAllByCorpusId(corpusId));
         corpusBindingRepository.findAllByCorpusId(corpusId)
                 .forEach(corpusBindingRepository::delete);
@@ -444,7 +444,7 @@ public class CorpusService {
         }
 
         vectorIndex.afterFileChunksDeleted(fileId);
-        documentChunkRepository.deleteAllByFileId(fileId);
+        documentChunkRepository.deleteAllByFileId(fileId, tenantId);
 
         ingestJobRepository.findByFileId(fileId).ifPresent(ingestJobRepository::delete);
 
@@ -488,7 +488,7 @@ public class CorpusService {
         }
 
         vectorIndex.afterFileChunksDeleted(fileId);
-        documentChunkRepository.deleteAllByFileId(fileId);
+        documentChunkRepository.deleteAllByFileId(fileId, tenantId);
 
         ingestJobRepository.findByFileId(fileId).ifPresent(ingestJobRepository::delete);
         parseJobRepository.findByFileId(fileId).ifPresent(parseJobRepository::delete);

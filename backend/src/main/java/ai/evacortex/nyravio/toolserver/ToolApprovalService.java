@@ -129,19 +129,16 @@ public class ToolApprovalService {
     /**
      * Submits a user decision for a pending approval.
      *
-     * @throws IllegalArgumentException if approvalId not found
+     * @throws IllegalArgumentException if approvalId not found or callerTenantId is null
      * @throws IllegalStateException if caller is not the approval owner
      */
     public void submitDecision(String approvalId,
                                ApprovalDecisionRequest decision,
-                               String callerUserId) {
-        submitDecision(approvalId, decision, callerUserId, null);
-    }
-
-    public void submitDecision(String approvalId,
-                               ApprovalDecisionRequest decision,
                                String callerUserId,
                                String callerTenantId) {
+        if (callerTenantId == null || callerTenantId.isBlank()) {
+            throw new IllegalArgumentException("callerTenantId is required for tenant isolation");
+        }
         if (decision == null || decision.decision() == null) {
             throw new IllegalArgumentException("Approval decision is required");
         }
@@ -156,8 +153,7 @@ public class ToolApprovalService {
                 DurableToolApprovals.Row pendingRow = durable.get(approvalId);
                 if (pendingRow != null && pendingRow.personal()
                         && callerUserId.equals(pendingRow.user())
-                        && (callerTenantId == null
-                            || callerTenantId.equals(pendingRow.tenant()))) {
+                        && callerTenantId.equals(pendingRow.tenant())) {
                     String prefix = ToolNameRouter.parse(pendingRow.tool()).serverPrefix();
                     String serverName = PersonalToolRegistry.extractServerName(prefix);
                     String current = personalRegistry != null
@@ -178,8 +174,7 @@ public class ToolApprovalService {
                 if (pendingRow != null && !pendingRow.personal()
                         && pendingRow.connectionFingerprint() != null
                         && callerUserId.equals(pendingRow.user())
-                        && (callerTenantId == null
-                            || callerTenantId.equals(pendingRow.tenant()))) {
+                        && callerTenantId.equals(pendingRow.tenant())) {
                     String prefix = ToolNameRouter.parse(
                             pendingRow.tool()).serverPrefix();
                     String current = sharedToolPolicy == null ? null
