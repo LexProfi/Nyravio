@@ -37,6 +37,8 @@ import org.springframework.web.multipart.MultipartFile;
 public class FileUploadService {
 
     static final int MAX_FILENAME_LENGTH = 500;
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final int DEFAULT_PAGE_SIZE = 20;
 
     private final FileStorageService storageService;
     private final FileUploadRepository repository;
@@ -126,9 +128,22 @@ public class FileUploadService {
 
     @Transactional(readOnly = true)
     public Page<FileUploadResponse> listFiles(String tenantId, String userId, Pageable pageable) {
+        Pageable capped = capPageSize(pageable);
         return repository.findAllByTenantIdAndOwnerIdAndStatusOrderByCreatedAtDesc(
-                tenantId, userId, FileUploadStatus.READY, pageable)
+                tenantId, userId, FileUploadStatus.READY, capped)
                 .map(FileUploadResponse::from);
+    }
+
+    private static Pageable capPageSize(Pageable pageable) {
+        if (pageable.isUnpaged()) {
+            return org.springframework.data.domain.PageRequest.of(0, DEFAULT_PAGE_SIZE);
+        }
+        int size = Math.min(pageable.getPageSize(), MAX_PAGE_SIZE);
+        if (size == pageable.getPageSize()) {
+            return pageable;
+        }
+        return org.springframework.data.domain.PageRequest.of(
+                pageable.getPageNumber(), size, pageable.getSort());
     }
 
     private FileUpload findActiveFile(String fileId, String tenantId, String userId) {

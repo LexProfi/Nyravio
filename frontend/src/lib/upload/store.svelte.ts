@@ -191,5 +191,6 @@ export const uploadStore = {
 	removeFile,
 	retryFile,
 	clearAll,
+	clearOnLogout: clearAll,
 	getReadyFileIds
 };

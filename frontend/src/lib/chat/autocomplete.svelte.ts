@@ -112,6 +112,12 @@ function clear(): void {
 	generation++;
 }
 
+function clearOnLogout(): void {
+	clear();
+	enabled = null;
+	enabledChecked = false;
+}
+
 export const autocompleteStore = {
 	get enabled() {
 		return enabled;
@@ -126,5 +132,6 @@ export const autocompleteStore = {
 	requestCompletion,
 	acceptCompletion,
 	dismissCompletion,
-	clear
+	clear,
+	clearOnLogout
 };

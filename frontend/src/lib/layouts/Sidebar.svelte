@@ -42,6 +42,8 @@
 	import { agentTaskStore } from '#lib/agent/store.svelte.ts';
 	import { corpusStore } from '#lib/corpus/store.svelte.ts';
 	import { searchStore } from '#lib/search/store.svelte.ts';
+	import { uploadStore } from '#lib/upload/store.svelte.ts';
+	import { autocompleteStore } from '#lib/chat/autocomplete.svelte.ts';
 
 	interface Props {
 		open: boolean;
@@ -109,6 +111,8 @@
 		agentTaskStore.clearOnLogout();
 		corpusStore.clearOnLogout();
 		searchStore.clearOnLogout();
+		uploadStore.clearOnLogout();
+		autocompleteStore.clearOnLogout();
 		await authService.logout();
 		window.location.href = '/login';
 	}
