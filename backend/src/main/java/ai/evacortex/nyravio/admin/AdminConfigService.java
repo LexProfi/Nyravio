@@ -191,7 +191,10 @@ public class AdminConfigService {
                 .orElseGet(() -> new AdminConfigEntry(tenantId, configKey));
 
         JsonNode existingValue = parseJson(entry.getConfigValue());
-        JsonNode merged = deepMerge(existingValue, incomingValue);
+        // Strip masked values ("******") from incoming data to prevent
+        // overwriting real encrypted credentials with the mask literal.
+        JsonNode sanitizedIncoming = stripMaskedValues(incomingValue, existingValue);
+        JsonNode merged = deepMerge(existingValue, sanitizedIncoming);
 
         JsonNode encrypted = encryptSecretFields(configKey, merged);
         entry.setConfigValue(objectMapper.writeValueAsString(encrypted));
@@ -355,6 +358,52 @@ public class AdminConfigService {
                 resultArray.add(maskObjectFields(configKey, (ObjectNode) element));
             } else {
                 resultArray.add(element.deepCopy());
+            }
+        }
+        return resultArray;
+    }
+
+    /**
+     * Removes masked values from incoming JSON so that unchanged credentials
+     * sent back as "******" do not overwrite real encrypted values.
+     * If a text field equals SECRET_MASK, the corresponding field from the
+     * existing value is preserved (by omitting it from the incoming tree).
+     */
+    private JsonNode stripMaskedValues(JsonNode incoming, JsonNode existing) {
+        if (incoming == null || !incoming.isObject()) {
+            return incoming;
+        }
+        ObjectNode result = objectMapper.createObjectNode();
+        for (var field : ((ObjectNode) incoming).properties()) {
+            String name = field.getKey();
+            JsonNode incomingChild = field.getValue();
+            if (incomingChild.isString() && SECRET_MASK.equals(incomingChild.asString())) {
+                // Drop masked field — deep merge will keep the existing encrypted value
+                continue;
+            }
+            if (incomingChild.isObject()) {
+                JsonNode existingChild = existing != null ? existing.get(name) : null;
+                result.set(name, stripMaskedValues(incomingChild, existingChild));
+            } else if (incomingChild.isArray()) {
+                JsonNode existingChild = existing != null ? existing.get(name) : null;
+                result.set(name, stripMaskedArrayValues(incomingChild, existingChild));
+            } else {
+                result.set(name, incomingChild);
+            }
+        }
+        return result;
+    }
+
+    private JsonNode stripMaskedArrayValues(JsonNode incomingArray, JsonNode existingArray) {
+        var resultArray = objectMapper.createArrayNode();
+        for (int i = 0; i < incomingArray.size(); i++) {
+            JsonNode element = incomingArray.get(i);
+            if (element.isObject()) {
+                JsonNode existingElement = (existingArray != null && existingArray.isArray()
+                        && i < existingArray.size()) ? existingArray.get(i) : null;
+                resultArray.add(stripMaskedValues(element, existingElement));
+            } else {
+                resultArray.add(element);
             }
         }
         return resultArray;

@@ -75,6 +75,9 @@ public class AdminConfigEncryption {
         registerSecretField("embedding.credential");
         registerSecretField("speech_to_text.credential");
         registerSecretField("image_generation.credential");
+        registerSecretField("llm.provider.catalogue.credential");
+        registerSecretField("toolserver.catalogue.credential");
+        registerSecretField("toolserver.catalogue.authCredential");
     }
 
     public void registerSecretField(String fieldPath) {
