@@ -409,10 +409,6 @@ public class AdminConfigService {
         return resultArray;
     }
 
-    public String decryptField(String value) {
-        return encryption.decrypt(value);
-    }
-
     JsonNode parseJson(String json) {
         if (json == null || json.isBlank()) {
             return objectMapper.createObjectNode();

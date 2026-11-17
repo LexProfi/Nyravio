@@ -72,12 +72,8 @@ public class AdminConfigEncryption {
     @PostConstruct
     void registerBuiltInSecretFields() {
         registerSecretField("web_search.credential");
-        registerSecretField("embedding.credential");
-        registerSecretField("speech_to_text.credential");
-        registerSecretField("image_generation.credential");
         registerSecretField("llm.provider.catalogue.credential");
-        registerSecretField("toolserver.catalogue.credential");
-        registerSecretField("toolserver.catalogue.authCredential");
+        registerSecretField("toolserver.catalogue.auth.credential");
     }
 
     public void registerSecretField(String fieldPath) {

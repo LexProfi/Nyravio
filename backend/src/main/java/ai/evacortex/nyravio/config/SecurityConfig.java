@@ -64,11 +64,12 @@ public class SecurityConfig {
                                         .STRICT_ORIGIN_WHEN_CROSS_ORIGIN))
                         .contentSecurityPolicy(csp -> csp.policyDirectives(
                                 "default-src 'self'; "
-                                + "script-src 'self'; "
+                                + "script-src 'self' 'wasm-unsafe-eval'; "
                                 + "style-src 'self' 'unsafe-inline'; "
                                 + "img-src 'self' blob: data: https:; "
                                 + "font-src 'self'; "
                                 + "connect-src 'self'; "
+                                + "worker-src 'self'; "
                                 + "frame-ancestors 'none'; "
                                 + "base-uri 'self'; "
                                 + "form-action 'self'")))
