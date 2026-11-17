@@ -37,7 +37,11 @@ COPY backend/gradlew backend/gradlew.bat ./
 COPY backend/gradle/ gradle/
 RUN sed -i 's/\r$//' gradlew && chmod +x gradlew && ./gradlew --version
 
+# Resolve dependencies in a separate layer so they are cached across builds.
+# This avoids re-downloading ~200 MB of artifacts when only source changes.
 COPY backend/build.gradle.kts backend/settings.gradle.kts ./
+RUN ./gradlew dependencies --no-daemon || true
+
 COPY backend/src/ src/
 
 RUN ./gradlew bootJar --no-daemon -x test
