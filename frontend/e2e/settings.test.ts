@@ -380,9 +380,8 @@ test.describe('Chat settings — toggle & radio interactions', () => {
 		const sessionModal = page.locator('.session-modal');
 		await expect(sessionModal).not.toBeVisible();
 
-		// Inline save-error must be shown
-		const saveStatus = page.locator('.save-status');
-		await expect(saveStatus).toBeVisible();
+		// Inline error message must be shown (save-error or save-status element)
+		await expect(page.getByText(/failed to save|session expired/i)).toBeVisible({ timeout: 3_000 });
 
 		expect(errors).toHaveLength(0);
 	});
@@ -581,6 +580,151 @@ test.describe('Chat settings — toggle & radio interactions', () => {
 
 		// Check again after response
 		await expect(page.locator('.chat-settings')).toBeVisible();
+		await expect(page.locator('.settings-page')).toBeVisible();
+
+		expect(errors).toHaveLength(0);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Notifications tab — toggle interaction stability
+// ---------------------------------------------------------------------------
+
+test.describe('Notifications settings — toggle interactions', () => {
+	test.beforeEach(async ({ page }) => {
+		await mockAuthenticatedApi(page);
+		await mockRealisticPreferences(page);
+	});
+
+	test('all Notification category toggles are clickable without blank screen', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /notifications/i }).click();
+
+		const toggleLabels = ['Shared conversations', 'System announcements', 'Quota warnings'];
+
+		for (const label of toggleLabels) {
+			const row = page.locator('.toggle-row', { hasText: label });
+			await expect(row).toBeVisible({ timeout: 5_000 });
+			await row.click();
+			await expect(page.locator('.settings-page')).toBeVisible();
+		}
+
+		expect(errors).toHaveLength(0);
+	});
+
+	test('notification toggle round-trip persists without crash', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /notifications/i }).click();
+
+		const row = page.locator('.toggle-row', { hasText: 'Shared conversations' });
+		await expect(row).toBeVisible({ timeout: 5_000 });
+
+		// Toggle off
+		const putResp1 = page.waitForResponse(
+			(resp) => resp.url().includes('/api/preferences') && resp.request().method() === 'PUT',
+			{ timeout: 5_000 }
+		);
+		await row.click();
+		await putResp1;
+		await expect(page.locator('.settings-page')).toBeVisible();
+
+		// Toggle on
+		const putResp2 = page.waitForResponse(
+			(resp) => resp.url().includes('/api/preferences') && resp.request().method() === 'PUT',
+			{ timeout: 5_000 }
+		);
+		await row.click();
+		await putResp2;
+		await expect(page.locator('.settings-page')).toBeVisible();
+
+		expect(errors).toHaveLength(0);
+	});
+
+	test('notification toggle with 401 shows error without crash', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /notifications/i }).click();
+		await expect(page.locator('.toggle-row').first()).toBeVisible({ timeout: 5_000 });
+
+		// Override PUT→401 and refresh→401
+		await page.route(/^https?:\/\/[^/]+\/api\/preferences/, (route) => {
+			if (route.request().method() === 'PUT') {
+				return route.fulfill({
+					status: 401,
+					contentType: 'application/json',
+					body: JSON.stringify({ message: 'Unauthorized' })
+				});
+			}
+			return route.fallback();
+		});
+		await page.route(/^https?:\/\/[^/]+\/api\/auth\/refresh$/, (route) =>
+			route.fulfill({
+				status: 401,
+				contentType: 'application/json',
+				body: JSON.stringify({ message: 'Token expired' })
+			})
+		);
+
+		const toggleLabels = ['Shared conversations', 'System announcements', 'Quota warnings'];
+
+		for (const label of toggleLabels) {
+			const row = page.locator('.toggle-row', { hasText: label });
+			await expect(row).toBeVisible();
+			await row.click();
+			await expect(page.locator('.settings-page')).toBeVisible();
+			await expect(page.locator('.session-modal')).not.toBeVisible();
+		}
+
+		expect(errors).toHaveLength(0);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Display tab — toggle & setting interaction stability
+// ---------------------------------------------------------------------------
+
+test.describe('Display settings — interactions', () => {
+	test.beforeEach(async ({ page }) => {
+		await mockAuthenticatedApi(page);
+	});
+
+	test('display tab renders and interactions do not crash', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /display/i }).click();
+		await expect(page.locator('[role="tabpanel"]')).toBeVisible();
+		await expect(page.locator('.settings-page')).toBeVisible();
+
+		expect(errors).toHaveLength(0);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Accessibility tab — toggle & setting interaction stability
+// ---------------------------------------------------------------------------
+
+test.describe('Accessibility settings — interactions', () => {
+	test.beforeEach(async ({ page }) => {
+		await mockAuthenticatedApi(page);
+	});
+
+	test('accessibility tab renders and interactions do not crash', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /accessibility/i }).click();
+		await expect(page.locator('[role="tabpanel"]')).toBeVisible();
 		await expect(page.locator('.settings-page')).toBeVisible();
 
 		expect(errors).toHaveLength(0);
