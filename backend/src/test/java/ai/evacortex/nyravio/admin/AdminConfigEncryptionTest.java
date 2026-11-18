@@ -40,7 +40,7 @@ class AdminConfigEncryptionTest {
                 .thenReturn("this-is-a-test-signing-secret-with-enough-length-for-testing-purposes");
         IdentityProperties props = new IdentityProperties(
                 "plain:test-secret", 900, 604_800, 12, 5, 15, 60, 300, 30, 5, 3, 100);
-        encryption = new AdminConfigEncryption(props, secretService);
+        encryption = new AdminConfigEncryption(props, secretService, "");
     }
 
     @Test
@@ -116,6 +116,36 @@ class AdminConfigEncryptionTest {
 
         assertThat(out1).isEqualTo(out2);
         assertThat(out1).hasSize(32);
+    }
+
+    @Test
+    void dedicatedKeyProducesDifferentEncryption() {
+        String dedicatedKey = "a-dedicated-encryption-key-that-is-at-least-32-characters-long";
+        when(secretService.resolve(anyString())).thenReturn(dedicatedKey);
+        IdentityProperties props = new IdentityProperties(
+                "plain:test-secret", 900, 604_800, 12, 5, 15, 60, 300, 30, 5, 3, 100);
+        var dedicated = new AdminConfigEncryption(props, secretService, dedicatedKey);
+
+        String plaintext = "test-secret-value";
+        String encDefault = encryption.encrypt(plaintext);
+        String encDedicated = dedicated.encrypt(plaintext);
+
+        // Both decrypt correctly with their own key
+        assertThat(encryption.decrypt(encDefault)).isEqualTo(plaintext);
+        assertThat(dedicated.decrypt(encDedicated)).isEqualTo(plaintext);
+
+        // Cross-decryption fails (different derived keys)
+        assertThatThrownBy(() -> dedicated.decrypt(encDefault)).isInstanceOf(Exception.class);
+    }
+
+    @Test
+    void dedicatedKeyRejectsShortKey() {
+        when(secretService.resolve(anyString())).thenReturn("short");
+        IdentityProperties props = new IdentityProperties(
+                "plain:test-secret", 900, 604_800, 12, 5, 15, 60, 300, 30, 5, 3, 100);
+        assertThatThrownBy(() -> new AdminConfigEncryption(props, secretService, "short"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("at least 32");
     }
 
     @Test

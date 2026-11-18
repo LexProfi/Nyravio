@@ -52,18 +52,44 @@ public class AdminConfigEncryption {
     private static final int GCM_TAG_BITS = 128;
     private static final int IV_BYTES = 12;
     private static final String ENCRYPTED_PREFIX = "enc:";
-    private static final byte[] HKDF_INFO = "nyravio-admin-config-encryption".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] HKDF_INFO_LEGACY =
+            "nyravio-admin-config-encryption".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] HKDF_INFO_DEDICATED =
+            "nyravio-admin-config-encryption-v2".getBytes(StandardCharsets.UTF_8);
+    private static final int MIN_DEDICATED_KEY_LENGTH = 32;
 
     private final SecretKey encryptionKey;
     private final SecureRandom secureRandom = new SecureRandom();
     private final Set<String> secretFieldPaths = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     public AdminConfigEncryption(IdentityProperties identityProperties,
-                                 SecretResolutionService secretService) {
-        String signingRef = identityProperties.signingSecret();
-        String signingSecret = secretService.resolve(signingRef);
-        byte[] rootKey = signingSecret.getBytes(StandardCharsets.UTF_8);
-        byte[] derivedKey = hkdfSha256(rootKey, HKDF_INFO, 32);
+                                 SecretResolutionService secretService,
+                                 @org.springframework.beans.factory.annotation.Value(
+                                         "${nyravio.admin.encryption-key:}")
+                                 String dedicatedKeyRef) {
+        byte[] rootKey;
+        byte[] hkdfInfo;
+
+        if (dedicatedKeyRef != null && !dedicatedKeyRef.isBlank()) {
+            String dedicatedKey = secretService.resolve(dedicatedKeyRef);
+            if (dedicatedKey.length() < MIN_DEDICATED_KEY_LENGTH) {
+                throw new IllegalArgumentException(
+                        "nyravio.admin.encryption-key must be at least "
+                        + MIN_DEDICATED_KEY_LENGTH + " characters");
+            }
+            rootKey = dedicatedKey.getBytes(StandardCharsets.UTF_8);
+            hkdfInfo = HKDF_INFO_DEDICATED;
+            log.info("Admin config encryption: using dedicated key");
+        } else {
+            String signingRef = identityProperties.signingSecret();
+            String signingSecret = secretService.resolve(signingRef);
+            rootKey = signingSecret.getBytes(StandardCharsets.UTF_8);
+            hkdfInfo = HKDF_INFO_LEGACY;
+            log.warn("Admin config encryption key derived from JWT signing secret. "
+                    + "Set NYRAVIO_ADMIN_ENCRYPTION_KEY for independent key management.");
+        }
+
+        byte[] derivedKey = hkdfSha256(rootKey, hkdfInfo, 32);
         this.encryptionKey = new SecretKeySpec(derivedKey, "AES");
         Arrays.fill(rootKey, (byte) 0);
         Arrays.fill(derivedKey, (byte) 0);

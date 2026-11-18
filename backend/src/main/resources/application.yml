@@ -30,6 +30,8 @@ management:
       show-details: when-authorized
 
 nyravio:
+  admin:
+    encryption-key: ${NYRAVIO_ADMIN_ENCRYPTION_KEY:}
   notification:
     smtp:
       enabled: false # enable and configure Spring Mail to make reset links available
