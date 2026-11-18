@@ -503,7 +503,140 @@ class AdminConfigServiceTest {
 
         assertThat(masked.get("providers").get(0).get("name").asString())
                 .isEqualTo("svc-a");
-        assertThat(masked.get("providers").get(0).get("apiKey").asString())
-                .isEqualTo("******");
+        // Sentinel object instead of "******" string
+        JsonNode apiKeyNode = masked.get("providers").get(0).get("apiKey");
+        assertThat(apiKeyNode.isObject()).isTrue();
+        assertThat(apiKeyNode.get("$secret").asString()).isEqualTo("redacted");
+    }
+
+    // --- resolveSecretSentinels ---
+
+    @Test
+    void resolveSecretSentinelsPreservesExistingOnKeep() {
+        encryption.registerSecretField("sentinel.test.credential");
+
+        ObjectNode existing = objectMapper.createObjectNode();
+        existing.put("credential", encryption.encrypt("real-secret"));
+        existing.put("name", "my-service");
+        configService.write("sentinel.test", existing, "admin");
+
+        ObjectNode update = objectMapper.createObjectNode();
+        ObjectNode sentinel = objectMapper.createObjectNode();
+        sentinel.put("$secret", "keep");
+        update.set("credential", sentinel);
+        update.put("name", "renamed-service");
+        configService.write("sentinel.test", update, "admin");
+
+        JsonNode result = configService.read("sentinel.test").orElseThrow();
+        assertThat(result.get("name").asString()).isEqualTo("renamed-service");
+        // credential preserved — still encrypted
+        String cred = result.get("credential").asString();
+        assertThat(encryption.isEncrypted(cred)).isTrue();
+        assertThat(encryption.decrypt(cred)).isEqualTo("real-secret");
+    }
+
+    @Test
+    void resolveSecretSentinelsPreservesExistingOnRedacted() {
+        encryption.registerSecretField("sentinel.redact.credential");
+
+        ObjectNode existing = objectMapper.createObjectNode();
+        existing.put("credential", encryption.encrypt("original"));
+        configService.write("sentinel.redact", existing, "admin");
+
+        ObjectNode update = objectMapper.createObjectNode();
+        ObjectNode sentinel = objectMapper.createObjectNode();
+        sentinel.put("$secret", "redacted");
+        update.set("credential", sentinel);
+        configService.write("sentinel.redact", update, "admin");
+
+        JsonNode result = configService.read("sentinel.redact").orElseThrow();
+        String cred = result.get("credential").asString();
+        assertThat(encryption.decrypt(cred)).isEqualTo("original");
+    }
+
+    @Test
+    void resolveSecretSentinelsClearsOnClear() {
+        encryption.registerSecretField("sentinel.clear.credential");
+
+        ObjectNode existing = objectMapper.createObjectNode();
+        existing.put("credential", encryption.encrypt("to-clear"));
+        configService.write("sentinel.clear", existing, "admin");
+
+        ObjectNode update = objectMapper.createObjectNode();
+        ObjectNode sentinel = objectMapper.createObjectNode();
+        sentinel.put("$secret", "clear");
+        update.set("credential", sentinel);
+        configService.write("sentinel.clear", update, "admin");
+
+        JsonNode result = configService.read("sentinel.clear").orElseThrow();
+        assertThat(result.get("credential").asString()).isEmpty();
+    }
+
+    @Test
+    void resolveSecretSentinelsAcceptsNewPlaintext() {
+        encryption.registerSecretField("sentinel.new.credential");
+
+        ObjectNode existing = objectMapper.createObjectNode();
+        existing.put("credential", encryption.encrypt("old-key"));
+        configService.write("sentinel.new", existing, "admin");
+
+        ObjectNode update = objectMapper.createObjectNode();
+        update.put("credential", "brand-new-key");
+        configService.write("sentinel.new", update, "admin");
+
+        JsonNode result = configService.read("sentinel.new").orElseThrow();
+        String cred = result.get("credential").asString();
+        assertThat(encryption.isEncrypted(cred)).isTrue();
+        assertThat(encryption.decrypt(cred)).isEqualTo("brand-new-key");
+    }
+
+    @Test
+    void resolveSecretSentinelsHandlesRootLevelArray() {
+        encryption.registerSecretField("arr.root.credential");
+
+        // Write initial array via raw JSON
+        ObjectNode p1 = objectMapper.createObjectNode();
+        p1.put("name", "provider-a");
+        p1.put("credential", "secret-a");
+        ObjectNode p2 = objectMapper.createObjectNode();
+        p2.put("name", "provider-b");
+        p2.put("credential", "secret-b");
+
+        ArrayNode initial = objectMapper.createArrayNode();
+        initial.add(p1);
+        initial.add(p2);
+
+        // Write directly to exercise root-level array path
+        configService.write("arr.root", initial, "admin");
+
+        // Now update: keep first credential, clear second
+        ObjectNode u1 = objectMapper.createObjectNode();
+        u1.put("name", "provider-a-renamed");
+        ObjectNode keepSentinel = objectMapper.createObjectNode();
+        keepSentinel.put("$secret", "keep");
+        u1.set("credential", keepSentinel);
+
+        ObjectNode u2 = objectMapper.createObjectNode();
+        u2.put("name", "provider-b");
+        ObjectNode clearSentinel = objectMapper.createObjectNode();
+        clearSentinel.put("$secret", "clear");
+        u2.set("credential", clearSentinel);
+
+        ArrayNode updateArray = objectMapper.createArrayNode();
+        updateArray.add(u1);
+        updateArray.add(u2);
+
+        configService.write("arr.root", updateArray, "admin");
+
+        JsonNode result = configService.read("arr.root").orElseThrow();
+        assertThat(result.isArray()).isTrue();
+        // First element: credential preserved and encrypted
+        String cred0 = result.get(0).get("credential").asString();
+        assertThat(encryption.isEncrypted(cred0)).isTrue();
+        assertThat(encryption.decrypt(cred0)).isEqualTo("secret-a");
+        assertThat(result.get(0).get("name").asString()).isEqualTo("provider-a-renamed");
+
+        // Second element: credential cleared
+        assertThat(result.get(1).get("credential").asString()).isEmpty();
     }
 }

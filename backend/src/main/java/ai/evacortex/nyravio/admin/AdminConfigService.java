@@ -41,8 +41,20 @@ public class AdminConfigService {
 
     private static final Logger log = LoggerFactory.getLogger(AdminConfigService.class);
 
-    private static final String SECRET_MASK = "******";
-    private static final String REDACT_PREFIX = "****";
+    /**
+     * Sentinel JSON field name used to represent secret operations in API
+     * responses and requests. Secret fields are returned as
+     * {@code {"$secret":"redacted"}} in GET responses. On PUT:
+     * <ul>
+     *   <li>{@code {"$secret":"redacted"}} or {@code {"$secret":"keep"}} — preserve existing</li>
+     *   <li>{@code {"$secret":"clear"}} — remove the secret</li>
+     *   <li>Plain string — new secret value to encrypt</li>
+     * </ul>
+     */
+    static final String SENTINEL_FIELD = "$secret";
+    static final String SENTINEL_REDACTED = "redacted";
+    static final String SENTINEL_KEEP = "keep";
+    static final String SENTINEL_CLEAR = "clear";
 
     private final AdminConfigRepository repository;
     private final ObjectMapper objectMapper;
@@ -192,9 +204,9 @@ public class AdminConfigService {
                 .orElseGet(() -> new AdminConfigEntry(tenantId, configKey));
 
         JsonNode existingValue = parseJson(entry.getConfigValue());
-        // Strip masked values ("******") from incoming data to prevent
-        // overwriting real encrypted credentials with the mask literal.
-        JsonNode sanitizedIncoming = stripMaskedValues(incomingValue, existingValue);
+        // Resolve sentinel objects: {"$secret":"keep"} preserves existing,
+        // {"$secret":"clear"} removes secret, plain string is new value.
+        JsonNode sanitizedIncoming = resolveSecretSentinels(incomingValue, existingValue);
         JsonNode merged = deepMerge(existingValue, sanitizedIncoming);
 
         JsonNode encrypted = encryptSecretFields(configKey, merged);
@@ -337,10 +349,11 @@ public class AdminConfigService {
             if (fieldNode.isString()) {
                 String value = fieldNode.asString();
                 if (value != null && !value.isBlank()) {
-                    // Mask if registered as secret or if already encrypted
                     if (secretPaths.contains(fullPath)
                             || encryption.isEncrypted(value)) {
-                        result.put(fieldName, SECRET_MASK);
+                        ObjectNode sentinel = objectMapper.createObjectNode();
+                        sentinel.put(SENTINEL_FIELD, SENTINEL_REDACTED);
+                        result.set(fieldName, sentinel);
                     }
                 }
             } else if (fieldNode.isObject()) {
@@ -365,61 +378,82 @@ public class AdminConfigService {
     }
 
     /**
-     * Removes masked values from incoming JSON so that unchanged credentials
-     * sent back as "******" do not overwrite real encrypted values.
-     * If a text field equals SECRET_MASK, the corresponding field from the
-     * existing value is preserved (by omitting it from the incoming tree).
+     * Resolves secret sentinel objects in incoming JSON. A sentinel is a JSON
+     * object with a single {@code "$secret"} field:
+     * <ul>
+     *   <li>{@code {"$secret":"redacted"}} or {@code {"$secret":"keep"}} —
+     *       field is dropped so deep merge preserves the existing encrypted value</li>
+     *   <li>{@code {"$secret":"clear"}} — field is set to empty string to
+     *       clear the secret</li>
+     * </ul>
+     * Plain string values pass through unchanged (they will be encrypted
+     * by {@link #encryptSecretFields}).
+     *
+     * <p>Handles root-level arrays, nested arrays, and nested objects.
      */
-    private JsonNode stripMaskedValues(JsonNode incoming, JsonNode existing) {
-        if (incoming == null || !incoming.isObject()) {
+    JsonNode resolveSecretSentinels(JsonNode incoming, JsonNode existing) {
+        if (incoming == null) {
+            return incoming;
+        }
+        if (incoming.isArray()) {
+            return resolveSecretSentinelsInArray(incoming, existing);
+        }
+        if (!incoming.isObject()) {
             return incoming;
         }
         ObjectNode result = objectMapper.createObjectNode();
         for (var field : ((ObjectNode) incoming).properties()) {
             String name = field.getKey();
-            JsonNode incomingChild = field.getValue();
-            if (incomingChild.isString() && isMaskedValue(incomingChild.asString())) {
-                // Drop masked field — deep merge will keep the existing encrypted value
+            JsonNode child = field.getValue();
+
+            if (isSecretSentinel(child)) {
+                String op = child.get(SENTINEL_FIELD).asString();
+                if (SENTINEL_CLEAR.equals(op)) {
+                    result.put(name, "");
+                } else {
+                    // "redacted" / "keep" → copy existing value directly
+                    // (cannot rely on deepMerge for array elements)
+                    JsonNode existingChild = existing != null ? existing.get(name) : null;
+                    if (existingChild != null) {
+                        result.set(name, existingChild.deepCopy());
+                    }
+                }
                 continue;
             }
-            if (incomingChild.isObject()) {
+            if (child.isObject()) {
                 JsonNode existingChild = existing != null ? existing.get(name) : null;
-                result.set(name, stripMaskedValues(incomingChild, existingChild));
-            } else if (incomingChild.isArray()) {
+                result.set(name, resolveSecretSentinels(child, existingChild));
+            } else if (child.isArray()) {
                 JsonNode existingChild = existing != null ? existing.get(name) : null;
-                result.set(name, stripMaskedArrayValues(incomingChild, existingChild));
+                result.set(name, resolveSecretSentinelsInArray(child, existingChild));
             } else {
-                result.set(name, incomingChild);
+                result.set(name, child);
             }
         }
         return result;
     }
 
-    /**
-     * Detects both the full admin-config mask ("******") and the partial
-     * credential-hint mask ("****" + up to 4 trailing chars) used by
-     * {@link ai.evacortex.nyravio.llm.ProviderConnectionResponse}.
-     */
-    private static boolean isMaskedValue(String value) {
-        if (value == null) return false;
-        if (SECRET_MASK.equals(value)) return true;
-        return value.startsWith(REDACT_PREFIX)
-                && value.length() <= REDACT_PREFIX.length() + 4;
-    }
-
-    private JsonNode stripMaskedArrayValues(JsonNode incomingArray, JsonNode existingArray) {
+    private JsonNode resolveSecretSentinelsInArray(JsonNode incomingArray, JsonNode existingArray) {
         var resultArray = objectMapper.createArrayNode();
         for (int i = 0; i < incomingArray.size(); i++) {
             JsonNode element = incomingArray.get(i);
             if (element.isObject()) {
                 JsonNode existingElement = (existingArray != null && existingArray.isArray()
                         && i < existingArray.size()) ? existingArray.get(i) : null;
-                resultArray.add(stripMaskedValues(element, existingElement));
+                resultArray.add(resolveSecretSentinels(element, existingElement));
             } else {
                 resultArray.add(element);
             }
         }
         return resultArray;
+    }
+
+    private static boolean isSecretSentinel(JsonNode node) {
+        if (!node.isObject()) return false;
+        ObjectNode obj = (ObjectNode) node;
+        if (obj.size() != 1) return false;
+        JsonNode sentinel = obj.get(SENTINEL_FIELD);
+        return sentinel != null && sentinel.isString();
     }
 
     JsonNode parseJson(String json) {
