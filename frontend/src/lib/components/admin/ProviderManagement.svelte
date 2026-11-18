@@ -66,6 +66,7 @@
 	let formAllowedModels = $state('');
 	let formTags = $state('');
 	let formCustomHeaders = $state('');
+	let existingHeaderKeys = $state<string[]>([]);
 	let formConnectSeconds = $state('');
 	let formReadSeconds = $state('');
 	let formStreamSeconds = $state('');
@@ -107,6 +108,7 @@
 		formAllowedModels = '';
 		formTags = '';
 		formCustomHeaders = '';
+		existingHeaderKeys = [];
 		formConnectSeconds = '';
 		formReadSeconds = '';
 		formStreamSeconds = '';
@@ -128,9 +130,8 @@
 		formEnabled = provider.enabled;
 		formAllowedModels = provider.allowedModels?.join(', ') ?? '';
 		formTags = provider.tags?.join(', ') ?? '';
-		formCustomHeaders = provider.customHeaders
-			? JSON.stringify(provider.customHeaders, null, 2)
-			: '';
+		formCustomHeaders = '';
+		existingHeaderKeys = provider.customHeaders ? Object.keys(provider.customHeaders) : [];
 		formConnectSeconds =
 			provider.timeouts?.connectSeconds != null ? String(provider.timeouts.connectSeconds) : '';
 		formReadSeconds =
@@ -558,6 +559,13 @@
 											placeholder={'{"X-Custom": "value"}'}></textarea>
 										{#if headersJsonError}
 											<span class="form-error">{headersJsonError}</span>
+										{:else if editingIndex != null && existingHeaderKeys.length > 0 && !formCustomHeaders.trim()}
+											<span class="form-hint"
+												>{existingHeaderKeys.length} existing header{existingHeaderKeys.length !== 1
+													? 's'
+													: ''} ({existingHeaderKeys.join(', ')}) preserved. Enter new JSON to
+												replace or {'{}'} to clear all.</span
+											>
 										{:else}
 											<span class="form-hint">JSON object of header key-value pairs</span>
 										{/if}

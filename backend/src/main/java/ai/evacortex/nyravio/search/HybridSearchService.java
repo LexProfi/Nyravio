@@ -89,7 +89,16 @@ public class HybridSearchService implements DisposableBean {
 
     @Override
     public void destroy() {
-        searchExecutor.close();
+        searchExecutor.shutdown();
+        try {
+            if (!searchExecutor.awaitTermination(10, TimeUnit.SECONDS)) {
+                log.warn("Search executor did not terminate in 10s, forcing shutdown");
+                searchExecutor.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            searchExecutor.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Transactional(readOnly = true)

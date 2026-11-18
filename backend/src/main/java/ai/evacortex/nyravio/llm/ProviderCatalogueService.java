@@ -127,7 +127,13 @@ public class ProviderCatalogueService {
 
     private Map<String, String> decryptHeaderValues(Map<String, String> headers) {
         Map<String, String> result = new LinkedHashMap<>();
-        headers.forEach((key, value) -> result.put(key, encryption.decrypt(value)));
+        headers.forEach((key, value) -> {
+            if (value != null && !value.isBlank()) {
+                result.put(key, encryption.decrypt(value));
+            } else {
+                result.put(key, value);
+            }
+        });
         return result;
     }
 }

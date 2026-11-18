@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.admin;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.util.ArrayList;
@@ -638,5 +639,338 @@ class AdminConfigServiceTest {
 
         // Second element: credential cleared
         assertThat(result.get(1).get("credential").asString()).isEmpty();
+    }
+
+    // --- Identity-based array element matching ---
+
+    @Test
+    void identityMatchingPreservesSecretsOnReorderTwoElements() {
+        encryption.registerSecretField("id.reorder2.credential");
+
+        ObjectNode p1 = objectMapper.createObjectNode();
+        p1.put("id", "provider-alpha");
+        p1.put("credential", "secret-alpha");
+        ObjectNode p2 = objectMapper.createObjectNode();
+        p2.put("id", "provider-beta");
+        p2.put("credential", "secret-beta");
+
+        ArrayNode initial = objectMapper.createArrayNode();
+        initial.add(p1);
+        initial.add(p2);
+        configService.write("id.reorder2", initial, "admin");
+
+        // Reorder: beta first, alpha second — both keep credentials
+        ObjectNode u1 = objectMapper.createObjectNode();
+        u1.put("id", "provider-beta");
+        u1.set("credential", keepSentinel());
+        ObjectNode u2 = objectMapper.createObjectNode();
+        u2.put("id", "provider-alpha");
+        u2.set("credential", keepSentinel());
+
+        ArrayNode update = objectMapper.createArrayNode();
+        update.add(u1);
+        update.add(u2);
+        configService.write("id.reorder2", update, "admin");
+
+        JsonNode result = configService.read("id.reorder2").orElseThrow();
+        assertThat(result.isArray()).isTrue();
+        // beta at index 0 must have beta's secret
+        assertThat(encryption.decrypt(result.get(0).get("credential").asString()))
+                .isEqualTo("secret-beta");
+        // alpha at index 1 must have alpha's secret
+        assertThat(encryption.decrypt(result.get(1).get("credential").asString()))
+                .isEqualTo("secret-alpha");
+    }
+
+    @Test
+    void identityMatchingPreservesSecretsOnReorderThreeElements() {
+        encryption.registerSecretField("id.reorder3.credential");
+
+        ArrayNode initial = objectMapper.createArrayNode();
+        for (String name : List.of("a", "b", "c")) {
+            ObjectNode p = objectMapper.createObjectNode();
+            p.put("id", name);
+            p.put("credential", "secret-" + name);
+            initial.add(p);
+        }
+        configService.write("id.reorder3", initial, "admin");
+
+        // Reorder: c, a, b
+        ArrayNode update = objectMapper.createArrayNode();
+        for (String name : List.of("c", "a", "b")) {
+            ObjectNode u = objectMapper.createObjectNode();
+            u.put("id", name);
+            u.set("credential", keepSentinel());
+            update.add(u);
+        }
+        configService.write("id.reorder3", update, "admin");
+
+        JsonNode result = configService.read("id.reorder3").orElseThrow();
+        assertThat(encryption.decrypt(result.get(0).get("credential").asString()))
+                .isEqualTo("secret-c");
+        assertThat(encryption.decrypt(result.get(1).get("credential").asString()))
+                .isEqualTo("secret-a");
+        assertThat(encryption.decrypt(result.get(2).get("credential").asString()))
+                .isEqualTo("secret-b");
+    }
+
+    @Test
+    void identityMatchingHandlesElementDeletion() {
+        encryption.registerSecretField("id.delete.credential");
+
+        ArrayNode initial = objectMapper.createArrayNode();
+        for (String name : List.of("keep-me", "delete-me")) {
+            ObjectNode p = objectMapper.createObjectNode();
+            p.put("id", name);
+            p.put("credential", "secret-" + name);
+            initial.add(p);
+        }
+        configService.write("id.delete", initial, "admin");
+
+        // Update with only one element — the other is deleted
+        ObjectNode u1 = objectMapper.createObjectNode();
+        u1.put("id", "keep-me");
+        u1.set("credential", keepSentinel());
+        ArrayNode update = objectMapper.createArrayNode();
+        update.add(u1);
+        configService.write("id.delete", update, "admin");
+
+        JsonNode result = configService.read("id.delete").orElseThrow();
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).get("id").asString()).isEqualTo("keep-me");
+        assertThat(encryption.decrypt(result.get(0).get("credential").asString()))
+                .isEqualTo("secret-keep-me");
+    }
+
+    @Test
+    void identityMatchingHandlesNewElementAddition() {
+        encryption.registerSecretField("id.add.credential");
+
+        ObjectNode p1 = objectMapper.createObjectNode();
+        p1.put("id", "existing");
+        p1.put("credential", "secret-existing");
+        ArrayNode initial = objectMapper.createArrayNode();
+        initial.add(p1);
+        configService.write("id.add", initial, "admin");
+
+        // Add a new element alongside existing
+        ObjectNode u1 = objectMapper.createObjectNode();
+        u1.put("id", "existing");
+        u1.set("credential", keepSentinel());
+        ObjectNode u2 = objectMapper.createObjectNode();
+        u2.put("id", "brand-new");
+        u2.put("credential", "secret-new");
+        ArrayNode update = objectMapper.createArrayNode();
+        update.add(u1);
+        update.add(u2);
+        configService.write("id.add", update, "admin");
+
+        JsonNode result = configService.read("id.add").orElseThrow();
+        assertThat(result).hasSize(2);
+        assertThat(encryption.decrypt(result.get(0).get("credential").asString()))
+                .isEqualTo("secret-existing");
+        assertThat(encryption.decrypt(result.get(1).get("credential").asString()))
+                .isEqualTo("secret-new");
+    }
+
+    @Test
+    void identityMatchingRejectsDuplicateIdentityInExistingArray() {
+        encryption.registerSecretField("id.dup.credential");
+
+        // First write stores duplicate IDs (no existing array to check)
+        ObjectNode p1 = objectMapper.createObjectNode();
+        p1.put("id", "same-id");
+        p1.put("credential", "secret-1");
+        ObjectNode p2 = objectMapper.createObjectNode();
+        p2.put("id", "same-id");
+        p2.put("credential", "secret-2");
+
+        ArrayNode initial = objectMapper.createArrayNode();
+        initial.add(p1);
+        initial.add(p2);
+        configService.write("id.dup", initial, "admin");
+
+        // Second write triggers duplicate detection on existing array
+        ObjectNode u1 = objectMapper.createObjectNode();
+        u1.put("id", "same-id");
+        u1.set("credential", keepSentinel());
+        ArrayNode update = objectMapper.createArrayNode();
+        update.add(u1);
+
+        assertThatThrownBy(() -> configService.write("id.dup", update, "admin"))
+                .isInstanceOf(ConfigValidationException.class)
+                .hasMessageContaining("Duplicate identity");
+    }
+
+    @Test
+    void unknownSentinelOperationIsRejected() {
+        encryption.registerSecretField("sentinel.unknown.credential");
+
+        ObjectNode existing = objectMapper.createObjectNode();
+        existing.put("credential", encryption.encrypt("real"));
+        configService.write("sentinel.unknown", existing, "admin");
+
+        ObjectNode update = objectMapper.createObjectNode();
+        ObjectNode badSentinel = objectMapper.createObjectNode();
+        badSentinel.put("$secret", "inject");
+        update.set("credential", badSentinel);
+
+        assertThatThrownBy(() -> configService.write("sentinel.unknown", update, "admin"))
+                .isInstanceOf(ConfigValidationException.class)
+                .hasMessageContaining("Unknown secret operation");
+    }
+
+    @Test
+    void noIdentityFieldsFallBackToPositionalMatching() {
+        encryption.registerSecretField("id.positional.credential");
+
+        // Elements without any identity field
+        ObjectNode p1 = objectMapper.createObjectNode();
+        p1.put("label", "first");
+        p1.put("credential", "secret-first");
+        ObjectNode p2 = objectMapper.createObjectNode();
+        p2.put("label", "second");
+        p2.put("credential", "secret-second");
+
+        ArrayNode initial = objectMapper.createArrayNode();
+        initial.add(p1);
+        initial.add(p2);
+        configService.write("id.positional", initial, "admin");
+
+        // Update: keep both by position
+        ObjectNode u1 = objectMapper.createObjectNode();
+        u1.put("label", "first-renamed");
+        u1.set("credential", keepSentinel());
+        ObjectNode u2 = objectMapper.createObjectNode();
+        u2.put("label", "second-renamed");
+        u2.set("credential", keepSentinel());
+
+        ArrayNode update = objectMapper.createArrayNode();
+        update.add(u1);
+        update.add(u2);
+        configService.write("id.positional", update, "admin");
+
+        JsonNode result = configService.read("id.positional").orElseThrow();
+        assertThat(result.get(0).get("label").asString()).isEqualTo("first-renamed");
+        assertThat(encryption.decrypt(result.get(0).get("credential").asString()))
+                .isEqualTo("secret-first");
+        assertThat(result.get(1).get("label").asString()).isEqualTo("second-renamed");
+        assertThat(encryption.decrypt(result.get(1).get("credential").asString()))
+                .isEqualTo("secret-second");
+    }
+
+    @Test
+    void identityMatchingWorksWithNestedArray() {
+        encryption.registerSecretField("id.nested.connections.credential");
+
+        ObjectNode c1 = objectMapper.createObjectNode();
+        c1.put("connectionIndex", 0);
+        c1.put("credential", "nested-secret-0");
+        ObjectNode c2 = objectMapper.createObjectNode();
+        c2.put("connectionIndex", 1);
+        c2.put("credential", "nested-secret-1");
+
+        ArrayNode connections = objectMapper.createArrayNode();
+        connections.add(c1);
+        connections.add(c2);
+
+        ObjectNode root = objectMapper.createObjectNode();
+        root.set("connections", connections);
+        configService.write("id.nested", root, "admin");
+
+        // Reorder nested array: index 1 first, index 0 second
+        ObjectNode u1 = objectMapper.createObjectNode();
+        u1.put("connectionIndex", 1);
+        u1.set("credential", keepSentinel());
+        ObjectNode u2 = objectMapper.createObjectNode();
+        u2.put("connectionIndex", 0);
+        u2.set("credential", keepSentinel());
+
+        ArrayNode updateConns = objectMapper.createArrayNode();
+        updateConns.add(u1);
+        updateConns.add(u2);
+
+        ObjectNode updateRoot = objectMapper.createObjectNode();
+        updateRoot.set("connections", updateConns);
+        configService.write("id.nested", updateRoot, "admin");
+
+        JsonNode result = configService.read("id.nested").orElseThrow();
+        JsonNode conns = result.get("connections");
+        assertThat(conns).hasSize(2);
+        assertThat(encryption.decrypt(conns.get(0).get("credential").asString()))
+                .isEqualTo("nested-secret-1");
+        assertThat(encryption.decrypt(conns.get(1).get("credential").asString()))
+                .isEqualTo("nested-secret-0");
+    }
+
+    @Test
+    void identityMatchingDropsSentinelForUnmatchedElement() {
+        encryption.registerSecretField("id.unmatched.credential");
+
+        ObjectNode p1 = objectMapper.createObjectNode();
+        p1.put("id", "real-provider");
+        p1.put("credential", "real-secret");
+
+        ArrayNode initial = objectMapper.createArrayNode();
+        initial.add(p1);
+        configService.write("id.unmatched", initial, "admin");
+
+        // Update references a non-existent identity with keep sentinel —
+        // the sentinel must be safely dropped (no secret to preserve)
+        ObjectNode u1 = objectMapper.createObjectNode();
+        u1.put("id", "non-existent");
+        u1.set("credential", keepSentinel());
+
+        ArrayNode update = objectMapper.createArrayNode();
+        update.add(u1);
+        configService.write("id.unmatched", update, "admin");
+
+        JsonNode result = configService.read("id.unmatched").orElseThrow();
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).get("id").asString()).isEqualTo("non-existent");
+        // credential field dropped — keep sentinel references nothing
+        assertThat(result.get(0).has("credential")).isFalse();
+    }
+
+    @Test
+    void identityMatchingUsesProviderIdField() {
+        encryption.registerSecretField("id.providerid.apiKey");
+
+        ObjectNode p1 = objectMapper.createObjectNode();
+        p1.put("providerId", "openai");
+        p1.put("apiKey", "sk-openai");
+        ObjectNode p2 = objectMapper.createObjectNode();
+        p2.put("providerId", "anthropic");
+        p2.put("apiKey", "sk-anthropic");
+
+        ArrayNode initial = objectMapper.createArrayNode();
+        initial.add(p1);
+        initial.add(p2);
+        configService.write("id.providerid", initial, "admin");
+
+        // Swap order
+        ObjectNode u1 = objectMapper.createObjectNode();
+        u1.put("providerId", "anthropic");
+        u1.set("apiKey", keepSentinel());
+        ObjectNode u2 = objectMapper.createObjectNode();
+        u2.put("providerId", "openai");
+        u2.set("apiKey", keepSentinel());
+
+        ArrayNode update = objectMapper.createArrayNode();
+        update.add(u1);
+        update.add(u2);
+        configService.write("id.providerid", update, "admin");
+
+        JsonNode result = configService.read("id.providerid").orElseThrow();
+        assertThat(encryption.decrypt(result.get(0).get("apiKey").asString()))
+                .isEqualTo("sk-anthropic");
+        assertThat(encryption.decrypt(result.get(1).get("apiKey").asString()))
+                .isEqualTo("sk-openai");
+    }
+
+    private ObjectNode keepSentinel() {
+        ObjectNode s = objectMapper.createObjectNode();
+        s.put("$secret", "keep");
+        return s;
     }
 }

@@ -222,11 +222,14 @@ public class ProviderCatalogueController {
 
             authenticator.apply(builder, conn, claims.tenantId(), "connection-test");
 
-            HttpResponse<Void> response = HttpClient.newBuilder()
+            HttpResponse<Void> response;
+            try (HttpClient client = HttpClient.newBuilder()
                     .connectTimeout(TEST_TIMEOUT)
                     .followRedirects(HttpClient.Redirect.NEVER)
-                    .build()
-                    .send(builder.build(), HttpResponse.BodyHandlers.discarding());
+                    .build()) {
+                response = client.send(builder.build(),
+                        HttpResponse.BodyHandlers.discarding());
+            }
 
             long elapsed = System.currentTimeMillis() - start;
             return ConnectionTestResponse.success(response.statusCode(), elapsed);

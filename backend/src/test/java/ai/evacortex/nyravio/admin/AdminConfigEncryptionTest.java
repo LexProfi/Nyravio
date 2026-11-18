@@ -120,8 +120,8 @@ class AdminConfigEncryptionTest {
 
     @Test
     void dedicatedKeyProducesDifferentEncryption() {
+        // Raw key (no scheme prefix) is used directly — no secretService.resolve() call
         String dedicatedKey = "a-dedicated-encryption-key-that-is-at-least-32-characters-long";
-        when(secretService.resolve(anyString())).thenReturn(dedicatedKey);
         IdentityProperties props = new IdentityProperties(
                 "plain:test-secret", 900, 604_800, 12, 5, 15, 60, 300, 30, 5, 3, 100);
         var dedicated = new AdminConfigEncryption(props, secretService, dedicatedKey);
@@ -140,7 +140,7 @@ class AdminConfigEncryptionTest {
 
     @Test
     void dedicatedKeyRejectsShortKey() {
-        when(secretService.resolve(anyString())).thenReturn("short");
+        // Raw key (no scheme prefix) is used directly — no secretService.resolve() call
         IdentityProperties props = new IdentityProperties(
                 "plain:test-secret", 900, 604_800, 12, 5, 15, 60, 300, 30, 5, 3, 100);
         assertThatThrownBy(() -> new AdminConfigEncryption(props, secretService, "short"))

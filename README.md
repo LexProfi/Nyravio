@@ -105,37 +105,44 @@ Read more in [Architecture](docs/ARCHITECTURE.md) and [Repository layout](docs/R
 
 **Requirements:** Docker Engine with Compose v2 and access to a supported model provider or local model server.
 
-Clone the repository and create your environment configuration:
+### Quick Start
 
 ```bash
 git clone https://github.com/LexProfi/Nyravio.git
 cd Nyravio
-cp .env.example .env
+./setup.sh                    # generates .env with secure secrets
+docker compose up -d --build  # starts Nyravio, PostgreSQL and Tika
 ```
 
-Set `NYRAVIO_SIGNING_SECRET` and `POSTGRES_PASSWORD` in `.env`. Generate secure values with:
+Open **http://localhost:8080** and complete the setup wizard to create your administrator account. If the wizard asks for a setup token, copy the `NYRAVIO_SETUP_TOKEN` value from your `.env` file. After setup, add a model provider in **Settings > Providers**.
+
+To stop: `docker compose down`. Data is preserved in Docker volumes (`pgdata`, `uploads`).
+
+> **Keep your `.env` file safe.** It contains the encryption keys for stored credentials. Losing it means re-entering all provider API keys and MCP credentials. The `.env` file is excluded from Git.
+
+### Manual setup
+
+If you prefer to configure secrets manually instead of using `setup.sh`:
 
 ```bash
-openssl rand -base64 48
-openssl rand -base64 24
+cp .env.example .env
+# Fill in NYRAVIO_SIGNING_SECRET, NYRAVIO_ADMIN_ENCRYPTION_KEY,
+# POSTGRES_PASSWORD, and NYRAVIO_SETUP_TOKEN with:
+openssl rand -base64 48   # for NYRAVIO_SIGNING_SECRET
+openssl rand -base64 32   # for NYRAVIO_ADMIN_ENCRYPTION_KEY
+openssl rand -base64 24   # for POSTGRES_PASSWORD and NYRAVIO_SETUP_TOKEN
 ```
 
-For a local installation, bind the application port to localhost in `compose.yaml` before the first launch:
+For a local-only installation, bind the port to localhost in `compose.yaml`:
 
 ```yaml
 ports:
   - "127.0.0.1:${NYRAVIO_PORT:-8080}:8080"
 ```
 
-Start Nyravio:
+### Configuration
 
-```bash
-docker compose up -d --build
-```
-
-Open **http://localhost:8080** and complete the initial administrator setup. If your browser is not on the default loopback allowlist (e.g., when accessing the container from another host), set `NYRAVIO_SETUP_TOKEN` in `.env` and enter the token in the setup form. After setup, add your model provider.
-
-For more configuration options, see [.env.example](.env.example) and [compose.yaml](compose.yaml). Knowledge retrieval requires a configured embedding provider; optional tool and search capabilities use the integrations you enable.
+See [.env.example](.env.example) for all available options. Knowledge retrieval requires a configured embedding provider; optional tool and search capabilities use the integrations you enable.
 
 ## Contributing
 

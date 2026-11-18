@@ -71,7 +71,7 @@ public class AdminConfigEncryption {
         byte[] hkdfInfo;
 
         if (dedicatedKeyRef != null && !dedicatedKeyRef.isBlank()) {
-            String dedicatedKey = secretService.resolve(dedicatedKeyRef);
+            String dedicatedKey = resolveKeyValue(dedicatedKeyRef, secretService);
             if (dedicatedKey.length() < MIN_DEDICATED_KEY_LENGTH) {
                 throw new IllegalArgumentException(
                         "nyravio.admin.encryption-key must be at least "
@@ -183,6 +183,25 @@ public class AdminConfigEncryption {
      */
     public boolean isEncrypted(String value) {
         return value != null && value.startsWith(ENCRYPTED_PREFIX);
+    }
+
+    private static final Set<String> SECRET_SCHEMES = Set.of("env", "file", "plain");
+
+    /**
+     * Resolves a key configuration value that may be either a raw key string
+     * or a {@link SecretResolutionService} reference ({@code env:}, {@code file:},
+     * {@code plain:}). Raw values are returned as-is — this allows users to set
+     * the encryption key directly in {@code .env} without scheme prefixes.
+     */
+    private static String resolveKeyValue(String ref, SecretResolutionService service) {
+        int colonIdx = ref.indexOf(':');
+        if (colonIdx > 0) {
+            String scheme = ref.substring(0, colonIdx);
+            if (SECRET_SCHEMES.contains(scheme)) {
+                return service.resolve(ref);
+            }
+        }
+        return ref;
     }
 
     /**

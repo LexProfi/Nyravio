@@ -18,7 +18,7 @@ credentials.json
 secrets.yaml
 *.jks
 *.runlog
-.claude/settings.local.json
+.claude
 *.local.md
 
 # Local embedded database (dev/test)

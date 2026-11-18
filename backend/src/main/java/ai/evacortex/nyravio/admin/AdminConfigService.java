@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.admin;
 
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -55,6 +56,13 @@ public class AdminConfigService {
     static final String SENTINEL_REDACTED = "redacted";
     static final String SENTINEL_KEEP = "keep";
     static final String SENTINEL_CLEAR = "clear";
+
+    private static final Set<String> VALID_SENTINEL_OPS = Set.of(
+            SENTINEL_REDACTED, SENTINEL_KEEP, SENTINEL_CLEAR);
+
+    /** Fields used as stable identity for array element matching. */
+    private static final List<String> IDENTITY_FIELDS = List.of(
+            "connectionIndex", "id", "providerId", "serverId");
 
     private final AdminConfigRepository repository;
     private final ObjectMapper objectMapper;
@@ -408,6 +416,10 @@ public class AdminConfigService {
 
             if (isSecretSentinel(child)) {
                 String op = child.get(SENTINEL_FIELD).asString();
+                if (!VALID_SENTINEL_OPS.contains(op)) {
+                    throw new ConfigValidationException(
+                            "Unknown secret operation: " + op);
+                }
                 if (SENTINEL_CLEAR.equals(op)) {
                     result.put(name, "");
                 } else {
@@ -435,17 +447,78 @@ public class AdminConfigService {
 
     private JsonNode resolveSecretSentinelsInArray(JsonNode incomingArray, JsonNode existingArray) {
         var resultArray = objectMapper.createArrayNode();
+
+        // Build identity index from existing array for safe element matching
+        Map<String, JsonNode> existingById = buildIdentityIndex(existingArray);
+        boolean identityAvailable = !existingById.isEmpty();
+
         for (int i = 0; i < incomingArray.size(); i++) {
             JsonNode element = incomingArray.get(i);
-            if (element.isObject()) {
-                JsonNode existingElement = (existingArray != null && existingArray.isArray()
-                        && i < existingArray.size()) ? existingArray.get(i) : null;
-                resultArray.add(resolveSecretSentinels(element, existingElement));
-            } else {
+            if (!element.isObject()) {
                 resultArray.add(element);
+                continue;
             }
+
+            JsonNode existingElement = null;
+            if (identityAvailable) {
+                String identity = extractIdentity(element);
+                if (identity != null) {
+                    existingElement = existingById.get(identity);
+                }
+                // If element contains sentinels but identity doesn't match any
+                // existing element, existingElement stays null — sentinels that
+                // reference an existing value will be safely dropped rather than
+                // pulling secrets from a wrong element.
+            } else {
+                // No identity fields — fall back to positional matching.
+                if (existingArray != null && existingArray.isArray()
+                        && i < existingArray.size()) {
+                    existingElement = existingArray.get(i);
+                }
+            }
+
+            resultArray.add(resolveSecretSentinels(element, existingElement));
         }
         return resultArray;
+    }
+
+    /**
+     * Builds a map from identity string to element for all objects in the array
+     * that have a recognized identity field. Returns empty map if the array has
+     * no objects with identity fields or if duplicate identities are detected.
+     */
+    private Map<String, JsonNode> buildIdentityIndex(JsonNode arrayNode) {
+        if (arrayNode == null || !arrayNode.isArray() || arrayNode.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, JsonNode> index = new HashMap<>();
+        boolean anyIdentity = false;
+        for (JsonNode element : arrayNode) {
+            if (!element.isObject()) continue;
+            String identity = extractIdentity(element);
+            if (identity == null) continue;
+            anyIdentity = true;
+            if (index.containsKey(identity)) {
+                throw new ConfigValidationException(
+                        "Duplicate identity in array: " + identity);
+            }
+            index.put(identity, element);
+        }
+        return anyIdentity ? index : Map.of();
+    }
+
+    /**
+     * Extracts a stable identity string from an array element using known
+     * identity fields. Returns the first found identity or {@code null}.
+     */
+    private static String extractIdentity(JsonNode element) {
+        for (String field : IDENTITY_FIELDS) {
+            JsonNode idNode = element.get(field);
+            if (idNode != null && (idNode.isString() || idNode.isNumber())) {
+                return field + "=" + idNode.asString();
+            }
+        }
+        return null;
     }
 
     private static boolean isSecretSentinel(JsonNode node) {

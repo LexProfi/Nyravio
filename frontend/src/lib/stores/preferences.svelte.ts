@@ -120,15 +120,21 @@ async function load(): Promise<void> {
 	try {
 		const response = await api.get<PreferencesResponse>('/api/preferences');
 		if (token !== sessionToken) return; // session changed
+		if (saveInFlight || queuedOp) {
+			// A mutation started while the GET was in flight — the user's
+			// optimistic changes take priority over the stale server state.
+			// Mark loaded to remove spinner but do not overwrite.
+			loaded = true;
+			return;
+		}
 		applyPartial(preferences, snapshotResponse(response));
 		loaded = true;
+		saveError = null;
 	} catch (err: unknown) {
 		if (token !== sessionToken) return;
 		if (err instanceof HttpError && err.status === 401) {
-			// Suppress the full-viewport SessionExpiredModal so the
-			// settings page can show its own inline session-expired message
-			// instead of a blank dark overlay.
 			errorStore.dismissSessionExpired();
+			saveError = 'Session expired — sign in to load preferences';
 		}
 		// non-fatal — user can retry
 	} finally {
@@ -221,14 +227,15 @@ async function doSave(
 		applyPartial(preferences, snapshotResponse(response));
 		// Re-apply queued optimistic changes so the server response
 		// does not overwrite the user's pending edits.
-		if (queuedOp?.type === 'put') {
-			applyPartial(preferences, queuedOp.partial);
-		}
+		reapplyQueuedOptimistic();
 		lastSavedAt = Date.now();
 	} catch (err: unknown) {
 		if (token !== sessionToken) return;
 		// Rollback to previous state, property by property.
 		applyPartial(preferences, previous as unknown as Record<string, unknown>);
+		// Re-apply queued optimistic state on top of the rollback so the
+		// UI shows what the user expects for the next pending operation.
+		reapplyQueuedOptimistic();
 		if (err instanceof HttpError && err.status === 401) {
 			// Suppress the full-viewport SessionExpiredModal — settings
 			// handles 401 inline to avoid a blank dark overlay.
@@ -282,6 +289,7 @@ async function doReset(rollback: Record<string, unknown>): Promise<void> {
 	} catch (err: unknown) {
 		if (token !== sessionToken) return;
 		applyPartial(preferences, rollback);
+		reapplyQueuedOptimistic();
 		if (err instanceof HttpError && err.status === 401) {
 			errorStore.dismissSessionExpired();
 			saveError = 'Session expired — sign in to reset preferences';
@@ -293,6 +301,19 @@ async function doReset(rollback: Record<string, unknown>): Promise<void> {
 			saveInFlight = false;
 			await drainQueue();
 		}
+	}
+}
+
+function reapplyQueuedOptimistic(): void {
+	if (!queuedOp) return;
+	if (queuedOp.type === 'put') {
+		applyPartial(preferences, queuedOp.partial);
+	} else if (queuedOp.type === 'reset') {
+		const maxLen = preferences.maxCustomInstructionsLength;
+		applyPartial(preferences, {
+			...DEFAULT_PREFERENCES,
+			maxCustomInstructionsLength: maxLen
+		} as unknown as Record<string, unknown>);
 	}
 }
 
