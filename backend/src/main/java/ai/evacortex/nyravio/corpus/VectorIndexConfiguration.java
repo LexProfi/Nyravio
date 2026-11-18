@@ -99,13 +99,19 @@ class VectorIndexConfiguration {
                 if (rs.next()) {
                     int columnDimensions = rs.getInt(1);
                     if (columnDimensions != configuredDimensions) {
-                        log.error("DIMENSION MISMATCH: pgvector column {}.embedding "
-                                + "has {} dimensions but nyravio.embedding.dimensions "
-                                + "is configured as {}. Embedding inserts will fail. "
-                                + "Either re-run the migration or update the configuration.",
-                                table, columnDimensions, configuredDimensions);
+                        throw new IllegalStateException(
+                                "pgvector column " + table + ".embedding has "
+                                + columnDimensions + " dimensions but "
+                                + "nyravio.embedding.dimensions is configured as "
+                                + configuredDimensions + ". To fix: either ALTER TABLE "
+                                + table + " ALTER COLUMN embedding TYPE vector("
+                                + configuredDimensions + ") and re-embed existing data, "
+                                + "or set nyravio.embedding.dimensions="
+                                + columnDimensions);
                     }
                 }
+            } catch (IllegalStateException e) {
+                throw e;
             } catch (Exception e) {
                 log.debug("Could not validate pgvector column dimensions for {}: {}",
                         table, e.getMessage());

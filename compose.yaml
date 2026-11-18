@@ -42,9 +42,12 @@ services:
       # or configure server.forward-headers-strategy=native with a trusted reverse proxy.
       NYRAVIO_SETUP_TOKEN: "${NYRAVIO_SETUP_TOKEN:-}"
       NYRAVIO_SETUP_NETWORKALLOWLIST: "${NYRAVIO_SETUP_NETWORKALLOWLIST:-127.0.0.1,::1}"
+      NYRAVIO_ADMIN_ENCRYPTION_KEY: ${NYRAVIO_ADMIN_ENCRYPTION_KEY:-}
       NYRAVIO_SERVICES_EXTRACTOR_URL: "http://tika:9998"
       NYRAVIO_SERVICES_ALLOW_PRIVATE_NETWORKS: "true"
-      JAVA_OPTS: ${JAVA_OPTS:-}
+      # JAVA_TOOL_OPTIONS is auto-detected by the JVM, unlike JAVA_OPTS
+      # which requires shell expansion (unavailable with exec-form ENTRYPOINT).
+      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:-}
     volumes:
       - uploads:/app/data/uploads
     depends_on:
