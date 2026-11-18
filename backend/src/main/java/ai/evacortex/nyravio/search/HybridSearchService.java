@@ -126,12 +126,14 @@ public class HybridSearchService implements DisposableBean {
         try {
             keywordHits = keywordFuture.join();
         } catch (Exception e) {
+            keywordFuture.cancel(true);
             log.warn("Keyword search failed: {}", e.getMessage());
             keywordHits = List.of();
         }
         try {
             semanticHits = semanticFuture.join();
         } catch (Exception e) {
+            semanticFuture.cancel(true);
             log.warn("Semantic search failed: {}", e.getMessage());
             semanticHits = List.of();
         }

@@ -62,6 +62,10 @@ public final class VectorSerializer {
      * to {@link java.math.BigDecimal} for scientific notation cases.
      */
     private static String formatFloat(float value) {
+        if (!Float.isFinite(value)) {
+            throw new IllegalArgumentException(
+                    "Vector component must be finite, got: " + value);
+        }
         String s = Float.toString(value);
         // Float.toString may produce scientific notation for very small values
         if (s.indexOf('E') >= 0 || s.indexOf('e') >= 0) {
@@ -110,6 +114,10 @@ public final class VectorSerializer {
         try {
             for (int i = 0; i < parts.length; i++) {
                 vector[i] = Float.parseFloat(parts[i].strip());
+                if (!Float.isFinite(vector[i])) {
+                    log.warn("Vector deserialization rejected: non-finite value at index {}", i);
+                    return null;
+                }
             }
         } catch (NumberFormatException e) {
             log.warn("Vector deserialization failed: malformed float value in input");

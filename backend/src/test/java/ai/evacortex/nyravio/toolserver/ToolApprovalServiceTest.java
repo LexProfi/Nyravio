@@ -143,7 +143,7 @@ class ToolApprovalServiceTest {
                                 ApprovalDecision.APPROVED, null),
                         "user-1", null))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("tenantId");
+                .hasMessageContaining("callerTenantId");
     }
 
     @Test

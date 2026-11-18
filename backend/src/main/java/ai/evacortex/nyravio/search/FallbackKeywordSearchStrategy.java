@@ -19,12 +19,15 @@ import jakarta.persistence.Query;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import org.springframework.transaction.annotation.Transactional;
 
 @Transactional(readOnly = true)
 class FallbackKeywordSearchStrategy implements KeywordSearchStrategy {
+
+    private static final int MAX_KEYWORD_TERMS = 20;
 
     private final EntityManager entityManager;
 
@@ -39,6 +42,9 @@ class FallbackKeywordSearchStrategy implements KeywordSearchStrategy {
         String[] terms = query.strip().split("\\s+");
         if (terms.length == 0) {
             return List.of();
+        }
+        if (terms.length > MAX_KEYWORD_TERMS) {
+            terms = Arrays.copyOf(terms, MAX_KEYWORD_TERMS);
         }
 
         StringBuilder sql = new StringBuilder();
@@ -112,6 +118,9 @@ class FallbackKeywordSearchStrategy implements KeywordSearchStrategy {
         String[] terms = query.strip().split("\\s+");
         if (terms.length == 0) {
             return List.of();
+        }
+        if (terms.length > MAX_KEYWORD_TERMS) {
+            terms = Arrays.copyOf(terms, MAX_KEYWORD_TERMS);
         }
 
         StringBuilder sql = new StringBuilder();
