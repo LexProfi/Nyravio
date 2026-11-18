@@ -53,10 +53,11 @@ public record ProviderConnectionResponse(
         if (headers == null || headers.isEmpty()) {
             return headers;
         }
-        return headers.entrySet().stream()
-                .collect(java.util.stream.Collectors.toMap(
-                        Map.Entry::getKey,
-                        e -> redactCredential(e.getValue())));
+        // LinkedHashMap.put() accepts null values, unlike Collectors.toMap()
+        // which delegates to HashMap.merge() and throws NPE on null.
+        Map<String, String> result = new java.util.LinkedHashMap<>();
+        headers.forEach((key, value) -> result.put(key, redactCredential(value)));
+        return result;
     }
 
     private static String redactCredential(String credential) {

@@ -263,7 +263,6 @@
 			};
 			if (provider.allowedModels) req.allowedModels = provider.allowedModels;
 			if (provider.tags) req.tags = provider.tags;
-			if (provider.customHeaders) req.customHeaders = provider.customHeaders;
 			if (provider.timeouts) req.timeouts = provider.timeouts;
 			const updated = await adminApi.updateLlmProvider(provider.connectionIndex, req);
 			providers = providers.map((p) =>

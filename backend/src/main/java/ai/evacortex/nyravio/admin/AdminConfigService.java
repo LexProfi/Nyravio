@@ -42,6 +42,7 @@ public class AdminConfigService {
     private static final Logger log = LoggerFactory.getLogger(AdminConfigService.class);
 
     private static final String SECRET_MASK = "******";
+    private static final String REDACT_PREFIX = "****";
 
     private final AdminConfigRepository repository;
     private final ObjectMapper objectMapper;
@@ -377,7 +378,7 @@ public class AdminConfigService {
         for (var field : ((ObjectNode) incoming).properties()) {
             String name = field.getKey();
             JsonNode incomingChild = field.getValue();
-            if (incomingChild.isString() && SECRET_MASK.equals(incomingChild.asString())) {
+            if (incomingChild.isString() && isMaskedValue(incomingChild.asString())) {
                 // Drop masked field — deep merge will keep the existing encrypted value
                 continue;
             }
@@ -392,6 +393,18 @@ public class AdminConfigService {
             }
         }
         return result;
+    }
+
+    /**
+     * Detects both the full admin-config mask ("******") and the partial
+     * credential-hint mask ("****" + up to 4 trailing chars) used by
+     * {@link ai.evacortex.nyravio.llm.ProviderConnectionResponse}.
+     */
+    private static boolean isMaskedValue(String value) {
+        if (value == null) return false;
+        if (SECRET_MASK.equals(value)) return true;
+        return value.startsWith(REDACT_PREFIX)
+                && value.length() <= REDACT_PREFIX.length() + 4;
     }
 
     private JsonNode stripMaskedArrayValues(JsonNode incomingArray, JsonNode existingArray) {

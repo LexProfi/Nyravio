@@ -40,6 +40,16 @@ public record ProviderConnection(
                 customHeaders, timeouts);
     }
 
+    /**
+     * Returns a copy with different custom header values.
+     */
+    public ProviderConnection withCustomHeaders(Map<String, String> newCustomHeaders) {
+        return new ProviderConnection(
+                providerType, connectionIndex, baseUrl, credential,
+                authStrategy, enabled, allowedModels, tags,
+                newCustomHeaders, timeouts);
+    }
+
     @Override
     public String toString() {
         return "ProviderConnection[providerType=" + providerType

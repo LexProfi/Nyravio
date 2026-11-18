@@ -18,7 +18,9 @@ import ai.evacortex.nyravio.admin.AdminConfigEncryption;
 import ai.evacortex.nyravio.admin.AdminConfigService;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -61,9 +63,16 @@ public class ProviderCatalogueService {
                 objectMapper.getTypeFactory()
                         .constructCollectionType(List.class, ProviderConnection.class));
         return raw.stream()
-                .map(conn -> conn.credential() != null
-                        ? conn.withCredential(encryption.decrypt(conn.credential()))
-                        : conn)
+                .map(conn -> {
+                    ProviderConnection c = conn;
+                    if (c.credential() != null) {
+                        c = c.withCredential(encryption.decrypt(c.credential()));
+                    }
+                    if (c.customHeaders() != null && !c.customHeaders().isEmpty()) {
+                        c = c.withCustomHeaders(decryptHeaderValues(c.customHeaders()));
+                    }
+                    return c;
+                })
                 .toList();
     }
 
@@ -78,12 +87,18 @@ public class ProviderCatalogueService {
             }
         }
         List<ProviderConnection> encrypted = connections.stream()
-                .map(conn -> conn.credential() != null
-                                && !conn.credential().isBlank()
-                                && !encryption.isEncrypted(conn.credential())
-                        ? conn.withCredential(
-                                encryption.encrypt(conn.credential()))
-                        : conn)
+                .map(conn -> {
+                    ProviderConnection c = conn;
+                    if (c.credential() != null
+                            && !c.credential().isBlank()
+                            && !encryption.isEncrypted(c.credential())) {
+                        c = c.withCredential(encryption.encrypt(c.credential()));
+                    }
+                    if (c.customHeaders() != null && !c.customHeaders().isEmpty()) {
+                        c = c.withCustomHeaders(encryptHeaderValues(c.customHeaders()));
+                    }
+                    return c;
+                })
                 .toList();
         ArrayNode arrayNode = objectMapper.valueToTree(encrypted);
         adminConfigService.write(CONFIG_KEY, arrayNode, updatedBy);
@@ -96,5 +111,23 @@ public class ProviderCatalogueService {
                 .filter(c -> c.connectionIndex() == connectionIndex
                         && c.providerType() == providerType)
                 .findFirst();
+    }
+
+    private Map<String, String> encryptHeaderValues(Map<String, String> headers) {
+        Map<String, String> result = new LinkedHashMap<>();
+        headers.forEach((key, value) -> {
+            if (value != null && !value.isBlank() && !encryption.isEncrypted(value)) {
+                result.put(key, encryption.encrypt(value));
+            } else {
+                result.put(key, value);
+            }
+        });
+        return result;
+    }
+
+    private Map<String, String> decryptHeaderValues(Map<String, String> headers) {
+        Map<String, String> result = new LinkedHashMap<>();
+        headers.forEach((key, value) -> result.put(key, encryption.decrypt(value)));
+        return result;
     }
 }
