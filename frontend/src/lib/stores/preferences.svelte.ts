@@ -103,13 +103,15 @@ let loaded: boolean = $state(false);
 // across user sessions by using a unique token per login.
 let sessionToken: object = {};
 
-// Sequential save queue: at most one PUT in flight at a time.
-// While a save is in flight, incoming partial updates accumulate
-// into queuedSave and are sent as a single merged PUT when
-// the current save completes.
+// Sequential operation queue: at most one PUT/DELETE in flight at a time.
+// While an operation is in flight, incoming mutations queue up and are
+// processed when the current operation completes. A queued reset cancels
+// any pending put (reset supersedes partial updates).
+type QueuedOperation =
+	| { type: 'put'; partial: Record<string, unknown>; rollback: Record<string, unknown> }
+	| { type: 'reset'; rollback: Record<string, unknown> };
 let saveInFlight = false;
-let queuedSave: { partial: Record<string, unknown>; rollback: Record<string, unknown> } | null =
-	null;
+let queuedOp: QueuedOperation | null = null;
 
 async function load(): Promise<void> {
 	if (isLoading || saveInFlight) return;
@@ -182,12 +184,18 @@ async function update(
 	applyPartial(preferences, partial as Record<string, unknown>);
 
 	if (saveInFlight) {
-		// A save is already in progress — accumulate this partial into
+		// An operation is already in progress — accumulate this partial into
 		// the queue instead of firing a concurrent PUT. Keep the earliest
 		// rollback snapshot so failure restores the true pre-mutation state.
-		queuedSave = {
-			partial: { ...(queuedSave?.partial ?? {}), ...(partial as Record<string, unknown>) },
-			rollback: queuedSave?.rollback ?? rollback
+		// If a reset is already queued, it supersedes — ignore this put.
+		if (queuedOp?.type === 'reset') return;
+		queuedOp = {
+			type: 'put',
+			partial: {
+				...(queuedOp?.type === 'put' ? queuedOp.partial : {}),
+				...(partial as Record<string, unknown>)
+			},
+			rollback: (queuedOp?.type === 'put' ? queuedOp.rollback : null) ?? rollback
 		};
 		return;
 	}
@@ -213,8 +221,8 @@ async function doSave(
 		applyPartial(preferences, snapshotResponse(response));
 		// Re-apply queued optimistic changes so the server response
 		// does not overwrite the user's pending edits.
-		if (queuedSave) {
-			applyPartial(preferences, queuedSave.partial);
+		if (queuedOp?.type === 'put') {
+			applyPartial(preferences, queuedOp.partial);
 		}
 		lastSavedAt = Date.now();
 	} catch (err: unknown) {
@@ -235,33 +243,37 @@ async function doSave(
 	} finally {
 		if (token === sessionToken) {
 			saveInFlight = false;
-
-			// Process accumulated queue — merge was done during update()
-			if (queuedSave) {
-				const queued = queuedSave;
-				queuedSave = null;
-				await doSave(queued.partial, queued.rollback);
-			} else {
-				isSaving = false;
-			}
+			await drainQueue();
 		}
 	}
 }
 
 async function reset(): Promise<void> {
-	const token = sessionToken;
-	const previous = { ...preferences };
+	const rollback = { ...preferences };
 	const maxLen = preferences.maxCustomInstructionsLength;
 
-	// Cancel any queued save — reset supersedes pending updates.
-	queuedSave = null;
-
+	// Apply optimistic reset immediately.
 	applyPartial(preferences, {
 		...DEFAULT_PREFERENCES,
 		maxCustomInstructionsLength: maxLen
 	} as unknown as Record<string, unknown>);
+
+	if (saveInFlight) {
+		// Serialize through the queue — reset supersedes any pending put.
+		queuedOp = { type: 'reset', rollback };
+		return;
+	}
+
+	await doReset(rollback);
+}
+
+async function doReset(rollback: Record<string, unknown>): Promise<void> {
+	const token = sessionToken;
+
+	saveInFlight = true;
 	isSaving = true;
 	saveError = null;
+
 	try {
 		await api.delete('/api/preferences');
 		if (token !== sessionToken) return;
@@ -269,7 +281,7 @@ async function reset(): Promise<void> {
 		loaded = false;
 	} catch (err: unknown) {
 		if (token !== sessionToken) return;
-		applyPartial(preferences, previous as unknown as Record<string, unknown>);
+		applyPartial(preferences, rollback);
 		if (err instanceof HttpError && err.status === 401) {
 			errorStore.dismissSessionExpired();
 			saveError = 'Session expired — sign in to reset preferences';
@@ -278,8 +290,23 @@ async function reset(): Promise<void> {
 		}
 	} finally {
 		if (token === sessionToken) {
-			isSaving = false;
+			saveInFlight = false;
+			await drainQueue();
 		}
+	}
+}
+
+async function drainQueue(): Promise<void> {
+	if (!queuedOp) {
+		isSaving = false;
+		return;
+	}
+	const op = queuedOp;
+	queuedOp = null;
+	if (op.type === 'reset') {
+		await doReset(op.rollback);
+	} else {
+		await doSave(op.partial, op.rollback);
 	}
 }
 
@@ -287,7 +314,7 @@ function clearOnLogout(): void {
 	// New session token invalidates all in-flight requests from
 	// the previous session — their callbacks will early-return.
 	sessionToken = {};
-	queuedSave = null;
+	queuedOp = null;
 	saveInFlight = false;
 
 	applyPartial(preferences, { ...DEFAULT_PREFERENCES } as unknown as Record<string, unknown>);
