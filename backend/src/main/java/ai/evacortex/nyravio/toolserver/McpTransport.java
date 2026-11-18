@@ -16,8 +16,8 @@ package ai.evacortex.nyravio.toolserver;
 
 import ai.evacortex.nyravio.llm.AuthStrategy;
 import ai.evacortex.nyravio.llm.ExecutionControl;
+import ai.evacortex.nyravio.net.BoundedBodyHandler;
 import java.io.BufferedReader;
-import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -627,28 +627,7 @@ class McpTransport {
 
     /** Applies the byte bound before JSON parsing or SSE line buffering. */
     private static InputStream bounded(InputStream stream) {
-        return new FilterInputStream(stream) {
-            private long received;
-
-            @Override
-            public int read() throws IOException {
-                int result = super.read();
-                if (result >= 0 && ++received > MAX_RESPONSE_BYTES) {
-                    throw new IOException("MCP response exceeds byte limit");
-                }
-                return result;
-            }
-
-            @Override
-            public int read(byte[] data, int offset, int length)
-                    throws IOException {
-                int result = in.read(data, offset, length);
-                if (result > 0 && (received += result) > MAX_RESPONSE_BYTES) {
-                    throw new IOException("MCP response exceeds byte limit");
-                }
-                return result;
-            }
-        };
+        return BoundedBodyHandler.bounded(stream, MAX_RESPONSE_BYTES);
     }
 
     private JsonNode extractResult(JsonNode rpcResponse) {

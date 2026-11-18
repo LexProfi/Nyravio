@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.imagegen;
 
+import ai.evacortex.nyravio.net.BoundedBodyHandler;
 import ai.evacortex.nyravio.llm.AuthStrategy;
 import ai.evacortex.nyravio.llm.ProviderConnection;
 import java.net.URI;
@@ -123,7 +124,7 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
 
             HttpResponse<String> response = httpClient.send(
                     httpBuilder.build(),
-                    HttpResponse.BodyHandlers.ofString());
+                    BoundedBodyHandler.ofString(16_777_216));
 
             if (response.statusCode() >= 400) {
                 log.warn("OpenAI image API returned HTTP {}",

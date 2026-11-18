@@ -14,7 +14,10 @@
  */
 package ai.evacortex.nyravio.federation;
 
+import ai.evacortex.nyravio.net.BoundedBodyHandler;
 import com.nimbusds.jose.jwk.JWKSet;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
@@ -60,12 +63,13 @@ public class OidcMetadataCache {
                 ? issuerUrl.substring(0, issuerUrl.length() - 1) + WELL_KNOWN_SUFFIX
                 : issuerUrl + WELL_KNOWN_SUFFIX;
 
-        String body = restClient.get()
+        try (InputStream is = restClient.get()
                 .uri(discoveryUrl)
                 .retrieve()
-                .body(String.class);
-
-        try {
+                .body(InputStream.class)) {
+            String body = is == null ? null
+                    : new String(BoundedBodyHandler.bounded(is, 524_288)
+                            .readAllBytes(), StandardCharsets.UTF_8);
             JsonNode json = objectMapper.readTree(body);
             String authEndpoint = json.path("authorization_endpoint").asString();
             String tokenEndpoint = json.path("token_endpoint").asString();
@@ -97,13 +101,14 @@ public class OidcMetadataCache {
             return cached.value();
         }
 
-        String body = restClient.get()
+        try (InputStream jwksIs = restClient.get()
                 .uri(jwksUri)
                 .retrieve()
-                .body(String.class);
-
-        try {
-            JWKSet jwkSet = JWKSet.parse(body);
+                .body(InputStream.class)) {
+            String jwksBody = jwksIs == null ? null
+                    : new String(BoundedBodyHandler.bounded(jwksIs, 524_288)
+                            .readAllBytes(), StandardCharsets.UTF_8);
+            JWKSet jwkSet = JWKSet.parse(jwksBody);
             jwksCache.put(jwksUri, new CachedEntry<>(jwkSet, Instant.now().plus(JWKS_TTL)));
             log.debug("JWKS cached (uri={})", jwksUri);
             return jwkSet;

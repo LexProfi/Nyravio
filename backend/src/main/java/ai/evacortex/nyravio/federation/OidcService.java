@@ -34,6 +34,8 @@ import com.nimbusds.jose.proc.SecurityContext;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.proc.DefaultJWTClaimsVerifier;
 import com.nimbusds.jwt.proc.DefaultJWTProcessor;
+import ai.evacortex.nyravio.net.BoundedBodyHandler;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -172,12 +174,19 @@ public class OidcService {
         tokenParams.add("client_secret", clientSecret);
         tokenParams.add("code_verifier", state.getCodeVerifier());
 
-        String tokenResponse = restClient.post()
+        String tokenResponse;
+        try (InputStream tokenIs = restClient.post()
                 .uri(discovery.tokenEndpoint())
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .body(tokenParams)
                 .retrieve()
-                .body(String.class);
+                .body(InputStream.class)) {
+            tokenResponse = tokenIs == null ? null
+                    : new String(BoundedBodyHandler.bounded(tokenIs, 524_288)
+                            .readAllBytes(), StandardCharsets.UTF_8);
+        } catch (java.io.IOException e) {
+            throw new SsoAuthenticationException("Failed to read token response");
+        }
 
         JWTClaimsSet claims = parseAndValidateIdToken(tokenResponse, provider, discovery, state.getNonce());
 

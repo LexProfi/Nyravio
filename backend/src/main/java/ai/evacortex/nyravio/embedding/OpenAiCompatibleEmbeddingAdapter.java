@@ -14,6 +14,9 @@
  */
 package ai.evacortex.nyravio.embedding;
 
+import ai.evacortex.nyravio.net.BoundedBodyHandler;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -118,11 +121,16 @@ final class OpenAiCompatibleEmbeddingAdapter implements EmbeddingAdapter {
 
         for (int attempt = 0; attempt <= maxRetries; attempt++) {
             try {
-                String response = restClient.post()
+                String response;
+                try (InputStream is = restClient.post()
                         .uri("/v1/embeddings")
                         .body(requestBody)
                         .retrieve()
-                        .body(String.class);
+                        .body(InputStream.class)) {
+                    response = is == null ? null
+                            : new String(BoundedBodyHandler.bounded(is, 2_097_152)
+                                    .readAllBytes(), StandardCharsets.UTF_8);
+                }
 
                 if (response == null || response.isBlank()) {
                     throw new EmbeddingException("Empty response from embedding service");

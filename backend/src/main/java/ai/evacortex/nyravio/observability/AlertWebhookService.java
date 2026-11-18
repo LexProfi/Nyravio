@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.observability;
 
+import ai.evacortex.nyravio.net.BoundedBodyHandler;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -96,7 +97,7 @@ public class AlertWebhookService {
                     .POST(HttpRequest.BodyPublishers.ofString(payload))
                     .build();
 
-            httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+            httpClient.sendAsync(request, BoundedBodyHandler.ofString(1_048_576))
                     .thenAccept(response -> {
                         if (response.statusCode() >= 400) {
                             log.warn("Alert webhook delivery returned status {}: event={}",

@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.websearch;
 
+import ai.evacortex.nyravio.net.BoundedBodyHandler;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -89,7 +90,7 @@ public class TavilySearchAdapter implements WebSearchProviderAdapter {
                     .build();
 
             HttpResponse<String> response = httpClient.send(
-                    httpRequest, HttpResponse.BodyHandlers.ofString());
+                    httpRequest, BoundedBodyHandler.ofString(2_097_152));
 
             if (response.statusCode() >= 400) {
                 log.warn("Tavily API returned HTTP {}", response.statusCode());

@@ -533,7 +533,7 @@ class McpTransportTest {
                 transport.sendRequest("tools/list", null).join())
                 .isInstanceOf(CompletionException.class)
                 .hasCauseInstanceOf(McpTransportException.class)
-                .hasRootCauseMessage("MCP response exceeds byte limit");
+                .rootCause().hasMessageContaining("Response exceeds size limit");
     }
 
     @Test

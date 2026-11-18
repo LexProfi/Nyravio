@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.websearch;
 
+import ai.evacortex.nyravio.net.BoundedBodyHandler;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -96,7 +97,7 @@ public class GoogleCseSearchAdapter implements WebSearchProviderAdapter {
                     .build();
 
             HttpResponse<String> response = httpClient.send(
-                    httpRequest, HttpResponse.BodyHandlers.ofString());
+                    httpRequest, BoundedBodyHandler.ofString(2_097_152));
 
             if (response.statusCode() >= 400) {
                 log.warn("Google CSE returned HTTP {}", response.statusCode());

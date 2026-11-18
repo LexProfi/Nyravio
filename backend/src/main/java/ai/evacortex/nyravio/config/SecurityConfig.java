@@ -70,6 +70,7 @@ public class SecurityConfig {
                                 + "font-src 'self'; "
                                 + "connect-src 'self'; "
                                 + "worker-src 'self'; "
+                                + "object-src 'none'; "
                                 + "frame-ancestors 'none'; "
                                 + "base-uri 'self'; "
                                 + "form-action 'self'")))

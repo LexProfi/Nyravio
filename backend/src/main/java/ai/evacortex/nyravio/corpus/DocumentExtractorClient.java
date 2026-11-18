@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.corpus;
 
+import ai.evacortex.nyravio.net.BoundedBodyHandler;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import ai.evacortex.nyravio.startup.ExternalServiceUrlProperties;
 import java.io.IOException;
@@ -152,7 +153,7 @@ class DocumentExtractorClient {
 
         try {
             HttpResponse<String> response = httpClient.send(
-                    request, HttpResponse.BodyHandlers.ofString());
+                    request, BoundedBodyHandler.ofString(10_485_760));
 
             if (response.statusCode() >= 400) {
                 throw new IOException("Tika returned HTTP " + response.statusCode());
@@ -192,7 +193,7 @@ class DocumentExtractorClient {
 
         try {
             HttpResponse<String> response = httpClient.send(
-                    request, HttpResponse.BodyHandlers.ofString());
+                    request, BoundedBodyHandler.ofString(10_485_760));
 
             if (response.statusCode() >= 400) {
                 throw new IOException("Extractor returned HTTP "
