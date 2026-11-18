@@ -105,13 +105,14 @@ let sessionToken: object = {};
 
 // Sequential save queue: at most one PUT in flight at a time.
 // While a save is in flight, incoming partial updates accumulate
-// into queuedPartial and are sent as a single merged PUT when
+// into queuedSave and are sent as a single merged PUT when
 // the current save completes.
 let saveInFlight = false;
-let queuedPartial: Record<string, unknown> | null = null;
+let queuedSave: { partial: Record<string, unknown>; rollback: Record<string, unknown> } | null =
+	null;
 
 async function load(): Promise<void> {
-	if (isLoading) return;
+	if (isLoading || saveInFlight) return;
 	isLoading = true;
 	const token = sessionToken;
 	try {
@@ -182,8 +183,12 @@ async function update(
 
 	if (saveInFlight) {
 		// A save is already in progress — accumulate this partial into
-		// the queue instead of firing a concurrent PUT.
-		queuedPartial = { ...(queuedPartial ?? {}), ...(partial as Record<string, unknown>) };
+		// the queue instead of firing a concurrent PUT. Keep the earliest
+		// rollback snapshot so failure restores the true pre-mutation state.
+		queuedSave = {
+			partial: { ...(queuedSave?.partial ?? {}), ...(partial as Record<string, unknown>) },
+			rollback: queuedSave?.rollback ?? rollback
+		};
 		return;
 	}
 
@@ -206,6 +211,11 @@ async function doSave(
 		if (token !== sessionToken) return; // session changed during save
 		// Reconcile server state — only touch properties that differ.
 		applyPartial(preferences, snapshotResponse(response));
+		// Re-apply queued optimistic changes so the server response
+		// does not overwrite the user's pending edits.
+		if (queuedSave) {
+			applyPartial(preferences, queuedSave.partial);
+		}
 		lastSavedAt = Date.now();
 	} catch (err: unknown) {
 		if (token !== sessionToken) return;
@@ -227,10 +237,10 @@ async function doSave(
 			saveInFlight = false;
 
 			// Process accumulated queue — merge was done during update()
-			if (queuedPartial) {
-				const queued = queuedPartial;
-				queuedPartial = null;
-				await doSave(queued);
+			if (queuedSave) {
+				const queued = queuedSave;
+				queuedSave = null;
+				await doSave(queued.partial, queued.rollback);
 			} else {
 				isSaving = false;
 			}
@@ -244,7 +254,7 @@ async function reset(): Promise<void> {
 	const maxLen = preferences.maxCustomInstructionsLength;
 
 	// Cancel any queued save — reset supersedes pending updates.
-	queuedPartial = null;
+	queuedSave = null;
 
 	applyPartial(preferences, {
 		...DEFAULT_PREFERENCES,
@@ -277,7 +287,7 @@ function clearOnLogout(): void {
 	// New session token invalidates all in-flight requests from
 	// the previous session — their callbacks will early-return.
 	sessionToken = {};
-	queuedPartial = null;
+	queuedSave = null;
 	saveInFlight = false;
 
 	applyPartial(preferences, { ...DEFAULT_PREFERENCES } as unknown as Record<string, unknown>);

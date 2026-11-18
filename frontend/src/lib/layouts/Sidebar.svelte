@@ -44,6 +44,7 @@
 	import { searchStore } from '#lib/search/store.svelte.ts';
 	import { uploadStore } from '#lib/upload/store.svelte.ts';
 	import { autocompleteStore } from '#lib/chat/autocomplete.svelte.ts';
+	import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
 
 	interface Props {
 		open: boolean;
@@ -113,6 +114,7 @@
 		searchStore.clearOnLogout();
 		uploadStore.clearOnLogout();
 		autocompleteStore.clearOnLogout();
+		preferencesStore.clearOnLogout();
 		await authService.logout();
 		window.location.href = '/login';
 	}
