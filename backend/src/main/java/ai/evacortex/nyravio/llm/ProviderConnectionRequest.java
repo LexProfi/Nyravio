@@ -23,8 +23,13 @@ import java.util.Map;
 /**
  * Inbound payload for creating or updating a provider connection.
  *
- * <p>On update, a {@code null} or blank {@code credential} means
- * "keep the existing credential unchanged".
+ * <p>On update:
+ * <ul>
+ *   <li>{@code credential}: {@code null} = keep existing,
+ *       {@code ""} = clear, non-empty string = new value</li>
+ *   <li>{@code customHeaders}: {@code null} = keep existing,
+ *       non-null (including empty map) = full replacement</li>
+ * </ul>
  */
 public record ProviderConnectionRequest(
         @NotNull ProviderType providerType,

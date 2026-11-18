@@ -28,7 +28,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalInt;
@@ -138,11 +137,14 @@ public class ProviderCatalogueController {
         }
 
         ProviderConnection existing = catalogue.get(pos);
-        String credential = (body.credential() != null && !body.credential().isBlank())
-                ? body.credential()
-                : existing.credential();
-        Map<String, String> customHeaders = preserveHeaders(
-                body.customHeaders(), existing.customHeaders());
+        // null = keep existing, "" = clear, non-empty = new value
+        String credential = body.credential() == null
+                ? existing.credential()
+                : body.credential();
+        // null = keep existing, non-null (including empty map) = full replacement
+        Map<String, String> customHeaders = body.customHeaders() != null
+                ? body.customHeaders()
+                : existing.customHeaders();
 
         ProviderConnection updated = new ProviderConnection(
                 body.providerType(),
@@ -264,33 +266,6 @@ public class ProviderCatalogueController {
                 body.customHeaders(),
                 body.timeouts()
         );
-    }
-
-    private static final String MASK_PREFIX = "****";
-
-    /**
-     * Preserves existing header values when the incoming map contains
-     * redacted (masked) values from a toggle or partial update.
-     */
-    private static Map<String, String> preserveHeaders(
-            Map<String, String> incoming, Map<String, String> existing) {
-        if (incoming == null) {
-            return existing;
-        }
-        if (existing == null || existing.isEmpty()) {
-            return incoming;
-        }
-        Map<String, String> result = new LinkedHashMap<>();
-        incoming.forEach((key, value) -> {
-            if (value != null && value.startsWith(MASK_PREFIX)) {
-                String existingValue = existing.get(key);
-                result.put(key, existingValue != null ? existingValue : value);
-            } else {
-                result.put(key, value);
-            }
-        });
-        existing.forEach((key, value) -> result.putIfAbsent(key, value));
-        return result;
     }
 
     private static TokenClaims requireClaims(HttpServletRequest request) {

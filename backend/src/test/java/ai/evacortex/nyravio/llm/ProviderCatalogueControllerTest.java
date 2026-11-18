@@ -401,6 +401,146 @@ class ProviderCatalogueControllerTest {
     }
 
     @Test
+    void updateClearsCredentialWithEmptyString() throws Exception {
+        String token = loginAndGetAccessToken("admin-llm@example.com", "password123A");
+
+        mockMvc.perform(post("/api/admin/llm-providers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createConnectionJson()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.credentialHint").value("****key1"));
+
+        // Update with empty credential — should clear it
+        mockMvc.perform(put("/api/admin/llm-providers/0")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "providerType": "OPENAI_COMPATIBLE",
+                                    "baseUrl": "https://api.openai.com",
+                                    "credential": "",
+                                    "authStrategy": "BEARER_TOKEN",
+                                    "enabled": true
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.credentialHint").doesNotExist());
+    }
+
+    @Test
+    void updateReplacesHeadersFully() throws Exception {
+        String token = loginAndGetAccessToken("admin-llm@example.com", "password123A");
+
+        // Create with custom headers
+        mockMvc.perform(post("/api/admin/llm-providers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "providerType": "OPENAI_COMPATIBLE",
+                                    "baseUrl": "https://api.openai.com",
+                                    "credential": "sk-test-api-key1",
+                                    "authStrategy": "BEARER_TOKEN",
+                                    "enabled": true,
+                                    "customHeaders": {"X-Old": "value1", "X-Keep": "value2"}
+                                }
+                                """))
+                .andExpect(status().isCreated());
+
+        // Update with different headers — old ones should NOT be preserved
+        mockMvc.perform(put("/api/admin/llm-providers/0")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "providerType": "OPENAI_COMPATIBLE",
+                                    "baseUrl": "https://api.openai.com",
+                                    "authStrategy": "BEARER_TOKEN",
+                                    "enabled": true,
+                                    "customHeaders": {"X-New": "value3"}
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.customHeaders.X-New").exists())
+                .andExpect(jsonPath("$.customHeaders.X-Old").doesNotExist())
+                .andExpect(jsonPath("$.customHeaders.X-Keep").doesNotExist());
+    }
+
+    @Test
+    void updateClearsHeadersWithEmptyMap() throws Exception {
+        String token = loginAndGetAccessToken("admin-llm@example.com", "password123A");
+
+        // Create with custom headers
+        mockMvc.perform(post("/api/admin/llm-providers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "providerType": "OPENAI_COMPATIBLE",
+                                    "baseUrl": "https://api.openai.com",
+                                    "credential": "sk-test-api-key1",
+                                    "authStrategy": "BEARER_TOKEN",
+                                    "enabled": true,
+                                    "customHeaders": {"X-Custom": "secret"}
+                                }
+                                """))
+                .andExpect(status().isCreated());
+
+        // Update with empty map — should clear all headers
+        mockMvc.perform(put("/api/admin/llm-providers/0")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "providerType": "OPENAI_COMPATIBLE",
+                                    "baseUrl": "https://api.openai.com",
+                                    "authStrategy": "BEARER_TOKEN",
+                                    "enabled": true,
+                                    "customHeaders": {}
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.customHeaders").isEmpty());
+    }
+
+    @Test
+    void updatePreservesHeadersWhenNull() throws Exception {
+        String token = loginAndGetAccessToken("admin-llm@example.com", "password123A");
+
+        // Create with custom headers
+        mockMvc.perform(post("/api/admin/llm-providers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "providerType": "OPENAI_COMPATIBLE",
+                                    "baseUrl": "https://api.openai.com",
+                                    "credential": "sk-test-api-key1",
+                                    "authStrategy": "BEARER_TOKEN",
+                                    "enabled": true,
+                                    "customHeaders": {"X-Custom": "secret-value"}
+                                }
+                                """))
+                .andExpect(status().isCreated());
+
+        // Update without customHeaders — should preserve existing
+        mockMvc.perform(put("/api/admin/llm-providers/0")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "providerType": "OPENAI_COMPATIBLE",
+                                    "baseUrl": "https://api.openai.com",
+                                    "authStrategy": "BEARER_TOKEN",
+                                    "enabled": true
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.customHeaders.X-Custom").exists());
+    }
+
+    @Test
     void nullCredentialReturnsNullHint() throws Exception {
         String token = loginAndGetAccessToken("admin-llm@example.com", "password123A");
 
