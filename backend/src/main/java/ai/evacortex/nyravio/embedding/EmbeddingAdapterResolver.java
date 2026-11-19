@@ -153,6 +153,7 @@ public class EmbeddingAdapterResolver {
     }
 
     private EmbeddingAdapter createAdapter(String baseUrl) {
+        endpointValidator.validate(baseUrl, serviceUrls.allowPrivateNetworks());
         log.info("Creating embedding adapter for endpoint: {}", baseUrl);
         return new OpenAiCompatibleEmbeddingAdapter(
                 baseUrl,

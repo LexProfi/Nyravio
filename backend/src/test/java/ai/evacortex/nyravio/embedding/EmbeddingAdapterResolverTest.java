@@ -45,7 +45,7 @@ class EmbeddingAdapterResolverTest {
     void setUp() {
         ExternalServiceUrlProperties serviceUrls =
                 new ExternalServiceUrlProperties(null, null, null,
-                        "http://embedding:8080", null, false);
+                        "http://embedding:8080", null, true);
         EmbeddingProperties props = new EmbeddingProperties(
                 1536, "text-embedding-3-small", 60, 2, 100, 300);
         resolver = new EmbeddingAdapterResolver(

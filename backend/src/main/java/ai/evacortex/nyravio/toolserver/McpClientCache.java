@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import org.springframework.scheduling.annotation.Scheduled;
 import java.util.HexFormat;
 import java.util.List;
@@ -50,7 +51,7 @@ public class McpClientCache {
             new ConcurrentHashMap<>();
     private final ConcurrentHashMap<CacheKey, Long> lastUsed =
             new ConcurrentHashMap<>();
-    private final Object capacityLock = new Object();
+    private final ReentrantLock capacityLock = new ReentrantLock();
     private static final long IDLE_NANOS = TimeUnit.MINUTES.toNanos(10);
     private final ToolServerProperties properties;
     private final ObjectMapper objectMapper;
@@ -131,15 +132,14 @@ public class McpClientCache {
             throw new IllegalStateException("MCP OAuth token was not resolved for this owner");
         }
         CacheKey key = buildKey(tenantId, ownerType, ownerId, connection);
-        synchronized (capacityLock) {
+        capacityLock.lock();
+        try {
             McpClient existing = cache.get(key);
             if (existing != null) {
                 lastUsed.put(key, System.nanoTime());
                 return existing;
             }
             if (cache.size() >= MAX_TOTAL_CLIENTS) {
-                // Never evict an actively used client just to admit a new
-                // connection. A bounded cache may refuse under saturation.
                 long now = System.nanoTime();
                 CacheKey victim = lastUsed.entrySet().stream()
                         .filter(e -> now - e.getValue() >= IDLE_NANOS)
@@ -159,6 +159,8 @@ public class McpClientCache {
             cache.put(key, client);
             lastUsed.put(key, System.nanoTime());
             return client;
+        } finally {
+            capacityLock.unlock();
         }
     }
 
@@ -176,7 +178,8 @@ public class McpClientCache {
         if (connectionId == null) {
             return;
         }
-        synchronized (capacityLock) {
+        capacityLock.lock();
+        try {
             List<CacheKey> keysToRemove = new ArrayList<>();
             for (CacheKey key : cache.keySet()) {
                 if (key.tenantId().equals(tenantId)
@@ -189,11 +192,14 @@ public class McpClientCache {
             for (CacheKey key : keysToRemove) {
                 closeEntry(key);
             }
+        } finally {
+            capacityLock.unlock();
         }
     }
 
     public void evictAll(String tenantId) {
-        synchronized (capacityLock) {
+        capacityLock.lock();
+        try {
             List<CacheKey> keysToRemove = new ArrayList<>();
             cache.keySet().forEach(key -> {
                 if (key.tenantId().equals(tenantId)) {
@@ -207,6 +213,8 @@ public class McpClientCache {
                 log.info("Evicted {} MCP client(s) for tenant={}",
                         keysToRemove.size(), tenantId);
             }
+        } finally {
+            capacityLock.unlock();
         }
     }
 
@@ -226,19 +234,23 @@ public class McpClientCache {
     }
 
     private void closeEntry(CacheKey key) {
-        synchronized (capacityLock) {
+        capacityLock.lock();
+        try {
             McpClient removed = cache.remove(key);
             lastUsed.remove(key);
             if (removed != null) {
                 removed.close();
             }
+        } finally {
+            capacityLock.unlock();
         }
     }
 
     @Scheduled(fixedDelay = 60_000)
     void evictIdleClients() {
         long now = System.nanoTime();
-        synchronized (capacityLock) {
+        capacityLock.lock();
+        try {
             List<CacheKey> keysToEvict = new ArrayList<>();
             for (Map.Entry<CacheKey, Long> entry : lastUsed.entrySet()) {
                 McpClient client = cache.get(entry.getKey());
@@ -250,6 +262,8 @@ public class McpClientCache {
             for (CacheKey key : keysToEvict) {
                 closeEntry(key);
             }
+        } finally {
+            capacityLock.unlock();
         }
     }
 

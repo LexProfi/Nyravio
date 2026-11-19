@@ -58,6 +58,7 @@ class CompletionServiceTest {
 
     @AfterEach
     void tearDown() {
+        catalogueService.clearCache();
         adminConfigRepository.deleteAll();
         TenantContext.clear();
     }

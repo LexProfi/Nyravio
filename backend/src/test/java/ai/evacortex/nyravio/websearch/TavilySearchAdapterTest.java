@@ -21,6 +21,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
@@ -39,11 +40,12 @@ class TavilySearchAdapterTest {
     private HttpClient httpClient;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final OutboundEndpointValidator endpointValidator = new OutboundEndpointValidator();
     private TavilySearchAdapter adapter;
 
     @BeforeEach
     void setUp() {
-        adapter = new TavilySearchAdapter(objectMapper, httpClient);
+        adapter = new TavilySearchAdapter(objectMapper, httpClient, endpointValidator);
     }
 
     @Test

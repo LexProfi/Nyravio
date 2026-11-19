@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.federation;
 
 import ai.evacortex.nyravio.net.BoundedBodyHandler;
+import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import com.nimbusds.jose.jwk.JWKSet;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -42,15 +43,18 @@ public class OidcMetadataCache {
 
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
+    private final OutboundEndpointValidator endpointValidator;
     private final Map<String, CachedEntry<OidcDiscovery>> discoveryCache = new ConcurrentHashMap<>();
     private final Map<String, CachedEntry<JWKSet>> jwksCache = new ConcurrentHashMap<>();
 
-    public OidcMetadataCache(ObjectMapper objectMapper) {
+    public OidcMetadataCache(ObjectMapper objectMapper,
+                              OutboundEndpointValidator endpointValidator) {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(CONNECT_TIMEOUT);
         requestFactory.setReadTimeout(READ_TIMEOUT);
         this.restClient = RestClient.builder().requestFactory(requestFactory).build();
         this.objectMapper = objectMapper;
+        this.endpointValidator = endpointValidator;
     }
 
     public OidcDiscovery getDiscovery(String issuerUrl) {
@@ -58,6 +62,8 @@ public class OidcMetadataCache {
         if (cached != null && !cached.isExpired()) {
             return cached.value();
         }
+
+        endpointValidator.validate(issuerUrl);
 
         String discoveryUrl = issuerUrl.endsWith("/")
                 ? issuerUrl.substring(0, issuerUrl.length() - 1) + WELL_KNOWN_SUFFIX

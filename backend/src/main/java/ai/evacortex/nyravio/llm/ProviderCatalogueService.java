@@ -16,14 +16,18 @@ package ai.evacortex.nyravio.llm;
 
 import ai.evacortex.nyravio.admin.AdminConfigEncryption;
 import ai.evacortex.nyravio.admin.AdminConfigService;
+import ai.evacortex.nyravio.admin.ConfigUpdatedEvent;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
+import ai.evacortex.nyravio.tenant.TenantContext;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -42,6 +46,8 @@ public class ProviderCatalogueService {
     private final ObjectMapper objectMapper;
     private final OutboundEndpointValidator endpointValidator;
     private final AdminConfigEncryption encryption;
+    private final ConcurrentHashMap<String, List<ProviderConnection>> catalogueCache =
+            new ConcurrentHashMap<>();
 
     public ProviderCatalogueService(AdminConfigService adminConfigService,
                                     ObjectMapper objectMapper,
@@ -55,6 +61,13 @@ public class ProviderCatalogueService {
 
     @Transactional(readOnly = true)
     public List<ProviderConnection> getCatalogue() {
+        String tenantId = TenantContext.get();
+        if (tenantId != null) {
+            List<ProviderConnection> cached = catalogueCache.get(tenantId);
+            if (cached != null) {
+                return cached;
+            }
+        }
         Optional<JsonNode> node = adminConfigService.read(CONFIG_KEY);
         if (node.isEmpty() || !node.get().isArray()) {
             return Collections.emptyList();
@@ -62,7 +75,7 @@ public class ProviderCatalogueService {
         List<ProviderConnection> raw = objectMapper.convertValue(node.get(),
                 objectMapper.getTypeFactory()
                         .constructCollectionType(List.class, ProviderConnection.class));
-        return raw.stream()
+        List<ProviderConnection> result = raw.stream()
                 .map(conn -> {
                     ProviderConnection c = conn;
                     if (c.credential() != null) {
@@ -74,6 +87,21 @@ public class ProviderCatalogueService {
                     return c;
                 })
                 .toList();
+        if (tenantId != null) {
+            catalogueCache.put(tenantId, result);
+        }
+        return result;
+    }
+
+    @EventListener
+    public void onConfigUpdated(ConfigUpdatedEvent event) {
+        if (CONFIG_KEY.equals(event.getConfigKey())) {
+            catalogueCache.remove(event.getTenantId());
+        }
+    }
+
+    void clearCache() {
+        catalogueCache.clear();
     }
 
     @Transactional
@@ -102,6 +130,10 @@ public class ProviderCatalogueService {
                 .toList();
         ArrayNode arrayNode = objectMapper.valueToTree(encrypted);
         adminConfigService.write(CONFIG_KEY, arrayNode, updatedBy);
+        String tenantId = TenantContext.get();
+        if (tenantId != null) {
+            catalogueCache.remove(tenantId);
+        }
     }
 
     @Transactional(readOnly = true)

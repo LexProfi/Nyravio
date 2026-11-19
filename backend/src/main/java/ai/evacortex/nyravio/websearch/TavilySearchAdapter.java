@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.websearch;
 
 import ai.evacortex.nyravio.net.BoundedBodyHandler;
+import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -44,19 +45,24 @@ public class TavilySearchAdapter implements WebSearchProviderAdapter {
 
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
+    private final OutboundEndpointValidator endpointValidator;
 
     @Autowired
-    public TavilySearchAdapter(ObjectMapper objectMapper) {
+    public TavilySearchAdapter(ObjectMapper objectMapper,
+                                OutboundEndpointValidator endpointValidator) {
         this.objectMapper = objectMapper;
+        this.endpointValidator = endpointValidator;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
     }
 
-    TavilySearchAdapter(ObjectMapper objectMapper, HttpClient httpClient) {
+    TavilySearchAdapter(ObjectMapper objectMapper, HttpClient httpClient,
+                         OutboundEndpointValidator endpointValidator) {
         this.objectMapper = objectMapper;
         this.httpClient = httpClient;
+        this.endpointValidator = endpointValidator;
     }
 
     @Override
@@ -79,6 +85,7 @@ public class TavilySearchAdapter implements WebSearchProviderAdapter {
             String baseUrl = request.baseUrl() != null
                     && !request.baseUrl().isBlank()
                     ? request.baseUrl() : DEFAULT_BASE_URL;
+            endpointValidator.validate(baseUrl);
             String endpoint = stripTrailingSlash(baseUrl) + "/search";
 
             HttpRequest httpRequest = HttpRequest.newBuilder()

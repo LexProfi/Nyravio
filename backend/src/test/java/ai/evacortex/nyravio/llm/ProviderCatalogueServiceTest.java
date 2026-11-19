@@ -45,6 +45,7 @@ class ProviderCatalogueServiceTest {
 
     @AfterEach
     void tearDown() {
+        catalogueService.clearCache();
         adminConfigRepository.deleteAll();
         TenantContext.clear();
     }

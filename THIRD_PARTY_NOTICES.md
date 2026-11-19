@@ -48,6 +48,7 @@ A copy of this license is included at `licenses/third-party/Apache-2.0.txt`.
 - Google Error Prone Annotations 2.23.0 — Copyright Google LLC
 - FindBugs JSR305 3.0.2 — Copyright The FindBugs Project
 - Hibernate ORM 7.4.5.Final (hibernate-core, hibernate-platform) — Copyright Red Hat, Inc. and contributors
+- JVector 4.0.2 — Copyright DataStax, Inc.
 
 ### MIT License
 
@@ -57,6 +58,7 @@ A copy of this license is included at `licenses/third-party/MIT.txt`.
 - SLF4J 2.0.18 — Copyright QOS.ch Sarl
 - Bouncy Castle 1.84 (bcprov, bcpkix, bcutil) — Copyright The Legion of the Bouncy Castle Inc.
 - Checker Framework Qual 3.55.1 — Copyright Checker Framework contributors
+- pgvector-java 0.1.6 — Copyright Andrew Kane
 
 ### BSD 2-Clause License
 
@@ -99,11 +101,54 @@ Where dual-licensed, the license selected for this distribution is noted.
 ## Frontend Production Dependencies
 
 All frontend dependencies that ship in the compiled browser bundle are MIT-licensed.
+A copy of the MIT License is included at `licenses/third-party/MIT.txt`.
 
-- Svelte 5.57.2 — Copyright Svelte contributors — MIT
-- svelte-sonner 1.2.1 — Copyright Robert Soriano — MIT
-- runed 0.28.0 — Copyright Thomas G. Lopes and Hunter Johnston — MIT
-- clsx 2.1.1 — Copyright Luke Edwards — MIT
+### Code Editor — CodeMirror
+
+- @codemirror/autocomplete 6.x — Copyright Marijn Haverbeke and contributors
+- @codemirror/commands 6.x — Copyright Marijn Haverbeke and contributors
+- @codemirror/lang-cpp 6.x — Copyright Marijn Haverbeke and contributors
+- @codemirror/lang-css 6.x — Copyright Marijn Haverbeke and contributors
+- @codemirror/lang-go 6.x — Copyright Marijn Haverbeke and contributors
+- @codemirror/lang-html 6.x — Copyright Marijn Haverbeke and contributors
+- @codemirror/lang-java 6.x — Copyright Marijn Haverbeke and contributors
+- @codemirror/lang-javascript 6.x — Copyright Marijn Haverbeke and contributors
+- @codemirror/lang-json 6.x — Copyright Marijn Haverbeke and contributors
+- @codemirror/lang-markdown 6.x — Copyright Marijn Haverbeke and contributors
+- @codemirror/lang-python 6.x — Copyright Marijn Haverbeke and contributors
+- @codemirror/lang-rust 6.x — Copyright Marijn Haverbeke and contributors
+- @codemirror/lang-sql 6.x — Copyright Marijn Haverbeke and contributors
+- @codemirror/lang-xml 6.x — Copyright Marijn Haverbeke and contributors
+- @codemirror/language 6.x — Copyright Marijn Haverbeke and contributors
+- @codemirror/search 6.x — Copyright Marijn Haverbeke and contributors
+- @codemirror/state 6.x — Copyright Marijn Haverbeke and contributors
+- @codemirror/view 6.x — Copyright Marijn Haverbeke and contributors
+
+### Rich Text Editor — Tiptap
+
+- @tiptap/core 3.x — Copyright Tiptap GmbH
+- @tiptap/extension-image 3.x — Copyright Tiptap GmbH
+- @tiptap/extension-link 3.x — Copyright Tiptap GmbH
+- @tiptap/extension-placeholder 3.x — Copyright Tiptap GmbH
+- @tiptap/extension-underline 3.x — Copyright Tiptap GmbH
+- @tiptap/pm 3.x — Copyright Tiptap GmbH
+- @tiptap/starter-kit 3.x — Copyright Tiptap GmbH
+- tiptap-markdown 0.9.0 — Copyright Yves Biener
+
+### Visualization and Rendering
+
+- chart.js 4.x — Copyright Chart.js Contributors
+- mermaid 11.x — Copyright Knut Sveidqvist
+- katex 0.16.x — Copyright Khan Academy and contributors
+- shiki 4.x — Copyright Pine Wu and Anthony Fu
+- qrcode 1.5.x — Copyright Ryan Day
+
+### Framework and Utilities
+
+- Svelte 5.57.2 — Copyright Svelte contributors
+- svelte-sonner 1.2.1 — Copyright Robert Soriano
+- runed 0.28.0 — Copyright Thomas G. Lopes and Hunter Johnston
+- clsx 2.1.1 — Copyright Luke Edwards
 
 ---
 
@@ -127,7 +172,17 @@ licensed under the PostgreSQL License (BSD-like permissive).
 
 - `favicon.svg` — Original work, Apache-2.0 (project license)
 
-No third-party fonts, icons, images, or WASM binaries are distributed.
+### Fonts
+
+KaTeX includes font files derived from multiple typefaces, distributed under the
+SIL Open Font License, Version 1.1. A copy of this license is included at
+`licenses/third-party/SIL-OFL-1.1.txt`.
+
+The KaTeX font families bundled in the frontend build (woff2/woff/ttf) include
+AMS, Caligraphic, Fraktur, Main, Math, SansSerif, Script, Size1–4 and
+Typewriter. These are derived from Computer Modern (Donald Knuth, public domain),
+AMS Euler (Hermann Zapf, SIL OFL 1.1) and other typefaces. See the KaTeX
+repository for the full lineage and per-font copyright notices.
 
 ---
 
