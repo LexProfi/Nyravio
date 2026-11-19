@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.imagegen;
 
 import ai.evacortex.nyravio.net.BoundedBodyHandler;
+import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import ai.evacortex.nyravio.llm.AuthStrategy;
 import ai.evacortex.nyravio.llm.ProviderConnection;
 import java.net.URI;
@@ -54,10 +55,13 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
 
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
+    private final OutboundEndpointValidator endpointValidator;
 
     @Autowired
-    public OpenAiImageAdapter(ObjectMapper objectMapper) {
+    public OpenAiImageAdapter(ObjectMapper objectMapper,
+                               OutboundEndpointValidator endpointValidator) {
         this.objectMapper = objectMapper;
+        this.endpointValidator = endpointValidator;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NEVER)
@@ -66,6 +70,7 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
 
     OpenAiImageAdapter(ObjectMapper objectMapper, HttpClient httpClient) {
         this.objectMapper = objectMapper;
+        this.endpointValidator = null;
         this.httpClient = httpClient;
     }
 
@@ -244,7 +249,13 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
         if (baseUrl.endsWith("/")) {
             baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
         }
-        return baseUrl + IMAGES_PATH;
+        String endpoint = baseUrl + IMAGES_PATH;
+        // Admin-configured image endpoints may be local (self-hosted),
+        // so allow private networks.
+        if (endpointValidator != null) {
+            endpointValidator.validate(endpoint, true);
+        }
+        return endpoint;
     }
 
     private void applyAuth(HttpRequest.Builder builder,

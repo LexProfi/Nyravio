@@ -113,8 +113,9 @@ class VectorIndexConfiguration {
             } catch (IllegalStateException e) {
                 throw e;
             } catch (Exception e) {
-                log.debug("Could not validate pgvector column dimensions for {}: {}",
-                        table, e.getMessage());
+                throw new IllegalStateException(
+                        "Failed to validate pgvector column dimensions for "
+                        + table + ": " + e.getMessage(), e);
             }
         }
     }
@@ -131,9 +132,13 @@ class VectorIndexConfiguration {
                 return rs.next();
             }
         } catch (Exception e) {
-            log.warn("Could not detect pgvector availability, "
-                    + "defaulting to embedded vector index: {}", e.getMessage());
-            return false;
+            // Connection failure during startup is fatal — if the database is
+            // unreachable, silently falling back to the embedded index would
+            // mask a configuration error on a production PostgreSQL deployment.
+            throw new IllegalStateException(
+                    "Failed to detect database capabilities during startup. "
+                    + "Ensure the database is running and accessible: "
+                    + e.getMessage(), e);
         }
     }
 }

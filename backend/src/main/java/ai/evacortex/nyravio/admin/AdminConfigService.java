@@ -214,7 +214,9 @@ public class AdminConfigService {
         JsonNode existingValue = parseJson(entry.getConfigValue());
         // Resolve sentinel objects: {"$secret":"keep"} preserves existing,
         // {"$secret":"clear"} removes secret, plain string is new value.
-        JsonNode sanitizedIncoming = resolveSecretSentinels(incomingValue, existingValue);
+        // The configKey is passed so sentinels are only processed in
+        // registered secret fields — not in arbitrary JSON fields.
+        JsonNode sanitizedIncoming = resolveSecretSentinels(configKey, incomingValue, existingValue);
         JsonNode merged = deepMerge(existingValue, sanitizedIncoming);
 
         JsonNode encrypted = encryptSecretFields(configKey, merged);
@@ -400,21 +402,35 @@ public class AdminConfigService {
      * <p>Handles root-level arrays, nested arrays, and nested objects.
      */
     JsonNode resolveSecretSentinels(JsonNode incoming, JsonNode existing) {
+        return resolveSecretSentinels(null, incoming, existing);
+    }
+
+    private JsonNode resolveSecretSentinels(String configKey,
+                                            JsonNode incoming,
+                                            JsonNode existing) {
         if (incoming == null) {
             return incoming;
         }
         if (incoming.isArray()) {
-            return resolveSecretSentinelsInArray(incoming, existing);
+            return resolveSecretSentinelsInArray(configKey, incoming, existing);
         }
         if (!incoming.isObject()) {
             return incoming;
         }
+        Set<String> secretPaths = encryption.getSecretFieldPaths();
         ObjectNode result = objectMapper.createObjectNode();
         for (var field : ((ObjectNode) incoming).properties()) {
             String name = field.getKey();
             JsonNode child = field.getValue();
+            String fullPath = configKey != null ? configKey + "." + name : name;
 
             if (isSecretSentinel(child)) {
+                // Only process sentinels in registered secret fields.
+                // In non-secret fields treat the object as a plain value.
+                if (!secretPaths.contains(fullPath)) {
+                    result.set(name, child);
+                    continue;
+                }
                 String op = child.get(SENTINEL_FIELD).asString();
                 if (!VALID_SENTINEL_OPS.contains(op)) {
                     throw new ConfigValidationException(
@@ -434,10 +450,10 @@ public class AdminConfigService {
             }
             if (child.isObject()) {
                 JsonNode existingChild = existing != null ? existing.get(name) : null;
-                result.set(name, resolveSecretSentinels(child, existingChild));
+                result.set(name, resolveSecretSentinels(fullPath, child, existingChild));
             } else if (child.isArray()) {
                 JsonNode existingChild = existing != null ? existing.get(name) : null;
-                result.set(name, resolveSecretSentinelsInArray(child, existingChild));
+                result.set(name, resolveSecretSentinelsInArray(fullPath, child, existingChild));
             } else {
                 result.set(name, child);
             }
@@ -445,12 +461,22 @@ public class AdminConfigService {
         return result;
     }
 
-    private JsonNode resolveSecretSentinelsInArray(JsonNode incomingArray, JsonNode existingArray) {
+    private JsonNode resolveSecretSentinelsInArray(String configKey,
+                                                    JsonNode incomingArray,
+                                                    JsonNode existingArray) {
         var resultArray = objectMapper.createArrayNode();
 
         // Build identity index from existing array for safe element matching
         Map<String, JsonNode> existingById = buildIdentityIndex(existingArray);
         boolean identityAvailable = !existingById.isEmpty();
+
+        // Validate incoming array for duplicate identities when identity-based
+        // matching is active. Two incoming elements with the same id would
+        // ambiguously match the same existing element, risking secret
+        // cross-contamination. Skip when no existing data (first write).
+        if (identityAvailable) {
+            validateNoDuplicateIdentities(incomingArray);
+        }
 
         for (int i = 0; i < incomingArray.size(); i++) {
             JsonNode element = incomingArray.get(i);
@@ -477,9 +503,29 @@ public class AdminConfigService {
                 }
             }
 
-            resultArray.add(resolveSecretSentinels(element, existingElement));
+            resultArray.add(resolveSecretSentinels(configKey, element, existingElement));
         }
         return resultArray;
+    }
+
+    /**
+     * Validates that no two elements in the incoming array share the same
+     * identity. Duplicate identities would cause ambiguous matching against
+     * existing elements, potentially transferring secrets to the wrong entry.
+     */
+    private void validateNoDuplicateIdentities(JsonNode arrayNode) {
+        if (arrayNode == null || !arrayNode.isArray() || arrayNode.size() < 2) {
+            return;
+        }
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (JsonNode element : arrayNode) {
+            if (!element.isObject()) continue;
+            String identity = extractIdentity(element);
+            if (identity != null && !seen.add(identity)) {
+                throw new ConfigValidationException(
+                        "Duplicate identity in incoming array: " + identity);
+            }
+        }
     }
 
     /**

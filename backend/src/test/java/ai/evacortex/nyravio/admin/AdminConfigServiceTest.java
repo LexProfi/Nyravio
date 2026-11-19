@@ -968,6 +968,76 @@ class AdminConfigServiceTest {
                 .isEqualTo("sk-openai");
     }
 
+    @Test
+    void identityMatchingRejectsDuplicateIdentityInIncomingArray() {
+        encryption.registerSecretField("id.dup-incoming.credential");
+
+        ObjectNode p1 = objectMapper.createObjectNode();
+        p1.put("id", "alpha");
+        p1.put("credential", "secret-alpha");
+
+        ArrayNode initial = objectMapper.createArrayNode();
+        initial.add(p1);
+        configService.write("id.dup-incoming", initial, "admin");
+
+        // Incoming array with duplicate identities
+        ObjectNode u1 = objectMapper.createObjectNode();
+        u1.put("id", "alpha");
+        u1.set("credential", keepSentinel());
+        ObjectNode u2 = objectMapper.createObjectNode();
+        u2.put("id", "alpha");
+        u2.put("credential", "new-secret");
+
+        ArrayNode update = objectMapper.createArrayNode();
+        update.add(u1);
+        update.add(u2);
+        assertThatThrownBy(() -> configService.write("id.dup-incoming", update, "admin"))
+                .isInstanceOf(ConfigValidationException.class)
+                .hasMessageContaining("Duplicate identity in incoming array");
+    }
+
+    @Test
+    void sentinelInNonSecretFieldTreatedAsPlainValue() {
+        // The sentinel object {"$secret":"keep"} should only be processed
+        // in registered secret fields. In a non-secret field, it should be
+        // stored as a regular JSON object.
+        ObjectNode initial = objectMapper.createObjectNode();
+        initial.put("name", "original");
+        initial.put("description", "test");
+        configService.write("sentinel.nonsecret", initial, "admin");
+
+        ObjectNode update = objectMapper.createObjectNode();
+        ObjectNode sentinel = objectMapper.createObjectNode();
+        sentinel.put("$secret", "keep");
+        update.set("name", sentinel);  // name is NOT a secret field
+        update.put("description", "updated");
+        configService.write("sentinel.nonsecret", update, "admin");
+
+        JsonNode result = configService.read("sentinel.nonsecret").orElseThrow();
+        // name should contain the sentinel object as-is (not resolved)
+        assertThat(result.get("name").isObject()).isTrue();
+        assertThat(result.get("name").get("$secret").asString()).isEqualTo("keep");
+        assertThat(result.get("description").asString()).isEqualTo("updated");
+    }
+
+    @Test
+    void sentinelClearInNonSecretFieldTreatedAsPlainValue() {
+        ObjectNode initial = objectMapper.createObjectNode();
+        initial.put("label", "original");
+        configService.write("sentinel.nonsecret2", initial, "admin");
+
+        ObjectNode update = objectMapper.createObjectNode();
+        ObjectNode sentinel = objectMapper.createObjectNode();
+        sentinel.put("$secret", "clear");
+        update.set("label", sentinel);  // label is NOT a secret field
+        configService.write("sentinel.nonsecret2", update, "admin");
+
+        JsonNode result = configService.read("sentinel.nonsecret2").orElseThrow();
+        // label should contain the sentinel object as-is (not cleared)
+        assertThat(result.get("label").isObject()).isTrue();
+        assertThat(result.get("label").get("$secret").asString()).isEqualTo("clear");
+    }
+
     private ObjectNode keepSentinel() {
         ObjectNode s = objectMapper.createObjectNode();
         s.put("$secret", "keep");

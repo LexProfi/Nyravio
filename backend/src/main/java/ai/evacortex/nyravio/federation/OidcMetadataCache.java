@@ -107,6 +107,10 @@ public class OidcMetadataCache {
             return cached.value();
         }
 
+        // The jwksUri comes from the OIDC discovery document, which could be
+        // attacker-controlled. Validate against SSRF before fetching.
+        endpointValidator.validate(jwksUri);
+
         try (InputStream jwksIs = restClient.get()
                 .uri(jwksUri)
                 .retrieve()

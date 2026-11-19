@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.stt;
 
 import ai.evacortex.nyravio.net.BoundedBodyHandler;
+import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import ai.evacortex.nyravio.llm.AuthStrategy;
 import ai.evacortex.nyravio.llm.ProviderConnection;
 import java.net.URI;
@@ -56,10 +57,13 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
 
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
+    private final OutboundEndpointValidator endpointValidator;
 
     @Autowired
-    public WhisperSpeechToTextAdapter(ObjectMapper objectMapper) {
+    public WhisperSpeechToTextAdapter(ObjectMapper objectMapper,
+                                       OutboundEndpointValidator endpointValidator) {
         this.objectMapper = objectMapper;
+        this.endpointValidator = endpointValidator;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NEVER)
@@ -69,6 +73,7 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
     WhisperSpeechToTextAdapter(ObjectMapper objectMapper,
                                 HttpClient httpClient) {
         this.objectMapper = objectMapper;
+        this.endpointValidator = null;
         this.httpClient = httpClient;
     }
 
@@ -276,7 +281,7 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
         return endpoint;
     }
 
-    private static void validateEndpointUrl(String url) {
+    private void validateEndpointUrl(String url) {
         URI uri = URI.create(url);
         String scheme = uri.getScheme();
         if (scheme == null
@@ -284,6 +289,11 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
             throw new SpeechToTextException(
                     SpeechToTextException.ErrorCode.PROVIDER_UNAVAILABLE,
                     "Invalid transcription endpoint URL scheme");
+        }
+        // Admin-configured STT endpoints may be local (self-hosted Whisper),
+        // so allow private networks.
+        if (endpointValidator != null) {
+            endpointValidator.validate(url, true);
         }
     }
 

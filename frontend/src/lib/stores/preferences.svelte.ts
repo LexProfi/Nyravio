@@ -15,7 +15,6 @@
 
 import { api } from '#lib/api/client.ts';
 import { HttpError } from '#lib/api/types.ts';
-import { errorStore } from '#lib/errors/store.svelte.ts';
 
 export type Verbosity = 'CONCISE' | 'BALANCED' | 'DETAILED';
 export type Formality = 'CASUAL' | 'NEUTRAL' | 'FORMAL';
@@ -133,7 +132,6 @@ async function load(): Promise<void> {
 	} catch (err: unknown) {
 		if (token !== sessionToken) return;
 		if (err instanceof HttpError && err.status === 401) {
-			errorStore.dismissSessionExpired();
 			saveError = 'Session expired — sign in to load preferences';
 		}
 		// non-fatal — user can retry
@@ -183,18 +181,15 @@ function snapshotResponse(response: PreferencesResponse): Record<string, unknown
 async function update(
 	partial: Partial<Omit<UserPreferences, 'maxCustomInstructionsLength'>>
 ): Promise<void> {
-	// Snapshot before optimistic mutation so rollback restores the real prior state.
-	const rollback = { ...preferences };
-
-	// Apply optimistic update immediately so the UI reflects the change.
-	applyPartial(preferences, partial as Record<string, unknown>);
-
 	if (saveInFlight) {
 		// An operation is already in progress — accumulate this partial into
 		// the queue instead of firing a concurrent PUT. Keep the earliest
 		// rollback snapshot so failure restores the true pre-mutation state.
-		// If a reset is already queued, it supersedes — ignore this put.
+		// If a reset is already queued, it supersedes — don't apply optimistic
+		// and don't queue, because the reset will overwrite everything.
 		if (queuedOp?.type === 'reset') return;
+		const rollback = { ...preferences };
+		applyPartial(preferences, partial as Record<string, unknown>);
 		queuedOp = {
 			type: 'put',
 			partial: {
@@ -205,6 +200,11 @@ async function update(
 		};
 		return;
 	}
+
+	// Snapshot before optimistic mutation so rollback restores the real prior state.
+	const rollback = { ...preferences };
+	// Apply optimistic update immediately so the UI reflects the change.
+	applyPartial(preferences, partial as Record<string, unknown>);
 
 	await doSave(partial as Record<string, unknown>, rollback);
 }
@@ -225,6 +225,12 @@ async function doSave(
 		if (token !== sessionToken) return; // session changed during save
 		// Reconcile server state — only touch properties that differ.
 		applyPartial(preferences, snapshotResponse(response));
+		// Update queued rollback to reflect the confirmed server state so
+		// that if the queued operation also fails, rollback targets the
+		// true last-known-good state rather than stale optimistic data.
+		if (queuedOp) {
+			queuedOp.rollback = { ...preferences } as unknown as Record<string, unknown>;
+		}
 		// Re-apply queued optimistic changes so the server response
 		// does not overwrite the user's pending edits.
 		reapplyQueuedOptimistic();
@@ -233,13 +239,15 @@ async function doSave(
 		if (token !== sessionToken) return;
 		// Rollback to previous state, property by property.
 		applyPartial(preferences, previous as unknown as Record<string, unknown>);
+		// Update queued rollback to reflect the post-rollback state (the last
+		// confirmed server state) so a subsequent failure rolls back correctly.
+		if (queuedOp) {
+			queuedOp.rollback = { ...preferences } as unknown as Record<string, unknown>;
+		}
 		// Re-apply queued optimistic state on top of the rollback so the
 		// UI shows what the user expects for the next pending operation.
 		reapplyQueuedOptimistic();
 		if (err instanceof HttpError && err.status === 401) {
-			// Suppress the full-viewport SessionExpiredModal — settings
-			// handles 401 inline to avoid a blank dark overlay.
-			errorStore.dismissSessionExpired();
 			saveError = 'Session expired — sign in to save changes';
 		} else if (err && typeof err === 'object' && 'body' in err) {
 			const body = (err as { body?: { message?: string } }).body;
@@ -284,14 +292,22 @@ async function doReset(rollback: Record<string, unknown>): Promise<void> {
 	try {
 		await api.delete('/api/preferences');
 		if (token !== sessionToken) return;
+		if (queuedOp) {
+			queuedOp.rollback = {
+				...DEFAULT_PREFERENCES,
+				maxCustomInstructionsLength: preferences.maxCustomInstructionsLength
+			} as unknown as Record<string, unknown>;
+		}
 		lastSavedAt = Date.now();
 		loaded = false;
 	} catch (err: unknown) {
 		if (token !== sessionToken) return;
 		applyPartial(preferences, rollback);
+		if (queuedOp) {
+			queuedOp.rollback = { ...preferences } as unknown as Record<string, unknown>;
+		}
 		reapplyQueuedOptimistic();
 		if (err instanceof HttpError && err.status === 401) {
-			errorStore.dismissSessionExpired();
 			saveError = 'Session expired — sign in to reset preferences';
 		} else {
 			saveError = 'Failed to reset preferences';

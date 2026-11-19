@@ -30,7 +30,9 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -44,7 +46,13 @@ public class HybridSearchService implements DisposableBean {
 
     private static final Logger log = LoggerFactory.getLogger(HybridSearchService.class);
 
+    /** Bounds the number of concurrent search tasks (keyword + semantic) across
+     *  all active requests. Prevents unbounded virtual-thread and connection
+     *  pressure under high load. Each search request acquires 2 permits. */
+    private static final int MAX_CONCURRENT_SEARCH_TASKS = 32;
+
     private final ExecutorService searchExecutor;
+    private final Semaphore searchPermits;
     private final KeywordSearchStrategy keywordStrategy;
     private final VectorSearchService vectorSearchService;
     private final EmbeddingAdapterResolver embeddingAdapterResolver;
@@ -85,6 +93,7 @@ public class HybridSearchService implements DisposableBean {
         this.threadRepository = threadRepository;
         this.pgvectorNativeQueryEnabled = pgvectorNativeQueryEnabled;
         this.searchExecutor = Executors.newVirtualThreadPerTaskExecutor();
+        this.searchPermits = new Semaphore(MAX_CONCURRENT_SEARCH_TASKS);
     }
 
     @Override
@@ -114,21 +123,22 @@ public class HybridSearchService implements DisposableBean {
 
         int effectiveLimit = normalizeLimit(limit);
         int fetchLimit = effectiveLimit * properties.keywordFetchMultiplier();
-        int timeout = properties.perPathTimeoutSeconds();
+        int perPathTimeout = properties.perPathTimeoutSeconds();
+        // Shared deadline: overall search must complete within 2× per-path
+        // timeout. This prevents snippet generation and sequential exception
+        // handling from extending total latency unboundedly.
+        long deadlineNanos = System.nanoTime()
+                + TimeUnit.SECONDS.toNanos(perPathTimeout * 2L);
 
-        // Launch both paths in parallel — total latency is max(keyword, semantic)
-        // rather than keyword + semantic. Per-path timeout prevents one slow
-        // path from blocking the overall response.
-        var keywordFuture = CompletableFuture.supplyAsync(
+        // Launch both paths in parallel with bounded concurrency.
+        var keywordFuture = submitBounded(
                 () -> runKeywordPath(tenantId, userId, trimmed, projectId,
                         fetchLimit),
-                searchExecutor)
-                .orTimeout(timeout, TimeUnit.SECONDS);
-        var semanticFuture = CompletableFuture.supplyAsync(
+                perPathTimeout);
+        var semanticFuture = submitBounded(
                 () -> runSemanticPath(tenantId, userId, trimmed, projectId,
                         fetchLimit),
-                searchExecutor)
-                .orTimeout(timeout, TimeUnit.SECONDS);
+                perPathTimeout);
 
         List<KeywordHit> keywordHits;
         List<SemanticHit> semanticHits;
@@ -145,6 +155,12 @@ public class HybridSearchService implements DisposableBean {
             semanticFuture.cancel(true);
             log.warn("Semantic search failed: {}", e.getMessage());
             semanticHits = List.of();
+        }
+
+        // Check shared deadline before expensive snippet generation
+        if (System.nanoTime() > deadlineNanos) {
+            log.warn("Search deadline exceeded before snippet generation");
+            return List.of();
         }
 
         List<FusedResult> fused = RankFusion.fuse(
@@ -261,6 +277,35 @@ public class HybridSearchService implements DisposableBean {
             }
         }
         return hits;
+    }
+
+    /**
+     * Submits a task with bounded concurrency. The semaphore limits the total
+     * number of in-flight search tasks across all concurrent requests, preventing
+     * unbounded virtual-thread and connection-pool pressure under high load.
+     */
+    private <T> CompletableFuture<T> submitBounded(Supplier<T> task,
+                                                    int timeoutSeconds) {
+        return CompletableFuture.supplyAsync(() -> {
+            boolean acquired = false;
+            try {
+                acquired = searchPermits.tryAcquire(
+                        timeoutSeconds, TimeUnit.SECONDS);
+                if (!acquired) {
+                    log.warn("Search concurrency limit reached ({} permits)",
+                            MAX_CONCURRENT_SEARCH_TASKS);
+                    return null;
+                }
+                return task.get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            } finally {
+                if (acquired) {
+                    searchPermits.release();
+                }
+            }
+        }, searchExecutor).orTimeout(timeoutSeconds, TimeUnit.SECONDS);
     }
 
     private static boolean detectPgvector(DataSource dataSource) {
