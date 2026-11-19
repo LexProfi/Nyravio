@@ -128,16 +128,19 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
         List<MessageEntry> messages = new ArrayList<>();
 
         // Knowledge-sources instruction (spec §3.8)
+        // Use SYSTEM role: this is application-provided context, not user input.
+        // Prevents prompt injection via uploaded corpus documents being treated
+        // with user-level trust.
         String sourcesInstruction = buildKnowledgeSourcesInstruction(corpora);
         messages.add(new MessageEntry(
-                LlmRole.USER, sourcesInstruction, null, null));
+                LlmRole.SYSTEM, sourcesInstruction, null, null));
 
         // Format retrieved chunks with attribution (spec §3.7)
         if (!results.isEmpty()) {
             String formattedChunks = formatChunksWithAttribution(
                     results, corpusNames);
             messages.add(new MessageEntry(
-                    LlmRole.USER, formattedChunks, null, null));
+                    LlmRole.SYSTEM, formattedChunks, null, null));
         }
 
         int totalTokens = TokenEstimator.estimate(messages);
@@ -206,7 +209,7 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
             int budgetTokens) {
         List<MessageEntry> messages = new ArrayList<>();
         messages.add(new MessageEntry(
-                LlmRole.USER, sourcesInstruction, null, null));
+                LlmRole.SYSTEM, sourcesInstruction, null, null));
         // Optional RAG context must never overflow the compulsory user/system
         // budget. Even the collection-names instruction may be too large.
         if (budgetTokens <= 0 || TokenEstimator.estimate(messages) > budgetTokens) {
@@ -241,14 +244,14 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
             break;
         }
         if (selected) {
-            messages.add(new MessageEntry(LlmRole.USER, chunks.toString(), null, null));
+            messages.add(new MessageEntry(LlmRole.SYSTEM, chunks.toString(), null, null));
         }
         return messages;
     }
 
     private boolean fitsWithIntro(MessageEntry intro, String text, int budget) {
         return TokenEstimator.estimate(List.of(intro,
-                new MessageEntry(LlmRole.USER, text, null, null))) <= budget;
+                new MessageEntry(LlmRole.SYSTEM, text, null, null))) <= budget;
     }
 
     private String fitChunkPrefix(MessageEntry intro, String header,

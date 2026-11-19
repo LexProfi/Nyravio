@@ -29,7 +29,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Ingest stage of the document ingestion pipeline.
@@ -57,6 +57,7 @@ class IngestStage {
     private final VectorIndex vectorIndex;
     private final IngestionProperties config;
     private final EmbeddingProperties embeddingProperties;
+    private final TransactionTemplate tx;
 
     IngestStage(IngestJobRepository ingestJobRepository,
                 ParseJobRepository parseJobRepository,
@@ -66,7 +67,8 @@ class IngestStage {
                 EmbeddingAdapterResolver embeddingAdapterResolver,
                 VectorIndex vectorIndex,
                 IngestionProperties config,
-                EmbeddingProperties embeddingProperties) {
+                EmbeddingProperties embeddingProperties,
+                TransactionTemplate transactionTemplate) {
         this.ingestJobRepository = ingestJobRepository;
         this.parseJobRepository = parseJobRepository;
         this.fileUploadRepository = fileUploadRepository;
@@ -76,12 +78,19 @@ class IngestStage {
         this.vectorIndex = vectorIndex;
         this.config = config;
         this.embeddingProperties = embeddingProperties;
+        this.tx = transactionTemplate;
     }
 
-    @Transactional
+    /**
+     * Processes a batch of pending ingest jobs.  Each job runs in its own
+     * short transaction for DB writes; the external embedding HTTP call is
+     * intentionally outside the transaction to avoid holding DB connections
+     * during network I/O.
+     */
     int processBatch() {
-        List<IngestJob> pending = ingestJobRepository.findRetryablePending(
-                JobStatus.PENDING, Instant.now(), PageRequest.of(0, config.batchSize()));
+        List<IngestJob> pending = tx.execute(status ->
+                ingestJobRepository.findRetryablePending(
+                        JobStatus.PENDING, Instant.now(), config.batchSize()));
 
         int processed = 0;
         for (IngestJob job : pending) {
@@ -104,43 +113,48 @@ class IngestStage {
      * @return true if the job was completed or failed; false if deferred
      */
     private boolean processJob(IngestJob job) {
-        job.markInProgress();
-        ingestJobRepository.save(job);
-
-        Optional<ParseJob> parseJobOpt = parseJobRepository.findByFileId(job.getFileId());
-        if (parseJobOpt.isEmpty()) {
-            failJob(job, "Parse job not found for file");
-            return true;
-        }
-        ParseJob parseJob = parseJobOpt.get();
-
-        if (parseJob.getStatus() == JobStatus.FAILED) {
-            failJob(job, "Upstream parse job failed: "
-                    + (parseJob.getErrorMessage() != null
-                    ? parseJob.getErrorMessage() : "unknown error"));
-            return true;
-        }
-
-        // If parse is still in progress or pending, defer — revert to PENDING
-        // so the job is retried on the next tick (spec §3.9)
-        if (parseJob.getStatus() != JobStatus.COMPLETED) {
-            job.deferToPending();
+        // --- Short transaction 1: claim job, read parse state ---
+        record ParseState(JobStatus status, String errorMessage, String extractedText) {}
+        ParseState parseState = tx.execute(status -> {
+            job.markInProgress();
             ingestJobRepository.save(job);
+
+            Optional<ParseJob> parseJobOpt = parseJobRepository.findByFileId(job.getFileId());
+            if (parseJobOpt.isEmpty()) {
+                return new ParseState(null, "Parse job not found for file", null);
+            }
+            ParseJob pj = parseJobOpt.get();
+            return new ParseState(pj.getStatus(), pj.getErrorMessage(), pj.getExtractedText());
+        });
+
+        if (parseState == null || parseState.status() == null) {
+            failJob(job, parseState != null ? parseState.errorMessage() : "Parse job not found");
+            return true;
+        }
+        if (parseState.status() == JobStatus.FAILED) {
+            failJob(job, "Upstream parse job failed: "
+                    + (parseState.errorMessage() != null
+                    ? parseState.errorMessage() : "unknown error"));
+            return true;
+        }
+        if (parseState.status() != JobStatus.COMPLETED) {
+            tx.executeWithoutResult(s -> {
+                job.deferToPending();
+                ingestJobRepository.save(job);
+            });
             log.debug("Ingest deferred — parse not yet complete: fileId={}", job.getFileId());
             return false;
         }
 
-        String extractedText = parseJob.getExtractedText();
+        String extractedText = parseState.extractedText();
         if (extractedText == null || extractedText.isBlank()) {
             failJob(job, "No extracted text available");
             return true;
         }
 
-        // Resolve per-tenant chunking config
+        // Chunking — CPU-only, no DB, no network
         ResolvedChunkingConfig chunkConfig = chunkingConfigResolver.resolve(job.getTenantId());
         Chunker chunker = ChunkingConfigResolver.chunkerFor(chunkConfig.strategy());
-
-        // Chunk the text
         List<TextChunk> chunks = chunker.chunk(
                 extractedText, chunkConfig.chunkSize(), chunkConfig.chunkOverlap());
 
@@ -149,59 +163,64 @@ class IngestStage {
             return true;
         }
 
-        // Delete any existing chunks for this file (re-ingestion idempotency)
-        vectorIndex.afterFileChunksDeleted(job.getFileId());
-        documentChunkRepository.deleteAllByFileId(job.getFileId(), job.getTenantId());
-
-        // Encode chunks via embedding adapter (if configured)
+        // --- Embedding HTTP call — intentionally OUTSIDE any DB transaction ---
         List<float[]> embeddings = encodeChunks(chunks, job.getTenantId());
 
-        // Persist chunks in batch for performance
-        List<DocumentChunk> entities = new ArrayList<>(chunks.size());
-        for (int i = 0; i < chunks.size(); i++) {
-            TextChunk chunk = chunks.get(i);
-            DocumentChunk entity = new DocumentChunk(
-                    job.getTenantId(),
-                    job.getFileId(),
-                    job.getCorpusId(),
-                    job.getId(),
-                    chunk.index(),
-                    chunk.content(),
-                    chunk.charOffset(),
-                    chunk.charLength());
-
-            if (embeddings != null && i < embeddings.size() && embeddings.get(i) != null) {
-                float[] vec = embeddings.get(i);
-                if (vec.length != embeddingProperties.dimensions()) {
-                    log.warn("Embedding dimension mismatch: expected={}, actual={}, "
-                            + "chunkIndex={}. Skipping embedding for this chunk.",
-                            embeddingProperties.dimensions(), vec.length, i);
-                } else {
-                    entity.setEmbedding(VectorSerializer.serialize(vec));
-                }
-            }
-
-            entities.add(entity);
-        }
-        documentChunkRepository.saveAll(entities);
-
-        // Update the vector index with newly stored chunks
-        vectorIndex.afterChunksStored(entities);
-
-        // Mark job completed and advance file status
-        job.markCompleted();
-        ingestJobRepository.save(job);
-
-        fileUploadRepository.findById(job.getFileId()).ifPresent(file -> {
-            file.advanceIngestionStatus(FileIngestionStatus.INDEXED);
-            fileUploadRepository.save(file);
-        });
-
+        // Count how many chunks received embeddings
+        int totalChunks = chunks.size();
         int encoded = embeddings != null
                 ? (int) embeddings.stream().filter(Objects::nonNull).count() : 0;
-        log.info("Ingest completed: fileId={}, corpusId={}, strategy={}, chunks={}, encoded={}",
+        boolean embeddingAdapterConfigured = embeddingAdapterResolver.resolve(job.getTenantId()).isPresent();
+        boolean allEmbedded = embeddingAdapterConfigured && encoded == totalChunks;
+
+        // --- Short transaction 2: persist chunks and advance status ---
+        tx.executeWithoutResult(status -> {
+            vectorIndex.afterFileChunksDeleted(job.getFileId());
+            documentChunkRepository.deleteAllByFileId(job.getFileId(), job.getTenantId());
+
+            List<DocumentChunk> entities = new ArrayList<>(chunks.size());
+            for (int i = 0; i < chunks.size(); i++) {
+                TextChunk chunk = chunks.get(i);
+                DocumentChunk entity = new DocumentChunk(
+                        job.getTenantId(), job.getFileId(), job.getCorpusId(),
+                        job.getId(), chunk.index(), chunk.content(),
+                        chunk.charOffset(), chunk.charLength());
+
+                if (embeddings != null && i < embeddings.size() && embeddings.get(i) != null) {
+                    float[] vec = embeddings.get(i);
+                    if (vec.length != embeddingProperties.dimensions()) {
+                        log.warn("Embedding dimension mismatch: expected={}, actual={}, "
+                                + "chunkIndex={}. Skipping embedding for this chunk.",
+                                embeddingProperties.dimensions(), vec.length, i);
+                    } else {
+                        entity.setEmbedding(VectorSerializer.serialize(vec));
+                    }
+                }
+                entities.add(entity);
+            }
+            documentChunkRepository.saveAll(entities);
+            vectorIndex.afterChunksStored(entities);
+
+            job.markCompleted();
+            ingestJobRepository.save(job);
+
+            // File status reflects actual embedding result:
+            // INDEXED = all chunks have embeddings (full semantic + keyword search).
+            // PARTIALLY_INDEXED = chunks stored but some/all embeddings missing
+            //                     (keyword search works, semantic search degraded).
+            FileIngestionStatus targetStatus = allEmbedded
+                    ? FileIngestionStatus.INDEXED
+                    : FileIngestionStatus.PARTIALLY_INDEXED;
+
+            fileUploadRepository.findById(job.getFileId()).ifPresent(file -> {
+                file.advanceIngestionStatus(targetStatus);
+                fileUploadRepository.save(file);
+            });
+        });
+
+        log.info("Ingest completed: fileId={}, corpusId={}, strategy={}, chunks={}, encoded={}, status={}",
                 job.getFileId(), job.getCorpusId(), chunkConfig.strategy(),
-                chunks.size(), encoded);
+                totalChunks, encoded, allEmbedded ? "INDEXED" : "PARTIALLY_INDEXED");
         return true;
     }
 
@@ -256,8 +275,10 @@ class IngestStage {
     private void handleJobError(IngestJob job, Exception e) {
         String message = Objects.toString(e.getMessage(), e.getClass().getSimpleName());
         if (IngestionExceptions.isTransient(e) && job.getRetryCount() < config.maxRetries()) {
-            job.incrementRetryCount();
-            ingestJobRepository.save(job);
+            tx.executeWithoutResult(s -> {
+                job.incrementRetryCount();
+                ingestJobRepository.save(job);
+            });
             log.info("Transient ingest failure, scheduling retry {}/{} (next at {}): jobId={}, error={}",
                     job.getRetryCount(), config.maxRetries(), job.getNextRetryAt(),
                     job.getId(), message);
@@ -267,12 +288,14 @@ class IngestStage {
     }
 
     private void failJob(IngestJob job, String reason) {
-        job.markFailed(reason);
-        ingestJobRepository.save(job);
+        tx.executeWithoutResult(status -> {
+            job.markFailed(reason);
+            ingestJobRepository.save(job);
 
-        fileUploadRepository.findById(job.getFileId()).ifPresent(file -> {
-            file.markIngestionFailed();
-            fileUploadRepository.save(file);
+            fileUploadRepository.findById(job.getFileId()).ifPresent(file -> {
+                file.markIngestionFailed();
+                fileUploadRepository.save(file);
+            });
         });
 
         log.warn("Ingest job failed: jobId={}, fileId={}, reason={}",

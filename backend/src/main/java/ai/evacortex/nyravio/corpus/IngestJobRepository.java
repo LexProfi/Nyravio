@@ -30,11 +30,26 @@ public interface IngestJobRepository extends JpaRepository<IngestJob, String> {
 
     List<IngestJob> findByStatusOrderByCreatedAtAsc(JobStatus status, Pageable pageable);
 
+    /**
+     * Atomically claims a batch of retryable pending jobs using
+     * {@code FOR UPDATE SKIP LOCKED}, preventing duplicate processing
+     * when multiple scheduler instances or threads run concurrently.
+     */
+    @Query(value = "SELECT * FROM ingest_jobs WHERE status = :#{#status.name()} "
+            + "AND (next_retry_at IS NULL OR next_retry_at <= :now) "
+            + "ORDER BY created_at ASC "
+            + "LIMIT :limit "
+            + "FOR UPDATE SKIP LOCKED",
+            nativeQuery = true)
+    List<IngestJob> findRetryablePending(@Param("status") JobStatus status,
+                                          @Param("now") Instant now,
+                                          @Param("limit") int limit);
+
     @Query("SELECT i FROM IngestJob i WHERE i.status = :status "
             + "AND (i.nextRetryAt IS NULL OR i.nextRetryAt <= :now) "
             + "ORDER BY i.createdAt ASC")
-    List<IngestJob> findRetryablePending(@Param("status") JobStatus status,
-                                          @Param("now") Instant now, Pageable pageable);
+    List<IngestJob> findRetryablePendingUnlocked(@Param("status") JobStatus status,
+                                                   @Param("now") Instant now, Pageable pageable);
 
     List<IngestJob> findByStatusAndStartedAtBefore(JobStatus status, Instant before);
 

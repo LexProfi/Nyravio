@@ -469,6 +469,8 @@ public class ToolLoopOrchestrator {
                                 s.content();
                         case ToolCallResult.Failure f ->
                                 "Error: " + f.errorMessage();
+                        case ToolCallResult.Denied d ->
+                                "Denied: " + d.reason();
                         case ToolCallResult.SideEffectAck a ->
                                 "Action dispatched";
                         case ToolCallResult.ApprovalPending ap ->
@@ -501,6 +503,8 @@ public class ToolLoopOrchestrator {
                 case ToolCallResult.Success s -> s.content();
                 case ToolCallResult.Failure f ->
                         "Error: " + f.errorMessage();
+                case ToolCallResult.Denied d ->
+                        "Denied: " + d.reason();
                 case ToolCallResult.SideEffectAck a ->
                         "Action dispatched";
                 case ToolCallResult.ApprovalPending ap ->

@@ -179,8 +179,8 @@ class RetrievedKnowledgeProviderTest {
         assertThat(block.confidence()).isEqualTo(0.85);
 
         assertThat(block.messages()).hasSize(2);
-        assertThat(block.messages().get(0).role()).isEqualTo(LlmRole.USER);
-        assertThat(block.messages().get(1).role()).isEqualTo(LlmRole.USER);
+        assertThat(block.messages().get(0).role()).isEqualTo(LlmRole.SYSTEM);
+        assertThat(block.messages().get(1).role()).isEqualTo(LlmRole.SYSTEM);
 
         String instruction = block.messages().get(0).content();
         assertThat(instruction).contains("Engineering Wiki");

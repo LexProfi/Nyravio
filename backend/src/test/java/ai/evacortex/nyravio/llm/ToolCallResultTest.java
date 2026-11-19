@@ -54,29 +54,41 @@ class ToolCallResultTest {
     void exhaustiveSwitchCoversAll() {
         ToolCallResult success = new ToolCallResult.Success("c1", "fn", "ok");
         ToolCallResult failure = new ToolCallResult.Failure("c2", "fn2", "bad");
+        ToolCallResult denied = new ToolCallResult.Denied("c4", "fn4", "policy");
         ToolCallResult sideEffect = new ToolCallResult.SideEffectAck("c3", "fn3");
 
         String successLabel = switch (success) {
             case ToolCallResult.Success s -> "success";
             case ToolCallResult.Failure f -> "failure";
+            case ToolCallResult.Denied d -> "denied";
             case ToolCallResult.SideEffectAck a -> "side_effect";
             case ToolCallResult.ApprovalPending ap -> "approval_pending";
         };
         String failureLabel = switch (failure) {
             case ToolCallResult.Success s -> "success";
             case ToolCallResult.Failure f -> "failure";
+            case ToolCallResult.Denied d -> "denied";
+            case ToolCallResult.SideEffectAck a -> "side_effect";
+            case ToolCallResult.ApprovalPending ap -> "approval_pending";
+        };
+        String deniedLabel = switch (denied) {
+            case ToolCallResult.Success s -> "success";
+            case ToolCallResult.Failure f -> "failure";
+            case ToolCallResult.Denied d -> "denied";
             case ToolCallResult.SideEffectAck a -> "side_effect";
             case ToolCallResult.ApprovalPending ap -> "approval_pending";
         };
         String sideEffectLabel = switch (sideEffect) {
             case ToolCallResult.Success s -> "success";
             case ToolCallResult.Failure f -> "failure";
+            case ToolCallResult.Denied d -> "denied";
             case ToolCallResult.SideEffectAck a -> "side_effect";
             case ToolCallResult.ApprovalPending ap -> "approval_pending";
         };
 
         assertThat(successLabel).isEqualTo("success");
         assertThat(failureLabel).isEqualTo("failure");
+        assertThat(deniedLabel).isEqualTo("denied");
         assertThat(sideEffectLabel).isEqualTo("side_effect");
     }
 

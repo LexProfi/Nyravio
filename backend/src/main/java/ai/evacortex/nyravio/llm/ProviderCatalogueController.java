@@ -137,14 +137,14 @@ public class ProviderCatalogueController {
         }
 
         ProviderConnection existing = catalogue.get(pos);
-        // null = keep existing, "" = clear, non-empty = new value
-        String credential = body.credential() == null
-                ? existing.credential()
-                : body.credential();
-        // null = keep existing, non-null (including empty map) = full replacement
-        Map<String, String> customHeaders = body.customHeaders() != null
-                ? body.customHeaders()
-                : existing.customHeaders();
+        // null = keep existing, "" = clear, non-empty = new value.
+        // A masked hint (e.g. "****abcd") echoed back by the UI must be
+        // treated as "keep existing" — never store a mask as a real credential.
+        String credential = resolveCredentialUpdate(body.credential(), existing.credential());
+        // null = keep existing, non-null (including empty map) = full replacement.
+        // Same mask rule applies to header values.
+        Map<String, String> customHeaders = resolveHeadersUpdate(
+                body.customHeaders(), existing.customHeaders());
 
         ProviderConnection updated = new ProviderConnection(
                 body.providerType(),
@@ -269,6 +269,46 @@ public class ProviderCatalogueController {
                 body.customHeaders(),
                 body.timeouts()
         );
+    }
+
+    private static final String MASK_PREFIX = "****";
+
+    /**
+     * Determines the credential to persist on update.
+     * {@code null} → keep existing, {@code ""} → clear,
+     * masked hint (starts with "****") → keep existing,
+     * anything else → new real value.
+     */
+    private static String resolveCredentialUpdate(String submitted, String existing) {
+        if (submitted == null) {
+            return existing;
+        }
+        if (submitted.startsWith(MASK_PREFIX)) {
+            return existing;
+        }
+        return submitted;
+    }
+
+    /**
+     * Applies the same mask-aware rule to custom header values.
+     * A {@code null} map means "keep existing headers".
+     */
+    private static Map<String, String> resolveHeadersUpdate(
+            Map<String, String> submitted, Map<String, String> existing) {
+        if (submitted == null) {
+            return existing;
+        }
+        if (existing == null || existing.isEmpty()) {
+            return submitted;
+        }
+        Map<String, String> resolved = new java.util.LinkedHashMap<>(submitted);
+        resolved.replaceAll((key, value) -> {
+            if (value != null && value.startsWith(MASK_PREFIX)) {
+                return existing.getOrDefault(key, value);
+            }
+            return value;
+        });
+        return resolved;
     }
 
     private static TokenClaims requireClaims(HttpServletRequest request) {

@@ -243,6 +243,23 @@ public class ThreadService {
     }
 
     /**
+     * Resolves a shared thread by its globally unique share token without
+     * requiring a client-supplied tenant hint.  The tenant identity is derived
+     * from the thread itself — safe for anonymous public access in multi-tenant
+     * deployments where the caller cannot provide {@code X-Tenant-Id}.
+     */
+    @Transactional(readOnly = true)
+    public ChatThread getThreadByShareIdPublic(String shareId) {
+        ChatThread thread = threadRepository.findByShareId(shareId)
+                .orElseThrow(ThreadNotFoundException::new);
+        if (thread.getShareExpiresAt() != null
+                && Instant.now().isAfter(thread.getShareExpiresAt())) {
+            throw new ThreadNotFoundException();
+        }
+        return thread;
+    }
+
+    /**
      * Defense-in-depth check: verifies a thread belongs to the given tenant.
      * Throws ThreadNotFoundException if the thread does not exist or belongs
      * to a different tenant.

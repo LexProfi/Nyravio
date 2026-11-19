@@ -56,7 +56,8 @@ public class TenantFilter extends OncePerRequestFilter {
                 || path.equals("/api/auth/login")
                 || path.equals("/api/auth/refresh")
                 || path.equals("/api/setup")
-                || path.equals("/api/setup/status");
+                || path.equals("/api/setup/status")
+                || path.startsWith("/api/shared/");
     }
 
     @Override

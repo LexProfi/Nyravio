@@ -185,9 +185,25 @@ async function update(
 		// An operation is already in progress — accumulate this partial into
 		// the queue instead of firing a concurrent PUT. Keep the earliest
 		// rollback snapshot so failure restores the true pre-mutation state.
-		// If a reset is already queued, it supersedes — don't apply optimistic
-		// and don't queue, because the reset will overwrite everything.
-		if (queuedOp?.type === 'reset') return;
+		if (queuedOp?.type === 'reset') {
+			// A reset is queued but the user is already making new changes on
+			// top of the default state. Convert the reset to a full-state put
+			// that sends every field (defaults + partial). The backend treats
+			// each present field as an explicit set, so null values clear the
+			// field — equivalent to DELETE then PUT-partial in one request.
+			applyPartial(preferences, partial as Record<string, unknown>);
+			const fullState: Record<string, unknown> = {
+				...(DEFAULT_PREFERENCES as unknown as Record<string, unknown>),
+				...(partial as Record<string, unknown>)
+			};
+			delete fullState.maxCustomInstructionsLength;
+			queuedOp = {
+				type: 'put',
+				partial: fullState,
+				rollback: queuedOp.rollback
+			};
+			return;
+		}
 		const rollback = { ...preferences };
 		applyPartial(preferences, partial as Record<string, unknown>);
 		queuedOp = {

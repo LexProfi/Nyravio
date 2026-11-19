@@ -113,17 +113,18 @@ public class SetupController {
     }
 
     private boolean isSetupAccessAllowed(HttpServletRequest httpRequest) {
-        // Setup token takes priority — recommended for Docker/reverse-proxy.
-        // Constant-time comparison prevents timing attacks on the token.
+        // When a setup token is configured it is the ONLY accepted credential.
+        // Network allowlist alone must not substitute for a mandatory token —
+        // otherwise a misconfigured reverse-proxy or shared Docker network
+        // silently bypasses the token requirement.
         if (setupToken != null && !setupToken.isBlank()) {
             String presentedToken = httpRequest.getHeader(SETUP_TOKEN_HEADER);
-            if (presentedToken != null
+            return presentedToken != null
                     && java.security.MessageDigest.isEqual(
                             setupToken.getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                            presentedToken.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
-                return true;
-            }
+                            presentedToken.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         }
+        // No token configured — fall back to network allowlist.
         return networkAllowlistChecker.isAllowed(httpRequest.getRemoteAddr());
     }
 

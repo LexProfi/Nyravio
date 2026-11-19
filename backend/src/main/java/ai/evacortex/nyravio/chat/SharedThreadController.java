@@ -25,6 +25,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.ResponseEntity;
@@ -36,6 +38,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/shared")
 public class SharedThreadController {
+
+    private static final Logger log = LoggerFactory.getLogger(SharedThreadController.class);
 
     private final ThreadService threadService;
     private final MessageService messageService;
@@ -62,8 +66,7 @@ public class SharedThreadController {
     public ResponseEntity<SharedThreadResponse> getSharedThread(
             @PathVariable String shareId, HttpServletRequest request) {
         rateLimiter.checkRate(request.getRemoteAddr());
-        String tenantId = TenantContext.require();
-        ChatThread thread = threadService.getThreadByShareId(tenantId, shareId);
+        ChatThread thread = resolveSharedThread(shareId);
         return ResponseEntity.ok(SharedThreadResponse.from(thread));
     }
 
@@ -72,8 +75,8 @@ public class SharedThreadController {
             @PathVariable String shareId, Pageable pageable,
             HttpServletRequest request) {
         rateLimiter.checkRate(request.getRemoteAddr());
-        String tenantId = TenantContext.require();
-        ChatThread thread = threadService.getThreadByShareId(tenantId, shareId);
+        ChatThread thread = resolveSharedThread(shareId);
+        String tenantId = thread.getTenantId();
 
         Page<ChatMessage> messagePage = messageService
                 .listSharedMessagesByThreadId(thread.getId(), tenantId, pageable);
@@ -135,5 +138,17 @@ public class SharedThreadController {
                             file.getContentType()));
         }
         return result;
+    }
+
+    /**
+     * Resolves the shared thread and sets {@link TenantContext} from the
+     * thread's own tenant identity.  This avoids depending on client-supplied
+     * {@code X-Tenant-Id} which anonymous callers cannot provide in
+     * multi-tenant deployments.
+     */
+    private ChatThread resolveSharedThread(String shareId) {
+        ChatThread thread = threadService.getThreadByShareIdPublic(shareId);
+        TenantContext.set(thread.getTenantId());
+        return thread;
     }
 }

@@ -24,7 +24,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Asynchronously embeds chat message content for semantic search.
@@ -53,8 +52,13 @@ public class MessageEmbeddingService {
         this.embeddingAdapterResolver = embeddingAdapterResolver;
     }
 
+    /**
+     * Embeds a new message asynchronously if no embedding is present yet.
+     * Uses tenant-scoped lookups and writes to prevent cross-tenant leaks.
+     * The external HTTP call to the embedding provider is performed outside
+     * the database transaction to avoid holding connections during network I/O.
+     */
     @Async
-    @Transactional
     public void embedAsync(String messageId, String tenantId) {
         try {
             Optional<EmbeddingAdapter> adapterOpt = embeddingAdapterResolver.resolve(tenantId);
@@ -62,7 +66,7 @@ public class MessageEmbeddingService {
                 return;
             }
 
-            Optional<ChatMessage> msgOpt = messageRepository.findById(messageId);
+            Optional<ChatMessage> msgOpt = messageRepository.findByIdAndTenantId(messageId, tenantId);
             if (msgOpt.isEmpty()) {
                 return;
             }
@@ -72,7 +76,7 @@ public class MessageEmbeddingService {
                 return;
             }
 
-            embedAndStore(msg, adapterOpt.get());
+            embedAndStore(msg, tenantId, adapterOpt.get());
         } catch (Exception e) {
             log.debug("Failed to embed message {}: {}", messageId, e.getMessage());
         }
@@ -80,10 +84,11 @@ public class MessageEmbeddingService {
 
     /**
      * Clears the existing embedding and re-computes it asynchronously.
-     * Called after message content is edited or patched.
+     * Called after message content is edited or patched.  Uses optimistic
+     * concurrency on {@code updatedAt} to prevent a stale embedding from
+     * overwriting a newer edit's embedding.
      */
     @Async
-    @Transactional
     public void reEmbedAsync(String messageId, String tenantId) {
         try {
             Optional<EmbeddingAdapter> adapterOpt = embeddingAdapterResolver.resolve(tenantId);
@@ -91,7 +96,7 @@ public class MessageEmbeddingService {
                 return;
             }
 
-            Optional<ChatMessage> msgOpt = messageRepository.findById(messageId);
+            Optional<ChatMessage> msgOpt = messageRepository.findByIdAndTenantId(messageId, tenantId);
             if (msgOpt.isEmpty()) {
                 return;
             }
@@ -100,22 +105,28 @@ public class MessageEmbeddingService {
 
             String content = msg.getContent();
             if (content == null || content.length() < MIN_CONTENT_LENGTH) {
-                messageRepository.updateEmbedding(messageId, null);
+                messageRepository.updateEmbeddingIfCurrent(
+                        messageId, tenantId, null, msg.getCreatedAt());
                 return;
             }
 
-            embedAndStore(msg, adapterOpt.get());
+            embedAndStore(msg, tenantId, adapterOpt.get());
         } catch (Exception e) {
             log.debug("Failed to re-embed message {}: {}", messageId, e.getMessage());
         }
     }
 
-    private void embedAndStore(ChatMessage msg, EmbeddingAdapter adapter) {
+    /**
+     * Encodes the message content (network I/O, not transactional) and then
+     * writes the result with an optimistic version guard on {@code updatedAt}.
+     */
+    private void embedAndStore(ChatMessage msg, String tenantId, EmbeddingAdapter adapter) {
         String content = msg.getContent();
         if (content == null || content.length() < MIN_CONTENT_LENGTH) {
             return;
         }
 
+        // Network I/O — intentionally outside any @Transactional boundary.
         float[] vector = adapter.encode(content);
         int expected = adapter.dimensions();
         if (vector.length != expected) {
@@ -125,7 +136,12 @@ public class MessageEmbeddingService {
             return;
         }
 
-        messageRepository.updateEmbedding(
-                msg.getId(), VectorSerializer.serialize(vector));
+        String serialized = VectorSerializer.serialize(vector);
+        int updated = messageRepository.updateEmbeddingIfCurrent(
+                msg.getId(), tenantId, serialized, msg.getCreatedAt());
+        if (updated == 0) {
+            log.debug("Embedding for message {} discarded — message was "
+                    + "edited or deleted since embedding started", msg.getId());
+        }
     }
 }

@@ -17,6 +17,9 @@ package ai.evacortex.nyravio.corpus;
 public enum FileIngestionStatus {
     UPLOADED,
     PROCESSING,
+    /** All chunks stored with embeddings — full semantic + keyword search. */
     INDEXED,
+    /** Chunks stored but some or all embeddings missing — keyword search only. */
+    PARTIALLY_INDEXED,
     FAILED
 }

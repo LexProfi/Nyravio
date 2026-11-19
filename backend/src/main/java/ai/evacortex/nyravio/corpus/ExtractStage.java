@@ -26,9 +26,8 @@ import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Component
 class ExtractStage {
@@ -46,23 +45,26 @@ class ExtractStage {
     private final FileStorageService fileStorageService;
     private final DocumentExtractorClient extractorClient;
     private final IngestionProperties config;
+    private final TransactionTemplate tx;
 
     ExtractStage(ParseJobRepository parseJobRepository,
                  FileUploadRepository fileUploadRepository,
                  FileStorageService fileStorageService,
                  DocumentExtractorClient extractorClient,
-                 IngestionProperties config) {
+                 IngestionProperties config,
+                 TransactionTemplate transactionTemplate) {
         this.parseJobRepository = parseJobRepository;
         this.fileUploadRepository = fileUploadRepository;
         this.fileStorageService = fileStorageService;
         this.extractorClient = extractorClient;
         this.config = config;
+        this.tx = transactionTemplate;
     }
 
-    @Transactional
     int processBatch() {
-        List<ParseJob> pending = parseJobRepository.findRetryablePending(
-                JobStatus.PENDING, Instant.now(), PageRequest.of(0, config.batchSize()));
+        List<ParseJob> pending = tx.execute(status ->
+                parseJobRepository.findRetryablePending(
+                        JobStatus.PENDING, Instant.now(), config.batchSize()));
 
         int processed = 0;
         for (ParseJob job : pending) {
@@ -81,15 +83,17 @@ class ExtractStage {
     }
 
     private void processJob(ParseJob job) {
-        job.markInProgress();
-        parseJobRepository.save(job);
+        // Short transaction 1: claim job, read file metadata
+        FileUpload file = tx.execute(status -> {
+            job.markInProgress();
+            parseJobRepository.save(job);
+            return fileUploadRepository.findById(job.getFileId()).orElse(null);
+        });
 
-        Optional<FileUpload> fileOpt = fileUploadRepository.findById(job.getFileId());
-        if (fileOpt.isEmpty()) {
+        if (file == null) {
             failJob(job, "File record not found");
             return;
         }
-        FileUpload file = fileOpt.get();
 
         if (isTextFile(file)) {
             extractText(job, file);
@@ -111,11 +115,13 @@ class ExtractStage {
             return;
         }
 
-        job.markCompleted(text);
-        parseJobRepository.save(job);
-
-        file.advanceIngestionStatus(FileIngestionStatus.PROCESSING);
-        fileUploadRepository.save(file);
+        // Short transaction 2: persist result
+        tx.executeWithoutResult(status -> {
+            job.markCompleted(text);
+            parseJobRepository.save(job);
+            file.advanceIngestionStatus(FileIngestionStatus.PROCESSING);
+            fileUploadRepository.save(file);
+        });
 
         log.debug("Text extraction completed: fileId={}, chars={}", file.getId(), text.length());
     }
@@ -127,6 +133,7 @@ class ExtractStage {
             return;
         }
 
+        // HTTP call to Tika — intentionally outside any DB transaction
         Optional<String> textOpt;
         try {
             textOpt = extractorClient.extract(
@@ -148,11 +155,13 @@ class ExtractStage {
             return;
         }
 
-        job.markCompleted(text);
-        parseJobRepository.save(job);
-
-        file.advanceIngestionStatus(FileIngestionStatus.PROCESSING);
-        fileUploadRepository.save(file);
+        // Short transaction 2: persist result
+        tx.executeWithoutResult(status -> {
+            job.markCompleted(text);
+            parseJobRepository.save(job);
+            file.advanceIngestionStatus(FileIngestionStatus.PROCESSING);
+            fileUploadRepository.save(file);
+        });
 
         log.debug("Binary extraction completed: fileId={}, chars={}", file.getId(), text.length());
     }
@@ -160,8 +169,10 @@ class ExtractStage {
     private void handleJobError(ParseJob job, Exception e) {
         String message = Objects.toString(e.getMessage(), e.getClass().getSimpleName());
         if (IngestionExceptions.isTransient(e) && job.getRetryCount() < config.maxRetries()) {
-            job.incrementRetryCount();
-            parseJobRepository.save(job);
+            tx.executeWithoutResult(s -> {
+                job.incrementRetryCount();
+                parseJobRepository.save(job);
+            });
             log.info("Transient parse failure, scheduling retry {}/{} (next at {}): jobId={}, error={}",
                     job.getRetryCount(), config.maxRetries(), job.getNextRetryAt(),
                     job.getId(), message);
@@ -171,12 +182,14 @@ class ExtractStage {
     }
 
     private void failJob(ParseJob job, String reason) {
-        job.markFailed(reason);
-        parseJobRepository.save(job);
+        tx.executeWithoutResult(status -> {
+            job.markFailed(reason);
+            parseJobRepository.save(job);
 
-        fileUploadRepository.findById(job.getFileId()).ifPresent(file -> {
-            file.markIngestionFailed();
-            fileUploadRepository.save(file);
+            fileUploadRepository.findById(job.getFileId()).ifPresent(file -> {
+                file.markIngestionFailed();
+                fileUploadRepository.save(file);
+            });
         });
 
         log.warn("Parse job failed: jobId={}, fileId={}, reason={}",

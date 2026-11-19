@@ -147,20 +147,17 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     || result instanceof ToolCallResult.SideEffectAck) {
                 state = ToolExecutionLedger.State.SUCCEEDED;
                 event = "DISPATCH_SUCCEEDED";
+            } else if (result instanceof ToolCallResult.Denied) {
+                state = ToolExecutionLedger.State.DENIED;
+                event = "DISPATCH_DENIED";
             } else {
                 String error = result instanceof ToolCallResult.Failure failure
                         ? failure.errorMessage() : "";
                 state = error.startsWith("UNKNOWN:")
                         ? ToolExecutionLedger.State.UNKNOWN
-                        : error.contains("denied") || error.contains("authorized")
-                            || error.contains("cancelled") || error.contains("expired")
-                            ? ToolExecutionLedger.State.DENIED
-                            : ToolExecutionLedger.State.FAILED;
-                event = switch (state) {
-                    case UNKNOWN -> "OUTCOME_UNDETERMINED";
-                    case DENIED -> "DISPATCH_DENIED";
-                    default -> "DISPATCH_FAILED";
-                };
+                        : ToolExecutionLedger.State.FAILED;
+                event = state == ToolExecutionLedger.State.UNKNOWN
+                        ? "OUTCOME_UNDETERMINED" : "DISPATCH_FAILED";
             }
             recordOutcomeSafely(context, call, state, event);
             return result;
@@ -191,14 +188,14 @@ public class DefaultToolDispatcher implements ToolDispatcher {
 
         if (context.executionControl() != null
                 && !context.executionControl().isActive()) {
-            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+            return CompletableFuture.completedFuture(new ToolCallResult.Denied(
                     call.toolCallId(), call.name(),
                     "Tool request has expired or been cancelled"));
         }
 
         if (context.allowedToolNames() != null
                 && !context.allowedToolNames().contains(call.name())) {
-            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+            return CompletableFuture.completedFuture(new ToolCallResult.Denied(
                     call.toolCallId(), call.name(),
                     "Tool is not authorized for the current model request"));
         }
@@ -258,7 +255,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
         SharedToolPolicy.Decision decision = sharedToolPolicy.decide(
                 context.tenantId(), context.userId(), parsed.serverPrefix());
         if (decision == SharedToolPolicy.Decision.DENY) {
-            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+            return CompletableFuture.completedFuture(new ToolCallResult.Denied(
                     call.toolCallId(), call.name(), "Shared tool access denied"));
         }
         if (decision == SharedToolPolicy.Decision.ALLOW) {
@@ -267,7 +264,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
         if (context.userId() == null || context.userId().isBlank()
                 || context.executionControl() != null
                 && !context.executionControl().isActive()) {
-            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+            return CompletableFuture.completedFuture(new ToolCallResult.Denied(
                     call.toolCallId(), call.name(),
                     "Shared tool approval is not available"));
         }
@@ -276,7 +273,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                 context.tenantId(), context.userId(), parsed.serverPrefix())
                 .orElse(null);
         if (expectedFingerprint == null) {
-            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+            return CompletableFuture.completedFuture(new ToolCallResult.Denied(
                     call.toolCallId(), call.name(),
                     "Shared MCP server is no longer authorized"));
         }
@@ -296,7 +293,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                             || context.executionControl() != null
                             && !context.executionControl().isActive()) {
                         return CompletableFuture.completedFuture(
-                                new ToolCallResult.Failure(
+                                new ToolCallResult.Denied(
                                         call.toolCallId(), call.name(),
                                         "Shared tool approval denied or cancelled"));
                     }
@@ -389,7 +386,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
 
         if (context.executionControl() != null
                 && !context.executionControl().isActive()) {
-            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+            return CompletableFuture.completedFuture(new ToolCallResult.Denied(
                     call.toolCallId(), call.name(),
                     "Tool request has expired or been cancelled"));
         }
@@ -399,7 +396,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     && !expectedFingerprint.equals(sharedToolPolicy.fingerprint(
                             context.tenantId(), context.userId(),
                             parsed.serverPrefix()).orElse(null))) {
-                return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                return CompletableFuture.completedFuture(new ToolCallResult.Denied(
                         call.toolCallId(), call.name(),
                         "Shared MCP authorization revoked before dispatch"));
             }
@@ -455,7 +452,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                 .orElse(null);
         if (executionLedger != null && fingerprint == null) {
             executionLedger.recordDenied(context, call, "PERSONAL_CONNECTION_REVOKED");
-            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+            return CompletableFuture.completedFuture(new ToolCallResult.Denied(
                     call.toolCallId(), call.name(), "Personal MCP connection is no longer authorized"));
         }
         TrustLevel effective = fingerprint != null
@@ -537,7 +534,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                             ? "Tool execution was rejected by user"
                             : "Tool execution was cancelled";
                     return CompletableFuture.completedFuture(
-                            new ToolCallResult.Failure(
+                            new ToolCallResult.Denied(
                                     call.toolCallId(), call.name(),
                                     msg));
                 });
@@ -577,7 +574,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
         }
         if (context.executionControl() != null
                 && !context.executionControl().isActive()) {
-            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+            return CompletableFuture.completedFuture(new ToolCallResult.Denied(
                     call.toolCallId(), call.name(),
                     "Tool request has expired or been cancelled"));
         }
@@ -620,7 +617,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
 
         if (context.executionControl() != null
                 && !context.executionControl().isActive()) {
-            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+            return CompletableFuture.completedFuture(new ToolCallResult.Denied(
                     call.toolCallId(), call.name(),
                     "Tool request has expired or been cancelled"));
         }
@@ -630,7 +627,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     && !expectedFingerprint.equals(personalToolRegistry.fingerprint(
                             context.tenantId(), context.userId(),
                             personalServerName).orElse(null))) {
-                return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                return CompletableFuture.completedFuture(new ToolCallResult.Denied(
                         call.toolCallId(), call.name(),
                         "Personal MCP connection authorization revoked"));
             }
@@ -730,7 +727,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     ? context.executionControl().reserveOperation(1) : null;
         } catch (RuntimeException budgetExceeded) {
             executionLedger.recordDenied(context, call, "RESOURCE_BUDGET");
-            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+            return CompletableFuture.completedFuture(new ToolCallResult.Denied(
                     call.toolCallId(), call.name(), "Tool execution resource budget exhausted"));
         }
         final ToolExecutionLedger.Reservation reservation;
@@ -747,7 +744,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     && !context.executionControl().isActive()) {
                 executionLedger.markCancelledBeforeDispatch(context, call, reservation);
                 if (permit != null) permit.close();
-                return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                return CompletableFuture.completedFuture(new ToolCallResult.Denied(
                         call.toolCallId(), call.name(), "Tool execution cancelled"));
             }
             if (!executionLedger.markStarted(context, call, reservation)) {

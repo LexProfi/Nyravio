@@ -37,7 +37,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.domain.PageRequest;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @ExtendWith(MockitoExtension.class)
 class IngestStageTest {
@@ -53,11 +53,23 @@ class IngestStageTest {
     @Mock private ChunkingConfigResolver chunkingConfigResolver;
     @Mock private EmbeddingAdapterResolver embeddingAdapterResolver;
     @Mock private VectorIndex vectorIndex;
+    @Mock private TransactionTemplate tx;
 
     private IngestStage stage;
 
+    @SuppressWarnings("unchecked")
     @BeforeEach
     void setUp() {
+        org.mockito.Mockito.lenient().when(tx.execute(any())).thenAnswer(inv -> {
+            org.springframework.transaction.support.TransactionCallback<?> cb = inv.getArgument(0);
+            return cb.doInTransaction(null);
+        });
+        org.mockito.Mockito.lenient().doAnswer(inv -> {
+            ((java.util.function.Consumer<org.springframework.transaction.TransactionStatus>)
+                    inv.getArgument(0)).accept(null);
+            return null;
+        }).when(tx).executeWithoutResult(any());
+
         IngestionProperties config = new IngestionProperties(
                 5000, 10000, 12000, 15000, 10, 30, 3, 3, 2000,
                 1500, 200, "sentences", 60, "auto", false, 10);
@@ -66,7 +78,7 @@ class IngestStageTest {
         stage = new IngestStage(ingestJobRepository, parseJobRepository,
                 fileUploadRepository, documentChunkRepository,
                 chunkingConfigResolver, embeddingAdapterResolver, vectorIndex,
-                config, embeddingProps);
+                config, embeddingProps, tx);
     }
 
     @Test
@@ -78,7 +90,7 @@ class IngestStageTest {
                 "doc.txt", "/path/doc.txt", 100L, "text/plain");
 
         when(ingestJobRepository.findRetryablePending(
-                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
+                eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
@@ -118,7 +130,7 @@ class IngestStageTest {
                 "doc.txt", "/path/doc.txt", 100L, "text/plain");
 
         when(ingestJobRepository.findRetryablePending(
-                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
+                eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
@@ -159,7 +171,7 @@ class IngestStageTest {
                 "doc.txt", "/path/doc.txt", 100L, "text/plain");
 
         when(ingestJobRepository.findRetryablePending(
-                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
+                eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
@@ -179,8 +191,9 @@ class IngestStageTest {
 
         ArgumentCaptor<FileUpload> fileCaptor = ArgumentCaptor.forClass(FileUpload.class);
         verify(fileUploadRepository).save(fileCaptor.capture());
+        // No embedding adapter configured → chunks stored without vectors → PARTIALLY_INDEXED
         assertThat(fileCaptor.getValue().getIngestionStatus())
-                .isEqualTo(FileIngestionStatus.INDEXED);
+                .isEqualTo(FileIngestionStatus.PARTIALLY_INDEXED);
     }
 
     @Test
@@ -190,7 +203,7 @@ class IngestStageTest {
         parseJob.markFailed("extraction error");
 
         when(ingestJobRepository.findRetryablePending(
-                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
+                eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
         when(ingestJobRepository.save(any(IngestJob.class)))
@@ -219,7 +232,7 @@ class IngestStageTest {
         parseJob.markCompleted("   ");
 
         when(ingestJobRepository.findRetryablePending(
-                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
+                eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
         when(ingestJobRepository.save(any(IngestJob.class)))
@@ -250,7 +263,7 @@ class IngestStageTest {
                 "doc.txt", "/path/doc.txt", 100L, "text/plain");
 
         when(ingestJobRepository.findRetryablePending(
-                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
+                eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
@@ -282,7 +295,7 @@ class IngestStageTest {
                 "doc.txt", "/path/doc.txt", 100L, "text/plain");
 
         when(ingestJobRepository.findRetryablePending(
-                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
+                eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
@@ -313,7 +326,7 @@ class IngestStageTest {
         IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
 
         when(ingestJobRepository.findRetryablePending(
-                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
+                eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.empty());
         when(ingestJobRepository.save(any(IngestJob.class)))
@@ -342,7 +355,7 @@ class IngestStageTest {
         parseJob.markInProgress(); // not yet completed
 
         when(ingestJobRepository.findRetryablePending(
-                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
+                eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
         when(ingestJobRepository.save(any(IngestJob.class)))
@@ -366,7 +379,7 @@ class IngestStageTest {
         // Parse job stays PENDING
 
         when(ingestJobRepository.findRetryablePending(
-                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
+                eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
         when(ingestJobRepository.save(any(IngestJob.class)))
@@ -395,7 +408,7 @@ class IngestStageTest {
         when(mockAdapter.encodeBatch(any())).thenReturn(List.of(mockVector));
 
         when(ingestJobRepository.findRetryablePending(
-                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
+                eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
@@ -433,7 +446,7 @@ class IngestStageTest {
                 "doc.txt", "/path/doc.txt", 100L, "text/plain");
 
         when(ingestJobRepository.findRetryablePending(
-                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
+                eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
@@ -485,7 +498,7 @@ class IngestStageTest {
         });
 
         when(ingestJobRepository.findRetryablePending(
-                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
+                eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
@@ -531,7 +544,7 @@ class IngestStageTest {
                 .thenThrow(new RuntimeException("Embedding service unavailable"));
 
         when(ingestJobRepository.findRetryablePending(
-                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
+                eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));

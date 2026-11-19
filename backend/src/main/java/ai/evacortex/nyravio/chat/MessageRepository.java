@@ -62,6 +62,8 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
             + "WHERE m.threadId = :threadId AND m.tenantId = :tenantId")
     int clearActiveGenerations(String threadId, String tenantId);
 
+    Optional<ChatMessage> findByIdAndTenantId(String id, String tenantId);
+
     /**
      * Targeted embedding update — avoids full JPA merge on a potentially
      * detached entity. Safe to call from async embedding threads.
@@ -70,6 +72,23 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
     @Query("UPDATE ChatMessage m SET m.embedding = :embedding WHERE m.id = :id")
     int updateEmbedding(@Param("id") String id,
                         @Param("embedding") String embedding);
+
+    /**
+     * Tenant-scoped embedding update that also checks the message was created
+     * at the expected time.  When a message is regenerated, the new message
+     * has a different ID.  When content is edited in place, the caller passes
+     * the {@code createdAt} it observed when it read the content.  If the row
+     * was replaced or removed in the meantime the update returns 0 and the
+     * stale embedding is harmlessly discarded.
+     */
+    @Modifying
+    @Query("UPDATE ChatMessage m SET m.embedding = :embedding "
+            + "WHERE m.id = :id AND m.tenantId = :tenantId "
+            + "AND m.createdAt = :expectedCreatedAt")
+    int updateEmbeddingIfCurrent(@Param("id") String id,
+                                  @Param("tenantId") String tenantId,
+                                  @Param("embedding") String embedding,
+                                  @Param("expectedCreatedAt") java.time.Instant expectedCreatedAt);
 
     /**
      * Cosine similarity search on message embeddings using pgvector.

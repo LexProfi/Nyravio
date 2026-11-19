@@ -35,7 +35,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.domain.PageRequest;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @ExtendWith(MockitoExtension.class)
 class ExtractStageTest {
@@ -47,16 +47,28 @@ class ExtractStageTest {
     @Mock private FileUploadRepository fileUploadRepository;
     @Mock private FileStorageService fileStorageService;
     @Mock private DocumentExtractorClient extractorClient;
+    @Mock private TransactionTemplate tx;
 
     private ExtractStage stage;
 
+    @SuppressWarnings("unchecked")
     @BeforeEach
     void setUp() {
+        org.mockito.Mockito.lenient().when(tx.execute(any())).thenAnswer(inv -> {
+            org.springframework.transaction.support.TransactionCallback<?> cb = inv.getArgument(0);
+            return cb.doInTransaction(null);
+        });
+        org.mockito.Mockito.lenient().doAnswer(inv -> {
+            ((java.util.function.Consumer<org.springframework.transaction.TransactionStatus>)
+                    inv.getArgument(0)).accept(null);
+            return null;
+        }).when(tx).executeWithoutResult(any());
+
         IngestionProperties config = new IngestionProperties(
                 5000, 10000, 12000, 15000, 10, 30, 3, 3, 2000,
                 1500, 200, "sentences", 60, "auto", false, 10);
         stage = new ExtractStage(parseJobRepository, fileUploadRepository,
-                fileStorageService, extractorClient, config);
+                fileStorageService, extractorClient, config, tx);
     }
 
     @Test
@@ -67,7 +79,7 @@ class ExtractStageTest {
         byte[] content = "Hello world — UTF-8 content".getBytes(StandardCharsets.UTF_8);
 
         when(parseJobRepository.findRetryablePending(
-                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
+                eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(fileStorageService.read("/path/notes.txt")).thenReturn(Optional.of(content));
@@ -103,7 +115,7 @@ class ExtractStageTest {
         byte[] content = new byte[]{0x25, 0x50, 0x44, 0x46}; // %PDF
 
         when(parseJobRepository.findRetryablePending(
-                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
+                eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(fileStorageService.read("/path/report.pdf")).thenReturn(Optional.of(content));
@@ -132,7 +144,7 @@ class ExtractStageTest {
                 "notes.txt", "/path/notes.txt", 100L, "text/plain");
 
         when(parseJobRepository.findRetryablePending(
-                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
+                eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(fileStorageService.read("/path/notes.txt")).thenReturn(Optional.empty());
@@ -159,7 +171,7 @@ class ExtractStageTest {
                 "empty.txt", "/path/empty.txt", 0L, "text/plain");
 
         when(parseJobRepository.findRetryablePending(
-                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
+                eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(fileStorageService.read("/path/empty.txt"))
@@ -195,7 +207,7 @@ class ExtractStageTest {
                 "notes.txt", "/path/notes.txt", 100L, "text/plain");
 
         when(parseJobRepository.findRetryablePending(
-                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
+                eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(fileStorageService.read("/path/notes.txt"))
@@ -226,7 +238,7 @@ class ExtractStageTest {
                 "notes.txt", "/path/notes.txt", 100L, "text/plain");
 
         when(parseJobRepository.findRetryablePending(
-                eq(JobStatus.PENDING), any(Instant.class), eq(PageRequest.of(0, 10))))
+                eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(fileStorageService.read("/path/notes.txt"))

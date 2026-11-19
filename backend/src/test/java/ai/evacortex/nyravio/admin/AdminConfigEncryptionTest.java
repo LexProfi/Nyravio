@@ -16,10 +16,7 @@ package ai.evacortex.nyravio.admin;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.when;
 
-import ai.evacortex.nyravio.identity.IdentityProperties;
 import ai.evacortex.nyravio.secret.SecretResolutionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,13 +31,12 @@ class AdminConfigEncryptionTest {
 
     private AdminConfigEncryption encryption;
 
+    private static final String TEST_ENCRYPTION_KEY =
+            "this-is-a-test-encryption-key-with-enough-length-for-testing-purposes";
+
     @BeforeEach
     void setUp() {
-        when(secretService.resolve(anyString()))
-                .thenReturn("this-is-a-test-signing-secret-with-enough-length-for-testing-purposes");
-        IdentityProperties props = new IdentityProperties(
-                "plain:test-secret", 900, 604_800, 12, 5, 15, 60, 300, 30, 5, 3, 100);
-        encryption = new AdminConfigEncryption(props, secretService, "");
+        encryption = new AdminConfigEncryption(secretService, TEST_ENCRYPTION_KEY);
     }
 
     @Test
@@ -119,31 +115,25 @@ class AdminConfigEncryptionTest {
     }
 
     @Test
-    void dedicatedKeyProducesDifferentEncryption() {
-        // Raw key (no scheme prefix) is used directly — no secretService.resolve() call
-        String dedicatedKey = "a-dedicated-encryption-key-that-is-at-least-32-characters-long";
-        IdentityProperties props = new IdentityProperties(
-                "plain:test-secret", 900, 604_800, 12, 5, 15, 60, 300, 30, 5, 3, 100);
-        var dedicated = new AdminConfigEncryption(props, secretService, dedicatedKey);
+    void differentKeyProducesDifferentEncryption() {
+        String otherKey = "a-different-encryption-key-that-is-at-least-32-characters-long";
+        var other = new AdminConfigEncryption(secretService, otherKey);
 
         String plaintext = "test-secret-value";
         String encDefault = encryption.encrypt(plaintext);
-        String encDedicated = dedicated.encrypt(plaintext);
+        String encOther = other.encrypt(plaintext);
 
         // Both decrypt correctly with their own key
         assertThat(encryption.decrypt(encDefault)).isEqualTo(plaintext);
-        assertThat(dedicated.decrypt(encDedicated)).isEqualTo(plaintext);
+        assertThat(other.decrypt(encOther)).isEqualTo(plaintext);
 
         // Cross-decryption fails (different derived keys)
-        assertThatThrownBy(() -> dedicated.decrypt(encDefault)).isInstanceOf(Exception.class);
+        assertThatThrownBy(() -> other.decrypt(encDefault)).isInstanceOf(Exception.class);
     }
 
     @Test
-    void dedicatedKeyRejectsShortKey() {
-        // Raw key (no scheme prefix) is used directly — no secretService.resolve() call
-        IdentityProperties props = new IdentityProperties(
-                "plain:test-secret", 900, 604_800, 12, 5, 15, 60, 300, 30, 5, 3, 100);
-        assertThatThrownBy(() -> new AdminConfigEncryption(props, secretService, "short"))
+    void rejectsShortKey() {
+        assertThatThrownBy(() -> new AdminConfigEncryption(secretService, "short"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("at least 32");
     }

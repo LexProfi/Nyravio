@@ -27,9 +27,9 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.event.TransactionalEventListener;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -93,7 +93,7 @@ public class ProviderCatalogueService {
         return result;
     }
 
-    @EventListener
+    @TransactionalEventListener
     public void onConfigUpdated(ConfigUpdatedEvent event) {
         if (CONFIG_KEY.equals(event.getConfigKey())) {
             catalogueCache.remove(event.getTenantId());
@@ -130,10 +130,10 @@ public class ProviderCatalogueService {
                 .toList();
         ArrayNode arrayNode = objectMapper.valueToTree(encrypted);
         adminConfigService.write(CONFIG_KEY, arrayNode, updatedBy);
-        String tenantId = TenantContext.get();
-        if (tenantId != null) {
-            catalogueCache.remove(tenantId);
-        }
+        // Cache invalidation is handled by onConfigUpdated after the
+        // transaction commits — no manual removal here to avoid a race
+        // where another thread re-populates the cache with stale data
+        // between the remove and the commit.
     }
 
     @Transactional(readOnly = true)

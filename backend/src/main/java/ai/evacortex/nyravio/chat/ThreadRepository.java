@@ -48,6 +48,9 @@ public interface ThreadRepository extends JpaRepository<ChatThread, String> {
 
     Optional<ChatThread> findByShareIdAndTenantId(String shareId, String tenantId);
 
+    /** Resolve a shared thread by its globally unique share token (no tenant hint required). */
+    Optional<ChatThread> findByShareId(String shareId);
+
     List<ChatThread> findAllByIdInAndTenantIdAndOwnerId(
             Collection<String> ids, String tenantId, String ownerId);
 }
