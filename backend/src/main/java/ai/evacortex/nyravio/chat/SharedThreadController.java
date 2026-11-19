@@ -15,7 +15,12 @@
 package ai.evacortex.nyravio.chat;
 
 import ai.evacortex.nyravio.tenant.TenantContext;
+import ai.evacortex.nyravio.upload.FileUpload;
+import ai.evacortex.nyravio.upload.FileUploadRepository;
+import ai.evacortex.nyravio.upload.FileUploadStatus;
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -35,15 +40,21 @@ public class SharedThreadController {
     private final ThreadService threadService;
     private final MessageService messageService;
     private final ReactionService reactionService;
+    private final MessageAttachmentRepository attachmentRepository;
+    private final FileUploadRepository fileUploadRepository;
     private final SharedEndpointRateLimiter rateLimiter;
 
     public SharedThreadController(ThreadService threadService,
                                   MessageService messageService,
                                   ReactionService reactionService,
+                                  MessageAttachmentRepository attachmentRepository,
+                                  FileUploadRepository fileUploadRepository,
                                   SharedEndpointRateLimiter rateLimiter) {
         this.threadService = threadService;
         this.messageService = messageService;
         this.reactionService = reactionService;
+        this.attachmentRepository = attachmentRepository;
+        this.fileUploadRepository = fileUploadRepository;
         this.rateLimiter = rateLimiter;
     }
 
@@ -67,17 +78,62 @@ public class SharedThreadController {
         Page<ChatMessage> messagePage = messageService
                 .listSharedMessagesByThreadId(thread.getId(), tenantId, pageable);
 
-        Set<String> messageIds = messagePage.getContent().stream()
+        List<ChatMessage> messages = messagePage.getContent();
+        Set<String> messageIds = messages.stream()
                 .map(ChatMessage::getId)
                 .collect(Collectors.toSet());
 
         Map<String, List<ReactionResponse>> reactionsByMessage =
                 reactionService.batchLoadReactions(messageIds);
 
+        Map<String, List<AttachmentInfo>> attachmentsByMessage =
+                buildAttachmentMap(messages, tenantId);
+
         Page<SharedMessageResponse> page = messagePage.map(m ->
                 SharedMessageResponse.from(m,
+                        attachmentsByMessage.getOrDefault(m.getId(), List.of()),
                         reactionsByMessage.getOrDefault(m.getId(), List.of()),
                         null));
         return ResponseEntity.ok(page);
+    }
+
+    private Map<String, List<AttachmentInfo>> buildAttachmentMap(
+            List<ChatMessage> messages, String tenantId) {
+        if (messages.isEmpty()) {
+            return Map.of();
+        }
+        Set<String> messageIds = messages.stream()
+                .map(ChatMessage::getId)
+                .collect(Collectors.toSet());
+
+        List<MessageAttachment> allAttachments =
+                attachmentRepository.findAllByIdMessageIdInOrderByDisplayOrderAsc(messageIds);
+        if (allAttachments.isEmpty()) {
+            return Map.of();
+        }
+
+        Set<String> fileIds = allAttachments.stream()
+                .map(MessageAttachment::getFileId)
+                .collect(Collectors.toSet());
+        Map<String, FileUpload> filesById = fileUploadRepository
+                .findAllByIdInAndTenantIdAndStatus(fileIds, tenantId,
+                        FileUploadStatus.READY)
+                .stream()
+                .collect(Collectors.toMap(FileUpload::getId, f -> f,
+                        (a, b) -> a));
+
+        Map<String, List<AttachmentInfo>> result = new HashMap<>();
+        for (MessageAttachment ma : allAttachments) {
+            FileUpload file = filesById.get(ma.getFileId());
+            if (file == null) continue;
+            result.computeIfAbsent(ma.getMessageId(),
+                            k -> new ArrayList<>())
+                    .add(new AttachmentInfo(
+                            file.getId(),
+                            file.getOriginalFilename(),
+                            file.getFileSize(),
+                            file.getContentType()));
+        }
+        return result;
     }
 }

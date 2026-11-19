@@ -28,6 +28,7 @@ public record SharedThreadResponse(
         boolean pinned,
         boolean archived,
         String shareId,
+        Instant shareExpiresAt,
         Instant createdAt,
         Instant updatedAt
 ) {
@@ -39,6 +40,7 @@ public record SharedThreadResponse(
                 thread.isPinned(),
                 thread.isArchived(),
                 thread.getShareId(),
+                thread.getShareExpiresAt(),
                 thread.getCreatedAt(),
                 thread.getUpdatedAt());
     }

@@ -40,6 +40,7 @@ public record SharedMessageResponse(
         FeedbackResponse feedback
 ) {
     public static SharedMessageResponse from(ChatMessage message,
+                                              List<AttachmentInfo> attachmentList,
                                               List<ReactionResponse> reactions,
                                               FeedbackResponse feedback) {
         return new SharedMessageResponse(
@@ -55,7 +56,7 @@ public record SharedMessageResponse(
                 message.isEdited(),
                 message.getEditCount(),
                 message.getCreatedAt(),
-                List.of(),
+                attachmentList != null ? attachmentList : List.of(),
                 reactions,
                 feedback);
     }

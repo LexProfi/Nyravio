@@ -19,6 +19,7 @@ import ai.evacortex.nyravio.task.BackgroundTaskService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Map;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -188,13 +189,17 @@ public class ThreadController {
 
     @PostMapping("/{threadId}/share")
     public ResponseEntity<Map<String, String>> share(
-            @PathVariable String threadId, HttpServletRequest request) {
+            @PathVariable String threadId,
+            @RequestParam(name = "expiresInHours", required = false) Integer expiresInHours,
+            HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
+        Duration expiration = expiresInHours != null && expiresInHours > 0
+                ? Duration.ofHours(expiresInHours) : null;
         String shareId = threadService.generateShareId(
-                claims.tenantId(), claims.subject(), threadId);
+                claims.tenantId(), claims.subject(), threadId, expiration);
         return ResponseEntity.ok(Map.of("shareId", shareId));
     }
 

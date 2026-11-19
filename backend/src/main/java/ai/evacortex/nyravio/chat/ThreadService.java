@@ -21,6 +21,8 @@ import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.project.ProjectAccessPolicy;
 import ai.evacortex.nyravio.error.ForbiddenOperationException;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -182,12 +184,19 @@ public class ThreadService {
 
     @Transactional
     public String generateShareId(String tenantId, String ownerId, String threadId) {
+        return generateShareId(tenantId, ownerId, threadId, null);
+    }
+
+    @Transactional
+    public String generateShareId(String tenantId, String ownerId, String threadId,
+                                  Duration expiresIn) {
         ChatThread thread = threadRepository.findByIdAndTenantIdAndOwnerId(
                         threadId, tenantId, ownerId)
                 .orElseThrow(ThreadNotFoundException::new);
 
         String shareId = UUID.randomUUID().toString();
         thread.setShareId(shareId);
+        thread.setShareExpiresAt(expiresIn != null ? Instant.now().plus(expiresIn) : null);
         threadRepository.save(thread);
 
         auditService.record(AuditEntry.builder(tenantId, AuditAction.THREAD_SHARED,
@@ -209,6 +218,7 @@ public class ThreadService {
                 .orElseThrow(ThreadNotFoundException::new);
 
         thread.setShareId(null);
+        thread.setShareExpiresAt(null);
         threadRepository.save(thread);
 
         auditService.record(AuditEntry.builder(tenantId,
@@ -223,8 +233,13 @@ public class ThreadService {
 
     @Transactional(readOnly = true)
     public ChatThread getThreadByShareId(String tenantId, String shareId) {
-        return threadRepository.findByShareIdAndTenantId(shareId, tenantId)
+        ChatThread thread = threadRepository.findByShareIdAndTenantId(shareId, tenantId)
                 .orElseThrow(ThreadNotFoundException::new);
+        if (thread.getShareExpiresAt() != null
+                && Instant.now().isAfter(thread.getShareExpiresAt())) {
+            throw new ThreadNotFoundException();
+        }
+        return thread;
     }
 
     /**
