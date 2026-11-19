@@ -559,6 +559,186 @@ class ProviderCatalogueControllerTest {
                 .andExpect(jsonPath("$.credentialHint").doesNotExist());
     }
 
+    // --- Idempotency and round-trip ---
+
+    @Test
+    void saveTwiceWithSamePayloadIsIdempotent() throws Exception {
+        String token = loginAndGetAccessToken("admin-llm@example.com", "password123A");
+
+        String body = createConnectionJson();
+
+        mockMvc.perform(post("/api/admin/llm-providers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.connectionIndex").value(0));
+
+        // Second save via update with identical payload (credential=null to keep)
+        mockMvc.perform(put("/api/admin/llm-providers/0")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "providerType": "OPENAI_COMPATIBLE",
+                                    "baseUrl": "https://api.openai.com",
+                                    "authStrategy": "BEARER_TOKEN",
+                                    "enabled": true,
+                                    "tags": ["production"]
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.connectionIndex").value(0))
+                .andExpect(jsonPath("$.providerType").value("OPENAI_COMPATIBLE"))
+                .andExpect(jsonPath("$.baseUrl").value("https://api.openai.com"))
+                .andExpect(jsonPath("$.credentialHint").value("****key1"))
+                .andExpect(jsonPath("$.enabled").value(true));
+    }
+
+    @Test
+    void toggleEnabledPreservesCredentialAndHeaders() throws Exception {
+        String token = loginAndGetAccessToken("admin-llm@example.com", "password123A");
+
+        // Create with credential and headers
+        mockMvc.perform(post("/api/admin/llm-providers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "providerType": "OPENAI_COMPATIBLE",
+                                    "baseUrl": "https://api.openai.com",
+                                    "credential": "sk-test-api-key1",
+                                    "authStrategy": "BEARER_TOKEN",
+                                    "enabled": true,
+                                    "customHeaders": {"X-Org": "org-123"}
+                                }
+                                """))
+                .andExpect(status().isCreated());
+
+        // Disable — no credential or headers in payload
+        mockMvc.perform(put("/api/admin/llm-providers/0")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "providerType": "OPENAI_COMPATIBLE",
+                                    "baseUrl": "https://api.openai.com",
+                                    "authStrategy": "BEARER_TOKEN",
+                                    "enabled": false
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(false))
+                .andExpect(jsonPath("$.credentialHint").value("****key1"))
+                .andExpect(jsonPath("$.customHeaders.X-Org").exists());
+
+        // Re-enable
+        mockMvc.perform(put("/api/admin/llm-providers/0")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "providerType": "OPENAI_COMPATIBLE",
+                                    "baseUrl": "https://api.openai.com",
+                                    "authStrategy": "BEARER_TOKEN",
+                                    "enabled": true
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(true))
+                .andExpect(jsonPath("$.credentialHint").value("****key1"))
+                .andExpect(jsonPath("$.customHeaders.X-Org").exists());
+    }
+
+    @Test
+    void headerValuesMaskedInListResponse() throws Exception {
+        String token = loginAndGetAccessToken("admin-llm@example.com", "password123A");
+
+        mockMvc.perform(post("/api/admin/llm-providers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "providerType": "OPENAI_COMPATIBLE",
+                                    "baseUrl": "https://api.openai.com",
+                                    "credential": "sk-test-api-key1",
+                                    "authStrategy": "BEARER_TOKEN",
+                                    "enabled": true,
+                                    "customHeaders": {"Authorization": "Bearer secret-token-value"}
+                                }
+                                """))
+                .andExpect(status().isCreated());
+
+        // List should return masked header values, not raw secrets
+        MvcResult listResult = mockMvc.perform(get("/api/admin/llm-providers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].customHeaders.Authorization").exists())
+                .andReturn();
+
+        String listBody = listResult.getResponse().getContentAsString();
+        JsonNode list = objectMapper.readTree(listBody);
+        String headerValue = list.get(0).path("customHeaders").path("Authorization").stringValue();
+        // The raw secret must NOT appear in the response
+        org.assertj.core.api.Assertions.assertThat(headerValue)
+                .isNotEqualTo("Bearer secret-token-value");
+    }
+
+    @Test
+    void reopenEditRoundTripPreservesAllFields() throws Exception {
+        String token = loginAndGetAccessToken("admin-llm@example.com", "password123A");
+
+        // Create
+        mockMvc.perform(post("/api/admin/llm-providers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "providerType": "OPENAI_COMPATIBLE",
+                                    "baseUrl": "https://api.openai.com",
+                                    "credential": "sk-test-api-key1",
+                                    "authStrategy": "BEARER_TOKEN",
+                                    "enabled": true,
+                                    "customHeaders": {"X-Custom": "value1"},
+                                    "tags": ["production"]
+                                }
+                                """))
+                .andExpect(status().isCreated());
+
+        // Read (simulating "reopen edit dialog")
+        MvcResult readResult = mockMvc.perform(get("/api/admin/llm-providers/0")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        JsonNode readJson = objectMapper.readTree(readResult.getResponse().getContentAsString());
+
+        // Verify all expected fields are present
+        org.assertj.core.api.Assertions.assertThat(readJson.path("connectionIndex").intValue()).isZero();
+        org.assertj.core.api.Assertions.assertThat(readJson.path("providerType").stringValue()).isEqualTo("OPENAI_COMPATIBLE");
+        org.assertj.core.api.Assertions.assertThat(readJson.path("baseUrl").stringValue()).isEqualTo("https://api.openai.com");
+        org.assertj.core.api.Assertions.assertThat(readJson.path("credentialHint").stringValue()).isEqualTo("****key1");
+        org.assertj.core.api.Assertions.assertThat(readJson.path("enabled").booleanValue()).isTrue();
+        org.assertj.core.api.Assertions.assertThat(readJson.path("customHeaders").path("X-Custom").isMissingNode()).isFalse();
+
+        // Save again without changes (null credential = keep)
+        mockMvc.perform(put("/api/admin/llm-providers/0")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "providerType": "OPENAI_COMPATIBLE",
+                                    "baseUrl": "https://api.openai.com",
+                                    "authStrategy": "BEARER_TOKEN",
+                                    "enabled": true,
+                                    "tags": ["production"]
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.credentialHint").value("****key1"))
+                .andExpect(jsonPath("$.customHeaders.X-Custom").exists());
+    }
+
     // --- Helpers ---
 
     private String createConnectionJson() {

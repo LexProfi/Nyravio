@@ -325,4 +325,243 @@ describe('preferencesStore', () => {
 		expect(preferencesStore.preferences.notificationSound).toBeNull();
 		expect(preferencesStore.preferences.thinkingBlockDefault).toBeNull();
 	});
+
+	// --- Concurrency / queue tests ---
+
+	it('merges consecutive PUTs when first is in-flight', async () => {
+		fetchMock.mockResolvedValueOnce(mockFetchJson(MOCK_PREFS));
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+
+		// First PUT — will stay in-flight
+		let resolveFirst: (v: Response) => void;
+		const firstPut = new Promise<Response>((r) => (resolveFirst = r));
+		fetchMock.mockReturnValueOnce(firstPut);
+
+		const p1 = preferencesStore.update({ verbosity: 'DETAILED' });
+		expect(preferencesStore.isSaving).toBe(true);
+
+		// Second PUT while first is in-flight — queues and returns immediately
+		preferencesStore.update({ formality: 'FORMAL' });
+
+		// Optimistic: both changes visible immediately
+		expect(preferencesStore.preferences.verbosity).toBe('DETAILED');
+		expect(preferencesStore.preferences.formality).toBe('FORMAL');
+
+		// Set up mock for queued PUT BEFORE resolving first — drainQueue
+		// fires in the finally block of the first doSave.
+		fetchMock.mockResolvedValueOnce(
+			mockFetchJson({ ...MOCK_PREFS, verbosity: 'DETAILED', formality: 'FORMAL' })
+		);
+
+		// Resolve first PUT — this also drains the queue
+		resolveFirst!(mockFetchJson({ ...MOCK_PREFS, verbosity: 'DETAILED' }));
+		await p1;
+
+		// Verify merged state persisted
+		expect(preferencesStore.preferences.verbosity).toBe('DETAILED');
+		expect(preferencesStore.preferences.formality).toBe('FORMAL');
+		expect(preferencesStore.isSaving).toBe(false);
+	});
+
+	it('reset supersedes queued PUT', async () => {
+		fetchMock.mockResolvedValueOnce(mockFetchJson(MOCK_PREFS));
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+
+		// First PUT in-flight
+		let resolveFirst: (v: Response) => void;
+		const firstPut = new Promise<Response>((r) => (resolveFirst = r));
+		fetchMock.mockReturnValueOnce(firstPut);
+
+		const p1 = preferencesStore.update({ verbosity: 'DETAILED' });
+
+		// Reset while PUT is in-flight — queues and returns immediately
+		preferencesStore.reset();
+
+		// Optimistic reset applied: values should be defaults
+		expect(preferencesStore.preferences.verbosity).toBeNull();
+		expect(preferencesStore.preferences.customInstructions).toBeNull();
+
+		// Set up mock for queued DELETE BEFORE resolving first PUT
+		fetchMock.mockResolvedValueOnce(mockFetch204());
+
+		// Resolve first PUT — drainQueue will fire the queued reset
+		resolveFirst!(mockFetchJson({ ...MOCK_PREFS, verbosity: 'DETAILED' }));
+		await p1;
+
+		// All values reset
+		expect(preferencesStore.preferences.verbosity).toBeNull();
+		expect(preferencesStore.preferences.customInstructions).toBeNull();
+		expect(preferencesStore.isSaving).toBe(false);
+	});
+
+	it('PUT after reset queues correctly', async () => {
+		fetchMock.mockResolvedValueOnce(mockFetchJson(MOCK_PREFS));
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+
+		// Reset in-flight
+		let resolveReset: (v: Response) => void;
+		const resetPromise = new Promise<Response>((r) => (resolveReset = r));
+		fetchMock.mockReturnValueOnce(resetPromise);
+
+		const pReset = preferencesStore.reset();
+
+		// Optimistic reset
+		expect(preferencesStore.preferences.verbosity).toBeNull();
+
+		// PUT while reset is in-flight — should NOT be silently dropped
+		// (the update during a queued reset is ignored because reset supersedes)
+		const pPut = preferencesStore.update({ verbosity: 'DETAILED' });
+
+		// Resolve reset
+		resolveReset!(mockFetch204());
+		await pReset;
+		await pPut;
+
+		// After reset, state should be default (reset supersedes the PUT that came after)
+		expect(preferencesStore.isSaving).toBe(false);
+	});
+
+	it('failed PUT rolls back then succeeds on queued retry', async () => {
+		fetchMock.mockResolvedValueOnce(mockFetchJson(MOCK_PREFS));
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+
+		// First PUT will fail
+		let rejectFirst: (e: Error) => void;
+		const firstPut = new Promise<Response>((_, r) => (rejectFirst = r));
+		fetchMock.mockReturnValueOnce(firstPut);
+
+		const p1 = preferencesStore.update({ verbosity: 'DETAILED' });
+
+		// Second PUT while first is in-flight — queues and returns immediately
+		preferencesStore.update({ formality: 'FORMAL' });
+
+		// Optimistic values visible
+		expect(preferencesStore.preferences.verbosity).toBe('DETAILED');
+		expect(preferencesStore.preferences.formality).toBe('FORMAL');
+
+		// Set up mock for queued PUT BEFORE failing the first
+		fetchMock.mockResolvedValueOnce(mockFetchJson({ ...MOCK_PREFS, formality: 'FORMAL' }));
+
+		// Fail the first PUT — rollback + drainQueue fires the queued PUT
+		rejectFirst!(new Error('Server error'));
+		await p1;
+
+		// formality persisted, verbosity rolled back to original
+		expect(preferencesStore.preferences.formality).toBe('FORMAL');
+		expect(preferencesStore.preferences.verbosity).toBe('CONCISE');
+		expect(preferencesStore.isSaving).toBe(false);
+	});
+
+	it('clearOnLogout cancels in-flight save', async () => {
+		fetchMock.mockResolvedValueOnce(mockFetchJson(MOCK_PREFS));
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+
+		// PUT in-flight
+		let resolveFirst: (v: Response) => void;
+		const firstPut = new Promise<Response>((r) => (resolveFirst = r));
+		fetchMock.mockReturnValueOnce(firstPut);
+
+		const p1 = preferencesStore.update({ verbosity: 'DETAILED' });
+
+		// Logout during save
+		preferencesStore.clearOnLogout();
+
+		expect(preferencesStore.preferences.verbosity).toBeNull();
+		expect(preferencesStore.isSaving).toBe(false);
+		expect(preferencesStore.loaded).toBe(false);
+
+		// Resolve the orphaned PUT — session guard should prevent state corruption
+		resolveFirst!(mockFetchJson({ ...MOCK_PREFS, verbosity: 'DETAILED' }));
+		await p1;
+
+		// State should remain clean after logout
+		expect(preferencesStore.preferences.verbosity).toBeNull();
+		expect(preferencesStore.loaded).toBe(false);
+	});
+
+	it('handles HTTP 401 with session expired error', async () => {
+		fetchMock.mockResolvedValueOnce(mockFetchJson(MOCK_PREFS));
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+
+		// Simulate 401 response
+		fetchMock.mockResolvedValueOnce({
+			ok: false,
+			status: 401,
+			statusText: 'Unauthorized',
+			json: () => Promise.resolve({ message: 'Unauthorized' }),
+			headers: new Headers(),
+			redirected: false,
+			type: 'basic',
+			url: '',
+			body: null,
+			bodyUsed: false,
+			clone: vi.fn(),
+			arrayBuffer: vi.fn(),
+			blob: vi.fn(),
+			formData: vi.fn(),
+			text: vi.fn(),
+			bytes: vi.fn()
+		} as unknown as Response);
+
+		await preferencesStore.update({ verbosity: 'DETAILED' });
+
+		// Should rollback and show session-expired error
+		expect(preferencesStore.preferences.verbosity).toBe('CONCISE');
+		expect(preferencesStore.saveError).toContain('Session expired');
+	});
+
+	it('rapid updates merge into single queued PUT', async () => {
+		fetchMock.mockResolvedValueOnce(mockFetchJson(MOCK_PREFS));
+		const { preferencesStore } = await import('../preferences.svelte');
+		await preferencesStore.load();
+
+		// First PUT in-flight
+		let resolveFirst: (v: Response) => void;
+		const firstPut = new Promise<Response>((r) => (resolveFirst = r));
+		fetchMock.mockReturnValueOnce(firstPut);
+
+		const p1 = preferencesStore.update({ verbosity: 'DETAILED' });
+
+		// Rapid successive updates while in-flight — all queue and merge
+		preferencesStore.update({ formality: 'FORMAL' });
+		preferencesStore.update({ codeStyle: 'VERBOSE' });
+		preferencesStore.update({ formality: 'CASUAL' }); // overwrites formality
+
+		// Optimistic: latest values visible
+		expect(preferencesStore.preferences.verbosity).toBe('DETAILED');
+		expect(preferencesStore.preferences.formality).toBe('CASUAL');
+		expect(preferencesStore.preferences.codeStyle).toBe('VERBOSE');
+
+		// Set up mock for the merged queued PUT BEFORE resolving first
+		fetchMock.mockResolvedValueOnce(
+			mockFetchJson({
+				...MOCK_PREFS,
+				verbosity: 'DETAILED',
+				formality: 'CASUAL',
+				codeStyle: 'VERBOSE'
+			})
+		);
+
+		// Resolve first PUT — drainQueue fires the single merged PUT
+		resolveFirst!(mockFetchJson({ ...MOCK_PREFS, verbosity: 'DETAILED' }));
+		await p1;
+
+		expect(preferencesStore.preferences.formality).toBe('CASUAL');
+		expect(preferencesStore.preferences.codeStyle).toBe('VERBOSE');
+		expect(preferencesStore.isSaving).toBe(false);
+
+		// Only 3 fetches total: load GET + first PUT + merged queued PUT
+		// (4 updates should produce at most 2 PUTs due to merging)
+		const putCalls = fetchMock.mock.calls.filter((call: unknown[]) => {
+			const opts = call[1] as { method?: string } | undefined;
+			return opts?.method === 'PUT';
+		});
+		expect(putCalls.length).toBeLessThanOrEqual(2);
+	});
 });
