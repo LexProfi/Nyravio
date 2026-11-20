@@ -17,6 +17,7 @@
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import type { ThreadSummary } from '#lib/chat/types.ts';
+	import { toast } from 'svelte-sonner';
 	import Button from './Button.svelte';
 	import Spinner from './Spinner.svelte';
 
@@ -33,6 +34,7 @@
 	} = $props();
 
 	let dialogRef: HTMLDivElement | undefined = $state(undefined);
+	let previouslyFocused: Element | null = $state(null);
 	let isCreatingLink = $state(false);
 	let isRevoking = $state(false);
 	let copied = $state(false);
@@ -48,12 +50,16 @@
 
 	$effect(() => {
 		if (open) {
+			previouslyFocused = document.activeElement;
 			copied = false;
 			revoked = false;
 			requestAnimationFrame(() => {
 				const btn = dialogRef?.querySelector<HTMLButtonElement>('button');
 				btn?.focus();
 			});
+		} else if (previouslyFocused) {
+			(previouslyFocused as HTMLElement).focus?.();
+			previouslyFocused = null;
 		}
 	});
 
@@ -99,6 +105,7 @@
 		try {
 			await navigator.clipboard.writeText(shareUrl);
 		} catch {
+			toast.error('Failed to copy link');
 			return;
 		}
 		copied = true;

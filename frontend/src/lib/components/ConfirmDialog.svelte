@@ -38,13 +38,18 @@
 	} = $props();
 
 	let dialogRef: HTMLDivElement | undefined = $state(undefined);
+	let previouslyFocused: Element | null = $state(null);
 
 	$effect(() => {
 		if (open) {
+			previouslyFocused = document.activeElement;
 			requestAnimationFrame(() => {
 				const cancelBtn = dialogRef?.querySelector<HTMLButtonElement>('.confirm-actions button');
 				cancelBtn?.focus();
 			});
+		} else if (previouslyFocused) {
+			(previouslyFocused as HTMLElement).focus?.();
+			previouslyFocused = null;
 		}
 	});
 

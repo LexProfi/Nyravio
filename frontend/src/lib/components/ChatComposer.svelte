@@ -595,6 +595,25 @@
 		tabindex="-1"
 		onkeydown={(e: KeyboardEvent) => {
 			if (e.key === 'Escape') cancelVariableForm();
+			if (e.key === 'Tab') {
+				const overlay = e.currentTarget as HTMLElement;
+				const focusable = overlay.querySelectorAll<HTMLElement>(
+					'button, input, select, textarea, [tabindex]:not([tabindex="-1"])'
+				);
+				if (focusable.length === 0) {
+					e.preventDefault();
+					return;
+				}
+				const first = focusable[0];
+				const last = focusable[focusable.length - 1];
+				if (e.shiftKey && document.activeElement === first) {
+					e.preventDefault();
+					last.focus();
+				} else if (!e.shiftKey && document.activeElement === last) {
+					e.preventDefault();
+					first.focus();
+				}
+			}
 		}}
 	>
 		<div class="variable-form-panel">

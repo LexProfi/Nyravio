@@ -34,15 +34,20 @@
 
 	let confirmInput = $state('');
 	let dialogRef: HTMLDivElement | undefined = $state(undefined);
+	let previouslyFocused: Element | null = $state(null);
 
 	const canDelete = $derived(confirmInput.trim() === projectName);
 
 	$effect(() => {
 		if (open) {
+			previouslyFocused = document.activeElement;
 			confirmInput = '';
 			requestAnimationFrame(() => {
 				dialogRef?.querySelector<HTMLInputElement>('input')?.focus();
 			});
+		} else if (previouslyFocused) {
+			(previouslyFocused as HTMLElement).focus?.();
+			previouslyFocused = null;
 		}
 	});
 
