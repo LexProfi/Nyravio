@@ -17,13 +17,13 @@ package ai.evacortex.nyravio.chat;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.search.MessageEmbeddingService;
-import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
@@ -42,14 +42,8 @@ class MessageServiceBranchTest {
 
         ChatMessage question = new ChatMessage("thread", "tenant",
                 MessageRole.USER, "Old question", "text/plain");
-        ChatMessage answer = new ChatMessage("thread", "tenant",
-                MessageRole.ASSISTANT, "Old answer", "text/plain");
-        ChatMessage later = new ChatMessage("thread", "tenant",
-                MessageRole.USER, "Follow-up", "text/plain");
         when(repository.findByIdAndThreadId(question.getId(), "thread"))
                 .thenReturn(Optional.of(question));
-        when(repository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
-                "thread")).thenReturn(List.of(question, answer, later));
         when(repository.save(any(ChatMessage.class))).thenAnswer(i -> i.getArgument(0));
 
         ChatMessage edited = service.editMessage("tenant", "owner", "thread",
@@ -57,8 +51,9 @@ class MessageServiceBranchTest {
 
         assertThat(edited.getContent()).isEqualTo("New question");
         assertThat(edited.isEdited()).isTrue();
-        assertThat(answer.isTruncated()).isTrue();
-        assertThat(later.isTruncated()).isTrue();
+        // Dependent turns are truncated via bulk DB update, not in-memory mutation
+        verify(repository).truncateMessagesAfter(
+                eq("thread"), eq(question.getCreatedAt()), eq(question.getId()));
         verify(threads).lockThreadForOwner("thread", "tenant", "owner");
         verify(versions).save(any(MessageVersion.class));
     }

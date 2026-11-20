@@ -24,6 +24,7 @@ import ai.evacortex.nyravio.storage.FileStorageService;
 import ai.evacortex.nyravio.storage.StoragePath;
 import ai.evacortex.nyravio.storage.StorageScope;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -117,6 +118,20 @@ public class FileUploadService {
         byte[] data = storageService.read(entity.getStoragePath())
                 .orElseThrow(() -> new FileNotFoundException(fileId));
         return new FileContentResult(data, entity.getContentType(), entity.getOriginalFilename());
+    }
+
+    /**
+     * Opens a streaming read handle for a file. The caller is responsible for
+     * closing the returned {@link InputStream}. This avoids loading the
+     * complete file (up to 100 MB) into heap memory.
+     */
+    @Transactional(readOnly = true)
+    public FileStreamResult getContentStream(String fileId, String tenantId, String userId) {
+        FileUpload entity = findActiveFile(fileId, tenantId, userId);
+        InputStream stream = storageService.readStream(entity.getStoragePath())
+                .orElseThrow(() -> new FileNotFoundException(fileId));
+        return new FileStreamResult(stream, entity.getContentType(),
+                entity.getOriginalFilename(), entity.getFileSize());
     }
 
     @Transactional

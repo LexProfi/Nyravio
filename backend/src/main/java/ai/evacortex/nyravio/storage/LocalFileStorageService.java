@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.storage;
 
 import jakarta.annotation.PostConstruct;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -102,6 +103,19 @@ public class LocalFileStorageService implements FileStorageService {
             return Optional.empty();
         } catch (IOException e) {
             log.error("Failed to read file: {}", logicalPath, e);
+            throw new FileStorageException("File storage read failed", e);
+        }
+    }
+
+    @Override
+    public Optional<InputStream> readStream(String logicalPath) {
+        Path target = StoragePath.resolve(baseDirectory, logicalPath);
+        try {
+            return Optional.of(Files.newInputStream(target));
+        } catch (NoSuchFileException e) {
+            return Optional.empty();
+        } catch (IOException e) {
+            log.error("Failed to open stream for file: {}", logicalPath, e);
             throw new FileStorageException("File storage read failed", e);
         }
     }

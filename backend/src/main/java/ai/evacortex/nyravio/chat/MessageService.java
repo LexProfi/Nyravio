@@ -195,24 +195,10 @@ public class MessageService {
                 messageId, message.getContent(), nextVersion);
         versionRepository.save(version);
 
-        // A direct API edit also invalidates dependent assistant and tool turns.
-        // Older messages and versions are retained for audit/branch recovery.
-        List<ChatMessage> active = messageRepository
-                .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(threadId);
-        int editIndex = -1;
-        for (int i = 0; i < active.size(); i++) {
-            if (active.get(i).getId().equals(messageId)) {
-                editIndex = i;
-                break;
-            }
-        }
-        if (editIndex < 0) {
-            throw new IllegalArgumentException("Message is no longer on active branch");
-        }
-        for (int i = editIndex + 1; i < active.size(); i++) {
-            active.get(i).setTruncated(true);
-        }
-        messageRepository.saveAll(active.subList(editIndex + 1, active.size()));
+        // Bulk-truncate dependent assistant/tool turns that follow this
+        // message, without loading the entire conversation into memory.
+        messageRepository.truncateMessagesAfter(
+                threadId, message.getCreatedAt(), message.getId());
         message.setContent(newContent);
         message.setEdited(true);
         message.setEditCount(message.getEditCount() + 1);

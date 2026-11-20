@@ -192,7 +192,8 @@ class ManagedConversationHistoryServiceTest {
         when(operations.findFirstByThreadIdAndStatusOrderByCreatedAtDesc(
                 "thread", "IN_PROGRESS")).thenReturn(Optional.empty());
         when(messages.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
-                "thread")).thenReturn(new ArrayList<>(active));
+                eq("thread"), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(new ArrayList<>(active)));
         return new ManagedFixture(threadRepo, messages, operations, messageService,
                 new ManagedConversationHistoryService(threads, messages,
                         threadRepo, operations, messageService));

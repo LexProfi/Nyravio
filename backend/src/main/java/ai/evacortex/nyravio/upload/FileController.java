@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.upload;
 import ai.evacortex.nyravio.identity.TokenClaims;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
+import org.springframework.core.io.InputStreamResource;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.ContentDisposition;
@@ -75,22 +76,23 @@ public class FileController {
     }
 
     @GetMapping("/{fileId}/content")
-    public ResponseEntity<byte[]> getContent(
+    public ResponseEntity<InputStreamResource> getContent(
             @PathVariable String fileId,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
-        FileContentResult result = fileUploadService.getContent(
+        FileStreamResult result = fileUploadService.getContentStream(
                 fileId, claims.tenantId(), claims.subject());
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.parseMediaType(result.contentType()));
-        headers.setContentLength(result.data().length);
+        headers.setContentLength(result.size());
         headers.setContentDisposition(ContentDisposition.attachment()
                 .filename(result.filename(), StandardCharsets.UTF_8)
                 .build());
         headers.set("X-Content-Type-Options", "nosniff");
 
-        return ResponseEntity.ok().headers(headers).body(result.data());
+        return ResponseEntity.ok().headers(headers)
+                .body(new InputStreamResource(result.stream()));
     }
 
     @DeleteMapping("/{fileId}")

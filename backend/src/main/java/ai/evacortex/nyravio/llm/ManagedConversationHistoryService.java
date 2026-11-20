@@ -50,6 +50,14 @@ public class ManagedConversationHistoryService {
 
     private static final int MAX_HISTORY_MESSAGES = 1000;
 
+    /**
+     * Hard upper bound for the full-timeline load used by historical branch
+     * operations. Protects against pathological conversations consuming
+     * unbounded memory. If a thread exceeds this, the branch request is
+     * rejected gracefully.
+     */
+    private static final int MAX_BRANCH_LOAD = 5000;
+
     private final ThreadService threadService;
     private final MessageRepository messageRepository;
     private final ThreadRepository threadRepository;
@@ -162,9 +170,12 @@ public class ManagedConversationHistoryService {
             partialRecentWindow = newest.hasNext();
         } else {
             // Historical branch operations may target a message outside the
-            // recent window. Locate that exact server-owned message.
-            live = messageRepository
-                    .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(threadId);
+            // recent window. Load with a generous but bounded page to prevent
+            // pathological conversations from consuming unbounded memory.
+            var fullPage = messageRepository
+                    .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
+                            threadId, PageRequest.of(0, MAX_BRANCH_LOAD));
+            live = new ArrayList<>(fullPage.getContent());
         }
         String actualHead = live.isEmpty() ? null : live.getLast().getId();
         if (!java.util.Objects.equals(expectedHeadId, actualHead)) {

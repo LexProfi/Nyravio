@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.storage;
 
+import java.io.InputStream;
 import java.util.Optional;
 
 public interface FileStorageService {
@@ -21,6 +22,12 @@ public interface FileStorageService {
     WriteResult write(String logicalPath, byte[] data);
 
     Optional<byte[]> read(String logicalPath);
+
+    /**
+     * Opens a streaming read handle for the given file.
+     * The caller is responsible for closing the returned stream.
+     */
+    Optional<InputStream> readStream(String logicalPath);
 
     boolean delete(String logicalPath);
 

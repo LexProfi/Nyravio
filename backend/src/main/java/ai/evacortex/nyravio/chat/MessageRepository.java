@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.chat;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -65,6 +66,21 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
     int clearActiveGenerations(String threadId, String tenantId);
 
     Optional<ChatMessage> findByIdAndTenantId(String id, String tenantId);
+
+    /**
+     * Bulk-truncate all non-truncated messages in a thread that come
+     * chronologically after the given (createdAt, id) cursor.
+     * Avoids loading the full message list into memory.
+     */
+    @Transactional
+    @Modifying
+    @Query("UPDATE ChatMessage m SET m.truncated = true "
+            + "WHERE m.threadId = :threadId AND m.truncated = false "
+            + "AND (m.createdAt > :afterTime "
+            + "    OR (m.createdAt = :afterTime AND m.id > :afterId))")
+    int truncateMessagesAfter(@Param("threadId") String threadId,
+                              @Param("afterTime") Instant afterTime,
+                              @Param("afterId") String afterId);
 
     /**
      * Targeted embedding update — avoids full JPA merge on a potentially
