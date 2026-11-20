@@ -1,0 +1,2 @@
+ALTER TABLE parse_jobs ADD COLUMN generation INT NOT NULL DEFAULT 0;
+ALTER TABLE ingest_jobs ADD COLUMN generation INT NOT NULL DEFAULT 0;

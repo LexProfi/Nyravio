@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.corpus;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doReturn;
@@ -85,19 +86,16 @@ class ExtractStageTest {
         when(fileStorageService.read("/path/notes.txt")).thenReturn(Optional.of(content));
         when(parseJobRepository.save(any(ParseJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
+        when(parseJobRepository.completeIfGeneration(any(), anyInt(), any(), any(Instant.class)))
+                .thenReturn(1);
         when(fileUploadRepository.save(any(FileUpload.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
 
         int processed = stage.processBatch();
         assertThat(processed).isEqualTo(1);
 
-        ArgumentCaptor<ParseJob> captor = ArgumentCaptor.forClass(ParseJob.class);
-        verify(parseJobRepository, atLeastOnce()).save(captor.capture());
-        ParseJob saved = captor.getAllValues().stream()
-                .filter(j -> j.getStatus() == JobStatus.COMPLETED)
-                .findFirst().orElse(null);
-        assertThat(saved).isNotNull();
-        assertThat(saved.getExtractedText()).isEqualTo("Hello world — UTF-8 content");
+        verify(parseJobRepository).completeIfGeneration(
+                any(), anyInt(), eq("Hello world — UTF-8 content"), any(Instant.class));
     }
 
     @Test
@@ -123,18 +121,17 @@ class ExtractStageTest {
                 .when(extractorClient).extract(any(byte[].class), any(), any());
         when(parseJobRepository.save(any(ParseJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
+        when(parseJobRepository.failIfGeneration(any(), anyInt(), any(), any(Instant.class)))
+                .thenReturn(1);
         when(fileUploadRepository.save(any(FileUpload.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
 
         stage.processBatch();
 
-        ArgumentCaptor<ParseJob> captor = ArgumentCaptor.forClass(ParseJob.class);
-        verify(parseJobRepository, atLeastOnce()).save(captor.capture());
-        ParseJob failed = captor.getAllValues().stream()
-                .filter(j -> j.getStatus() == JobStatus.FAILED)
-                .findFirst().orElse(null);
-        assertThat(failed).isNotNull();
-        assertThat(failed.getErrorMessage()).contains("extractor not configured");
+        ArgumentCaptor<String> msgCaptor = ArgumentCaptor.forClass(String.class);
+        verify(parseJobRepository).failIfGeneration(
+                any(), anyInt(), msgCaptor.capture(), any(Instant.class));
+        assertThat(msgCaptor.getValue()).contains("extractor not configured");
     }
 
     @Test
@@ -150,18 +147,17 @@ class ExtractStageTest {
         when(fileStorageService.read("/path/notes.txt")).thenReturn(Optional.empty());
         when(parseJobRepository.save(any(ParseJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
+        when(parseJobRepository.failIfGeneration(any(), anyInt(), any(), any(Instant.class)))
+                .thenReturn(1);
         when(fileUploadRepository.save(any(FileUpload.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
 
         stage.processBatch();
 
-        ArgumentCaptor<ParseJob> captor = ArgumentCaptor.forClass(ParseJob.class);
-        verify(parseJobRepository, atLeastOnce()).save(captor.capture());
-        ParseJob failed = captor.getAllValues().stream()
-                .filter(j -> j.getStatus() == JobStatus.FAILED)
-                .findFirst().orElse(null);
-        assertThat(failed).isNotNull();
-        assertThat(failed.getErrorMessage()).contains("File not found on disk");
+        ArgumentCaptor<String> msgCaptor = ArgumentCaptor.forClass(String.class);
+        verify(parseJobRepository).failIfGeneration(
+                any(), anyInt(), msgCaptor.capture(), any(Instant.class));
+        assertThat(msgCaptor.getValue()).contains("File not found on disk");
     }
 
     @Test
@@ -178,18 +174,17 @@ class ExtractStageTest {
                 .thenReturn(Optional.of("   \n  ".getBytes(StandardCharsets.UTF_8)));
         when(parseJobRepository.save(any(ParseJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
+        when(parseJobRepository.failIfGeneration(any(), anyInt(), any(), any(Instant.class)))
+                .thenReturn(1);
         when(fileUploadRepository.save(any(FileUpload.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
 
         stage.processBatch();
 
-        ArgumentCaptor<ParseJob> captor = ArgumentCaptor.forClass(ParseJob.class);
-        verify(parseJobRepository, atLeastOnce()).save(captor.capture());
-        ParseJob failed = captor.getAllValues().stream()
-                .filter(j -> j.getStatus() == JobStatus.FAILED)
-                .findFirst().orElse(null);
-        assertThat(failed).isNotNull();
-        assertThat(failed.getErrorMessage()).contains("empty");
+        ArgumentCaptor<String> msgCaptor = ArgumentCaptor.forClass(String.class);
+        verify(parseJobRepository).failIfGeneration(
+                any(), anyInt(), msgCaptor.capture(), any(Instant.class));
+        assertThat(msgCaptor.getValue()).contains("empty");
     }
 
     @Test
@@ -246,17 +241,15 @@ class ExtractStageTest {
                         new java.io.IOException("persistent disk error")));
         when(parseJobRepository.save(any(ParseJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
+        when(parseJobRepository.failIfGeneration(any(), anyInt(), any(), any(Instant.class)))
+                .thenReturn(1);
         when(fileUploadRepository.save(any(FileUpload.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
 
         stage.processBatch();
 
-        ArgumentCaptor<ParseJob> captor = ArgumentCaptor.forClass(ParseJob.class);
-        verify(parseJobRepository, atLeastOnce()).save(captor.capture());
-        ParseJob failed = captor.getAllValues().stream()
-                .filter(j -> j.getStatus() == JobStatus.FAILED)
-                .findFirst().orElse(null);
-        assertThat(failed).isNotNull();
+        verify(parseJobRepository).failIfGeneration(
+                any(), anyInt(), any(), any(Instant.class));
     }
 
     @Test

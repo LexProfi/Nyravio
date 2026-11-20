@@ -78,10 +78,7 @@ public class SearxngSearchAdapter implements WebSearchProviderAdapter {
                 return List.of();
             }
 
-            if (!endpointValidator.isSafe(request.baseUrl())) {
-                log.warn("SearXNG base URL rejected by SSRF filter");
-                return List.of();
-            }
+            endpointValidator.validate(request.baseUrl());
 
             String encoded = URLEncoder.encode(
                     request.query(), StandardCharsets.UTF_8);

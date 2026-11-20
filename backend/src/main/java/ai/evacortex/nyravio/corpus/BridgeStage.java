@@ -76,6 +76,10 @@ class BridgeStage {
             return false;
         }
 
+        if (ingestJobRepository.existsByFileId(file.getId())) {
+            return false;
+        }
+
         IngestJob ingestJob = new IngestJob(
                 file.getTenantId(), file.getId(), file.getCorpusId());
         ingestJobRepository.save(ingestJob);

@@ -80,4 +80,10 @@ public interface AgentTaskRepository extends JpaRepository<AgentTask, String> {
     void addTokenUsage(@Param("taskId") String taskId,
                        @Param("input") int input,
                        @Param("output") int output);
+
+    @Modifying
+    @Query("DELETE FROM AgentTask t WHERE t.state IN :states "
+            + "AND t.completedAt IS NOT NULL AND t.completedAt < :before")
+    int deleteTerminalBefore(@Param("states") Collection<TaskState> states,
+                             @Param("before") Instant before);
 }

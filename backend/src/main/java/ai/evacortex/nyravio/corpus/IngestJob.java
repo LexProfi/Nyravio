@@ -67,6 +67,9 @@ public class IngestJob {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    @Column(name = "generation", nullable = false)
+    private int generation;
+
     private static final long[] BACKOFF_DELAYS_SECONDS = {5, 15, 45};
 
     protected IngestJob() {}
@@ -98,6 +101,7 @@ public class IngestJob {
     public void markInProgress() {
         this.status = JobStatus.IN_PROGRESS;
         this.startedAt = Instant.now();
+        this.generation++;
     }
 
     public void markCompleted() {
@@ -148,6 +152,7 @@ public class IngestJob {
     public Instant getCompletedAt() { return completedAt; }
     public Instant getNextRetryAt() { return nextRetryAt; }
     public Instant getCreatedAt() { return createdAt; }
+    public int getGeneration() { return generation; }
 
     @Override
     public boolean equals(Object o) {

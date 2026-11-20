@@ -117,10 +117,14 @@ class ExtractStage {
             return;
         }
 
-        // Short transaction 2: persist result
+        int gen = job.getGeneration();
         tx.executeWithoutResult(status -> {
-            job.markCompleted(text);
-            parseJobRepository.save(job);
+            int updated = parseJobRepository.completeIfGeneration(
+                    job.getId(), gen, text, Instant.now());
+            if (updated == 0) {
+                log.warn("Fenced write rejected for parse job {} — generation changed", job.getId());
+                return;
+            }
             file.advanceIngestionStatus(FileIngestionStatus.PROCESSING);
             fileUploadRepository.save(file);
         });
@@ -157,10 +161,14 @@ class ExtractStage {
             return;
         }
 
-        // Short transaction 2: persist result
+        int gen = job.getGeneration();
         tx.executeWithoutResult(status -> {
-            job.markCompleted(text);
-            parseJobRepository.save(job);
+            int updated = parseJobRepository.completeIfGeneration(
+                    job.getId(), gen, text, Instant.now());
+            if (updated == 0) {
+                log.warn("Fenced write rejected for parse job {} — generation changed", job.getId());
+                return;
+            }
             file.advanceIngestionStatus(FileIngestionStatus.PROCESSING);
             fileUploadRepository.save(file);
         });
@@ -184,9 +192,15 @@ class ExtractStage {
     }
 
     private void failJob(ParseJob job, String reason) {
+        int gen = job.getGeneration();
+        String bounded = reason != null && reason.length() > 2000 ? reason.substring(0, 2000) : reason;
         tx.executeWithoutResult(status -> {
-            job.markFailed(reason);
-            parseJobRepository.save(job);
+            int updated = parseJobRepository.failIfGeneration(
+                    job.getId(), gen, bounded, Instant.now());
+            if (updated == 0) {
+                log.warn("Fenced fail rejected for parse job {} — generation changed", job.getId());
+                return;
+            }
 
             fileUploadRepository.findById(job.getFileId()).ifPresent(file -> {
                 file.markIngestionFailed();

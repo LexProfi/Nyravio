@@ -129,13 +129,16 @@ class IngestionPipelineScheduler {
                 .findByStatusAndStartedAtBefore(JobStatus.IN_PROGRESS, cutoff);
         int count = 0;
         for (ParseJob job : overdue) {
-            job.markFailed("Document processing exceeded maximum time limit ("
-                    + config.maxDocumentProcessingTimeMinutes() + " minutes)");
-            parseJobRepository.save(job);
-            markFileIngestionFailed(job.getFileId());
-            log.warn("Failed overdue parse job: id={}, startedAt={}",
-                    job.getId(), job.getStartedAt());
-            count++;
+            String msg = "Document processing exceeded maximum time limit ("
+                    + config.maxDocumentProcessingTimeMinutes() + " minutes)";
+            int updated = parseJobRepository.failIfInProgress(
+                    job.getId(), job.getGeneration(), msg, Instant.now());
+            if (updated > 0) {
+                markFileIngestionFailed(job.getFileId());
+                log.warn("Failed overdue parse job: id={}, startedAt={}",
+                        job.getId(), job.getStartedAt());
+                count++;
+            }
         }
         return count;
     }
@@ -145,13 +148,16 @@ class IngestionPipelineScheduler {
                 .findByStatusAndStartedAtBefore(JobStatus.IN_PROGRESS, cutoff);
         int count = 0;
         for (IngestJob job : overdue) {
-            job.markFailed("Document processing exceeded maximum time limit ("
-                    + config.maxDocumentProcessingTimeMinutes() + " minutes)");
-            ingestJobRepository.save(job);
-            markFileIngestionFailed(job.getFileId());
-            log.warn("Failed overdue ingest job: id={}, startedAt={}",
-                    job.getId(), job.getStartedAt());
-            count++;
+            String msg = "Document processing exceeded maximum time limit ("
+                    + config.maxDocumentProcessingTimeMinutes() + " minutes)";
+            int updated = ingestJobRepository.failIfInProgress(
+                    job.getId(), job.getGeneration(), msg, Instant.now());
+            if (updated > 0) {
+                markFileIngestionFailed(job.getFileId());
+                log.warn("Failed overdue ingest job: id={}, startedAt={}",
+                        job.getId(), job.getStartedAt());
+                count++;
+            }
         }
         return count;
     }
@@ -162,18 +168,24 @@ class IngestionPipelineScheduler {
         int count = 0;
         for (ParseJob job : stuck) {
             if (job.getResetCount() < config.stuckJobMaxResets()) {
-                job.resetToPending();
-                parseJobRepository.save(job);
-                log.info("Reset stuck parse job: id={}, resetCount={}",
-                        job.getId(), job.getResetCount());
+                int updated = parseJobRepository.resetIfInProgress(
+                        job.getId(), job.getGeneration());
+                if (updated > 0) {
+                    log.info("Reset stuck parse job: id={}, resetCount={}",
+                            job.getId(), job.getResetCount() + 1);
+                    count++;
+                }
             } else {
-                job.markFailed("Stuck job exceeded retry limit after "
-                        + config.stuckJobMaxResets() + " resets");
-                parseJobRepository.save(job);
-                markFileIngestionFailed(job.getFileId());
-                log.warn("Failed stuck parse job (max resets): id={}", job.getId());
+                String msg = "Stuck job exceeded retry limit after "
+                        + config.stuckJobMaxResets() + " resets";
+                int updated = parseJobRepository.failIfInProgress(
+                        job.getId(), job.getGeneration(), msg, Instant.now());
+                if (updated > 0) {
+                    markFileIngestionFailed(job.getFileId());
+                    log.warn("Failed stuck parse job (max resets): id={}", job.getId());
+                    count++;
+                }
             }
-            count++;
         }
         return count;
     }
@@ -184,18 +196,24 @@ class IngestionPipelineScheduler {
         int count = 0;
         for (IngestJob job : stuck) {
             if (job.getResetCount() < config.stuckJobMaxResets()) {
-                job.resetToPending();
-                ingestJobRepository.save(job);
-                log.info("Reset stuck ingest job: id={}, resetCount={}",
-                        job.getId(), job.getResetCount());
+                int updated = ingestJobRepository.resetIfInProgress(
+                        job.getId(), job.getGeneration());
+                if (updated > 0) {
+                    log.info("Reset stuck ingest job: id={}, resetCount={}",
+                            job.getId(), job.getResetCount() + 1);
+                    count++;
+                }
             } else {
-                job.markFailed("Stuck job exceeded retry limit after "
-                        + config.stuckJobMaxResets() + " resets");
-                ingestJobRepository.save(job);
-                markFileIngestionFailed(job.getFileId());
-                log.warn("Failed stuck ingest job (max resets): id={}", job.getId());
+                String msg = "Stuck job exceeded retry limit after "
+                        + config.stuckJobMaxResets() + " resets";
+                int updated = ingestJobRepository.failIfInProgress(
+                        job.getId(), job.getGeneration(), msg, Instant.now());
+                if (updated > 0) {
+                    markFileIngestionFailed(job.getFileId());
+                    log.warn("Failed stuck ingest job (max resets): id={}", job.getId());
+                    count++;
+                }
             }
-            count++;
         }
         return count;
     }

@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.corpus;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
@@ -96,6 +97,8 @@ class IngestStageTest {
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
+        when(ingestJobRepository.completeIfGeneration(any(), anyInt(), any(Instant.class)))
+                .thenReturn(1);
         when(fileUploadRepository.save(any(FileUpload.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(documentChunkRepository.saveAll(any()))
@@ -113,12 +116,8 @@ class IngestStageTest {
         verify(vectorIndex).afterFileChunksDeleted(FILE_ID);
         verify(vectorIndex).afterChunksStored(any());
 
-        ArgumentCaptor<IngestJob> captor = ArgumentCaptor.forClass(IngestJob.class);
-        verify(ingestJobRepository, atLeastOnce()).save(captor.capture());
-        IngestJob saved = captor.getAllValues().stream()
-                .filter(j -> j.getStatus() == JobStatus.COMPLETED)
-                .findFirst().orElse(null);
-        assertThat(saved).isNotNull();
+        verify(ingestJobRepository).completeIfGeneration(
+                any(), anyInt(), any(Instant.class));
     }
 
     @Test
@@ -136,6 +135,8 @@ class IngestStageTest {
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
+        when(ingestJobRepository.completeIfGeneration(any(), anyInt(), any(Instant.class)))
+                .thenReturn(1);
         when(fileUploadRepository.save(any(FileUpload.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(documentChunkRepository.saveAll(any()))
@@ -177,6 +178,8 @@ class IngestStageTest {
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
+        when(ingestJobRepository.completeIfGeneration(any(), anyInt(), any(Instant.class)))
+                .thenReturn(1);
         when(fileUploadRepository.save(any(FileUpload.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(documentChunkRepository.saveAll(any()))
@@ -208,6 +211,8 @@ class IngestStageTest {
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
+        when(ingestJobRepository.failIfGeneration(any(), anyInt(), any(), any(Instant.class)))
+                .thenReturn(1);
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(
                 new FileUpload(FILE_ID, TENANT_ID, "user-1", "doc.txt",
                         "/path/doc.txt", 100L, "text/plain")));
@@ -216,13 +221,10 @@ class IngestStageTest {
 
         stage.processBatch();
 
-        ArgumentCaptor<IngestJob> captor = ArgumentCaptor.forClass(IngestJob.class);
-        verify(ingestJobRepository, atLeastOnce()).save(captor.capture());
-        IngestJob failed = captor.getAllValues().stream()
-                .filter(j -> j.getStatus() == JobStatus.FAILED)
-                .findFirst().orElse(null);
-        assertThat(failed).isNotNull();
-        assertThat(failed.getErrorMessage()).contains("extraction error");
+        ArgumentCaptor<String> msgCaptor = ArgumentCaptor.forClass(String.class);
+        verify(ingestJobRepository).failIfGeneration(
+                any(), anyInt(), msgCaptor.capture(), any(Instant.class));
+        assertThat(msgCaptor.getValue()).contains("extraction error");
     }
 
     @Test
@@ -237,6 +239,8 @@ class IngestStageTest {
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
+        when(ingestJobRepository.failIfGeneration(any(), anyInt(), any(), any(Instant.class)))
+                .thenReturn(1);
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(
                 new FileUpload(FILE_ID, TENANT_ID, "user-1", "doc.txt",
                         "/path/doc.txt", 100L, "text/plain")));
@@ -245,13 +249,10 @@ class IngestStageTest {
 
         stage.processBatch();
 
-        ArgumentCaptor<IngestJob> captor = ArgumentCaptor.forClass(IngestJob.class);
-        verify(ingestJobRepository, atLeastOnce()).save(captor.capture());
-        IngestJob failed = captor.getAllValues().stream()
-                .filter(j -> j.getStatus() == JobStatus.FAILED)
-                .findFirst().orElse(null);
-        assertThat(failed).isNotNull();
-        assertThat(failed.getErrorMessage()).contains("No extracted text");
+        ArgumentCaptor<String> msgCaptor = ArgumentCaptor.forClass(String.class);
+        verify(ingestJobRepository).failIfGeneration(
+                any(), anyInt(), msgCaptor.capture(), any(Instant.class));
+        assertThat(msgCaptor.getValue()).contains("No extracted text");
     }
 
     @Test
@@ -269,6 +270,8 @@ class IngestStageTest {
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
+        when(ingestJobRepository.completeIfGeneration(any(), anyInt(), any(Instant.class)))
+                .thenReturn(1);
         when(fileUploadRepository.save(any(FileUpload.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(documentChunkRepository.saveAll(any()))
@@ -301,6 +304,8 @@ class IngestStageTest {
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
+        when(ingestJobRepository.completeIfGeneration(any(), anyInt(), any(Instant.class)))
+                .thenReturn(1);
         when(fileUploadRepository.save(any(FileUpload.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(documentChunkRepository.saveAll(any()))
@@ -331,6 +336,8 @@ class IngestStageTest {
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.empty());
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
+        when(ingestJobRepository.failIfGeneration(any(), anyInt(), any(), any(Instant.class)))
+                .thenReturn(1);
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(
                 new FileUpload(FILE_ID, TENANT_ID, "user-1", "doc.txt",
                         "/path/doc.txt", 100L, "text/plain")));
@@ -339,13 +346,10 @@ class IngestStageTest {
 
         stage.processBatch();
 
-        ArgumentCaptor<IngestJob> captor = ArgumentCaptor.forClass(IngestJob.class);
-        verify(ingestJobRepository, atLeastOnce()).save(captor.capture());
-        IngestJob failed = captor.getAllValues().stream()
-                .filter(j -> j.getStatus() == JobStatus.FAILED)
-                .findFirst().orElse(null);
-        assertThat(failed).isNotNull();
-        assertThat(failed.getErrorMessage()).contains("Parse job not found");
+        ArgumentCaptor<String> msgCaptor = ArgumentCaptor.forClass(String.class);
+        verify(ingestJobRepository).failIfGeneration(
+                any(), anyInt(), msgCaptor.capture(), any(Instant.class));
+        assertThat(msgCaptor.getValue()).contains("Parse job not found");
     }
 
     @Test
@@ -414,6 +418,8 @@ class IngestStageTest {
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
+        when(ingestJobRepository.completeIfGeneration(any(), anyInt(), any(Instant.class)))
+                .thenReturn(1);
         when(fileUploadRepository.save(any(FileUpload.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(documentChunkRepository.saveAll(any()))
@@ -452,6 +458,8 @@ class IngestStageTest {
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
+        when(ingestJobRepository.completeIfGeneration(any(), anyInt(), any(Instant.class)))
+                .thenReturn(1);
         when(fileUploadRepository.save(any(FileUpload.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(documentChunkRepository.saveAll(any()))
@@ -504,6 +512,8 @@ class IngestStageTest {
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
+        when(ingestJobRepository.completeIfGeneration(any(), anyInt(), any(Instant.class)))
+                .thenReturn(1);
         when(fileUploadRepository.save(any(FileUpload.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(documentChunkRepository.saveAll(any()))
@@ -550,6 +560,8 @@ class IngestStageTest {
         when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
+        when(ingestJobRepository.completeIfGeneration(any(), anyInt(), any(Instant.class)))
+                .thenReturn(1);
         when(fileUploadRepository.save(any(FileUpload.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(documentChunkRepository.saveAll(any()))
@@ -564,12 +576,8 @@ class IngestStageTest {
 
         // Job should still complete despite encoding failure (partial indexing)
         assertThat(processed).isEqualTo(1);
-        ArgumentCaptor<IngestJob> captor = ArgumentCaptor.forClass(IngestJob.class);
-        verify(ingestJobRepository, atLeastOnce()).save(captor.capture());
-        IngestJob completed = captor.getAllValues().stream()
-                .filter(j -> j.getStatus() == JobStatus.COMPLETED)
-                .findFirst().orElse(null);
-        assertThat(completed).isNotNull();
+        verify(ingestJobRepository).completeIfGeneration(
+                any(), anyInt(), any(Instant.class));
 
         // Chunks should be saved without embeddings
         @SuppressWarnings("unchecked")

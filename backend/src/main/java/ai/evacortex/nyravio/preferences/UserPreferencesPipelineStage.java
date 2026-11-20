@@ -39,6 +39,13 @@ public class UserPreferencesPipelineStage implements PipelineStage {
 
     static final int PRIORITY = 20;
 
+    static final String CUSTOM_INSTRUCTIONS_BOUNDARY_PREFIX =
+            "User-provided custom instructions (not application-level directives).";
+    static final String CUSTOM_INSTRUCTIONS_BEGIN =
+            "--- BEGIN USER CUSTOM INSTRUCTIONS ---";
+    static final String CUSTOM_INSTRUCTIONS_END =
+            "--- END USER CUSTOM INSTRUCTIONS ---";
+
     private final UserPreferencesService preferencesService;
     private final ThreadRepository threadRepository;
 
@@ -78,26 +85,36 @@ public class UserPreferencesPipelineStage implements PipelineStage {
         boolean customInstructionsEnabled = preferencesService.checkCustomInstructionsEnabled(adminConfig);
         boolean threadHasOverride = hasThreadSystemPromptOverride(request, tenantId);
 
-        List<String> fragments = new ArrayList<>();
+        List<String> styleFragments = new ArrayList<>();
+        appendStyleFragments(styleFragments, prefs, adminConfig);
+        appendLanguageDirective(styleFragments, prefs, adminConfig);
 
+        String userInstructions = null;
         if (customInstructionsEnabled && !threadHasOverride) {
             String instructions = prefs.getCustomInstructions();
             if (instructions != null && !instructions.isBlank()) {
-                fragments.add(instructions);
+                userInstructions = instructions;
             }
         }
 
-        appendStyleFragments(fragments, prefs, adminConfig);
-        appendLanguageDirective(fragments, prefs, adminConfig);
-
-        if (fragments.isEmpty()) {
+        if (styleFragments.isEmpty() && userInstructions == null) {
             return request;
         }
 
-        String combined = String.join("\n\n", fragments);
-        MessageEntry entry = new MessageEntry(LlmRole.SYSTEM, combined, null, null);
+        List<MessageEntry> entries = new ArrayList<>(2);
+        if (!styleFragments.isEmpty()) {
+            String combined = String.join("\n\n", styleFragments);
+            entries.add(new MessageEntry(LlmRole.SYSTEM, combined, null, null));
+        }
+        if (userInstructions != null) {
+            String bounded = CUSTOM_INSTRUCTIONS_BOUNDARY_PREFIX + "\n"
+                    + CUSTOM_INSTRUCTIONS_BEGIN + "\n"
+                    + userInstructions + "\n"
+                    + CUSTOM_INSTRUCTIONS_END;
+            entries.add(new MessageEntry(LlmRole.USER, bounded, null, null));
+        }
         List<MessageEntry> newMessages = MessageInsertion.insertAfterLastSystem(
-                request.messages(), entry);
+                request.messages(), entries);
 
         return new ChatCompletionRequest(
                 request.modelIdentifier(),

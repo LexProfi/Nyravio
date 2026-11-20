@@ -132,29 +132,33 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
 
         List<MessageEntry> messages = new ArrayList<>();
 
-        String sourcesInstruction = buildKnowledgeSourcesInstruction(corpora);
         messages.add(new MessageEntry(
-                LlmRole.DEVELOPER, sourcesInstruction, null, null));
+                LlmRole.DEVELOPER, KNOWLEDGE_SOURCES_GUIDANCE, null, null));
 
+        String corpusListing = buildCorpusListing(corpora);
+        String retrievedSection;
         if (!results.isEmpty()) {
             String formattedChunks = formatChunksWithAttribution(
                     results, corpusNames);
-            String bounded = RETRIEVAL_BOUNDARY_PREFIX + "\n"
+            retrievedSection = RETRIEVAL_BOUNDARY_PREFIX + "\n"
                     + RETRIEVAL_BEGIN + "\n"
+                    + corpusListing + "\n"
                     + formattedChunks + "\n"
                     + RETRIEVAL_END;
-            messages.add(new MessageEntry(
-                    LlmRole.USER, bounded, null, null));
+        } else {
+            retrievedSection = RETRIEVAL_BOUNDARY_PREFIX + "\n"
+                    + RETRIEVAL_BEGIN + "\n"
+                    + corpusListing + "\n"
+                    + RETRIEVAL_END;
         }
+        messages.add(new MessageEntry(
+                LlmRole.USER, retrievedSection, null, null));
 
         int totalTokens = TokenEstimator.estimate(messages);
 
-        // Budget-aware trimming: if over budget, reduce chunks
         if (totalTokens > budgetTokens) {
-            // A single large retrieval result must be subject to the same
-            // budget as a multi-result retrieval.
             messages = trimToBudget(results, corpusNames,
-                    sourcesInstruction, budgetTokens);
+                    corpusListing, budgetTokens);
             totalTokens = TokenEstimator.estimate(messages);
         }
 
@@ -170,17 +174,12 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
                 !messages.isEmpty());
     }
 
-    /**
-     * Build the knowledge-sources instruction.
-     * Names every in-scope collection and provides guidance.
-     */
-    String buildKnowledgeSourcesInstruction(List<Corpus> corpora) {
+    String buildCorpusListing(List<Corpus> corpora) {
         StringBuilder sb = new StringBuilder(KNOWLEDGE_SOURCES_HEADER);
         for (Corpus c : corpora) {
             sb.append("\n- ").append(
                     c.getName() != null ? c.getName() : c.getId());
         }
-        sb.append('\n').append('\n').append(KNOWLEDGE_SOURCES_GUIDANCE);
         return sb.toString();
     }
 
@@ -209,17 +208,18 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
     private List<MessageEntry> trimToBudget(
             List<VectorSearchResult> results,
             Map<String, String> corpusNames,
-            String sourcesInstruction,
+            String corpusListing,
             int budgetTokens) {
         List<MessageEntry> messages = new ArrayList<>();
-        messages.add(new MessageEntry(
-                LlmRole.DEVELOPER, sourcesInstruction, null, null));
+        MessageEntry guidanceEntry = new MessageEntry(
+                LlmRole.DEVELOPER, KNOWLEDGE_SOURCES_GUIDANCE, null, null);
+        messages.add(guidanceEntry);
         if (budgetTokens <= 0 || TokenEstimator.estimate(messages) > budgetTokens) {
             return List.of();
         }
 
         final String header = "Retrieved knowledge (ranked by relevance):\n";
-        StringBuilder chunks = new StringBuilder(header);
+        StringBuilder chunks = new StringBuilder(corpusListing + "\n" + header);
         boolean selected = false;
         for (VectorSearchResult r : results) {
             String corpusName = corpusNames.getOrDefault(
@@ -228,13 +228,13 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
                     "\n" + properties.attributionTemplate(),
                     corpusName, r.fileId(), r.textContent());
             String candidate = chunks.toString() + chunk;
-            if (fitsWithIntro(messages.getFirst(), candidate, budgetTokens)) {
+            if (fitsWithIntro(guidanceEntry, candidate, budgetTokens)) {
                 chunks.append(chunk);
                 selected = true;
                 continue;
             }
             if (!selected) {
-                String trimmed = fitChunkPrefix(messages.getFirst(),
+                String trimmed = fitChunkPrefix(guidanceEntry,
                         chunks.toString(), chunk, budgetTokens);
                 if (!trimmed.isEmpty()) {
                     chunks.append(trimmed);

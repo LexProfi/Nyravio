@@ -22,6 +22,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 public interface IngestJobRepository extends JpaRepository<IngestJob, String> {
 
@@ -59,4 +60,37 @@ public interface IngestJobRepository extends JpaRepository<IngestJob, String> {
     @Modifying
     @Query("DELETE FROM IngestJob i WHERE i.corpusId = :corpusId")
     int deleteAllByCorpusIdBulk(@Param("corpusId") String corpusId);
+
+    @Modifying
+    @Query("UPDATE IngestJob i SET i.status = 'COMPLETED', i.completedAt = :now "
+            + "WHERE i.id = :id AND i.generation = :gen AND i.status = 'IN_PROGRESS'")
+    int completeIfGeneration(@Param("id") String id,
+                             @Param("gen") int generation,
+                             @Param("now") Instant now);
+
+    @Modifying
+    @Query("UPDATE IngestJob i SET i.status = 'FAILED', "
+            + "i.errorMessage = :msg, i.completedAt = :now "
+            + "WHERE i.id = :id AND i.generation = :gen AND i.status = 'IN_PROGRESS'")
+    int failIfGeneration(@Param("id") String id,
+                         @Param("gen") int generation,
+                         @Param("msg") String errorMessage,
+                         @Param("now") Instant now);
+
+    @Modifying
+    @Transactional
+    @Query("UPDATE IngestJob i SET i.status = 'PENDING', i.startedAt = NULL, "
+            + "i.resetCount = i.resetCount + 1 "
+            + "WHERE i.id = :id AND i.generation = :gen AND i.status = 'IN_PROGRESS'")
+    int resetIfInProgress(@Param("id") String id, @Param("gen") int generation);
+
+    @Modifying
+    @Transactional
+    @Query("UPDATE IngestJob i SET i.status = 'FAILED', "
+            + "i.errorMessage = :msg, i.completedAt = :now "
+            + "WHERE i.id = :id AND i.generation = :gen AND i.status = 'IN_PROGRESS'")
+    int failIfInProgress(@Param("id") String id,
+                         @Param("gen") int generation,
+                         @Param("msg") String errorMessage,
+                         @Param("now") Instant now);
 }

@@ -115,7 +115,20 @@ public class FileUpload {
         this.corpusId = corpusId;
     }
 
+    /**
+     * Advance ingestion status forward only (UPLOADED → PROCESSING →
+     * INDEXED/PARTIALLY_INDEXED). Silently ignores backward transitions
+     * so a stale writer cannot demote an already-indexed file.
+     */
     public void advanceIngestionStatus(FileIngestionStatus status) {
+        if (this.ingestionStatus == FileIngestionStatus.FAILED
+                || this.ingestionStatus == FileIngestionStatus.INDEXED) {
+            return;
+        }
+        if (this.ingestionStatus == FileIngestionStatus.PARTIALLY_INDEXED
+                && status == FileIngestionStatus.PROCESSING) {
+            return;
+        }
         this.ingestionStatus = status;
     }
 

@@ -183,16 +183,15 @@ class RetrievedKnowledgeProviderTest {
         assertThat(block.messages().get(1).role()).isEqualTo(LlmRole.USER);
 
         String instruction = block.messages().get(0).content();
-        assertThat(instruction).contains("Engineering Wiki");
-        assertThat(instruction).contains(
-                RetrievedKnowledgeProvider.KNOWLEDGE_SOURCES_HEADER);
         assertThat(instruction).contains(
                 RetrievedKnowledgeProvider.KNOWLEDGE_SOURCES_GUIDANCE);
+        assertThat(instruction).doesNotContain("Engineering Wiki");
 
         String chunks = block.messages().get(1).content();
         assertThat(chunks).contains(RetrievedKnowledgeProvider.RETRIEVAL_BOUNDARY_PREFIX);
         assertThat(chunks).contains(RetrievedKnowledgeProvider.RETRIEVAL_BEGIN);
         assertThat(chunks).contains(RetrievedKnowledgeProvider.RETRIEVAL_END);
+        assertThat(chunks).contains("Engineering Wiki");
         assertThat(chunks).contains("From \"Engineering Wiki\" [doc-42]:");
         assertThat(chunks).contains("Deploy with kubectl apply");
     }
@@ -218,16 +217,16 @@ class RetrievedKnowledgeProviderTest {
         assertThat(block.itemCount()).isEqualTo(2);
 
         String instruction = block.messages().get(0).content();
-        assertThat(instruction).contains("Engineering Wiki");
-        assertThat(instruction).contains("Company Policies");
+        assertThat(instruction).doesNotContain("Engineering Wiki");
+        assertThat(instruction).doesNotContain("Company Policies");
 
-        String chunks = block.messages().get(1).content();
-        assertThat(chunks).contains("Engineering Wiki");
-        assertThat(chunks).contains("Company Policies");
+        String userContent = block.messages().get(1).content();
+        assertThat(userContent).contains("Engineering Wiki");
+        assertThat(userContent).contains("Company Policies");
     }
 
     @Test
-    void provideWithNoResults_includesOnlyInstruction() {
+    void provideWithNoResults_includesGuidanceAndCorpusListing() {
         when(vectorSearchService.isAvailable(TENANT)).thenReturn(true);
         Corpus corpus = createCorpus("Wiki");
         when(vectorSearchService.resolveAccessibleCorpora(TENANT, USER, null))
@@ -239,8 +238,12 @@ class RetrievedKnowledgeProviderTest {
         ContentBlock block = provider.provide(globalContext(), 5000);
 
         assertThat(block.included()).isTrue();
-        assertThat(block.messages()).hasSize(1);
-        assertThat(block.messages().get(0).content()).contains("Wiki");
+        assertThat(block.messages()).hasSize(2);
+        assertThat(block.messages().get(0).role()).isEqualTo(LlmRole.DEVELOPER);
+        assertThat(block.messages().get(0).content())
+                .contains(RetrievedKnowledgeProvider.KNOWLEDGE_SOURCES_GUIDANCE);
+        assertThat(block.messages().get(1).role()).isEqualTo(LlmRole.USER);
+        assertThat(block.messages().get(1).content()).contains("Wiki");
     }
 
     @Test
@@ -282,31 +285,31 @@ class RetrievedKnowledgeProviderTest {
     }
 
     @Test
-    void knowledgeSourcesInstruction_listsAllCorpora() {
+    void corpusListing_listsAllCorpora() {
         List<Corpus> corpora = List.of(
                 createCorpus("API Docs"),
                 createCorpus("Runbooks"),
                 createCorpus("Architecture Notes"));
 
-        String instruction = provider.buildKnowledgeSourcesInstruction(corpora);
+        String listing = provider.buildCorpusListing(corpora);
 
-        assertThat(instruction).startsWith(
+        assertThat(listing).startsWith(
                 RetrievedKnowledgeProvider.KNOWLEDGE_SOURCES_HEADER);
-        assertThat(instruction).contains("- API Docs");
-        assertThat(instruction).contains("- Runbooks");
-        assertThat(instruction).contains("- Architecture Notes");
-        assertThat(instruction).contains(
+        assertThat(listing).contains("- API Docs");
+        assertThat(listing).contains("- Runbooks");
+        assertThat(listing).contains("- Architecture Notes");
+        assertThat(listing).doesNotContain(
                 RetrievedKnowledgeProvider.KNOWLEDGE_SOURCES_GUIDANCE);
     }
 
     @Test
-    void knowledgeSourcesInstruction_corpusWithNullName_usesId() {
+    void corpusListing_corpusWithNullName_usesId() {
         Corpus noName = new Corpus(TENANT, USER, null,
                 null, null, CorpusScope.USER_PRIVATE);
         List<Corpus> corpora = List.of(noName);
 
-        String instruction = provider.buildKnowledgeSourcesInstruction(corpora);
-        assertThat(instruction).contains("- " + noName.getId());
+        String listing = provider.buildCorpusListing(corpora);
+        assertThat(listing).contains("- " + noName.getId());
     }
 
     @Test
@@ -370,7 +373,7 @@ class RetrievedKnowledgeProviderTest {
         assertThat(block.included()).isTrue();
         assertThat(block.messages()).isNotEmpty();
         assertThat(block.messages().get(0).content())
-                .contains(RetrievedKnowledgeProvider.KNOWLEDGE_SOURCES_HEADER);
+                .contains(RetrievedKnowledgeProvider.KNOWLEDGE_SOURCES_GUIDANCE);
     }
 
 

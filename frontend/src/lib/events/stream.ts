@@ -121,6 +121,11 @@ async function doConnect(
 		return null;
 	}
 
+	if (response.status === 403) {
+		handlers.onDisconnected('unauthorized');
+		return null;
+	}
+
 	if (!response.ok) {
 		handlers.onDisconnected('network');
 		return null;

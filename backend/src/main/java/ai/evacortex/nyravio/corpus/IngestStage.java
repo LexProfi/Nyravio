@@ -167,8 +167,16 @@ class IngestStage {
         boolean embeddingAdapterConfigured = embeddingAdapterResolver.resolve(job.getTenantId()).isPresent();
         int expectedDimensions = embeddingProperties.dimensions();
 
+        int gen = job.getGeneration();
         int[] embeddedCount = {0};
         tx.executeWithoutResult(status -> {
+            int updated = ingestJobRepository.completeIfGeneration(
+                    job.getId(), gen, Instant.now());
+            if (updated == 0) {
+                log.warn("Fenced write rejected for ingest job {} — generation changed", job.getId());
+                return;
+            }
+
             vectorIndex.afterFileChunksDeleted(job.getFileId());
             documentChunkRepository.deleteAllByFileId(job.getFileId(), job.getTenantId());
 
@@ -195,9 +203,6 @@ class IngestStage {
             }
             documentChunkRepository.saveAll(entities);
             vectorIndex.afterChunksStored(entities);
-
-            job.markCompleted();
-            ingestJobRepository.save(job);
 
             boolean allEmbedded = embeddingAdapterConfigured
                     && embeddedCount[0] == totalChunks;
@@ -283,9 +288,15 @@ class IngestStage {
     }
 
     private void failJob(IngestJob job, String reason) {
+        int gen = job.getGeneration();
+        String bounded = reason != null && reason.length() > 2000 ? reason.substring(0, 2000) : reason;
         tx.executeWithoutResult(status -> {
-            job.markFailed(reason);
-            ingestJobRepository.save(job);
+            int updated = ingestJobRepository.failIfGeneration(
+                    job.getId(), gen, bounded, Instant.now());
+            if (updated == 0) {
+                log.warn("Fenced fail rejected for ingest job {} — generation changed", job.getId());
+                return;
+            }
 
             fileUploadRepository.findById(job.getFileId()).ifPresent(file -> {
                 file.markIngestionFailed();

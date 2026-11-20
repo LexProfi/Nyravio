@@ -22,6 +22,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 public interface ParseJobRepository extends JpaRepository<ParseJob, String> {
 
@@ -53,4 +54,48 @@ public interface ParseJobRepository extends JpaRepository<ParseJob, String> {
     @Query("DELETE FROM ParseJob p WHERE p.fileId IN "
             + "(SELECT f.id FROM FileUpload f WHERE f.corpusId = :corpusId)")
     int deleteAllByCorpusFiles(@Param("corpusId") String corpusId);
+
+    @Modifying
+    @Query("UPDATE ParseJob p SET p.status = 'COMPLETED', "
+            + "p.extractedText = :text, p.completedAt = :now "
+            + "WHERE p.id = :id AND p.generation = :gen AND p.status = 'IN_PROGRESS'")
+    int completeIfGeneration(@Param("id") String id,
+                             @Param("gen") int generation,
+                             @Param("text") String extractedText,
+                             @Param("now") Instant now);
+
+    @Modifying
+    @Query("UPDATE ParseJob p SET p.status = 'FAILED', "
+            + "p.errorMessage = :msg, p.completedAt = :now "
+            + "WHERE p.id = :id AND p.generation = :gen AND p.status = 'IN_PROGRESS'")
+    int failIfGeneration(@Param("id") String id,
+                         @Param("gen") int generation,
+                         @Param("msg") String errorMessage,
+                         @Param("now") Instant now);
+
+    /**
+     * Atomically reset a stuck IN_PROGRESS job to PENDING if its generation
+     * has not changed since the caller read it.  Prevents the recovery scheduler
+     * from overwriting a concurrent processor's result.
+     */
+    @Modifying
+    @Transactional
+    @Query("UPDATE ParseJob p SET p.status = 'PENDING', p.startedAt = NULL, "
+            + "p.resetCount = p.resetCount + 1 "
+            + "WHERE p.id = :id AND p.generation = :gen AND p.status = 'IN_PROGRESS'")
+    int resetIfInProgress(@Param("id") String id, @Param("gen") int generation);
+
+    /**
+     * Atomically fail an IN_PROGRESS job (overdue) if its generation has not
+     * changed and it is still IN_PROGRESS.
+     */
+    @Modifying
+    @Transactional
+    @Query("UPDATE ParseJob p SET p.status = 'FAILED', "
+            + "p.errorMessage = :msg, p.completedAt = :now "
+            + "WHERE p.id = :id AND p.generation = :gen AND p.status = 'IN_PROGRESS'")
+    int failIfInProgress(@Param("id") String id,
+                         @Param("gen") int generation,
+                         @Param("msg") String errorMessage,
+                         @Param("now") Instant now);
 }

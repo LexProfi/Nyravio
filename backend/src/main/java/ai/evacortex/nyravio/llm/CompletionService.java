@@ -21,6 +21,7 @@ import ai.evacortex.nyravio.model.ModelNotFoundException;
 import ai.evacortex.nyravio.model.ModelService;
 import ai.evacortex.nyravio.model.ModelRepository;
 import ai.evacortex.nyravio.model.RegisteredModel;
+import ai.evacortex.nyravio.net.BoundedBodyHandler;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.io.IOException;
@@ -49,6 +50,7 @@ public class CompletionService {
     private static final Logger log = LoggerFactory.getLogger(CompletionService.class);
     private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration DEFAULT_READ_TIMEOUT = Duration.ofSeconds(120);
+    private static final long MAX_STREAMING_RESPONSE_BYTES = 50_000_000L; // 50 MB
 
     private final ProviderCatalogueService catalogueService;
     private final LlmRouter router;
@@ -258,7 +260,8 @@ public class CompletionService {
                                     response.statusCode())));
                 }
 
-                InputStream responseBody = response.body();
+                InputStream responseBody = BoundedBodyHandler.bounded(
+                        response.body(), MAX_STREAMING_RESPONSE_BYTES);
                 return adapter.translateStream(route, responseBody)
                         .doFinally(signal -> closeQuietly(responseBody));
             } catch (IllegalStateException e) {

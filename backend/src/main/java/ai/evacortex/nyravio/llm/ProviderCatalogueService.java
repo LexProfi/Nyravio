@@ -19,6 +19,7 @@ import ai.evacortex.nyravio.admin.AdminConfigService;
 import ai.evacortex.nyravio.admin.ConfigUpdatedEvent;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import ai.evacortex.nyravio.tenant.TenantContext;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -41,13 +42,20 @@ public class ProviderCatalogueService {
             LoggerFactory.getLogger(ProviderCatalogueService.class);
 
     private static final String CONFIG_KEY = "llm.provider.catalogue";
+    private static final long CACHE_TTL_SECONDS = 300;
 
     private final AdminConfigService adminConfigService;
     private final ObjectMapper objectMapper;
     private final OutboundEndpointValidator endpointValidator;
     private final AdminConfigEncryption encryption;
-    private final ConcurrentHashMap<String, List<ProviderConnection>> catalogueCache =
+    private final ConcurrentHashMap<String, CachedCatalogue> catalogueCache =
             new ConcurrentHashMap<>();
+
+    private record CachedCatalogue(List<ProviderConnection> connections, Instant createdAt) {
+        boolean isExpired() {
+            return Instant.now().isAfter(createdAt.plusSeconds(CACHE_TTL_SECONDS));
+        }
+    }
 
     public ProviderCatalogueService(AdminConfigService adminConfigService,
                                     ObjectMapper objectMapper,
@@ -63,9 +71,9 @@ public class ProviderCatalogueService {
     public List<ProviderConnection> getCatalogue() {
         String tenantId = TenantContext.get();
         if (tenantId != null) {
-            List<ProviderConnection> cached = catalogueCache.get(tenantId);
-            if (cached != null) {
-                return cached;
+            CachedCatalogue cached = catalogueCache.get(tenantId);
+            if (cached != null && !cached.isExpired()) {
+                return cached.connections();
             }
         }
         Optional<JsonNode> node = adminConfigService.read(CONFIG_KEY);
@@ -88,7 +96,7 @@ public class ProviderCatalogueService {
                 })
                 .toList();
         if (tenantId != null) {
-            catalogueCache.put(tenantId, result);
+            catalogueCache.put(tenantId, new CachedCatalogue(result, Instant.now()));
         }
         return result;
     }

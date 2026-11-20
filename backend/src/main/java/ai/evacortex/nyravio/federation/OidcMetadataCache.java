@@ -41,6 +41,7 @@ public class OidcMetadataCache {
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration READ_TIMEOUT = Duration.ofSeconds(15);
     private static final String WELL_KNOWN_SUFFIX = "/.well-known/openid-configuration";
+    private static final int MAX_CACHE_ENTRIES = 50;
 
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
@@ -97,6 +98,7 @@ public class OidcMetadataCache {
             requireHttpsUrl(jwksUriValue, "jwks_uri");
             OidcDiscovery discovery = new OidcDiscovery(
                     authEndpoint, tokenEndpoint, jwksUriValue, issuerValue);
+            evictExpired(discoveryCache);
             discoveryCache.put(issuerUrl, new CachedEntry<>(discovery, Instant.now().plus(DISCOVERY_TTL)));
             log.debug("OIDC discovery cached (issuer={})", issuerUrl);
             return discovery;
@@ -123,6 +125,7 @@ public class OidcMetadataCache {
                     : new String(BoundedBodyHandler.bounded(jwksIs, 524_288)
                             .readAllBytes(), StandardCharsets.UTF_8);
             JWKSet jwkSet = JWKSet.parse(jwksBody);
+            evictExpired(jwksCache);
             jwksCache.put(jwksUri, new CachedEntry<>(jwkSet, Instant.now().plus(JWKS_TTL)));
             log.debug("JWKS cached (uri={})", jwksUri);
             return jwkSet;
@@ -137,6 +140,12 @@ public class OidcMetadataCache {
             String jwksUri,
             String issuer
     ) {}
+
+    private static <T> void evictExpired(Map<String, CachedEntry<T>> cache) {
+        if (cache.size() > MAX_CACHE_ENTRIES) {
+            cache.entrySet().removeIf(e -> e.getValue().isExpired());
+        }
+    }
 
     private static void requireHttpsUrl(String url, String fieldName) {
         if (!url.startsWith("https://")) {

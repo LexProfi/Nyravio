@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.corpus;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.verify;
@@ -72,16 +73,12 @@ class IngestionPipelineSchedulerTest {
         when(ingestJobRepository.findByStatusAndStartedAtBefore(
                 eq(JobStatus.IN_PROGRESS), any(Instant.class)))
                 .thenReturn(List.of());
-        when(parseJobRepository.save(any(ParseJob.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(parseJobRepository.resetIfInProgress(any(), anyInt()))
+                .thenReturn(1);
 
         scheduler.recoverStuckJobs();
 
-        ArgumentCaptor<ParseJob> captor = ArgumentCaptor.forClass(ParseJob.class);
-        verify(parseJobRepository).save(captor.capture());
-        ParseJob saved = captor.getValue();
-        assertThat(saved.getStatus()).isEqualTo(JobStatus.PENDING);
-        assertThat(saved.getResetCount()).isEqualTo(1);
+        verify(parseJobRepository).resetIfInProgress(any(), anyInt());
     }
 
     @Test
@@ -102,16 +99,15 @@ class IngestionPipelineSchedulerTest {
         when(ingestJobRepository.findByStatusAndStartedAtBefore(
                 eq(JobStatus.IN_PROGRESS), any(Instant.class)))
                 .thenReturn(List.of());
-        when(parseJobRepository.save(any(ParseJob.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(parseJobRepository.failIfInProgress(any(), anyInt(), any(), any(Instant.class)))
+                .thenReturn(1);
 
         scheduler.recoverStuckJobs();
 
-        ArgumentCaptor<ParseJob> captor = ArgumentCaptor.forClass(ParseJob.class);
-        verify(parseJobRepository).save(captor.capture());
-        ParseJob saved = captor.getValue();
-        assertThat(saved.getStatus()).isEqualTo(JobStatus.FAILED);
-        assertThat(saved.getErrorMessage()).contains("exceeded retry limit");
+        ArgumentCaptor<String> msgCaptor = ArgumentCaptor.forClass(String.class);
+        verify(parseJobRepository).failIfInProgress(
+                any(), anyInt(), msgCaptor.capture(), any(Instant.class));
+        assertThat(msgCaptor.getValue()).contains("exceeded retry limit");
     }
 
     @Test
@@ -128,17 +124,14 @@ class IngestionPipelineSchedulerTest {
         when(ingestJobRepository.findByStatusAndStartedAtBefore(
                 eq(JobStatus.IN_PROGRESS), any(Instant.class)))
                 .thenReturn(List.of());
-        when(parseJobRepository.save(any(ParseJob.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(parseJobRepository.failIfInProgress(any(), anyInt(), any(), any(Instant.class)))
+                .thenReturn(1);
 
         scheduler.recoverStuckJobs();
 
-        ArgumentCaptor<ParseJob> captor = ArgumentCaptor.forClass(ParseJob.class);
-        verify(parseJobRepository, atLeastOnce()).save(captor.capture());
-        ParseJob saved = captor.getAllValues().stream()
-                .filter(j -> j.getStatus() == JobStatus.FAILED)
-                .findFirst().orElse(null);
-        assertThat(saved).isNotNull();
-        assertThat(saved.getErrorMessage()).contains("exceeded maximum time limit");
+        ArgumentCaptor<String> msgCaptor = ArgumentCaptor.forClass(String.class);
+        verify(parseJobRepository).failIfInProgress(
+                any(), anyInt(), msgCaptor.capture(), any(Instant.class));
+        assertThat(msgCaptor.getValue()).contains("exceeded maximum time limit");
     }
 }

@@ -134,7 +134,7 @@ class UserPreferencesPipelineStageTest {
     class CustomInstructionsInjection {
 
         @Test
-        void injectsCustomInstructions() {
+        void injectsCustomInstructionsAsUserRole() {
             UserPreferences prefs = new UserPreferences(TENANT, USER_ID);
             prefs.setCustomInstructions("Always respond in Markdown.");
             when(preferencesService.getPreferences(TENANT, USER_ID)).thenReturn(Optional.of(prefs));
@@ -147,8 +147,12 @@ class UserPreferencesPipelineStageTest {
             ChatCompletionRequest result = stage.preDispatch(request, dummyRoute());
 
             assertThat(result.messages()).hasSize(3);
-            assertThat(result.messages().get(1).role()).isEqualTo(LlmRole.SYSTEM);
+            assertThat(result.messages().get(1).role()).isEqualTo(LlmRole.USER);
             assertThat(result.messages().get(1).content()).contains("Always respond in Markdown.");
+            assertThat(result.messages().get(1).content())
+                    .contains(UserPreferencesPipelineStage.CUSTOM_INSTRUCTIONS_BEGIN);
+            assertThat(result.messages().get(1).content())
+                    .contains(UserPreferencesPipelineStage.CUSTOM_INSTRUCTIONS_END);
         }
 
         @Test
@@ -289,7 +293,7 @@ class UserPreferencesPipelineStageTest {
         }
 
         @Test
-        void combinesAllFragments() {
+        void separatesStyleFromCustomInstructions() {
             UserPreferences prefs = new UserPreferences(TENANT, USER_ID);
             prefs.setCustomInstructions("My rules");
             prefs.setVerbosity(Verbosity.CONCISE);
@@ -303,10 +307,15 @@ class UserPreferencesPipelineStageTest {
 
             ChatCompletionRequest result = stage.preDispatch(makeRequest(List.of()), dummyRoute());
 
-            String injected = result.messages().get(0).content();
-            assertThat(injected).contains("My rules");
-            assertThat(injected).contains("Be brief.");
-            assertThat(injected).contains("Always respond in Japanese.");
+            assertThat(result.messages()).hasSize(2);
+            assertThat(result.messages().get(0).role()).isEqualTo(LlmRole.SYSTEM);
+            assertThat(result.messages().get(0).content()).contains("Be brief.");
+            assertThat(result.messages().get(0).content()).contains("Always respond in Japanese.");
+            assertThat(result.messages().get(0).content()).doesNotContain("My rules");
+            assertThat(result.messages().get(1).role()).isEqualTo(LlmRole.USER);
+            assertThat(result.messages().get(1).content()).contains("My rules");
+            assertThat(result.messages().get(1).content())
+                    .contains(UserPreferencesPipelineStage.CUSTOM_INSTRUCTIONS_BEGIN);
         }
     }
 

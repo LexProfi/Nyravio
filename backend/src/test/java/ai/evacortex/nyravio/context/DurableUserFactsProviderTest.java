@@ -120,10 +120,13 @@ class DurableUserFactsProviderTest {
 
         assertThat(block.included()).isTrue();
         assertThat(block.messages()).hasSize(1);
-        assertThat(block.messages().getFirst().role()).isEqualTo(LlmRole.DEVELOPER);
+        assertThat(block.messages().getFirst().role()).isEqualTo(LlmRole.USER);
 
         String content = block.messages().getFirst().content();
-        assertThat(content).startsWith(DEFAULT_OPENING);
+        assertThat(content).contains(DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX);
+        assertThat(content).contains(DurableUserFactsProvider.FACTS_BEGIN);
+        assertThat(content).contains(DurableUserFactsProvider.FACTS_END);
+        assertThat(content).contains(DEFAULT_OPENING);
         assertThat(content).contains("- Likes Java");
         assertThat(content).contains("- Lives in Berlin");
     }
@@ -309,8 +312,9 @@ class DurableUserFactsProviderTest {
         ContentBlock block = provider.provide(globalContext(), 500);
 
         String content = block.messages().getFirst().content();
-        assertThat(content).startsWith("Custom opening:");
-        assertThat(content).endsWith("End of facts.");
+        assertThat(content).contains("Custom opening:");
+        assertThat(content).contains("End of facts.");
+        assertThat(content).endsWith(DurableUserFactsProvider.FACTS_END);
     }
 
     private AssemblyContext globalContext() {
