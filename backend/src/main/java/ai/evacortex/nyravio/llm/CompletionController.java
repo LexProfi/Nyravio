@@ -398,6 +398,7 @@ public class CompletionController {
                         if (key.equals("chat_id") || key.equals("file_ids")
                                 || key.equals("session_id") || key.equals("project_id")
                                 || key.equals("folder_id")
+                                || key.equals("prompt_system_component")
                                 || key.startsWith("nyravio.")) {
                             continue;
                         }
@@ -425,6 +426,11 @@ public class CompletionController {
         try {
             role = LlmRole.valueOf(msg.role().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
+            role = LlmRole.USER;
+        }
+        // Client-supplied messages must never carry privileged roles.
+        // SYSTEM and DEVELOPER are reserved for server-managed content.
+        if (role == LlmRole.SYSTEM || role == LlmRole.DEVELOPER) {
             role = LlmRole.USER;
         }
         return new MessageEntry(role, msg.content(),

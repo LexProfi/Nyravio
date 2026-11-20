@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.identity;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Set;
+import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -30,7 +31,7 @@ public class TokenRevocationCacheService {
     private final TokenRevocationRepository repository;
     private volatile Set<String> cachedJtis = Set.of();
     private volatile Instant lastRefresh = Instant.EPOCH;
-    private final Object refreshLock = new Object();
+    private final ReentrantLock refreshLock = new ReentrantLock();
 
     public TokenRevocationCacheService(TokenRevocationRepository repository) {
         this.repository = repository;
@@ -44,7 +45,8 @@ public class TokenRevocationCacheService {
     private void refreshIfStale() {
         Instant now = Instant.now();
         if (Duration.between(lastRefresh, now).compareTo(CACHE_TTL) > 0) {
-            synchronized (refreshLock) {
+            refreshLock.lock();
+            try {
                 if (Duration.between(lastRefresh, Instant.now()).compareTo(CACHE_TTL) > 0) {
                     try {
                         cachedJtis = Set.copyOf(repository.findAllJtis());
@@ -53,6 +55,8 @@ public class TokenRevocationCacheService {
                         log.warn("Failed to refresh revocation cache — using stale data", ex);
                     }
                 }
+            } finally {
+                refreshLock.unlock();
             }
         }
     }

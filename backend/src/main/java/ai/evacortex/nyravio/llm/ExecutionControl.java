@@ -19,6 +19,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 
 /** Cancellation and absolute deadline shared by all tools in one request. */
 public final class ExecutionControl {
@@ -28,6 +29,7 @@ public final class ExecutionControl {
     private final AtomicLong remainingResultBytes;
     private final AtomicBoolean cancelled = new AtomicBoolean();
     private final CopyOnWriteArrayList<Runnable> hooks = new CopyOnWriteArrayList<>();
+    private final ReentrantLock lifecycleLock = new ReentrantLock();
 
     public ExecutionControl(Instant deadline) {
         this(deadline, 8, 4L * 1024 * 1024, 64);
@@ -99,12 +101,18 @@ public final class ExecutionControl {
     /**
      * Serializes starting an external operation with cancellation.
      * A request cancelled first cannot subsequently start a new operation.
+     * Uses ReentrantLock instead of synchronized to avoid virtual-thread pinning.
      */
-    public synchronized <T> T startIfActive(java.util.function.Supplier<T> start) {
-        if (!isActive()) {
-            throw new IllegalStateException("Tool execution cancelled or expired");
+    public <T> T startIfActive(java.util.function.Supplier<T> start) {
+        lifecycleLock.lock();
+        try {
+            if (!isActive()) {
+                throw new IllegalStateException("Tool execution cancelled or expired");
+            }
+            return start.get();
+        } finally {
+            lifecycleLock.unlock();
         }
-        return start.get();
     }
 
     public void onCancel(Runnable hook) {
@@ -119,10 +127,13 @@ public final class ExecutionControl {
     }
 
     public void cancel() {
-        synchronized (this) {
+        lifecycleLock.lock();
+        try {
             if (!cancelled.compareAndSet(false, true)) {
                 return;
             }
+        } finally {
+            lifecycleLock.unlock();
         }
         for (Runnable hook : hooks) {
             runHook(hook);

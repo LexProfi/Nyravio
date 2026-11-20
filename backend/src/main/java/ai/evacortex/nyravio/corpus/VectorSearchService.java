@@ -169,7 +169,14 @@ public class VectorSearchService {
                 return List.of();
             }
             try {
-                float[] queryVector = adapterOpt.get().encode(query);
+                EmbeddingAdapter adapter = adapterOpt.get();
+                float[] queryVector = adapter.encode(query);
+                int expected = adapter.dimensions();
+                if (queryVector.length != expected) {
+                    log.warn("Query vector dimension mismatch: expected={}, actual={}, tenant={}",
+                            expected, queryVector.length, tenantId);
+                    return List.of();
+                }
                 return vectorIndex.findSimilar(tenantId, corpusIds, queryVector, effectiveMax);
             } finally {
                 SEARCH_PERMITS.release();

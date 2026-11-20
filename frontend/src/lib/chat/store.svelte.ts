@@ -579,14 +579,18 @@ async function sendMessage(
 function stopStreaming(): void {
 	if (abortController && !abortController.signal.aborted) {
 		streamStoppedByUser = true;
-		// Keep the aborted signal visible to stream callbacks until the
-		// server has committed the cancellation/branch rollback.
 		abortController.abort();
 		const requestId = activeManagedRequestId;
 		const threadId = activeManagedThreadId;
 		streamingContent = '';
 		streamingThinking = '';
 		streamingToolCalls = [];
+		// Release the UI immediately — the user should not wait for the
+		// server acknowledgment before being able to interact again.
+		isStreaming = false;
+		abortController = null;
+		activeManagedRequestId = null;
+		activeManagedThreadId = null;
 		const acknowledgement = requestId
 			? api.post<void>(`/api/chat/turns/${encodeURIComponent(requestId)}/cancel`, {})
 			: Promise.resolve();
@@ -600,12 +604,6 @@ function stopStreaming(): void {
 			})
 			.then(() => {
 				if (threadId) void loadMessages(threadId, true);
-			})
-			.finally(() => {
-				isStreaming = false;
-				abortController = null;
-				activeManagedRequestId = null;
-				activeManagedThreadId = null;
 			});
 	}
 	followUpSuggestions = [];

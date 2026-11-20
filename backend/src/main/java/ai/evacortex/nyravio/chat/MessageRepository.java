@@ -107,6 +107,7 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
                   AND t.owner_id = :userId
                   AND m.embedding IS NOT NULL
                   AND m.truncated = false
+                  AND t.archived = false
                   AND (:projectId IS NULL OR t.project_id = :projectId)
                 ORDER BY t.id, m.embedding <=> cast(:queryVector AS vector)
             ) sub

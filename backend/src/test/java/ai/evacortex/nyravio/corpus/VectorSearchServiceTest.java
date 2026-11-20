@@ -59,6 +59,7 @@ class VectorSearchServiceTest {
                 org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+        org.mockito.Mockito.lenient().when(embeddingAdapter.dimensions()).thenReturn(3);
         KnowledgeRetrievalProperties retrievalProps = new KnowledgeRetrievalProperties(
                 null, 0, -1.0, 0, 0, null);
         service = new VectorSearchService(
@@ -198,6 +199,7 @@ class VectorSearchServiceTest {
         when(embeddingAdapterResolver.resolve(TENANT_ID))
                 .thenReturn(Optional.of(embeddingAdapter));
         when(embeddingAdapter.encode("test query")).thenReturn(queryVec);
+        when(embeddingAdapter.dimensions()).thenReturn(2);
 
         Corpus corpus = createCorpus();
         when(corpusRepository.findByIdAndTenantId("corpus-1", TENANT_ID))
