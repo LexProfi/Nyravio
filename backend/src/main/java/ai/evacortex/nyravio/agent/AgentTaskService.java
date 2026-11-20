@@ -50,6 +50,8 @@ public class AgentTaskService {
     private static final Set<TaskState> ACTIVE_STATES = Set.of(
             TaskState.QUEUED, TaskState.RUNNING, TaskState.WAITING_FOR_APPROVAL);
 
+    private static final int MAX_RECOVERY_BATCH = 1000;
+
     private final AgentTaskRepository taskRepository;
     private final AgentTaskStepRepository stepRepository;
     private final AuditService auditService;
@@ -240,7 +242,8 @@ public class AgentTaskService {
     public int failOrphanedTasks(String reason) {
         List<AgentTask> orphaned = taskRepository.findByStateIn(
                 List.of(TaskState.QUEUED, TaskState.RUNNING,
-                        TaskState.WAITING_FOR_APPROVAL));
+                        TaskState.WAITING_FOR_APPROVAL),
+                PageRequest.of(0, MAX_RECOVERY_BATCH));
         return failTasks(orphaned, reason);
     }
 
@@ -256,7 +259,8 @@ public class AgentTaskService {
     public int failStaleTasks(String reason, long graceSeconds) {
         List<AgentTask> candidates = taskRepository.findByStateIn(
                 List.of(TaskState.QUEUED, TaskState.RUNNING,
-                        TaskState.WAITING_FOR_APPROVAL));
+                        TaskState.WAITING_FOR_APPROVAL),
+                PageRequest.of(0, MAX_RECOVERY_BATCH));
         if (candidates.isEmpty()) {
             return 0;
         }

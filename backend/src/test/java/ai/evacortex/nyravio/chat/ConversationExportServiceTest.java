@@ -15,15 +15,20 @@
 package ai.evacortex.nyravio.chat;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
 
 @ExtendWith(MockitoExtension.class)
 class ConversationExportServiceTest {
@@ -52,11 +57,12 @@ class ConversationExportServiceTest {
     @Test
     void exportsConversationWithTitleAndMessages() {
         ChatThread thread = makeThread("Test Chat", "gpt-4o");
-        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(thread.getId()))
-                .thenReturn(List.of(
+        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
+                        eq(thread.getId()), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(new ArrayList<>(List.of(
                         makeMessage(thread.getId(), MessageRole.USER, "Hello!", null),
                         makeMessage(thread.getId(), MessageRole.ASSISTANT, "Hi there!", "gpt-4o")
-                ));
+                ))));
 
         String result = exportService.exportAsMarkdown(thread);
 
@@ -71,8 +77,9 @@ class ConversationExportServiceTest {
     @Test
     void usesUntitledForNullTitle() {
         ChatThread thread = makeThread(null, null);
-        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(thread.getId()))
-                .thenReturn(List.of());
+        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
+                        eq(thread.getId()), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(new ArrayList<>(List.of())));
 
         String result = exportService.exportAsMarkdown(thread);
 
@@ -82,12 +89,13 @@ class ConversationExportServiceTest {
     @Test
     void skipsToolMessages() {
         ChatThread thread = makeThread("Chat", "model-1");
-        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(thread.getId()))
-                .thenReturn(List.of(
+        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
+                        eq(thread.getId()), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(new ArrayList<>(List.of(
                         makeMessage(thread.getId(), MessageRole.USER, "Search for X", null),
                         makeMessage(thread.getId(), MessageRole.TOOL, "{\"result\":\"found\"}", null),
                         makeMessage(thread.getId(), MessageRole.ASSISTANT, "Found it!", "model-1")
-                ));
+                ))));
 
         String result = exportService.exportAsMarkdown(thread);
 
@@ -100,12 +108,13 @@ class ConversationExportServiceTest {
     @Test
     void skipsBlankContent() {
         ChatThread thread = makeThread("Chat", null);
-        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(thread.getId()))
-                .thenReturn(List.of(
+        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
+                        eq(thread.getId()), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(new ArrayList<>(List.of(
                         makeMessage(thread.getId(), MessageRole.USER, "Hi", null),
                         makeMessage(thread.getId(), MessageRole.ASSISTANT, "", null),
                         makeMessage(thread.getId(), MessageRole.ASSISTANT, "Reply", null)
-                ));
+                ))));
 
         String result = exportService.exportAsMarkdown(thread);
 
@@ -118,10 +127,11 @@ class ConversationExportServiceTest {
     @Test
     void modelLabelOnlyForAssistant() {
         ChatThread thread = makeThread("Chat", "model-1");
-        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(thread.getId()))
-                .thenReturn(List.of(
+        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
+                        eq(thread.getId()), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(new ArrayList<>(List.of(
                         makeMessage(thread.getId(), MessageRole.USER, "Hello", null)
-                ));
+                ))));
 
         String result = exportService.exportAsMarkdown(thread);
 
@@ -132,8 +142,9 @@ class ConversationExportServiceTest {
     @Test
     void emptyConversation() {
         ChatThread thread = makeThread("Empty", null);
-        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(thread.getId()))
-                .thenReturn(List.of());
+        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
+                        eq(thread.getId()), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(new ArrayList<>(List.of())));
 
         String result = exportService.exportAsMarkdown(thread);
 
@@ -145,10 +156,11 @@ class ConversationExportServiceTest {
     @Test
     void endsWithNewline() {
         ChatThread thread = makeThread("Chat", null);
-        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(thread.getId()))
-                .thenReturn(List.of(
+        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
+                        eq(thread.getId()), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(new ArrayList<>(List.of(
                         makeMessage(thread.getId(), MessageRole.USER, "Test", null)
-                ));
+                ))));
 
         String result = exportService.exportAsMarkdown(thread);
 

@@ -95,6 +95,8 @@
 		isCreatingLink = true;
 		try {
 			await chatStore.shareThread(thread.id);
+		} catch {
+			toast.error('Failed to create share link');
 		} finally {
 			isCreatingLink = false;
 		}
@@ -121,6 +123,8 @@
 		try {
 			await chatStore.revokeShare(thread.id);
 			revoked = true;
+		} catch {
+			toast.error('Failed to revoke share link');
 		} finally {
 			isRevoking = false;
 		}

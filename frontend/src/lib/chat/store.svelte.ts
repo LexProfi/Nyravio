@@ -704,6 +704,8 @@ async function loadArchivedThreads(): Promise<void> {
 			'/api/threads?archived=true&page=0&size=100&sort=updatedAt,desc'
 		);
 		archivedThreads = page.content;
+	} catch {
+		archivedThreads = [];
 	} finally {
 		isLoadingArchivedThreads = false;
 	}
@@ -1163,7 +1165,12 @@ function clearOnLogout(): void {
 
 async function approveToolCall(approvalId: string, trustLevelGrant?: TrustLevel): Promise<void> {
 	const approval = pendingApprovals.find((a) => a.approvalId === approvalId);
-	await submitApprovalDecision(approvalId, 'APPROVED', trustLevelGrant);
+	try {
+		await submitApprovalDecision(approvalId, 'APPROVED', trustLevelGrant);
+	} catch {
+		pendingApprovals = pendingApprovals.filter((a) => a.approvalId !== approvalId);
+		return;
+	}
 	pendingApprovals = pendingApprovals.filter((a) => a.approvalId !== approvalId);
 	const toolName = approval?.toolName;
 	if (toolName) {
@@ -1177,7 +1184,11 @@ async function approveToolCall(approvalId: string, trustLevelGrant?: TrustLevel)
 
 async function rejectToolCall(approvalId: string): Promise<void> {
 	const approval = pendingApprovals.find((a) => a.approvalId === approvalId);
-	await submitApprovalDecision(approvalId, 'REJECTED');
+	try {
+		await submitApprovalDecision(approvalId, 'REJECTED');
+	} catch {
+		// Best effort — still clean up the approval UI
+	}
 	pendingApprovals = pendingApprovals.filter((a) => a.approvalId !== approvalId);
 	if (approval) {
 		const tc = streamingToolCalls.find((t) => t.name === approval.toolName);

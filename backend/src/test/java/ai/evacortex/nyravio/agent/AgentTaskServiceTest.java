@@ -371,7 +371,7 @@ class AgentTaskServiceTest {
         running.setState(TaskState.RUNNING);
         AgentTask queued = newTask();
         queued.setState(TaskState.QUEUED);
-        when(taskRepository.findByStateIn(any())).thenReturn(List.of(running, queued));
+        when(taskRepository.findByStateIn(any(), any(Pageable.class))).thenReturn(List.of(running, queued));
         when(taskRepository.transitionState(any(), any(), any(), any())).thenReturn(1);
         when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -387,7 +387,7 @@ class AgentTaskServiceTest {
 
     @Test
     void failOrphanedTasksReturnsZeroWhenNone() {
-        when(taskRepository.findByStateIn(any())).thenReturn(List.of());
+        when(taskRepository.findByStateIn(any(), any(Pageable.class))).thenReturn(List.of());
 
         int count = service.failOrphanedTasks("Server restarted");
 
@@ -407,7 +407,7 @@ class AgentTaskServiceTest {
         // Simulate started 10 seconds ago, well within budget
         fresh.setStartedAt(Instant.now().minusSeconds(10));
 
-        when(taskRepository.findByStateIn(any())).thenReturn(List.of(stale, fresh));
+        when(taskRepository.findByStateIn(any(), any(Pageable.class))).thenReturn(List.of(stale, fresh));
         when(taskRepository.transitionState(any(), any(), any(), any())).thenReturn(1);
         when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -425,7 +425,7 @@ class AgentTaskServiceTest {
         // Simulate @PrePersist to set createdAt (no setter, package-private)
         queued.onPrePersist();
 
-        when(taskRepository.findByStateIn(any())).thenReturn(List.of(queued));
+        when(taskRepository.findByStateIn(any(), any(Pageable.class))).thenReturn(List.of(queued));
 
         // Task was just created, so with grace of 60s and wallClock of 300s
         // it should NOT be stale

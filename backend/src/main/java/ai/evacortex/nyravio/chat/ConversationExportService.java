@@ -18,6 +18,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -26,6 +27,8 @@ public class ConversationExportService {
     private static final DateTimeFormatter DATE_FMT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.ROOT)
                     .withZone(ZoneOffset.UTC);
+
+    private static final int MAX_EXPORT_MESSAGES = 10_000;
 
     private final MessageRepository messageRepository;
 
@@ -36,7 +39,8 @@ public class ConversationExportService {
     public String exportAsMarkdown(ChatThread thread) {
         List<ChatMessage> messages =
                 messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
-                        thread.getId());
+                        thread.getId(), PageRequest.of(0, MAX_EXPORT_MESSAGES))
+                        .getContent();
 
         StringBuilder sb = new StringBuilder();
 
