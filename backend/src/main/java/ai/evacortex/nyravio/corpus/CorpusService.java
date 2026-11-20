@@ -508,7 +508,7 @@ public class CorpusService {
         log.info("File deleted from corpus: corpusId={}, fileId={}", corpusId, fileId);
     }
 
-    // --- Cross-scope bindings (spec knowledge-retrieval §3.4) ---
+    // --- Cross-scope bindings ---
 
     @Transactional
     public CorpusBinding createBinding(String tenantId, String userId, Role role,

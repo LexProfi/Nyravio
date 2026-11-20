@@ -1,5 +1,5 @@
 -- V48: Add chat preference fields to user_preferences
--- Spec: user-settings §3.3 (chat preferences) + chat-experience §5.5.5 (thinking block)
+-- Chat preferences and thinking block display settings
 
 ALTER TABLE user_preferences ADD COLUMN send_behavior VARCHAR(32);
 ALTER TABLE user_preferences ADD COLUMN message_font_size VARCHAR(32);

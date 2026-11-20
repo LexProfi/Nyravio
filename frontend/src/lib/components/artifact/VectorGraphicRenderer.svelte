@@ -14,6 +14,7 @@
  -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import DOMPurify from 'dompurify';
 	import { themeStore } from '#lib/theme/store.svelte.ts';
 
 	let {
@@ -52,19 +53,13 @@
 	const sanitizedSvg = $derived.by(() => {
 		const raw = content.trim();
 		if (!raw) return '';
-		const stripped = raw
-			.replace(/<script[\s\S]*?<\/script>/gi, '')
-			.replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
-			.replace(/<animate[\s\S]*?(?:\/>|<\/animate>)/gi, '')
-			.replace(/<set[\s\S]*?(?:\/>|<\/set>)/gi, '')
-			.replace(/\son\w+\s*=\s*"[^"]*"/gi, '')
-			.replace(/\son\w+\s*=\s*'[^']*'/gi, '')
-			.replace(/\son\w+\s*=\s*[^\s>"']*/gi, '')
-			.replace(/\bhref\s*=\s*["']?\s*javascript:/gi, 'href="')
-			.replace(/\bxlink:href\s*=\s*["']?\s*javascript:/gi, 'xlink:href="')
-			.replace(/\bhref\s*=\s*["']?\s*data:/gi, 'href="')
-			.replace(/\bxlink:href\s*=\s*["']?\s*data:/gi, 'xlink:href="');
-		return stripped;
+		return DOMPurify.sanitize(raw, {
+			USE_PROFILES: { svg: true, svgFilters: true },
+			ADD_TAGS: ['use'],
+			FORBID_TAGS: ['foreignObject', 'animate', 'set', 'animateTransform', 'animateMotion'],
+			FORBID_ATTR: ['onload', 'onerror', 'onclick', 'onmouseover'],
+			ALLOW_DATA_ATTR: false
+		});
 	});
 
 	onDestroy(() => {
@@ -81,7 +76,7 @@
 	}
 
 	function downloadSvg() {
-		const blob = new Blob([content], { type: 'image/svg+xml;charset=utf-8' });
+		const blob = new Blob([sanitizedSvg], { type: 'image/svg+xml;charset=utf-8' });
 		const url = URL.createObjectURL(blob);
 		const a = document.createElement('a');
 		a.href = url;
@@ -91,7 +86,7 @@
 	}
 
 	function downloadPng() {
-		const svgBlob = new Blob([content], { type: 'image/svg+xml;charset=utf-8' });
+		const svgBlob = new Blob([sanitizedSvg], { type: 'image/svg+xml;charset=utf-8' });
 		const url = URL.createObjectURL(svgBlob);
 		const img = new Image();
 		img.onload = () => {

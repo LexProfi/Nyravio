@@ -15,7 +15,7 @@
 package ai.evacortex.nyravio.corpus;
 
 /**
- * Lightweight response for the knowledge-sources endpoint (spec §3.13).
+ * Lightweight response for the knowledge-sources endpoint.
  * Contains only the fields needed by the chat indicator UI.
  */
 public record KnowledgeSourceResponse(

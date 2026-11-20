@@ -179,8 +179,8 @@ class RetrievedKnowledgeProviderTest {
         assertThat(block.confidence()).isEqualTo(0.85);
 
         assertThat(block.messages()).hasSize(2);
-        assertThat(block.messages().get(0).role()).isEqualTo(LlmRole.SYSTEM);
-        assertThat(block.messages().get(1).role()).isEqualTo(LlmRole.SYSTEM);
+        assertThat(block.messages().get(0).role()).isEqualTo(LlmRole.DEVELOPER);
+        assertThat(block.messages().get(1).role()).isEqualTo(LlmRole.USER);
 
         String instruction = block.messages().get(0).content();
         assertThat(instruction).contains("Engineering Wiki");
@@ -190,6 +190,9 @@ class RetrievedKnowledgeProviderTest {
                 RetrievedKnowledgeProvider.KNOWLEDGE_SOURCES_GUIDANCE);
 
         String chunks = block.messages().get(1).content();
+        assertThat(chunks).contains(RetrievedKnowledgeProvider.RETRIEVAL_BOUNDARY_PREFIX);
+        assertThat(chunks).contains(RetrievedKnowledgeProvider.RETRIEVAL_BEGIN);
+        assertThat(chunks).contains(RetrievedKnowledgeProvider.RETRIEVAL_END);
         assertThat(chunks).contains("From \"Engineering Wiki\" [doc-42]:");
         assertThat(chunks).contains("Deploy with kubectl apply");
     }
@@ -383,12 +386,13 @@ class RetrievedKnowledgeProviderTest {
                         "only", "document", corpus.getId(), 0,
                         "This is a relevant fact. ".repeat(1000), 0.92)));
 
-        int budget = 180;
+        int budget = 300;
         ContentBlock block = provider.provide(globalContext(), budget);
 
         assertThat(block.included()).isTrue();
         assertThat(TokenEstimator.estimate(block.messages()))
                 .isLessThanOrEqualTo(budget);
+        assertThat(block.messages()).hasSizeGreaterThan(1);
         assertThat(block.messages().getLast().content())
                 .contains("This is a relevant fact");
     }

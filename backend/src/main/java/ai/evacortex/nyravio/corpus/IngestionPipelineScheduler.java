@@ -102,7 +102,7 @@ class IngestionPipelineScheduler {
     @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
     void recoverStuckJobs() {
         try {
-            // Phase 1: fail jobs exceeding max document processing time (spec §5)
+            // Phase 1: fail jobs exceeding max document processing time
             Instant processingCutoff = Instant.now().minus(
                     config.maxDocumentProcessingTimeMinutes(), ChronoUnit.MINUTES);
             int overdue = failOverdueParseJobs(processingCutoff)

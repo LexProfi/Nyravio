@@ -25,6 +25,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
+import java.net.URI;
 import java.net.http.HttpClient;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -35,6 +36,7 @@ class AlertWebhookServiceTest {
     private static OutboundEndpointValidator permissiveValidator() {
         OutboundEndpointValidator v = mock(OutboundEndpointValidator.class);
         when(v.isSafe(anyString())).thenReturn(true);
+        when(v.validate(anyString())).thenAnswer(inv -> URI.create(inv.getArgument(0)));
         return v;
     }
 

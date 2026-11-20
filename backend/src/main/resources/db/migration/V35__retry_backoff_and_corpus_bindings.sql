@@ -13,11 +13,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
--- Exponential backoff: jobs won't be picked up until next_retry_at passes (spec §3.11).
+-- Exponential backoff: jobs won't be picked up until next_retry_at passes.
 ALTER TABLE parse_jobs ADD COLUMN next_retry_at TIMESTAMP WITH TIME ZONE;
 ALTER TABLE ingest_jobs ADD COLUMN next_retry_at TIMESTAMP WITH TIME ZONE;
 
--- Cross-scope binding: project consumes external collection without copying files (spec §3.4).
+-- Cross-scope binding: project consumes external collection without copying files.
 CREATE TABLE corpus_bindings (
     id          VARCHAR(36)              NOT NULL PRIMARY KEY,
     tenant_id   VARCHAR(128)             NOT NULL REFERENCES tenants(id),

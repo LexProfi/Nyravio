@@ -15,7 +15,7 @@
 package ai.evacortex.nyravio.corpus;
 
 /**
- * Operating mode for the knowledge retrieval layer (spec §3.1).
+ * Operating mode for the knowledge retrieval layer.
  *
  * <ul>
  *   <li>{@link #AUTOMATIC} — pre-retrieve at context assembly (default)

@@ -66,7 +66,9 @@ public class AlertWebhookService {
         if (properties.webhookUrl() == null || properties.webhookUrl().isBlank()) {
             return;
         }
-        if (!endpointValidator.isSafe(properties.webhookUrl())) {
+        try {
+            endpointValidator.validate(properties.webhookUrl());
+        } catch (IllegalArgumentException e) {
             log.warn("Alert webhook URL rejected by SSRF validation, skipping");
             return;
         }

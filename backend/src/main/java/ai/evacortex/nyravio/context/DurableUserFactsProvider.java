@@ -76,7 +76,7 @@ public class DurableUserFactsProvider implements ContentProvider {
             return emptyBlock("user facts do not fit context budget");
         }
         MessageEntry message = new MessageEntry(
-                LlmRole.SYSTEM, body, null, null);
+                LlmRole.DEVELOPER, body, null, null);
 
         return new ContentBlock(
                 ContentClass.DURABLE_USER_FACTS,

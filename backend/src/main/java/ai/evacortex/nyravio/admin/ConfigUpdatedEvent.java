@@ -20,7 +20,7 @@ import org.springframework.context.ApplicationEvent;
  * Published when an admin configuration entry is written, reset or deleted.
  *
  * <p>Consumers that cache configuration values across requests can listen
- * for this event to invalidate their caches (spec §3.7, §5.5).
+ * for this event to invalidate their caches.
  */
 public class ConfigUpdatedEvent extends ApplicationEvent {
 

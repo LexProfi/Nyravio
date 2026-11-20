@@ -17,7 +17,7 @@ package ai.evacortex.nyravio.corpus;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * Configuration properties for the knowledge retrieval layer (spec §5).
+ * Configuration properties for the knowledge retrieval layer.
  *
  * <p>Controls operating mode, result limits, relevance thresholds,
  * attribution formatting and the knowledge-sources instruction.

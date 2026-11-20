@@ -26,7 +26,7 @@ import tools.jackson.databind.JsonNode;
  *
  * <p>Each subsystem registers a supplier that produces the default {@link JsonNode}
  * for its configuration key. The defaults registry is the single source of truth
- * for what the platform uses when no operator override exists (spec §3.3).
+ * for what the platform uses when no operator override exists.
  *
  * <p>Defaults are registered at application startup and never change at runtime.
  * The registry is thread-safe.

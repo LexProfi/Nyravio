@@ -205,6 +205,13 @@ public class OidcService {
             throw new SsoAuthenticationException("Email claim missing from ID token");
         }
 
+        Boolean emailVerified = extractBooleanClaim(claims, "email_verified");
+        if (!Boolean.TRUE.equals(emailVerified)) {
+            log.warn("OIDC login rejected: email_verified is {} for email={}, provider={}",
+                    emailVerified, email, provider.getProviderName());
+            throw new SsoAuthenticationException("Email address not verified by identity provider");
+        }
+
         User user = jitService.provisionOrMatch(email, displayName, state.getTenantId(), provider);
 
         TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(), user.getRole());
@@ -291,6 +298,14 @@ public class OidcService {
         try {
             Object value = claims.getClaim(attribute);
             return value != null ? value.toString() : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private Boolean extractBooleanClaim(JWTClaimsSet claims, String attribute) {
+        try {
+            return claims.getBooleanClaim(attribute);
         } catch (Exception e) {
             return null;
         }

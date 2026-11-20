@@ -62,12 +62,18 @@ class ExtractStage {
     }
 
     int processBatch() {
-        List<ParseJob> pending = tx.execute(status ->
-                parseJobRepository.findRetryablePending(
-                        JobStatus.PENDING, Instant.now(), config.batchSize()));
+        List<ParseJob> claimed = tx.execute(status -> {
+            List<ParseJob> pending = parseJobRepository.findRetryablePending(
+                    JobStatus.PENDING, Instant.now(), config.batchSize());
+            for (ParseJob job : pending) {
+                job.markInProgress();
+                parseJobRepository.save(job);
+            }
+            return pending;
+        });
 
         int processed = 0;
-        for (ParseJob job : pending) {
+        for (ParseJob job : claimed) {
             try {
                 processJob(job);
                 processed++;
@@ -83,12 +89,8 @@ class ExtractStage {
     }
 
     private void processJob(ParseJob job) {
-        // Short transaction 1: claim job, read file metadata
-        FileUpload file = tx.execute(status -> {
-            job.markInProgress();
-            parseJobRepository.save(job);
-            return fileUploadRepository.findById(job.getFileId()).orElse(null);
-        });
+        FileUpload file = tx.execute(status ->
+                fileUploadRepository.findById(job.getFileId()).orElse(null));
 
         if (file == null) {
             failJob(job, "File record not found");

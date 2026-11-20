@@ -37,7 +37,7 @@ import tools.jackson.databind.node.ObjectNode;
  * Embedding adapter that calls any OpenAI-compatible embeddings endpoint.
  *
  * <p>Supports configurable model, dimensions, timeouts, and retries
- * with exponential backoff plus jitter (spec §4.4).
+ * with exponential backoff plus jitter.
  */
 final class OpenAiCompatibleEmbeddingAdapter implements EmbeddingAdapter {
 
@@ -203,7 +203,7 @@ final class OpenAiCompatibleEmbeddingAdapter implements EmbeddingAdapter {
     }
 
     /**
-     * Exponential backoff with ±25% jitter (spec §4.4).
+     * Exponential backoff with ±25% jitter.
      * Delay range: [0.75 * base, 1.25 * base].
      */
     private long calculateRetryDelay(int attempt) {

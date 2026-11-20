@@ -82,12 +82,6 @@ public class MessageEmbeddingService {
         }
     }
 
-    /**
-     * Clears the existing embedding and re-computes it asynchronously.
-     * Called after message content is edited or patched.  Uses optimistic
-     * concurrency on {@code updatedAt} to prevent a stale embedding from
-     * overwriting a newer edit's embedding.
-     */
     @Async
     public void reEmbedAsync(String messageId, String tenantId) {
         try {
@@ -106,7 +100,7 @@ public class MessageEmbeddingService {
             String content = msg.getContent();
             if (content == null || content.length() < MIN_CONTENT_LENGTH) {
                 messageRepository.updateEmbeddingIfCurrent(
-                        messageId, tenantId, null, msg.getCreatedAt());
+                        messageId, tenantId, null, msg.getEditCount());
                 return;
             }
 
@@ -116,17 +110,12 @@ public class MessageEmbeddingService {
         }
     }
 
-    /**
-     * Encodes the message content (network I/O, not transactional) and then
-     * writes the result with an optimistic version guard on {@code updatedAt}.
-     */
     private void embedAndStore(ChatMessage msg, String tenantId, EmbeddingAdapter adapter) {
         String content = msg.getContent();
         if (content == null || content.length() < MIN_CONTENT_LENGTH) {
             return;
         }
 
-        // Network I/O — intentionally outside any @Transactional boundary.
         float[] vector = adapter.encode(content);
         int expected = adapter.dimensions();
         if (vector.length != expected) {
@@ -138,7 +127,7 @@ public class MessageEmbeddingService {
 
         String serialized = VectorSerializer.serialize(vector);
         int updated = messageRepository.updateEmbeddingIfCurrent(
-                msg.getId(), tenantId, serialized, msg.getCreatedAt());
+                msg.getId(), tenantId, serialized, msg.getEditCount());
         if (updated == 0) {
             log.debug("Embedding for message {} discarded — message was "
                     + "edited or deleted since embedding started", msg.getId());

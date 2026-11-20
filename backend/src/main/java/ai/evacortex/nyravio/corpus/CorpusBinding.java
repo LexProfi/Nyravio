@@ -25,7 +25,7 @@ import java.util.UUID;
 
 /**
  * Cross-scope binding: a project consumes an external corpus without
- * copying its files (spec knowledge-retrieval §3.4).
+ * copying its files.
  *
  * <p>Bindings are additive — they extend a project's effective retrieval
  * scope. The corpus remains in its original scope and is not moved.

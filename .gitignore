@@ -3,6 +3,7 @@
 .private/
 private_ops/
 nyravio-ops/
+spec/
 .claude/
 *.local.md
 *.runlog

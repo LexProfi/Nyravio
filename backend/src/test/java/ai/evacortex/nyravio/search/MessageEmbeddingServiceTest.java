@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.search;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -27,7 +28,6 @@ import ai.evacortex.nyravio.chat.MessageRepository;
 import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
-import java.time.Instant;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -64,13 +64,13 @@ class MessageEmbeddingServiceTest {
                 .thenReturn(new float[]{0.1f, 0.2f, 0.3f});
         when(embeddingAdapter.dimensions()).thenReturn(3);
         when(messageRepository.updateEmbeddingIfCurrent(
-                eq(msg.getId()), eq(TENANT), anyString(), any(Instant.class)))
+                eq(msg.getId()), eq(TENANT), anyString(), anyInt()))
                 .thenReturn(1);
 
         service.embedAsync(msg.getId(), TENANT);
 
         verify(messageRepository).updateEmbeddingIfCurrent(
-                eq(msg.getId()), eq(TENANT), anyString(), any(Instant.class));
+                eq(msg.getId()), eq(TENANT), anyString(), anyInt());
     }
 
     @Test
@@ -81,7 +81,7 @@ class MessageEmbeddingServiceTest {
         service.embedAsync("msg-1", TENANT);
 
         verify(messageRepository, never()).updateEmbeddingIfCurrent(
-                any(), any(), any(), any());
+                any(), any(), any(), anyInt());
     }
 
     @Test
@@ -96,7 +96,7 @@ class MessageEmbeddingServiceTest {
         service.embedAsync(msg.getId(), TENANT);
 
         verify(messageRepository, never()).updateEmbeddingIfCurrent(
-                any(), any(), any(), any());
+                any(), any(), any(), anyInt());
     }
 
     @Test
@@ -113,7 +113,7 @@ class MessageEmbeddingServiceTest {
         service.embedAsync(msg.getId(), TENANT);
 
         verify(messageRepository, never()).updateEmbeddingIfCurrent(
-                any(), any(), any(), any());
+                any(), any(), any(), anyInt());
     }
 
     @Test
@@ -131,7 +131,7 @@ class MessageEmbeddingServiceTest {
         service.embedAsync(msg.getId(), TENANT);
 
         verify(messageRepository, never()).updateEmbeddingIfCurrent(
-                any(), any(), any(), any());
+                any(), any(), any(), anyInt());
     }
 
     @Test
@@ -150,7 +150,7 @@ class MessageEmbeddingServiceTest {
         service.embedAsync(msg.getId(), TENANT);
 
         verify(messageRepository, never()).updateEmbeddingIfCurrent(
-                any(), any(), any(), any());
+                any(), any(), any(), anyInt());
     }
 
     @Test
@@ -167,13 +167,13 @@ class MessageEmbeddingServiceTest {
                 .thenReturn(new float[]{0.4f, 0.5f, 0.6f});
         when(embeddingAdapter.dimensions()).thenReturn(3);
         when(messageRepository.updateEmbeddingIfCurrent(
-                eq(msg.getId()), eq(TENANT), anyString(), any(Instant.class)))
+                eq(msg.getId()), eq(TENANT), anyString(), anyInt()))
                 .thenReturn(1);
 
         service.reEmbedAsync(msg.getId(), TENANT);
 
         verify(messageRepository).updateEmbeddingIfCurrent(
-                eq(msg.getId()), eq(TENANT), anyString(), any(Instant.class));
+                eq(msg.getId()), eq(TENANT), anyString(), anyInt());
     }
 
     @Test
@@ -186,12 +186,12 @@ class MessageEmbeddingServiceTest {
         when(messageRepository.findByIdAndTenantId(msg.getId(), TENANT))
                 .thenReturn(Optional.of(msg));
         when(messageRepository.updateEmbeddingIfCurrent(
-                eq(msg.getId()), eq(TENANT), isNull(), any(Instant.class)))
+                eq(msg.getId()), eq(TENANT), isNull(), anyInt()))
                 .thenReturn(1);
 
         service.reEmbedAsync(msg.getId(), TENANT);
 
         verify(messageRepository).updateEmbeddingIfCurrent(
-                eq(msg.getId()), eq(TENANT), isNull(), any(Instant.class));
+                eq(msg.getId()), eq(TENANT), isNull(), anyInt());
     }
 }

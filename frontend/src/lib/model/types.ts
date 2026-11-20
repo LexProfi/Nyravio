@@ -64,7 +64,7 @@ export function parseCapabilities(raw: string): UserFacingCapability[] {
 }
 
 /**
- * Capability filter buttons shown in the picker, ordered by distinctiveness (spec §3.6).
+ * Capability filter buttons shown in the picker, ordered by distinctiveness.
  */
 export const CAPABILITY_FILTER_LIST: UserFacingCapability[] = [
 	'Reasoning',
@@ -75,7 +75,7 @@ export const CAPABILITY_FILTER_LIST: UserFacingCapability[] = [
 ];
 
 /**
- * Prominence ranking for grouping by capability (spec §3.2).
+ * Prominence ranking for grouping by capability.
  * Higher rank = more prominent. Models are placed in their highest-ranked capability group.
  */
 const CAPABILITY_PROMINENCE: Record<UserFacingCapability, number> = {

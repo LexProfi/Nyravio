@@ -125,10 +125,50 @@ public class OutboundEndpointValidator {
         }
     }
 
-    /**
-     * Checks whether the given address falls into a prohibited network range.
-     * Shared with {@code McpEndpointPolicy}.
-     */
+    public record PinnedEndpoint(URI original, InetAddress address) {}
+
+    public PinnedEndpoint validateAndPin(String url) {
+        return validateAndPin(url, false);
+    }
+
+    public PinnedEndpoint validateAndPin(String url, boolean allowPrivateNetworks) {
+        URI uri = validate(url, allowPrivateNetworks);
+        if (allowPrivateNetworks) {
+            try {
+                InetAddress[] addresses = InetAddress.getAllByName(uri.getHost());
+                return new PinnedEndpoint(uri, addresses[0]);
+            } catch (UnknownHostException e) {
+                throw new IllegalArgumentException(
+                        "Outbound endpoint hostname could not be resolved", e);
+            }
+        }
+        try {
+            InetAddress[] addresses = InetAddress.getAllByName(uri.getHost());
+            for (InetAddress addr : addresses) {
+                if (!isForbiddenAddress(addr)) {
+                    return new PinnedEndpoint(uri, addr);
+                }
+            }
+            throw new IllegalArgumentException(
+                    "All resolved addresses are prohibited");
+        } catch (UnknownHostException e) {
+            throw new IllegalArgumentException(
+                    "Outbound endpoint hostname could not be resolved", e);
+        }
+    }
+
+    public static URI rewriteToIp(URI original, InetAddress address) {
+        String host = address.getHostAddress();
+        if (address instanceof Inet6Address) {
+            host = "[" + host + "]";
+        }
+        int port = original.getPort();
+        String portPart = port > 0 ? ":" + port : "";
+        String path = original.getRawPath() != null ? original.getRawPath() : "";
+        String query = original.getRawQuery() != null ? "?" + original.getRawQuery() : "";
+        return URI.create(original.getScheme() + "://" + host + portPart + path + query);
+    }
+
     public static boolean isForbiddenAddress(InetAddress address) {
         if (address.isAnyLocalAddress()
                 || address.isLoopbackAddress()

@@ -120,7 +120,7 @@ class DurableUserFactsProviderTest {
 
         assertThat(block.included()).isTrue();
         assertThat(block.messages()).hasSize(1);
-        assertThat(block.messages().getFirst().role()).isEqualTo(LlmRole.SYSTEM);
+        assertThat(block.messages().getFirst().role()).isEqualTo(LlmRole.DEVELOPER);
 
         String content = block.messages().getFirst().content();
         assertThat(content).startsWith(DEFAULT_OPENING);

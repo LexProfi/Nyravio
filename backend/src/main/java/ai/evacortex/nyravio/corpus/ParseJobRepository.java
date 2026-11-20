@@ -30,10 +30,6 @@ public interface ParseJobRepository extends JpaRepository<ParseJob, String> {
 
     List<ParseJob> findByStatusOrderByCreatedAtAsc(JobStatus status, Pageable pageable);
 
-    /**
-     * Atomically claims a batch of retryable pending parse jobs using
-     * {@code FOR UPDATE SKIP LOCKED} to prevent duplicate processing.
-     */
     @Query(value = "SELECT * FROM parse_jobs WHERE status = :#{#status.name()} "
             + "AND (next_retry_at IS NULL OR next_retry_at <= :now) "
             + "ORDER BY created_at ASC "

@@ -23,6 +23,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 public interface MessageRepository extends JpaRepository<ChatMessage, String> {
 
@@ -57,6 +58,7 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
     List<ChatMessage> findAllByThreadIdAndParentMessageIdOrderByCreatedAtAsc(
             String threadId, String parentMessageId);
 
+    @Transactional
     @Modifying
     @Query("UPDATE ChatMessage m SET m.activeGeneration = false "
             + "WHERE m.threadId = :threadId AND m.tenantId = :tenantId")
@@ -68,27 +70,21 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
      * Targeted embedding update — avoids full JPA merge on a potentially
      * detached entity. Safe to call from async embedding threads.
      */
+    @Transactional
     @Modifying
     @Query("UPDATE ChatMessage m SET m.embedding = :embedding WHERE m.id = :id")
     int updateEmbedding(@Param("id") String id,
                         @Param("embedding") String embedding);
 
-    /**
-     * Tenant-scoped embedding update that also checks the message was created
-     * at the expected time.  When a message is regenerated, the new message
-     * has a different ID.  When content is edited in place, the caller passes
-     * the {@code createdAt} it observed when it read the content.  If the row
-     * was replaced or removed in the meantime the update returns 0 and the
-     * stale embedding is harmlessly discarded.
-     */
+    @Transactional
     @Modifying
     @Query("UPDATE ChatMessage m SET m.embedding = :embedding "
             + "WHERE m.id = :id AND m.tenantId = :tenantId "
-            + "AND m.createdAt = :expectedCreatedAt")
+            + "AND m.editCount = :expectedEditCount")
     int updateEmbeddingIfCurrent(@Param("id") String id,
                                   @Param("tenantId") String tenantId,
                                   @Param("embedding") String embedding,
-                                  @Param("expectedCreatedAt") java.time.Instant expectedCreatedAt);
+                                  @Param("expectedEditCount") int expectedEditCount);
 
     /**
      * Cosine similarity search on message embeddings using pgvector.

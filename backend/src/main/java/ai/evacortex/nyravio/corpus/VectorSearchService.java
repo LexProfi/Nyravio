@@ -114,9 +114,9 @@ public class VectorSearchService {
     /**
      * Search for chunks similar to the query text with scope awareness.
      *
-     * <p>When {@code projectId} is non-null, project scope rules apply
-     * (spec §7.2): tenant-shared + project-private, user-private excluded.
-     * When {@code projectId} is null, global scope (spec §7.1):
+     * <p>When {@code projectId} is non-null, project scope rules apply:
+     * tenant-shared + project-private, user-private excluded.
+     * When {@code projectId} is null, global scope:
      * tenant-shared + user-private.
      *
      * @param tenantId    the tenant
@@ -238,12 +238,12 @@ public class VectorSearchService {
      * Returns full Corpus entities (needed for attribution and
      * knowledge-sources instruction).
      *
-     * <p>Global scope (spec §7.1, projectId=null):
+     * <p>Global scope (projectId=null):
      * tenant-shared (enabled) + user-private (enabled).
      *
-     * <p>Project scope (spec §7.2, projectId non-null):
+     * <p>Project scope (projectId non-null):
      * tenant-shared (enabled) + project-private (enabled) +
-     * cross-scope bindings (spec §3.4, enabled).
+     * cross-scope bindings (enabled).
      * User-private corpora are explicitly excluded in project context.
      */
     @Transactional(readOnly = true)
@@ -261,12 +261,12 @@ public class VectorSearchService {
                 .forEach(c -> { if (ids.add(c.getId())) corpora.add(c); });
 
         if (projectId != null) {
-            // Project scope (§7.2): project-private, EXCLUDE user-private
+            // Project scope: project-private, EXCLUDE user-private
             corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
                     tenantId, projectId, CorpusScope.PROJECT_PRIVATE, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA))
                     .forEach(c -> { if (ids.add(c.getId())) corpora.add(c); });
 
-            // Cross-scope bindings (§3.4): project consumes external corpus
+            // Cross-scope bindings: project consumes external corpus
             for (CorpusBinding binding : corpusBindingRepository.findAllByProjectIdAndTenantId(
                     projectId, tenantId)) {
                 if (!ids.contains(binding.getCorpusId())) {
@@ -283,7 +283,7 @@ public class VectorSearchService {
                 }
             }
         } else if (userId != null) {
-            // Global scope (§7.1): user-private
+            // Global scope: user-private
             corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
                     tenantId, userId, CorpusScope.USER_PRIVATE, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA))
                     .forEach(c -> { if (ids.add(c.getId())) corpora.add(c); });

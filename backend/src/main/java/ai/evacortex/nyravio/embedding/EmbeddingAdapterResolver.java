@@ -36,7 +36,7 @@ import tools.jackson.databind.ObjectMapper;
  *
  * <p>Adapter instances are cached per base URL to reuse HTTP clients.
  * A missing URL (both per-tenant and system-wide) means the built-in
- * retrieval tier is unavailable — this is not an error (spec §3.11).
+ * retrieval tier is unavailable — this is not an error.
  */
 @Component
 public class EmbeddingAdapterResolver {

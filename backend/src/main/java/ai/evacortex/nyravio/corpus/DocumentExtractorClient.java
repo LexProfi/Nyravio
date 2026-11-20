@@ -37,7 +37,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * HTTP client for the external document extraction service (spec §3.5).
+ * HTTP client for the external document extraction service.
  *
  * <p>Sends binary file content via multipart/form-data to the configured
  * extractor endpoint and returns the extracted text. Prefers the markdown

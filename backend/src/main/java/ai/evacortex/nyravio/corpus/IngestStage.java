@@ -41,7 +41,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>Empty/whitespace-only chunks are discarded before persistence.
  * Per-chunk encoding failure is tolerated — failed chunks are stored
- * without an embedding vector (partial indexing, spec §3.15).
+ * without an embedding vector (partial indexing).
  */
 @Component
 class IngestStage {
@@ -88,12 +88,18 @@ class IngestStage {
      * during network I/O.
      */
     int processBatch() {
-        List<IngestJob> pending = tx.execute(status ->
-                ingestJobRepository.findRetryablePending(
-                        JobStatus.PENDING, Instant.now(), config.batchSize()));
+        List<IngestJob> claimed = tx.execute(status -> {
+            List<IngestJob> pending = ingestJobRepository.findRetryablePending(
+                    JobStatus.PENDING, Instant.now(), config.batchSize());
+            for (IngestJob job : pending) {
+                job.markInProgress();
+                ingestJobRepository.save(job);
+            }
+            return pending;
+        });
 
         int processed = 0;
-        for (IngestJob job : pending) {
+        for (IngestJob job : claimed) {
             try {
                 if (processJob(job)) {
                     processed++;
@@ -109,16 +115,9 @@ class IngestStage {
         return processed;
     }
 
-    /**
-     * @return true if the job was completed or failed; false if deferred
-     */
     private boolean processJob(IngestJob job) {
-        // --- Short transaction 1: claim job, read parse state ---
         record ParseState(JobStatus status, String errorMessage, String extractedText) {}
         ParseState parseState = tx.execute(status -> {
-            job.markInProgress();
-            ingestJobRepository.save(job);
-
             Optional<ParseJob> parseJobOpt = parseJobRepository.findByFileId(job.getFileId());
             if (parseJobOpt.isEmpty()) {
                 return new ParseState(null, "Parse job not found for file", null);
@@ -163,17 +162,12 @@ class IngestStage {
             return true;
         }
 
-        // --- Embedding HTTP call — intentionally OUTSIDE any DB transaction ---
         List<float[]> embeddings = encodeChunks(chunks, job.getTenantId());
-
-        // Count how many chunks received embeddings
         int totalChunks = chunks.size();
-        int encoded = embeddings != null
-                ? (int) embeddings.stream().filter(Objects::nonNull).count() : 0;
         boolean embeddingAdapterConfigured = embeddingAdapterResolver.resolve(job.getTenantId()).isPresent();
-        boolean allEmbedded = embeddingAdapterConfigured && encoded == totalChunks;
+        int expectedDimensions = embeddingProperties.dimensions();
 
-        // --- Short transaction 2: persist chunks and advance status ---
+        int[] embeddedCount = {0};
         tx.executeWithoutResult(status -> {
             vectorIndex.afterFileChunksDeleted(job.getFileId());
             documentChunkRepository.deleteAllByFileId(job.getFileId(), job.getTenantId());
@@ -188,12 +182,13 @@ class IngestStage {
 
                 if (embeddings != null && i < embeddings.size() && embeddings.get(i) != null) {
                     float[] vec = embeddings.get(i);
-                    if (vec.length != embeddingProperties.dimensions()) {
+                    if (vec.length != expectedDimensions) {
                         log.warn("Embedding dimension mismatch: expected={}, actual={}, "
                                 + "chunkIndex={}. Skipping embedding for this chunk.",
-                                embeddingProperties.dimensions(), vec.length, i);
+                                expectedDimensions, vec.length, i);
                     } else {
                         entity.setEmbedding(VectorSerializer.serialize(vec));
+                        embeddedCount[0]++;
                     }
                 }
                 entities.add(entity);
@@ -204,10 +199,8 @@ class IngestStage {
             job.markCompleted();
             ingestJobRepository.save(job);
 
-            // File status reflects actual embedding result:
-            // INDEXED = all chunks have embeddings (full semantic + keyword search).
-            // PARTIALLY_INDEXED = chunks stored but some/all embeddings missing
-            //                     (keyword search works, semantic search degraded).
+            boolean allEmbedded = embeddingAdapterConfigured
+                    && embeddedCount[0] == totalChunks;
             FileIngestionStatus targetStatus = allEmbedded
                     ? FileIngestionStatus.INDEXED
                     : FileIngestionStatus.PARTIALLY_INDEXED;
@@ -218,9 +211,11 @@ class IngestStage {
             });
         });
 
+        boolean allEmbedded = embeddingAdapterConfigured
+                && embeddedCount[0] == totalChunks;
         log.info("Ingest completed: fileId={}, corpusId={}, strategy={}, chunks={}, encoded={}, status={}",
                 job.getFileId(), job.getCorpusId(), chunkConfig.strategy(),
-                totalChunks, encoded, allEmbedded ? "INDEXED" : "PARTIALLY_INDEXED");
+                totalChunks, embeddedCount[0], allEmbedded ? "INDEXED" : "PARTIALLY_INDEXED");
         return true;
     }
 
