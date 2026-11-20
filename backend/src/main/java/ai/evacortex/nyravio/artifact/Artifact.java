@@ -20,6 +20,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import jakarta.validation.constraints.NotNull;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -32,18 +33,22 @@ public class Artifact {
     @Column(nullable = false, length = 36)
     private String id;
 
+    @NotNull
     @Column(name = "thread_id", nullable = false, length = 255)
     private String threadId;
 
+    @NotNull
     @Column(name = "tenant_id", nullable = false, length = 128)
     private String tenantId;
 
     @Column(name = "message_id", length = 255)
     private String messageId;
 
+    @NotNull
     @Column(name = "artifact_id", nullable = false, length = 255)
     private String artifactId;
 
+    @NotNull
     @Column(nullable = false, length = 64)
     private String type;
 
@@ -59,12 +64,15 @@ public class Artifact {
     @Column(columnDefinition = "TEXT")
     private String content;
 
+    @NotNull
     @Column(name = "created_by", nullable = false, length = 255)
     private String createdBy;
 
+    @NotNull
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    @NotNull
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 

@@ -82,8 +82,11 @@ public class StartupReporter {
         boolean isProduction = Arrays.stream(profiles)
                 .anyMatch(p -> "prod".equalsIgnoreCase(p) || "production".equalsIgnoreCase(p));
         if (isProduction) {
-            log.warn("Single-tenant mode is enabled in a production profile — "
-                    + "this is intended for development only");
+            throw new IllegalStateException(
+                    "Single-tenant mode is enabled in a production profile. "
+                    + "This mode disables tenant isolation and is intended for "
+                    + "development only. Disable single-tenant mode or remove "
+                    + "the production profile to start the application.");
         }
     }
 

@@ -19,6 +19,9 @@ import java.util.List;
 
 public final class ResponseAccumulator {
 
+    // Safety cap: prevents OOM from a runaway or malicious provider stream.
+    static final int MAX_CONTENT_LENGTH = 2_097_152; // 2 MB of chars
+
     private final StringBuilder content = new StringBuilder();
     private final List<AccumulatedArtifact> artifacts = new ArrayList<>();
     private StreamEvent.UsageReport usageReport;
@@ -28,7 +31,8 @@ public final class ResponseAccumulator {
     public void observe(StreamEvent event) {
         switch (event) {
             case StreamEvent.ContentDelta delta -> {
-                if (delta.text() != null) {
+                if (delta.text() != null
+                        && content.length() < MAX_CONTENT_LENGTH) {
                     content.append(delta.text());
                 }
             }
@@ -71,7 +75,8 @@ public final class ResponseAccumulator {
         } else {
             current = artifacts.get(idx);
         }
-        if (event.content() != null) {
+        if (event.content() != null
+                && current.contentBuilder().length() < MAX_CONTENT_LENGTH) {
             current.contentBuilder().append(event.content());
         }
         String title = (event.title() != null && current.title() == null)

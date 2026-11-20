@@ -366,9 +366,10 @@ public class AgentTaskService {
     }
 
     @Transactional(readOnly = true)
-    public List<AgentTask> getActiveTasks(String tenantId, String ownerId) {
-        return taskRepository.findByTenantIdAndOwnerIdAndStateIn(
-                tenantId, ownerId, ACTIVE_STATES);
+    public Page<AgentTask> getActiveTasks(String tenantId, String ownerId,
+                                          Pageable pageable) {
+        return taskRepository.findByTenantIdAndOwnerIdAndStateInOrderByCreatedAtDesc(
+                tenantId, ownerId, ACTIVE_STATES, pageable);
     }
 
     @Transactional(readOnly = true)

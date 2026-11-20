@@ -14,12 +14,14 @@
  */
 package ai.evacortex.nyravio.upload;
 
+import ai.evacortex.nyravio.corpus.FileIngestionStatus;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -64,4 +66,10 @@ public interface FileUploadRepository extends JpaRepository<FileUpload, String> 
     long sumFileSizeByCorpusId(
             @Param("corpusId") String corpusId,
             @Param("tenantId") String tenantId);
+
+    @Modifying
+    @Query("UPDATE FileUpload f SET f.corpusId = null, "
+            + "f.ingestionStatus = :status WHERE f.corpusId = :corpusId")
+    int detachAllFromCorpus(@Param("corpusId") String corpusId,
+                            @Param("status") FileIngestionStatus status);
 }

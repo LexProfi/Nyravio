@@ -17,6 +17,9 @@ package ai.evacortex.nyravio.corpus;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface CorpusBindingRepository extends JpaRepository<CorpusBinding, String> {
 
@@ -29,4 +32,8 @@ public interface CorpusBindingRepository extends JpaRepository<CorpusBinding, St
 
     void deleteByProjectIdAndCorpusIdAndTenantId(
             String projectId, String corpusId, String tenantId);
+
+    @Modifying
+    @Query("DELETE FROM CorpusBinding b WHERE b.corpusId = :corpusId")
+    int deleteAllByCorpusIdBulk(@Param("corpusId") String corpusId);
 }

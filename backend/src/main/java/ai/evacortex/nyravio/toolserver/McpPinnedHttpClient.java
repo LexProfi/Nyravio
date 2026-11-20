@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.net.ssl.SSLSession;
 import org.apache.hc.client5.http.DnsResolver;
 import org.apache.hc.client5.http.classic.methods.HttpPost;
@@ -178,13 +179,12 @@ final class McpPinnedHttpClient implements AutoCloseable {
                     ? response.getEntity().getContent()
                     : new ByteArrayInputStream(new byte[0]);
             InputStream body = new FilterInputStream(raw) {
-                private boolean closed;
+                private final AtomicBoolean closed = new AtomicBoolean();
                 @Override
-                public synchronized void close() throws IOException {
-                    if (closed) {
+                public void close() throws IOException {
+                    if (!closed.compareAndSet(false, true)) {
                         return;
                     }
-                    closed = true;
                     try {
                         super.close();
                     } finally {

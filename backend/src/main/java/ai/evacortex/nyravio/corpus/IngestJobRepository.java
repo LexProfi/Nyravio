@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -54,4 +55,8 @@ public interface IngestJobRepository extends JpaRepository<IngestJob, String> {
     List<IngestJob> findByStatusAndStartedAtBefore(JobStatus status, Instant before);
 
     List<IngestJob> findAllByCorpusId(String corpusId);
+
+    @Modifying
+    @Query("DELETE FROM IngestJob i WHERE i.corpusId = :corpusId")
+    int deleteAllByCorpusIdBulk(@Param("corpusId") String corpusId);
 }

@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -47,4 +48,9 @@ public interface ParseJobRepository extends JpaRepository<ParseJob, String> {
             + "AND EXISTS (SELECT f FROM FileUpload f WHERE f.id = p.fileId AND f.corpusId IS NOT NULL) "
             + "ORDER BY p.createdAt ASC")
     List<ParseJob> findUnbridgedByStatus(@Param("status") JobStatus status, Pageable pageable);
+
+    @Modifying
+    @Query("DELETE FROM ParseJob p WHERE p.fileId IN "
+            + "(SELECT f.id FROM FileUpload f WHERE f.corpusId = :corpusId)")
+    int deleteAllByCorpusFiles(@Param("corpusId") String corpusId);
 }

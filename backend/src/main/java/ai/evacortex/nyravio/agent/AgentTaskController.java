@@ -110,15 +110,19 @@ public class AgentTaskController {
     }
 
     @GetMapping("/active")
-    public ResponseEntity<List<AgentTaskResponse>> getActiveTasks(
+    public ResponseEntity<Page<AgentTaskResponse>> getActiveTasks(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) return ResponseEntity.status(401).build();
 
-        List<AgentTask> tasks = taskService.getActiveTasks(
-                claims.tenantId(), claims.subject());
-        return ResponseEntity.ok(tasks.stream()
-                .map(AgentTaskResponse::from).toList());
+        int clampedPage = Math.max(page, 0);
+        int clampedSize = Math.min(Math.max(size, 1), 100);
+        Page<AgentTask> tasks = taskService.getActiveTasks(
+                claims.tenantId(), claims.subject(),
+                PageRequest.of(clampedPage, clampedSize));
+        return ResponseEntity.ok(tasks.map(AgentTaskResponse::from));
     }
 
     private TokenClaims requireClaims(HttpServletRequest request) {

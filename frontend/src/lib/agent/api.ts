@@ -42,6 +42,13 @@ export async function cancelAgentTask(taskId: string): Promise<{ cancelled: bool
 	return api.post<{ cancelled: boolean }>(`/api/agent-tasks/${taskId}/cancel`);
 }
 
-export async function getActiveTasks(): Promise<AgentTaskInfo[]> {
-	return api.get<AgentTaskInfo[]>('/api/agent-tasks/active');
+export async function getActiveTasks(params?: {
+	page?: number;
+	size?: number;
+}): Promise<PageResponse<AgentTaskInfo>> {
+	const query = new URLSearchParams();
+	if (params?.page != null) query.set('page', String(params.page));
+	if (params?.size != null) query.set('size', String(params.size));
+	const qs = query.toString();
+	return api.get<PageResponse<AgentTaskInfo>>(`/api/agent-tasks/active${qs ? `?${qs}` : ''}`);
 }

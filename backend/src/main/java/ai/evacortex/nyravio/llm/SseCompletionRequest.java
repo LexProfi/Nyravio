@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import jakarta.validation.constraints.NotEmpty;
 import java.util.List;
 import java.util.Map;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -23,7 +24,7 @@ import tools.jackson.databind.JsonNode;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record SseCompletionRequest(
         String model,
-        List<SseMessage> messages,
+        @NotEmpty List<SseMessage> messages,
         Boolean stream,
         Double temperature,
         @JsonProperty("max_tokens") Integer maxTokens,

@@ -22,6 +22,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import jakarta.validation.constraints.NotNull;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -34,12 +35,15 @@ public class AgentTask {
     @Column(nullable = false, length = 36)
     private String id;
 
+    @NotNull
     @Column(name = "tenant_id", nullable = false, length = 128)
     private String tenantId;
 
+    @NotNull
     @Column(name = "owner_id", nullable = false, length = 255)
     private String ownerId;
 
+    @NotNull
     @Column(name = "thread_id", nullable = false, length = 255)
     private String threadId;
 
@@ -49,10 +53,12 @@ public class AgentTask {
     @Column(name = "model_id", length = 255)
     private String modelId;
 
+    @NotNull
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)
     private TaskState state;
 
+    @NotNull
     @Enumerated(EnumType.STRING)
     @Column(name = "execution_mode", nullable = false, length = 16)
     private TaskExecutionMode executionMode;
@@ -90,9 +96,11 @@ public class AgentTask {
     @Column(name = "completed_at")
     private Instant completedAt;
 
+    @NotNull
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    @NotNull
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 

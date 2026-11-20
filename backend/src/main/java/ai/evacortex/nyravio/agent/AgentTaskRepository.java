@@ -33,8 +33,9 @@ public interface AgentTaskRepository extends JpaRepository<AgentTask, String> {
 
     List<AgentTask> findByThreadIdAndTenantIdOrderByCreatedAtDesc(String threadId, String tenantId);
 
-    List<AgentTask> findByTenantIdAndOwnerIdAndStateIn(
-            String tenantId, String ownerId, Collection<TaskState> states);
+    Page<AgentTask> findByTenantIdAndOwnerIdAndStateInOrderByCreatedAtDesc(
+            String tenantId, String ownerId, Collection<TaskState> states,
+            Pageable pageable);
 
     Page<AgentTask> findByTenantIdAndOwnerIdOrderByCreatedAtDesc(
             String tenantId, String ownerId, Pageable pageable);

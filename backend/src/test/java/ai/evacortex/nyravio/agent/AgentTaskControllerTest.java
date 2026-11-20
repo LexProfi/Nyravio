@@ -26,8 +26,10 @@ import ai.evacortex.nyravio.identity.TokenClaims;
 import ai.evacortex.nyravio.identity.TokenType;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import org.springframework.data.domain.Pageable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -268,35 +270,37 @@ class AgentTaskControllerTest {
     void getActiveTasksReturnsOk() {
         when(httpRequest.getAttribute("tokenClaims")).thenReturn(claims);
         AgentTask task = newTask();
-        when(taskService.getActiveTasks(TENANT, USER)).thenReturn(List.of(task));
+        when(taskService.getActiveTasks(eq(TENANT), eq(USER), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(new ArrayList<>(List.of(task))));
 
-        ResponseEntity<List<AgentTaskResponse>> response =
-                controller.getActiveTasks(httpRequest);
+        ResponseEntity<Page<AgentTaskResponse>> response =
+                controller.getActiveTasks(0, 50, httpRequest);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(response.getBody()).hasSize(1);
+        assertThat(response.getBody().getContent()).hasSize(1);
     }
 
     @Test
     void getActiveTasksReturns401WhenNoClaims() {
         when(httpRequest.getAttribute("tokenClaims")).thenReturn(null);
 
-        ResponseEntity<List<AgentTaskResponse>> response =
-                controller.getActiveTasks(httpRequest);
+        ResponseEntity<Page<AgentTaskResponse>> response =
+                controller.getActiveTasks(0, 50, httpRequest);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
 
     @Test
-    void getActiveTasksReturnsEmptyList() {
+    void getActiveTasksReturnsEmptyPage() {
         when(httpRequest.getAttribute("tokenClaims")).thenReturn(claims);
-        when(taskService.getActiveTasks(TENANT, USER)).thenReturn(List.of());
+        when(taskService.getActiveTasks(eq(TENANT), eq(USER), any(Pageable.class)))
+                .thenReturn(Page.empty());
 
-        ResponseEntity<List<AgentTaskResponse>> response =
-                controller.getActiveTasks(httpRequest);
+        ResponseEntity<Page<AgentTaskResponse>> response =
+                controller.getActiveTasks(0, 50, httpRequest);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(response.getBody()).isEmpty();
+        assertThat(response.getBody().getContent()).isEmpty();
     }
 
     // ---- helpers ----

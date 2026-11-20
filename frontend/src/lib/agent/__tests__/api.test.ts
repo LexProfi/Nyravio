@@ -87,13 +87,28 @@ describe('agent api', () => {
 		expect(result).toEqual({ cancelled: true });
 	});
 
-	it('getActiveTasks calls correct endpoint', async () => {
-		const tasks = [{ id: 'task-1' }];
-		mockGet.mockResolvedValue(tasks);
+	it('getActiveTasks calls correct endpoint with no params', async () => {
+		const page = {
+			content: [{ id: 'task-1' }],
+			totalElements: 1,
+			totalPages: 1,
+			number: 0,
+			size: 50
+		};
+		mockGet.mockResolvedValue(page);
 
 		const result = await getActiveTasks();
 
 		expect(mockGet).toHaveBeenCalledWith('/api/agent-tasks/active');
-		expect(result).toBe(tasks);
+		expect(result).toBe(page);
+	});
+
+	it('getActiveTasks builds query string from params', async () => {
+		const page = { content: [], totalElements: 0, totalPages: 0, number: 0, size: 50 };
+		mockGet.mockResolvedValue(page);
+
+		await getActiveTasks({ page: 0, size: 10 });
+
+		expect(mockGet).toHaveBeenCalledWith('/api/agent-tasks/active?page=0&size=10');
 	});
 });

@@ -261,16 +261,10 @@ public class CorpusService {
 
         vectorIndex.afterCorpusChunksDeleted(corpusId);
         documentChunkRepository.deleteAllByCorpusId(corpusId, tenantId);
-        ingestJobRepository.deleteAll(ingestJobRepository.findAllByCorpusId(corpusId));
-        corpusBindingRepository.findAllByCorpusId(corpusId)
-                .forEach(corpusBindingRepository::delete);
-
-        for (FileUpload file : fileUploadRepository.findAllByCorpusId(corpusId)) {
-            parseJobRepository.findByFileId(file.getId()).ifPresent(parseJobRepository::delete);
-            file.assignToCorpus(null);
-            file.advanceIngestionStatus(FileIngestionStatus.UPLOADED);
-            fileUploadRepository.save(file);
-        }
+        ingestJobRepository.deleteAllByCorpusIdBulk(corpusId);
+        corpusBindingRepository.deleteAllByCorpusIdBulk(corpusId);
+        parseJobRepository.deleteAllByCorpusFiles(corpusId);
+        fileUploadRepository.detachAllFromCorpus(corpusId, FileIngestionStatus.UPLOADED);
 
         corpusRepository.delete(corpus);
 

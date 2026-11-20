@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.startup;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -76,19 +77,16 @@ class StartupReporterTest {
     }
 
     @Test
-    void warnsDevTenantInProduction(CapturedOutput output) {
+    void failsFastDevTenantInProduction() {
         var serviceUrls = new ExternalServiceUrlProperties(null, null, null, null, null, false);
         var tenantProps = new TenantProperties(true, "default");
         var reporter = new StartupReporter(serviceUrls, tenantProps,
                 adminConfigRepository, userRepository, environment);
         when(environment.getActiveProfiles()).thenReturn(new String[]{"prod"});
-        when(adminConfigRepository.findByTenantIdAndConfigKey("default", "setup.completed"))
-                .thenReturn(Optional.of(new AdminConfigEntry("default", "setup.completed")));
 
-        reporter.report();
-
-        assertThat(output.getOut())
-                .contains("Single-tenant mode is enabled in a production profile");
+        assertThatThrownBy(reporter::report)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Single-tenant mode is enabled in a production profile");
     }
 
     @Test

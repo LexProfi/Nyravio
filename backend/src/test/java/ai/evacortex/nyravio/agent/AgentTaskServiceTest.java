@@ -28,9 +28,13 @@ import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.event.EventPublisher;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -326,12 +330,13 @@ class AgentTaskServiceTest {
     @Test
     void getActiveTasksDelegates() {
         AgentTask task = newTask();
-        when(taskRepository.findByTenantIdAndOwnerIdAndStateIn(
-                eq(TENANT), eq(OWNER), any()))
-                .thenReturn(List.of(task));
+        when(taskRepository.findByTenantIdAndOwnerIdAndStateInOrderByCreatedAtDesc(
+                eq(TENANT), eq(OWNER), any(), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(new ArrayList<>(List.of(task))));
 
-        List<AgentTask> result = service.getActiveTasks(TENANT, OWNER);
-        assertThat(result).containsExactly(task);
+        Page<AgentTask> result = service.getActiveTasks(
+                TENANT, OWNER, Pageable.ofSize(50));
+        assertThat(result.getContent()).containsExactly(task);
     }
 
     @Test

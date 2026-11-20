@@ -23,6 +23,7 @@ import ai.evacortex.nyravio.project.ProjectAccessPolicy;
 import ai.evacortex.nyravio.error.ForbiddenOperationException;
 import ai.evacortex.nyravio.model.ModelNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -108,7 +109,7 @@ public class CompletionController {
             consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<String>> complete(
-            @RequestBody SseCompletionRequest body,
+            @Valid @RequestBody SseCompletionRequest body,
             HttpServletRequest request) {
 
         TokenClaims claims = requireClaims(request);

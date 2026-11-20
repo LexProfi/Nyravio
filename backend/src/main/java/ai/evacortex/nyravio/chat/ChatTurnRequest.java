@@ -20,6 +20,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
+import jakarta.validation.constraints.NotNull;
 import java.time.Instant;
 import java.util.List;
 
@@ -31,15 +32,19 @@ public class ChatTurnRequest {
     @Column(length = 36, nullable = false)
     private String id;
 
+    @NotNull
     @Column(name = "thread_id", length = 255, nullable = false)
     private String threadId;
 
+    @NotNull
     @Column(name = "tenant_id", length = 128, nullable = false)
     private String tenantId;
 
+    @NotNull
     @Column(name = "owner_id", length = 255, nullable = false)
     private String ownerId;
 
+    @NotNull
     @Column(length = 16, nullable = false)
     private String status;
 
@@ -52,9 +57,11 @@ public class ChatTurnRequest {
     @Column(name = "replacement_user_message_id", length = 255)
     private String replacementUserMessageId;
 
+    @NotNull
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    @NotNull
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
