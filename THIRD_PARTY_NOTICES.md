@@ -16,48 +16,55 @@ A copy of this license is included at `licenses/third-party/Apache-2.0.txt`.
 - Spring Boot 4.1.1 — Copyright Pivotal, Inc. and contributors
 - Spring Data 4.1.1 — Copyright Pivotal, Inc. and contributors
 - Spring Security 7.1.1 — Copyright Pivotal, Inc. and contributors
-- Jackson 3.1.5 / 2.21.x — Copyright FasterXML, LLC / tools.jackson contributors
-- Apache Tomcat 11.0.24 — Copyright The Apache Software Foundation
+- Jackson 3.1.5 (tools.jackson.core) — Copyright tools.jackson contributors
+- Jackson 2.21.x (com.fasterxml.jackson.core, jackson-datatype-jsr310) — Copyright FasterXML, LLC
+- Apache Tomcat 11.0.24 (tomcat-embed-core, el, websocket) — Copyright The Apache Software Foundation
 - Netty 4.2.17.Final — Copyright The Netty Project
-- Project Reactor 3.8.7 — Copyright Pivotal, Inc. and contributors
-- Reactor Netty 1.3.7 — Copyright Pivotal, Inc. and contributors
-- Micrometer 1.17.1 — Copyright Pivotal, Inc. and contributors
-- Prometheus Client Java 1.7.0 — Copyright Prometheus contributors
+- Project Reactor 3.8.7 (reactor-core) — Copyright Pivotal, Inc. and contributors
+- Reactor Netty 1.3.7 (reactor-netty-core, reactor-netty-http) — Copyright Pivotal, Inc. and contributors
+- Micrometer 1.17.1 (micrometer-core, commons, observation, jakarta9) — Copyright Pivotal, Inc. and contributors
+- Prometheus Client Java 1.7.0 (metrics-core, model, config, exposition-formats, tracer-common) — Copyright Prometheus contributors
 - Flyway 12.4.0 (Community Edition) — Copyright Redgate Software Ltd
 - HikariCP 7.0.2 — Copyright Brett Wooldridge
 - Nimbus JOSE+JWT 10.3 — Copyright Connect2id Ltd
-- OpenSAML 5.2.3 — Copyright OASIS and Shibboleth contributors
-- Shibboleth Java Support 9.2.3 — Copyright Shibboleth Consortium
-- Apache XML Security 3.0.6 — Copyright The Apache Software Foundation
+- OpenSAML 5.2.3 (core-api, core-impl, messaging-api, profile-api, saml-api, saml-impl, security-api, security-impl, soap-api, soap-impl, storage-api, xmlsec-api, xmlsec-impl) — Copyright OASIS and Shibboleth contributors
+- Shibboleth Java Support 9.2.3 (shib-networking, shib-security, shib-support, shib-velocity) — Copyright Shibboleth Consortium
+- Apache XML Security for Java 3.0.6 — Copyright The Apache Software Foundation
 - Apache Velocity Engine 2.4.1 — Copyright The Apache Software Foundation
-- Apache Commons Lang 3.20.0 — Copyright The Apache Software Foundation
-- Apache Commons Codec 1.21.0 — Copyright The Apache Software Foundation
-- Apache HttpClient 5.6.4 — Copyright The Apache Software Foundation
-- Apache HttpCore 5.4.3 — Copyright The Apache Software Foundation
-- Google Guava 33.0.0 — Copyright Google LLC
-- ByteBuddy 1.18.11 — Copyright Rafael Winterhalter
+- Apache Commons Lang 3.17.0 — Copyright The Apache Software Foundation
+- Apache Commons Codec 1.18.0 — Copyright The Apache Software Foundation
+- Apache Commons Math 3.6.1 — Copyright The Apache Software Foundation
+- Apache Commons Logging 1.3.5 — Copyright The Apache Software Foundation
+- Apache HttpClient 5 (httpclient5, httpclient5-cache) — Copyright The Apache Software Foundation
+- Apache HttpCore 5 (httpcore5, httpcore5-h2) — Copyright The Apache Software Foundation
+- Google Guava 33.0.0-jre (guava, failureaccess, listenablefuture) — Copyright Google LLC
+- ByteBuddy 1.18.8 — Copyright Rafael Winterhalter
+- Hibernate ORM 7.4.5.Final (hibernate-core, hibernate-platform, hibernate-models) — Copyright Red Hat, Inc. and contributors
 - Hibernate Validator 9.1.3.Final — Copyright Red Hat, Inc. and contributors
 - SnakeYAML 2.6 — Copyright SnakeYAML contributors
-- JBoss Logging 3.6.3.Final — Copyright Red Hat, Inc.
+- JBoss Logging 3.6.1.Final — Copyright Red Hat, Inc.
 - Classmate 1.7.1 — Copyright FasterXML, LLC
 - Cryptacular 1.3.0 — Copyright Middleware.io
-- Dropwizard Metrics 4.2.39 — Copyright Coda Hale, Yammer Inc.
+- Dropwizard Metrics 4.2.39 (metrics-core, metrics-json) — Copyright Coda Hale, Yammer Inc.
 - Log4j API 2.25.5 — Copyright The Apache Software Foundation
+- Log4j to SLF4J Bridge 2.25.5 — Copyright The Apache Software Foundation
 - logstash-logback-encoder 8.0 — Copyright logfellow contributors
-- JSpecify 1.0.1 — Copyright JSpecify contributors
+- Agrona 1.20.0 — Copyright Real Logic Limited
+- JVector 4.0.2 — Copyright DataStax, Inc.
+- JSpecify 1.0.0 — Copyright JSpecify contributors
 - Google Error Prone Annotations 2.23.0 — Copyright Google LLC
 - FindBugs JSR305 3.0.2 — Copyright The FindBugs Project
-- Hibernate ORM 7.4.5.Final (hibernate-core, hibernate-platform) — Copyright Red Hat, Inc. and contributors
-- JVector 4.0.2 — Copyright DataStax, Inc.
+- Jakarta Inject API 2.0.1 — Copyright Eclipse Foundation
+- Jakarta Validation API 3.1.1 — Copyright Eclipse Foundation
 
 ### MIT License
 
 The following components are licensed under the MIT License.
 A copy of this license is included at `licenses/third-party/MIT.txt`.
 
-- SLF4J 2.0.18 — Copyright QOS.ch Sarl
-- Bouncy Castle 1.84 (bcprov, bcpkix, bcutil) — Copyright The Legion of the Bouncy Castle Inc.
-- Checker Framework Qual 3.55.1 — Copyright Checker Framework contributors
+- SLF4J 2.0.x (slf4j-api, jul-to-slf4j) — Copyright QOS.ch Sarl
+- Bouncy Castle 1.84 (bcprov-jdk18on, bcpkix-jdk18on, bcutil-jdk18on) — Copyright The Legion of the Bouncy Castle Inc.
+- Checker Framework Qual 3.41.0 — Copyright Checker Framework contributors
 - pgvector-java 0.1.6 — Copyright Andrew Kane
 
 ### BSD 2-Clause License
@@ -65,7 +72,7 @@ A copy of this license is included at `licenses/third-party/MIT.txt`.
 The following components are licensed under the BSD 2-Clause License.
 A copy of this license is included at `licenses/third-party/BSD-2-Clause.txt`.
 
-- PostgreSQL JDBC Driver 42.7.13 — Copyright PostgreSQL Global Development Group
+- PostgreSQL JDBC Driver 42.7.3 — Copyright PostgreSQL Global Development Group
 
 ### BSD 3-Clause License
 
@@ -74,7 +81,9 @@ A copy of this license is included at `licenses/third-party/BSD-3-Clause.txt`.
 
 - ANTLR4 Runtime 4.13.2 — Copyright Terence Parr and Sam Harwell
 - JAXB Runtime 4.0.9 (jaxb-core, jaxb-runtime, txw2) — Copyright Eclipse Foundation
+- istack-commons-runtime 4.1.2 — Copyright Eclipse Foundation
 - Angus Activation 2.0.3 — Copyright Eclipse Foundation
+- Angus Mail 2.0.5 — Copyright Eclipse Foundation
 - Jakarta Activation API 2.1.4 — Copyright Eclipse Foundation
 - Jakarta XML Bind API 4.0.5 — Copyright Eclipse Foundation
 - Jakarta Persistence API 3.2.0 — Copyright Eclipse Foundation — dual-licensed EPL-2.0 OR BSD-3-Clause; BSD-3-Clause selected
@@ -89,19 +98,20 @@ Where dual-licensed, the license selected for this distribution is noted.
 - Logback 1.5.38 (logback-classic, logback-core) — Copyright QOS.ch Sarl — dual-licensed EPL-2.0 OR LGPL-2.1-only; EPL-2.0 selected
 - Jakarta Annotation API 3.0.0 — Copyright Eclipse Foundation — dual-licensed EPL-2.0 OR GPL-2.0-with-classpath-exception; EPL-2.0 selected
 - Jakarta Transaction API 2.0.1 — Copyright Eclipse Foundation — dual-licensed EPL-2.0 OR GPL-2.0-with-classpath-exception; EPL-2.0 selected
-- AspectJ 1.9.25.1 (aspectjweaver) — Copyright Eclipse Foundation — EPL-2.0
+- Jakarta Mail API 2.1.5 — Copyright Eclipse Foundation — dual-licensed EPL-2.0 OR GPL-2.0-with-classpath-exception; EPL-2.0 selected
+- AspectJ 1.9.25 (aspectjweaver) — Copyright Eclipse Foundation — EPL-2.0
 
 ### CC0 1.0 / Public Domain
 
 - Reactive Streams 1.0.4 — CC0-1.0 (public domain dedication)
-- HdrHistogram 2.2.2 — BSD-2-Clause OR CC0-1.0
 
 ---
 
 ## Frontend Production Dependencies
 
-All frontend dependencies that ship in the compiled browser bundle are MIT-licensed.
-A copy of the MIT License is included at `licenses/third-party/MIT.txt`.
+All frontend dependencies that ship in the compiled browser bundle are MIT-licensed
+unless otherwise noted. A copy of the MIT License is included at
+`licenses/third-party/MIT.txt`.
 
 ### Code Editor — CodeMirror
 
@@ -133,7 +143,7 @@ A copy of the MIT License is included at `licenses/third-party/MIT.txt`.
 - @tiptap/extension-underline 3.x — Copyright Tiptap GmbH
 - @tiptap/pm 3.x — Copyright Tiptap GmbH
 - @tiptap/starter-kit 3.x — Copyright Tiptap GmbH
-- tiptap-markdown 0.9.0 — Copyright Yves Biener
+- tiptap-markdown 0.9.x — Copyright Yves Biener
 
 ### Visualization and Rendering
 
@@ -143,12 +153,14 @@ A copy of the MIT License is included at `licenses/third-party/MIT.txt`.
 - shiki 4.x — Copyright Pine Wu and Anthony Fu
 - qrcode 1.5.x — Copyright Ryan Day
 
+### Sanitization
+
+- DOMPurify 3.x — Copyright Mario Heiderich and contributors — dual-licensed Apache-2.0 OR MPL-2.0; Apache-2.0 selected
+
 ### Framework and Utilities
 
-- Svelte 5.57.2 — Copyright Svelte contributors
-- svelte-sonner 1.2.1 — Copyright Robert Soriano
-- runed 0.28.0 — Copyright Thomas G. Lopes and Hunter Johnston
-- clsx 2.1.1 — Copyright Luke Edwards
+- Svelte 5.x — Copyright Svelte contributors
+- svelte-sonner 1.2.x — Copyright Robert Soriano
 
 ---
 
@@ -163,8 +175,9 @@ Note: Alpine Linux is not uniformly MIT-licensed. Core utilities (BusyBox) and t
 package manager (apk-tools) are GPL-2.0-only. The exact package inventory in the
 runtime image should be verified against the built Docker image.
 
-The PostgreSQL container (compose service) uses the official `postgres:16-alpine` image,
-licensed under the PostgreSQL License (BSD-like permissive).
+The PostgreSQL container (compose service) uses the official `pgvector/pgvector:pg16`
+image, based on the PostgreSQL image licensed under the PostgreSQL License (BSD-like
+permissive). The pgvector extension is licensed under the PostgreSQL License.
 
 ---
 
@@ -188,13 +201,13 @@ repository for the full lineage and per-font copyright notices.
 
 ## SBOM
 
-Machine-readable Software Bill of Materials (CycloneDX or SPDX format) will be
-generated and included with formal release artifacts when the build pipeline
-supports automated SBOM generation.
+Machine-readable Software Bill of Materials (CycloneDX format) are generated by the
+backend Gradle build (`cyclonedxBom` task) and the frontend npm build
+(`@cyclonedx/npm` tool). These are included with formal release artifacts.
 
 ---
 
 This notice file was generated from the actual resolved dependency trees of
-Gradle (backend) and npm (frontend) as of the audit date. It covers the
-source distribution and Docker image. It does not cover dependencies introduced
-by downstream modifications.
+Gradle `runtimeClasspath` (backend) and npm `dependencies` (frontend) as of the
+audit date. It covers the source distribution and Docker image. It does not cover
+dependencies introduced by downstream modifications.

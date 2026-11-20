@@ -16,6 +16,7 @@ plugins {
     java
     id("org.springframework.boot") version "4.1.1"
     id("io.spring.dependency-management") version "1.1.7"
+    id("org.cyclonedx.bom") version "2.3.0"
 }
 
 group = "ai.evacortex.nyravio"
@@ -73,4 +74,12 @@ tasks.withType<JavaCompile> {
 
 springBoot {
     mainClass = "ai.evacortex.nyravio.NyravioApplication"
+}
+
+tasks.named<org.cyclonedx.gradle.CycloneDxTask>("cyclonedxBom") {
+    setProjectType("application")
+    setIncludeLicenseText(true)
+    setOutputFormat("json")
+    setOutputName("backend-sbom")
+    destination.set(layout.buildDirectory.dir("reports").map { it.asFile })
 }

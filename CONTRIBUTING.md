@@ -13,11 +13,45 @@ We welcome focused bug fixes, tests, documentation, accessibility improvements, 
 
 ## Contribution terms
 
-The public project is intended to be distributed under Apache License 2.0. By contributing, you agree that your contribution is submitted under that project's license, unless explicitly agreed otherwise in writing.
+The public project is distributed under the Apache License, Version 2.0. By contributing, you agree that your contribution is submitted under that license, unless explicitly agreed otherwise in writing.
 
-We use the **Developer Certificate of Origin (DCO) 1.1** to record that contributors have the right to submit their changes. Add a sign-off to your commits with `git commit -s` using your own legal or authorized contribution identity. See https://developercertificate.org/.
+### Developer Certificate of Origin (DCO)
+
+All commits must carry a `Signed-off-by` line certifying the [Developer Certificate of Origin 1.1](https://developercertificate.org/). This is enforced automatically on pull requests.
+
+Add the sign-off when committing:
+
+```
+git commit -s -m "your commit message"
+```
+
+The sign-off must use your real name and a valid email address:
+
+```
+Signed-off-by: Jane Doe <jane@example.com>
+```
+
+If you forgot to sign off, amend the commit:
+
+```
+git commit --amend -s
+```
+
+For multiple commits, use interactive rebase:
+
+```
+git rebase -i HEAD~N --exec 'git commit --amend --no-edit -s'
+```
 
 We do **not** require assignment of copyright or a broad relicensing CLA for routine public contributions. Any future change to contribution terms must be explicitly approved and communicated prospectively.
+
+### Third-party code and dependencies
+
+If your contribution introduces a new runtime dependency or bundles third-party code:
+
+1. Verify the dependency license is compatible with Apache-2.0.
+2. Add the component to `THIRD_PARTY_NOTICES.md` with its name, version, copyright holder, and license.
+3. If the license requires inclusion of its full text and it is not already in `licenses/third-party/`, add it.
 
 Maintainers will preserve the identity and attribution of genuine human or organizational contributors. Automated assistants are not listed as project contributors merely because they generated edits.
 

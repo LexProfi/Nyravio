@@ -65,6 +65,7 @@ COPY --from=backend-build /build/backend/build/libs/*.jar app.jar
 COPY --from=frontend-build /build/frontend/build/ frontend/static/
 
 COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md /app/
+COPY licenses/third-party/ /app/licenses/third-party/
 
 USER nyravio
 
