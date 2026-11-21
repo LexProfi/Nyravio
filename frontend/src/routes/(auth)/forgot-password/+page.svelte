@@ -40,9 +40,10 @@
 			await api.post('/api/auth/password-reset/request', { email: email.trim() }, true);
 			submitted = true;
 		} catch (err) {
-			error = err instanceof HttpError && err.status === 503
-				? 'Password reset is not configured. Contact your administrator.'
-				: 'Unable to connect to the server. Please try again.';
+			error =
+				err instanceof HttpError && err.status === 503
+					? 'Password reset is not configured. Contact your administrator.'
+					: 'Unable to connect to the server. Please try again.';
 		} finally {
 			loading = false;
 		}

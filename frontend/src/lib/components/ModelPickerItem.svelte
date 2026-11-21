@@ -62,155 +62,146 @@
 		ondetail?.(model.id);
 	}
 
-
-
 	function handleSetDefaultClick(e: MouseEvent) {
 		e.stopPropagation();
 		onsetdefault?.(model.id);
 	}
-
 </script>
 
 <div class="picker-item-shell" class:active class:focused>
 	<button
 		type="button"
 		class="picker-item"
-	class:active
-	class:focused
-	id="model-option-{model.id}"
-	role="option"
-	aria-selected={active}
-	onclick={onselect}
->
-	<div class="item-header">
-		<span class="item-name">
-			{#if highlight}
-				{highlight.before}<mark class="search-highlight">{highlight.match}</mark>{highlight.after}
-			{:else}
-				{model.displayName}
-			{/if}
-		</span>
-
-	</div>
-	<div class="item-meta">
-		{#if model.shortDescription}
-			<p class="item-desc">{model.shortDescription}</p>
-		{/if}
-		{#if contextLabel || model.costTier}
-			<span class="item-meta-row">
-				{#if contextLabel}
-					<span class="context-label">{contextLabel}</span>
-				{/if}
-				{#if model.costTier}
-					<span class="cost-tier-badge">{model.costTier}</span>
+		class:active
+		class:focused
+		id="model-option-{model.id}"
+		role="option"
+		aria-selected={active}
+		onclick={onselect}
+	>
+		<div class="item-header">
+			<span class="item-name">
+				{#if highlight}
+					{highlight.before}<mark class="search-highlight">{highlight.match}</mark>{highlight.after}
+				{:else}
+					{model.displayName}
 				{/if}
 			</span>
-		{/if}
-	</div>
-	{#if capabilities.length > 0}
-		<div class="item-badges">
-			{#each capabilities.slice(0, 5) as cap (cap)}
-				<CapabilityBadge capability={cap} compact />
-			{/each}
 		</div>
-	{/if}
+		<div class="item-meta">
+			{#if model.shortDescription}
+				<p class="item-desc">{model.shortDescription}</p>
+			{/if}
+			{#if contextLabel || model.costTier}
+				<span class="item-meta-row">
+					{#if contextLabel}
+						<span class="context-label">{contextLabel}</span>
+					{/if}
+					{#if model.costTier}
+						<span class="cost-tier-badge">{model.costTier}</span>
+					{/if}
+				</span>
+			{/if}
+		</div>
+		{#if capabilities.length > 0}
+			<div class="item-badges">
+				{#each capabilities.slice(0, 5) as cap (cap)}
+					<CapabilityBadge capability={cap} compact />
+				{/each}
+			</div>
+		{/if}
 	</button>
 	<div class="item-indicators">
-			{#if ontogglepin}
-				<button
-					type="button"
-					class="pin-toggle"
-					class:pinned={isPinned}
-					aria-label={isPinned ? 'Unpin model' : 'Pin model'}
-					onclick={handlePinClick}
-				>
-					<svg
-						width="14"
-						height="14"
-						viewBox="0 0 24 24"
-						fill={isPinned ? 'currentColor' : 'none'}
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						aria-hidden="true"
-					>
-						<polygon
-							points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
-						/>
-					</svg>
-				</button>
-			{:else if isPinned}
+		{#if ontogglepin}
+			<button
+				type="button"
+				class="pin-toggle"
+				class:pinned={isPinned}
+				aria-label={isPinned ? 'Unpin model' : 'Pin model'}
+				onclick={handlePinClick}
+			>
 				<svg
-					class="pin-icon"
-					width="12"
-					height="12"
+					width="14"
+					height="14"
 					viewBox="0 0 24 24"
-					fill="currentColor"
+					fill={isPinned ? 'currentColor' : 'none'}
 					stroke="currentColor"
 					stroke-width="2"
 					stroke-linecap="round"
 					stroke-linejoin="round"
-					role="img"
-					aria-label="Pinned"
+					aria-hidden="true"
 				>
 					<polygon
 						points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
 					/>
 				</svg>
-			{/if}
-			{#if ondetail}
-				<button
-					type="button"
-					class="info-btn"
-					aria-label="Model details"
-					onclick={handleDetailClick}
+			</button>
+		{:else if isPinned}
+			<svg
+				class="pin-icon"
+				width="12"
+				height="12"
+				viewBox="0 0 24 24"
+				fill="currentColor"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				role="img"
+				aria-label="Pinned"
+			>
+				<polygon
+					points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
+				/>
+			</svg>
+		{/if}
+		{#if ondetail}
+			<button type="button" class="info-btn" aria-label="Model details" onclick={handleDetailClick}>
+				<svg
+					width="14"
+					height="14"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
 				>
-					<svg
-						width="14"
-						height="14"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						aria-hidden="true"
-					>
-						<circle cx="12" cy="12" r="10" />
-						<line x1="12" y1="16" x2="12" y2="12" />
-						<line x1="12" y1="8" x2="12.01" y2="8" />
-					</svg>
-				</button>
-			{/if}
-			{#if isPersonalDefault}
-				<span class="personal-default-label">Your default</span>
-			{:else if onsetdefault}
-				<button
-					type="button"
-					class="set-default-btn"
-					aria-label="Set as default model"
-					onclick={handleSetDefaultClick}
+					<circle cx="12" cy="12" r="10" />
+					<line x1="12" y1="16" x2="12" y2="12" />
+					<line x1="12" y1="8" x2="12.01" y2="8" />
+				</svg>
+			</button>
+		{/if}
+		{#if isPersonalDefault}
+			<span class="personal-default-label">Your default</span>
+		{:else if onsetdefault}
+			<button
+				type="button"
+				class="set-default-btn"
+				aria-label="Set as default model"
+				onclick={handleSetDefaultClick}
+			>
+				<svg
+					width="14"
+					height="14"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
 				>
-					<svg
-						width="14"
-						height="14"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						aria-hidden="true"
-					>
-						<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-						<polyline points="22 4 12 14.01 9 11.01" />
-					</svg>
-				</button>
-			{/if}
-			{#if model.defaultModel}
-				<span class="default-label">Default</span>
-			{/if}
+					<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+					<polyline points="22 4 12 14.01 9 11.01" />
+				</svg>
+			</button>
+		{/if}
+		{#if model.defaultModel}
+			<span class="default-label">Default</span>
+		{/if}
 	</div>
 </div>
 
@@ -222,9 +213,18 @@
 		border-radius: var(--radius-md);
 	}
 
-	.picker-item-shell:hover, .picker-item-shell:focus-within, .picker-item-shell.focused { background: var(--color-state-hover-bg); }
-	.picker-item-shell.active { background: var(--color-accent-subtle-bg); }
-	.picker-item-shell.active:hover, .picker-item-shell.active:focus-within { background: var(--color-accent-subtle-bg); }
+	.picker-item-shell:hover,
+	.picker-item-shell:focus-within,
+	.picker-item-shell.focused {
+		background: var(--color-state-hover-bg);
+	}
+	.picker-item-shell.active {
+		background: var(--color-accent-subtle-bg);
+	}
+	.picker-item-shell.active:hover,
+	.picker-item-shell.active:focus-within {
+		background: var(--color-accent-subtle-bg);
+	}
 
 	.picker-item {
 		flex: 1;
@@ -285,7 +285,14 @@
 		padding: 0 1px;
 	}
 
-	.pin-toggle, .info-btn, .set-default-btn { border: 0; background: transparent; padding: 0; font: inherit; }
+	.pin-toggle,
+	.info-btn,
+	.set-default-btn {
+		border: 0;
+		background: transparent;
+		padding: 0;
+		font: inherit;
+	}
 
 	.item-indicators {
 		margin: var(--space-2_5) var(--space-2) 0 0;
@@ -437,11 +444,18 @@
 	}
 
 	@media (pointer: coarse) {
-		.pin-toggle, .info-btn, .set-default-btn { width: var(--space-10); height: var(--space-10); }
+		.pin-toggle,
+		.info-btn,
+		.set-default-btn {
+			width: var(--space-10);
+			height: var(--space-10);
+		}
 	}
 
 	@media (hover: none) {
-		.set-default-btn { opacity: 1; }
+		.set-default-btn {
+			opacity: 1;
+		}
 	}
 
 	@media (prefers-reduced-motion: reduce) {

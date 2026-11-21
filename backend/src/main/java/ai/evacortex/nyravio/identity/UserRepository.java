@@ -14,7 +14,6 @@
  */
 package ai.evacortex.nyravio.identity;
 
-import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -31,8 +30,6 @@ public interface UserRepository extends JpaRepository<User, String> {
     long countByTenantId(String tenantId);
 
     Page<User> findAllByTenantId(String tenantId, Pageable pageable);
-
-    List<User> findAllByTenantId(String tenantId);
 
     long countByTenantIdAndRole(String tenantId, Role role);
 }

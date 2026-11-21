@@ -146,7 +146,9 @@
 	}
 
 	@media (pointer: coarse) {
-		.btn { min-height: var(--space-11); }
+		.btn {
+			min-height: var(--space-11);
+		}
 	}
 
 	.btn-full {

@@ -200,8 +200,7 @@
 			authStrategy: formAuthStrategy,
 			enabled: formEnabled
 		};
-		if (formAuthStrategy !== 'NONE' && formAuthStrategy !== 'MCP_OAUTH'
-			&& formAuthCredential) {
+		if (formAuthStrategy !== 'NONE' && formAuthStrategy !== 'MCP_OAUTH' && formAuthCredential) {
 			req.authCredential = formAuthCredential;
 		}
 		if (formAuthStrategy === 'CUSTOM_HEADER' && formAuthHeaderName) {

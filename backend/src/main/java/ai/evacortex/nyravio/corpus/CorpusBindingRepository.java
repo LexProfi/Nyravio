@@ -25,8 +25,6 @@ public interface CorpusBindingRepository extends JpaRepository<CorpusBinding, St
 
     List<CorpusBinding> findAllByProjectIdAndTenantId(String projectId, String tenantId);
 
-    List<CorpusBinding> findAllByCorpusId(String corpusId);
-
     Optional<CorpusBinding> findByProjectIdAndCorpusIdAndTenantId(
             String projectId, String corpusId, String tenantId);
 

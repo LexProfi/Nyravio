@@ -67,7 +67,11 @@
 			value={reducedMotionStore.preference}
 			options={[
 				{ value: 'auto', label: 'Auto', desc: 'Follow your operating system preference' },
-				{ value: 'reduce', label: 'Always reduce', desc: 'Minimize all animations and transitions' },
+				{
+					value: 'reduce',
+					label: 'Always reduce',
+					desc: 'Minimize all animations and transitions'
+				},
 				{ value: 'no-preference', label: 'Never reduce', desc: 'Keep all animations enabled' }
 			]}
 			onchange={(value) => handleMotionChange(value as MotionPreference)}
@@ -143,7 +147,6 @@
 		margin: 0;
 		line-height: var(--line-height-relaxed);
 	}
-
 
 	.status-text {
 		font-size: var(--font-size-xs);

@@ -201,7 +201,11 @@ describe('SettingsDisplayTab', () => {
 		await fireEvent.click(collapsedRadio);
 		expect(setSidebarMock).toHaveBeenCalledWith('collapsed');
 		expect((collapsedRadio as HTMLInputElement).checked).toBe(true);
-		const expandedRadio = radios.find((r) => (r as HTMLInputElement).name === 'sidebarDefault' && (r as HTMLInputElement).value === 'expanded');
+		const expandedRadio = radios.find(
+			(r) =>
+				(r as HTMLInputElement).name === 'sidebarDefault' &&
+				(r as HTMLInputElement).value === 'expanded'
+		);
 		expect((expandedRadio as HTMLInputElement).checked).toBe(false);
 	});
 

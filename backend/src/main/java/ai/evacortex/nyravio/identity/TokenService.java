@@ -30,6 +30,7 @@ import java.text.ParseException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Date;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -45,6 +46,7 @@ public class TokenService {
     private static final String CLAIM_TOKEN_TYPE = "type";
     private static final int MIN_SECRET_BYTES = 32;
     private static final String ISSUER = "nyravio";
+    private static final String AUDIENCE = "nyravio";
 
     private final IdentityProperties properties;
     private final SecretResolutionService secretService;
@@ -127,6 +129,12 @@ public class TokenService {
                 return null;
             }
 
+            List<String> audience = claims.getAudience();
+            if (audience == null || !audience.contains(AUDIENCE)) {
+                log.debug("JWT audience mismatch");
+                return null;
+            }
+
             String subject = claims.getSubject();
             String tenantId = claims.getStringClaim(CLAIM_TENANT);
             String roleStr = claims.getStringClaim(CLAIM_ROLE);
@@ -162,6 +170,7 @@ public class TokenService {
             JWTClaimsSet claims = new JWTClaimsSet.Builder()
                     .subject(userId)
                     .issuer(ISSUER)
+                    .audience(AUDIENCE)
                     .jwtID(jti)
                     .claim(CLAIM_TENANT, tenantId)
                     .claim(CLAIM_ROLE, role.name())

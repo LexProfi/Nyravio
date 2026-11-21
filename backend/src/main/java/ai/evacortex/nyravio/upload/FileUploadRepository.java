@@ -43,8 +43,6 @@ public interface FileUploadRepository extends JpaRepository<FileUpload, String> 
     Page<FileUpload> findAllByCorpusIdAndTenantIdAndStatusOrderByCreatedAtDesc(
             String corpusId, String tenantId, FileUploadStatus status, Pageable pageable);
 
-    List<FileUpload> findAllByCorpusId(String corpusId);
-
     @Query("SELECT f.corpusId, COUNT(f) FROM FileUpload f "
             + "WHERE f.corpusId IN :corpusIds AND f.tenantId = :tenantId "
             + "GROUP BY f.corpusId")

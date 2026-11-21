@@ -22,8 +22,14 @@ assert(themeMap.length >= 59, `Unexpected Tailwind theme binding count: ${themeM
 
 for (const [, publicName, sourceName] of themeMap) {
 	assert(sourceName === `--nyr-${publicName.slice(2)}`, `Wrong theme source for ${publicName}`);
-	assert(tokens.includes(`${publicName}: var(${sourceName});`), `Missing public token: ${publicName}`);
-	assert(tokens.split('\n').some((line) => line.trim().startsWith(`${sourceName}:`)), `Missing source: ${sourceName}`);
+	assert(
+		tokens.includes(`${publicName}: var(${sourceName});`),
+		`Missing public token: ${publicName}`
+	);
+	assert(
+		tokens.split('\n').some((line) => line.trim().startsWith(`${sourceName}:`)),
+		`Missing source: ${sourceName}`
+	);
 }
 
 for (const css of [app, tokens]) {
@@ -66,7 +72,10 @@ function ratio(a, b) {
 	return (bright + 0.05) / (darkLum + 0.05);
 }
 
-for (const [name, section] of [['light', light], ['dark', dark]]) {
+for (const [name, section] of [
+	['light', light],
+	['dark', dark]
+]) {
 	const surface = color(section, '--nyr-color-surface-elevated');
 	const link = color(section, '--nyr-color-link');
 	const emphasis = color(section, '--nyr-color-accent-emphasis');
@@ -94,7 +103,9 @@ function collectStyleSources(dir) {
 // All view components, not only the components changed in a particular pull request.
 const files = collectStyleSources('src').filter((file) => file !== 'src/lib/theme/tokens.css');
 
-const globals = new Set([tokens, app].flatMap((css) => [...css.matchAll(/--[\w-]+(?=\s*:)/g)].map(([name]) => name)));
+const globals = new Set(
+	[tokens, app].flatMap((css) => [...css.matchAll(/--[\w-]+(?=\s*:)/g)].map(([name]) => name))
+);
 for (const file of files) {
 	const source = read(file);
 	const styles = source.includes('<style>') ? source.slice(source.indexOf('<style>')) : '';
@@ -105,41 +116,88 @@ for (const file of files) {
 	}
 }
 
-for (const file of ['src/lib/components/ChatComposer.svelte', 'src/routes/(app)/prompts/+page.svelte']) {
+for (const file of [
+	'src/lib/components/ChatComposer.svelte',
+	'src/routes/(app)/prompts/+page.svelte'
+]) {
 	assert(!read(file).includes("[data-theme='dark']"), `${file}: obsolete dark-theme selector`);
 }
 
 const radioGroup = read('src/lib/components/SettingsRadioGroup.svelte');
-assert(radioGroup.includes('class="radio-indicator"'), 'Settings must use a real native radio indicator');
-assert(radioGroup.includes('.radio-indicator:checked'), 'Settings must render checked state directly');
-assert(!radioGroup.includes('position: absolute;'), 'Settings radios must remain in normal document flow');
+assert(
+	radioGroup.includes('class="radio-indicator"'),
+	'Settings must use a real native radio indicator'
+);
+assert(
+	radioGroup.includes('.radio-indicator:checked'),
+	'Settings must render checked state directly'
+);
+assert(
+	!radioGroup.includes('position: absolute;'),
+	'Settings radios must remain in normal document flow'
+);
 const display = read('src/lib/components/SettingsDisplayTab.svelte');
-assert(display.includes('<section class="settings-section">'), 'Settings sections must avoid unstable fieldset flex layout');
-assert(!display.includes('<fieldset class="settings-section">'), 'Display must not use fieldset flex layout');
+assert(
+	display.includes('<section class="settings-section">'),
+	'Settings sections must avoid unstable fieldset flex layout'
+);
+assert(
+	!display.includes('<fieldset class="settings-section">'),
+	'Display must not use fieldset flex layout'
+);
 const settingsPage = read('src/routes/(app)/settings/+page.svelte');
-assert(settingsPage.includes('scrollbar-gutter: stable;'), 'Settings page scrollbar must not shift grid width');
+assert(
+	settingsPage.includes('scrollbar-gutter: stable;'),
+	'Settings page scrollbar must not shift grid width'
+);
 const chatMessage = read('src/lib/components/ChatMessage.svelte');
-assert(chatMessage.includes('width: fit-content;'), 'User chat bubble should hug its message content');
-assert(chatMessage.indexOf('<MessageActions') > chatMessage.indexOf('class="message-content"'), 'Message actions must follow content in reading order');
+assert(
+	chatMessage.includes('width: fit-content;'),
+	'User chat bubble should hug its message content'
+);
+assert(
+	chatMessage.indexOf('<MessageActions') > chatMessage.indexOf('class="message-content"'),
+	'Message actions must follow content in reading order'
+);
 const messageActions = read('src/lib/components/MessageActions.svelte');
-assert(messageActions.includes('bottom: calc(-1 * var(--space-5))'), 'Message actions must sit below the text instead of covering it');
+assert(
+	messageActions.includes('bottom: calc(-1 * var(--space-5))'),
+	'Message actions must sit below the text instead of covering it'
+);
 const chatPage = read('src/routes/(app)/chat/[id]/+page.svelte');
 assert(chatPage.includes('class="message-row"'), 'Chat messages need a shrink-safe row container');
 assert(chatPage.includes('message-row--chat'), 'Chat action lane must reserve vertical space');
 assert(chatPage.includes('gap: var(--space-2);'), 'Chat messages must have consistent rhythm');
-assert(read('src/lib/components/ModelPickerItem.svelte').includes('class="picker-item-shell"'), 'Missing separated model controls');
+assert(
+	read('src/lib/components/ModelPickerItem.svelte').includes('class="picker-item-shell"'),
+	'Missing separated model controls'
+);
 const settingsTabsSource = read('src/lib/components/SettingsTabs.svelte');
 const settingsTabsStyle = settingsTabsSource.match(/\.settings-tabs\s*\{([^}]+)\}/)?.[1] ?? '';
 const settingsTabButtonStyle = settingsTabsSource.match(/\.tab-button\s*\{([^}]+)\}/)?.[1] ?? '';
-assert(/overflow-x:\s*auto;/.test(settingsTabsStyle), 'Settings tabs must remain horizontally scrollable');
+assert(
+	/overflow-x:\s*auto;/.test(settingsTabsStyle),
+	'Settings tabs must remain horizontally scrollable'
+);
 assert(/overflow-y:\s*hidden;/.test(settingsTabsStyle), 'Settings tabs must not scroll vertically');
-assert(!/margin-bottom:\s*-\d/.test(settingsTabButtonStyle), 'Settings tab underline must not overflow its container');
-assert(read('src/routes/(app)/chat/[id]/+page.svelte').includes('breakpointStore.isWide'), 'Canvas must not cramp medium screens');
-assert(read('src/routes/(app)/+page.svelte').includes('var(--chat-content-width)'), 'New-chat width must match conversation');
+assert(
+	!/margin-bottom:\s*-\d/.test(settingsTabButtonStyle),
+	'Settings tab underline must not overflow its container'
+);
+assert(
+	read('src/routes/(app)/chat/[id]/+page.svelte').includes('breakpointStore.isWide'),
+	'Canvas must not cramp medium screens'
+);
+assert(
+	read('src/routes/(app)/+page.svelte').includes('var(--chat-content-width)'),
+	'New-chat width must match conversation'
+);
 
 if (errors.length) {
 	for (const error of errors) console.error(`DESIGN ERROR: ${error}`);
 	process.exitCode = 1;
 } else {
-	console.log(`Design system audit passed: ${themeMap.length} bindings, 2 themes, ${files.length} components.`);
+	console.log(
+		`Design system audit passed: ${themeMap.length} bindings, 2 themes, ${files.length} components.`
+	);
 }

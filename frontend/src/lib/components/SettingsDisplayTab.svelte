@@ -104,7 +104,11 @@
 			label="Sidebar default"
 			value={displaySettingsStore.sidebarDefault}
 			options={[
-				{ value: 'expanded', label: 'Expanded', desc: 'Sidebar opens automatically on wide screens' },
+				{
+					value: 'expanded',
+					label: 'Expanded',
+					desc: 'Sidebar opens automatically on wide screens'
+				},
 				{ value: 'collapsed', label: 'Collapsed', desc: 'Sidebar starts closed, open manually' }
 			]}
 			onchange={(value) => handleSidebarChange(value as SidebarDefault)}
@@ -175,7 +179,6 @@
 		margin: 0;
 		line-height: var(--line-height-relaxed);
 	}
-
 
 	.preview-text {
 		font-size: var(--font-size-xs);

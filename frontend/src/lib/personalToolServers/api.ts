@@ -62,7 +62,5 @@ export interface McpOAuthStartResponse {
 }
 
 export function startMcpOAuth(id: string): Promise<McpOAuthStartResponse> {
-	return api.post<McpOAuthStartResponse>(
-		`/api/user/mcp-oauth/${encodeURIComponent(id)}/start`
-	);
+	return api.post<McpOAuthStartResponse>(`/api/user/mcp-oauth/${encodeURIComponent(id)}/start`);
 }

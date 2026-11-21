@@ -55,6 +55,14 @@ let lastUsage: UsageInfo | null = $state(null);
 let streamingError: StreamingErrorInfo | null = $state(null);
 let archivedThreads: ThreadSummary[] = $state([]);
 let isLoadingArchivedThreads: boolean = $state(false);
+let hasMoreThreads: boolean = $state(false);
+let threadsPage: number = 0;
+let hasMoreArchivedThreads: boolean = $state(false);
+let archivedThreadsPage: number = 0;
+let isLoadingMoreThreads: boolean = $state(false);
+let isLoadingMoreArchivedThreads: boolean = $state(false);
+const hasMoreMessages: SvelteMap<string, boolean> = new SvelteMap();
+const messagesPageMap: SvelteMap<string, number> = new SvelteMap();
 let pendingApprovals: ApprovalRequest[] = $state([]);
 let activeTaskId: string | null = $state(null);
 let activeTaskState: string | null = $state(null);
@@ -199,10 +207,32 @@ async function loadThreads(): Promise<void> {
 			'/api/threads?page=0&size=50&sort=updatedAt,desc'
 		);
 		threads = response.content;
+		threadsPage = 0;
+		hasMoreThreads = response.number + 1 < response.totalPages;
 	} catch {
 		// thread loading failure is non-fatal
 	} finally {
 		isLoadingThreads = false;
+	}
+}
+
+async function loadMoreThreads(): Promise<void> {
+	if (isLoadingMoreThreads || !hasMoreThreads) return;
+	isLoadingMoreThreads = true;
+	try {
+		const nextPage = threadsPage + 1;
+		const response = await api.get<PageResponse<ThreadSummary>>(
+			`/api/threads?page=${nextPage}&size=50&sort=updatedAt,desc`
+		);
+		const existingIds = new Set(threads.map((t) => t.id));
+		const newThreads = response.content.filter((t) => !existingIds.has(t.id));
+		threads = [...threads, ...newThreads];
+		threadsPage = nextPage;
+		hasMoreThreads = response.number + 1 < response.totalPages;
+	} catch {
+		// non-fatal
+	} finally {
+		isLoadingMoreThreads = false;
 	}
 }
 
@@ -218,9 +248,35 @@ async function loadMessages(threadId: string, force = false): Promise<boolean> {
 			role: m.role.toLowerCase() as ChatMessage['role']
 		}));
 		messagesCache.set(threadId, hydrateToolResults(normalized));
+		messagesPageMap.set(threadId, 0);
+		hasMoreMessages.set(threadId, response.number + 1 < response.totalPages);
 		return true;
 	} catch {
 		return false;
+	} finally {
+		isLoadingMessages = false;
+	}
+}
+
+async function loadOlderMessages(threadId: string): Promise<void> {
+	if (!hasMoreMessages.get(threadId) || isLoadingMessages) return;
+	isLoadingMessages = true;
+	try {
+		const currentPage = messagesPageMap.get(threadId) ?? 0;
+		const nextPage = currentPage + 1;
+		const response = await api.get<PageResponse<ChatMessage>>(
+			`/api/threads/${threadId}/messages?page=${nextPage}&size=200&sort=createdAt,desc`
+		);
+		const normalized = [...response.content].reverse().map((m) => ({
+			...m,
+			role: m.role.toLowerCase() as ChatMessage['role']
+		}));
+		const existing = messagesCache.get(threadId) ?? [];
+		messagesCache.set(threadId, [...hydrateToolResults(normalized), ...existing]);
+		messagesPageMap.set(threadId, nextPage);
+		hasMoreMessages.set(threadId, response.number + 1 < response.totalPages);
+	} catch {
+		// non-fatal
 	} finally {
 		isLoadingMessages = false;
 	}
@@ -704,10 +760,32 @@ async function loadArchivedThreads(): Promise<void> {
 			'/api/threads?archived=true&page=0&size=100&sort=updatedAt,desc'
 		);
 		archivedThreads = page.content;
+		archivedThreadsPage = 0;
+		hasMoreArchivedThreads = page.number + 1 < page.totalPages;
 	} catch {
 		archivedThreads = [];
 	} finally {
 		isLoadingArchivedThreads = false;
+	}
+}
+
+async function loadMoreArchivedThreads(): Promise<void> {
+	if (isLoadingMoreArchivedThreads || !hasMoreArchivedThreads) return;
+	isLoadingMoreArchivedThreads = true;
+	try {
+		const nextPage = archivedThreadsPage + 1;
+		const page = await api.get<PageResponse<ThreadSummary>>(
+			`/api/threads?archived=true&page=${nextPage}&size=100&sort=updatedAt,desc`
+		);
+		const existingIds = new Set(archivedThreads.map((t) => t.id));
+		const newThreads = page.content.filter((t) => !existingIds.has(t.id));
+		archivedThreads = [...archivedThreads, ...newThreads];
+		archivedThreadsPage = nextPage;
+		hasMoreArchivedThreads = page.number + 1 < page.totalPages;
+	} catch {
+		// non-fatal
+	} finally {
+		isLoadingMoreArchivedThreads = false;
 	}
 }
 
@@ -1151,6 +1229,12 @@ function clearOnLogout(): void {
 	followUpSuggestions = [];
 	pendingApprovals = [];
 	messagesCache.clear();
+	hasMoreMessages.clear();
+	messagesPageMap.clear();
+	hasMoreThreads = false;
+	threadsPage = 0;
+	hasMoreArchivedThreads = false;
+	archivedThreadsPage = 0;
 	streamingContent = '';
 	streamingThinking = '';
 	streamingToolCalls = [];
@@ -1277,6 +1361,18 @@ export const chatStore = {
 	get isLoadingArchivedThreads() {
 		return isLoadingArchivedThreads;
 	},
+	get hasMoreThreads() {
+		return hasMoreThreads;
+	},
+	get hasMoreArchivedThreads() {
+		return hasMoreArchivedThreads;
+	},
+	get isLoadingMoreThreads() {
+		return isLoadingMoreThreads;
+	},
+	hasMoreMessagesFor(threadId: string): boolean {
+		return hasMoreMessages.get(threadId) ?? false;
+	},
 	get pinnedThreads() {
 		return pinnedThreads();
 	},
@@ -1305,7 +1401,9 @@ export const chatStore = {
 		return streamStoppedByUser;
 	},
 	loadThreads,
+	loadMoreThreads,
 	loadMessages,
+	loadOlderMessages,
 	setActiveThread,
 	createThread,
 	sendMessage,
@@ -1324,6 +1422,7 @@ export const chatStore = {
 	shareThread,
 	revokeShare,
 	loadArchivedThreads,
+	loadMoreArchivedThreads,
 	unarchiveThread,
 	updateThreadSystemPrompt,
 	approveToolCall,
