@@ -55,6 +55,15 @@ public record IdentityProperties(
         if (authRateLimitPerMinute <= 0) authRateLimitPerMinute = 20;
         if (minPasswordLength <= 0) minPasswordLength = 8;
         if (maxPasswordLength <= 0) maxPasswordLength = 1024;
+        if (minPasswordLength < 6) {
+            throw new IllegalArgumentException(
+                    "nyravio.identity.min-password-length must be >= 6 (got " + minPasswordLength + ")");
+        }
+        if (maxPasswordLength < minPasswordLength) {
+            throw new IllegalArgumentException(
+                    "nyravio.identity.max-password-length (" + maxPasswordLength
+                            + ") must be >= min-password-length (" + minPasswordLength + ")");
+        }
         if (revocationCacheTtlSeconds <= 0) revocationCacheTtlSeconds = 30;
         if (defaultMultiTenantMaxSessions <= 0) defaultMultiTenantMaxSessions = 10;
         if (authRateLimitWindowSeconds <= 0) authRateLimitWindowSeconds = 60;

@@ -28,6 +28,7 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -48,6 +49,7 @@ public class ProviderCatalogueService {
     private final OutboundEndpointValidator endpointValidator;
     private final AdminConfigEncryption encryption;
     private final long cacheTtlSeconds;
+    private final int maxCachedTenants;
     private final ConcurrentHashMap<String, CachedCatalogue> catalogueCache =
             new ConcurrentHashMap<>();
 
@@ -67,6 +69,7 @@ public class ProviderCatalogueService {
         this.endpointValidator = endpointValidator;
         this.encryption = encryption;
         this.cacheTtlSeconds = catalogueProperties.cacheTtlSeconds();
+        this.maxCachedTenants = catalogueProperties.maxCachedTenants();
     }
 
     @Transactional(readOnly = true)
@@ -98,6 +101,9 @@ public class ProviderCatalogueService {
                 })
                 .toList();
         if (tenantId != null) {
+            if (catalogueCache.size() >= maxCachedTenants) {
+                evictExpired();
+            }
             catalogueCache.put(tenantId, new CachedCatalogue(result, Instant.now().plusSeconds(cacheTtlSeconds)));
         }
         return result;
@@ -112,6 +118,11 @@ public class ProviderCatalogueService {
 
     void clearCache() {
         catalogueCache.clear();
+    }
+
+    @Scheduled(fixedDelay = 120_000)
+    void evictExpired() {
+        catalogueCache.entrySet().removeIf(e -> e.getValue().isExpired());
     }
 
     @Transactional

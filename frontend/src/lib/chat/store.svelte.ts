@@ -60,6 +60,9 @@ let threadsPage: number = 0;
 let hasMoreArchivedThreads: boolean = $state(false);
 let archivedThreadsPage: number = 0;
 let isLoadingMoreThreads: boolean = $state(false);
+let threadsGeneration: number = 0;
+let loadMoreAbortController: AbortController | null = null;
+let isLoadingOlderMessages: boolean = $state(false);
 let isLoadingMoreArchivedThreads: boolean = $state(false);
 const hasMoreMessages: SvelteMap<string, boolean> = new SvelteMap();
 const messagesPageMap: SvelteMap<string, number> = new SvelteMap();
@@ -202,28 +205,39 @@ async function loadThreads(): Promise<void> {
 	subscribeToTaskEvents();
 	if (isLoadingThreads) return;
 	isLoadingThreads = true;
+	loadMoreAbortController?.abort();
+	loadMoreAbortController = null;
+	const gen = ++threadsGeneration;
 	try {
 		const response = await api.get<PageResponse<ThreadSummary>>(
 			'/api/threads?page=0&size=50&sort=updatedAt,desc'
 		);
+		if (gen !== threadsGeneration) return;
 		threads = response.content;
 		threadsPage = 0;
 		hasMoreThreads = response.number + 1 < response.totalPages;
 	} catch {
 		// thread loading failure is non-fatal
 	} finally {
-		isLoadingThreads = false;
+		if (gen === threadsGeneration) {
+			isLoadingThreads = false;
+		}
 	}
 }
 
 async function loadMoreThreads(): Promise<void> {
 	if (isLoadingMoreThreads || !hasMoreThreads) return;
 	isLoadingMoreThreads = true;
+	loadMoreAbortController?.abort();
+	const controller = new AbortController();
+	loadMoreAbortController = controller;
+	const gen = threadsGeneration;
 	try {
 		const nextPage = threadsPage + 1;
 		const response = await api.get<PageResponse<ThreadSummary>>(
 			`/api/threads?page=${nextPage}&size=50&sort=updatedAt,desc`
 		);
+		if (controller.signal.aborted || gen !== threadsGeneration) return;
 		const existingIds = new Set(threads.map((t) => t.id));
 		const newThreads = response.content.filter((t) => !existingIds.has(t.id));
 		threads = [...threads, ...newThreads];
@@ -232,6 +246,9 @@ async function loadMoreThreads(): Promise<void> {
 	} catch {
 		// non-fatal
 	} finally {
+		if (loadMoreAbortController === controller) {
+			loadMoreAbortController = null;
+		}
 		isLoadingMoreThreads = false;
 	}
 }
@@ -259,14 +276,15 @@ async function loadMessages(threadId: string, force = false): Promise<boolean> {
 }
 
 async function loadOlderMessages(threadId: string): Promise<void> {
-	if (!hasMoreMessages.get(threadId) || isLoadingMessages) return;
-	isLoadingMessages = true;
+	if (!hasMoreMessages.get(threadId) || isLoadingOlderMessages) return;
+	isLoadingOlderMessages = true;
 	try {
 		const currentPage = messagesPageMap.get(threadId) ?? 0;
 		const nextPage = currentPage + 1;
 		const response = await api.get<PageResponse<ChatMessage>>(
 			`/api/threads/${threadId}/messages?page=${nextPage}&size=200&sort=createdAt,desc`
 		);
+		if (threadId !== activeThreadId) return;
 		const normalized = [...response.content].reverse().map((m) => ({
 			...m,
 			role: m.role.toLowerCase() as ChatMessage['role']
@@ -278,7 +296,7 @@ async function loadOlderMessages(threadId: string): Promise<void> {
 	} catch {
 		// non-fatal
 	} finally {
-		isLoadingMessages = false;
+		isLoadingOlderMessages = false;
 	}
 }
 
@@ -1354,6 +1372,9 @@ export const chatStore = {
 	},
 	get isLoadingMessages() {
 		return isLoadingMessages;
+	},
+	get isLoadingOlderMessages() {
+		return isLoadingOlderMessages;
 	},
 	get archivedThreads() {
 		return archivedThreads;

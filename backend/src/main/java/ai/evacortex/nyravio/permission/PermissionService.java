@@ -30,6 +30,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 
@@ -54,6 +55,7 @@ public class PermissionService {
     private final GroupMemberRepository groupMemberRepository;
     private final PermissionGrantRepository permissionGrantRepository;
     private final Duration cacheTtl;
+    private final int maxCacheEntries;
     private final ConcurrentHashMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
 
     public PermissionService(UserRepository userRepository,
@@ -64,6 +66,7 @@ public class PermissionService {
         this.groupMemberRepository = groupMemberRepository;
         this.permissionGrantRepository = permissionGrantRepository;
         this.cacheTtl = Duration.ofSeconds(permissionProperties.cacheTtlSeconds());
+        this.maxCacheEntries = permissionProperties.maxCacheEntries();
     }
 
     public boolean has(Authentication authentication, String permissionName) {
@@ -90,8 +93,16 @@ public class PermissionService {
             return Collections.unmodifiableSet(entry.permissions);
         }
         Set<Permission> resolved = resolve(tenantId, userId);
+        if (cache.size() >= maxCacheEntries) {
+            evictExpired();
+        }
         cache.put(cacheKey, new CacheEntry(resolved, Instant.now().plus(cacheTtl)));
         return Collections.unmodifiableSet(resolved);
+    }
+
+    @Scheduled(fixedDelay = 120_000)
+    void evictExpired() {
+        cache.entrySet().removeIf(e -> e.getValue().isExpired());
     }
 
     public static Set<Permission> defaultsForRole(Role role) {

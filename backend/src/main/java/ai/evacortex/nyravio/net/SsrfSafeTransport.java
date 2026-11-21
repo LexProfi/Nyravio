@@ -214,11 +214,8 @@ public class SsrfSafeTransport implements AutoCloseable {
             hcRequest = new HttpGet(uri);
         } else if ("POST".equalsIgnoreCase(method)) {
             HttpPost post = new HttpPost(uri);
-            request.bodyPublisher().ifPresent(publisher -> {
-                // For standard BodyPublishers (string, byte array), extract
-                // content length and set an entity.
-                long contentLength = publisher.contentLength();
-                // Collect the body bytes via a subscribing flow.
+            if (request.bodyPublisher().isPresent()) {
+                var publisher = request.bodyPublisher().get();
                 var collector = new BodyCollector();
                 publisher.subscribe(collector);
                 byte[] bodyBytes = collector.collected();
@@ -226,7 +223,7 @@ public class SsrfSafeTransport implements AutoCloseable {
                         request.headers().firstValue("Content-Type")
                                 .orElse("application/json"));
                 post.setEntity(new ByteArrayEntity(bodyBytes, contentType));
-            });
+            }
             hcRequest = post;
         } else {
             throw new IOException("Unsupported outbound HTTP method: " + method);
@@ -267,30 +264,50 @@ public class SsrfSafeTransport implements AutoCloseable {
     }
 
     /**
-     * Minimal subscriber that collects body bytes from a
-     * {@link HttpRequest.BodyPublisher}.
+     * Subscriber that collects body bytes from a
+     * {@link HttpRequest.BodyPublisher} with error propagation, a size
+     * limit and a bounded wait to prevent unbounded memory and hangs.
      */
     private static final class BodyCollector
             implements java.util.concurrent.Flow.Subscriber<java.nio.ByteBuffer> {
+
+        private static final int MAX_BODY_BYTES = 128 * 1024 * 1024; // 128 MiB
+        private static final long COLLECT_TIMEOUT_SECONDS = 120;
+
         private final java.io.ByteArrayOutputStream buffer =
                 new java.io.ByteArrayOutputStream();
         private final java.util.concurrent.CountDownLatch latch =
                 new java.util.concurrent.CountDownLatch(1);
+        private volatile Throwable error;
+        private volatile java.util.concurrent.Flow.Subscription subscription;
+        private int written;
 
         @Override
         public void onSubscribe(java.util.concurrent.Flow.Subscription sub) {
+            this.subscription = sub;
             sub.request(Long.MAX_VALUE);
         }
 
         @Override
         public void onNext(java.nio.ByteBuffer item) {
-            byte[] bytes = new byte[item.remaining()];
+            int remaining = item.remaining();
+            if (written + remaining > MAX_BODY_BYTES) {
+                error = new IOException(
+                        "Request body exceeds maximum allowed size ("
+                                + MAX_BODY_BYTES + " bytes)");
+                subscription.cancel();
+                latch.countDown();
+                return;
+            }
+            byte[] bytes = new byte[remaining];
             item.get(bytes);
             buffer.write(bytes, 0, bytes.length);
+            written += bytes.length;
         }
 
         @Override
         public void onError(Throwable throwable) {
+            error = throwable;
             latch.countDown();
         }
 
@@ -299,11 +316,23 @@ public class SsrfSafeTransport implements AutoCloseable {
             latch.countDown();
         }
 
-        byte[] collected() {
+        byte[] collected() throws IOException {
             try {
-                latch.await();
+                if (!latch.await(COLLECT_TIMEOUT_SECONDS,
+                        java.util.concurrent.TimeUnit.SECONDS)) {
+                    throw new IOException(
+                            "Timed out collecting request body after "
+                                    + COLLECT_TIMEOUT_SECONDS + "s");
+                }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+                throw new IOException(
+                        "Interrupted while collecting request body", e);
+            }
+            if (error != null) {
+                if (error instanceof IOException io) throw io;
+                throw new IOException(
+                        "Failed to collect request body", error);
             }
             return buffer.toByteArray();
         }

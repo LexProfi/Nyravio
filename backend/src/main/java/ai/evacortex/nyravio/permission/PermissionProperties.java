@@ -18,9 +18,11 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties(prefix = "nyravio.permission")
 public record PermissionProperties(
-        int cacheTtlSeconds
+        int cacheTtlSeconds,
+        int maxCacheEntries
 ) {
     public PermissionProperties {
         if (cacheTtlSeconds <= 0) cacheTtlSeconds = 30;
+        if (maxCacheEntries <= 0) maxCacheEntries = 10_000;
     }
 }

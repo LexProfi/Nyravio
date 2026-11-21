@@ -162,4 +162,33 @@ class OutboundEndpointValidatorTest {
         assertThat(OutboundEndpointValidator.isForbiddenAddress(
                 InetAddress.getByName("100.128.0.0"))).isFalse();
     }
+
+    @Test
+    void isForbiddenBlocksTeredoTunnel() throws Exception {
+        // Teredo tunnel: 2001:0000::/32 — encapsulates IPv4, bypass risk
+        assertThat(OutboundEndpointValidator.isForbiddenAddress(
+                InetAddress.getByName("2001:0000::1"))).isTrue();
+        assertThat(OutboundEndpointValidator.isForbiddenAddress(
+                InetAddress.getByName("2001:0000:4136:e378:8000:63bf:3fff:fdd2"))).isTrue();
+    }
+
+    @Test
+    void isForbiddenBlocks6to4Tunnel() throws Exception {
+        // 6to4: 2002::/16 — embeds arbitrary IPv4 destination
+        assertThat(OutboundEndpointValidator.isForbiddenAddress(
+                InetAddress.getByName("2002::1"))).isTrue();
+        assertThat(OutboundEndpointValidator.isForbiddenAddress(
+                InetAddress.getByName("2002:c0a8:0101::1"))).isTrue();
+    }
+
+    @Test
+    void isForbiddenAllowsNonTunnel2001Prefixes() throws Exception {
+        // 2001:db8::/32 (documentation) hits isLinkLocalAddress/isSiteLocalAddress
+        // but 2001:0200::/23 (APNIC) should be allowed
+        assertThat(OutboundEndpointValidator.isForbiddenAddress(
+                InetAddress.getByName("2001:0200::1"))).isFalse();
+        // General 2001:xxxx addresses (not 2001:0000) should be allowed
+        assertThat(OutboundEndpointValidator.isForbiddenAddress(
+                InetAddress.getByName("2001:4860:4860::8888"))).isFalse();
+    }
 }

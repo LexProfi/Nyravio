@@ -140,8 +140,16 @@ public class OidcMetadataCache {
     ) {}
 
     private <T> void evictExpired(Map<String, CachedEntry<T>> cache) {
-        if (cache.size() > maxCacheEntries) {
-            cache.entrySet().removeIf(e -> e.getValue().isExpired());
+        cache.entrySet().removeIf(e -> e.getValue().isExpired());
+        if (cache.size() >= maxCacheEntries) {
+            // Hard cap: evict oldest entries by expiration time
+            cache.entrySet().stream()
+                    .sorted((a, b) -> a.getValue().expiresAt().compareTo(
+                            b.getValue().expiresAt()))
+                    .limit(Math.max(1, cache.size() - maxCacheEntries + 1))
+                    .map(Map.Entry::getKey)
+                    .toList()
+                    .forEach(cache::remove);
         }
     }
 

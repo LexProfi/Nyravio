@@ -149,7 +149,7 @@ public class ProjectService {
         requireAdmin(role);
         threadRepository.clearProjectId(id);
         corpusRepository.reclaimProjectCorpora(id);
-        userFactRepository.clearProjectId(id);
+        userFactRepository.forgetByProjectId(id);
         memberRepository.deleteAllByProjectId(id);
         projectRepository.delete(project);
         log.info("Project hard-deleted: id={}, tenant={}, actor={}", id, tenantId, actorId);

@@ -89,6 +89,6 @@ public interface UserFactRepository extends JpaRepository<UserFact, String> {
             @Param("after") Instant after);
 
     @Modifying
-    @Query("UPDATE UserFact f SET f.projectId = null WHERE f.projectId = :projectId")
-    int clearProjectId(@Param("projectId") String projectId);
+    @Query("UPDATE UserFact f SET f.forgotten = true WHERE f.projectId = :projectId AND f.forgotten = false")
+    int forgetByProjectId(@Param("projectId") String projectId);
 }

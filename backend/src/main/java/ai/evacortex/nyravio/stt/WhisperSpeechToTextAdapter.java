@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import ai.evacortex.nyravio.llm.AuthStrategy;
 import ai.evacortex.nyravio.llm.ProviderConnection;
+import ai.evacortex.nyravio.llm.ProviderType;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -91,6 +92,8 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
     @Override
     public SpeechToTextResult transcribe(SpeechToTextRequest request,
                                           SpeechToTextConfig config) {
+        boolean allowPrivate =
+                request.connection().providerType() == ProviderType.LOCAL;
         String boundary = "----NyravioSTT" + UUID.randomUUID()
                 .toString().replace("-", "");
         String model = config.whisperModel();
@@ -100,7 +103,8 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
                 boundary, request.audioData(), request.filename(),
                 request.mimeType(), model, language);
 
-        String endpoint = resolveEndpoint(request.connection(), config);
+        String endpoint = resolveEndpoint(request.connection(), config,
+                allowPrivate);
 
         Duration readTimeout = Duration.ofSeconds(config.callTimeoutSeconds());
 
@@ -116,7 +120,7 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
 
         try {
             HttpResponse<String> response = transport.sendBounded(
-                    httpBuilder.build(), readTimeout, 2_097_152, true);
+                    httpBuilder.build(), readTimeout, 2_097_152, allowPrivate);
 
             int status = response.statusCode();
             if (status == 429) {
@@ -247,7 +251,8 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
     }
 
     private String resolveEndpoint(ProviderConnection connection,
-                                    SpeechToTextConfig config) {
+                                    SpeechToTextConfig config,
+                                    boolean allowPrivateNetworks) {
         String endpoint;
         if (config.whisperEndpoint() != null
                 && !config.whisperEndpoint().isBlank()) {
@@ -268,11 +273,12 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
             }
             endpoint = baseUrl + TRANSCRIPTIONS_PATH;
         }
-        validateEndpointUrl(endpoint);
+        validateEndpointUrl(endpoint, allowPrivateNetworks);
         return endpoint;
     }
 
-    private void validateEndpointUrl(String url) {
+    private void validateEndpointUrl(String url,
+                                      boolean allowPrivateNetworks) {
         URI uri = URI.create(url);
         String scheme = uri.getScheme();
         if (scheme == null
@@ -281,10 +287,8 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
                     SpeechToTextException.ErrorCode.PROVIDER_UNAVAILABLE,
                     "Invalid transcription endpoint URL scheme");
         }
-        // Admin-configured STT endpoints may be local (self-hosted Whisper),
-        // so allow private networks.
         if (endpointValidator != null) {
-            endpointValidator.validate(url, true);
+            endpointValidator.validate(url, allowPrivateNetworks);
         }
     }
 

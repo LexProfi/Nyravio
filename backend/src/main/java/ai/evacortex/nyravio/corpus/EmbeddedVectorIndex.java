@@ -37,6 +37,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * {@link VectorIndex} implementation using JVector for embedded (H2) mode.
@@ -222,42 +224,74 @@ class EmbeddedVectorIndex implements VectorIndex {
 
     @Override
     public void afterChunksStored(List<DocumentChunk> chunks) {
-        // Read lock: JVector's GraphIndexBuilder supports concurrent insertions.
-        // Only full rebuilds (initialize, compact) need the write lock.
-        indexLock.readLock().lock();
-        try {
-            if (!initialized) {
-                return;
+        // Snapshot the data needed for graph insertion — the entities may be
+        // detached or recycled after the transaction boundary.
+        record ChunkSnapshot(String id, String tenantId, String corpusId,
+                             String fileId, int chunkIndex, String textContent,
+                             float[] vector) {}
+        List<ChunkSnapshot> snapshots = new ArrayList<>();
+        for (DocumentChunk chunk : chunks) {
+            if (chunk.getEmbedding() == null || chunk.getEmbedding().isBlank()) {
+                continue;
             }
-            for (DocumentChunk chunk : chunks) {
-                if (chunk.getEmbedding() == null || chunk.getEmbedding().isBlank()) {
-                    continue;
-                }
-                float[] vec = VectorSerializer.deserialize(chunk.getEmbedding());
-                if (vec == null || vec.length != dimensions) {
-                    continue;
-                }
-                // Skip if already indexed (idempotency)
-                if (ordinalByChunkId.containsKey(chunk.getId())) {
-                    continue;
-                }
-                addToIndex(chunk.getId(), chunk.getTenantId(),
-                        chunk.getCorpusId(), chunk.getFileId(),
-                        chunk.getChunkIndex(), chunk.getTextContent(), vec);
+            float[] vec = VectorSerializer.deserialize(chunk.getEmbedding());
+            if (vec == null || vec.length != dimensions) {
+                continue;
             }
-        } finally {
-            indexLock.readLock().unlock();
+            snapshots.add(new ChunkSnapshot(chunk.getId(), chunk.getTenantId(),
+                    chunk.getCorpusId(), chunk.getFileId(),
+                    chunk.getChunkIndex(), chunk.getTextContent(), vec));
         }
+        if (snapshots.isEmpty()) {
+            return;
+        }
+        runAfterCommit(() -> {
+            indexLock.readLock().lock();
+            try {
+                if (!initialized) return;
+                for (ChunkSnapshot snap : snapshots) {
+                    if (ordinalByChunkId.containsKey(snap.id())) continue;
+                    addToIndex(snap.id(), snap.tenantId(), snap.corpusId(),
+                            snap.fileId(), snap.chunkIndex(),
+                            snap.textContent(), snap.vector());
+                }
+            } finally {
+                indexLock.readLock().unlock();
+            }
+        });
     }
 
     @Override
     public void afterCorpusChunksDeleted(String corpusId) {
-        removeByPredicate(meta -> meta.corpusId().equals(corpusId));
+        runAfterCommit(() ->
+                removeByPredicate(meta -> meta.corpusId().equals(corpusId)));
     }
 
     @Override
     public void afterFileChunksDeleted(String fileId) {
-        removeByPredicate(meta -> meta.fileId().equals(fileId));
+        runAfterCommit(() ->
+                removeByPredicate(meta -> meta.fileId().equals(fileId)));
+    }
+
+    /**
+     * If a Spring-managed transaction is active, defers {@code action} to
+     * after successful commit. If the transaction rolls back the action is
+     * never executed, keeping the in-memory graph consistent with the
+     * database. When no transaction is active (startup, tests), runs the
+     * action immediately.
+     */
+    private static void runAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            action.run();
+                        }
+                    });
+        } else {
+            action.run();
+        }
     }
 
     /** Threshold: compact when deleted count exceeds this fraction of total ordinals. */

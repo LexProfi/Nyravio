@@ -179,8 +179,16 @@ public class OutboundEndpointValidator {
         }
         byte[] raw = address.getAddress();
         if (address instanceof Inet6Address) {
-            // fc00::/7 unique-local plus IPv4-mapped and other exotic forms.
-            return (raw[0] & 0xfe) == 0xfc || raw[0] == 0;
+            // fc00::/7 unique-local
+            if ((raw[0] & 0xfe) == 0xfc) return true;
+            // ::0/128, ::1/128, IPv4-mapped and other exotic ::prefix forms
+            if (raw[0] == 0) return true;
+            // Teredo tunnel: 2001:0000::/32 — encapsulates IPv4, bypass risk
+            if (raw[0] == 0x20 && raw[1] == 0x01
+                    && raw[2] == 0x00 && raw[3] == 0x00) return true;
+            // 6to4 tunnel: 2002::/16 — embeds arbitrary IPv4 destination
+            if (raw[0] == 0x20 && raw[1] == 0x02) return true;
+            return false;
         }
         if (address instanceof Inet4Address) {
             int a = raw[0] & 0xff, b = raw[1] & 0xff;

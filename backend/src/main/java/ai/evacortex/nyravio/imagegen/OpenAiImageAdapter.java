@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import ai.evacortex.nyravio.llm.AuthStrategy;
 import ai.evacortex.nyravio.llm.ProviderConnection;
+import ai.evacortex.nyravio.llm.ProviderType;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -94,6 +95,8 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
         String quality = normalizeQuality(modelId, request.quality());
         String style = normalizeStyle(modelId, request.style());
         int count = resolveCount(modelId, request.count());
+        boolean allowPrivate =
+                connection.providerType() == ProviderType.LOCAL;
 
         ObjectNode body = objectMapper.createObjectNode();
         body.put("model", modelId);
@@ -109,7 +112,7 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
 
         try {
             String requestBody = objectMapper.writeValueAsString(body);
-            String endpoint = resolveEndpoint(connection);
+            String endpoint = resolveEndpoint(connection, allowPrivate);
 
             Duration readTimeout = Duration.ofSeconds(
                     connection.timeouts() != null
@@ -125,7 +128,7 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
             applyAuth(httpBuilder, connection);
 
             HttpResponse<String> response = transport.sendBounded(
-                    httpBuilder.build(), readTimeout, 16_777_216, true);
+                    httpBuilder.build(), readTimeout, 16_777_216, allowPrivate);
 
             if (response.statusCode() >= 400) {
                 log.warn("OpenAI image API returned HTTP {}",
@@ -233,7 +236,8 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
         return Math.max(1, Math.min(count, 4));
     }
 
-    private String resolveEndpoint(ProviderConnection connection) {
+    private String resolveEndpoint(ProviderConnection connection,
+                                    boolean allowPrivateNetworks) {
         String baseUrl = connection.baseUrl();
         if (baseUrl == null || baseUrl.isBlank()) {
             baseUrl = "https://api.openai.com";
@@ -242,10 +246,8 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
             baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
         }
         String endpoint = baseUrl + IMAGES_PATH;
-        // Admin-configured image endpoints may be local (self-hosted),
-        // so allow private networks.
         if (endpointValidator != null) {
-            endpointValidator.validate(endpoint, true);
+            endpointValidator.validate(endpoint, allowPrivateNetworks);
         }
         return endpoint;
     }

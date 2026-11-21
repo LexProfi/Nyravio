@@ -20,10 +20,10 @@ import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.identity.TokenClaims;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
+import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
@@ -66,15 +66,18 @@ public class ProviderCatalogueController {
     private final ProviderAuthenticator authenticator;
     private final AuditService auditService;
     private final OutboundEndpointValidator endpointValidator;
+    private final SsrfSafeTransport transport;
 
     public ProviderCatalogueController(ProviderCatalogueService catalogueService,
                                        ProviderAuthenticator authenticator,
                                        AuditService auditService,
-                                       OutboundEndpointValidator endpointValidator) {
+                                       OutboundEndpointValidator endpointValidator,
+                                       SsrfSafeTransport transport) {
         this.catalogueService = catalogueService;
         this.authenticator = authenticator;
         this.auditService = auditService;
         this.endpointValidator = endpointValidator;
+        this.transport = transport;
     }
 
     @GetMapping
@@ -213,7 +216,6 @@ public class ProviderCatalogueController {
         try {
             boolean allowPrivate =
                     conn.providerType() == ProviderType.LOCAL;
-            endpointValidator.validate(conn.baseUrl(), allowPrivate);
 
             HttpRequest.Builder builder = HttpRequest.newBuilder()
                     .uri(URI.create(conn.baseUrl()))
@@ -222,14 +224,8 @@ public class ProviderCatalogueController {
 
             authenticator.apply(builder, conn, claims.tenantId(), "connection-test");
 
-            HttpResponse<Void> response;
-            try (HttpClient client = HttpClient.newBuilder()
-                    .connectTimeout(TEST_TIMEOUT)
-                    .followRedirects(HttpClient.Redirect.NEVER)
-                    .build()) {
-                response = client.send(builder.build(),
-                        HttpResponse.BodyHandlers.discarding());
-            }
+            HttpResponse<String> response = transport.sendBounded(
+                    builder.build(), TEST_TIMEOUT, 8192, allowPrivate);
 
             long elapsed = System.currentTimeMillis() - start;
             return ConnectionTestResponse.success(response.statusCode(), elapsed);

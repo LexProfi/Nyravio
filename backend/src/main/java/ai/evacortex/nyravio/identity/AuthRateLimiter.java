@@ -83,10 +83,15 @@ public class AuthRateLimiter {
         counters.entrySet().removeIf(
                 e -> e.getValue().isExpired(now, windowMillis));
         if (counters.size() > MAX_TRACKED_IPS) {
-            long oldest = now - windowMillis;
-            counters.entrySet().removeIf(
-                    e -> e.getValue().windowStart.get() < oldest
-                            || e.getValue().count.get() <= 1);
+            // Hard cap: evict oldest windows regardless of count
+            counters.entrySet().stream()
+                    .sorted((a, b) -> Long.compare(
+                            a.getValue().windowStart.get(),
+                            b.getValue().windowStart.get()))
+                    .limit(counters.size() - MAX_TRACKED_IPS)
+                    .map(java.util.Map.Entry::getKey)
+                    .toList()
+                    .forEach(counters::remove);
         }
     }
 

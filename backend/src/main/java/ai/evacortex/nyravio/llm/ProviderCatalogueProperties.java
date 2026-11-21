@@ -18,9 +18,11 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties(prefix = "nyravio.provider-catalogue")
 public record ProviderCatalogueProperties(
-        long cacheTtlSeconds
+        long cacheTtlSeconds,
+        int maxCachedTenants
 ) {
     public ProviderCatalogueProperties {
         if (cacheTtlSeconds <= 0) cacheTtlSeconds = 300;
+        if (maxCachedTenants <= 0) maxCachedTenants = 1000;
     }
 }

@@ -19,9 +19,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.llm.AuthStrategy;
@@ -190,5 +192,46 @@ class WhisperSpeechToTextAdapterTest {
                 request, defaultConfig()))
                 .isInstanceOf(SpeechToTextException.class)
                 .hasMessageContaining("no credential");
+    }
+
+    @Test
+    void cloudProviderSendsAllowPrivateFalse() throws Exception {
+        String responseBody = """
+                {"text": "Hello", "language": "en", "duration": 1.0}""";
+        HttpResponse<String> mockResponse = mock(HttpResponse.class);
+        when(mockResponse.statusCode()).thenReturn(200);
+        when(mockResponse.body()).thenReturn(responseBody);
+        doReturn(mockResponse).when(transport).sendBounded(
+                any(HttpRequest.class), any(Duration.class), anyInt(), eq(false));
+
+        adapter.transcribe(dummyRequest(), defaultConfig());
+
+        verify(transport).sendBounded(
+                any(HttpRequest.class), any(Duration.class), anyInt(), eq(false));
+    }
+
+    @Test
+    void localProviderSendsAllowPrivateTrue() throws Exception {
+        String responseBody = """
+                {"text": "Hello", "language": "en", "duration": 1.0}""";
+        HttpResponse<String> mockResponse = mock(HttpResponse.class);
+        when(mockResponse.statusCode()).thenReturn(200);
+        when(mockResponse.body()).thenReturn(responseBody);
+        doReturn(mockResponse).when(transport).sendBounded(
+                any(HttpRequest.class), any(Duration.class), anyInt(), eq(true));
+
+        ProviderConnection localConn = new ProviderConnection(
+                ProviderType.LOCAL, 0,
+                "http://localhost:9000", "sk-test",
+                AuthStrategy.BEARER_TOKEN, true,
+                List.of(), List.of(), Map.of(), null);
+        SpeechToTextRequest localRequest = new SpeechToTextRequest(
+                new byte[]{1, 2, 3}, "audio.webm", "audio/webm",
+                null, localConn);
+
+        adapter.transcribe(localRequest, defaultConfig());
+
+        verify(transport).sendBounded(
+                any(HttpRequest.class), any(Duration.class), anyInt(), eq(true));
     }
 }

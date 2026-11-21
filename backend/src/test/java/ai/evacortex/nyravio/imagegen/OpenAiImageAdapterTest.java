@@ -19,9 +19,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.llm.AuthStrategy;
@@ -254,6 +256,64 @@ class OpenAiImageAdapterTest {
 
         assertThat(result.images().getFirst().mimeType())
                 .isEqualTo("image/webp");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void cloudProviderSendsAllowPrivateFalse() throws Exception {
+        byte[] pngBytes = createMinimalPng();
+        String b64 = Base64.getEncoder().encodeToString(pngBytes);
+        String responseBody = """
+                {"created": 1234, "data": [{"b64_json": "%s"}]}"""
+                .formatted(b64);
+        HttpResponse<String> mockResponse = mock(HttpResponse.class);
+        when(mockResponse.statusCode()).thenReturn(200);
+        when(mockResponse.body()).thenReturn(responseBody);
+        doReturn(mockResponse).when(transport).sendBounded(
+                any(HttpRequest.class), any(Duration.class), anyInt(), eq(false));
+
+        ProviderConnection cloudConn = new ProviderConnection(
+                ProviderType.OPENAI_COMPATIBLE, 0,
+                "https://api.openai.com", "sk-test",
+                AuthStrategy.BEARER_TOKEN, true,
+                List.of(), List.of(), Map.of(),
+                new ConnectionTimeouts(5L, 60L, null));
+
+        adapter.generate(new ImageGenerationRequest(
+                "test", "1024x1024", "standard", "natural", 1, "dall-e-3"),
+                cloudConn);
+
+        verify(transport).sendBounded(
+                any(HttpRequest.class), any(Duration.class), anyInt(), eq(false));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void localProviderSendsAllowPrivateTrue() throws Exception {
+        byte[] pngBytes = createMinimalPng();
+        String b64 = Base64.getEncoder().encodeToString(pngBytes);
+        String responseBody = """
+                {"created": 1234, "data": [{"b64_json": "%s"}]}"""
+                .formatted(b64);
+        HttpResponse<String> mockResponse = mock(HttpResponse.class);
+        when(mockResponse.statusCode()).thenReturn(200);
+        when(mockResponse.body()).thenReturn(responseBody);
+        doReturn(mockResponse).when(transport).sendBounded(
+                any(HttpRequest.class), any(Duration.class), anyInt(), eq(true));
+
+        ProviderConnection localConn = new ProviderConnection(
+                ProviderType.LOCAL, 0,
+                "http://localhost:7860", "sk-test",
+                AuthStrategy.BEARER_TOKEN, true,
+                List.of(), List.of(), Map.of(),
+                new ConnectionTimeouts(5L, 60L, null));
+
+        adapter.generate(new ImageGenerationRequest(
+                "test", "1024x1024", "standard", "natural", 1, "dall-e-3"),
+                localConn);
+
+        verify(transport).sendBounded(
+                any(HttpRequest.class), any(Duration.class), anyInt(), eq(true));
     }
 
     private static ProviderConnection connection() {
