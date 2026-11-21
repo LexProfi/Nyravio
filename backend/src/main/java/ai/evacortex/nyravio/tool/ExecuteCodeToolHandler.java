@@ -19,9 +19,11 @@ import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
 import java.util.concurrent.CompletableFuture;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 @Service
+@ConditionalOnProperty(name = "nyravio.tools.code-execution.enabled", havingValue = "true")
 public class ExecuteCodeToolHandler implements BuiltInToolHandler {
 
     static final String TOOL_NAME = "execute_code";

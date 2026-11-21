@@ -59,6 +59,7 @@ public class AuthController {
     private final TenantRepository tenantRepository;
     private final IdentityProperties identityProperties;
     private final AdminConfigRepository adminConfigRepository;
+    private final AuthRateLimiter authRateLimiter;
 
     public AuthController(UserRepository userRepository, PasswordService passwordService,
                           TokenService tokenService, TokenRevocationRepository revocationRepository,
@@ -67,7 +68,8 @@ public class AuthController {
                           MfaPolicyService mfaPolicyService, AuditService auditService,
                           TenantProperties tenantProperties, TenantRepository tenantRepository,
                           IdentityProperties identityProperties,
-                          AdminConfigRepository adminConfigRepository) {
+                          AdminConfigRepository adminConfigRepository,
+                          AuthRateLimiter authRateLimiter) {
         this.userRepository = userRepository;
         this.passwordService = passwordService;
         this.tokenService = tokenService;
@@ -82,6 +84,7 @@ public class AuthController {
         this.tenantRepository = tenantRepository;
         this.identityProperties = identityProperties;
         this.adminConfigRepository = adminConfigRepository;
+        this.authRateLimiter = authRateLimiter;
     }
 
     private static final String SSO_ONLY_KEY = "identity.federation.sso-only";
@@ -92,6 +95,8 @@ public class AuthController {
             @Valid @RequestBody LoginRequest request,
             @RequestHeader(value = "X-Tenant-Id", required = false) String tenantHeader,
             HttpServletRequest httpRequest) {
+
+        authRateLimiter.checkRate(httpRequest.getRemoteAddr());
 
         String tenantId = resolveTenant(tenantHeader);
 
@@ -191,6 +196,7 @@ public class AuthController {
             HttpServletRequest httpRequest) {
 
         String sourceAddress = httpRequest.getRemoteAddr();
+        authRateLimiter.checkRate(sourceAddress);
 
         TokenClaims claims = tokenService.validate(request.mfaPendingToken());
         if (claims == null || claims.tokenType() != TokenType.PENDING_MFA) {

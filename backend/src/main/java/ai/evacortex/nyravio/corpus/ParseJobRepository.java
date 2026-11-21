@@ -42,7 +42,7 @@ public interface ParseJobRepository extends JpaRepository<ParseJob, String> {
                                          @Param("now") Instant now,
                                          @Param("limit") int limit);
 
-    List<ParseJob> findByStatusAndStartedAtBefore(JobStatus status, Instant before);
+    List<ParseJob> findByStatusAndStartedAtBefore(JobStatus status, Instant before, Pageable pageable);
 
     @Query("SELECT p FROM ParseJob p WHERE p.status = :status "
             + "AND NOT EXISTS (SELECT i FROM IngestJob i WHERE i.fileId = p.fileId) "
@@ -98,4 +98,13 @@ public interface ParseJobRepository extends JpaRepository<ParseJob, String> {
                          @Param("gen") int generation,
                          @Param("msg") String errorMessage,
                          @Param("now") Instant now);
+
+    @Modifying
+    @Transactional
+    @Query("UPDATE ParseJob p SET p.status = 'PENDING', p.startedAt = NULL, "
+            + "p.retryCount = p.retryCount + 1, p.nextRetryAt = :nextRetry "
+            + "WHERE p.id = :id AND p.generation = :gen AND p.status = 'IN_PROGRESS'")
+    int retryIfInProgress(@Param("id") String id,
+                          @Param("gen") int generation,
+                          @Param("nextRetry") Instant nextRetryAt);
 }

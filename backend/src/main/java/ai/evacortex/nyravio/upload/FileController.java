@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.upload;
 
 import ai.evacortex.nyravio.identity.TokenClaims;
+import ai.evacortex.nyravio.storage.ContentTypeDetector;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
 import org.springframework.core.io.InputStreamResource;
@@ -84,7 +85,8 @@ public class FileController {
                 fileId, claims.tenantId(), claims.subject());
 
         HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.parseMediaType(result.contentType()));
+        headers.setContentType(MediaType.parseMediaType(
+                ContentTypeDetector.safeDownloadContentType(result.contentType())));
         headers.setContentLength(result.size());
         headers.setContentDisposition(ContentDisposition.attachment()
                 .filename(result.filename(), StandardCharsets.UTF_8)

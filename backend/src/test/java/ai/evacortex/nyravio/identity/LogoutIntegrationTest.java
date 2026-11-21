@@ -26,6 +26,7 @@ import ai.evacortex.nyravio.audit.AuditRepository;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.awaitility.Awaitility;
+import org.springframework.data.domain.PageRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -127,7 +128,7 @@ class LogoutIntegrationTest {
 
         Awaitility.await().atMost(5, TimeUnit.SECONDS).untilAsserted(() -> {
             List<AuditEntry> entries = auditRepository
-                    .findByTenantIdOrderByCreatedAtDesc("test-tenant");
+                    .findByTenantIdOrderByCreatedAtDesc("test-tenant", PageRequest.of(0, 500));
             assertThat(entries).anyMatch(e -> e.getAction() == AuditAction.LOGGED_OUT);
         });
     }

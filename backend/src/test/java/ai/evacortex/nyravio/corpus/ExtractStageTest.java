@@ -18,7 +18,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -88,8 +87,8 @@ class ExtractStageTest {
                 .thenAnswer(inv -> inv.getArgument(0));
         when(parseJobRepository.completeIfGeneration(any(), anyInt(), any(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.save(any(FileUpload.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.advanceIngestionStatusIfCurrent(any(), any(), any()))
+                .thenReturn(1);
 
         int processed = stage.processBatch();
         assertThat(processed).isEqualTo(1);
@@ -123,8 +122,8 @@ class ExtractStageTest {
                 .thenAnswer(inv -> inv.getArgument(0));
         when(parseJobRepository.failIfGeneration(any(), anyInt(), any(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.save(any(FileUpload.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.markIngestionFailedIfNotDone(any()))
+                .thenReturn(1);
 
         stage.processBatch();
 
@@ -149,8 +148,8 @@ class ExtractStageTest {
                 .thenAnswer(inv -> inv.getArgument(0));
         when(parseJobRepository.failIfGeneration(any(), anyInt(), any(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.save(any(FileUpload.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.markIngestionFailedIfNotDone(any()))
+                .thenReturn(1);
 
         stage.processBatch();
 
@@ -176,8 +175,8 @@ class ExtractStageTest {
                 .thenAnswer(inv -> inv.getArgument(0));
         when(parseJobRepository.failIfGeneration(any(), anyInt(), any(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.save(any(FileUpload.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.markIngestionFailedIfNotDone(any()))
+                .thenReturn(1);
 
         stage.processBatch();
 
@@ -208,18 +207,13 @@ class ExtractStageTest {
         when(fileStorageService.read("/path/notes.txt"))
                 .thenThrow(new java.io.UncheckedIOException(
                         new java.io.IOException("disk I/O error")));
-        when(parseJobRepository.save(any(ParseJob.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(parseJobRepository.retryIfInProgress(any(), anyInt(), any(Instant.class)))
+                .thenReturn(1);
 
         stage.processBatch();
 
-        ArgumentCaptor<ParseJob> captor = ArgumentCaptor.forClass(ParseJob.class);
-        verify(parseJobRepository, atLeastOnce()).save(captor.capture());
-        ParseJob retried = captor.getAllValues().stream()
-                .filter(j -> j.getStatus() == JobStatus.PENDING && j.getRetryCount() > 0)
-                .findFirst().orElse(null);
-        assertThat(retried).isNotNull();
-        assertThat(retried.getRetryCount()).isEqualTo(1);
+        verify(parseJobRepository).retryIfInProgress(
+                eq(job.getId()), eq(job.getGeneration()), any(Instant.class));
     }
 
     @Test
@@ -243,8 +237,8 @@ class ExtractStageTest {
                 .thenAnswer(inv -> inv.getArgument(0));
         when(parseJobRepository.failIfGeneration(any(), anyInt(), any(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.save(any(FileUpload.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.markIngestionFailedIfNotDone(any()))
+                .thenReturn(1);
 
         stage.processBatch();
 

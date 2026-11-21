@@ -28,6 +28,7 @@ import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -190,7 +191,8 @@ public class PermissionAdminService {
         if (granteeType == GranteeType.USER) {
             permissionService.invalidate(tenantId, granteeId);
         } else if (granteeType == GranteeType.GROUP) {
-            List<String> memberUserIds = groupMemberRepository.findAllByGroupId(granteeId)
+            List<String> memberUserIds = groupMemberRepository.findAllByGroupId(
+                            granteeId, PageRequest.of(0, 10_000))
                     .stream()
                     .map(m -> m.getUserId())
                     .toList();

@@ -25,8 +25,8 @@ public interface TokenRevocationRepository extends JpaRepository<TokenRevocation
 
     boolean existsByJti(String jti);
 
-    @Query("SELECT t.jti FROM TokenRevocation t")
-    Set<String> findAllJtis();
+    @Query("SELECT t.jti FROM TokenRevocation t WHERE t.expiresAt > :now")
+    Set<String> findActiveJtis(Instant now);
 
     @Modifying
     @Transactional

@@ -25,5 +25,5 @@ public interface FactCorrectionRepository extends JpaRepository<FactCorrection, 
             String tenantId, String userId, Pageable pageable);
 
     List<FactCorrection> findAllByOriginalFactIdAndTenantIdAndUserId(
-            String factId, String tenantId, String userId);
+            String factId, String tenantId, String userId, Pageable pageable);
 }

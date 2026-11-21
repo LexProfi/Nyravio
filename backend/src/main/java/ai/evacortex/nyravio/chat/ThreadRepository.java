@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Optional;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.data.domain.Page;
@@ -53,4 +54,8 @@ public interface ThreadRepository extends JpaRepository<ChatThread, String> {
 
     List<ChatThread> findAllByIdInAndTenantIdAndOwnerId(
             Collection<String> ids, String tenantId, String ownerId);
+
+    @Modifying
+    @Query("UPDATE ChatThread t SET t.projectId = null WHERE t.projectId = :projectId")
+    int clearProjectId(@Param("projectId") String projectId);
 }

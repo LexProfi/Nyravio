@@ -27,6 +27,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.springframework.data.domain.Pageable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -181,7 +182,7 @@ class EventRouterTest {
             when(projectRepository.findByIdAndTenantId(eq("proj-1"), eq(TENANT)))
                     .thenReturn(Optional.of(project));
             ProjectMember pm = new ProjectMember("proj-1", "member");
-            when(projectMemberRepository.findAllByProjectId("proj-1"))
+            when(projectMemberRepository.findAllByProjectId(eq("proj-1"), any(Pageable.class)))
                     .thenReturn(List.of(pm));
 
             router.route(TENANT, event(1, EventTarget.forProject("proj-1")));
@@ -201,7 +202,7 @@ class EventRouterTest {
             Project project = new Project(TENANT, "owner", "Test", "desc");
             when(projectRepository.findByIdAndTenantId(any(), any()))
                     .thenReturn(Optional.of(project));
-            when(projectMemberRepository.findAllByProjectId(any()))
+            when(projectMemberRepository.findAllByProjectId(any(), any(Pageable.class)))
                     .thenReturn(List.of());
 
             router.route(TENANT, event(1, EventTarget.forProject("proj-1")));

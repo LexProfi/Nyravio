@@ -27,7 +27,6 @@ import ai.evacortex.nyravio.corpus.ChunkingConfigResolver.ResolvedChunkingConfig
 import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
 import ai.evacortex.nyravio.embedding.EmbeddingProperties;
-import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import java.time.Instant;
 import java.util.List;
@@ -87,20 +86,17 @@ class IngestStageTest {
         IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
         ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
         parseJob.markCompleted("First sentence. Second sentence. Third sentence.");
-        FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
-                "doc.txt", "/path/doc.txt", 100L, "text/plain");
 
         when(ingestJobRepository.findRetryablePending(
                 eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
-        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(ingestJobRepository.completeIfGeneration(any(), anyInt(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.save(any(FileUpload.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.advanceIngestionStatusIfCurrent(any(), any(), any()))
+                .thenReturn(1);
         when(documentChunkRepository.saveAll(any()))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(chunkingConfigResolver.resolve(TENANT_ID))
@@ -125,20 +121,17 @@ class IngestStageTest {
         IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
         ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
         parseJob.markCompleted("First sentence. Second sentence. Third sentence.");
-        FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
-                "doc.txt", "/path/doc.txt", 100L, "text/plain");
 
         when(ingestJobRepository.findRetryablePending(
                 eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
-        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(ingestJobRepository.completeIfGeneration(any(), anyInt(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.save(any(FileUpload.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.advanceIngestionStatusIfCurrent(any(), any(), any()))
+                .thenReturn(1);
         when(documentChunkRepository.saveAll(any()))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(chunkingConfigResolver.resolve(TENANT_ID))
@@ -168,20 +161,17 @@ class IngestStageTest {
         IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
         ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
         parseJob.markCompleted("Some text content.");
-        FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
-                "doc.txt", "/path/doc.txt", 100L, "text/plain");
 
         when(ingestJobRepository.findRetryablePending(
                 eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
-        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(ingestJobRepository.completeIfGeneration(any(), anyInt(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.save(any(FileUpload.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.advanceIngestionStatusIfCurrent(any(), any(), any()))
+                .thenReturn(1);
         when(documentChunkRepository.saveAll(any()))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(chunkingConfigResolver.resolve(TENANT_ID))
@@ -192,11 +182,11 @@ class IngestStageTest {
 
         stage.processBatch();
 
-        ArgumentCaptor<FileUpload> fileCaptor = ArgumentCaptor.forClass(FileUpload.class);
-        verify(fileUploadRepository).save(fileCaptor.capture());
         // No embedding adapter configured → chunks stored without vectors → PARTIALLY_INDEXED
-        assertThat(fileCaptor.getValue().getIngestionStatus())
-                .isEqualTo(FileIngestionStatus.PARTIALLY_INDEXED);
+        verify(fileUploadRepository).advanceIngestionStatusIfCurrent(
+                eq(FILE_ID),
+                eq(FileIngestionStatus.PROCESSING),
+                eq(FileIngestionStatus.PARTIALLY_INDEXED));
     }
 
     @Test
@@ -213,11 +203,8 @@ class IngestStageTest {
                 .thenAnswer(inv -> inv.getArgument(0));
         when(ingestJobRepository.failIfGeneration(any(), anyInt(), any(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(
-                new FileUpload(FILE_ID, TENANT_ID, "user-1", "doc.txt",
-                        "/path/doc.txt", 100L, "text/plain")));
-        when(fileUploadRepository.save(any(FileUpload.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.markIngestionFailedIfNotDone(any()))
+                .thenReturn(1);
 
         stage.processBatch();
 
@@ -241,11 +228,8 @@ class IngestStageTest {
                 .thenAnswer(inv -> inv.getArgument(0));
         when(ingestJobRepository.failIfGeneration(any(), anyInt(), any(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(
-                new FileUpload(FILE_ID, TENANT_ID, "user-1", "doc.txt",
-                        "/path/doc.txt", 100L, "text/plain")));
-        when(fileUploadRepository.save(any(FileUpload.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.markIngestionFailedIfNotDone(any()))
+                .thenReturn(1);
 
         stage.processBatch();
 
@@ -260,20 +244,17 @@ class IngestStageTest {
         IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
         ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
         parseJob.markCompleted("Some document text.");
-        FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
-                "doc.txt", "/path/doc.txt", 100L, "text/plain");
 
         when(ingestJobRepository.findRetryablePending(
                 eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
-        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(ingestJobRepository.completeIfGeneration(any(), anyInt(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.save(any(FileUpload.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.advanceIngestionStatusIfCurrent(any(), any(), any()))
+                .thenReturn(1);
         when(documentChunkRepository.saveAll(any()))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(chunkingConfigResolver.resolve(TENANT_ID))
@@ -294,20 +275,17 @@ class IngestStageTest {
         ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
         String text = "word ".repeat(200); // ~1000 chars
         parseJob.markCompleted(text);
-        FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
-                "doc.txt", "/path/doc.txt", 100L, "text/plain");
 
         when(ingestJobRepository.findRetryablePending(
                 eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
-        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(ingestJobRepository.completeIfGeneration(any(), anyInt(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.save(any(FileUpload.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.advanceIngestionStatusIfCurrent(any(), any(), any()))
+                .thenReturn(1);
         when(documentChunkRepository.saveAll(any()))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(chunkingConfigResolver.resolve(TENANT_ID))
@@ -338,11 +316,8 @@ class IngestStageTest {
                 .thenAnswer(inv -> inv.getArgument(0));
         when(ingestJobRepository.failIfGeneration(any(), anyInt(), any(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(
-                new FileUpload(FILE_ID, TENANT_ID, "user-1", "doc.txt",
-                        "/path/doc.txt", 100L, "text/plain")));
-        when(fileUploadRepository.save(any(FileUpload.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.markIngestionFailedIfNotDone(any()))
+                .thenReturn(1);
 
         stage.processBatch();
 
@@ -404,8 +379,6 @@ class IngestStageTest {
         IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
         ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
         parseJob.markCompleted("Some text content.");
-        FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
-                "doc.txt", "/path/doc.txt", 100L, "text/plain");
 
         EmbeddingAdapter mockAdapter = org.mockito.Mockito.mock(EmbeddingAdapter.class);
         float[] mockVector = new float[]{0.1f, 0.2f, 0.3f};
@@ -415,13 +388,12 @@ class IngestStageTest {
                 eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
-        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(ingestJobRepository.completeIfGeneration(any(), anyInt(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.save(any(FileUpload.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.advanceIngestionStatusIfCurrent(any(), any(), any()))
+                .thenReturn(1);
         when(documentChunkRepository.saveAll(any()))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(chunkingConfigResolver.resolve(TENANT_ID))
@@ -448,20 +420,17 @@ class IngestStageTest {
         IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
         ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
         parseJob.markCompleted("Some text content.");
-        FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
-                "doc.txt", "/path/doc.txt", 100L, "text/plain");
 
         when(ingestJobRepository.findRetryablePending(
                 eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
-        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(ingestJobRepository.completeIfGeneration(any(), anyInt(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.save(any(FileUpload.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.advanceIngestionStatusIfCurrent(any(), any(), any()))
+                .thenReturn(1);
         when(documentChunkRepository.saveAll(any()))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(chunkingConfigResolver.resolve(TENANT_ID))
@@ -489,8 +458,6 @@ class IngestStageTest {
         // Use FIXED_WINDOW with small chunk size to guarantee multiple chunks
         String longText = "word ".repeat(100); // ~500 chars
         parseJob.markCompleted(longText);
-        FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
-                "doc.txt", "/path/doc.txt", 100L, "text/plain");
 
         EmbeddingAdapter mockAdapter = org.mockito.Mockito.mock(EmbeddingAdapter.class);
         float[] vec = {0.1f, 0.2f, 0.3f};
@@ -509,13 +476,12 @@ class IngestStageTest {
                 eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
-        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(ingestJobRepository.completeIfGeneration(any(), anyInt(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.save(any(FileUpload.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.advanceIngestionStatusIfCurrent(any(), any(), any()))
+                .thenReturn(1);
         when(documentChunkRepository.saveAll(any()))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(chunkingConfigResolver.resolve(TENANT_ID))
@@ -546,8 +512,6 @@ class IngestStageTest {
         IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
         ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
         parseJob.markCompleted("Some text content.");
-        FileUpload file = new FileUpload(FILE_ID, TENANT_ID, "user-1",
-                "doc.txt", "/path/doc.txt", 100L, "text/plain");
 
         EmbeddingAdapter mockAdapter = org.mockito.Mockito.mock(EmbeddingAdapter.class);
         when(mockAdapter.encodeBatch(any()))
@@ -557,13 +521,12 @@ class IngestStageTest {
                 eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
-        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(ingestJobRepository.completeIfGeneration(any(), anyInt(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.save(any(FileUpload.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.advanceIngestionStatusIfCurrent(any(), any(), any()))
+                .thenReturn(1);
         when(documentChunkRepository.saveAll(any()))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(chunkingConfigResolver.resolve(TENANT_ID))

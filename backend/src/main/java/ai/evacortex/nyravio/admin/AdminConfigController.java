@@ -26,6 +26,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -200,7 +201,8 @@ public class AdminConfigController {
 
         List<AuditEntry> entries = auditRepository
                 .findByTenantIdAndResourceTypeAndResourceIdOrderByCreatedAtDesc(
-                        claims.tenantId(), AuditResourceType.SETTING, key);
+                        claims.tenantId(), AuditResourceType.SETTING, key,
+                        PageRequest.of(0, 200));
 
         List<ConfigHistoryEntry> history = entries.stream()
                 .map(e -> new ConfigHistoryEntry(

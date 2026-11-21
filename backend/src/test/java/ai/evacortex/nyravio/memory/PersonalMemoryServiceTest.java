@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.memory;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -33,6 +34,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.data.domain.Pageable;
 
 class PersonalMemoryServiceTest {
 
@@ -192,7 +194,7 @@ class PersonalMemoryServiceTest {
                 null, null, null);
 
         when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                TENANT, USER))
+                eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(match, noMatch));
 
         int count = service.forgetByDescription(TENANT, USER, null, "Python");
@@ -210,7 +212,7 @@ class PersonalMemoryServiceTest {
         UserFact b = new UserFact(TENANT, USER, "Java lover", "preference", null, null, null);
 
         when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                TENANT, USER))
+                eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(a, b));
 
         service.forgetByDescription(TENANT, USER, null, "Java");
@@ -225,7 +227,7 @@ class PersonalMemoryServiceTest {
                 TENANT, USER, "Likes Rust", "preference", null, null, null);
 
         when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                TENANT, USER))
+                eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(fact));
 
         int count = service.forgetByDescription(TENANT, USER, null, "Python");
@@ -246,7 +248,7 @@ class PersonalMemoryServiceTest {
                 TENANT, USER, "Likes PYTHON", "preference", null, null, null);
 
         when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                TENANT, USER))
+                eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(fact));
 
         int count = service.forgetByDescription(TENANT, USER, null, "python");
@@ -301,7 +303,7 @@ class PersonalMemoryServiceTest {
         UserFact b = new UserFact(TENANT, USER, "fact b", "general", null, null, null);
 
         when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                TENANT, USER))
+                eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(b, a));
 
         List<UserFact> result = service.retrieveForContext(TENANT, USER, null, null, 10);
@@ -316,7 +318,7 @@ class PersonalMemoryServiceTest {
         UserFact c = new UserFact(TENANT, USER, "fact c", "general", null, null, null);
 
         when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                TENANT, USER))
+                eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(c, b, a));
 
         List<UserFact> result = service.retrieveForContext(TENANT, USER, null, null, 2);
@@ -332,7 +334,7 @@ class PersonalMemoryServiceTest {
                 TENANT, USER, "Java and Python developer", "profession", null, null, null);
 
         when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                TENANT, USER))
+                eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(low, high));
 
         List<UserFact> result = service.retrieveForContext(
@@ -344,7 +346,7 @@ class PersonalMemoryServiceTest {
     @Test
     void retrieveForContextReturnsEmptyForNoFacts() {
         when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                TENANT, USER))
+                eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of());
 
         List<UserFact> result = service.retrieveForContext(TENANT, USER, null, "query", 10);
@@ -357,7 +359,7 @@ class PersonalMemoryServiceTest {
         UserFact a = new UserFact(TENANT, USER, "fact a", "general", null, null, null);
 
         when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                TENANT, USER))
+                eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(a));
 
         List<UserFact> result = service.retrieveForContext(TENANT, USER, null, "  ", 10);
@@ -434,7 +436,7 @@ class PersonalMemoryServiceTest {
                 null, null, null);
 
         when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                TENANT, USER))
+                eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(partial, full));
 
         int count = service.forgetByDescription(TENANT, USER, null, "Python programming");
@@ -452,7 +454,7 @@ class PersonalMemoryServiceTest {
                 TENANT, USER, "Likes Java", "preference", null, null, null);
 
         when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                TENANT, USER))
+                eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(irrelevant, relevant));
 
         List<UserFact> result = service.retrieveForContext(
@@ -468,7 +470,7 @@ class PersonalMemoryServiceTest {
                 TENANT, USER, "Lives in Berlin", "location", null, null, null);
 
         when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                TENANT, USER))
+                eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(fact));
 
         List<UserFact> result = service.retrieveForContext(
@@ -485,7 +487,7 @@ class PersonalMemoryServiceTest {
             UserFact globalFact = new UserFact(TENANT, USER, "global fact", "general", null, null, null);
 
             when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER))
+                    eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of(globalFact));
 
             List<UserFact> result = service.retrieveForContext(TENANT, USER, null, null, 10);
@@ -493,7 +495,7 @@ class PersonalMemoryServiceTest {
             assertThat(result).containsExactly(globalFact);
             verify(repository, never())
                     .findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
-                            any(), any(), any());
+                            any(), any(), any(), any(Pageable.class));
         }
 
         @Test
@@ -502,10 +504,10 @@ class PersonalMemoryServiceTest {
             UserFact projectFact = new UserFact(TENANT, USER, "project fact", "general", null, PROJECT_A, null);
 
             when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER))
+                    eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of(globalFact));
             when(repository.findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER, PROJECT_A))
+                    eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of(projectFact));
 
             List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
@@ -519,10 +521,10 @@ class PersonalMemoryServiceTest {
             UserFact globalFact = new UserFact(TENANT, USER, "global fact", "general", null, null, null);
 
             when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER))
+                    eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of(globalFact));
             when(repository.findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER, PROJECT_A))
+                    eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of());
 
             List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
@@ -530,7 +532,7 @@ class PersonalMemoryServiceTest {
             assertThat(result).containsExactly(globalFact);
             verify(repository, never())
                     .findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
-                            TENANT, USER, PROJECT_B);
+                            eq(TENANT), eq(USER), eq(PROJECT_B), any(Pageable.class));
         }
 
         @Test
@@ -540,10 +542,10 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "Java and Python developer", "profession", null, PROJECT_A, null);
 
             when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER))
+                    eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of(globalLow));
             when(repository.findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER, PROJECT_A))
+                    eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of(projectHigh));
 
             List<UserFact> result = service.retrieveForContext(
@@ -558,10 +560,10 @@ class PersonalMemoryServiceTest {
             UserFact projectFact = new UserFact(TENANT, USER, "project recent", "general", null, PROJECT_A, null);
 
             when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER))
+                    eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of(globalFact));
             when(repository.findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER, PROJECT_A))
+                    eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of(projectFact));
 
             List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
@@ -575,10 +577,10 @@ class PersonalMemoryServiceTest {
             UserFact globalFact = new UserFact(TENANT, USER, "global fact", "general", null, null, null);
 
             when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER))
+                    eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of(globalFact));
             when(repository.findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER, PROJECT_A))
+                    eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of());
 
             List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
@@ -591,10 +593,10 @@ class PersonalMemoryServiceTest {
             UserFact projectFact = new UserFact(TENANT, USER, "project only", "general", null, PROJECT_A, null);
 
             when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER))
+                    eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of());
             when(repository.findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER, PROJECT_A))
+                    eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of(projectFact));
 
             List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
@@ -605,10 +607,10 @@ class PersonalMemoryServiceTest {
         @Test
         void projectContextBothEmptyReturnsEmpty() {
             when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER))
+                    eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of());
             when(repository.findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER, PROJECT_A))
+                    eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of());
 
             List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
@@ -625,10 +627,10 @@ class PersonalMemoryServiceTest {
             UserFact p2 = new UserFact(TENANT, USER, "project 2", "general", null, PROJECT_A, null);
 
             when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER))
+                    eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of(g1, g2, g3));
             when(repository.findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER, PROJECT_A))
+                    eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of(p1, p2));
 
             List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 3);
@@ -645,7 +647,7 @@ class PersonalMemoryServiceTest {
             UserFact globalFact = new UserFact(TENANT, USER, "Likes Python", "preference", null, null, null);
 
             when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER))
+                    eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of(globalFact));
 
             int count = service.forgetByDescription(TENANT, USER, null, "Python");
@@ -654,13 +656,13 @@ class PersonalMemoryServiceTest {
             assertThat(globalFact.isForgotten()).isTrue();
             verify(repository, never())
                     .findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
-                            any(), any(), any());
+                            any(), any(), any(), any(Pageable.class));
         }
 
         @Test
         void globalContextDoesNotTouchProjectFacts() {
             when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER))
+                    eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of());
 
             int count = service.forgetByDescription(TENANT, USER, null, "Python");
@@ -668,7 +670,7 @@ class PersonalMemoryServiceTest {
             assertThat(count).isZero();
             verify(repository, never())
                     .findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
-                            any(), any(), any());
+                            any(), any(), any(), any(Pageable.class));
         }
 
         @Test
@@ -677,10 +679,10 @@ class PersonalMemoryServiceTest {
             UserFact projectFact = new UserFact(TENANT, USER, "Python in project", "preference", null, PROJECT_A, null);
 
             when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER))
+                    eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of(globalFact));
             when(repository.findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER, PROJECT_A))
+                    eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of(projectFact));
 
             int count = service.forgetByDescription(TENANT, USER, PROJECT_A, "Python");
@@ -697,17 +699,17 @@ class PersonalMemoryServiceTest {
             UserFact globalFact = new UserFact(TENANT, USER, "Likes Python", "preference", null, null, null);
 
             when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER))
+                    eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of(globalFact));
             when(repository.findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
-                    TENANT, USER, PROJECT_A))
+                    eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of());
 
             service.forgetByDescription(TENANT, USER, PROJECT_A, "Python");
 
             verify(repository, never())
                     .findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
-                            TENANT, USER, PROJECT_B);
+                            eq(TENANT), eq(USER), eq(PROJECT_B), any(Pageable.class));
         }
     }
 }

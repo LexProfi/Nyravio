@@ -23,6 +23,7 @@ import ai.evacortex.nyravio.identity.TokenClaims;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.InsufficientAuthenticationException;
@@ -88,7 +89,8 @@ public class PersonalToolServerAdminController {
         List<PersonalToolServerResponse> servers =
                 serverRepository
                         .findByTenantIdAndUserIdOrderByCreatedAtAsc(
-                                claims.tenantId(), userId)
+                                claims.tenantId(), userId,
+                                PageRequest.of(0, 200))
                         .stream()
                         .map(PersonalToolServerResponse::from)
                         .toList();

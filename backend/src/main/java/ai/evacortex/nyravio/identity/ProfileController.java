@@ -54,19 +54,22 @@ public class ProfileController {
     private final AuditService auditService;
     private final FileUploadService fileUploadService;
     private final UserPreferencesService preferencesService;
+    private final SessionService sessionService;
 
     public ProfileController(UserRepository userRepository,
                              PasswordService passwordService,
                              AccountLockoutService lockoutService,
                              AuditService auditService,
                              FileUploadService fileUploadService,
-                             UserPreferencesService preferencesService) {
+                             UserPreferencesService preferencesService,
+                             SessionService sessionService) {
         this.userRepository = userRepository;
         this.passwordService = passwordService;
         this.lockoutService = lockoutService;
         this.auditService = auditService;
         this.fileUploadService = fileUploadService;
         this.preferencesService = preferencesService;
+        this.sessionService = sessionService;
     }
 
     @GetMapping
@@ -146,6 +149,8 @@ public class ProfileController {
             return ResponseEntity.badRequest()
                     .body(java.util.Map.of("message", e.getMessage()));
         }
+
+        sessionService.revokeAllForUser(user.getId(), claims.tenantId());
 
         auditService.record(
                 AuditEntry.builder(claims.tenantId(), AuditAction.PASSWORD_CHANGED, AuditResourceType.USER)

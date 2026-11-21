@@ -315,7 +315,8 @@ public class PersonalMemoryService {
 
     @Transactional(readOnly = true)
     public MemoryExportResponse exportFacts(String tenantId, String userId) {
-        List<UserFact> allFacts = repository.findAllByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
+        List<UserFact> allFacts = repository.findAllByTenantIdAndUserIdAndForgottenFalse(
+                tenantId, userId, FACT_LIMIT).getContent();
         List<MemoryExportEntry> entries = allFacts.stream()
                 .map(MemoryExportEntry::from)
                 .toList();
@@ -344,8 +345,8 @@ public class PersonalMemoryService {
 
         // Pre-load existing content for O(n) duplicate check instead of O(n^2)
         Set<String> existingContent = repository
-                .findAllByTenantIdAndUserIdAndForgottenFalse(tenantId, userId)
-                .stream()
+                .findAllByTenantIdAndUserIdAndForgottenFalse(tenantId, userId, FACT_LIMIT)
+                .getContent().stream()
                 .map(f -> f.getContent().toLowerCase(Locale.ROOT))
                 .collect(Collectors.toCollection(HashSet::new));
 
@@ -445,16 +446,18 @@ public class PersonalMemoryService {
         return facts.size();
     }
 
+    private static final Pageable FACT_LIMIT = PageRequest.of(0, MAX_FACTS_PER_USER);
+
     private List<UserFact> loadVisibleFacts(String tenantId, String userId, String projectId) {
         List<UserFact> globalFacts = repository
                 .findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                        tenantId, userId);
+                        tenantId, userId, FACT_LIMIT);
         if (projectId == null) {
             return globalFacts;
         }
         List<UserFact> projectFacts = repository
                 .findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
-                        tenantId, userId, projectId);
+                        tenantId, userId, projectId, FACT_LIMIT);
         if (projectFacts.isEmpty()) {
             return globalFacts;
         }
@@ -507,7 +510,8 @@ public class PersonalMemoryService {
     public List<FactCorrection> listCorrectionsForFact(String tenantId, String userId,
                                                         String factId) {
         return correctionRepository
-                .findAllByOriginalFactIdAndTenantIdAndUserId(factId, tenantId, userId);
+                .findAllByOriginalFactIdAndTenantIdAndUserId(
+                        factId, tenantId, userId, PageRequest.of(0, 200));
     }
 
     private static String escapeJson(String value) {

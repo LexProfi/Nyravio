@@ -53,7 +53,7 @@ public interface IngestJobRepository extends JpaRepository<IngestJob, String> {
     List<IngestJob> findRetryablePendingUnlocked(@Param("status") JobStatus status,
                                                    @Param("now") Instant now, Pageable pageable);
 
-    List<IngestJob> findByStatusAndStartedAtBefore(JobStatus status, Instant before);
+    List<IngestJob> findByStatusAndStartedAtBefore(JobStatus status, Instant before, Pageable pageable);
 
     List<IngestJob> findAllByCorpusId(String corpusId);
 
@@ -93,4 +93,13 @@ public interface IngestJobRepository extends JpaRepository<IngestJob, String> {
                          @Param("gen") int generation,
                          @Param("msg") String errorMessage,
                          @Param("now") Instant now);
+
+    @Modifying
+    @Transactional
+    @Query("UPDATE IngestJob i SET i.status = 'PENDING', i.startedAt = NULL, "
+            + "i.retryCount = i.retryCount + 1, i.nextRetryAt = :nextRetry "
+            + "WHERE i.id = :id AND i.generation = :gen AND i.status = 'IN_PROGRESS'")
+    int retryIfInProgress(@Param("id") String id,
+                          @Param("gen") int generation,
+                          @Param("nextRetry") Instant nextRetryAt);
 }

@@ -72,4 +72,25 @@ public interface FileUploadRepository extends JpaRepository<FileUpload, String> 
             + "f.ingestionStatus = :status WHERE f.corpusId = :corpusId")
     int detachAllFromCorpus(@Param("corpusId") String corpusId,
                             @Param("status") FileIngestionStatus status);
+
+    /**
+     * Atomically advance ingestion status forward. Returns 1 if updated,
+     * 0 if the file no longer has the expected current status (CAS guard).
+     */
+    @Modifying
+    @Query("UPDATE FileUpload f SET f.ingestionStatus = :newStatus "
+            + "WHERE f.id = :id AND f.ingestionStatus = :currentStatus")
+    int advanceIngestionStatusIfCurrent(@Param("id") String id,
+                                         @Param("currentStatus") FileIngestionStatus currentStatus,
+                                         @Param("newStatus") FileIngestionStatus newStatus);
+
+    /**
+     * Atomically mark a file as ingestion-failed. Guards against overwriting
+     * an INDEXED status that was set concurrently by a successful pipeline.
+     */
+    @Modifying
+    @Query("UPDATE FileUpload f SET f.ingestionStatus = 'FAILED' "
+            + "WHERE f.id = :id AND f.ingestionStatus NOT IN "
+            + "('INDEXED', 'FAILED')")
+    int markIngestionFailedIfNotDone(@Param("id") String id);
 }

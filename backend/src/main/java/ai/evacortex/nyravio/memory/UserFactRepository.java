@@ -28,10 +28,10 @@ public interface UserFactRepository extends JpaRepository<UserFact, String> {
     long countByTenantIdAndUserIdAndForgottenFalse(String tenantId, String userId);
 
     List<UserFact> findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-            String tenantId, String userId);
+            String tenantId, String userId, Pageable pageable);
 
     List<UserFact> findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
-            String tenantId, String userId, String projectId);
+            String tenantId, String userId, String projectId, Pageable pageable);
 
     Optional<UserFact> findByIdAndTenantIdAndUserId(String id, String tenantId, String userId);
 
@@ -86,6 +86,4 @@ public interface UserFactRepository extends JpaRepository<UserFact, String> {
             @Param("tenantId") String tenantId,
             @Param("userId") String userId,
             @Param("after") Instant after);
-
-    List<UserFact> findAllByTenantIdAndUserIdAndForgottenFalse(String tenantId, String userId);
 }

@@ -1,5 +1,6 @@
-Copyright (c) <dates>, <Copyright Holder> (<URL|email>),
-with Reserved Font Name <Reserved Font Name>.
+Copyright (c) 2009-2010, Design Science, Inc. (<www.mathjax.org>),
+Copyright (c) 2014-2024, Khan Academy (<https://github.com/KaTeX/katex-fonts>),
+with Reserved Font Name KaTeX.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

@@ -27,6 +27,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -106,7 +107,7 @@ public class PersonalToolServerService {
             String tenantId, String userId) {
         return repository
                 .findByTenantIdAndUserIdOrderByCreatedAtAsc(
-                        tenantId, userId);
+                        tenantId, userId, PageRequest.of(0, 200));
     }
 
     @Transactional(readOnly = true)
@@ -400,7 +401,7 @@ public class PersonalToolServerService {
             String tenantId, String userId) {
         return repository
                 .findByTenantIdAndUserIdAndEnabledTrueOrderByCreatedAtAsc(
-                        tenantId, userId);
+                        tenantId, userId, PageRequest.of(0, 200));
     }
 
     ToolServerConnection toConnection(
@@ -447,7 +448,8 @@ public class PersonalToolServerService {
         if (credentialCipher == null || !credentialCipher.configured()) {
             return;
         }
-        for (PersonalToolServer server : repository.findAll()) {
+        for (PersonalToolServer server : repository.findByAuthCredentialIsNotNull(
+                org.springframework.data.domain.PageRequest.of(0, 1000))) {
             String stored = server.getAuthCredential();
             if (!credentialCipher.needsRotation(stored)) {
                 continue;

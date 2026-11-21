@@ -14,9 +14,12 @@
  */
 package ai.evacortex.nyravio.artifact;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -30,11 +33,18 @@ public interface ArtifactRepository extends JpaRepository<Artifact, String> {
             + "AND a.version = (SELECT MAX(a2.version) FROM Artifact a2 "
             + "WHERE a2.artifactId = a.artifactId AND a2.tenantId = a.tenantId) "
             + "ORDER BY a.createdAt ASC")
-    List<Artifact> findLatestByThread(@Param("threadId") String threadId, @Param("tenantId") String tenantId);
+    List<Artifact> findLatestByThread(@Param("threadId") String threadId,
+                                      @Param("tenantId") String tenantId,
+                                      Pageable pageable);
 
-    List<Artifact> findAllByArtifactIdAndTenantIdOrderByVersionDesc(String artifactId, String tenantId);
+    List<Artifact> findAllByArtifactIdAndTenantIdOrderByVersionDesc(
+            String artifactId, String tenantId, Pageable pageable);
 
     Optional<Artifact> findByArtifactIdAndTenantIdAndVersion(String artifactId, String tenantId, int version);
 
     void deleteAllByThreadId(String threadId);
+
+    @Modifying
+    @Query("DELETE FROM Artifact a WHERE a.threadId IN :threadIds")
+    int deleteAllByThreadIdIn(@Param("threadIds") Collection<String> threadIds);
 }

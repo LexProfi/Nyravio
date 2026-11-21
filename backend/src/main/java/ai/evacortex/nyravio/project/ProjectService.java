@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.chat.ThreadRepository;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.UserRepository;
 import java.util.List;
@@ -40,15 +41,18 @@ public class ProjectService {
     private final ProjectRepository projectRepository;
     private final ProjectMemberRepository memberRepository;
     private final UserRepository userRepository;
+    private final ThreadRepository threadRepository;
     private final AuditService auditService;
 
     public ProjectService(ProjectRepository projectRepository,
                           ProjectMemberRepository memberRepository,
                           UserRepository userRepository,
+                          ThreadRepository threadRepository,
                           AuditService auditService) {
         this.projectRepository = projectRepository;
         this.memberRepository = memberRepository;
         this.userRepository = userRepository;
+        this.threadRepository = threadRepository;
         this.auditService = auditService;
     }
 
@@ -135,6 +139,7 @@ public class ProjectService {
     public void deleteProject(String id, String tenantId, String actorId, Role role) {
         Project project = requireProject(id, tenantId);
         requireAdmin(role);
+        threadRepository.clearProjectId(id);
         memberRepository.deleteAllByProjectId(id);
         projectRepository.delete(project);
         log.info("Project hard-deleted: id={}, tenant={}, actor={}", id, tenantId, actorId);
@@ -218,7 +223,7 @@ public class ProjectService {
         if (!isAdmin(role) && !hasAccess(project, userId)) {
             throw new ProjectNotFoundException();
         }
-        return memberRepository.findAllByProjectId(projectId);
+        return memberRepository.findAllByProjectId(projectId, PageRequest.of(0, 10_000));
     }
 
     @Transactional(readOnly = true)

@@ -24,6 +24,7 @@ import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import java.time.Instant;
+import org.springframework.data.domain.Pageable;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -67,11 +68,11 @@ class IngestionPipelineSchedulerTest {
         // Phase 1 (overdue): empty — job is not overdue
         // Phase 2 (stuck): returns the stuck job
         when(parseJobRepository.findByStatusAndStartedAtBefore(
-                eq(JobStatus.IN_PROGRESS), any(Instant.class)))
+                eq(JobStatus.IN_PROGRESS), any(Instant.class), any(Pageable.class)))
                 .thenReturn(List.of())
                 .thenReturn(List.of(stuckJob));
         when(ingestJobRepository.findByStatusAndStartedAtBefore(
-                eq(JobStatus.IN_PROGRESS), any(Instant.class)))
+                eq(JobStatus.IN_PROGRESS), any(Instant.class), any(Pageable.class)))
                 .thenReturn(List.of());
         when(parseJobRepository.resetIfInProgress(any(), anyInt()))
                 .thenReturn(1);
@@ -93,11 +94,11 @@ class IngestionPipelineSchedulerTest {
         stuckJob.markInProgress();
 
         when(parseJobRepository.findByStatusAndStartedAtBefore(
-                eq(JobStatus.IN_PROGRESS), any(Instant.class)))
+                eq(JobStatus.IN_PROGRESS), any(Instant.class), any(Pageable.class)))
                 .thenReturn(List.of())
                 .thenReturn(List.of(stuckJob));
         when(ingestJobRepository.findByStatusAndStartedAtBefore(
-                eq(JobStatus.IN_PROGRESS), any(Instant.class)))
+                eq(JobStatus.IN_PROGRESS), any(Instant.class), any(Pageable.class)))
                 .thenReturn(List.of());
         when(parseJobRepository.failIfInProgress(any(), anyInt(), any(), any(Instant.class)))
                 .thenReturn(1);
@@ -118,11 +119,11 @@ class IngestionPipelineSchedulerTest {
         // Phase 1 (overdue): returns the overdue job
         // Phase 2 (stuck): empty — already handled
         when(parseJobRepository.findByStatusAndStartedAtBefore(
-                eq(JobStatus.IN_PROGRESS), any(Instant.class)))
+                eq(JobStatus.IN_PROGRESS), any(Instant.class), any(Pageable.class)))
                 .thenReturn(List.of(overdueJob))
                 .thenReturn(List.of());
         when(ingestJobRepository.findByStatusAndStartedAtBefore(
-                eq(JobStatus.IN_PROGRESS), any(Instant.class)))
+                eq(JobStatus.IN_PROGRESS), any(Instant.class), any(Pageable.class)))
                 .thenReturn(List.of());
         when(parseJobRepository.failIfInProgress(any(), anyInt(), any(), any(Instant.class)))
                 .thenReturn(1);

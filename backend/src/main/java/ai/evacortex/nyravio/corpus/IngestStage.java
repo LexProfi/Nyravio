@@ -210,10 +210,9 @@ class IngestStage {
                     ? FileIngestionStatus.INDEXED
                     : FileIngestionStatus.PARTIALLY_INDEXED;
 
-            fileUploadRepository.findById(job.getFileId()).ifPresent(file -> {
-                file.advanceIngestionStatus(targetStatus);
-                fileUploadRepository.save(file);
-            });
+            FileIngestionStatus expectedCurrent = FileIngestionStatus.PROCESSING;
+            fileUploadRepository.advanceIngestionStatusIfCurrent(
+                    job.getFileId(), expectedCurrent, targetStatus);
         });
 
         boolean allEmbedded = embeddingAdapterConfigured
@@ -275,12 +274,18 @@ class IngestStage {
     private void handleJobError(IngestJob job, Exception e) {
         String message = Objects.toString(e.getMessage(), e.getClass().getSimpleName());
         if (IngestionExceptions.isTransient(e) && job.getRetryCount() < config.maxRetries()) {
+            int idx = Math.min(job.getRetryCount(), 2);
+            long[] delays = {5, 15, 45};
+            Instant nextRetry = Instant.now().plusSeconds(delays[idx]);
+            int gen = job.getGeneration();
             tx.executeWithoutResult(s -> {
-                job.incrementRetryCount();
-                ingestJobRepository.save(job);
+                int updated = ingestJobRepository.retryIfInProgress(job.getId(), gen, nextRetry);
+                if (updated == 0) {
+                    log.warn("Fenced retry rejected for ingest job {} — generation changed", job.getId());
+                }
             });
-            log.info("Transient ingest failure, scheduling retry {}/{} (next at {}): jobId={}, error={}",
-                    job.getRetryCount(), config.maxRetries(), job.getNextRetryAt(),
+            log.info("Transient ingest failure, scheduling retry {}/{}: jobId={}, error={}",
+                    job.getRetryCount() + 1, config.maxRetries(),
                     job.getId(), message);
         } else {
             failJob(job, message);
@@ -298,10 +303,7 @@ class IngestStage {
                 return;
             }
 
-            fileUploadRepository.findById(job.getFileId()).ifPresent(file -> {
-                file.markIngestionFailed();
-                fileUploadRepository.save(file);
-            });
+            fileUploadRepository.markIngestionFailedIfNotDone(job.getFileId());
         });
 
         log.warn("Ingest job failed: jobId={}, fileId={}, reason={}",

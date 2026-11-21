@@ -319,11 +319,10 @@ public class ThreadService {
         List<ChatThread> threads = threadRepository
                 .findAllByIdInAndTenantIdAndOwnerId(threadIds, tenantId, ownerId);
 
-        for (ChatThread thread : threads) {
-            artifactRepository.deleteAllByThreadId(thread.getId());
-            messageRepository.deleteAllByThreadId(thread.getId());
-            threadRepository.delete(thread);
-        }
+        List<String> ids = threads.stream().map(ChatThread::getId).toList();
+        artifactRepository.deleteAllByThreadIdIn(ids);
+        messageRepository.deleteAllByThreadIdIn(ids);
+        threadRepository.deleteAll(threads);
 
         auditService.record(AuditEntry.builder(tenantId,
                         AuditAction.THREAD_BATCH_DELETED,

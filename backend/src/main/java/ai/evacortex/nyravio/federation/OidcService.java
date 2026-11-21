@@ -53,7 +53,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
@@ -77,6 +77,7 @@ public class OidcService {
     private final FederationProperties federationProperties;
     private final IdentityProperties identityProperties;
     private final tools.jackson.databind.ObjectMapper objectMapper;
+    private final TransactionTemplate tx;
     private final RestClient restClient;
     private final SecureRandom secureRandom = new SecureRandom();
 
@@ -90,7 +91,8 @@ public class OidcService {
                        SecretResolutionService secretService,
                        FederationProperties federationProperties,
                        IdentityProperties identityProperties,
-                       tools.jackson.databind.ObjectMapper objectMapper) {
+                       tools.jackson.databind.ObjectMapper objectMapper,
+                       TransactionTemplate transactionTemplate) {
         this.providerRepository = providerRepository;
         this.stateRepository = stateRepository;
         this.metadataCache = metadataCache;
@@ -102,6 +104,7 @@ public class OidcService {
         this.federationProperties = federationProperties;
         this.identityProperties = identityProperties;
         this.objectMapper = objectMapper;
+        this.tx = transactionTemplate;
         HttpClient httpClient = HttpClient.newBuilder()
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .connectTimeout(CONNECT_TIMEOUT)
@@ -111,8 +114,8 @@ public class OidcService {
         this.restClient = RestClient.builder().requestFactory(requestFactory).build();
     }
 
-    @Transactional
     public OidcAuthorizeResponse authorize(String providerId, String tenantId, String redirectUri) {
+        // Phase 1: read provider (short implicit tx via Spring Data)
         FederationProvider provider = providerRepository.findByIdAndTenantId(providerId, tenantId)
                 .filter(FederationProvider::isEnabled)
                 .filter(p -> p.getProtocol() == FederationProtocol.OIDC)
@@ -120,6 +123,7 @@ public class OidcService {
 
         validateRedirectUri(redirectUri);
 
+        // Phase 2: potential network I/O (discovery HTTP if cache miss) — no DB tx held
         OidcMetadataCache.OidcDiscovery discovery = metadataCache.getDiscovery(provider.getIssuerUrl());
 
         String codeVerifier = generateCodeVerifier();
@@ -129,7 +133,9 @@ public class OidcService {
         Instant expiresAt = Instant.now().plusSeconds(federationProperties.ssoStateTtlSeconds());
         SsoState state = new SsoState(tenantId, providerId, FederationProtocol.OIDC,
                 codeVerifier, nonce, redirectUri, expiresAt);
-        stateRepository.save(state);
+
+        // Phase 3: short write tx
+        tx.executeWithoutResult(s -> stateRepository.save(state));
 
         String scopes = provider.getScopes() != null ? provider.getScopes() : "openid email profile";
 
@@ -148,8 +154,8 @@ public class OidcService {
         return new OidcAuthorizeResponse(authUrl, state.getId());
     }
 
-    @Transactional
     public LoginResponse callback(String code, String stateId, String sourceAddress) {
+        // Phase 1: read state + provider (short implicit read txs via Spring Data)
         SsoState state = stateRepository.findById(stateId)
                 .orElseThrow(InvalidSsoStateException::new);
 
@@ -167,6 +173,7 @@ public class OidcService {
                 .filter(FederationProvider::isEnabled)
                 .orElseThrow(FederationProviderNotFoundException::new);
 
+        // Phase 2: network I/O — no DB transaction held
         OidcMetadataCache.OidcDiscovery discovery = metadataCache.getDiscovery(provider.getIssuerUrl());
         String clientSecret = secretService.resolve(provider.getClientSecretRef());
 
@@ -194,10 +201,7 @@ public class OidcService {
 
         JWTClaimsSet claims = parseAndValidateIdToken(tokenResponse, provider, discovery, state.getNonce());
 
-        int consumed = stateRepository.consumeById(stateId);
-        if (consumed == 0) {
-            throw new InvalidSsoStateException();
-        }
+        // Phase 3: validated claims ready — short write tx for state consumption + user provisioning
         String email = extractClaim(claims, provider.getEmailAttribute());
         String displayName = extractClaim(claims, provider.getDisplayNameAttribute());
 
@@ -212,33 +216,40 @@ public class OidcService {
             throw new SsoAuthenticationException("Email address not verified by identity provider");
         }
 
-        User user = jitService.provisionOrMatch(email, displayName, state.getTenantId(), provider);
+        return tx.execute(status -> {
+            int consumed = stateRepository.consumeById(stateId);
+            if (consumed == 0) {
+                throw new InvalidSsoStateException();
+            }
 
-        TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(), user.getRole());
-        Instant sessionExpiry = Instant.now().plusSeconds(identityProperties.refreshTokenSeconds());
-        sessionService.createSession(user.getId(), user.getTenantId(),
-                tokens.refreshJti(), tokens.accessJti(), null, sourceAddress, sessionExpiry);
+            User user = jitService.provisionOrMatch(email, displayName, state.getTenantId(), provider);
 
-        String oidcSessionId = extractClaim(claims, "sid");
-        auditService.record(AuditEntry.builder(user.getTenantId(), AuditAction.SSO_LOGGED_IN,
-                        AuditResourceType.USER)
-                .actorId(user.getId())
-                .resourceId(user.getId())
-                .sourceAddress(sourceAddress)
-                .details("{\"provider\":\"" + escapeJson(provider.getProviderName())
-                        + "\",\"protocol\":\"OIDC\""
-                        + ",\"idpIdentifier\":\"" + escapeJson(provider.getIssuerUrl()) + "\""
-                        + (oidcSessionId != null ? ",\"sessionIndex\":\"" + escapeJson(oidcSessionId) + "\"" : "")
-                        + "}")
-                .build());
+            TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(), user.getRole());
+            Instant sessionExpiry = Instant.now().plusSeconds(identityProperties.refreshTokenSeconds());
+            sessionService.createSession(user.getId(), user.getTenantId(),
+                    tokens.refreshJti(), tokens.accessJti(), null, sourceAddress, sessionExpiry);
 
-        log.info("OIDC login successful (userId={}, provider={}, tenant={})",
-                user.getId(), provider.getProviderName(), user.getTenantId());
+            String oidcSessionId = extractClaim(claims, "sid");
+            auditService.record(AuditEntry.builder(user.getTenantId(), AuditAction.SSO_LOGGED_IN,
+                            AuditResourceType.USER)
+                    .actorId(user.getId())
+                    .resourceId(user.getId())
+                    .sourceAddress(sourceAddress)
+                    .details("{\"provider\":\"" + escapeJson(provider.getProviderName())
+                            + "\",\"protocol\":\"OIDC\""
+                            + ",\"idpIdentifier\":\"" + escapeJson(provider.getIssuerUrl()) + "\""
+                            + (oidcSessionId != null ? ",\"sessionIndex\":\"" + escapeJson(oidcSessionId) + "\"" : "")
+                            + "}")
+                    .build());
 
-        String avatarUrl = user.getAvatarFileId() != null
-                ? "/api/files/" + user.getAvatarFileId() + "/content" : null;
-        return new LoginResponse(tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
-                user.getId(), user.getDisplayName(), user.getRole().name(), avatarUrl);
+            log.info("OIDC login successful (userId={}, provider={}, tenant={})",
+                    user.getId(), provider.getProviderName(), user.getTenantId());
+
+            String avatarUrl = user.getAvatarFileId() != null
+                    ? "/api/files/" + user.getAvatarFileId() + "/content" : null;
+            return new LoginResponse(tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
+                    user.getId(), user.getDisplayName(), user.getRole().name(), avatarUrl);
+        });
     }
 
     private JWTClaimsSet parseAndValidateIdToken(String tokenResponse,

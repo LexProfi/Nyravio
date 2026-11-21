@@ -15,11 +15,13 @@
 package ai.evacortex.nyravio.chat;
 
 import java.util.List;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface MessageVersionRepository extends JpaRepository<MessageVersion, String> {
 
-    List<MessageVersion> findAllByMessageIdOrderByVersionNumberDesc(String messageId);
+    List<MessageVersion> findAllByMessageIdOrderByVersionNumberDesc(
+            String messageId, Pageable pageable);
 
     int countByMessageId(String messageId);
 }

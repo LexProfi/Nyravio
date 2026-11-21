@@ -16,13 +16,14 @@ package ai.evacortex.nyravio.toolserver;
 
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface PersonalToolServerRepository
         extends JpaRepository<PersonalToolServer, String> {
 
     List<PersonalToolServer> findByTenantIdAndUserIdOrderByCreatedAtAsc(
-            String tenantId, String userId);
+            String tenantId, String userId, Pageable pageable);
 
     Optional<PersonalToolServer> findByIdAndTenantIdAndUserId(
             String id, String tenantId, String userId);
@@ -39,5 +40,7 @@ public interface PersonalToolServerRepository
             String tenantId, String userId, String displayName);
 
     List<PersonalToolServer> findByTenantIdAndUserIdAndEnabledTrueOrderByCreatedAtAsc(
-            String tenantId, String userId);
+            String tenantId, String userId, Pageable pageable);
+
+    List<PersonalToolServer> findByAuthCredentialIsNotNull(Pageable pageable);
 }

@@ -282,7 +282,8 @@ public class MessageService {
                 .filter(m -> m.getTenantId().equals(tenantId))
                 .orElseThrow(MessageNotFoundException::new);
 
-        return versionRepository.findAllByMessageIdOrderByVersionNumberDesc(messageId)
+        return versionRepository.findAllByMessageIdOrderByVersionNumberDesc(
+                        messageId, PageRequest.of(0, 200))
                 .stream()
                 .map(MessageVersionResponse::from)
                 .toList();
@@ -294,7 +295,7 @@ public class MessageService {
         threadService.getThreadForOwner(threadId, tenantId, ownerId);
         return messageRepository
                 .findAllByThreadIdAndParentMessageIdOrderByCreatedAtAsc(
-                        threadId, parentMessageId);
+                        threadId, parentMessageId, PageRequest.of(0, 100));
     }
 
     @Transactional

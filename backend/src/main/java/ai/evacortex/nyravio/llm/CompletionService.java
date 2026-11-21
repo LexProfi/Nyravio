@@ -40,6 +40,7 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
@@ -314,7 +315,8 @@ public class CompletionService {
         // ID must fail closed rather than select an arbitrary enabled route.
         RequestMetadata principal = request.metadata();
         List<RegisteredModel> tenantModels =
-                modelRepository.findAllByTenantIdAndDeletedFalse(tenantId);
+                modelRepository.findAllByTenantIdAndDeletedFalse(
+                        tenantId, PageRequest.of(0, 500));
         if (tenantModels.isEmpty()) {
             return withoutUntrustedRouting(request);
         }

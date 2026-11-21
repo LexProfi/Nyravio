@@ -296,4 +296,68 @@ class ContentTypeDetectorTest {
             assertThat(ContentTypeDetector.detect(zipMagic, "file.xyz")).isEqualTo("application/zip");
         }
     }
+
+    @Nested
+    class SafeDownloadContentType {
+
+        @Test
+        void blocksSvg() {
+            assertThat(ContentTypeDetector.safeDownloadContentType("image/svg+xml"))
+                    .isEqualTo("application/octet-stream");
+        }
+
+        @Test
+        void blocksHtml() {
+            assertThat(ContentTypeDetector.safeDownloadContentType("text/html"))
+                    .isEqualTo("application/octet-stream");
+        }
+
+        @Test
+        void blocksXhtml() {
+            assertThat(ContentTypeDetector.safeDownloadContentType("application/xhtml+xml"))
+                    .isEqualTo("application/octet-stream");
+        }
+
+        @Test
+        void blocksXml() {
+            assertThat(ContentTypeDetector.safeDownloadContentType("application/xml"))
+                    .isEqualTo("application/octet-stream");
+        }
+
+        @Test
+        void blocksTextXml() {
+            assertThat(ContentTypeDetector.safeDownloadContentType("text/xml"))
+                    .isEqualTo("application/octet-stream");
+        }
+
+        @Test
+        void blocksSvgWithCharset() {
+            assertThat(ContentTypeDetector.safeDownloadContentType("image/svg+xml; charset=utf-8"))
+                    .isEqualTo("application/octet-stream");
+        }
+
+        @Test
+        void allowsPdf() {
+            assertThat(ContentTypeDetector.safeDownloadContentType("application/pdf"))
+                    .isEqualTo("application/pdf");
+        }
+
+        @Test
+        void allowsPng() {
+            assertThat(ContentTypeDetector.safeDownloadContentType("image/png"))
+                    .isEqualTo("image/png");
+        }
+
+        @Test
+        void allowsPlainText() {
+            assertThat(ContentTypeDetector.safeDownloadContentType("text/plain"))
+                    .isEqualTo("text/plain");
+        }
+
+        @Test
+        void handlesNull() {
+            assertThat(ContentTypeDetector.safeDownloadContentType(null))
+                    .isEqualTo("application/octet-stream");
+        }
+    }
 }

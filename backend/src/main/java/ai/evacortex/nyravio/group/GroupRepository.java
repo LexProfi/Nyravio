@@ -16,11 +16,12 @@ package ai.evacortex.nyravio.group;
 
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface GroupRepository extends JpaRepository<Group, String> {
 
-    List<Group> findAllByTenantId(String tenantId);
+    List<Group> findAllByTenantId(String tenantId, Pageable pageable);
 
     Optional<Group> findByIdAndTenantId(String id, String tenantId);
 

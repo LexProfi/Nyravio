@@ -125,8 +125,8 @@ class ExtractStage {
                 log.warn("Fenced write rejected for parse job {} — generation changed", job.getId());
                 return;
             }
-            file.advanceIngestionStatus(FileIngestionStatus.PROCESSING);
-            fileUploadRepository.save(file);
+            fileUploadRepository.advanceIngestionStatusIfCurrent(
+                    file.getId(), FileIngestionStatus.UPLOADED, FileIngestionStatus.PROCESSING);
         });
 
         log.debug("Text extraction completed: fileId={}, chars={}", file.getId(), text.length());
@@ -169,8 +169,8 @@ class ExtractStage {
                 log.warn("Fenced write rejected for parse job {} — generation changed", job.getId());
                 return;
             }
-            file.advanceIngestionStatus(FileIngestionStatus.PROCESSING);
-            fileUploadRepository.save(file);
+            fileUploadRepository.advanceIngestionStatusIfCurrent(
+                    file.getId(), FileIngestionStatus.UPLOADED, FileIngestionStatus.PROCESSING);
         });
 
         log.debug("Binary extraction completed: fileId={}, chars={}", file.getId(), text.length());
@@ -179,12 +179,18 @@ class ExtractStage {
     private void handleJobError(ParseJob job, Exception e) {
         String message = Objects.toString(e.getMessage(), e.getClass().getSimpleName());
         if (IngestionExceptions.isTransient(e) && job.getRetryCount() < config.maxRetries()) {
+            int idx = Math.min(job.getRetryCount(), 2);
+            long[] delays = {5, 15, 45};
+            Instant nextRetry = Instant.now().plusSeconds(delays[idx]);
+            int gen = job.getGeneration();
             tx.executeWithoutResult(s -> {
-                job.incrementRetryCount();
-                parseJobRepository.save(job);
+                int updated = parseJobRepository.retryIfInProgress(job.getId(), gen, nextRetry);
+                if (updated == 0) {
+                    log.warn("Fenced retry rejected for parse job {} — generation changed", job.getId());
+                }
             });
-            log.info("Transient parse failure, scheduling retry {}/{} (next at {}): jobId={}, error={}",
-                    job.getRetryCount(), config.maxRetries(), job.getNextRetryAt(),
+            log.info("Transient parse failure, scheduling retry {}/{}: jobId={}, error={}",
+                    job.getRetryCount() + 1, config.maxRetries(),
                     job.getId(), message);
         } else {
             failJob(job, message);
@@ -202,10 +208,7 @@ class ExtractStage {
                 return;
             }
 
-            fileUploadRepository.findById(job.getFileId()).ifPresent(file -> {
-                file.markIngestionFailed();
-                fileUploadRepository.save(file);
-            });
+            fileUploadRepository.markIngestionFailedIfNotDone(job.getFileId());
         });
 
         log.warn("Parse job failed: jobId={}, fileId={}, reason={}",

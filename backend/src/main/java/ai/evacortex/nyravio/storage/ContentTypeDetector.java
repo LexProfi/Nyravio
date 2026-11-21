@@ -16,12 +16,19 @@ package ai.evacortex.nyravio.storage;
 
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 public final class ContentTypeDetector {
 
     static final String DEFAULT_CONTENT_TYPE = "application/octet-stream";
 
     private static final String MIME_ZIP = "application/zip";
+
+    // Content types that can execute scripts when rendered inline by browsers
+    private static final Set<String> UNSAFE_DOWNLOAD_TYPES = Set.of(
+            "image/svg+xml", "text/html", "application/xhtml+xml",
+            "text/xml", "application/xml"
+    );
 
     private static final Map<String, String> EXTENSION_MAP = Map.ofEntries(
             Map.entry(".pdf", "application/pdf"),
@@ -92,6 +99,22 @@ public final class ContentTypeDetector {
             return "image/webp";
         }
         return null;
+    }
+
+    /**
+     * Returns a safe content type for use in HTTP download responses.
+     * Types capable of executing scripts (SVG, HTML, XML) are replaced
+     * with {@code application/octet-stream} to prevent stored XSS.
+     */
+    public static String safeDownloadContentType(String contentType) {
+        if (contentType == null) {
+            return DEFAULT_CONTENT_TYPE;
+        }
+        String lower = contentType.toLowerCase(Locale.ROOT).split(";")[0].strip();
+        if (UNSAFE_DOWNLOAD_TYPES.contains(lower)) {
+            return DEFAULT_CONTENT_TYPE;
+        }
+        return contentType;
     }
 
     static String detectFromExtension(String filename) {

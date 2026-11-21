@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.awaitility.Awaitility;
+import org.springframework.data.domain.PageRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -52,7 +53,7 @@ class AuditServiceTest {
         auditService.record(entry);
 
         Awaitility.await().atMost(5, TimeUnit.SECONDS).untilAsserted(() -> {
-            List<AuditEntry> entries = auditRepository.findByTenantIdOrderByCreatedAtDesc("test-tenant");
+            List<AuditEntry> entries = auditRepository.findByTenantIdOrderByCreatedAtDesc("test-tenant", PageRequest.of(0, 500));
             assertThat(entries).anyMatch(e ->
                     e.getAction() == AuditAction.CREATED
                             && "user-42".equals(e.getResourceId()));
@@ -69,7 +70,7 @@ class AuditServiceTest {
         auditService.record(entry);
 
         Awaitility.await().atMost(5, TimeUnit.SECONDS).untilAsserted(() -> {
-            List<AuditEntry> entries = auditRepository.findByTenantIdOrderByCreatedAtDesc("test-tenant");
+            List<AuditEntry> entries = auditRepository.findByTenantIdOrderByCreatedAtDesc("test-tenant", PageRequest.of(0, 500));
             assertThat(entries).anyMatch(e ->
                     "model-7".equals(e.getResourceId())
                             && e.getContentHash() != null

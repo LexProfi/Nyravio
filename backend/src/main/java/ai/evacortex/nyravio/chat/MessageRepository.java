@@ -39,9 +39,6 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
     Page<ChatMessage> findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
             String threadId, Pageable pageable);
 
-    List<ChatMessage> findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
-            String threadId);
-
     /** Shared/public access — returns only messages with the specified roles. */
     Page<ChatMessage> findAllByThreadIdAndTruncatedFalseAndRoleInOrderByCreatedAtAscIdAsc(
             String threadId, Collection<MessageRole> roles, Pageable pageable);
@@ -54,10 +51,14 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
 
     void deleteAllByThreadId(String threadId);
 
+    @Modifying
+    @Query("DELETE FROM ChatMessage m WHERE m.threadId IN :threadIds")
+    int deleteAllByThreadIdIn(@Param("threadIds") Collection<String> threadIds);
+
     Optional<ChatMessage> findByIdAndThreadId(String id, String threadId);
 
     List<ChatMessage> findAllByThreadIdAndParentMessageIdOrderByCreatedAtAsc(
-            String threadId, String parentMessageId);
+            String threadId, String parentMessageId, Pageable pageable);
 
     @Transactional
     @Modifying

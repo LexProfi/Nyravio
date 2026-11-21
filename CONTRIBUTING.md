@@ -59,6 +59,6 @@ Maintainers will preserve the identity and attribution of genuine human or organ
 
 We prioritize security, testability, backwards compatibility, clarity, performance, documentation quality, and maintainability over change volume. Not every proposed feature belongs in the core; extension points are preferred where they preserve a coherent product.
 
-## Legal checkpoint
+## Legal notice
 
-These contribution terms become effective for the public launch only after the project copyright holder and chosen license are formally confirmed.
+The original copyright holder is Aleksandr Listopad. The project is licensed under the Apache License, Version 2.0. See `LICENSE` for the full text.

@@ -49,7 +49,7 @@ public class TokenRevocationCacheService {
             try {
                 if (Duration.between(lastRefresh, Instant.now()).compareTo(CACHE_TTL) > 0) {
                     try {
-                        cachedJtis = Set.copyOf(repository.findAllJtis());
+                        cachedJtis = Set.copyOf(repository.findActiveJtis(Instant.now()));
                         lastRefresh = Instant.now();
                     } catch (Exception ex) {
                         log.warn("Failed to refresh revocation cache — using stale data", ex);

@@ -270,7 +270,6 @@ public class ToolServerAdminService {
         }
     }
 
-    @Transactional
     public HealthCheckResponse checkHealth(
             String tenantId, String userId, String serverId) {
 

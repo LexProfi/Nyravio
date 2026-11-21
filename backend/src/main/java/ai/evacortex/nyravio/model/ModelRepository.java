@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.model;
 
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -25,7 +26,7 @@ public interface ModelRepository extends JpaRepository<RegisteredModel, String> 
 
     Optional<RegisteredModel> findByIdAndTenantId(String id, String tenantId);
 
-    List<RegisteredModel> findAllByTenantIdAndDeletedFalse(String tenantId);
+    List<RegisteredModel> findAllByTenantIdAndDeletedFalse(String tenantId, Pageable pageable);
 
     boolean existsByTenantIdAndDisplayNameAndDeletedFalse(String tenantId, String displayName);
 

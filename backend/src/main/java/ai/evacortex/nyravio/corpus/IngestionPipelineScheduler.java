@@ -20,6 +20,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -35,6 +36,7 @@ import org.springframework.stereotype.Component;
 class IngestionPipelineScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(IngestionPipelineScheduler.class);
+    private static final int MAX_RECOVERY_BATCH = 500;
 
     private final ExtractStage extractStage;
     private final BridgeStage bridgeStage;
@@ -126,7 +128,8 @@ class IngestionPipelineScheduler {
 
     private int failOverdueParseJobs(Instant cutoff) {
         List<ParseJob> overdue = parseJobRepository
-                .findByStatusAndStartedAtBefore(JobStatus.IN_PROGRESS, cutoff);
+                .findByStatusAndStartedAtBefore(JobStatus.IN_PROGRESS, cutoff,
+                        PageRequest.of(0, MAX_RECOVERY_BATCH));
         int count = 0;
         for (ParseJob job : overdue) {
             String msg = "Document processing exceeded maximum time limit ("
@@ -145,7 +148,8 @@ class IngestionPipelineScheduler {
 
     private int failOverdueIngestJobs(Instant cutoff) {
         List<IngestJob> overdue = ingestJobRepository
-                .findByStatusAndStartedAtBefore(JobStatus.IN_PROGRESS, cutoff);
+                .findByStatusAndStartedAtBefore(JobStatus.IN_PROGRESS, cutoff,
+                        PageRequest.of(0, MAX_RECOVERY_BATCH));
         int count = 0;
         for (IngestJob job : overdue) {
             String msg = "Document processing exceeded maximum time limit ("
@@ -164,7 +168,8 @@ class IngestionPipelineScheduler {
 
     private int recoverStuckParseJobs(Instant cutoff) {
         List<ParseJob> stuck = parseJobRepository
-                .findByStatusAndStartedAtBefore(JobStatus.IN_PROGRESS, cutoff);
+                .findByStatusAndStartedAtBefore(JobStatus.IN_PROGRESS, cutoff,
+                        PageRequest.of(0, MAX_RECOVERY_BATCH));
         int count = 0;
         for (ParseJob job : stuck) {
             if (job.getResetCount() < config.stuckJobMaxResets()) {
@@ -192,7 +197,8 @@ class IngestionPipelineScheduler {
 
     private int recoverStuckIngestJobs(Instant cutoff) {
         List<IngestJob> stuck = ingestJobRepository
-                .findByStatusAndStartedAtBefore(JobStatus.IN_PROGRESS, cutoff);
+                .findByStatusAndStartedAtBefore(JobStatus.IN_PROGRESS, cutoff,
+                        PageRequest.of(0, MAX_RECOVERY_BATCH));
         int count = 0;
         for (IngestJob job : stuck) {
             if (job.getResetCount() < config.stuckJobMaxResets()) {
@@ -219,9 +225,6 @@ class IngestionPipelineScheduler {
     }
 
     private void markFileIngestionFailed(String fileId) {
-        fileUploadRepository.findById(fileId).ifPresent(file -> {
-            file.markIngestionFailed();
-            fileUploadRepository.save(file);
-        });
+        fileUploadRepository.markIngestionFailedIfNotDone(fileId);
     }
 }

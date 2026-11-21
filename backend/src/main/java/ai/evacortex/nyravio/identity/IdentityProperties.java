@@ -29,7 +29,8 @@ public record IdentityProperties(
         int trustedDeviceTtlDays,
         int passwordHistorySize,
         int passwordResetRateLimitPerHour,
-        int maxSessionsPerUser
+        int maxSessionsPerUser,
+        int authRateLimitPerMinute
 ) {
     public IdentityProperties {
         if (accessTokenSeconds <= 0) accessTokenSeconds = 900;
@@ -46,5 +47,6 @@ public record IdentityProperties(
         if (trustedDeviceTtlDays <= 0) trustedDeviceTtlDays = 30;
         if (passwordHistorySize <= 0) passwordHistorySize = 5;
         if (passwordResetRateLimitPerHour <= 0) passwordResetRateLimitPerHour = 3;
+        if (authRateLimitPerMinute <= 0) authRateLimitPerMinute = 20;
     }
 }

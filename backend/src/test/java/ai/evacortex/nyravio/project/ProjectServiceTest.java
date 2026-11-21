@@ -51,6 +51,7 @@ class ProjectServiceTest {
     @Mock private ProjectRepository projectRepository;
     @Mock private ProjectMemberRepository memberRepository;
     @Mock private UserRepository userRepository;
+    @Mock private ai.evacortex.nyravio.chat.ThreadRepository threadRepository;
     @Mock private AuditService auditService;
 
     private ProjectService service;
@@ -62,7 +63,8 @@ class ProjectServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new ProjectService(projectRepository, memberRepository, userRepository, auditService);
+        service = new ProjectService(projectRepository, memberRepository,
+                userRepository, threadRepository, auditService);
     }
 
     private Project makeProject(String name) {
@@ -741,7 +743,7 @@ class ProjectServiceTest {
             when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
             var m1 = new ProjectMember(project.getId(), MEMBER);
-            when(memberRepository.findAllByProjectId(project.getId()))
+            when(memberRepository.findAllByProjectId(eq(project.getId()), any(Pageable.class)))
                     .thenReturn(List.of(m1));
 
             List<ProjectMember> result = service.listMembers(
@@ -757,7 +759,7 @@ class ProjectServiceTest {
                     .thenReturn(Optional.of(project));
             when(memberRepository.existsByProjectIdAndUserId(project.getId(), MEMBER))
                     .thenReturn(true);
-            when(memberRepository.findAllByProjectId(project.getId()))
+            when(memberRepository.findAllByProjectId(eq(project.getId()), any(Pageable.class)))
                     .thenReturn(List.of());
 
             List<ProjectMember> result = service.listMembers(
@@ -784,7 +786,7 @@ class ProjectServiceTest {
             Project project = makeProject("P1");
             when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
-            when(memberRepository.findAllByProjectId(project.getId()))
+            when(memberRepository.findAllByProjectId(eq(project.getId()), any(Pageable.class)))
                     .thenReturn(List.of());
 
             List<ProjectMember> result = service.listMembers(

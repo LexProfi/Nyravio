@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.artifact;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -31,6 +32,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Pageable;
 
 @ExtendWith(MockitoExtension.class)
 class ArtifactServiceTest {
@@ -97,12 +99,12 @@ class ArtifactServiceTest {
     @Test
     void listByThreadDelegatesToRepository() {
         Artifact a = new Artifact(THREAD_ID, TENANT, ARTIFACT_ID, "code", USER_ID);
-        when(artifactRepository.findLatestByThread(THREAD_ID, TENANT)).thenReturn(List.of(a));
+        when(artifactRepository.findLatestByThread(eq(THREAD_ID), eq(TENANT), any(Pageable.class))).thenReturn(List.of(a));
 
         List<Artifact> result = service.listByThread(THREAD_ID, TENANT);
 
         assertThat(result).hasSize(1);
-        verify(artifactRepository).findLatestByThread(THREAD_ID, TENANT);
+        verify(artifactRepository).findLatestByThread(eq(THREAD_ID), eq(TENANT), any(Pageable.class));
     }
 
     // ---- getLatestArtifact ----
@@ -137,7 +139,7 @@ class ArtifactServiceTest {
         Artifact v3 = makeArtifact(3);
         Artifact v2 = makeArtifact(2);
         Artifact v1 = makeArtifact(1);
-        when(artifactRepository.findAllByArtifactIdAndTenantIdOrderByVersionDesc(ARTIFACT_ID, TENANT))
+        when(artifactRepository.findAllByArtifactIdAndTenantIdOrderByVersionDesc(eq(ARTIFACT_ID), eq(TENANT), any(Pageable.class)))
                 .thenReturn(List.of(v3, v2, v1));
 
         List<Artifact> result = service.listVersions(ARTIFACT_ID, TENANT);
@@ -149,7 +151,7 @@ class ArtifactServiceTest {
 
     @Test
     void listVersionsReturnsEmptyWhenNone() {
-        when(artifactRepository.findAllByArtifactIdAndTenantIdOrderByVersionDesc(ARTIFACT_ID, TENANT))
+        when(artifactRepository.findAllByArtifactIdAndTenantIdOrderByVersionDesc(eq(ARTIFACT_ID), eq(TENANT), any(Pageable.class)))
                 .thenReturn(List.of());
 
         List<Artifact> result = service.listVersions(ARTIFACT_ID, TENANT);
