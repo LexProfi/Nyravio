@@ -28,18 +28,19 @@ public class ConversationExportService {
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.ROOT)
                     .withZone(ZoneOffset.UTC);
 
-    private static final int MAX_EXPORT_MESSAGES = 10_000;
-
     private final MessageRepository messageRepository;
+    private final int maxExportMessages;
 
-    public ConversationExportService(MessageRepository messageRepository) {
+    public ConversationExportService(MessageRepository messageRepository,
+                                     ChatProperties properties) {
         this.messageRepository = messageRepository;
+        this.maxExportMessages = properties.maxExportMessages();
     }
 
     public String exportAsMarkdown(ChatThread thread) {
         List<ChatMessage> messages =
                 messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
-                        thread.getId(), PageRequest.of(0, MAX_EXPORT_MESSAGES))
+                        thread.getId(), PageRequest.of(0, maxExportMessages))
                         .getContent();
 
         StringBuilder sb = new StringBuilder();

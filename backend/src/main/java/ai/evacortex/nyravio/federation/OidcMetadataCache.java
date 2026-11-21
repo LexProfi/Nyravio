@@ -35,25 +35,29 @@ import tools.jackson.databind.ObjectMapper;
 public class OidcMetadataCache {
 
     private static final Logger log = LoggerFactory.getLogger(OidcMetadataCache.class);
-    private static final Duration DISCOVERY_TTL = Duration.ofHours(1);
-    private static final Duration JWKS_TTL = Duration.ofMinutes(15);
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration READ_TIMEOUT = Duration.ofSeconds(15);
     private static final String WELL_KNOWN_SUFFIX = "/.well-known/openid-configuration";
-    private static final int MAX_CACHE_ENTRIES = 50;
 
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
     private final OutboundEndpointValidator endpointValidator;
+    private final Duration discoveryTtl;
+    private final Duration jwksTtl;
+    private final int maxCacheEntries;
     private final Map<String, CachedEntry<OidcDiscovery>> discoveryCache = new ConcurrentHashMap<>();
     private final Map<String, CachedEntry<JWKSet>> jwksCache = new ConcurrentHashMap<>();
 
     public OidcMetadataCache(ObjectMapper objectMapper,
                               OutboundEndpointValidator endpointValidator,
-                              SsrfSafeTransport transport) {
+                              SsrfSafeTransport transport,
+                              FederationProperties federationProperties) {
         this.restClient = transport.newRestClient();
         this.objectMapper = objectMapper;
         this.endpointValidator = endpointValidator;
+        this.discoveryTtl = Duration.ofMinutes(federationProperties.oidcDiscoveryTtlMinutes());
+        this.jwksTtl = Duration.ofMinutes(federationProperties.oidcJwksTtlMinutes());
+        this.maxCacheEntries = federationProperties.oidcMaxCacheEntries();
     }
 
     public OidcDiscovery getDiscovery(String issuerUrl) {
@@ -93,7 +97,7 @@ public class OidcMetadataCache {
             OidcDiscovery discovery = new OidcDiscovery(
                     authEndpoint, tokenEndpoint, jwksUriValue, issuerValue);
             evictExpired(discoveryCache);
-            discoveryCache.put(issuerUrl, new CachedEntry<>(discovery, Instant.now().plus(DISCOVERY_TTL)));
+            discoveryCache.put(issuerUrl, new CachedEntry<>(discovery, Instant.now().plus(discoveryTtl)));
             log.debug("OIDC discovery cached (issuer={})", issuerUrl);
             return discovery;
         } catch (Exception e) {
@@ -120,7 +124,7 @@ public class OidcMetadataCache {
                             .readAllBytes(), StandardCharsets.UTF_8);
             JWKSet jwkSet = JWKSet.parse(jwksBody);
             evictExpired(jwksCache);
-            jwksCache.put(jwksUri, new CachedEntry<>(jwkSet, Instant.now().plus(JWKS_TTL)));
+            jwksCache.put(jwksUri, new CachedEntry<>(jwkSet, Instant.now().plus(jwksTtl)));
             log.debug("JWKS cached (uri={})", jwksUri);
             return jwkSet;
         } catch (Exception e) {
@@ -135,8 +139,8 @@ public class OidcMetadataCache {
             String issuer
     ) {}
 
-    private static <T> void evictExpired(Map<String, CachedEntry<T>> cache) {
-        if (cache.size() > MAX_CACHE_ENTRIES) {
+    private <T> void evictExpired(Map<String, CachedEntry<T>> cache) {
+        if (cache.size() > maxCacheEntries) {
             cache.entrySet().removeIf(e -> e.getValue().isExpired());
         }
     }

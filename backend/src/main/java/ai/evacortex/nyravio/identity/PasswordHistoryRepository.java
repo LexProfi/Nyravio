@@ -15,9 +15,13 @@
 package ai.evacortex.nyravio.identity;
 
 import java.util.List;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface PasswordHistoryRepository extends JpaRepository<PasswordHistory, String> {
 
-    List<PasswordHistory> findTop5ByUserIdOrderByCreatedAtDesc(String userId);
+    @Query("SELECT h FROM PasswordHistory h WHERE h.userId = :userId ORDER BY h.createdAt DESC")
+    List<PasswordHistory> findRecentByUserId(@Param("userId") String userId, Pageable pageable);
 }

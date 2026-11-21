@@ -19,7 +19,10 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "nyravio.federation")
 public record FederationProperties(
         long ssoStateTtlSeconds,
-        String frontendCallbackUrl
+        String frontendCallbackUrl,
+        long oidcDiscoveryTtlMinutes,
+        long oidcJwksTtlMinutes,
+        int oidcMaxCacheEntries
 ) {
     private static final long DEFAULT_SSO_STATE_TTL_SECONDS = 600;
     private static final String DEFAULT_FRONTEND_CALLBACK_URL = "/auth/sso/callback";
@@ -29,5 +32,8 @@ public record FederationProperties(
         if (frontendCallbackUrl == null || frontendCallbackUrl.isBlank()) {
             frontendCallbackUrl = DEFAULT_FRONTEND_CALLBACK_URL;
         }
+        if (oidcDiscoveryTtlMinutes <= 0) oidcDiscoveryTtlMinutes = 60;
+        if (oidcJwksTtlMinutes <= 0) oidcJwksTtlMinutes = 15;
+        if (oidcMaxCacheEntries <= 0) oidcMaxCacheEntries = 50;
     }
 }

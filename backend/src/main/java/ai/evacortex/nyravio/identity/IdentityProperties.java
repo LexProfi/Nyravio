@@ -30,7 +30,12 @@ public record IdentityProperties(
         int passwordHistorySize,
         int passwordResetRateLimitPerHour,
         int maxSessionsPerUser,
-        int authRateLimitPerMinute
+        int authRateLimitPerMinute,
+        int minPasswordLength,
+        int maxPasswordLength,
+        int revocationCacheTtlSeconds,
+        int defaultMultiTenantMaxSessions,
+        int authRateLimitWindowSeconds
 ) {
     public IdentityProperties {
         if (accessTokenSeconds <= 0) accessTokenSeconds = 900;
@@ -48,5 +53,10 @@ public record IdentityProperties(
         if (passwordHistorySize <= 0) passwordHistorySize = 5;
         if (passwordResetRateLimitPerHour <= 0) passwordResetRateLimitPerHour = 3;
         if (authRateLimitPerMinute <= 0) authRateLimitPerMinute = 20;
+        if (minPasswordLength <= 0) minPasswordLength = 8;
+        if (maxPasswordLength <= 0) maxPasswordLength = 1024;
+        if (revocationCacheTtlSeconds <= 0) revocationCacheTtlSeconds = 30;
+        if (defaultMultiTenantMaxSessions <= 0) defaultMultiTenantMaxSessions = 10;
+        if (authRateLimitWindowSeconds <= 0) authRateLimitWindowSeconds = 60;
     }
 }

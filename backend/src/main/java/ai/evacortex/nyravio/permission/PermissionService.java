@@ -37,7 +37,6 @@ import org.springframework.stereotype.Service;
 public class PermissionService {
 
     private static final Logger log = LoggerFactory.getLogger(PermissionService.class);
-    private static final Duration CACHE_TTL = Duration.ofSeconds(30);
 
     private static final Map<Role, Set<Permission>> ROLE_DEFAULTS;
 
@@ -54,14 +53,17 @@ public class PermissionService {
     private final UserRepository userRepository;
     private final GroupMemberRepository groupMemberRepository;
     private final PermissionGrantRepository permissionGrantRepository;
+    private final Duration cacheTtl;
     private final ConcurrentHashMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
 
     public PermissionService(UserRepository userRepository,
                              GroupMemberRepository groupMemberRepository,
-                             PermissionGrantRepository permissionGrantRepository) {
+                             PermissionGrantRepository permissionGrantRepository,
+                             PermissionProperties permissionProperties) {
         this.userRepository = userRepository;
         this.groupMemberRepository = groupMemberRepository;
         this.permissionGrantRepository = permissionGrantRepository;
+        this.cacheTtl = Duration.ofSeconds(permissionProperties.cacheTtlSeconds());
     }
 
     public boolean has(Authentication authentication, String permissionName) {
@@ -88,7 +90,7 @@ public class PermissionService {
             return Collections.unmodifiableSet(entry.permissions);
         }
         Set<Permission> resolved = resolve(tenantId, userId);
-        cache.put(cacheKey, new CacheEntry(resolved, Instant.now()));
+        cache.put(cacheKey, new CacheEntry(resolved, Instant.now().plus(cacheTtl)));
         return Collections.unmodifiableSet(resolved);
     }
 
@@ -140,9 +142,9 @@ public class PermissionService {
         return effective;
     }
 
-    private record CacheEntry(Set<Permission> permissions, Instant loadedAt) {
+    private record CacheEntry(Set<Permission> permissions, Instant expiresAt) {
         boolean isExpired() {
-            return Duration.between(loadedAt, Instant.now()).compareTo(CACHE_TTL) > 0;
+            return Instant.now().isAfter(expiresAt);
         }
     }
 }

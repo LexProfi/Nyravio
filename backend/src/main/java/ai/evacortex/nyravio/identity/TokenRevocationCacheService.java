@@ -26,15 +26,17 @@ import org.springframework.stereotype.Service;
 public class TokenRevocationCacheService {
 
     private static final Logger log = LoggerFactory.getLogger(TokenRevocationCacheService.class);
-    private static final Duration CACHE_TTL = Duration.ofSeconds(30);
 
     private final TokenRevocationRepository repository;
+    private final Duration cacheTtl;
     private volatile Set<String> cachedJtis = Set.of();
     private volatile Instant lastRefresh = Instant.EPOCH;
     private final ReentrantLock refreshLock = new ReentrantLock();
 
-    public TokenRevocationCacheService(TokenRevocationRepository repository) {
+    public TokenRevocationCacheService(TokenRevocationRepository repository,
+                                       IdentityProperties properties) {
         this.repository = repository;
+        this.cacheTtl = Duration.ofSeconds(properties.revocationCacheTtlSeconds());
     }
 
     public boolean isRevoked(String jti) {
@@ -44,10 +46,10 @@ public class TokenRevocationCacheService {
 
     private void refreshIfStale() {
         Instant now = Instant.now();
-        if (Duration.between(lastRefresh, now).compareTo(CACHE_TTL) > 0) {
+        if (Duration.between(lastRefresh, now).compareTo(cacheTtl) > 0) {
             refreshLock.lock();
             try {
-                if (Duration.between(lastRefresh, Instant.now()).compareTo(CACHE_TTL) > 0) {
+                if (Duration.between(lastRefresh, Instant.now()).compareTo(cacheTtl) > 0) {
                     try {
                         cachedJtis = Set.copyOf(repository.findActiveJtis(Instant.now()));
                         lastRefresh = Instant.now();

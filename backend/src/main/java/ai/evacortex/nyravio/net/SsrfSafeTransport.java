@@ -51,36 +51,19 @@ import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
-/**
- * SSRF-safe outbound HTTP transport backed by Apache HC5 with a custom
- * {@link ValidatingDnsResolver}. Every DNS resolution performed by this
- * transport is validated against prohibited network ranges at the moment
- * of resolution — the same resolution used to open the TCP connection.
- * This eliminates the TOCTOU gap present when a URL is validated via
- * {@link OutboundEndpointValidator} and then passed to a JDK HttpClient
- * that re-resolves DNS independently.
- *
- * <p>All outbound HTTP adapters that call admin-configurable or
- * user-influenced URLs should use this transport instead of building
- * their own {@link java.net.http.HttpClient}.
- *
- * <p>The transport accepts JDK {@link HttpRequest} objects and returns
- * JDK {@link HttpResponse} objects, minimizing call-site changes.
- */
 @Component
 public class SsrfSafeTransport implements AutoCloseable {
-
-    private static final int MAX_CONN_TOTAL = 64;
-    private static final int MAX_CONN_PER_ROUTE = 16;
-    private static final Timeout DEFAULT_CONNECT_TIMEOUT = Timeout.ofSeconds(10);
-    private static final Timeout DEFAULT_SOCKET_TIMEOUT = Timeout.ofSeconds(120);
 
     private final CloseableHttpClient strictClient;
     private final CloseableHttpClient permissiveClient;
 
+    public SsrfSafeTransport(TransportProperties properties) {
+        this.strictClient = buildClient(false, properties);
+        this.permissiveClient = buildClient(true, properties);
+    }
+
     public SsrfSafeTransport() {
-        this.strictClient = buildClient(false);
-        this.permissiveClient = buildClient(true);
+        this(new TransportProperties(0, 0, 0, 0));
     }
 
     /**
@@ -262,17 +245,17 @@ public class SsrfSafeTransport implements AutoCloseable {
         return hcRequest;
     }
 
-    private static CloseableHttpClient buildClient(
-            boolean allowPrivateNetworks) {
+    private static CloseableHttpClient buildClient(boolean allowPrivateNetworks,
+                                                    TransportProperties props) {
         var resolver = new ValidatingDnsResolver(allowPrivateNetworks);
         var manager = PoolingHttpClientConnectionManagerBuilder.create()
                 .setDnsResolver(resolver)
-                .setMaxConnTotal(MAX_CONN_TOTAL)
-                .setMaxConnPerRoute(MAX_CONN_PER_ROUTE)
+                .setMaxConnTotal(props.maxConnectionsTotal())
+                .setMaxConnPerRoute(props.maxConnectionsPerRoute())
                 .setDefaultConnectionConfig(ConnectionConfig.custom()
-                        .setConnectTimeout(DEFAULT_CONNECT_TIMEOUT).build())
+                        .setConnectTimeout(Timeout.ofSeconds(props.defaultConnectTimeoutSeconds())).build())
                 .setDefaultSocketConfig(SocketConfig.custom()
-                        .setSoTimeout(DEFAULT_SOCKET_TIMEOUT).build())
+                        .setSoTimeout(Timeout.ofSeconds(props.defaultSocketTimeoutSeconds())).build())
                 .build();
         return HttpClients.custom()
                 .setConnectionManager(manager)

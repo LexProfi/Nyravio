@@ -48,16 +48,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ManagedConversationHistoryService {
 
-    private static final int MAX_HISTORY_MESSAGES = 1000;
-
-    /**
-     * Hard upper bound for the full-timeline load used by historical branch
-     * operations. Protects against pathological conversations consuming
-     * unbounded memory. If a thread exceeds this, the branch request is
-     * rejected gracefully.
-     */
-    private static final int MAX_BRANCH_LOAD = 5000;
-
     private final ThreadService threadService;
     private final MessageRepository messageRepository;
     private final ThreadRepository threadRepository;
@@ -65,16 +55,16 @@ public class ManagedConversationHistoryService {
     private final MessageService messageService;
     private final FileUploadRepository fileUploads;
     private final MessageAttachmentRepository messageAttachments;
+    private final int maxHistoryMessages;
+    private final int maxBranchLoad;
 
     private static final Duration ABANDONED_REQUEST_AGE = Duration.ofHours(1);
 
-    /** Retained for focused unit tests of legacy history restoration. */
     public ManagedConversationHistoryService(ThreadService threadService,
                                              MessageRepository messageRepository) {
         this(threadService, messageRepository, null, null, null, null, null);
     }
 
-    /** Constructor retained for unit tests with no attachments. */
     public ManagedConversationHistoryService(ThreadService threadService,
                                              MessageRepository messageRepository,
                                              ThreadRepository threadRepository,
@@ -91,7 +81,8 @@ public class ManagedConversationHistoryService {
                                              ChatTurnRequestRepository operations,
                                              MessageService messageService,
                                              FileUploadRepository fileUploads,
-                                             MessageAttachmentRepository messageAttachments) {
+                                             MessageAttachmentRepository messageAttachments,
+                                             CompletionProperties completionProperties) {
         this.threadService = threadService;
         this.messageRepository = messageRepository;
         this.threadRepository = threadRepository;
@@ -99,6 +90,26 @@ public class ManagedConversationHistoryService {
         this.messageService = messageService;
         this.fileUploads = fileUploads;
         this.messageAttachments = messageAttachments;
+        this.maxHistoryMessages = completionProperties.maxHistoryMessages();
+        this.maxBranchLoad = completionProperties.maxBranchLoad();
+    }
+
+    ManagedConversationHistoryService(ThreadService threadService,
+                                      MessageRepository messageRepository,
+                                      ThreadRepository threadRepository,
+                                      ChatTurnRequestRepository operations,
+                                      MessageService messageService,
+                                      FileUploadRepository fileUploads,
+                                      MessageAttachmentRepository messageAttachments) {
+        this.threadService = threadService;
+        this.messageRepository = messageRepository;
+        this.threadRepository = threadRepository;
+        this.operations = operations;
+        this.messageService = messageService;
+        this.fileUploads = fileUploads;
+        this.messageAttachments = messageAttachments;
+        this.maxHistoryMessages = 1000;
+        this.maxBranchLoad = 5000;
     }
 
     public record PreparedTurn(List<MessageEntry> messages, String userMessageId,
@@ -164,7 +175,7 @@ public class ManagedConversationHistoryService {
             // The normal hot path must not load an unbounded full transcript.
             var newest = messageRepository
                     .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
-                            threadId, PageRequest.of(0, MAX_HISTORY_MESSAGES));
+                            threadId, PageRequest.of(0, maxHistoryMessages));
             live = new ArrayList<>(newest.getContent());
             Collections.reverse(live);
             partialRecentWindow = newest.hasNext();
@@ -174,7 +185,7 @@ public class ManagedConversationHistoryService {
             // pathological conversations from consuming unbounded memory.
             var fullPage = messageRepository
                     .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
-                            threadId, PageRequest.of(0, MAX_BRANCH_LOAD));
+                            threadId, PageRequest.of(0, maxBranchLoad));
             live = new ArrayList<>(fullPage.getContent());
         }
         String actualHead = live.isEmpty() ? null : live.getLast().getId();
@@ -301,7 +312,7 @@ public class ManagedConversationHistoryService {
         thread.setUpdatedAt(Instant.now());
         threadRepository.save(thread);
         List<MessageEntry> result = new ArrayList<>();
-        int start = Math.max(0, live.size() - MAX_HISTORY_MESSAGES);
+        int start = Math.max(0, live.size() - maxHistoryMessages);
         // Never start the window inside a tool exchange.
         if (partialRecentWindow || start > 0) {
             // An already-paged 1000-message slice may begin halfway through
@@ -459,7 +470,7 @@ public class ManagedConversationHistoryService {
 
         var page = messageRepository
                 .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
-                        threadId, PageRequest.of(0, MAX_HISTORY_MESSAGES));
+                        threadId, PageRequest.of(0, maxHistoryMessages));
         List<ChatMessage> persisted = new ArrayList<>(page.getContent());
         Collections.reverse(persisted);
 
@@ -516,7 +527,7 @@ public class ManagedConversationHistoryService {
         threadService.getThread(threadId, tenantId, userId);
         var page = messageRepository
                 .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
-                        threadId, PageRequest.of(0, MAX_HISTORY_MESSAGES));
+                        threadId, PageRequest.of(0, maxHistoryMessages));
         List<ChatMessage> stored = new ArrayList<>(page.getContent());
         Collections.reverse(stored);
 

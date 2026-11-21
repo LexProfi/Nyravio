@@ -40,13 +40,16 @@ public class SecurityConfig {
     private final TokenService tokenService;
     private final TokenRevocationCacheService revocationCache;
     private final ApiKeyService apiKeyService;
+    private final SecurityHeaderProperties headerProperties;
 
     public SecurityConfig(TokenService tokenService,
                           TokenRevocationCacheService revocationCache,
-                          ApiKeyService apiKeyService) {
+                          ApiKeyService apiKeyService,
+                          SecurityHeaderProperties headerProperties) {
         this.tokenService = tokenService;
         this.revocationCache = revocationCache;
         this.apiKeyService = apiKeyService;
+        this.headerProperties = headerProperties;
     }
 
     @Bean
@@ -63,17 +66,7 @@ public class SecurityConfig {
                                 ReferrerPolicyHeaderWriter.ReferrerPolicy
                                         .STRICT_ORIGIN_WHEN_CROSS_ORIGIN))
                         .contentSecurityPolicy(csp -> csp.policyDirectives(
-                                "default-src 'self'; "
-                                + "script-src 'self' 'wasm-unsafe-eval'; "
-                                + "style-src 'self' 'unsafe-inline'; "
-                                + "img-src 'self' blob: data: https:; "
-                                + "font-src 'self'; "
-                                + "connect-src 'self'; "
-                                + "worker-src 'self'; "
-                                + "object-src 'none'; "
-                                + "frame-ancestors 'none'; "
-                                + "base-uri 'self'; "
-                                + "form-action 'self'")))
+                                headerProperties.contentSecurityPolicy())))
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((request, response, authException) ->

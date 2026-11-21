@@ -50,9 +50,6 @@ import reactor.core.scheduler.Schedulers;
 public class CompletionService {
 
     private static final Logger log = LoggerFactory.getLogger(CompletionService.class);
-    private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(5);
-    private static final Duration DEFAULT_READ_TIMEOUT = Duration.ofSeconds(120);
-    private static final long MAX_STREAMING_RESPONSE_BYTES = 50_000_000L; // 50 MB
 
     private final ProviderCatalogueService catalogueService;
     private final LlmRouter router;
@@ -67,6 +64,7 @@ public class CompletionService {
     private final OutboundEndpointValidator endpointValidator;
     private final SsrfSafeTransport transport;
     private final HttpClient httpClient;
+    private final CompletionProperties completionProperties;
 
     @Autowired
     public CompletionService(ProviderCatalogueService catalogueService,
@@ -80,7 +78,8 @@ public class CompletionService {
                              ModelRepository modelRepository,
                              ModelService modelService,
                              OutboundEndpointValidator endpointValidator,
-                             SsrfSafeTransport transport) {
+                             SsrfSafeTransport transport,
+                             CompletionProperties completionProperties) {
         this.catalogueService = catalogueService;
         this.router = router;
         this.adapters = adapterList != null
@@ -96,15 +95,15 @@ public class CompletionService {
         this.modelService = modelService;
         this.endpointValidator = endpointValidator;
         this.transport = transport;
+        this.completionProperties = completionProperties;
         this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
+                .connectTimeout(Duration.ofSeconds(completionProperties.defaultConnectTimeoutSeconds()))
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
         log.info("CompletionService initialized with {} adapter(s): {}",
                 adapters.size(), adapters.keySet());
     }
 
-    // Kept for legacy manually-instantiated tests and callers.
     public CompletionService(ProviderCatalogueService catalogueService,
                              LlmRouter router,
                              List<LlmAdapter> adapterList,
@@ -116,9 +115,9 @@ public class CompletionService {
                              ModelRepository modelRepository) {
         this(catalogueService, router, adapterList, authenticator,
                 pipeline, orchestrator, agentOrchestrator, agentConfig,
-                modelRepository, null, null, null,
+                modelRepository, null, null, null, null,
                 HttpClient.newBuilder()
-                        .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
+                        .connectTimeout(Duration.ofSeconds(5))
                         .followRedirects(HttpClient.Redirect.NEVER)
                         .build());
     }
@@ -135,7 +134,7 @@ public class CompletionService {
                       HttpClient httpClient) {
         this(catalogueService, router, adapterList, authenticator,
                 pipeline, orchestrator, agentOrchestrator, agentConfig,
-                modelRepository, null, null, null, httpClient);
+                modelRepository, null, null, null, null, httpClient);
     }
 
     CompletionService(ProviderCatalogueService catalogueService,
@@ -150,6 +149,7 @@ public class CompletionService {
                       ModelService modelService,
                       OutboundEndpointValidator endpointValidator,
                       SsrfSafeTransport transport,
+                      CompletionProperties completionProperties,
                       HttpClient httpClient) {
         this.catalogueService = catalogueService;
         this.router = router;
@@ -166,6 +166,8 @@ public class CompletionService {
         this.modelService = modelService;
         this.endpointValidator = endpointValidator;
         this.transport = transport;
+        this.completionProperties = completionProperties != null
+                ? completionProperties : new CompletionProperties(0, 0, 0, 0, 0);
         this.httpClient = httpClient;
         log.info("CompletionService initialized with {} adapter(s): {}",
                 adapters.size(), adapters.keySet());
@@ -274,7 +276,7 @@ public class CompletionService {
                 }
 
                 InputStream responseBody = BoundedBodyHandler.bounded(
-                        response.body(), MAX_STREAMING_RESPONSE_BYTES);
+                        response.body(), completionProperties.maxStreamingResponseBytes());
                 return adapter.translateStream(route, responseBody)
                         .doFinally(signal -> closeQuietly(responseBody));
             } catch (IllegalStateException e) {
@@ -484,13 +486,13 @@ public class CompletionService {
         }
     }
 
-    private static Duration resolveReadTimeout(ProviderConnection connection) {
+    private Duration resolveReadTimeout(ProviderConnection connection) {
         ConnectionTimeouts timeouts = connection.timeouts();
         if (timeouts != null && timeouts.readSeconds() != null
                 && timeouts.readSeconds() > 0) {
             return Duration.ofSeconds(timeouts.readSeconds());
         }
-        return DEFAULT_READ_TIMEOUT;
+        return Duration.ofSeconds(completionProperties.defaultReadTimeoutSeconds());
     }
 
     private static void closeQuietly(InputStream stream) {

@@ -42,29 +42,31 @@ public class ProviderCatalogueService {
             LoggerFactory.getLogger(ProviderCatalogueService.class);
 
     private static final String CONFIG_KEY = "llm.provider.catalogue";
-    private static final long CACHE_TTL_SECONDS = 300;
 
     private final AdminConfigService adminConfigService;
     private final ObjectMapper objectMapper;
     private final OutboundEndpointValidator endpointValidator;
     private final AdminConfigEncryption encryption;
+    private final long cacheTtlSeconds;
     private final ConcurrentHashMap<String, CachedCatalogue> catalogueCache =
             new ConcurrentHashMap<>();
 
-    private record CachedCatalogue(List<ProviderConnection> connections, Instant createdAt) {
+    private record CachedCatalogue(List<ProviderConnection> connections, Instant expiresAt) {
         boolean isExpired() {
-            return Instant.now().isAfter(createdAt.plusSeconds(CACHE_TTL_SECONDS));
+            return Instant.now().isAfter(expiresAt);
         }
     }
 
     public ProviderCatalogueService(AdminConfigService adminConfigService,
                                     ObjectMapper objectMapper,
                                     OutboundEndpointValidator endpointValidator,
-                                    AdminConfigEncryption encryption) {
+                                    AdminConfigEncryption encryption,
+                                    ProviderCatalogueProperties catalogueProperties) {
         this.adminConfigService = adminConfigService;
         this.objectMapper = objectMapper;
         this.endpointValidator = endpointValidator;
         this.encryption = encryption;
+        this.cacheTtlSeconds = catalogueProperties.cacheTtlSeconds();
     }
 
     @Transactional(readOnly = true)
@@ -96,7 +98,7 @@ public class ProviderCatalogueService {
                 })
                 .toList();
         if (tenantId != null) {
-            catalogueCache.put(tenantId, new CachedCatalogue(result, Instant.now()));
+            catalogueCache.put(tenantId, new CachedCatalogue(result, Instant.now().plusSeconds(cacheTtlSeconds)));
         }
         return result;
     }

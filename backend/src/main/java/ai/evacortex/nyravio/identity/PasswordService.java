@@ -27,17 +27,18 @@ import org.springframework.stereotype.Service;
 @Service
 public class PasswordService {
 
-    private static final int MIN_LENGTH = 8;
-    private static final int MAX_LENGTH = 1024;
-
     private static final Set<String> COMMON_PASSWORDS = loadCommonPasswords();
 
     private final BCryptPasswordEncoder encoder;
     private final String dummyHash;
+    private final int minLength;
+    private final int maxLength;
 
     public PasswordService(IdentityProperties properties) {
         this.encoder = new BCryptPasswordEncoder(properties.bcryptStrength());
         this.dummyHash = encoder.encode("dummy-password-for-timing-safety");
+        this.minLength = properties.minPasswordLength();
+        this.maxLength = properties.maxPasswordLength();
     }
 
     public String hash(String rawPassword) {
@@ -54,11 +55,11 @@ public class PasswordService {
     }
 
     void validatePolicy(String password) {
-        if (password == null || password.length() < MIN_LENGTH) {
-            throw new PasswordPolicyException("Password must be at least " + MIN_LENGTH + " characters");
+        if (password == null || password.length() < minLength) {
+            throw new PasswordPolicyException("Password must be at least " + minLength + " characters");
         }
-        if (password.length() > MAX_LENGTH) {
-            throw new PasswordPolicyException("Password must not exceed " + MAX_LENGTH + " characters");
+        if (password.length() > maxLength) {
+            throw new PasswordPolicyException("Password must not exceed " + maxLength + " characters");
         }
         boolean hasLetter = false;
         boolean hasDigit = false;

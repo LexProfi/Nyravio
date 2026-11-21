@@ -44,7 +44,7 @@ public class AuthRateLimiter {
 
     public AuthRateLimiter(IdentityProperties properties) {
         this.maxRequests = properties.authRateLimitPerMinute();
-        this.windowMillis = Duration.ofSeconds(DEFAULT_WINDOW_SECONDS).toMillis();
+        this.windowMillis = Duration.ofSeconds(properties.authRateLimitWindowSeconds()).toMillis();
     }
 
     /**

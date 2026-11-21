@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Locale;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -139,7 +140,7 @@ public class PasswordResetService {
 
     private void checkPasswordHistory(String userId, String newPassword) {
         List<PasswordHistory> recent = passwordHistoryRepository
-                .findTop5ByUserIdOrderByCreatedAtDesc(userId);
+                .findRecentByUserId(userId, PageRequest.of(0, properties.passwordHistorySize()));
 
         for (PasswordHistory entry : recent) {
             if (passwordService.verify(newPassword, entry.getPasswordHash())) {

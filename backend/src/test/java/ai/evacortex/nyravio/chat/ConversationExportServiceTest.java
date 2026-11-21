@@ -39,7 +39,8 @@ class ConversationExportServiceTest {
 
     @BeforeEach
     void setUp() {
-        exportService = new ConversationExportService(messageRepository);
+        exportService = new ConversationExportService(messageRepository,
+                new ChatProperties(0, 0, 0, 0, false, 0, 0, 0));
     }
 
     private ChatThread makeThread(String title, String modelId) {

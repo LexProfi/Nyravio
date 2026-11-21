@@ -26,7 +26,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class SessionService {
 
     private static final Logger log = LoggerFactory.getLogger(SessionService.class);
-    private static final int DEFAULT_MULTI_TENANT_MAX = 10;
 
     private final SessionRepository sessionRepository;
     private final TokenRevocationRepository revocationRepository;
@@ -162,7 +161,7 @@ public class SessionService {
             return configured;
         }
         if (configured == 0) {
-            return DEFAULT_MULTI_TENANT_MAX;
+            return properties.defaultMultiTenantMaxSessions();
         }
         return -1;
     }

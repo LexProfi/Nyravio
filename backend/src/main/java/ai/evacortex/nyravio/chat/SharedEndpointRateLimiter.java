@@ -19,6 +19,7 @@ import java.time.Duration;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -41,6 +42,11 @@ class SharedEndpointRateLimiter {
     private final long windowMillis;
     private final ConcurrentHashMap<String, WindowCounter> counters =
             new ConcurrentHashMap<>();
+
+    @Autowired
+    SharedEndpointRateLimiter(ChatProperties properties) {
+        this(properties.sharedRateLimitMaxRequests(), properties.sharedRateLimitWindowSeconds());
+    }
 
     SharedEndpointRateLimiter() {
         this(DEFAULT_MAX_REQUESTS, DEFAULT_WINDOW_SECONDS);

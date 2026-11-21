@@ -22,7 +22,10 @@ public record ChatProperties(
         int maxFeedbackCommentLength,
         int maxEditContentLength,
         int maxBatchSize,
-        boolean shareEnabled
+        boolean shareEnabled,
+        int sharedRateLimitMaxRequests,
+        int sharedRateLimitWindowSeconds,
+        int maxExportMessages
 ) {
 
     static final int DEFAULT_MAX_REACTIONS = 20;
@@ -42,6 +45,15 @@ public record ChatProperties(
         }
         if (maxBatchSize <= 0) {
             maxBatchSize = DEFAULT_MAX_BATCH_SIZE;
+        }
+        if (sharedRateLimitMaxRequests <= 0) {
+            sharedRateLimitMaxRequests = 60;
+        }
+        if (sharedRateLimitWindowSeconds <= 0) {
+            sharedRateLimitWindowSeconds = 60;
+        }
+        if (maxExportMessages <= 0) {
+            maxExportMessages = 10_000;
         }
     }
 }
