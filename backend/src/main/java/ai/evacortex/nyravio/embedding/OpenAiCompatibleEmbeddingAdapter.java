@@ -75,6 +75,21 @@ final class OpenAiCompatibleEmbeddingAdapter implements EmbeddingAdapter {
         this.maxRetries = maxRetries;
     }
 
+    OpenAiCompatibleEmbeddingAdapter(String baseUrl, String model, int dimensions,
+                                     int timeoutSeconds, int maxRetries,
+                                     ObjectMapper objectMapper,
+                                     RestClient safeRestClient) {
+        this.restClient = safeRestClient.mutate()
+                .baseUrl(baseUrl)
+                .defaultHeader("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                .defaultHeader("Accept", MediaType.APPLICATION_JSON_VALUE)
+                .build();
+        this.objectMapper = objectMapper;
+        this.model = model;
+        this.dimensions = dimensions;
+        this.maxRetries = maxRetries;
+    }
+
     @Override
     public float[] encode(String text) {
         List<float[]> results = encodeBatch(List.of(text));

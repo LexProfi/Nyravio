@@ -37,6 +37,7 @@
 	import AriaAnnouncer from '#lib/components/AriaAnnouncer.svelte';
 	import AgentTaskProgress from '#lib/components/AgentTaskProgress.svelte';
 	import StreamingWaitIndicator from '#lib/components/StreamingWaitIndicator.svelte';
+	import Spinner from '#lib/components/Spinner.svelte';
 	import ArtifactCanvas from '#lib/components/artifact/ArtifactCanvas.svelte';
 	import ArtifactDivider from '#lib/components/artifact/ArtifactDivider.svelte';
 	import { corpusStore } from '#lib/corpus/store.svelte.ts';
@@ -575,6 +576,24 @@
 				<div class="message-area">
 					<div class="message-list" bind:this={messageContainer} role="log" aria-live="polite">
 						<div class="content-column">
+							{#if chatStore.activeThreadId && chatStore.hasMoreMessagesFor(chatStore.activeThreadId)}
+								<div class="load-older-messages">
+									<button
+										type="button"
+										class="load-older-btn"
+										disabled={chatStore.isLoadingMessages}
+										onclick={() =>
+											chatStore.activeThreadId &&
+											chatStore.loadOlderMessages(chatStore.activeThreadId)}
+									>
+										{#if chatStore.isLoadingMessages}
+											<Spinner size="sm" />
+										{:else}
+											Load earlier messages
+										{/if}
+									</button>
+								</div>
+							{/if}
 							{#if chatStore.messages.length === 0 && !chatStore.isStreaming}
 								<div class="empty-state">Send a message to start the conversation</div>
 							{/if}
@@ -903,6 +922,38 @@
 		color: var(--color-text-tertiary);
 		font-size: var(--font-size-sm);
 		padding: var(--space-8);
+	}
+
+	.load-older-messages {
+		display: flex;
+		justify-content: center;
+		padding: var(--space-4) 0;
+	}
+
+	.load-older-btn {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-1_5) var(--space-4);
+		font-size: var(--font-size-xs);
+		color: var(--color-text-secondary);
+		background: var(--color-surface-elevated);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-full);
+		cursor: pointer;
+		transition:
+			color var(--duration-fast) var(--ease-out),
+			background-color var(--duration-fast) var(--ease-out);
+	}
+
+	.load-older-btn:hover:not(:disabled) {
+		color: var(--color-text-primary);
+		background: var(--color-state-hover-bg);
+	}
+
+	.load-older-btn:disabled {
+		cursor: default;
+		opacity: 0.6;
 	}
 
 	.scroll-sentinel {

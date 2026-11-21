@@ -15,14 +15,21 @@
 package ai.evacortex.nyravio.embedding;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.admin.AdminConfigEntry;
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
+import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import ai.evacortex.nyravio.startup.ExternalServiceUrlProperties;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
+import org.springframework.web.client.RestClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -35,6 +42,7 @@ class EmbeddingAdapterResolverTest {
     private static final String TENANT_ID = "test-tenant";
 
     @Mock private AdminConfigRepository adminConfigRepository;
+    @Mock private SsrfSafeTransport transport;
 
     private final OutboundEndpointValidator endpointValidator =
             new OutboundEndpointValidator();
@@ -43,6 +51,15 @@ class EmbeddingAdapterResolverTest {
 
     @BeforeEach
     void setUp() {
+        RestClient mockRestClient = mock(RestClient.class);
+        RestClient.Builder mockBuilder = mock(RestClient.Builder.class);
+        lenient().when(mockRestClient.mutate()).thenReturn(mockBuilder);
+        lenient().when(mockBuilder.baseUrl(anyString())).thenReturn(mockBuilder);
+        lenient().when(mockBuilder.defaultHeader(anyString(), any(String[].class)))
+                .thenReturn(mockBuilder);
+        lenient().when(mockBuilder.build()).thenReturn(mock(RestClient.class));
+        lenient().when(transport.newRestClient(anyBoolean()))
+                .thenReturn(mockRestClient);
         ExternalServiceUrlProperties serviceUrls =
                 new ExternalServiceUrlProperties(null, null, null,
                         "http://embedding:8080", null, true);
@@ -50,7 +67,7 @@ class EmbeddingAdapterResolverTest {
                 1536, "text-embedding-3-small", 60, 2, 100, 300);
         resolver = new EmbeddingAdapterResolver(
                 adminConfigRepository, serviceUrls, props, new ObjectMapper(),
-                endpointValidator);
+                endpointValidator, transport);
     }
 
     @Test
@@ -84,7 +101,7 @@ class EmbeddingAdapterResolverTest {
                 1536, "text-embedding-3-small", 60, 2, 100, 300);
         EmbeddingAdapterResolver noUrlResolver = new EmbeddingAdapterResolver(
                 adminConfigRepository, noUrls, props, new ObjectMapper(),
-                endpointValidator);
+                endpointValidator, transport);
 
         when(adminConfigRepository.findByTenantIdAndConfigKey(
                 TENANT_ID, EmbeddingAdapterResolver.CONFIG_KEY))
@@ -107,7 +124,7 @@ class EmbeddingAdapterResolverTest {
                 1536, "text-embedding-3-small", 60, 2, 100, 300);
         EmbeddingAdapterResolver noUrlResolver = new EmbeddingAdapterResolver(
                 adminConfigRepository, noUrls, props, new ObjectMapper(),
-                endpointValidator);
+                endpointValidator, transport);
         assertThat(noUrlResolver.isConfigured()).isFalse();
     }
 

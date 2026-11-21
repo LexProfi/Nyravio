@@ -19,8 +19,10 @@ import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.chat.ThreadRepository;
+import ai.evacortex.nyravio.corpus.CorpusRepository;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.UserRepository;
+import ai.evacortex.nyravio.memory.UserFactRepository;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,17 +44,23 @@ public class ProjectService {
     private final ProjectMemberRepository memberRepository;
     private final UserRepository userRepository;
     private final ThreadRepository threadRepository;
+    private final CorpusRepository corpusRepository;
+    private final UserFactRepository userFactRepository;
     private final AuditService auditService;
 
     public ProjectService(ProjectRepository projectRepository,
                           ProjectMemberRepository memberRepository,
                           UserRepository userRepository,
                           ThreadRepository threadRepository,
+                          CorpusRepository corpusRepository,
+                          UserFactRepository userFactRepository,
                           AuditService auditService) {
         this.projectRepository = projectRepository;
         this.memberRepository = memberRepository;
         this.userRepository = userRepository;
         this.threadRepository = threadRepository;
+        this.corpusRepository = corpusRepository;
+        this.userFactRepository = userFactRepository;
         this.auditService = auditService;
     }
 
@@ -140,6 +148,8 @@ public class ProjectService {
         Project project = requireProject(id, tenantId);
         requireAdmin(role);
         threadRepository.clearProjectId(id);
+        corpusRepository.reclaimProjectCorpora(id);
+        userFactRepository.clearProjectId(id);
         memberRepository.deleteAllByProjectId(id);
         projectRepository.delete(project);
         log.info("Project hard-deleted: id={}, tenant={}, actor={}", id, tenantId, actorId);

@@ -14,11 +14,10 @@
  */
 package ai.evacortex.nyravio.websearch;
 
-import ai.evacortex.nyravio.net.BoundedBodyHandler;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
+import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import java.net.URI;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -44,24 +43,22 @@ public class SearxngSearchAdapter implements WebSearchProviderAdapter {
             Duration.ofSeconds(5);
 
     private final ObjectMapper objectMapper;
-    private final HttpClient httpClient;
+    private final SsrfSafeTransport transport;
     private final OutboundEndpointValidator endpointValidator;
 
     @Autowired
     public SearxngSearchAdapter(ObjectMapper objectMapper,
-                                OutboundEndpointValidator endpointValidator) {
+                                OutboundEndpointValidator endpointValidator,
+                                SsrfSafeTransport transport) {
         this.objectMapper = objectMapper;
         this.endpointValidator = endpointValidator;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
+        this.transport = transport;
     }
 
-    SearxngSearchAdapter(ObjectMapper objectMapper, HttpClient httpClient,
+    SearxngSearchAdapter(ObjectMapper objectMapper, SsrfSafeTransport transport,
                          OutboundEndpointValidator endpointValidator) {
         this.objectMapper = objectMapper;
-        this.httpClient = httpClient;
+        this.transport = transport;
         this.endpointValidator = endpointValidator;
     }
 
@@ -93,8 +90,10 @@ public class SearxngSearchAdapter implements WebSearchProviderAdapter {
                     .GET()
                     .build();
 
-            HttpResponse<String> response = httpClient.send(
-                    httpRequest, BoundedBodyHandler.ofString(2_097_152));
+            HttpResponse<String> response = transport.sendBounded(
+                    httpRequest,
+                    Duration.ofSeconds(request.timeoutSeconds()),
+                    2_097_152);
 
             if (response.statusCode() >= 400) {
                 log.warn("SearXNG returned HTTP {}", response.statusCode());
@@ -104,10 +103,6 @@ public class SearxngSearchAdapter implements WebSearchProviderAdapter {
             return parseResponse(
                     response.body(), request.maxResults(),
                     request.maxContentLength());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            log.warn("SearXNG search interrupted");
-            return List.of();
         } catch (Exception e) {
             log.warn("SearXNG search failed: {}", e.getMessage());
             return List.of();

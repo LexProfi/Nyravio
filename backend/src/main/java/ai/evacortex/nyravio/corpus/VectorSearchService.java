@@ -104,7 +104,6 @@ public class VectorSearchService {
      * @param maxResults  maximum number of results (capped at 50)
      * @return ranked search results, or empty if embedding is not configured
      */
-    @Transactional(readOnly = true)
     public List<VectorSearchResult> search(String tenantId, String userId,
                                            String query, String corpusId,
                                            int maxResults) {
@@ -127,7 +126,6 @@ public class VectorSearchService {
      * @param maxResults  maximum number of results (capped at 50)
      * @return ranked search results, or empty if embedding is not configured
      */
-    @Transactional(readOnly = true)
     public List<VectorSearchResult> search(String tenantId, String userId,
                                            String projectId, String query,
                                            String corpusId, int maxResults) {

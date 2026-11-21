@@ -279,8 +279,9 @@ class CorpusServiceTest {
                 .thenReturn(Optional.of(parseJob));
         when(ingestJobRepository.findByFileId("file-1"))
                 .thenReturn(Optional.of(ingestJob));
-        when(fileUploadRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(parseJobRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(fileUploadRepository.resetIngestionStatusForReingestion("file-1", TENANT_ID))
+                .thenReturn(1);
 
         service.reingestFile(TENANT_ID, USER_ID, Role.USER,
                 corpus.getId(), "file-1");
@@ -288,6 +289,7 @@ class CorpusServiceTest {
         verify(documentChunkRepository).deleteAllByFileId("file-1", TENANT_ID);
         verify(vectorIndex).afterFileChunksDeleted("file-1");
         verify(ingestJobRepository).delete(ingestJob);
+        verify(fileUploadRepository).resetIngestionStatusForReingestion("file-1", TENANT_ID);
         verify(auditService).record(any(AuditEntry.class));
     }
 

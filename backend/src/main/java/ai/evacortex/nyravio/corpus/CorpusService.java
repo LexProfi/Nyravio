@@ -447,8 +447,7 @@ public class CorpusService {
             parseJobRepository.save(parseJob);
         });
 
-        file.advanceIngestionStatus(FileIngestionStatus.UPLOADED);
-        fileUploadRepository.save(file);
+        fileUploadRepository.resetIngestionStatusForReingestion(fileId, tenantId);
 
         ensureParseJob(tenantId, fileId);
 

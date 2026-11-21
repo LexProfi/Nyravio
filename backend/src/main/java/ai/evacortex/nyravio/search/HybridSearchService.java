@@ -110,7 +110,6 @@ public class HybridSearchService implements DisposableBean {
         }
     }
 
-    @Transactional(readOnly = true)
     public List<ConversationSearchResult> searchConversations(String tenantId,
                                                               String userId,
                                                               String query,

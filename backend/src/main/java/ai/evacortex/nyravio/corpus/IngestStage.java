@@ -137,11 +137,13 @@ class IngestStage {
             return true;
         }
         if (parseState.status() != JobStatus.COMPLETED) {
-            tx.executeWithoutResult(s -> {
-                job.deferToPending();
-                ingestJobRepository.save(job);
-            });
-            log.debug("Ingest deferred — parse not yet complete: fileId={}", job.getFileId());
+            int deferred = ingestJobRepository.deferIfInProgress(
+                    job.getId(), job.getGeneration());
+            if (deferred == 0) {
+                log.debug("Ingest defer skipped — job no longer in progress: jobId={}", job.getId());
+            } else {
+                log.debug("Ingest deferred — parse not yet complete: fileId={}", job.getFileId());
+            }
             return false;
         }
 

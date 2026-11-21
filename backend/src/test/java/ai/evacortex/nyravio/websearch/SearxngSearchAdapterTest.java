@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.websearch;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
@@ -24,9 +25,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
-import java.net.http.HttpClient;
+import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,7 +42,7 @@ import tools.jackson.databind.ObjectMapper;
 class SearxngSearchAdapterTest {
 
     @Mock
-    private HttpClient httpClient;
+    private SsrfSafeTransport transport;
 
     @Mock
     private OutboundEndpointValidator endpointValidator;
@@ -51,7 +53,7 @@ class SearxngSearchAdapterTest {
     @BeforeEach
     void setUp() {
         lenient().when(endpointValidator.isSafe(anyString())).thenReturn(true);
-        adapter = new SearxngSearchAdapter(objectMapper, httpClient,
+        adapter = new SearxngSearchAdapter(objectMapper, transport,
                 endpointValidator);
     }
 
@@ -71,7 +73,7 @@ class SearxngSearchAdapterTest {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn(responseBody);
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt());
 
         WebSearchRequest request = new WebSearchRequest(
                 "test query", 5, "", "http://searxng.local", 10, 300);
@@ -88,7 +90,7 @@ class SearxngSearchAdapterTest {
     void httpErrorReturnsEmptyList() throws Exception {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(500);
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt());
 
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "", "http://searxng.local", 10, 300);
@@ -104,7 +106,7 @@ class SearxngSearchAdapterTest {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn("{}");
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt());
 
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "", "http://searxng.local", 10, 300);
@@ -130,7 +132,7 @@ class SearxngSearchAdapterTest {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn("{\"results\":[]}");
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt());
 
         WebSearchRequest request = new WebSearchRequest(
                 "hello world", 5, "", "http://searxng.local", 10, 300);
@@ -139,7 +141,7 @@ class SearxngSearchAdapterTest {
 
         ArgumentCaptor<HttpRequest> captor =
                 ArgumentCaptor.forClass(HttpRequest.class);
-        verify(httpClient).send(captor.capture(), any());
+        verify(transport).sendBounded(captor.capture(), any(Duration.class), anyInt());
         String uri = captor.getValue().uri().toString();
         assertThat(uri).contains("q=hello+world");
         assertThat(uri).contains("format=json");
@@ -157,7 +159,7 @@ class SearxngSearchAdapterTest {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn(responseBody);
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt());
 
         WebSearchRequest request = new WebSearchRequest(
                 "test", 2, "", "http://searxng.local", 10, 300);

@@ -17,6 +17,8 @@ package ai.evacortex.nyravio.stt;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -25,10 +27,11 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.llm.AuthStrategy;
 import ai.evacortex.nyravio.llm.ProviderConnection;
 import ai.evacortex.nyravio.llm.ProviderType;
+import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import java.io.IOException;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,14 +46,14 @@ import tools.jackson.databind.ObjectMapper;
 class WhisperSpeechToTextAdapterTest {
 
     @Mock
-    private HttpClient httpClient;
+    private SsrfSafeTransport transport;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private WhisperSpeechToTextAdapter adapter;
 
     @BeforeEach
     void setUp() {
-        adapter = new WhisperSpeechToTextAdapter(objectMapper, httpClient);
+        adapter = new WhisperSpeechToTextAdapter(objectMapper, transport);
     }
 
     private ProviderConnection dummyConnection() {
@@ -100,7 +103,7 @@ class WhisperSpeechToTextAdapterTest {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn(responseBody);
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt(), anyBoolean());
 
         SpeechToTextResult result = adapter.transcribe(
                 dummyRequest(), defaultConfig());
@@ -114,7 +117,7 @@ class WhisperSpeechToTextAdapterTest {
     void rateLimitedThrowsCorrectErrorCode() throws Exception {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(429);
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt(), anyBoolean());
 
         assertThatThrownBy(() -> adapter.transcribe(
                 dummyRequest(), defaultConfig()))
@@ -129,7 +132,7 @@ class WhisperSpeechToTextAdapterTest {
     void fileTooLargeThrowsCorrectErrorCode() throws Exception {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(413);
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt(), anyBoolean());
 
         assertThatThrownBy(() -> adapter.transcribe(
                 dummyRequest(), defaultConfig()))
@@ -146,7 +149,7 @@ class WhisperSpeechToTextAdapterTest {
         when(mockResponse.statusCode()).thenReturn(500);
         when(mockResponse.body()).thenReturn(
                 "{\"error\":{\"message\":\"Internal error\"}}");
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt(), anyBoolean());
 
         assertThatThrownBy(() -> adapter.transcribe(
                 dummyRequest(), defaultConfig()))
@@ -160,7 +163,7 @@ class WhisperSpeechToTextAdapterTest {
     @Test
     void ioExceptionThrowsProviderUnavailable() throws Exception {
         doThrow(new IOException("Connection refused"))
-                .when(httpClient).send(any(), any());
+                .when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt(), anyBoolean());
 
         assertThatThrownBy(() -> adapter.transcribe(
                 dummyRequest(), defaultConfig()))

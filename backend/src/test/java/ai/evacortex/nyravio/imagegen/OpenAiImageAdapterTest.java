@@ -17,6 +17,8 @@ package ai.evacortex.nyravio.imagegen;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -26,8 +28,10 @@ import ai.evacortex.nyravio.llm.AuthStrategy;
 import ai.evacortex.nyravio.llm.ConnectionTimeouts;
 import ai.evacortex.nyravio.llm.ProviderConnection;
 import ai.evacortex.nyravio.llm.ProviderType;
-import java.net.http.HttpClient;
+import ai.evacortex.nyravio.net.SsrfSafeTransport;
+import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -42,14 +46,14 @@ import tools.jackson.databind.ObjectMapper;
 class OpenAiImageAdapterTest {
 
     @Mock
-    private HttpClient httpClient;
+    private SsrfSafeTransport transport;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private OpenAiImageAdapter adapter;
 
     @BeforeEach
     void setUp() {
-        adapter = new OpenAiImageAdapter(objectMapper, httpClient);
+        adapter = new OpenAiImageAdapter(objectMapper, transport);
     }
 
     @Test
@@ -93,7 +97,7 @@ class OpenAiImageAdapterTest {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn(responseBody);
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt(), anyBoolean());
 
         ProviderConnection conn = connection();
         ImageGenerationRequest request = new ImageGenerationRequest(
@@ -116,7 +120,7 @@ class OpenAiImageAdapterTest {
     void throwsOnApiError() throws Exception {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(429);
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt(), anyBoolean());
 
         ProviderConnection conn = connection();
         ImageGenerationRequest request = new ImageGenerationRequest(
@@ -136,7 +140,7 @@ class OpenAiImageAdapterTest {
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn(
                 "{\"created\": 1234, \"data\": []}");
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt(), anyBoolean());
 
         ProviderConnection conn = connection();
         ImageGenerationRequest request = new ImageGenerationRequest(
@@ -151,7 +155,7 @@ class OpenAiImageAdapterTest {
     @Test
     void throwsOnNetworkError() throws Exception {
         doThrow(new java.io.IOException("connection refused"))
-                .when(httpClient).send(any(), any());
+                .when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt(), anyBoolean());
 
         ProviderConnection conn = connection();
         ImageGenerationRequest request = new ImageGenerationRequest(
@@ -177,7 +181,7 @@ class OpenAiImageAdapterTest {
         assertThatThrownBy(() -> adapter.generate(request, invalid))
                 .isInstanceOf(ImageGenerationException.class)
                 .hasMessageContaining("MCP OAuth");
-        org.mockito.Mockito.verifyNoInteractions(httpClient);
+        org.mockito.Mockito.verifyNoInteractions(transport);
     }
 
     @Test
@@ -212,7 +216,7 @@ class OpenAiImageAdapterTest {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn(responseBody);
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt(), anyBoolean());
 
         ImageGenerationRequest request = new ImageGenerationRequest(
                 "test", "1024x1024", "standard",
@@ -240,7 +244,7 @@ class OpenAiImageAdapterTest {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn(responseBody);
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt(), anyBoolean());
 
         ImageGenerationRequest request = new ImageGenerationRequest(
                 "test", "1024x1024", "standard",

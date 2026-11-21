@@ -14,12 +14,11 @@
  */
 package ai.evacortex.nyravio.stt;
 
-import ai.evacortex.nyravio.net.BoundedBodyHandler;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
+import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import ai.evacortex.nyravio.llm.AuthStrategy;
 import ai.evacortex.nyravio.llm.ProviderConnection;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -56,25 +55,23 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
             "audio/x-flac");
 
     private final ObjectMapper objectMapper;
-    private final HttpClient httpClient;
+    private final SsrfSafeTransport transport;
     private final OutboundEndpointValidator endpointValidator;
 
     @Autowired
     public WhisperSpeechToTextAdapter(ObjectMapper objectMapper,
-                                       OutboundEndpointValidator endpointValidator) {
+                                       OutboundEndpointValidator endpointValidator,
+                                       SsrfSafeTransport transport) {
         this.objectMapper = objectMapper;
         this.endpointValidator = endpointValidator;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
+        this.transport = transport;
     }
 
     WhisperSpeechToTextAdapter(ObjectMapper objectMapper,
-                                HttpClient httpClient) {
+                                SsrfSafeTransport transport) {
         this.objectMapper = objectMapper;
         this.endpointValidator = null;
-        this.httpClient = httpClient;
+        this.transport = transport;
     }
 
     @Override
@@ -118,9 +115,8 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
         applyCustomHeaders(httpBuilder, request.connection());
 
         try {
-            HttpResponse<String> response = httpClient.send(
-                    httpBuilder.build(),
-                    BoundedBodyHandler.ofString(2_097_152));
+            HttpResponse<String> response = transport.sendBounded(
+                    httpBuilder.build(), readTimeout, 2_097_152, true);
 
             int status = response.statusCode();
             if (status == 429) {
@@ -145,11 +141,6 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
             return parseResponse(response.body());
         } catch (SpeechToTextException e) {
             throw e;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new SpeechToTextException(
-                    SpeechToTextException.ErrorCode.TRANSCRIPTION_FAILED,
-                    "Transcription request interrupted", e);
         } catch (Exception e) {
             log.warn("Failed to call Whisper API: {}", e.getMessage());
             throw new SpeechToTextException(

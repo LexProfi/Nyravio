@@ -16,15 +16,17 @@ package ai.evacortex.nyravio.websearch;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
-import java.net.http.HttpClient;
+import ai.evacortex.nyravio.net.SsrfSafeTransport;
+import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.net.http.HttpTimeoutException;
+import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,7 +39,7 @@ import tools.jackson.databind.ObjectMapper;
 class TavilySearchAdapterTest {
 
     @Mock
-    private HttpClient httpClient;
+    private SsrfSafeTransport transport;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final OutboundEndpointValidator endpointValidator = new OutboundEndpointValidator();
@@ -45,7 +47,7 @@ class TavilySearchAdapterTest {
 
     @BeforeEach
     void setUp() {
-        adapter = new TavilySearchAdapter(objectMapper, httpClient, endpointValidator);
+        adapter = new TavilySearchAdapter(objectMapper, transport, endpointValidator);
     }
 
     @Test
@@ -64,7 +66,7 @@ class TavilySearchAdapterTest {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn(responseBody);
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt());
 
         WebSearchRequest request = new WebSearchRequest(
                 "test query", 5, "api-key-123", null, 10, 300);
@@ -83,7 +85,7 @@ class TavilySearchAdapterTest {
     void httpErrorReturnsEmptyList() throws Exception {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(429);
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt());
 
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "key", null, 10, 300);
@@ -99,7 +101,7 @@ class TavilySearchAdapterTest {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn("{not valid json");
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt());
 
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "key", null, 10, 300);
@@ -115,7 +117,7 @@ class TavilySearchAdapterTest {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn("{\"results\":[]}");
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt());
 
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "key", null, 10, 300);
@@ -127,8 +129,8 @@ class TavilySearchAdapterTest {
 
     @Test
     void timeoutReturnsEmptyList() throws Exception {
-        doThrow(new HttpTimeoutException("timed out"))
-                .when(httpClient).send(any(), any());
+        doThrow(new java.io.IOException("timed out"))
+                .when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt());
 
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "key", null, 10, 300);
@@ -149,7 +151,7 @@ class TavilySearchAdapterTest {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn(responseBody);
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt());
 
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "key", null, 10, 100);

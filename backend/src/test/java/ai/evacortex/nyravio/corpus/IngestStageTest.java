@@ -331,23 +331,17 @@ class IngestStageTest {
     void parseStillInProgress_defersToNextTick() {
         IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
         ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
-        parseJob.markInProgress(); // not yet completed
+        parseJob.markInProgress();
 
         when(ingestJobRepository.findRetryablePending(
                 eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
-        when(ingestJobRepository.save(any(IngestJob.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(ingestJobRepository.deferIfInProgress(any(), anyInt())).thenReturn(1);
 
         stage.processBatch();
 
-        ArgumentCaptor<IngestJob> captor = ArgumentCaptor.forClass(IngestJob.class);
-        verify(ingestJobRepository, atLeastOnce()).save(captor.capture());
-        // Should have been reverted to PENDING, not FAILED
-        IngestJob last = captor.getAllValues().get(captor.getAllValues().size() - 1);
-        assertThat(last.getStatus()).isEqualTo(JobStatus.PENDING);
-        // No chunks should have been created
+        verify(ingestJobRepository).deferIfInProgress(job.getId(), job.getGeneration());
         verify(documentChunkRepository, never()).saveAll(any());
     }
 
@@ -355,21 +349,16 @@ class IngestStageTest {
     void parsePending_defersToNextTick() {
         IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
         ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
-        // Parse job stays PENDING
 
         when(ingestJobRepository.findRetryablePending(
                 eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
         when(parseJobRepository.findByFileId(FILE_ID)).thenReturn(Optional.of(parseJob));
-        when(ingestJobRepository.save(any(IngestJob.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(ingestJobRepository.deferIfInProgress(any(), anyInt())).thenReturn(1);
 
         stage.processBatch();
 
-        ArgumentCaptor<IngestJob> captor = ArgumentCaptor.forClass(IngestJob.class);
-        verify(ingestJobRepository, atLeastOnce()).save(captor.capture());
-        IngestJob last = captor.getAllValues().get(captor.getAllValues().size() - 1);
-        assertThat(last.getStatus()).isEqualTo(JobStatus.PENDING);
+        verify(ingestJobRepository).deferIfInProgress(job.getId(), job.getGeneration());
     }
 
     // --- Embedding adapter tests ---

@@ -23,6 +23,7 @@ import ai.evacortex.nyravio.model.ModelRepository;
 import ai.evacortex.nyravio.model.RegisteredModel;
 import ai.evacortex.nyravio.net.BoundedBodyHandler;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
+import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.io.IOException;
 import java.io.InputStream;
@@ -64,6 +65,7 @@ public class CompletionService {
     private final ModelRepository modelRepository;
     private final ModelService modelService;
     private final OutboundEndpointValidator endpointValidator;
+    private final SsrfSafeTransport transport;
     private final HttpClient httpClient;
 
     @Autowired
@@ -77,7 +79,8 @@ public class CompletionService {
                              AgentOrchestrationConfig agentConfig,
                              ModelRepository modelRepository,
                              ModelService modelService,
-                             OutboundEndpointValidator endpointValidator) {
+                             OutboundEndpointValidator endpointValidator,
+                             SsrfSafeTransport transport) {
         this.catalogueService = catalogueService;
         this.router = router;
         this.adapters = adapterList != null
@@ -92,6 +95,7 @@ public class CompletionService {
         this.modelRepository = modelRepository;
         this.modelService = modelService;
         this.endpointValidator = endpointValidator;
+        this.transport = transport;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NEVER)
@@ -112,7 +116,7 @@ public class CompletionService {
                              ModelRepository modelRepository) {
         this(catalogueService, router, adapterList, authenticator,
                 pipeline, orchestrator, agentOrchestrator, agentConfig,
-                modelRepository, null, null,
+                modelRepository, null, null, null,
                 HttpClient.newBuilder()
                         .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
                         .followRedirects(HttpClient.Redirect.NEVER)
@@ -131,7 +135,7 @@ public class CompletionService {
                       HttpClient httpClient) {
         this(catalogueService, router, adapterList, authenticator,
                 pipeline, orchestrator, agentOrchestrator, agentConfig,
-                modelRepository, null, null, httpClient);
+                modelRepository, null, null, null, httpClient);
     }
 
     CompletionService(ProviderCatalogueService catalogueService,
@@ -145,6 +149,7 @@ public class CompletionService {
                       ModelRepository modelRepository,
                       ModelService modelService,
                       OutboundEndpointValidator endpointValidator,
+                      SsrfSafeTransport transport,
                       HttpClient httpClient) {
         this.catalogueService = catalogueService;
         this.router = router;
@@ -160,6 +165,7 @@ public class CompletionService {
         this.modelRepository = modelRepository;
         this.modelService = modelService;
         this.endpointValidator = endpointValidator;
+        this.transport = transport;
         this.httpClient = httpClient;
         log.info("CompletionService initialized with {} adapter(s): {}",
                 adapters.size(), adapters.keySet());
@@ -222,9 +228,9 @@ public class CompletionService {
                 // time. Admin-configured URLs are validated on save, but DNS
                 // records may change between configuration and use.
                 // LOCAL providers (Ollama, etc.) may use private-network addresses.
+                boolean allowPrivate =
+                        route.connection().providerType() == ProviderType.LOCAL;
                 if (endpointValidator != null) {
-                    boolean allowPrivate =
-                            route.connection().providerType() == ProviderType.LOCAL;
                     endpointValidator.validate(url, allowPrivate);
                 }
 
@@ -243,9 +249,15 @@ public class CompletionService {
 
                 applyCustomHeaders(requestBuilder, route.connection());
 
-                HttpResponse<InputStream> response = httpClient.send(
-                        requestBuilder.build(),
-                        HttpResponse.BodyHandlers.ofInputStream());
+                HttpResponse<InputStream> response;
+                if (transport != null) {
+                    response = transport.send(
+                            requestBuilder.build(), readTimeout, allowPrivate);
+                } else {
+                    response = httpClient.send(
+                            requestBuilder.build(),
+                            HttpResponse.BodyHandlers.ofInputStream());
+                }
 
                 if (response.statusCode() >= 400) {
                     // Never write provider error bodies to logs or SSE.

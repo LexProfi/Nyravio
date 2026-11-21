@@ -77,6 +77,12 @@ public interface IngestJobRepository extends JpaRepository<IngestJob, String> {
 
     @Modifying
     @Transactional
+    @Query("UPDATE IngestJob i SET i.status = 'PENDING', i.startedAt = NULL "
+            + "WHERE i.id = :id AND i.generation = :gen AND i.status = 'IN_PROGRESS'")
+    int deferIfInProgress(@Param("id") String id, @Param("gen") int generation);
+
+    @Modifying
+    @Transactional
     @Query("UPDATE IngestJob i SET i.status = 'PENDING', i.startedAt = NULL, "
             + "i.resetCount = i.resetCount + 1 "
             + "WHERE i.id = :id AND i.generation = :gen AND i.status = 'IN_PROGRESS'")

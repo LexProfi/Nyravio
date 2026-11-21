@@ -27,9 +27,30 @@
 
 	let deleteTarget: ThreadSummary | null = $state(null);
 	let restoringIds = new SvelteSet<string>();
+	let loadMoreSentinel: HTMLDivElement | undefined = $state();
+	let observer: IntersectionObserver | undefined;
 
 	onMount(() => {
 		chatStore.loadArchivedThreads();
+		return () => observer?.disconnect();
+	});
+
+	$effect(() => {
+		observer?.disconnect();
+		if (!loadMoreSentinel) return;
+		observer = new IntersectionObserver(
+			(entries) => {
+				if (
+					entries[0].isIntersecting &&
+					chatStore.hasMoreArchivedThreads &&
+					!chatStore.isLoadingMoreArchivedThreads
+				) {
+					chatStore.loadMoreArchivedThreads();
+				}
+			},
+			{ threshold: 0.1 }
+		);
+		observer.observe(loadMoreSentinel);
 	});
 
 	async function handleRestore(thread: ThreadSummary) {
@@ -122,6 +143,14 @@
 					</div>
 				</div>
 			{/each}
+
+			{#if chatStore.hasMoreArchivedThreads}
+				<div class="load-more-sentinel" bind:this={loadMoreSentinel}>
+					{#if chatStore.isLoadingMoreArchivedThreads}
+						<Spinner size="sm" />
+					{/if}
+				</div>
+			{/if}
 		</div>
 	{/if}
 </div>
@@ -249,6 +278,13 @@
 		display: flex;
 		gap: var(--space-2);
 		flex-shrink: 0;
+	}
+
+	.load-more-sentinel {
+		display: flex;
+		justify-content: center;
+		padding: var(--space-4) 0;
+		min-height: var(--space-8);
 	}
 
 	@media (prefers-reduced-motion: reduce) {

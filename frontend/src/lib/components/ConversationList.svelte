@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import type { ThreadSummary } from '#lib/chat/types.ts';
@@ -24,6 +25,7 @@
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import ShareDialog from './ShareDialog.svelte';
 	import SystemInstructionsDialog from './SystemInstructionsDialog.svelte';
+	import Spinner from './Spinner.svelte';
 
 	let {
 		onselect,
@@ -41,6 +43,30 @@
 	let deleteThread: ThreadSummary | null = $state(null);
 	let shareDialogThread: ThreadSummary | null = $state(null);
 	let instructionsThreadId: string | null = $state(null);
+	let loadMoreSentinel: HTMLDivElement | undefined = $state();
+	let observer: IntersectionObserver | undefined;
+
+	onMount(() => {
+		return () => observer?.disconnect();
+	});
+
+	$effect(() => {
+		observer?.disconnect();
+		if (!loadMoreSentinel) return;
+		observer = new IntersectionObserver(
+			(entries) => {
+				if (
+					entries[0].isIntersecting &&
+					chatStore.hasMoreThreads &&
+					!chatStore.isLoadingMoreThreads
+				) {
+					chatStore.loadMoreThreads();
+				}
+			},
+			{ threshold: 0.1 }
+		);
+		observer.observe(loadMoreSentinel);
+	});
 
 	const allThreads = $derived(chatStore.threads);
 	const instructionsThread = $derived(
@@ -211,6 +237,14 @@
 					{/each}
 				</ConversationGroup>
 			{/each}
+
+			{#if chatStore.hasMoreThreads}
+				<div class="load-more-sentinel" bind:this={loadMoreSentinel}>
+					{#if chatStore.isLoadingMoreThreads}
+						<Spinner size="sm" />
+					{/if}
+				</div>
+			{/if}
 		</div>
 	{/if}
 </div>
@@ -298,5 +332,12 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-0_5);
+	}
+
+	.load-more-sentinel {
+		display: flex;
+		justify-content: center;
+		padding: var(--space-3) 0;
+		min-height: var(--space-6);
 	}
 </style>

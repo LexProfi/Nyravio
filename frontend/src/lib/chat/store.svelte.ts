@@ -1370,6 +1370,9 @@ export const chatStore = {
 	get isLoadingMoreThreads() {
 		return isLoadingMoreThreads;
 	},
+	get isLoadingMoreArchivedThreads() {
+		return isLoadingMoreArchivedThreads;
+	},
 	hasMoreMessagesFor(threadId: string): boolean {
 		return hasMoreMessages.get(threadId) ?? false;
 	},

@@ -60,14 +60,13 @@ class SharedEndpointRateLimiter {
         if (clientIp == null || clientIp.isBlank()) {
             return;
         }
-        // Bound memory: if too many unique IPs are tracked, evict all
-        // (simple but effective under DoS — an attacker rotating IPs
-        // gets a fresh window, but cannot exhaust server memory).
-        if (counters.size() > MAX_TRACKED_IPS) {
-            counters.clear();
-        }
 
         long now = System.currentTimeMillis();
+
+        if (counters.size() > MAX_TRACKED_IPS) {
+            evictStale(now);
+        }
+
         WindowCounter counter = counters.compute(clientIp, (ip, existing) -> {
             if (existing == null || existing.isExpired(now, windowMillis)) {
                 return new WindowCounter(now);
@@ -81,6 +80,17 @@ class SharedEndpointRateLimiter {
             long retryAfter = Math.max(1, remaining / 1000);
             throw new RateLimitException(
                     "Too many requests to shared endpoint", retryAfter);
+        }
+    }
+
+    private void evictStale(long now) {
+        counters.entrySet().removeIf(
+                e -> e.getValue().isExpired(now, windowMillis));
+        if (counters.size() > MAX_TRACKED_IPS) {
+            long oldest = now - windowMillis;
+            counters.entrySet().removeIf(
+                    e -> e.getValue().windowStart.get() < oldest
+                            || e.getValue().count.get() <= 1);
         }
     }
 

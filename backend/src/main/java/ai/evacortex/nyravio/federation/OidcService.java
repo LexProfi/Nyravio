@@ -35,10 +35,10 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.proc.DefaultJWTClaimsVerifier;
 import com.nimbusds.jwt.proc.DefaultJWTProcessor;
 import ai.evacortex.nyravio.net.BoundedBodyHandler;
+import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -51,7 +51,6 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.LinkedMultiValueMap;
@@ -92,7 +91,8 @@ public class OidcService {
                        FederationProperties federationProperties,
                        IdentityProperties identityProperties,
                        tools.jackson.databind.ObjectMapper objectMapper,
-                       TransactionTemplate transactionTemplate) {
+                       TransactionTemplate transactionTemplate,
+                       SsrfSafeTransport transport) {
         this.providerRepository = providerRepository;
         this.stateRepository = stateRepository;
         this.metadataCache = metadataCache;
@@ -105,13 +105,7 @@ public class OidcService {
         this.identityProperties = identityProperties;
         this.objectMapper = objectMapper;
         this.tx = transactionTemplate;
-        HttpClient httpClient = HttpClient.newBuilder()
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .connectTimeout(CONNECT_TIMEOUT)
-                .build();
-        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
-        requestFactory.setReadTimeout(READ_TIMEOUT);
-        this.restClient = RestClient.builder().requestFactory(requestFactory).build();
+        this.restClient = transport.newRestClient();
     }
 
     public OidcAuthorizeResponse authorize(String providerId, String tenantId, String redirectUri) {

@@ -17,18 +17,21 @@ package ai.evacortex.nyravio.observability;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
+import ai.evacortex.nyravio.net.SsrfSafeTransport;
+import java.io.IOException;
 import java.net.URI;
-import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.time.Duration;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
 
 class AlertWebhookServiceTest {
@@ -43,8 +46,9 @@ class AlertWebhookServiceTest {
     @Test
     void fireSkipsWhenNoUrlConfigured() {
         AlertingProperties props = new AlertingProperties(null, 300, 5);
+        SsrfSafeTransport mockTransport = mock(SsrfSafeTransport.class);
         AlertWebhookService service = new AlertWebhookService(
-                props, permissiveValidator());
+                props, mockTransport, permissiveValidator());
 
         assertThatCode(() -> service.fire("test.event", Map.of("key", "value")))
                 .doesNotThrowAnyException();
@@ -53,81 +57,93 @@ class AlertWebhookServiceTest {
     @Test
     void fireSkipsWhenUrlIsBlank() {
         AlertingProperties props = new AlertingProperties("", 300, 5);
+        SsrfSafeTransport mockTransport = mock(SsrfSafeTransport.class);
         AlertWebhookService service = new AlertWebhookService(
-                props, permissiveValidator());
+                props, mockTransport, permissiveValidator());
 
         assertThatCode(() -> service.fire("test.event", Map.of()))
                 .doesNotThrowAnyException();
     }
 
     @Test
-    void fireHandlesUnreachableUrlGracefully() {
+    void fireHandlesUnreachableUrlGracefully() throws Exception {
         AlertingProperties props = new AlertingProperties(
                 "http://localhost:1/nonexistent", 300, 5);
+        SsrfSafeTransport mockTransport = mock(SsrfSafeTransport.class);
+        when(mockTransport.sendBounded(any(HttpRequest.class),
+                any(Duration.class), anyInt()))
+                .thenThrow(new IOException("connection refused"));
         AlertWebhookService service = new AlertWebhookService(
-                props, permissiveValidator());
+                props, mockTransport, permissiveValidator());
 
         assertThatCode(() -> service.fire("test.event", Map.of("detail", "value")))
                 .doesNotThrowAnyException();
     }
 
     @Test
-    void fireRespectsDeduplicationCooldown() {
+    void fireRespectsDeduplicationCooldown() throws Exception {
         AlertingProperties props = new AlertingProperties(
                 "http://localhost:1/hook", 300, 5);
-        HttpClient mockClient = mock(HttpClient.class);
-        when(mockClient.sendAsync(any(), any()))
-                .thenReturn(CompletableFuture.failedFuture(
-                        new RuntimeException("test")));
+        SsrfSafeTransport mockTransport = mock(SsrfSafeTransport.class);
+        when(mockTransport.sendBounded(any(HttpRequest.class),
+                any(Duration.class), anyInt()))
+                .thenThrow(new IOException("test"));
 
         AlertWebhookService service = new AlertWebhookService(
-                props, mockClient, permissiveValidator());
+                props, mockTransport, permissiveValidator());
 
         service.fire("dedup.test", Map.of());
         service.fire("dedup.test", Map.of());
 
-        verify(mockClient, times(1)).sendAsync(any(), any());
+        verify(mockTransport, timeout(2000).times(1))
+                .sendBounded(any(HttpRequest.class), any(Duration.class), anyInt());
     }
 
     @Test
-    void fireDifferentEventsNotDeduplicated() {
+    void fireDifferentEventsNotDeduplicated() throws Exception {
         AlertingProperties props = new AlertingProperties(
                 "http://localhost:1/hook", 300, 5);
-        HttpClient mockClient = mock(HttpClient.class);
-        when(mockClient.sendAsync(any(), any()))
-                .thenReturn(CompletableFuture.failedFuture(
-                        new RuntimeException("test")));
+        SsrfSafeTransport mockTransport = mock(SsrfSafeTransport.class);
+        when(mockTransport.sendBounded(any(HttpRequest.class),
+                any(Duration.class), anyInt()))
+                .thenThrow(new IOException("test"));
 
         AlertWebhookService service = new AlertWebhookService(
-                props, mockClient, permissiveValidator());
+                props, mockTransport, permissiveValidator());
 
         service.fire("event.a", Map.of());
         service.fire("event.b", Map.of());
 
-        verify(mockClient, times(2)).sendAsync(any(), any());
+        verify(mockTransport, timeout(2000).times(2))
+                .sendBounded(any(HttpRequest.class), any(Duration.class), anyInt());
     }
 
     @Test
-    void fireHandlesNullDetails() {
+    void fireHandlesNullDetails() throws Exception {
         AlertingProperties props = new AlertingProperties(
                 "http://localhost:1/nonexistent", 300, 5);
+        SsrfSafeTransport mockTransport = mock(SsrfSafeTransport.class);
+        when(mockTransport.sendBounded(any(HttpRequest.class),
+                any(Duration.class), anyInt()))
+                .thenThrow(new IOException("connection refused"));
         AlertWebhookService service = new AlertWebhookService(
-                props, permissiveValidator());
+                props, mockTransport, permissiveValidator());
 
         assertThatCode(() -> service.fire("test.event", null))
                 .doesNotThrowAnyException();
     }
 
     @Test
-    void fireSkipsHttpWhenNoUrlConfigured() {
+    void fireSkipsHttpWhenNoUrlConfigured() throws Exception {
         AlertingProperties props = new AlertingProperties(null, 300, 5);
-        HttpClient mockClient = mock(HttpClient.class);
+        SsrfSafeTransport mockTransport = mock(SsrfSafeTransport.class);
         AlertWebhookService service = new AlertWebhookService(
-                props, mockClient, permissiveValidator());
+                props, mockTransport, permissiveValidator());
 
         service.fire("test.event", Map.of());
 
-        verify(mockClient, never()).sendAsync(any(), any());
+        verify(mockTransport, never())
+                .sendBounded(any(HttpRequest.class), any(Duration.class), anyInt());
     }
 
     @Test

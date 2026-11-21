@@ -18,6 +18,7 @@ import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -67,6 +68,11 @@ public interface CorpusRepository extends JpaRepository<Corpus, String> {
 
     Page<Corpus> findAllByTenantIdAndScopeOrderByCreatedAtDesc(
             String tenantId, CorpusScope scope, Pageable pageable);
+
+    @Modifying
+    @Query("UPDATE Corpus c SET c.scope = 'USER_PRIVATE', c.projectId = null "
+            + "WHERE c.projectId = :projectId AND c.scope = 'PROJECT_PRIVATE'")
+    int reclaimProjectCorpora(@Param("projectId") String projectId);
 
     @Query("SELECT c FROM Corpus c WHERE c.tenantId = :tenantId AND c.scope = :scope "
             + "AND LOWER(c.name) LIKE LOWER(CONCAT('%', :search, '%')) "

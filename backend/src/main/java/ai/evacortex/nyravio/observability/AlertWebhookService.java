@@ -14,10 +14,9 @@
  */
 package ai.evacortex.nyravio.observability;
 
-import ai.evacortex.nyravio.net.BoundedBodyHandler;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
+import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
@@ -39,24 +38,23 @@ public class AlertWebhookService {
     private static final int FIRST_PRINTABLE_ASCII = 0x20;
 
     private final AlertingProperties properties;
-    private final HttpClient httpClient;
+    private final SsrfSafeTransport transport;
     private final OutboundEndpointValidator endpointValidator;
     private final ConcurrentHashMap<String, Instant> lastFiredByEvent = new ConcurrentHashMap<>();
     private final String instanceId;
 
     @Autowired
     public AlertWebhookService(AlertingProperties properties,
-                               OutboundEndpointValidator endpointValidator) {
-        this(properties, HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(properties.timeoutSeconds()))
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build(), endpointValidator);
+                               OutboundEndpointValidator endpointValidator,
+                               SsrfSafeTransport transport) {
+        this(properties, transport, endpointValidator);
     }
 
-    AlertWebhookService(AlertingProperties properties, HttpClient httpClient,
+    AlertWebhookService(AlertingProperties properties,
+                        SsrfSafeTransport transport,
                         OutboundEndpointValidator endpointValidator) {
         this.properties = properties;
-        this.httpClient = httpClient;
+        this.transport = transport;
         this.endpointValidator = endpointValidator;
         String hostname = System.getenv("HOSTNAME");
         this.instanceId = (hostname != null && !hostname.isBlank()) ? hostname : "unknown";
@@ -99,17 +97,20 @@ public class AlertWebhookService {
                     .POST(HttpRequest.BodyPublishers.ofString(payload))
                     .build();
 
-            httpClient.sendAsync(request, BoundedBodyHandler.ofString(1_048_576))
-                    .thenAccept(response -> {
-                        if (response.statusCode() >= 400) {
-                            log.warn("Alert webhook delivery returned status {}: event={}",
-                                    response.statusCode(), eventType);
-                        }
-                    })
-                    .exceptionally(e -> {
-                        log.warn("Alert webhook delivery failed: event={}", eventType, e);
-                        return null;
-                    });
+            Thread.startVirtualThread(() -> {
+                try {
+                    HttpResponse<String> response = transport.sendBounded(
+                            request,
+                            Duration.ofSeconds(properties.timeoutSeconds()),
+                            1_048_576);
+                    if (response.statusCode() >= 400) {
+                        log.warn("Alert webhook delivery returned status {}: event={}",
+                                response.statusCode(), eventType);
+                    }
+                } catch (Exception ex) {
+                    log.warn("Alert webhook delivery failed: event={}", eventType, ex);
+                }
+            });
         } catch (Exception e) {
             log.warn("Alert webhook delivery failed: event={}", eventType, e);
         }

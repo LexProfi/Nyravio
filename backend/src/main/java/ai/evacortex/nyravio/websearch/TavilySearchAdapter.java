@@ -14,10 +14,9 @@
  */
 package ai.evacortex.nyravio.websearch;
 
-import ai.evacortex.nyravio.net.BoundedBodyHandler;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
+import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
@@ -44,24 +43,22 @@ public class TavilySearchAdapter implements WebSearchProviderAdapter {
             Duration.ofSeconds(5);
 
     private final ObjectMapper objectMapper;
-    private final HttpClient httpClient;
+    private final SsrfSafeTransport transport;
     private final OutboundEndpointValidator endpointValidator;
 
     @Autowired
     public TavilySearchAdapter(ObjectMapper objectMapper,
-                                OutboundEndpointValidator endpointValidator) {
+                                OutboundEndpointValidator endpointValidator,
+                                SsrfSafeTransport transport) {
         this.objectMapper = objectMapper;
         this.endpointValidator = endpointValidator;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
+        this.transport = transport;
     }
 
-    TavilySearchAdapter(ObjectMapper objectMapper, HttpClient httpClient,
+    TavilySearchAdapter(ObjectMapper objectMapper, SsrfSafeTransport transport,
                          OutboundEndpointValidator endpointValidator) {
         this.objectMapper = objectMapper;
-        this.httpClient = httpClient;
+        this.transport = transport;
         this.endpointValidator = endpointValidator;
     }
 
@@ -96,8 +93,10 @@ public class TavilySearchAdapter implements WebSearchProviderAdapter {
                     .POST(HttpRequest.BodyPublishers.ofString(requestBody))
                     .build();
 
-            HttpResponse<String> response = httpClient.send(
-                    httpRequest, BoundedBodyHandler.ofString(2_097_152));
+            HttpResponse<String> response = transport.sendBounded(
+                    httpRequest,
+                    Duration.ofSeconds(request.timeoutSeconds()),
+                    2_097_152);
 
             if (response.statusCode() >= 400) {
                 log.warn("Tavily API returned HTTP {}", response.statusCode());
@@ -105,10 +104,6 @@ public class TavilySearchAdapter implements WebSearchProviderAdapter {
             }
 
             return parseResponse(response.body(), request.maxContentLength());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            log.warn("Tavily search interrupted");
-            return List.of();
         } catch (Exception e) {
             log.warn("Tavily search failed: {}", e.getMessage());
             return List.of();

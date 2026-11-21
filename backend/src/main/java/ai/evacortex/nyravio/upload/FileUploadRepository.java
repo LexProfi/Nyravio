@@ -91,4 +91,10 @@ public interface FileUploadRepository extends JpaRepository<FileUpload, String> 
             + "WHERE f.id = :id AND f.ingestionStatus NOT IN "
             + "('INDEXED', 'FAILED')")
     int markIngestionFailedIfNotDone(@Param("id") String id);
+
+    @Modifying
+    @Query("UPDATE FileUpload f SET f.ingestionStatus = 'UPLOADED' "
+            + "WHERE f.id = :id AND f.tenantId = :tenantId")
+    int resetIngestionStatusForReingestion(@Param("id") String id,
+                                            @Param("tenantId") String tenantId);
 }

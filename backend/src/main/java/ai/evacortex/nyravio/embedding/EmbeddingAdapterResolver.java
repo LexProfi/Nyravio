@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.embedding;
 import ai.evacortex.nyravio.admin.AdminConfigEntry;
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
+import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import ai.evacortex.nyravio.startup.ExternalServiceUrlProperties;
 import java.time.Instant;
 import java.util.Optional;
@@ -50,6 +51,7 @@ public class EmbeddingAdapterResolver {
     private final EmbeddingProperties embeddingProperties;
     private final ObjectMapper objectMapper;
     private final OutboundEndpointValidator endpointValidator;
+    private final SsrfSafeTransport transport;
 
     private final ConcurrentHashMap<String, CachedAdapter> adapterCache =
             new ConcurrentHashMap<>();
@@ -61,12 +63,14 @@ public class EmbeddingAdapterResolver {
                                     ExternalServiceUrlProperties serviceUrls,
                                     EmbeddingProperties embeddingProperties,
                                     ObjectMapper objectMapper,
-                                    OutboundEndpointValidator endpointValidator) {
+                                    OutboundEndpointValidator endpointValidator,
+                                    SsrfSafeTransport transport) {
         this.adminConfigRepository = adminConfigRepository;
         this.serviceUrls = serviceUrls;
         this.embeddingProperties = embeddingProperties;
         this.objectMapper = objectMapper;
         this.endpointValidator = endpointValidator;
+        this.transport = transport;
     }
 
     /**
@@ -161,6 +165,7 @@ public class EmbeddingAdapterResolver {
                 embeddingProperties.dimensions(),
                 embeddingProperties.timeoutSeconds(),
                 embeddingProperties.maxRetries(),
-                objectMapper);
+                objectMapper,
+                transport.newRestClient(serviceUrls.allowPrivateNetworks()));
     }
 }

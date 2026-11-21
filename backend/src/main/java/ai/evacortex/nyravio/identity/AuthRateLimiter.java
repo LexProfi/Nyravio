@@ -56,11 +56,13 @@ public class AuthRateLimiter {
         if (clientIp == null || clientIp.isBlank()) {
             return;
         }
-        if (counters.size() > MAX_TRACKED_IPS) {
-            counters.clear();
-        }
 
         long now = System.currentTimeMillis();
+
+        if (counters.size() > MAX_TRACKED_IPS) {
+            evictStale(now);
+        }
+
         WindowCounter counter = counters.compute(clientIp, (ip, existing) -> {
             if (existing == null || existing.isExpired(now, windowMillis)) {
                 return new WindowCounter(now);
@@ -74,6 +76,17 @@ public class AuthRateLimiter {
             long retryAfter = Math.max(1, remaining / 1000);
             throw new RateLimitException(
                     "Too many authentication requests", retryAfter);
+        }
+    }
+
+    private void evictStale(long now) {
+        counters.entrySet().removeIf(
+                e -> e.getValue().isExpired(now, windowMillis));
+        if (counters.size() > MAX_TRACKED_IPS) {
+            long oldest = now - windowMillis;
+            counters.entrySet().removeIf(
+                    e -> e.getValue().windowStart.get() < oldest
+                            || e.getValue().count.get() <= 1);
         }
     }
 

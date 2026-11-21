@@ -16,9 +16,9 @@ package ai.evacortex.nyravio.federation;
 
 import ai.evacortex.nyravio.net.BoundedBodyHandler;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
+import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import com.nimbusds.jose.jwk.JWKSet;
 import java.io.InputStream;
-import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -26,7 +26,6 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
@@ -50,14 +49,9 @@ public class OidcMetadataCache {
     private final Map<String, CachedEntry<JWKSet>> jwksCache = new ConcurrentHashMap<>();
 
     public OidcMetadataCache(ObjectMapper objectMapper,
-                              OutboundEndpointValidator endpointValidator) {
-        HttpClient httpClient = HttpClient.newBuilder()
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .connectTimeout(CONNECT_TIMEOUT)
-                .build();
-        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
-        requestFactory.setReadTimeout(READ_TIMEOUT);
-        this.restClient = RestClient.builder().requestFactory(requestFactory).build();
+                              OutboundEndpointValidator endpointValidator,
+                              SsrfSafeTransport transport) {
+        this.restClient = transport.newRestClient();
         this.objectMapper = objectMapper;
         this.endpointValidator = endpointValidator;
     }

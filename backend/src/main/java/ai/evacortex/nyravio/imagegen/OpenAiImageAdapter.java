@@ -14,12 +14,11 @@
  */
 package ai.evacortex.nyravio.imagegen;
 
-import ai.evacortex.nyravio.net.BoundedBodyHandler;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
+import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import ai.evacortex.nyravio.llm.AuthStrategy;
 import ai.evacortex.nyravio.llm.ProviderConnection;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
@@ -54,24 +53,22 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
             Set.of("256x256", "512x512", "1024x1024");
 
     private final ObjectMapper objectMapper;
-    private final HttpClient httpClient;
+    private final SsrfSafeTransport transport;
     private final OutboundEndpointValidator endpointValidator;
 
     @Autowired
     public OpenAiImageAdapter(ObjectMapper objectMapper,
-                               OutboundEndpointValidator endpointValidator) {
+                               OutboundEndpointValidator endpointValidator,
+                               SsrfSafeTransport transport) {
         this.objectMapper = objectMapper;
         this.endpointValidator = endpointValidator;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
+        this.transport = transport;
     }
 
-    OpenAiImageAdapter(ObjectMapper objectMapper, HttpClient httpClient) {
+    OpenAiImageAdapter(ObjectMapper objectMapper, SsrfSafeTransport transport) {
         this.objectMapper = objectMapper;
         this.endpointValidator = null;
-        this.httpClient = httpClient;
+        this.transport = transport;
     }
 
     @Override
@@ -127,9 +124,8 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
 
             applyAuth(httpBuilder, connection);
 
-            HttpResponse<String> response = httpClient.send(
-                    httpBuilder.build(),
-                    BoundedBodyHandler.ofString(16_777_216));
+            HttpResponse<String> response = transport.sendBounded(
+                    httpBuilder.build(), readTimeout, 16_777_216, true);
 
             if (response.statusCode() >= 400) {
                 log.warn("OpenAI image API returned HTTP {}",
@@ -142,10 +138,6 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
             return parseResponse(response.body(), size);
         } catch (ImageGenerationException e) {
             throw e;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new ImageGenerationException(
-                    "Image generation interrupted", e);
         } catch (Exception e) {
             log.warn("Failed to call OpenAI image API");
             throw new ImageGenerationException(
