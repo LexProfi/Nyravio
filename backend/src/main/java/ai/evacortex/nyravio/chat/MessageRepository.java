@@ -64,6 +64,10 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
     List<ChatMessage> findAllByThreadIdAndParentMessageIdOrderByCreatedAtAsc(
             String threadId, String parentMessageId, Pageable pageable);
 
+    /** Returns the most recent child of a given parent message in the thread. */
+    Optional<ChatMessage> findFirstByThreadIdAndParentMessageIdOrderByCreatedAtDescIdDesc(
+            String threadId, String parentMessageId);
+
     @Query("SELECT m FROM ChatMessage m WHERE m.threadId = :threadId "
             + "AND m.parentMessageId IS NULL ORDER BY m.createdAt ASC")
     List<ChatMessage> findRootMessagesByThreadId(

@@ -109,7 +109,8 @@ public class FeedbackService {
         if (messageIds.isEmpty()) {
             return Map.of();
         }
-        return feedbackRepository.findAllByMessageIdInAndUserId(messageIds, userId)
+        return feedbackRepository.findAllByMessageIdInAndUserId(
+                        messageIds, userId, org.springframework.data.domain.PageRequest.of(0, 2_000))
                 .stream()
                 .collect(Collectors.toMap(
                         MessageFeedback::getMessageId,

@@ -140,7 +140,8 @@ public class ReactionService {
         if (messageIds.isEmpty()) {
             return Map.of();
         }
-        List<MessageReaction> reactions = reactionRepository.findAllByMessageIdIn(messageIds);
+        List<MessageReaction> reactions = reactionRepository.findAllByMessageIdIn(
+                messageIds, org.springframework.data.domain.PageRequest.of(0, 10_000));
         return reactions.stream()
                 .collect(Collectors.groupingBy(
                         MessageReaction::getMessageId,

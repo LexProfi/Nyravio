@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.identity;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -25,7 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 public interface SessionRepository extends JpaRepository<Session, String> {
 
     List<Session> findByUserIdAndTenantIdAndExpiresAtAfterOrderByCreatedAtAsc(
-            String userId, String tenantId, Instant now);
+            String userId, String tenantId, Instant now, Pageable pageable);
 
     Optional<Session> findByAccessTokenJti(String accessTokenJti);
 
@@ -37,7 +38,8 @@ public interface SessionRepository extends JpaRepository<Session, String> {
 
     void deleteByIdAndUserId(String id, String userId);
 
-    List<Session> findByUserIdAndExpiresAtAfterOrderByCreatedAtAsc(String userId, Instant now);
+    List<Session> findByUserIdAndExpiresAtAfterOrderByCreatedAtAsc(
+            String userId, Instant now, Pageable pageable);
 
     @Modifying
     @Transactional

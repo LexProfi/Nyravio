@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Predicate;
@@ -81,7 +82,7 @@ class EmbeddedVectorIndex implements VectorIndex {
 
     private volatile GraphIndexBuilder graphBuilder;
     private volatile boolean initialized = false;
-    private volatile boolean dirty = false;
+    private final AtomicBoolean dirty = new AtomicBoolean(false);
 
     /**
      * Guards full index rebuilds (write) vs searches and incremental updates (read).
@@ -110,7 +111,7 @@ class EmbeddedVectorIndex implements VectorIndex {
             int total = idx.nextOrdinal.get();
             return total == 0 ? 0.0 : (double) idx.deletedNodeCount.get() / total;
         });
-        registry.gauge("nyravio.vector.index.dirty", this, idx -> idx.dirty ? 1.0 : 0.0);
+        registry.gauge("nyravio.vector.index.dirty", this, idx -> idx.dirty.get() ? 1.0 : 0.0);
     }
 
     /**
@@ -291,7 +292,7 @@ class EmbeddedVectorIndex implements VectorIndex {
                             try {
                                 action.run();
                             } catch (Exception e) {
-                                dirty = true;
+                                dirty.set(true);
                                 log.error("afterCommit vector index mutation failed "
                                         + "— index marked dirty for reconciliation", e);
                             }
@@ -322,7 +323,7 @@ class EmbeddedVectorIndex implements VectorIndex {
     }
 
     boolean isDirty() {
-        return dirty;
+        return dirty.get();
     }
 
     /**
@@ -331,13 +332,16 @@ class EmbeddedVectorIndex implements VectorIndex {
      * of truth). This is idempotent — calling it when not dirty is a no-op.
      */
     void reconcileIfDirty() {
-        if (!dirty) return;
+        // Atomically clear before rebuild: any new dirty signals arriving
+        // during initialize() will re-set the flag and be picked up on
+        // the next scheduled cycle, preventing the lost-update race.
+        if (!dirty.compareAndSet(true, false)) return;
         log.info("Vector index marked dirty — reconciling from database");
         try {
             initialize();
-            dirty = false;
             log.info("Vector index reconciliation complete");
         } catch (Exception e) {
+            dirty.set(true);
             log.error("Vector index reconciliation failed — will retry on next cycle", e);
         }
     }

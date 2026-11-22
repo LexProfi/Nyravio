@@ -28,6 +28,7 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -110,7 +111,8 @@ public class SharedThreadController {
                 .collect(Collectors.toSet());
 
         List<MessageAttachment> allAttachments =
-                attachmentRepository.findAllByIdMessageIdInOrderByDisplayOrderAsc(messageIds);
+                attachmentRepository.findAllByIdMessageIdInOrderByDisplayOrderAsc(
+                        messageIds, PageRequest.of(0, 5_000));
         if (allAttachments.isEmpty()) {
             return Map.of();
         }

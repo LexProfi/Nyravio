@@ -166,7 +166,8 @@ class PasswordResetIntegrationTest {
                 .andExpect(status().isOk());
 
         assertThat(sessionRepository.findByUserIdAndExpiresAtAfterOrderByCreatedAtAsc(
-                testUser.getId(), Instant.now())).isEmpty();
+                testUser.getId(), Instant.now(),
+                org.springframework.data.domain.PageRequest.of(0, 100))).isEmpty();
     }
 
     @Test

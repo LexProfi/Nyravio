@@ -405,17 +405,19 @@ public class MessageService {
 
         String parentId = target.getParentMessageId();
 
-        // Collect the chain: target + latest descendant at each level
+        // Collect the chain: target + latest descendant at each level.
+        // Uses a targeted single-row query per level instead of loading all
+        // siblings, eliminating the risk of silent truncation for messages
+        // with many regenerations/continuations.
         List<String> chain = new ArrayList<>();
         chain.add(target.getId());
         String currentId = target.getId();
         while (true) {
-            List<ChatMessage> children = messageRepository
-                    .findAllByThreadIdAndParentMessageIdOrderByCreatedAtAsc(
-                            threadId, currentId, PageRequest.of(0, 100));
-            if (children.isEmpty()) break;
-            // Pick the latest child (most recent regeneration/continuation)
-            ChatMessage latest = children.getLast();
+            var latestChild = messageRepository
+                    .findFirstByThreadIdAndParentMessageIdOrderByCreatedAtDescIdDesc(
+                            threadId, currentId);
+            if (latestChild.isEmpty()) break;
+            ChatMessage latest = latestChild.get();
             chain.add(latest.getId());
             currentId = latest.getId();
         }

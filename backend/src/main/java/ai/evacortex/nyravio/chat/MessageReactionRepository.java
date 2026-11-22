@@ -17,11 +17,12 @@ package ai.evacortex.nyravio.chat;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface MessageReactionRepository extends JpaRepository<MessageReaction, String> {
 
-    List<MessageReaction> findAllByMessageIdIn(Collection<String> messageIds);
+    List<MessageReaction> findAllByMessageIdIn(Collection<String> messageIds, Pageable pageable);
 
     Optional<MessageReaction> findByMessageIdAndUserIdAndEmoji(
             String messageId, String userId, String emoji);

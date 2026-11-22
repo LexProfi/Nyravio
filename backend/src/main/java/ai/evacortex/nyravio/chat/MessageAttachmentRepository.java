@@ -16,11 +16,13 @@ package ai.evacortex.nyravio.chat;
 
 import java.util.Collection;
 import java.util.List;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface MessageAttachmentRepository extends JpaRepository<MessageAttachment, MessageAttachmentId> {
 
     List<MessageAttachment> findAllByIdMessageIdOrderByDisplayOrderAsc(String messageId);
 
-    List<MessageAttachment> findAllByIdMessageIdInOrderByDisplayOrderAsc(Collection<String> messageIds);
+    List<MessageAttachment> findAllByIdMessageIdInOrderByDisplayOrderAsc(
+            Collection<String> messageIds, Pageable pageable);
 }

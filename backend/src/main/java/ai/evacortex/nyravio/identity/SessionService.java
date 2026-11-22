@@ -19,6 +19,8 @@ import java.util.List;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,6 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class SessionService {
 
     private static final Logger log = LoggerFactory.getLogger(SessionService.class);
+    private static final Pageable SESSION_CAP = PageRequest.of(0, 1_000);
 
     private final SessionRepository sessionRepository;
     private final TokenRevocationRepository revocationRepository;
@@ -57,7 +60,7 @@ public class SessionService {
     public List<SessionResponse> listActiveSessions(String userId, String tenantId, String currentAccessJti) {
         Instant now = Instant.now();
         List<Session> sessions = sessionRepository
-                .findByUserIdAndTenantIdAndExpiresAtAfterOrderByCreatedAtAsc(userId, tenantId, now);
+                .findByUserIdAndTenantIdAndExpiresAtAfterOrderByCreatedAtAsc(userId, tenantId, now, SESSION_CAP);
 
         return sessions.stream()
                 .map(s -> new SessionResponse(
@@ -85,7 +88,7 @@ public class SessionService {
     @Transactional
     public void revokeAllExcept(String userId, String tenantId, String currentSessionId) {
         List<Session> active = sessionRepository
-                .findByUserIdAndTenantIdAndExpiresAtAfterOrderByCreatedAtAsc(userId, tenantId, Instant.now());
+                .findByUserIdAndTenantIdAndExpiresAtAfterOrderByCreatedAtAsc(userId, tenantId, Instant.now(), SESSION_CAP);
 
         for (Session session : active) {
             if (!session.getId().equals(currentSessionId)) {
@@ -100,7 +103,7 @@ public class SessionService {
     @Transactional
     public void revokeAllForUser(String userId, String tenantId) {
         List<Session> active = sessionRepository
-                .findByUserIdAndTenantIdAndExpiresAtAfterOrderByCreatedAtAsc(userId, tenantId, Instant.now());
+                .findByUserIdAndTenantIdAndExpiresAtAfterOrderByCreatedAtAsc(userId, tenantId, Instant.now(), SESSION_CAP);
 
         for (Session session : active) {
             revokeSessionTokens(session);
@@ -135,7 +138,7 @@ public class SessionService {
     private void evictOldestIfNeeded(String userId, String tenantId, int maxSessions) {
         Instant now = Instant.now();
         List<Session> active = sessionRepository
-                .findByUserIdAndTenantIdAndExpiresAtAfterOrderByCreatedAtAsc(userId, tenantId, now);
+                .findByUserIdAndTenantIdAndExpiresAtAfterOrderByCreatedAtAsc(userId, tenantId, now, SESSION_CAP);
 
         while (active.size() >= maxSessions) {
             Session oldest = active.removeFirst();

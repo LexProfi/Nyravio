@@ -38,7 +38,7 @@ class ConnectionRegistryTest {
     @BeforeEach
     void setUp() {
         RealtimeEventProperties props = new RealtimeEventProperties(
-                true, 30, 1000, 60, 100, 3, 10);
+                true, 30, 1000, 60, 100, 3, 10, 500);
         registry = new ConnectionRegistry(props);
     }
 

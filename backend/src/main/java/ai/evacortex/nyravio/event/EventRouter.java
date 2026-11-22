@@ -37,15 +37,18 @@ public class EventRouter {
     private final ProjectRepository projectRepository;
     private final ProjectMemberRepository projectMemberRepository;
     private final ObjectMapper objectMapper;
+    private final int maxDroppedBeforeDisconnect;
 
     public EventRouter(ConnectionRegistry registry,
                        ProjectRepository projectRepository,
                        ProjectMemberRepository projectMemberRepository,
-                       ObjectMapper objectMapper) {
+                       ObjectMapper objectMapper,
+                       RealtimeEventProperties properties) {
         this.registry = registry;
         this.projectRepository = projectRepository;
         this.projectMemberRepository = projectMemberRepository;
         this.objectMapper = objectMapper;
+        this.maxDroppedBeforeDisconnect = properties.maxDroppedEventsBeforeDisconnect();
     }
 
     public void route(String tenantId, RealtimeEvent event) {
@@ -117,7 +120,11 @@ public class EventRouter {
             registry.unregister(entry.tenantId(), entry.connectionId());
         } else if (result == Sinks.EmitResult.FAIL_OVERFLOW) {
             int dropped = entry.incrementDropped();
-            if (dropped == 1 || dropped % 100 == 0) {
+            if (dropped >= maxDroppedBeforeDisconnect) {
+                log.warn("Disconnecting stale connection {} after {} dropped events",
+                        entry.connectionId(), dropped);
+                registry.unregister(entry.tenantId(), entry.connectionId());
+            } else if (dropped == 1 || dropped % 100 == 0) {
                 log.warn("Event dropped for connection {} (total dropped: {}): buffer overflow",
                         entry.connectionId(), dropped);
             }

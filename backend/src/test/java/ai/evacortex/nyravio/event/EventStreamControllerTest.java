@@ -56,7 +56,7 @@ class EventStreamControllerTest {
     @BeforeEach
     void setUp() {
         RealtimeEventProperties props = new RealtimeEventProperties(
-                true, 5, 50, 60, 100, 10, 100);
+                true, 5, 50, 60, 100, 10, 100, 500);
         controller = new EventStreamController(registry, publisher, props);
         request = new MockHttpServletRequest();
     }
@@ -90,7 +90,7 @@ class EventStreamControllerTest {
         @Test
         void returnsServiceUnavailableWhenDisabled() {
             RealtimeEventProperties disabledProps = new RealtimeEventProperties(
-                    false, 5, 50, 60, 100, 10, 100);
+                    false, 5, 50, 60, 100, 10, 100, 500);
             EventStreamController disabledController =
                     new EventStreamController(registry, publisher, disabledProps);
 

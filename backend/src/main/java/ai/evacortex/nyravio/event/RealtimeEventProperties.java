@@ -24,7 +24,8 @@ public record RealtimeEventProperties(
         int eventBufferTtlMinutes,
         int connectionOutputBufferSize,
         int maxConnectionsPerUser,
-        int maxConnectionsPerTenant) {
+        int maxConnectionsPerTenant,
+        int maxDroppedEventsBeforeDisconnect) {
 
     static final boolean DEFAULT_ENABLED = true;
     static final int DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 30;
@@ -33,6 +34,7 @@ public record RealtimeEventProperties(
     static final int DEFAULT_CONNECTION_OUTPUT_BUFFER_SIZE = 100;
     static final int DEFAULT_MAX_CONNECTIONS_PER_USER = 10;
     static final int DEFAULT_MAX_CONNECTIONS_PER_TENANT = 10_000;
+    static final int DEFAULT_MAX_DROPPED_EVENTS_BEFORE_DISCONNECT = 500;
 
     public RealtimeEventProperties {
         if (heartbeatIntervalSeconds <= 0) {
@@ -52,6 +54,9 @@ public record RealtimeEventProperties(
         }
         if (maxConnectionsPerTenant <= 0) {
             maxConnectionsPerTenant = DEFAULT_MAX_CONNECTIONS_PER_TENANT;
+        }
+        if (maxDroppedEventsBeforeDisconnect <= 0) {
+            maxDroppedEventsBeforeDisconnect = DEFAULT_MAX_DROPPED_EVENTS_BEFORE_DISCONNECT;
         }
     }
 }

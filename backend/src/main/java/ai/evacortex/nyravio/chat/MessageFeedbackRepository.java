@@ -17,14 +17,15 @@ package ai.evacortex.nyravio.chat;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface MessageFeedbackRepository extends JpaRepository<MessageFeedback, String> {
 
-    List<MessageFeedback> findAllByMessageIdIn(Collection<String> messageIds);
+    List<MessageFeedback> findAllByMessageIdIn(Collection<String> messageIds, Pageable pageable);
 
     Optional<MessageFeedback> findByMessageIdAndUserId(String messageId, String userId);
 
     List<MessageFeedback> findAllByMessageIdInAndUserId(
-            Collection<String> messageIds, String userId);
+            Collection<String> messageIds, String userId, Pageable pageable);
 }

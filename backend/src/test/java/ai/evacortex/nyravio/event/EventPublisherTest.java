@@ -54,7 +54,7 @@ class EventPublisherTest {
     @BeforeEach
     void setUp() {
         RealtimeEventProperties props = new RealtimeEventProperties(
-                true, 30, 50, 60, 100, 10, 100);
+                true, 30, 50, 60, 100, 10, 100, 500);
         ObjectMapper objectMapper = JsonMapper.builder().build();
         publisher = new EventPublisher(router, connectionRegistry, props, objectMapper);
     }
