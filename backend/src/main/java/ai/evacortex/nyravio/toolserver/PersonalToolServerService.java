@@ -442,25 +442,33 @@ public class PersonalToolServerService {
                         server.getUserId(), server.getId());
     }
 
+    private static final int ROTATION_BATCH_SIZE = 500;
+
     @Scheduled(initialDelay = 30_000, fixedDelay = 3_600_000)
     @Transactional
     public void rotateStoredCredentials() {
         if (credentialCipher == null || !credentialCipher.configured()) {
             return;
         }
-        for (PersonalToolServer server : repository.findByAuthCredentialIsNotNull(
-                org.springframework.data.domain.PageRequest.of(0, 1000))) {
-            String stored = server.getAuthCredential();
-            if (!credentialCipher.needsRotation(stored)) {
-                continue;
+        int page = 0;
+        List<PersonalToolServer> batch;
+        do {
+            batch = repository.findByAuthCredentialIsNotNull(
+                    org.springframework.data.domain.PageRequest.of(page, ROTATION_BATCH_SIZE));
+            for (PersonalToolServer server : batch) {
+                String stored = server.getAuthCredential();
+                if (!credentialCipher.needsRotation(stored)) {
+                    continue;
+                }
+                String plain = unprotectCredential(server);
+                server.setAuthCredential(protectCredential(
+                        plain, server.getTenantId(), server.getUserId(), server.getId()));
+                repository.save(server);
+                clientCache.evictPersonal(
+                        server.getTenantId(), server.getUserId(), server.getId());
             }
-            String plain = unprotectCredential(server);
-            server.setAuthCredential(protectCredential(
-                    plain, server.getTenantId(), server.getUserId(), server.getId()));
-            repository.save(server);
-            clientCache.evictPersonal(
-                    server.getTenantId(), server.getUserId(), server.getId());
-        }
+            page++;
+        } while (batch.size() == ROTATION_BATCH_SIZE);
     }
 
     private void auditVerify(String tenantId, String userId,

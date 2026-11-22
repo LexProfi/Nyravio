@@ -23,12 +23,16 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class SessionService {
 
     private static final Logger log = LoggerFactory.getLogger(SessionService.class);
-    private static final Pageable SESSION_CAP = PageRequest.of(0, 1_000);
+
+    /** Cap for UI session listing and eviction — not used for bulk revocation. */
+    private static final Pageable SESSION_LIST_CAP = PageRequest.of(0, 1_000);
 
     private final SessionRepository sessionRepository;
     private final TokenRevocationRepository revocationRepository;
@@ -60,7 +64,7 @@ public class SessionService {
     public List<SessionResponse> listActiveSessions(String userId, String tenantId, String currentAccessJti) {
         Instant now = Instant.now();
         List<Session> sessions = sessionRepository
-                .findByUserIdAndTenantIdAndExpiresAtAfterOrderByCreatedAtAsc(userId, tenantId, now, SESSION_CAP);
+                .findByUserIdAndTenantIdAndExpiresAtAfterOrderByCreatedAtAsc(userId, tenantId, now, SESSION_LIST_CAP);
 
         return sessions.stream()
                 .map(s -> new SessionResponse(
@@ -85,31 +89,27 @@ public class SessionService {
                 });
     }
 
+    /**
+     * Revoke ALL sessions except the specified one. Uses database-driven
+     * bulk INSERT to guarantee completeness regardless of session count.
+     */
     @Transactional
     public void revokeAllExcept(String userId, String tenantId, String currentSessionId) {
-        List<Session> active = sessionRepository
-                .findByUserIdAndTenantIdAndExpiresAtAfterOrderByCreatedAtAsc(userId, tenantId, Instant.now(), SESSION_CAP);
-
-        for (Session session : active) {
-            if (!session.getId().equals(currentSessionId)) {
-                revokeSessionTokens(session);
-            }
-        }
-
+        sessionRepository.bulkRevokeTokensExcluding(userId, tenantId, currentSessionId);
         sessionRepository.deleteByUserIdAndTenantIdExcluding(userId, tenantId, currentSessionId);
+        invalidateCacheAfterCommit();
         log.info("All sessions revoked except current (userId={}, kept={})", userId, currentSessionId);
     }
 
+    /**
+     * Revoke ALL sessions for the user. Uses database-driven bulk INSERT
+     * to guarantee completeness regardless of session count.
+     */
     @Transactional
     public void revokeAllForUser(String userId, String tenantId) {
-        List<Session> active = sessionRepository
-                .findByUserIdAndTenantIdAndExpiresAtAfterOrderByCreatedAtAsc(userId, tenantId, Instant.now(), SESSION_CAP);
-
-        for (Session session : active) {
-            revokeSessionTokens(session);
-        }
-
+        sessionRepository.bulkRevokeTokens(userId, tenantId);
         sessionRepository.deleteAllByUserIdAndTenantId(userId, tenantId);
+        invalidateCacheAfterCommit();
         log.info("All sessions revoked (userId={})", userId);
     }
 
@@ -138,7 +138,7 @@ public class SessionService {
     private void evictOldestIfNeeded(String userId, String tenantId, int maxSessions) {
         Instant now = Instant.now();
         List<Session> active = sessionRepository
-                .findByUserIdAndTenantIdAndExpiresAtAfterOrderByCreatedAtAsc(userId, tenantId, now, SESSION_CAP);
+                .findByUserIdAndTenantIdAndExpiresAtAfterOrderByCreatedAtAsc(userId, tenantId, now, SESSION_LIST_CAP);
 
         while (active.size() >= maxSessions) {
             Session oldest = active.removeFirst();
@@ -148,6 +148,10 @@ public class SessionService {
         }
     }
 
+    /**
+     * Revoke tokens for a single session. Used by individual revocation
+     * and FIFO eviction where the session is already loaded.
+     */
     private void revokeSessionTokens(Session session) {
         revocationRepository.save(new TokenRevocation(
                 session.getRefreshTokenJti(), session.getUserId(),
@@ -155,7 +159,26 @@ public class SessionService {
         revocationRepository.save(new TokenRevocation(
                 session.getAccessTokenJti(), session.getUserId(),
                 session.getTenantId(), session.getExpiresAt()));
-        revocationCache.invalidate();
+        invalidateCacheAfterCommit();
+    }
+
+    /**
+     * Schedule revocation cache invalidation AFTER the current transaction
+     * commits. This ensures the DB fallback in the cache reads committed
+     * revocation records rather than uncommitted ones.
+     */
+    private void invalidateCacheAfterCommit() {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            revocationCache.invalidate();
+                        }
+                    });
+        } else {
+            revocationCache.invalidate();
+        }
     }
 
     private int resolveMaxSessions() {

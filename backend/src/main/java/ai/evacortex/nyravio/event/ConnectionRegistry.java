@@ -31,28 +31,40 @@ public class ConnectionRegistry {
 
     private static final Logger log = LoggerFactory.getLogger(ConnectionRegistry.class);
 
+    /**
+     * Fixed-size striped lock pool. Tenant IDs are hashed to a lock stripe,
+     * so locks are never dynamically created or removed. This eliminates the
+     * race where unregister() deletes a lock that register() just acquired
+     * via computeIfAbsent.
+     */
+    private static final int STRIPE_COUNT = 64;
+    private final ReentrantLock[] stripes;
+
     private final RealtimeEventProperties properties;
     private final ConcurrentHashMap<String, ConcurrentHashMap<String, ConnectionEntry>> tenants =
-            new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, ReentrantLock> tenantLocks =
             new ConcurrentHashMap<>();
 
     public ConnectionRegistry(RealtimeEventProperties properties) {
         this.properties = properties;
+        this.stripes = new ReentrantLock[STRIPE_COUNT];
+        for (int i = 0; i < STRIPE_COUNT; i++) {
+            stripes[i] = new ReentrantLock();
+        }
     }
 
     private ReentrantLock lockFor(String tenantId) {
-        return tenantLocks.computeIfAbsent(tenantId, k -> new ReentrantLock());
+        int index = (tenantId.hashCode() & 0x7FFF_FFFF) % STRIPE_COUNT;
+        return stripes[index];
     }
 
     public ConnectionEntry register(String tenantId, String userId, String connectionId,
                                     Sinks.Many<ServerSentEvent<String>> sink) {
-        ConcurrentHashMap<String, ConnectionEntry> connections =
-                tenants.computeIfAbsent(tenantId, k -> new ConcurrentHashMap<>());
-
         ReentrantLock lock = lockFor(tenantId);
         lock.lock();
         try {
+            ConcurrentHashMap<String, ConnectionEntry> connections =
+                    tenants.computeIfAbsent(tenantId, k -> new ConcurrentHashMap<>());
+
             if (connections.size() >= properties.maxConnectionsPerTenant()) {
                 throw new ConnectionLimitExceededException(
                         "Tenant connection limit exceeded: " + properties.maxConnectionsPerTenant());
@@ -89,7 +101,6 @@ public class ConnectionRegistry {
             removed = connections.remove(connectionId);
             if (connections.isEmpty()) {
                 tenants.remove(tenantId);
-                tenantLocks.remove(tenantId);
             }
         } finally {
             lock.unlock();

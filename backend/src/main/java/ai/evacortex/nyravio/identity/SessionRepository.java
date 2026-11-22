@@ -21,6 +21,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
 public interface SessionRepository extends JpaRepository<Session, String> {
@@ -65,4 +66,44 @@ public interface SessionRepository extends JpaRepository<Session, String> {
     int deleteExpiredBefore(Instant cutoff);
 
     long countByUserIdAndTenantIdAndExpiresAtAfter(String userId, String tenantId, Instant now);
+
+    /**
+     * Bulk-create revocation records for ALL access and refresh JTIs belonging
+     * to sessions of the specified user/tenant. Uses INSERT...SELECT to avoid
+     * loading sessions into application memory. NOT EXISTS prevents conflicts
+     * with previously revoked tokens.
+     */
+    @Modifying
+    @Transactional
+    @Query(value = "INSERT INTO token_revocations (jti, user_id, tenant_id, expires_at, created_at) "
+            + "SELECT s.access_token_jti, s.user_id, s.tenant_id, s.expires_at, NOW() "
+            + "FROM sessions s WHERE s.user_id = :userId AND s.tenant_id = :tenantId "
+            + "AND NOT EXISTS (SELECT 1 FROM token_revocations t WHERE t.jti = s.access_token_jti) "
+            + "UNION ALL "
+            + "SELECT s.refresh_token_jti, s.user_id, s.tenant_id, s.expires_at, NOW() "
+            + "FROM sessions s WHERE s.user_id = :userId AND s.tenant_id = :tenantId "
+            + "AND NOT EXISTS (SELECT 1 FROM token_revocations t WHERE t.jti = s.refresh_token_jti)",
+            nativeQuery = true)
+    int bulkRevokeTokens(@Param("userId") String userId,
+                         @Param("tenantId") String tenantId);
+
+    /**
+     * Same as {@link #bulkRevokeTokens} but excludes one session (the current one).
+     */
+    @Modifying
+    @Transactional
+    @Query(value = "INSERT INTO token_revocations (jti, user_id, tenant_id, expires_at, created_at) "
+            + "SELECT s.access_token_jti, s.user_id, s.tenant_id, s.expires_at, NOW() "
+            + "FROM sessions s WHERE s.user_id = :userId AND s.tenant_id = :tenantId "
+            + "AND s.id <> :excludeId "
+            + "AND NOT EXISTS (SELECT 1 FROM token_revocations t WHERE t.jti = s.access_token_jti) "
+            + "UNION ALL "
+            + "SELECT s.refresh_token_jti, s.user_id, s.tenant_id, s.expires_at, NOW() "
+            + "FROM sessions s WHERE s.user_id = :userId AND s.tenant_id = :tenantId "
+            + "AND s.id <> :excludeId "
+            + "AND NOT EXISTS (SELECT 1 FROM token_revocations t WHERE t.jti = s.refresh_token_jti)",
+            nativeQuery = true)
+    int bulkRevokeTokensExcluding(@Param("userId") String userId,
+                                   @Param("tenantId") String tenantId,
+                                   @Param("excludeId") String excludeId);
 }

@@ -29,9 +29,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class GroupService {
@@ -129,14 +130,16 @@ public class GroupService {
         Group group = groupRepository.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(GroupNotFoundException::new);
 
-        List<String> memberUserIds = memberRepository.findUserIdsByGroupId(id, PageRequest.of(0, 50_000));
+        List<String> memberUserIds = memberRepository.findAllUserIdsByGroupId(id);
         permissionAdminService.deleteGrantsForGrantee(tenantId, GranteeType.GROUP, id);
         memberRepository.deleteAllByGroupId(id);
         groupRepository.delete(group);
 
-        for (String userId : memberUserIds) {
-            permissionService.invalidate(tenantId, userId);
-        }
+        scheduleAfterCommit(() -> {
+            for (String userId : memberUserIds) {
+                permissionService.invalidate(tenantId, userId);
+            }
+        });
 
         auditService.record(AuditEntry.builder(tenantId, AuditAction.DELETED,
                         AuditResourceType.GROUP)
@@ -172,7 +175,7 @@ public class GroupService {
         } catch (DataIntegrityViolationException e) {
             throw new ConflictException("User is already a member of this group");
         }
-        permissionService.invalidate(tenantId, userId);
+        scheduleAfterCommit(() -> permissionService.invalidate(tenantId, userId));
 
         auditService.record(AuditEntry.builder(tenantId, AuditAction.ASSIGNED,
                         AuditResourceType.GROUP)
@@ -196,7 +199,7 @@ public class GroupService {
                 .orElseThrow(() -> new EntityNotFoundException("Member", userId));
 
         memberRepository.delete(member);
-        permissionService.invalidate(tenantId, userId);
+        scheduleAfterCommit(() -> permissionService.invalidate(tenantId, userId));
 
         auditService.record(AuditEntry.builder(tenantId, AuditAction.REVOKED,
                         AuditResourceType.GROUP)
@@ -217,6 +220,20 @@ public class GroupService {
 
     public int countMembers(String groupId) {
         return (int) memberRepository.countByGroupId(groupId);
+    }
+
+    private void scheduleAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            action.run();
+                        }
+                    });
+        } else {
+            action.run();
+        }
     }
 
     private static String sanitizeForLog(String value) {

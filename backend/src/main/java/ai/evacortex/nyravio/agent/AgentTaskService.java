@@ -21,6 +21,7 @@ import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.event.EventPublisher;
 import ai.evacortex.nyravio.event.EventTarget;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -234,17 +235,25 @@ public class AgentTaskService {
 
     // ---- Recovery ----
 
+    private static final List<TaskState> RECOVERY_STATES =
+            List.of(TaskState.QUEUED, TaskState.RUNNING, TaskState.WAITING_FOR_APPROVAL);
+
     /**
      * Fails all non-terminal tasks unconditionally. Used at startup when
      * any in-flight task is guaranteed to be orphaned.
+     * Drains in batches — each failed batch leaves the result set,
+     * so always querying page 0 progresses to completion.
      */
     @Transactional
     public int failOrphanedTasks(String reason) {
-        List<AgentTask> orphaned = taskRepository.findByStateIn(
-                List.of(TaskState.QUEUED, TaskState.RUNNING,
-                        TaskState.WAITING_FOR_APPROVAL),
-                PageRequest.of(0, MAX_RECOVERY_BATCH));
-        return failTasks(orphaned, reason);
+        int total = 0;
+        List<AgentTask> batch;
+        do {
+            batch = taskRepository.findByStateIn(
+                    RECOVERY_STATES, PageRequest.of(0, MAX_RECOVERY_BATCH));
+            total += failTasks(batch, reason);
+        } while (batch.size() == MAX_RECOVERY_BATCH);
+        return total;
     }
 
     /**
@@ -252,20 +261,30 @@ public class AgentTaskService {
      * plus a grace period. Safe to call periodically without killing
      * legitimately running tasks.
      *
+     * <p>Collects all candidates first (read-only pagination), then filters
+     * and fails stale ones, avoiding offset-shift problems from mid-loop
+     * state changes.
+     *
      * @param graceSeconds extra seconds beyond maxWallClockSeconds before
      *                     a task is considered stale
      */
     @Transactional
     public int failStaleTasks(String reason, long graceSeconds) {
-        List<AgentTask> candidates = taskRepository.findByStateIn(
-                List.of(TaskState.QUEUED, TaskState.RUNNING,
-                        TaskState.WAITING_FOR_APPROVAL),
-                PageRequest.of(0, MAX_RECOVERY_BATCH));
-        if (candidates.isEmpty()) {
+        List<AgentTask> allCandidates = new ArrayList<>();
+        int page = 0;
+        List<AgentTask> batch;
+        do {
+            batch = taskRepository.findByStateIn(
+                    RECOVERY_STATES, PageRequest.of(page, MAX_RECOVERY_BATCH));
+            allCandidates.addAll(batch);
+            page++;
+        } while (batch.size() == MAX_RECOVERY_BATCH);
+
+        if (allCandidates.isEmpty()) {
             return 0;
         }
         Instant now = Instant.now();
-        List<AgentTask> stale = candidates.stream()
+        List<AgentTask> stale = allCandidates.stream()
                 .filter(task -> isStale(task, now, graceSeconds))
                 .toList();
         return failTasks(stale, reason);

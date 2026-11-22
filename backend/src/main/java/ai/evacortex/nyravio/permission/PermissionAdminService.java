@@ -28,9 +28,10 @@ import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class PermissionAdminService {
@@ -186,19 +187,36 @@ public class PermissionAdminService {
         }
     }
 
+    /**
+     * Capture affected user IDs while still inside the transaction,
+     * then schedule actual cache eviction for afterCommit so that
+     * concurrent readers never re-cache stale (uncommitted) data.
+     */
     private void invalidateCacheForGrantee(String tenantId, GranteeType granteeType,
                                             String granteeId) {
         if (granteeType == GranteeType.USER) {
-            permissionService.invalidate(tenantId, granteeId);
+            scheduleAfterCommit(() -> permissionService.invalidate(tenantId, granteeId));
         } else if (granteeType == GranteeType.GROUP) {
-            List<String> memberUserIds = groupMemberRepository.findAllByGroupId(
-                            granteeId, PageRequest.of(0, 10_000))
-                    .stream()
-                    .map(m -> m.getUserId())
-                    .toList();
-            for (String userId : memberUserIds) {
-                permissionService.invalidate(tenantId, userId);
-            }
+            List<String> memberUserIds = groupMemberRepository.findAllUserIdsByGroupId(granteeId);
+            scheduleAfterCommit(() -> {
+                for (String userId : memberUserIds) {
+                    permissionService.invalidate(tenantId, userId);
+                }
+            });
+        }
+    }
+
+    private void scheduleAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            action.run();
+                        }
+                    });
+        } else {
+            action.run();
         }
     }
 }
