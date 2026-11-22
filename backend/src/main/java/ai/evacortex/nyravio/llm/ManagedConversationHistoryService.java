@@ -264,8 +264,21 @@ public class ManagedConversationHistoryService {
             if (content == null || content.isBlank()) {
                 throw new IllegalArgumentException("A new user message is required");
             }
+            // Compute parentMessageId for the new user message:
+            // - Normal send: parent = tail of active branch
+            // - Edit: parent = same parent as the edited message (creates sibling)
+            String userParentId = null;
+            if (edit && targetMessageId != null) {
+                // The edit becomes a sibling of the original: same parent.
+                var original = messageRepository.findByIdAndThreadId(targetMessageId, threadId);
+                if (original.isPresent()) {
+                    userParentId = original.get().getParentMessageId();
+                }
+            } else if (!live.isEmpty()) {
+                userParentId = live.getLast().getId();
+            }
             persistedUser = messageService.createMessage(threadId, tenantId, ownerId,
-                    MessageRole.USER, content, null, null, null, null, null,
+                    MessageRole.USER, content, null, null, null, userParentId, null,
                     null, null, null);
             if (effectiveFileIds != null && !effectiveFileIds.isEmpty()) {
                 if (fileUploads == null || messageAttachments == null) {

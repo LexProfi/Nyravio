@@ -133,6 +133,8 @@ public class ChatCompletionHandler {
         String modelId = request.modelIdentifier();
         String managedRequestId = request.auxiliaryFields() == null ? null
                 : request.auxiliaryFields().get("nyravio.request_id");
+        String preparedUserMessageId = request.auxiliaryFields() == null ? null
+                : request.auxiliaryFields().get("nyravio.prepared_user_message_id");
         List<String> fileIds = extractFileIds(request);
         ResponseAccumulator accumulator = new ResponseAccumulator();
         ToolHistoryCollector toolCollector = new ToolHistoryCollector(
@@ -187,11 +189,14 @@ public class ChatCompletionHandler {
                                 managedHistory.completeTurnOrThrow(managedRequestId,
                                         tenantId, ownerId);
                             }
-                            persistToolIterations(toolCollector, chatId,
-                                    tenantId, ownerId, modelId);
+                            // Chain parentMessageId through tool and assistant messages.
+                            // The user message is the root of this turn's branch.
+                            String lastParentId = preparedUserMessageId;
+                            lastParentId = persistToolIterations(toolCollector,
+                                    chatId, tenantId, ownerId, modelId, lastParentId);
                             String messageId = persistAssistantMessage(
                                     accumulator, chatId, tenantId,
-                                    ownerId, modelId);
+                                    ownerId, modelId, lastParentId);
                             persistArtifacts(accumulator, chatId, tenantId,
                                     ownerId, messageId);
                         };
@@ -232,9 +237,13 @@ public class ChatCompletionHandler {
             return;
         }
         try {
+            // Non-managed path: parent is the current tail of the active branch.
+            String parentId = messageRepository
+                    .findFirstByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(chatId)
+                    .map(ChatMessage::getId).orElse(null);
             var message = messageService.createMessage(chatId, tenantId,
                     ownerId, MessageRole.USER, userContent, null,
-                    null, null, null, null, null, null, null);
+                    null, null, parentId, null, null, null, null);
             persistAttachments(message.getId(), tenantId, ownerId, fileIds);
         } catch (Exception e) {
             log.error("Cannot start stream without persisting user message (chatId={})", chatId, e);
@@ -271,36 +280,47 @@ public class ChatCompletionHandler {
         }
     }
 
-    private void persistToolIterations(ToolHistoryCollector collector,
-                                     String chatId, String tenantId,
-                                     String ownerId, String modelId) {
+    /**
+     * Persists tool call/result messages, chaining parentMessageId through the
+     * sequence. Returns the ID of the last persisted message so the final
+     * assistant message can reference it as its parent.
+     */
+    private String persistToolIterations(ToolHistoryCollector collector,
+                                         String chatId, String tenantId,
+                                         String ownerId, String modelId,
+                                         String parentId) {
+        String currentParent = parentId;
         List<ToolHistoryCollector.ToolIteration> iterations =
                 collector.getIterations();
         for (ToolHistoryCollector.ToolIteration iteration : iterations) {
             try {
-                messageService.createMessage(chatId, tenantId, ownerId,
-                        MessageRole.ASSISTANT, null, null,
-                        iteration.toolCallsJson(), null, null,
+                ChatMessage toolCallMsg = messageService.createMessage(chatId,
+                        tenantId, ownerId, MessageRole.ASSISTANT, null, null,
+                        iteration.toolCallsJson(), null, currentParent,
                         null, modelId, FINISH_REASON_TOOL_CALL, null);
+                currentParent = toolCallMsg.getId();
 
                 for (ToolHistoryCollector.ToolResultEntry result
                         : iteration.results()) {
-                    messageService.createMessage(chatId, tenantId,
-                            ownerId, MessageRole.TOOL,
+                    ChatMessage toolResultMsg = messageService.createMessage(
+                            chatId, tenantId, ownerId, MessageRole.TOOL,
                             result.content(), null, null,
-                            result.toolCallId(), null, null,
+                            result.toolCallId(), currentParent, null,
                             null, null, null);
+                    currentParent = toolResultMsg.getId();
                 }
             } catch (Exception e) {
                 log.error("Failed to persist tool iteration (chatId={})", chatId, e);
                 throw new IllegalStateException("Failed to save tool history", e);
             }
         }
+        return currentParent;
     }
 
     private String persistAssistantMessage(ResponseAccumulator accumulator,
                                            String chatId, String tenantId,
-                                           String ownerId, String modelId) {
+                                           String ownerId, String modelId,
+                                           String parentId) {
         if (!accumulator.hasContent() && !accumulator.hasArtifacts()) {
             return null;
         }
@@ -310,7 +330,7 @@ public class ChatCompletionHandler {
         ChatMessage message = messageService.createMessage(chatId, tenantId,
                 ownerId, MessageRole.ASSISTANT,
                 accumulator.getContent(), null,
-                null, null, null, accumulator.getOutputTokens(),
+                null, null, parentId, accumulator.getOutputTokens(),
                 modelId,
                 accumulator.getFinishReason() != null
                         ? accumulator.getFinishReason().name()

@@ -146,4 +146,44 @@ class AdminConfigEncryptionTest {
 
         assertThat(out1).isNotEqualTo(out2);
     }
+
+    @Test
+    void disabledModeWhenKeyBlank() {
+        var disabled = new AdminConfigEncryption(secretService, "");
+        assertThat(disabled.isEnabled()).isFalse();
+    }
+
+    @Test
+    void disabledModeWhenKeyNull() {
+        var disabled = new AdminConfigEncryption(secretService, null);
+        assertThat(disabled.isEnabled()).isFalse();
+    }
+
+    @Test
+    void disabledModeEncryptReturnsPlaintext() {
+        var disabled = new AdminConfigEncryption(secretService, "");
+        String plaintext = "my-secret";
+        assertThat(disabled.encrypt(plaintext)).isEqualTo(plaintext);
+    }
+
+    @Test
+    void disabledModeDecryptRejectsEncryptedValues() {
+        var disabled = new AdminConfigEncryption(secretService, "");
+        String encrypted = encryption.encrypt("test");
+        assertThatThrownBy(() -> disabled.decrypt(encrypted))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("encryption key not configured");
+    }
+
+    @Test
+    void disabledModeDecryptPassesThroughPlaintext() {
+        var disabled = new AdminConfigEncryption(secretService, "");
+        assertThat(disabled.decrypt("plain-value")).isEqualTo("plain-value");
+        assertThat(disabled.decrypt(null)).isNull();
+    }
+
+    @Test
+    void enabledWhenValidKey() {
+        assertThat(encryption.isEnabled()).isTrue();
+    }
 }

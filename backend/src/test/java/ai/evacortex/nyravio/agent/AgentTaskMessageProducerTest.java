@@ -89,7 +89,7 @@ class AgentTaskMessageProducerTest {
                 eq(THREAD), eq(TENANT), eq(OWNER),
                 roleCaptor.capture(), contentCaptor.capture(),
                 isNull(), toolCallsCaptor.capture(),
-                toolCallIdCaptor.capture(), isNull(), isNull(),
+                toolCallIdCaptor.capture(), any(), isNull(),
                 any(), any(), anyString());
 
         assertThat(roleCaptor.getAllValues().get(0))
@@ -126,7 +126,7 @@ class AgentTaskMessageProducerTest {
         verify(messageService, times(3)).createMessage(
                 eq(THREAD), eq(TENANT), eq(OWNER),
                 roleCaptor.capture(), any(), isNull(),
-                any(), any(), isNull(), isNull(),
+                any(), any(), any(), isNull(),
                 any(), any(), anyString());
 
         assertThat(roleCaptor.getAllValues().get(0))
@@ -145,7 +145,7 @@ class AgentTaskMessageProducerTest {
         verify(messageService, times(4)).createMessage(
                 eq(THREAD), eq(TENANT), eq(OWNER),
                 any(MessageRole.class), any(), isNull(),
-                any(), any(), isNull(), isNull(),
+                any(), any(), any(), isNull(),
                 any(), any(), anyString());
     }
 
@@ -174,7 +174,7 @@ class AgentTaskMessageProducerTest {
                 eq(THREAD), eq(TENANT), eq(OWNER),
                 roleCaptor.capture(), contentCaptor.capture(),
                 isNull(), toolCallsCaptor.capture(),
-                any(), isNull(), isNull(), any(), any(), anyString());
+                any(), any(), isNull(), any(), any(), anyString());
 
         assertThat(contentCaptor.getAllValues().get(0))
                 .isEqualTo("Let me search for that.");
@@ -201,7 +201,7 @@ class AgentTaskMessageProducerTest {
         verify(messageService, times(2)).createMessage(
                 eq(THREAD), eq(TENANT), eq(OWNER),
                 any(MessageRole.class), contentCaptor.capture(),
-                isNull(), any(), any(), isNull(), isNull(),
+                isNull(), any(), any(), any(), isNull(),
                 any(), any(), anyString());
 
         assertThat(contentCaptor.getAllValues().get(0)).isNull();
@@ -342,7 +342,7 @@ class AgentTaskMessageProducerTest {
         verify(messageService, times(2)).createMessage(
                 eq(THREAD), eq(TENANT), eq(OWNER),
                 any(MessageRole.class), any(), isNull(),
-                any(), any(), isNull(), isNull(),
+                any(), any(), any(), isNull(),
                 any(), any(), anyString());
     }
 
@@ -408,7 +408,7 @@ class AgentTaskMessageProducerTest {
         verify(messageService).createMessage(
                 eq(THREAD), eq(TENANT), eq(OWNER),
                 roleCaptor.capture(), any(), isNull(),
-                toolCallsCaptor.capture(), any(), isNull(), isNull(),
+                toolCallsCaptor.capture(), any(), any(), isNull(),
                 any(), any(), anyString());
 
         assertThat(roleCaptor.getValue())
@@ -435,8 +435,47 @@ class AgentTaskMessageProducerTest {
         verify(messageService, times(2)).createMessage(
                 eq(THREAD), eq(TENANT), eq(OWNER),
                 any(MessageRole.class), any(), isNull(),
-                any(), any(), isNull(), isNull(),
+                any(), any(), any(), isNull(),
                 any(), any(), anyString());
+    }
+
+    @Test
+    void chainsParentMessageIdThroughMessages() {
+        ChatMessage first = new ChatMessage(THREAD, TENANT,
+                MessageRole.ASSISTANT, "stub", "text/plain");
+        ChatMessage second = new ChatMessage(THREAD, TENANT,
+                MessageRole.TOOL, "stub", "text/plain");
+        when(messageService.createMessage(anyString(), anyString(),
+                anyString(), any(MessageRole.class), any(), any(),
+                any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(first, second);
+
+        producer.setInitialParentId("user-msg-1");
+
+        producer.observe(new StreamEvent.ToolCallDelta(
+                0, "tc-1", "search", "{\"q\":\"test\"}"));
+        producer.observe(new StreamEvent.FinishEvent(
+                FinishReason.TOOL_CALL, null));
+        producer.observe(new StreamEvent.ToolResultEvent(
+                "tc-1", "5 results"));
+        producer.observe(new StreamEvent.StatusEvent(
+                null, "tool_execution",
+                "Tool execution completed", StatusPhase.COMPLETED));
+
+        ArgumentCaptor<String> parentCaptor =
+                ArgumentCaptor.forClass(String.class);
+        verify(messageService, times(2)).createMessage(
+                eq(THREAD), eq(TENANT), eq(OWNER),
+                any(MessageRole.class), any(), isNull(),
+                any(), any(), parentCaptor.capture(), isNull(),
+                any(), any(), anyString());
+
+        // First message (tool-call) has user message as parent
+        assertThat(parentCaptor.getAllValues().get(0))
+                .isEqualTo("user-msg-1");
+        // Second message (tool-result) has tool-call message as parent
+        assertThat(parentCaptor.getAllValues().get(1))
+                .isEqualTo(first.getId());
     }
 
     private void emitFullIteration(String toolCallId, String toolName,

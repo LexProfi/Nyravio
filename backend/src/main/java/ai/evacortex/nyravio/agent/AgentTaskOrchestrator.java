@@ -89,6 +89,12 @@ public class AgentTaskOrchestrator {
                 new AgentTaskMessageProducer(messageService,
                         threadId, tenantId, userId, task.getId(),
                         request.modelIdentifier(), maxToolCalls);
+        // Set initial parent so agent messages chain correctly
+        String preparedUserMsgId = request.auxiliaryFields() != null
+                ? request.auxiliaryFields().get("nyravio.prepared_user_message_id")
+                : null;
+        messageProducer.setInitialParentId(
+                preparedUserMsgId != null ? preparedUserMsgId : parentMessageId);
 
         ToolLoopLimits limits = new ToolLoopLimits(
                 maxIterations,

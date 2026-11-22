@@ -52,6 +52,7 @@ public class AdminConfigEncryption {
     private static final int MIN_DEDICATED_KEY_LENGTH = 32;
 
     private final SecretKey encryptionKey;
+    private final boolean enabled;
     private final SecureRandom secureRandom = new SecureRandom();
     private final Set<String> secretFieldPaths = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -60,10 +61,13 @@ public class AdminConfigEncryption {
                                          "${nyravio.admin.encryption-key:}")
                                  String dedicatedKeyRef) {
         if (dedicatedKeyRef == null || dedicatedKeyRef.isBlank()) {
-            throw new IllegalStateException(
-                    "NYRAVIO_ADMIN_ENCRYPTION_KEY is required. "
-                    + "Run setup.sh to generate it, or set it manually "
-                    + "(minimum " + MIN_DEDICATED_KEY_LENGTH + " characters).");
+            log.warn("NYRAVIO_ADMIN_ENCRYPTION_KEY is not set. "
+                    + "Admin config secrets will NOT be encrypted at rest. "
+                    + "Set this variable (minimum {} characters) before storing "
+                    + "sensitive provider credentials.", MIN_DEDICATED_KEY_LENGTH);
+            this.encryptionKey = null;
+            this.enabled = false;
+            return;
         }
         String dedicatedKey = resolveKeyValue(dedicatedKeyRef, secretService);
         if (dedicatedKey.length() < MIN_DEDICATED_KEY_LENGTH) {
@@ -74,6 +78,7 @@ public class AdminConfigEncryption {
         byte[] rootKey = dedicatedKey.getBytes(StandardCharsets.UTF_8);
         byte[] derivedKey = hkdfSha256(rootKey, HKDF_INFO_DEDICATED, 32);
         this.encryptionKey = new SecretKeySpec(derivedKey, "AES");
+        this.enabled = true;
         Arrays.fill(rootKey, (byte) 0);
         Arrays.fill(derivedKey, (byte) 0);
         log.info("Admin config encryption: using dedicated key");
@@ -108,8 +113,20 @@ public class AdminConfigEncryption {
      * Encrypts a plaintext value. Returns a Base64-encoded string prefixed with "enc:".
      * The IV is prepended to the ciphertext before Base64 encoding.
      */
+    /**
+     * Returns true if encryption is active (a valid key was provided at startup).
+     */
+    public boolean isEnabled() {
+        return enabled;
+    }
+
     public String encrypt(String plaintext) {
         if (plaintext == null || plaintext.isEmpty()) {
+            return plaintext;
+        }
+        if (!enabled) {
+            log.warn("Storing admin config secret in plaintext — "
+                    + "set NYRAVIO_ADMIN_ENCRYPTION_KEY to enable encryption at rest");
             return plaintext;
         }
         try {
@@ -139,6 +156,13 @@ public class AdminConfigEncryption {
     public String decrypt(String encryptedValue) {
         if (encryptedValue == null || !encryptedValue.startsWith(ENCRYPTED_PREFIX)) {
             return encryptedValue;
+        }
+        if (!enabled) {
+            log.error("Cannot decrypt admin config value — "
+                    + "NYRAVIO_ADMIN_ENCRYPTION_KEY is not set but encrypted values exist. "
+                    + "Set the same key that was used to encrypt these values.");
+            throw new IllegalStateException(
+                    "Cannot decrypt config value: encryption key not configured");
         }
         try {
             byte[] combined = Base64.getDecoder().decode(

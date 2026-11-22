@@ -51,6 +51,7 @@ final class AgentTaskMessageProducer {
     private final StringBuilder iterationContent = new StringBuilder();
     private final AtomicInteger messageSequence = new AtomicInteger(0);
     private boolean hasToolCallsThisIteration;
+    private String lastParentId;
 
     AgentTaskMessageProducer(MessageService messageService,
                              String threadId, String tenantId,
@@ -66,6 +67,10 @@ final class AgentTaskMessageProducer {
         this.maxToolCallsPerIteration = maxToolCallsPerIteration;
         this.currentAccumulator =
                 new ToolCallAccumulator(maxToolCallsPerIteration);
+    }
+
+    void setInitialParentId(String parentId) {
+        this.lastParentId = parentId;
     }
 
     void observe(StreamEvent event) {
@@ -154,10 +159,11 @@ final class AgentTaskMessageProducer {
                 ? iterationContent.toString() : null;
 
         try {
-            messageService.createMessage(threadId, tenantId, ownerId,
-                    MessageRole.ASSISTANT, content, null,
-                    toolCallsJson, null, null, null, modelId,
+            var toolCallMsg = messageService.createMessage(threadId, tenantId,
+                    ownerId, MessageRole.ASSISTANT, content, null,
+                    toolCallsJson, null, lastParentId, null, modelId,
                     "tool_call", buildMetadataJson());
+            lastParentId = toolCallMsg.getId();
         } catch (Exception e) {
             log.warn("Failed to persist tool-call assistant message "
                     + "(taskId={}): {}", taskId, e.getMessage());
@@ -165,10 +171,11 @@ final class AgentTaskMessageProducer {
 
         for (StreamEvent.ToolResultEvent result : pendingResults) {
             try {
-                messageService.createMessage(threadId, tenantId, ownerId,
-                        MessageRole.TOOL, result.content(), null,
-                        null, result.toolCallId(), null, null, null,
-                        null, buildMetadataJson());
+                var toolResultMsg = messageService.createMessage(threadId,
+                        tenantId, ownerId, MessageRole.TOOL,
+                        result.content(), null, null, result.toolCallId(),
+                        lastParentId, null, null, null, buildMetadataJson());
+                lastParentId = toolResultMsg.getId();
             } catch (Exception e) {
                 log.warn("Failed to persist tool-result message "
                         + "(taskId={}, toolCallId={}): {}",
@@ -189,10 +196,11 @@ final class AgentTaskMessageProducer {
 
     private void persistSystemMessage(String content) {
         try {
-            messageService.createMessage(threadId, tenantId, ownerId,
+            var msg = messageService.createMessage(threadId, tenantId, ownerId,
                     MessageRole.ASSISTANT, content, null,
-                    null, null, null, null, modelId,
+                    null, null, lastParentId, null, modelId,
                     null, buildMetadataJson());
+            lastParentId = msg.getId();
         } catch (Exception e) {
             log.warn("Failed to persist system message "
                     + "(taskId={}): {}", taskId, e.getMessage());

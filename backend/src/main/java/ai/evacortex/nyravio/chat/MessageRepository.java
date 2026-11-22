@@ -47,6 +47,10 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
     Page<ChatMessage> findAllByThreadIdAndTruncatedFalseAndRoleInOrderByCreatedAtDescIdDesc(
             String threadId, Collection<MessageRole> roles, Pageable pageable);
 
+    /** Returns the most recent non-truncated message in the thread. */
+    Optional<ChatMessage> findFirstByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
+            String threadId);
+
     long countByThreadIdAndTenantId(String threadId, String tenantId);
 
     void deleteAllByThreadId(String threadId);

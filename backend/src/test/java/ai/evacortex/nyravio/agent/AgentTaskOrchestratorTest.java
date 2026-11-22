@@ -325,7 +325,7 @@ class AgentTaskOrchestratorTest {
         verify(messageService, atLeastOnce()).createMessage(
                 eq(THREAD), eq(TENANT), eq(USER),
                 roleCaptor.capture(), any(), isNull(),
-                any(), any(), isNull(), isNull(),
+                any(), any(), any(), isNull(),
                 any(), any(), anyString());
 
         assertThat(roleCaptor.getAllValues())
