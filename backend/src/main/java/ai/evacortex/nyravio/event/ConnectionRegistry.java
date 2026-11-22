@@ -87,6 +87,10 @@ public class ConnectionRegistry {
         lock.lock();
         try {
             removed = connections.remove(connectionId);
+            if (connections.isEmpty()) {
+                tenants.remove(tenantId);
+                tenantLocks.remove(tenantId);
+            }
         } finally {
             lock.unlock();
         }
@@ -95,15 +99,6 @@ public class ConnectionRegistry {
             log.debug("Connection unregistered: tenant={}, user={}, id={}",
                     tenantId, removed.userId(), connectionId);
         }
-
-        tenants.computeIfPresent(tenantId, (k, v) -> {
-            lock.lock();
-            try {
-                return v.isEmpty() ? null : v;
-            } finally {
-                lock.unlock();
-            }
-        });
     }
 
     public Collection<ConnectionEntry> getByTenant(String tenantId) {

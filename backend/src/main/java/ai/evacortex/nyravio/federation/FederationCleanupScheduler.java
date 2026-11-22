@@ -19,6 +19,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 @Component
 public class FederationCleanupScheduler {
@@ -32,6 +33,7 @@ public class FederationCleanupScheduler {
         this.stateRepository = stateRepository;
     }
 
+    @Transactional
     @Scheduled(fixedRate = CLEANUP_INTERVAL_MS)
     public void purgeExpiredSsoStates() {
         int deleted = stateRepository.deleteExpiredBefore(Instant.now());

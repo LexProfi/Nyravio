@@ -160,10 +160,18 @@ class AdminConfigEncryptionTest {
     }
 
     @Test
-    void disabledModeEncryptReturnsPlaintext() {
+    void disabledModeEncryptRejectsSecrets() {
         var disabled = new AdminConfigEncryption(secretService, "");
-        String plaintext = "my-secret";
-        assertThat(disabled.encrypt(plaintext)).isEqualTo(plaintext);
+        assertThatThrownBy(() -> disabled.encrypt("my-secret"))
+                .isInstanceOf(ai.evacortex.nyravio.error.ConfigurationRequiredException.class)
+                .hasMessageContaining("NYRAVIO_ADMIN_ENCRYPTION_KEY");
+    }
+
+    @Test
+    void disabledModeEncryptAllowsNullAndEmpty() {
+        var disabled = new AdminConfigEncryption(secretService, "");
+        assertThat(disabled.encrypt(null)).isNull();
+        assertThat(disabled.encrypt("")).isEmpty();
     }
 
     @Test
@@ -171,7 +179,7 @@ class AdminConfigEncryptionTest {
         var disabled = new AdminConfigEncryption(secretService, "");
         String encrypted = encryption.encrypt("test");
         assertThatThrownBy(() -> disabled.decrypt(encrypted))
-                .isInstanceOf(IllegalStateException.class)
+                .isInstanceOf(ai.evacortex.nyravio.error.ConfigurationRequiredException.class)
                 .hasMessageContaining("encryption key not configured");
     }
 

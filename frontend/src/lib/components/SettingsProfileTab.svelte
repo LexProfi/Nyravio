@@ -85,16 +85,19 @@
 	async function handleSave() {
 		if (!hasChanges || isSaving) return;
 		isSaving = true;
+		const guard = authService.createSessionGuard();
 		try {
 			const updated = await api.put<Profile>('/api/user/profile', {
 				displayName: displayName.trim()
 			});
+			if (!guard.isValid()) return;
 			profile = updated;
 			if (authService.user) {
 				authService.user.displayName = updated.displayName;
 			}
 			toast.success('Profile updated');
 		} catch {
+			if (!guard.isValid()) return;
 			toast.error('Failed to update profile');
 		} finally {
 			isSaving = false;
@@ -121,6 +124,7 @@
 		}
 
 		isUploadingAvatar = true;
+		const guard = authService.createSessionGuard();
 		try {
 			const formData = new FormData();
 			formData.append('file', file);
@@ -132,18 +136,22 @@
 			const response = await fetch(url, {
 				method: 'POST',
 				headers,
-				body: formData
+				body: formData,
+				signal: authService.getSessionSignal()
 			});
+			if (!guard.isValid()) return;
 			if (!response.ok) {
 				const body = await response.json().catch(() => null);
 				throw new Error(body?.message ?? 'Upload failed');
 			}
 			const updated: Profile = await response.json();
+			if (!guard.isValid()) return;
 			profile = updated;
 			authService.updateAvatarUrl(updated.avatarUrl);
 			loadAvatarBlob(updated.avatarUrl);
 			toast.success('Avatar updated');
 		} catch (err) {
+			if (!guard.isValid()) return;
 			const msg = err instanceof Error ? err.message : 'Failed to upload avatar';
 			toast.error(msg);
 		} finally {
@@ -153,13 +161,16 @@
 
 	async function handleRemoveAvatar() {
 		isUploadingAvatar = true;
+		const guard = authService.createSessionGuard();
 		try {
 			const updated = await api.delete<Profile>('/api/user/profile/avatar');
+			if (!guard.isValid()) return;
 			profile = updated;
 			authService.updateAvatarUrl(null);
 			loadAvatarBlob(null);
 			toast.success('Avatar removed');
 		} catch {
+			if (!guard.isValid()) return;
 			toast.error('Failed to remove avatar');
 		} finally {
 			isUploadingAvatar = false;

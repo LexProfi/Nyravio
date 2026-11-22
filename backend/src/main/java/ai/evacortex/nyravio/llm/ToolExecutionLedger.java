@@ -274,7 +274,7 @@ public class ToolExecutionLedger {
         for (String[] row : jdbc.query(
                 "SELECT id, state, tenant_id, actor_id, tool_call_id, tool_name "
                         + "FROM tool_execution_ledger WHERE updated_at < ? "
-                        + "AND state IN ('RESERVED','STARTED')",
+                        + "AND state IN ('RESERVED','STARTED') LIMIT 500",
                 (rs, i) -> new String[] {rs.getString(1), rs.getString(2),
                         rs.getString(3), rs.getString(4), rs.getString(5),
                         rs.getString(6)}, Timestamp.from(cutoff))) {

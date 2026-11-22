@@ -315,12 +315,13 @@ public class PersonalMemoryService {
 
     @Transactional(readOnly = true)
     public MemoryExportResponse exportFacts(String tenantId, String userId) {
+        long totalCount = repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
         List<UserFact> allFacts = repository.findAllByTenantIdAndUserIdAndForgottenFalse(
                 tenantId, userId, FACT_LIMIT).getContent();
         List<MemoryExportEntry> entries = allFacts.stream()
                 .map(MemoryExportEntry::from)
                 .toList();
-        return new MemoryExportResponse(1, tenantId, Instant.now(), entries.size(), entries);
+        return new MemoryExportResponse(1, tenantId, Instant.now(), (int) totalCount, entries);
     }
 
     @Transactional

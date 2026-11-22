@@ -18,6 +18,8 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.agent.AgentTaskRepository;
+import ai.evacortex.nyravio.agent.TaskState;
 import ai.evacortex.nyravio.search.MessageEmbeddingService;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -49,6 +51,7 @@ public class MessageService {
     private final AuditService auditService;
     private final MessageEmbeddingService messageEmbeddingService;
     private ChatTurnRequestRepository turnRequests;
+    private AgentTaskRepository agentTasks;
 
     public MessageService(MessageRepository messageRepository,
                           MessageVersionRepository versionRepository,
@@ -69,6 +72,11 @@ public class MessageService {
         this.turnRequests = turnRequests;
     }
 
+    @Autowired
+    public void configureAgentTasks(AgentTaskRepository agentTasks) {
+        this.agentTasks = agentTasks;
+    }
+
     /**
      * Public user-message creation must coordinate with the managed turn lock.
      * Internal LLM persistence continues to use createMessage().
@@ -87,12 +95,20 @@ public class MessageService {
                 null, null, null, null, null, null, null);
     }
 
+    private static final List<TaskState> ACTIVE_AGENT_STATES =
+            List.of(TaskState.QUEUED, TaskState.RUNNING, TaskState.WAITING_FOR_APPROVAL);
+
     private void rejectConcurrentTurn(String threadId) {
         if (turnRequests != null && turnRequests
                 .findFirstByThreadIdAndStatusOrderByCreatedAtDesc(
                         threadId, "IN_PROGRESS").isPresent()) {
             throw new IllegalStateException(
                     "Conversation is generating; retry the edit after completion");
+        }
+        if (agentTasks != null
+                && agentTasks.existsByThreadIdAndStateIn(threadId, ACTIVE_AGENT_STATES)) {
+            throw new IllegalStateException(
+                    "Agent task is running; retry the edit after completion");
         }
     }
 
@@ -107,6 +123,13 @@ public class MessageService {
         if (content != null && content.length() > MAX_CONTENT_LENGTH) {
             throw new IllegalArgumentException(
                     "Message content exceeds maximum length of " + MAX_CONTENT_LENGTH);
+        }
+
+        if (parentMessageId != null && !parentMessageId.isBlank()) {
+            messageRepository.findByIdAndThreadId(parentMessageId, threadId)
+                    .filter(parent -> tenantId.equals(parent.getTenantId()))
+                    .orElseThrow(() -> new IllegalArgumentException(
+                            "Parent message does not belong to this conversation"));
         }
 
         String resolvedContentType = contentType != null ? contentType : DEFAULT_CONTENT_TYPE;
@@ -298,6 +321,10 @@ public class MessageService {
     public List<ChatMessage> getSiblings(String tenantId, String ownerId,
                                          String threadId, String parentMessageId) {
         threadService.getThreadForOwner(threadId, tenantId, ownerId);
+        if (parentMessageId == null) {
+            return messageRepository.findRootMessagesByThreadId(
+                    threadId, PageRequest.of(0, 100));
+        }
         return messageRepository
                 .findAllByThreadIdAndParentMessageIdOrderByCreatedAtAsc(
                         threadId, parentMessageId, PageRequest.of(0, 100));
@@ -377,13 +404,6 @@ public class MessageService {
                 .orElseThrow(MessageNotFoundException::new);
 
         String parentId = target.getParentMessageId();
-        if (parentId == null) {
-            throw new IllegalArgumentException("Cannot switch branch of a root message");
-        }
-
-        ChatMessage parent = messageRepository.findByIdAndThreadId(parentId, threadId)
-                .filter(m -> m.getTenantId().equals(tenantId))
-                .orElseThrow(MessageNotFoundException::new);
 
         // Collect the chain: target + latest descendant at each level
         List<String> chain = new ArrayList<>();
@@ -400,8 +420,16 @@ public class MessageService {
             currentId = latest.getId();
         }
 
-        // Truncate all messages after the branch point
-        messageRepository.truncateMessagesAfter(threadId, parent.getCreatedAt(), parent.getId());
+        if (parentId != null) {
+            ChatMessage parent = messageRepository.findByIdAndThreadId(parentId, threadId)
+                    .filter(m -> m.getTenantId().equals(tenantId))
+                    .orElseThrow(MessageNotFoundException::new);
+            // Truncate all messages after the branch point
+            messageRepository.truncateMessagesAfter(threadId, parent.getCreatedAt(), parent.getId());
+        } else {
+            // Root message branch switch: truncate everything, then restore target chain.
+            messageRepository.truncateMessagesAfter(threadId, Instant.EPOCH, "");
+        }
 
         // Un-truncate the target chain
         messageRepository.untruncateMessages(threadId, chain);

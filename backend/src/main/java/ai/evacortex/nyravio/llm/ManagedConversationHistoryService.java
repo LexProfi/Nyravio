@@ -113,6 +113,7 @@ public class ManagedConversationHistoryService {
     }
 
     public record PreparedTurn(List<MessageEntry> messages, String userMessageId,
+                               String assistantParentId,
                                List<String> restoredFileIds) {}
 
     /**
@@ -344,8 +345,21 @@ public class ManagedConversationHistoryService {
             result.add(new MessageEntry(LlmRole.valueOf(msg.getRole().name()),
                     msg.getContent(), msg.getToolCallId(), msg.getToolCalls()));
         }
+        String userMsgId = persistedUser != null ? persistedUser.getId() : null;
+        // assistantParentId: the message the assistant response should be a
+        // child of.  For normal sends / edits this is the just-persisted user
+        // message.  For regeneration it is the last message on the truncated
+        // branch (the original user question).
+        String assistantParentId;
+        if (persistedUser != null) {
+            assistantParentId = persistedUser.getId();
+        } else if (regenerate && !live.isEmpty()) {
+            assistantParentId = live.getLast().getId();
+        } else {
+            assistantParentId = null;
+        }
         return new PreparedTurn(List.copyOf(sanitizeToolHistory(result)),
-                persistedUser != null ? persistedUser.getId() : null,
+                userMsgId, assistantParentId,
                 restoredFileIds);
     }
 

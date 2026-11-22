@@ -315,7 +315,7 @@ public class CompletionController {
                     body.auxiliaryFields().get("expected_head_id"),
                     body.fileIds());
             messages = prepared.messages();
-            preparedUserMessageId = prepared.userMessageId();
+            preparedUserMessageId = prepared.assistantParentId();
             if (!prepared.restoredFileIds().isEmpty()) {
                 // Resolve only server-owned files from the original USER turn.
                 // A failed extraction must release the reserved operation.

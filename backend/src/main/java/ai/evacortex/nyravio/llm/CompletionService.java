@@ -347,11 +347,8 @@ public class CompletionService {
             // A baseModelId may be shared by several registered records.
             // Choose only among this user's visible records, never the
             // globally first (possibly private) registered model.
-            model = modelService.listModels(
-                            tenantId, principal.userId(), role).stream()
-                    .filter(candidate -> modelId.equals(candidate.getBaseModelId()))
-                    .findFirst()
-                    .orElseThrow(ModelNotFoundException::new);
+            model = modelService.getModelByBaseModelId(
+                    tenantId, modelId, principal.userId(), role);
         }
         String baseModelId = model.getBaseModelId() != null
                 ? model.getBaseModelId() : modelId;

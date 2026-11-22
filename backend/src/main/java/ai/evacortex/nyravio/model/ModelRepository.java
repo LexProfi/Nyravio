@@ -35,6 +35,9 @@ public interface ModelRepository extends JpaRepository<RegisteredModel, String> 
     Optional<RegisteredModel> findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
             String tenantId, String baseModelId);
 
+    List<RegisteredModel> findAllByTenantIdAndBaseModelIdAndDeletedFalse(
+            String tenantId, String baseModelId, Pageable pageable);
+
     @Modifying(clearAutomatically = true)
     @Query("UPDATE RegisteredModel m SET m.defaultModel = false "
             + "WHERE m.tenantId = :tenantId AND m.defaultModel = true")

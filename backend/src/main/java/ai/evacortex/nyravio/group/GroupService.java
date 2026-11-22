@@ -129,13 +129,13 @@ public class GroupService {
         Group group = groupRepository.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(GroupNotFoundException::new);
 
-        List<GroupMember> members = memberRepository.findAllByGroupId(id, PageRequest.of(0, 10_000));
+        List<String> memberUserIds = memberRepository.findUserIdsByGroupId(id, PageRequest.of(0, 50_000));
         permissionAdminService.deleteGrantsForGrantee(tenantId, GranteeType.GROUP, id);
         memberRepository.deleteAllByGroupId(id);
         groupRepository.delete(group);
 
-        for (GroupMember member : members) {
-            permissionService.invalidate(tenantId, member.getUserId());
+        for (String userId : memberUserIds) {
+            permissionService.invalidate(tenantId, userId);
         }
 
         auditService.record(AuditEntry.builder(tenantId, AuditAction.DELETED,

@@ -320,7 +320,8 @@ class AgentTaskServiceTest {
     @Test
     void getTasksByThreadDelegates() {
         AgentTask task = newTask();
-        when(taskRepository.findByThreadIdAndTenantIdOrderByCreatedAtDesc(THREAD, TENANT))
+        when(taskRepository.findByThreadIdAndTenantIdOrderByCreatedAtDesc(
+                eq(THREAD), eq(TENANT), any(Pageable.class)))
                 .thenReturn(List.of(task));
 
         List<AgentTask> result = service.getTasksByThread(THREAD, TENANT);
@@ -343,7 +344,8 @@ class AgentTaskServiceTest {
     void getStepsDelegates() {
         AgentTaskStep step = new AgentTaskStep("task-1", TENANT, 1,
                 TaskStepType.CONTENT, TaskStepStatus.COMPLETED);
-        when(stepRepository.findByTaskIdAndTenantIdOrderByStepNumberAsc("task-1", TENANT))
+        when(stepRepository.findByTaskIdAndTenantIdOrderByStepNumberAsc(
+                eq("task-1"), eq(TENANT), any(Pageable.class)))
                 .thenReturn(List.of(step));
 
         List<AgentTaskStep> result = service.getSteps("task-1", TENANT);

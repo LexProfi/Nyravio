@@ -314,6 +314,30 @@ public class ModelService {
         return saved;
     }
 
+    /**
+     * Finds a visible model by its {@code baseModelId}. Only loads the
+     * (small) set of registrations sharing that base, not the full catalogue.
+     */
+    @Transactional(readOnly = true)
+    public RegisteredModel getModelByBaseModelId(String tenantId, String baseModelId,
+                                                  String userId, Role role) {
+        List<RegisteredModel> candidates = modelRepository
+                .findAllByTenantIdAndBaseModelIdAndDeletedFalse(
+                        tenantId, baseModelId, PageRequest.of(0, 50));
+        if (candidates.isEmpty()) {
+            throw new ModelNotFoundException();
+        }
+        if (role == Role.ADMIN || role == Role.SYSTEM_ADMIN) {
+            return candidates.getFirst();
+        }
+        List<String> userGroupIds = groupMemberRepository
+                .findGroupIdsByUserIdAndTenantId(userId, tenantId);
+        return candidates.stream()
+                .filter(m -> isVisible(m, userId, userGroupIds))
+                .findFirst()
+                .orElseThrow(ModelNotFoundException::new);
+    }
+
     private boolean isVisible(RegisteredModel model, String userId,
                               List<String> userGroupIds) {
         return switch (model.getVisibility()) {

@@ -34,6 +34,9 @@ public interface GroupMemberRepository extends JpaRepository<GroupMember, String
     List<String> findGroupIdsByUserIdAndTenantId(@Param("userId") String userId,
                                                   @Param("tenantId") String tenantId);
 
+    @Query("SELECT gm.userId FROM GroupMember gm WHERE gm.groupId = :groupId")
+    List<String> findUserIdsByGroupId(@Param("groupId") String groupId, Pageable pageable);
+
     long countByGroupId(String groupId);
 
     void deleteAllByGroupId(String groupId);

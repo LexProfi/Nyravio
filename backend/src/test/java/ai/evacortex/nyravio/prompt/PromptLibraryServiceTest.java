@@ -400,7 +400,7 @@ class PromptLibraryServiceTest {
         void listAccessiblePromptsCallsRepository() {
             Pageable pageable = PageRequest.of(0, 20);
             List<String> projectIds = List.of("proj-x");
-            when(memberRepository.findProjectIdsByUserId(USER)).thenReturn(projectIds);
+            when(memberRepository.findProjectIdsByUserIdAndTenantId(USER, TENANT)).thenReturn(projectIds);
             Page<PromptTemplate> page = new PageImpl<>(List.of());
             when(repository.findAllAccessible(TENANT, USER, projectIds, pageable)).thenReturn(page);
 
@@ -417,7 +417,7 @@ class PromptLibraryServiceTest {
         @Test
         void listCategoriesReturnsDistinctCategories() {
             List<String> projectIds = List.of("p1");
-            when(memberRepository.findProjectIdsByUserId(USER)).thenReturn(projectIds);
+            when(memberRepository.findProjectIdsByUserIdAndTenantId(USER, TENANT)).thenReturn(projectIds);
             when(repository.findDistinctCategories(TENANT, USER, projectIds))
                     .thenReturn(List.of("coding", "writing"));
 

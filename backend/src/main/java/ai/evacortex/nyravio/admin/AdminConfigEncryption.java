@@ -125,9 +125,10 @@ public class AdminConfigEncryption {
             return plaintext;
         }
         if (!enabled) {
-            log.warn("Storing admin config secret in plaintext — "
-                    + "set NYRAVIO_ADMIN_ENCRYPTION_KEY to enable encryption at rest");
-            return plaintext;
+            throw new ai.evacortex.nyravio.error.ConfigurationRequiredException(
+                    "Cannot store secret: NYRAVIO_ADMIN_ENCRYPTION_KEY is not configured. "
+                    + "Set this variable (minimum " + MIN_DEDICATED_KEY_LENGTH
+                    + " characters) before saving credentials.");
         }
         try {
             byte[] iv = new byte[IV_BYTES];
@@ -161,7 +162,7 @@ public class AdminConfigEncryption {
             log.error("Cannot decrypt admin config value — "
                     + "NYRAVIO_ADMIN_ENCRYPTION_KEY is not set but encrypted values exist. "
                     + "Set the same key that was used to encrypt these values.");
-            throw new IllegalStateException(
+            throw new ai.evacortex.nyravio.error.ConfigurationRequiredException(
                     "Cannot decrypt config value: encryption key not configured");
         }
         try {

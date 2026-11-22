@@ -15,11 +15,13 @@
 package ai.evacortex.nyravio.agent;
 
 import java.util.List;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface AgentTaskStepRepository extends JpaRepository<AgentTaskStep, String> {
 
-    List<AgentTaskStep> findByTaskIdAndTenantIdOrderByStepNumberAsc(String taskId, String tenantId);
+    List<AgentTaskStep> findByTaskIdAndTenantIdOrderByStepNumberAsc(
+            String taskId, String tenantId, Pageable pageable);
 
     int countByTaskId(String taskId);
 }

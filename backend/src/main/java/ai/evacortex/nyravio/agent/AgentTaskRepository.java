@@ -31,7 +31,8 @@ public interface AgentTaskRepository extends JpaRepository<AgentTask, String> {
 
     Optional<AgentTask> findByIdAndTenantIdAndOwnerId(String id, String tenantId, String ownerId);
 
-    List<AgentTask> findByThreadIdAndTenantIdOrderByCreatedAtDesc(String threadId, String tenantId);
+    List<AgentTask> findByThreadIdAndTenantIdOrderByCreatedAtDesc(
+            String threadId, String tenantId, Pageable pageable);
 
     Page<AgentTask> findByTenantIdAndOwnerIdAndStateInOrderByCreatedAtDesc(
             String tenantId, String ownerId, Collection<TaskState> states,
@@ -42,6 +43,8 @@ public interface AgentTaskRepository extends JpaRepository<AgentTask, String> {
 
     Page<AgentTask> findByTenantIdAndOwnerIdAndStateOrderByCreatedAtDesc(
             String tenantId, String ownerId, TaskState state, Pageable pageable);
+
+    boolean existsByThreadIdAndStateIn(String threadId, Collection<TaskState> states);
 
     /**
      * Finds tasks across all tenants in the given states, bounded by page size.

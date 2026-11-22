@@ -224,7 +224,7 @@ public class PromptLibraryService {
                                                        String search, String category,
                                                        Pageable pageable) {
         pageable = capPageSize(pageable);
-        List<String> projectIds = memberRepository.findProjectIdsByUserId(userId);
+        List<String> projectIds = memberRepository.findProjectIdsByUserIdAndTenantId(userId, tenantId);
         if (projectIds.isEmpty()) {
             projectIds = List.of("__none__");
         }
@@ -243,7 +243,7 @@ public class PromptLibraryService {
 
     @Transactional(readOnly = true)
     public List<String> listCategories(String tenantId, String userId) {
-        List<String> projectIds = memberRepository.findProjectIdsByUserId(userId);
+        List<String> projectIds = memberRepository.findProjectIdsByUserIdAndTenantId(userId, tenantId);
         if (projectIds.isEmpty()) {
             projectIds = List.of("__none__");
         }

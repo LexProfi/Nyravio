@@ -188,12 +188,26 @@ public class ChatCompletionHandler {
                             if (managedRequestId != null && managedHistory != null) {
                                 managedHistory.completeTurnOrThrow(managedRequestId,
                                         tenantId, ownerId);
+                            } else {
+                                // Non-managed path: acquire thread lock to serialize
+                                // with activateBranch and prevent orphaned messages.
+                                threadService.lockThreadForOwner(chatId, tenantId, ownerId);
                             }
-                            // Chain parentMessageId through tool and assistant messages.
-                            // The user message is the root of this turn's branch.
+                            // In agent mode, AgentTaskMessageProducer already
+                            // persisted tool-call/result messages incrementally.
+                            // Only persist the final assistant answer here.
+                            boolean agentMode = accumulator.getAgentTaskId() != null;
                             String lastParentId = preparedUserMessageId;
-                            lastParentId = persistToolIterations(toolCollector,
-                                    chatId, tenantId, ownerId, modelId, lastParentId);
+                            if (!agentMode) {
+                                lastParentId = persistToolIterations(toolCollector,
+                                        chatId, tenantId, ownerId, modelId, lastParentId);
+                            } else {
+                                // The last message in the thread is the most recent
+                                // tool-result saved by AgentTaskMessageProducer.
+                                lastParentId = messageRepository
+                                        .findFirstByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(chatId)
+                                        .map(ChatMessage::getId).orElse(preparedUserMessageId);
+                            }
                             String messageId = persistAssistantMessage(
                                     accumulator, chatId, tenantId,
                                     ownerId, modelId, lastParentId);

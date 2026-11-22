@@ -16,10 +16,12 @@ package ai.evacortex.nyravio.identity;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -29,7 +31,10 @@ public class TokenRevocationCacheService {
 
     private final TokenRevocationRepository repository;
     private final Duration cacheTtl;
+    private static final int MAX_CACHED_JTIS = 10_000;
+
     private volatile Set<String> cachedJtis = Set.of();
+    private volatile boolean cacheExhausted;
     private volatile Instant lastRefresh = Instant.EPOCH;
     private final ReentrantLock refreshLock = new ReentrantLock();
 
@@ -41,7 +46,13 @@ public class TokenRevocationCacheService {
 
     public boolean isRevoked(String jti) {
         refreshIfStale();
-        return cachedJtis.contains(jti);
+        if (cachedJtis.contains(jti)) {
+            return true;
+        }
+        if (cacheExhausted) {
+            return repository.existsByJti(jti);
+        }
+        return false;
     }
 
     private void refreshIfStale() {
@@ -51,7 +62,10 @@ public class TokenRevocationCacheService {
             try {
                 if (Duration.between(lastRefresh, Instant.now()).compareTo(cacheTtl) > 0) {
                     try {
-                        cachedJtis = Set.copyOf(repository.findActiveJtis(Instant.now()));
+                        var jtis = repository.findActiveJtis(
+                                Instant.now(), PageRequest.of(0, MAX_CACHED_JTIS));
+                        cachedJtis = Set.copyOf(jtis);
+                        cacheExhausted = jtis.size() >= MAX_CACHED_JTIS;
                         lastRefresh = Instant.now();
                     } catch (Exception ex) {
                         log.warn("Failed to refresh revocation cache — using stale data", ex);

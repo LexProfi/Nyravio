@@ -97,11 +97,14 @@ async function executeRequest<T>(
 	}
 
 	if (response.status === 401 && !skipAuth && !isRetry) {
+		const preRefreshSignal = getSessionSignal();
 		const refreshed = await attemptRefresh();
-		if (refreshed) {
+		if (refreshed && !preRefreshSignal.aborted) {
 			return executeRequest<T>(path, options, false, true);
 		}
-		onAuthFailure();
+		if (!preRefreshSignal.aborted) {
+			onAuthFailure();
+		}
 		throw new HttpError(401, { status: 401, message: 'Session expired' });
 	}
 
@@ -256,15 +259,15 @@ function doUploadFile(
 			} else if (xhr.status === 401 && !isRetry) {
 				attemptRefresh()
 					.then((refreshed) => {
-						if (refreshed) {
+						if (refreshed && !sessionSig.aborted) {
 							doUploadFile(file, onProgress, signal, true).then(resolve, reject);
 						} else {
-							onAuthFailure();
+							if (!sessionSig.aborted) onAuthFailure();
 							reject(new HttpError(401, { status: 401, message: 'Session expired' }));
 						}
 					})
 					.catch(() => {
-						onAuthFailure();
+						if (!sessionSig.aborted) onAuthFailure();
 						reject(new HttpError(401, { status: 401, message: 'Session expired' }));
 					});
 			} else {
@@ -315,11 +318,12 @@ export async function downloadFile(fileId: string, filename: string): Promise<vo
 			headers['Authorization'] = `Bearer ${token}`;
 		}
 
+		const currentSessionSignal = getSessionSignal();
 		let response: Response;
 		try {
 			response = await fetch(url, {
 				headers,
-				signal: AbortSignal.any([getSessionSignal(), AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)])
+				signal: AbortSignal.any([currentSessionSignal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)])
 			});
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'TimeoutError') {
@@ -330,10 +334,10 @@ export async function downloadFile(fileId: string, filename: string): Promise<vo
 
 		if (response.status === 401 && !isRetry) {
 			const refreshed = await attemptRefresh();
-			if (refreshed) {
+			if (refreshed && !currentSessionSignal.aborted) {
 				return doFetch(true);
 			}
-			onAuthFailure();
+			if (!currentSessionSignal.aborted) onAuthFailure();
 			throw new HttpError(401, { status: 401, message: 'Session expired' });
 		}
 
@@ -369,11 +373,12 @@ export async function fetchBlobUrl(path: string, errorLabel: string): Promise<st
 			headers['Authorization'] = `Bearer ${token}`;
 		}
 
+		const currentSessionSignal = getSessionSignal();
 		let response: Response;
 		try {
 			response = await fetch(url, {
 				headers,
-				signal: AbortSignal.any([getSessionSignal(), AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)])
+				signal: AbortSignal.any([currentSessionSignal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)])
 			});
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'TimeoutError') {
@@ -384,10 +389,10 @@ export async function fetchBlobUrl(path: string, errorLabel: string): Promise<st
 
 		if (response.status === 401 && !isRetry) {
 			const refreshed = await attemptRefresh();
-			if (refreshed) {
+			if (refreshed && !currentSessionSignal.aborted) {
 				return doFetch(true);
 			}
-			onAuthFailure();
+			if (!currentSessionSignal.aborted) onAuthFailure();
 			throw new HttpError(401, { status: 401, message: 'Session expired' });
 		}
 
@@ -420,11 +425,12 @@ export async function fetchFileText(fileId: string): Promise<string> {
 			headers['Authorization'] = `Bearer ${token}`;
 		}
 
+		const currentSessionSignal = getSessionSignal();
 		let response: Response;
 		try {
 			response = await fetch(url, {
 				headers,
-				signal: AbortSignal.any([getSessionSignal(), AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)])
+				signal: AbortSignal.any([currentSessionSignal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)])
 			});
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'TimeoutError') {
@@ -435,10 +441,10 @@ export async function fetchFileText(fileId: string): Promise<string> {
 
 		if (response.status === 401 && !isRetry) {
 			const refreshed = await attemptRefresh();
-			if (refreshed) {
+			if (refreshed && !currentSessionSignal.aborted) {
 				return doFetch(true);
 			}
-			onAuthFailure();
+			if (!currentSessionSignal.aborted) onAuthFailure();
 			throw new HttpError(401, { status: 401, message: 'Session expired' });
 		}
 

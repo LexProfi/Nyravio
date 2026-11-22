@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
@@ -144,6 +145,12 @@ public class OidcMetadataCache {
             String jwksUri,
             String issuer
     ) {}
+
+    @Scheduled(fixedDelay = 300_000)
+    void evictStaleEntries() {
+        evictExpired(discoveryCache);
+        evictExpired(jwksCache);
+    }
 
     private <T> void evictExpired(Map<String, CachedEntry<T>> cache) {
         cache.entrySet().removeIf(e -> e.getValue().isExpired());

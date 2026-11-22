@@ -353,7 +353,8 @@ public class AgentTaskService {
 
     @Transactional(readOnly = true)
     public List<AgentTask> getTasksByThread(String threadId, String tenantId) {
-        return taskRepository.findByThreadIdAndTenantIdOrderByCreatedAtDesc(threadId, tenantId);
+        return taskRepository.findByThreadIdAndTenantIdOrderByCreatedAtDesc(
+                threadId, tenantId, PageRequest.of(0, 100));
     }
 
     @Transactional(readOnly = true)
@@ -378,7 +379,8 @@ public class AgentTaskService {
 
     @Transactional(readOnly = true)
     public List<AgentTaskStep> getSteps(String taskId, String tenantId) {
-        return stepRepository.findByTaskIdAndTenantIdOrderByStepNumberAsc(taskId, tenantId);
+        return stepRepository.findByTaskIdAndTenantIdOrderByStepNumberAsc(
+                taskId, tenantId, PageRequest.of(0, 500));
     }
 
     // ---- Event publishing ----
