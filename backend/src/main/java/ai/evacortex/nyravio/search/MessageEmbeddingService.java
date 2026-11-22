@@ -78,7 +78,7 @@ public class MessageEmbeddingService {
 
             embedAndStore(msg, tenantId, adapterOpt.get());
         } catch (Exception e) {
-            log.debug("Failed to embed message {}: {}", messageId, e.getMessage());
+            log.warn("Failed to embed message {}: {}", messageId, e.getMessage());
         }
     }
 
@@ -106,7 +106,7 @@ public class MessageEmbeddingService {
 
             embedAndStore(msg, tenantId, adapterOpt.get());
         } catch (Exception e) {
-            log.debug("Failed to re-embed message {}: {}", messageId, e.getMessage());
+            log.warn("Failed to re-embed message {}: {}", messageId, e.getMessage());
         }
     }
 
