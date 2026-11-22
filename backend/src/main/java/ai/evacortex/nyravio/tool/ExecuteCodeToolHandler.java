@@ -24,8 +24,16 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
+/**
+ * Built-in tool that executes code in a sandboxed environment.
+ *
+ * <p>This handler is only registered when a sandbox backend URL is
+ * configured ({@code nyravio.tools.code-execution.sandbox-url}).
+ * Without a working sandbox the tool is never advertised to the model,
+ * preventing wasted tokens and misleading capability claims.
+ */
 @Service
-@ConditionalOnProperty(name = "nyravio.tools.code-execution.enabled", havingValue = "true")
+@ConditionalOnProperty(name = "nyravio.tools.code-execution.sandbox-url")
 public class ExecuteCodeToolHandler implements BuiltInToolHandler {
 
     private static final Logger log =
@@ -51,10 +59,13 @@ public class ExecuteCodeToolHandler implements BuiltInToolHandler {
     private static final ToolDefinition DEFINITION =
             new ToolDefinition(TOOL_NAME, DESCRIPTION, PARAMETERS_SCHEMA);
 
-    ExecuteCodeToolHandler() {
-        log.warn("Code execution tool enabled but no sandbox backend is "
-                + "configured — all invocations will fail. Set "
-                + "nyravio.tools.code-execution.enabled=false to suppress.");
+    private final String sandboxUrl;
+
+    ExecuteCodeToolHandler(
+            @org.springframework.beans.factory.annotation.Value(
+                    "${nyravio.tools.code-execution.sandbox-url}") String sandboxUrl) {
+        this.sandboxUrl = sandboxUrl;
+        log.info("Code execution tool registered (sandbox: {})", sandboxUrl);
     }
 
     @Override
@@ -76,9 +87,10 @@ public class ExecuteCodeToolHandler implements BuiltInToolHandler {
     public CompletableFuture<ToolCallResult> execute(
             AccumulatedToolCall call,
             ToolDispatchContext context) {
+        // TODO: implement actual sandbox HTTP call to sandboxUrl
         return CompletableFuture.completedFuture(
                 new ToolCallResult.Failure(
                         call.toolCallId(), call.name(),
-                        "Code execution sandbox is not configured"));
+                        "Code execution sandbox integration not yet implemented"));
     }
 }

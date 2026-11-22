@@ -15,6 +15,7 @@
 
 import { searchConversations } from './api.ts';
 import type { ConversationSearchResult, SearchHistoryEntry } from './types.ts';
+import { authService } from '#lib/auth/service.svelte.ts';
 
 const STORAGE_KEY = 'nyravio:search-history';
 const MAX_HISTORY = 10;
@@ -129,6 +130,7 @@ export const searchStore = {
 			return;
 		}
 
+		const guard = authService.createSessionGuard();
 		const currentId = ++requestId;
 		isLoading = true;
 		error = null;
@@ -139,16 +141,18 @@ export const searchStore = {
 				projectId: projectFilter
 			});
 			if (currentId !== requestId) return;
+			if (!guard.isValid()) return;
 			results = response.results;
 			total = response.total;
 			selectedIndex = 0;
 		} catch (e) {
 			if (currentId !== requestId) return;
+			if (!guard.isValid()) return;
 			results = [];
 			total = 0;
 			error = e instanceof Error ? e.message : 'Search failed';
 		} finally {
-			if (currentId === requestId) {
+			if (currentId === requestId && guard.isValid()) {
 				isLoading = false;
 			}
 		}

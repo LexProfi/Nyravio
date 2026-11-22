@@ -81,6 +81,7 @@ class EmbeddedVectorIndex implements VectorIndex {
 
     private volatile GraphIndexBuilder graphBuilder;
     private volatile boolean initialized = false;
+    private volatile boolean dirty = false;
 
     /**
      * Guards full index rebuilds (write) vs searches and incremental updates (read).
@@ -109,6 +110,7 @@ class EmbeddedVectorIndex implements VectorIndex {
             int total = idx.nextOrdinal.get();
             return total == 0 ? 0.0 : (double) idx.deletedNodeCount.get() / total;
         });
+        registry.gauge("nyravio.vector.index.dirty", this, idx -> idx.dirty ? 1.0 : 0.0);
     }
 
     /**
@@ -289,8 +291,9 @@ class EmbeddedVectorIndex implements VectorIndex {
                             try {
                                 action.run();
                             } catch (Exception e) {
+                                dirty = true;
                                 log.error("afterCommit vector index mutation failed "
-                                        + "— DB and index may be inconsistent", e);
+                                        + "— index marked dirty for reconciliation", e);
                             }
                         }
                     });
@@ -316,6 +319,27 @@ class EmbeddedVectorIndex implements VectorIndex {
 
     boolean isInitialized() {
         return initialized;
+    }
+
+    boolean isDirty() {
+        return dirty;
+    }
+
+    /**
+     * If the index was marked dirty due to a failed afterCommit callback,
+     * rebuilds the entire index from the database (the authoritative source
+     * of truth). This is idempotent — calling it when not dirty is a no-op.
+     */
+    void reconcileIfDirty() {
+        if (!dirty) return;
+        log.info("Vector index marked dirty — reconciling from database");
+        try {
+            initialize();
+            dirty = false;
+            log.info("Vector index reconciliation complete");
+        } catch (Exception e) {
+            log.error("Vector index reconciliation failed — will retry on next cycle", e);
+        }
     }
 
     /**

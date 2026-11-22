@@ -93,14 +93,19 @@ public class PermissionService {
             return Collections.unmodifiableSet(entry.permissions);
         }
         Set<Permission> resolved = resolve(tenantId, userId);
-        if (cache.size() >= maxCacheEntries) {
-            evictExpired();
-        }
-        if (cache.size() >= maxCacheEntries) {
-            evictOldest();
-        }
-        cache.put(cacheKey, new CacheEntry(resolved, Instant.now().plus(cacheTtl)));
-        return Collections.unmodifiableSet(resolved);
+        CacheEntry result = cache.compute(cacheKey, (k, existing) -> {
+            if (existing != null && !existing.isExpired()) return existing;
+            return new CacheEntry(resolved, Instant.now().plus(cacheTtl));
+        });
+        enforceCacheBounds();
+        return Collections.unmodifiableSet(result.permissions);
+    }
+
+    private void enforceCacheBounds() {
+        if (cache.size() <= maxCacheEntries) return;
+        evictExpired();
+        if (cache.size() <= maxCacheEntries) return;
+        evictOldest();
     }
 
     @Scheduled(fixedDelay = 120_000)

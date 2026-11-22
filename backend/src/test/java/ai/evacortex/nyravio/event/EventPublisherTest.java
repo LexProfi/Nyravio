@@ -46,6 +46,9 @@ class EventPublisherTest {
     @Mock
     private EventRouter router;
 
+    @Mock
+    private ConnectionRegistry connectionRegistry;
+
     private EventPublisher publisher;
 
     @BeforeEach
@@ -53,7 +56,7 @@ class EventPublisherTest {
         RealtimeEventProperties props = new RealtimeEventProperties(
                 true, 30, 50, 60, 100, 10, 100);
         ObjectMapper objectMapper = JsonMapper.builder().build();
-        publisher = new EventPublisher(router, props, objectMapper);
+        publisher = new EventPublisher(router, connectionRegistry, props, objectMapper);
     }
 
     @Nested

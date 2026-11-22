@@ -26,7 +26,7 @@ import java.util.Collections;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -94,7 +94,7 @@ public class ModelService {
     @Transactional(readOnly = true)
     public List<RegisteredModel> listModels(String tenantId, String userId, Role role) {
         List<RegisteredModel> all = modelRepository.findAllByTenantIdAndDeletedFalse(
-                tenantId, PageRequest.of(0, 500));
+                tenantId, Pageable.unpaged());
 
         if (role == Role.ADMIN || role == Role.SYSTEM_ADMIN) {
             return all;

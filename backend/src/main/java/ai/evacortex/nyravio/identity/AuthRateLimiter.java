@@ -59,22 +59,20 @@ public class AuthRateLimiter {
 
         long now = System.currentTimeMillis();
 
+        // Fast path: existing non-expired counter
         WindowCounter existing = counters.get(clientIp);
-        if (existing != null) {
-            if (existing.isExpired(now, windowMillis)) {
-                counters.remove(clientIp, existing);
-            } else {
-                int count = existing.count.incrementAndGet();
-                if (count > maxRequests) {
-                    long remaining = existing.windowStart.get() + windowMillis - now;
-                    long retryAfter = Math.max(1, remaining / 1000);
-                    throw new RateLimitException(
-                            "Too many authentication requests", retryAfter);
-                }
-                return;
+        if (existing != null && !existing.isExpired(now, windowMillis)) {
+            int count = existing.count.incrementAndGet();
+            if (count > maxRequests) {
+                long remaining = existing.windowStart.get() + windowMillis - now;
+                long retryAfter = Math.max(1, remaining / 1000);
+                throw new RateLimitException(
+                        "Too many authentication requests", retryAfter);
             }
+            return;
         }
 
+        // Enforce IP tracking bound before creating a new counter
         if (counters.size() >= MAX_TRACKED_IPS) {
             evictExpiredEntries(now);
         }
@@ -83,8 +81,11 @@ public class AuthRateLimiter {
                     "Service under load — please retry later", windowMillis / 1000);
         }
 
-        WindowCounter counter = counters.computeIfAbsent(clientIp,
-                ip -> new WindowCounter(now));
+        // Atomically create or reset expired counter
+        WindowCounter counter = counters.compute(clientIp, (ip, ex) -> {
+            if (ex != null && !ex.isExpired(now, windowMillis)) return ex;
+            return new WindowCounter(now);
+        });
         int count = counter.count.incrementAndGet();
         if (count > maxRequests) {
             long remaining = counter.windowStart.get() + windowMillis - now;

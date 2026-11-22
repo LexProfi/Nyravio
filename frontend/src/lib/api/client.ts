@@ -26,6 +26,7 @@ const DOWNLOAD_TIMEOUT_MS = 60_000;
 let getAccessToken: () => string | null = () => null;
 let onRefreshNeeded: () => Promise<boolean> = async () => false;
 let onAuthFailure: () => void = () => {};
+let getSessionSignal: () => AbortSignal = () => new AbortController().signal;
 
 let refreshPromise: Promise<boolean> | null = null;
 
@@ -33,10 +34,12 @@ export function configureAuth(config: {
 	getAccessToken: () => string | null;
 	onRefreshNeeded: () => Promise<boolean>;
 	onAuthFailure: () => void;
+	getSessionSignal: () => AbortSignal;
 }): void {
 	getAccessToken = config.getAccessToken;
 	onRefreshNeeded = config.onRefreshNeeded;
 	onAuthFailure = config.onAuthFailure;
+	getSessionSignal = config.getSessionSignal;
 }
 
 async function parseErrorBody(response: Response): Promise<ApiError> {
@@ -75,12 +78,15 @@ async function executeRequest<T>(
 		}
 	}
 
+	const requestSignal = options.signal ?? AbortSignal.timeout(API_TIMEOUT_MS);
+	const signal = skipAuth ? requestSignal : AbortSignal.any([getSessionSignal(), requestSignal]);
+
 	let response: Response;
 	try {
 		response = await fetch(url, {
 			...options,
 			headers,
-			signal: options.signal ?? AbortSignal.timeout(API_TIMEOUT_MS)
+			signal
 		});
 	} catch (err) {
 		if (err instanceof DOMException && err.name === 'TimeoutError') {
@@ -223,8 +229,11 @@ function doUploadFile(
 		const xhr = new XMLHttpRequest();
 		const url = `${BASE_URL}/api/files`;
 
+		const sessionSig = getSessionSignal();
 		const onAbort = () => xhr.abort();
 		signal.addEventListener('abort', onAbort);
+		const onSessionAbort = () => xhr.abort();
+		sessionSig.addEventListener('abort', onSessionAbort, { once: true });
 
 		xhr.upload.onprogress = (event) => {
 			if (event.lengthComputable) {
@@ -234,6 +243,7 @@ function doUploadFile(
 
 		xhr.onload = () => {
 			signal.removeEventListener('abort', onAbort);
+			sessionSig.removeEventListener('abort', onSessionAbort);
 			if (xhr.status === 201) {
 				try {
 					resolve(JSON.parse(xhr.responseText) as FileUploadResponse);
@@ -268,10 +278,12 @@ function doUploadFile(
 
 		xhr.onerror = () => {
 			signal.removeEventListener('abort', onAbort);
+			sessionSig.removeEventListener('abort', onSessionAbort);
 			reject(new NetworkError('Upload failed'));
 		};
 		xhr.onabort = () => {
 			signal.removeEventListener('abort', onAbort);
+			sessionSig.removeEventListener('abort', onSessionAbort);
 			reject(new DOMException('Upload cancelled', 'AbortError'));
 		};
 
@@ -302,7 +314,10 @@ export async function downloadFile(fileId: string, filename: string): Promise<vo
 
 		let response: Response;
 		try {
-			response = await fetch(url, { headers, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+			response = await fetch(url, {
+				headers,
+				signal: AbortSignal.any([getSessionSignal(), AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)])
+			});
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'TimeoutError') {
 				throw new NetworkError('Download timed out');
@@ -353,7 +368,10 @@ export async function fetchBlobUrl(path: string, errorLabel: string): Promise<st
 
 		let response: Response;
 		try {
-			response = await fetch(url, { headers, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+			response = await fetch(url, {
+				headers,
+				signal: AbortSignal.any([getSessionSignal(), AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)])
+			});
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'TimeoutError') {
 				throw new NetworkError(`${errorLabel} download timed out`);
@@ -401,7 +419,10 @@ export async function fetchFileText(fileId: string): Promise<string> {
 
 		let response: Response;
 		try {
-			response = await fetch(url, { headers, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+			response = await fetch(url, {
+				headers,
+				signal: AbortSignal.any([getSessionSignal(), AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)])
+			});
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'TimeoutError') {
 				throw new NetworkError('File content download timed out');

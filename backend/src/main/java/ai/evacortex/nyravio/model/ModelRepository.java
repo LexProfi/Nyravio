@@ -28,6 +28,8 @@ public interface ModelRepository extends JpaRepository<RegisteredModel, String> 
 
     List<RegisteredModel> findAllByTenantIdAndDeletedFalse(String tenantId, Pageable pageable);
 
+    boolean existsByTenantIdAndDeletedFalse(String tenantId);
+
     boolean existsByTenantIdAndDisplayNameAndDeletedFalse(String tenantId, String displayName);
 
     Optional<RegisteredModel> findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(

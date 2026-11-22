@@ -14,6 +14,7 @@
  */
 
 import { SvelteMap } from 'svelte/reactivity';
+import { authService } from '#lib/auth/service.svelte.ts';
 import { api, getApiBaseUrl, getAuthHeaders } from '#lib/api/client.ts';
 import { HttpError, RateLimitError, NetworkError } from '#lib/api/types.ts';
 import { modelStore } from '#lib/model/store.svelte.ts';
@@ -207,19 +208,20 @@ async function loadThreads(): Promise<void> {
 	isLoadingThreads = true;
 	loadMoreAbortController?.abort();
 	loadMoreAbortController = null;
+	const guard = authService.createSessionGuard();
 	const gen = ++threadsGeneration;
 	try {
 		const response = await api.get<PageResponse<ThreadSummary>>(
 			'/api/threads?page=0&size=50&sort=updatedAt,desc'
 		);
-		if (gen !== threadsGeneration) return;
+		if (!guard.isValid() || gen !== threadsGeneration) return;
 		threads = response.content;
 		threadsPage = 0;
 		hasMoreThreads = response.number + 1 < response.totalPages;
 	} catch {
 		// thread loading failure is non-fatal
 	} finally {
-		if (gen === threadsGeneration) {
+		if (guard.isValid() && gen === threadsGeneration) {
 			isLoadingThreads = false;
 		}
 	}
@@ -231,13 +233,14 @@ async function loadMoreThreads(): Promise<void> {
 	loadMoreAbortController?.abort();
 	const controller = new AbortController();
 	loadMoreAbortController = controller;
+	const guard = authService.createSessionGuard();
 	const gen = threadsGeneration;
 	try {
 		const nextPage = threadsPage + 1;
 		const response = await api.get<PageResponse<ThreadSummary>>(
 			`/api/threads?page=${nextPage}&size=50&sort=updatedAt,desc`
 		);
-		if (controller.signal.aborted || gen !== threadsGeneration) return;
+		if (!guard.isValid() || controller.signal.aborted || gen !== threadsGeneration) return;
 		const existingIds = new Set(threads.map((t) => t.id));
 		const newThreads = response.content.filter((t) => !existingIds.has(t.id));
 		threads = [...threads, ...newThreads];
@@ -249,17 +252,19 @@ async function loadMoreThreads(): Promise<void> {
 		if (loadMoreAbortController === controller) {
 			loadMoreAbortController = null;
 		}
-		isLoadingMoreThreads = false;
+		if (guard.isValid()) isLoadingMoreThreads = false;
 	}
 }
 
 async function loadMessages(threadId: string, force = false): Promise<boolean> {
 	if (!force && messagesCache.has(threadId)) return true;
+	const guard = authService.createSessionGuard();
 	isLoadingMessages = true;
 	try {
 		const response = await api.get<PageResponse<ChatMessage>>(
 			`/api/threads/${threadId}/messages?page=0&size=200&sort=createdAt,desc`
 		);
+		if (!guard.isValid()) return false;
 		const normalized = [...response.content].reverse().map((m) => ({
 			...m,
 			role: m.role.toLowerCase() as ChatMessage['role']
@@ -271,12 +276,13 @@ async function loadMessages(threadId: string, force = false): Promise<boolean> {
 	} catch {
 		return false;
 	} finally {
-		isLoadingMessages = false;
+		if (guard.isValid()) isLoadingMessages = false;
 	}
 }
 
 async function loadOlderMessages(threadId: string): Promise<void> {
 	if (!hasMoreMessages.get(threadId) || isLoadingOlderMessages) return;
+	const guard = authService.createSessionGuard();
 	isLoadingOlderMessages = true;
 	try {
 		const currentPage = messagesPageMap.get(threadId) ?? 0;
@@ -284,7 +290,7 @@ async function loadOlderMessages(threadId: string): Promise<void> {
 		const response = await api.get<PageResponse<ChatMessage>>(
 			`/api/threads/${threadId}/messages?page=${nextPage}&size=200&sort=createdAt,desc`
 		);
-		if (threadId !== activeThreadId) return;
+		if (!guard.isValid() || threadId !== activeThreadId) return;
 		const normalized = [...response.content].reverse().map((m) => ({
 			...m,
 			role: m.role.toLowerCase() as ChatMessage['role']
@@ -296,7 +302,7 @@ async function loadOlderMessages(threadId: string): Promise<void> {
 	} catch {
 		// non-fatal
 	} finally {
-		isLoadingOlderMessages = false;
+		if (guard.isValid()) isLoadingOlderMessages = false;
 	}
 }
 
@@ -311,16 +317,18 @@ async function setActiveThread(threadId: string): Promise<boolean> {
 }
 
 async function createThread(projectId?: string): Promise<ThreadSummary> {
+	const guard = authService.createSessionGuard();
 	const body = projectId ? { projectId } : {};
 	const thread = await api.post<ThreadSummary>('/api/threads', body);
-	threads = [thread, ...threads];
+	if (guard.isValid()) threads = [thread, ...threads];
 	return thread;
 }
 
 async function refreshThreadTitle(threadId: string): Promise<void> {
+	const guard = authService.createSessionGuard();
 	try {
 		const thread = await api.get<ThreadSummary>(`/api/threads/${threadId}`);
-		threads = threads.map((t) => (t.id === threadId ? thread : t));
+		if (guard.isValid()) threads = threads.map((t) => (t.id === threadId ? thread : t));
 	} catch {
 		// non-fatal
 	}
@@ -684,16 +692,18 @@ function stopStreaming(): void {
 }
 
 async function renameThread(threadId: string, title: string): Promise<void> {
+	const guard = authService.createSessionGuard();
 	const previous = threads.map((t) => (t.id === threadId ? { ...t } : t));
 	threads = threads.map((t) => (t.id === threadId ? { ...t, title } : t));
 	try {
 		await api.patch<ThreadSummary>(`/api/threads/${threadId}`, { title });
 	} catch {
-		threads = previous;
+		if (guard.isValid()) threads = previous;
 	}
 }
 
 async function togglePinThread(threadId: string): Promise<void> {
+	const guard = authService.createSessionGuard();
 	const thread = threads.find((t) => t.id === threadId);
 	if (!thread) return;
 	const pinned = !thread.pinned;
@@ -701,12 +711,15 @@ async function togglePinThread(threadId: string): Promise<void> {
 	try {
 		await api.patch<ThreadSummary>(`/api/threads/${threadId}`, { pinned });
 	} catch {
-		threads = threads.map((t) => (t.id === threadId ? { ...t, pinned: !pinned } : t));
+		if (guard.isValid())
+			threads = threads.map((t) => (t.id === threadId ? { ...t, pinned: !pinned } : t));
 	}
 }
 
 async function archiveThread(threadId: string): Promise<void> {
+	const guard = authService.createSessionGuard();
 	await api.post(`/api/threads/${threadId}/archive`);
+	if (!guard.isValid()) return;
 	threads = threads.filter((t) => t.id !== threadId);
 	messagesCache.delete(threadId);
 	if (activeThreadId === threadId) {
@@ -715,7 +728,9 @@ async function archiveThread(threadId: string): Promise<void> {
 }
 
 async function deleteThread(threadId: string): Promise<void> {
+	const guard = authService.createSessionGuard();
 	await api.delete(`/api/threads/${threadId}`);
+	if (!guard.isValid()) return;
 	threads = threads.filter((t) => t.id !== threadId);
 	archivedThreads = archivedThreads.filter((t) => t.id !== threadId);
 	messagesCache.delete(threadId);
@@ -760,41 +775,49 @@ async function exportThread(threadId: string): Promise<void> {
 }
 
 async function shareThread(threadId: string): Promise<string> {
+	const guard = authService.createSessionGuard();
 	const result = await api.post<{ shareId: string }>(`/api/threads/${threadId}/share`);
-	threads = threads.map((t) => (t.id === threadId ? { ...t, shareId: result.shareId } : t));
+	if (guard.isValid())
+		threads = threads.map((t) => (t.id === threadId ? { ...t, shareId: result.shareId } : t));
 	return result.shareId;
 }
 
 async function revokeShare(threadId: string): Promise<void> {
+	const guard = authService.createSessionGuard();
 	await api.delete(`/api/threads/${threadId}/share`);
-	threads = threads.map((t) => (t.id === threadId ? { ...t, shareId: null } : t));
+	if (guard.isValid())
+		threads = threads.map((t) => (t.id === threadId ? { ...t, shareId: null } : t));
 }
 
 async function loadArchivedThreads(): Promise<void> {
 	if (isLoadingArchivedThreads) return;
+	const guard = authService.createSessionGuard();
 	isLoadingArchivedThreads = true;
 	try {
 		const page = await api.get<PageResponse<ThreadSummary>>(
 			'/api/threads?archived=true&page=0&size=100&sort=updatedAt,desc'
 		);
+		if (!guard.isValid()) return;
 		archivedThreads = page.content;
 		archivedThreadsPage = 0;
 		hasMoreArchivedThreads = page.number + 1 < page.totalPages;
 	} catch {
-		archivedThreads = [];
+		if (guard.isValid()) archivedThreads = [];
 	} finally {
-		isLoadingArchivedThreads = false;
+		if (guard.isValid()) isLoadingArchivedThreads = false;
 	}
 }
 
 async function loadMoreArchivedThreads(): Promise<void> {
 	if (isLoadingMoreArchivedThreads || !hasMoreArchivedThreads) return;
+	const guard = authService.createSessionGuard();
 	isLoadingMoreArchivedThreads = true;
 	try {
 		const nextPage = archivedThreadsPage + 1;
 		const page = await api.get<PageResponse<ThreadSummary>>(
 			`/api/threads?archived=true&page=${nextPage}&size=100&sort=updatedAt,desc`
 		);
+		if (!guard.isValid()) return;
 		const existingIds = new Set(archivedThreads.map((t) => t.id));
 		const newThreads = page.content.filter((t) => !existingIds.has(t.id));
 		archivedThreads = [...archivedThreads, ...newThreads];
@@ -803,27 +826,31 @@ async function loadMoreArchivedThreads(): Promise<void> {
 	} catch {
 		// non-fatal
 	} finally {
-		isLoadingMoreArchivedThreads = false;
+		if (guard.isValid()) isLoadingMoreArchivedThreads = false;
 	}
 }
 
 async function unarchiveThread(threadId: string): Promise<void> {
+	const guard = authService.createSessionGuard();
 	await api.post('/api/threads/batch/unarchive', { threadIds: [threadId] });
-	archivedThreads = archivedThreads.filter((t) => t.id !== threadId);
+	if (guard.isValid()) archivedThreads = archivedThreads.filter((t) => t.id !== threadId);
 }
 
 async function updateThreadSystemPrompt(
 	threadId: string,
 	systemPromptOverride: string | null
 ): Promise<void> {
+	const guard = authService.createSessionGuard();
 	const previousOverride = threads.find((t) => t.id === threadId)?.systemPromptOverride;
 	threads = threads.map((t) => (t.id === threadId ? { ...t, systemPromptOverride } : t));
 	try {
 		await api.patch<ThreadSummary>(`/api/threads/${threadId}`, { systemPromptOverride });
 	} catch (err) {
-		threads = threads.map((t) =>
-			t.id === threadId ? { ...t, systemPromptOverride: previousOverride } : t
-		);
+		if (guard.isValid()) {
+			threads = threads.map((t) =>
+				t.id === threadId ? { ...t, systemPromptOverride: previousOverride } : t
+			);
+		}
 		throw new Error('Failed to update system instructions', { cause: err });
 	}
 }

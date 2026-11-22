@@ -24,6 +24,7 @@ import java.time.Instant;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,11 +39,13 @@ public class AlertWebhookService {
     private static final int INITIAL_PAYLOAD_CAPACITY = 256;
     private static final int FIRST_PRINTABLE_ASCII = 0x20;
     private static final int MAX_TRACKED_EVENTS = 1024;
+    private static final int MAX_CONCURRENT_DELIVERIES = 16;
 
     private final AlertingProperties properties;
     private final SsrfSafeTransport transport;
     private final OutboundEndpointValidator endpointValidator;
     private final ConcurrentHashMap<String, Instant> lastFiredByEvent = new ConcurrentHashMap<>();
+    private final Semaphore deliveryPermits = new Semaphore(MAX_CONCURRENT_DELIVERIES);
     private final String instanceId;
 
     @Autowired
@@ -99,6 +102,10 @@ public class AlertWebhookService {
                     .POST(HttpRequest.BodyPublishers.ofString(payload))
                     .build();
 
+            if (!deliveryPermits.tryAcquire()) {
+                log.debug("Alert delivery skipped (max concurrent deliveries reached): event={}", eventType);
+                return;
+            }
             Thread.startVirtualThread(() -> {
                 try {
                     HttpResponse<String> response = transport.sendBounded(
@@ -111,6 +118,8 @@ public class AlertWebhookService {
                     }
                 } catch (Exception ex) {
                     log.warn("Alert webhook delivery failed: event={}", eventType, ex);
+                } finally {
+                    deliveryPermits.release();
                 }
             });
         } catch (Exception e) {

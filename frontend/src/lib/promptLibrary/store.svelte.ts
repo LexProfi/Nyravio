@@ -15,6 +15,7 @@
 
 import type { PromptTemplate, CreatePromptRequest, UpdatePromptRequest } from './types.ts';
 import * as promptApi from './api.ts';
+import { authService } from '#lib/auth/service.svelte.ts';
 
 let prompts: PromptTemplate[] = $state([]);
 let categories: string[] = $state([]);
@@ -60,6 +61,7 @@ function substituteVariables(text: string, values: Record<string, string>): stri
 }
 
 async function loadPrompts(page = 0) {
+	const guard = authService.createSessionGuard();
 	isLoading = true;
 	error = null;
 	try {
@@ -69,20 +71,24 @@ async function loadPrompts(page = 0) {
 			search: searchQuery || undefined,
 			category: categoryFilter || undefined
 		});
+		if (!guard.isValid()) return;
 		prompts = result.content;
 		totalElements = result.totalElements;
 		totalPages = result.totalPages;
 		currentPage = result.number;
 	} catch {
+		if (!guard.isValid()) return;
 		error = 'Failed to load prompts.';
 	} finally {
-		isLoading = false;
+		if (guard.isValid()) isLoading = false;
 	}
 }
 
 async function loadPromptsForSlash() {
+	const guard = authService.createSessionGuard();
 	try {
 		const result = await promptApi.listPrompts({ page: 0, size: 50 });
+		if (!guard.isValid()) return;
 		prompts = result.content;
 		totalElements = result.totalElements;
 		totalPages = result.totalPages;
@@ -93,25 +99,34 @@ async function loadPromptsForSlash() {
 }
 
 async function loadCategories() {
+	const guard = authService.createSessionGuard();
 	try {
-		categories = await promptApi.listCategories();
+		const result = await promptApi.listCategories();
+		if (!guard.isValid()) return;
+		categories = result;
 	} catch {
 		// supplementary data
 	}
 }
 
 async function loadFeatured() {
+	const guard = authService.createSessionGuard();
 	try {
-		featured = await promptApi.listFeatured();
+		const result = await promptApi.listFeatured();
+		if (!guard.isValid()) return;
+		featured = result;
 	} catch {
 		// supplementary data
 	}
 }
 
 async function createPrompt(req: CreatePromptRequest): Promise<PromptTemplate | null> {
+	const guard = authService.createSessionGuard();
 	try {
 		const prompt = await promptApi.createPrompt(req);
+		if (!guard.isValid()) return null;
 		await loadPrompts(currentPage);
+		if (!guard.isValid()) return null;
 		await loadCategories();
 		return prompt;
 	} catch {
@@ -120,8 +135,10 @@ async function createPrompt(req: CreatePromptRequest): Promise<PromptTemplate | 
 }
 
 async function updatePrompt(id: string, req: UpdatePromptRequest): Promise<PromptTemplate | null> {
+	const guard = authService.createSessionGuard();
 	try {
 		const prompt = await promptApi.updatePrompt(id, req);
+		if (!guard.isValid()) return null;
 		const idx = prompts.findIndex((p) => p.id === id);
 		if (idx !== -1) {
 			prompts[idx] = prompt;
@@ -134,9 +151,12 @@ async function updatePrompt(id: string, req: UpdatePromptRequest): Promise<Promp
 }
 
 async function deletePrompt(id: string): Promise<void> {
+	const guard = authService.createSessionGuard();
 	try {
 		await promptApi.deletePrompt(id);
+		if (!guard.isValid()) return;
 		await loadPrompts(currentPage);
+		if (!guard.isValid()) return;
 		await loadCategories();
 	} catch {
 		throw new Error('Failed to delete prompt.');
@@ -144,8 +164,10 @@ async function deletePrompt(id: string): Promise<void> {
 }
 
 async function duplicatePrompt(id: string): Promise<PromptTemplate | null> {
+	const guard = authService.createSessionGuard();
 	try {
 		const copy = await promptApi.duplicatePrompt(id);
+		if (!guard.isValid()) return null;
 		await loadPrompts(currentPage);
 		return copy;
 	} catch {

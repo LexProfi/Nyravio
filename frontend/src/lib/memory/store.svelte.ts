@@ -14,6 +14,7 @@
  */
 
 import { SvelteSet } from 'svelte/reactivity';
+import { authService } from '#lib/auth/service.svelte.ts';
 import type {
 	MemoryFact,
 	MemoryStats,
@@ -41,6 +42,7 @@ let sortOption: SortOption = $state('createdAt,desc');
 const selectedIds = new SvelteSet<string>();
 
 async function loadFacts(page = 0) {
+	const guard = authService.createSessionGuard();
 	isLoading = true;
 	error = null;
 	try {
@@ -51,31 +53,38 @@ async function loadFacts(page = 0) {
 			category: categoryFilter || undefined,
 			sort: sortOption
 		});
+		if (!guard.isValid()) return;
 		facts = result.content;
 		totalElements = result.totalElements;
 		totalPages = result.totalPages;
 		currentPage = result.number;
 	} catch {
+		if (!guard.isValid()) return;
 		error = 'Failed to load memory facts.';
 	} finally {
-		isLoading = false;
+		if (guard.isValid()) isLoading = false;
 	}
 }
 
 async function loadStats() {
+	const guard = authService.createSessionGuard();
 	isLoadingStats = true;
 	try {
-		stats = await memoryApi.getStats();
+		const result = await memoryApi.getStats();
+		if (!guard.isValid()) return;
+		stats = result;
 	} catch {
 		// stats are supplementary, don't block UX
 	} finally {
-		isLoadingStats = false;
+		if (guard.isValid()) isLoadingStats = false;
 	}
 }
 
 async function createFact(req: CreateMemoryFactRequest): Promise<MemoryFact | null> {
+	const guard = authService.createSessionGuard();
 	try {
 		const fact = await memoryApi.createFact(req);
+		if (!guard.isValid()) return null;
 		await loadFacts(currentPage);
 		await loadStats();
 		return fact;
@@ -85,8 +94,10 @@ async function createFact(req: CreateMemoryFactRequest): Promise<MemoryFact | nu
 }
 
 async function updateFact(id: string, req: UpdateMemoryFactRequest): Promise<MemoryFact | null> {
+	const guard = authService.createSessionGuard();
 	try {
 		const fact = await memoryApi.updateFact(id, req);
+		if (!guard.isValid()) return null;
 		const idx = facts.findIndex((f) => f.id === id);
 		if (idx !== -1) {
 			facts[idx] = fact;
@@ -99,8 +110,10 @@ async function updateFact(id: string, req: UpdateMemoryFactRequest): Promise<Mem
 }
 
 async function deleteFact(id: string): Promise<void> {
+	const guard = authService.createSessionGuard();
 	try {
 		await memoryApi.deleteFact(id);
+		if (!guard.isValid()) return;
 		facts = facts.filter((f) => f.id !== id);
 		selectedIds.delete(id);
 		totalElements = Math.max(0, totalElements - 1);
@@ -112,9 +125,11 @@ async function deleteFact(id: string): Promise<void> {
 
 async function batchDelete(): Promise<number> {
 	if (selectedIds.size === 0) return 0;
+	const guard = authService.createSessionGuard();
 	try {
 		const ids = [...selectedIds];
 		const result = await memoryApi.batchForget(ids);
+		if (!guard.isValid()) return 0;
 		for (const id of ids) {
 			selectedIds.delete(id);
 		}
@@ -135,8 +150,10 @@ async function exportMemories(): Promise<MemoryExportResponse> {
 }
 
 async function importMemories(req: MemoryImportRequest): Promise<MemoryImportResponse> {
+	const guard = authService.createSessionGuard();
 	try {
 		const result = await memoryApi.importFacts(req);
+		if (!guard.isValid()) return result;
 		await loadFacts(0);
 		await loadStats();
 		return result;

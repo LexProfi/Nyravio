@@ -116,8 +116,11 @@ public class RequestObservabilityFilter extends OncePerRequestFilter {
         if (tenantId == null || tenantId.isEmpty()) {
             return Tags.empty();
         }
+        if (seenTenants.contains(tenantId)) {
+            return Tags.of("tenant", tenantId);
+        }
         int threshold = observabilityProperties.tenantMetricCardinalityThreshold();
-        if (seenTenants.size() >= threshold && !seenTenants.contains(tenantId)) {
+        if (seenTenants.size() >= threshold) {
             return Tags.empty();
         }
         seenTenants.add(tenantId);

@@ -29,6 +29,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -90,7 +91,7 @@ public class GroupService {
     }
 
     public List<Group> listGroups(String tenantId) {
-        return groupRepository.findAllByTenantId(tenantId, PageRequest.of(0, 500));
+        return groupRepository.findAllByTenantId(tenantId, Pageable.unpaged());
     }
 
     @Transactional

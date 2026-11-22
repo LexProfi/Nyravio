@@ -41,7 +41,6 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
@@ -328,10 +327,8 @@ public class CompletionService {
         // identifiers are not an authorization bypass. An apparently unknown
         // ID must fail closed rather than select an arbitrary enabled route.
         RequestMetadata principal = request.metadata();
-        List<RegisteredModel> tenantModels =
-                modelRepository.findAllByTenantIdAndDeletedFalse(
-                        tenantId, PageRequest.of(0, 500));
-        if (tenantModels.isEmpty()) {
+        boolean hasCatalogue = modelRepository.existsByTenantIdAndDeletedFalse(tenantId);
+        if (!hasCatalogue) {
             return withoutUntrustedRouting(request);
         }
         if (modelService == null || principal == null

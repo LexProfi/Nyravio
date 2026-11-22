@@ -97,7 +97,8 @@ describe('api.get', () => {
 		configureAuth({
 			getAccessToken: () => 'my-token',
 			onRefreshNeeded: async () => false,
-			onAuthFailure: () => {}
+			onAuthFailure: () => {},
+			getSessionSignal: () => new AbortController().signal
 		});
 
 		fetchMock.mockResolvedValue(mockResponse(200, { ok: true }));
@@ -145,7 +146,8 @@ describe('api.post with skipAuth', () => {
 		configureAuth({
 			getAccessToken: () => 'secret-token',
 			onRefreshNeeded: async () => false,
-			onAuthFailure: () => {}
+			onAuthFailure: () => {},
+			getSessionSignal: () => new AbortController().signal
 		});
 
 		fetchMock.mockResolvedValue(mockResponse(200, {}));
@@ -236,7 +238,8 @@ describe('401 handling and token refresh', () => {
 				.mockReturnValueOnce('expired-token')
 				.mockReturnValueOnce('fresh-token'),
 			onRefreshNeeded,
-			onAuthFailure: () => {}
+			onAuthFailure: () => {},
+			getSessionSignal: () => new AbortController().signal
 		});
 
 		const successData = { id: 42 };
@@ -261,7 +264,8 @@ describe('401 handling and token refresh', () => {
 		configureAuth({
 			getAccessToken: () => 'expired-token',
 			onRefreshNeeded: async () => false,
-			onAuthFailure
+			onAuthFailure,
+			getSessionSignal: () => new AbortController().signal
 		});
 
 		fetchMock.mockResolvedValue(mockResponse(401, {}, false));
@@ -295,7 +299,8 @@ describe('concurrent 401 refresh deduplication', () => {
 				return callCount <= 2 ? 'expired' : 'fresh';
 			},
 			onRefreshNeeded,
-			onAuthFailure: () => {}
+			onAuthFailure: () => {},
+			getSessionSignal: () => new AbortController().signal
 		});
 
 		fetchMock.mockImplementation(async () => {
@@ -341,7 +346,8 @@ describe('retry guard', () => {
 		configureAuth({
 			getAccessToken: () => 'expired',
 			onRefreshNeeded: async () => true,
-			onAuthFailure: () => {}
+			onAuthFailure: () => {},
+			getSessionSignal: () => new AbortController().signal
 		});
 
 		fetchMock
@@ -375,7 +381,8 @@ describe('configureAuth', () => {
 		configureAuth({
 			getAccessToken: () => 'configured-token',
 			onRefreshNeeded: async () => false,
-			onAuthFailure: () => {}
+			onAuthFailure: () => {},
+			getSessionSignal: () => new AbortController().signal
 		});
 
 		await api.get('/with-auth');

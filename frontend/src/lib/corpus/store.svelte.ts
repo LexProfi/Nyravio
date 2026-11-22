@@ -26,6 +26,7 @@ import type {
 } from './types.ts';
 import * as corpusApi from './api.ts';
 import { fetchFileUrl, fetchFileText } from '#lib/api/client.ts';
+import { authService } from '#lib/auth/service.svelte.ts';
 
 let corpora: Corpus[] = $state([]);
 let currentCorpus: Corpus | null = $state(null);
@@ -87,6 +88,7 @@ let isLoadingKnowledgeSources = $state(false);
 let knowledgeSourcesCacheKey = $state('');
 
 async function loadCorpora(page = 0) {
+	const guard = authService.createSessionGuard();
 	isLoading = true;
 	error = null;
 	try {
@@ -96,18 +98,21 @@ async function loadCorpora(page = 0) {
 			scope: scopeFilter || undefined,
 			search: corpusListSearchQuery || undefined
 		});
+		if (!guard.isValid()) return;
 		corpora = result.content;
 		totalElements = result.totalElements;
 		totalPages = result.totalPages;
 		currentPage = result.number;
 	} catch {
+		if (!guard.isValid()) return;
 		error = 'Failed to load collections.';
 	} finally {
-		isLoading = false;
+		if (guard.isValid()) isLoading = false;
 	}
 }
 
 async function loadPersonalCorpora(page = 0) {
+	const guard = authService.createSessionGuard();
 	isLoadingPersonal = true;
 	error = null;
 	try {
@@ -117,18 +122,21 @@ async function loadPersonalCorpora(page = 0) {
 			scope: 'USER_PRIVATE',
 			search: corpusListSearchQuery || undefined
 		});
+		if (!guard.isValid()) return;
 		personalCorpora = result.content;
 		personalTotalElements = result.totalElements;
 		personalTotalPages = result.totalPages;
 		personalCurrentPage = result.number;
 	} catch {
+		if (!guard.isValid()) return;
 		error = 'Failed to load personal collections.';
 	} finally {
-		isLoadingPersonal = false;
+		if (guard.isValid()) isLoadingPersonal = false;
 	}
 }
 
 async function loadOrgCorpora(page = 0) {
+	const guard = authService.createSessionGuard();
 	isLoadingOrg = true;
 	error = null;
 	try {
@@ -138,46 +146,56 @@ async function loadOrgCorpora(page = 0) {
 			scope: 'TENANT_SHARED',
 			search: corpusListSearchQuery || undefined
 		});
+		if (!guard.isValid()) return;
 		orgCorpora = result.content;
 		orgTotalElements = result.totalElements;
 		orgTotalPages = result.totalPages;
 		orgCurrentPage = result.number;
 	} catch {
+		if (!guard.isValid()) return;
 		error = 'Failed to load organization collections.';
 	} finally {
-		isLoadingOrg = false;
+		if (guard.isValid()) isLoadingOrg = false;
 	}
 }
 
 async function createCorpus(req: CreateCorpusRequest): Promise<Corpus | null> {
+	const guard = authService.createSessionGuard();
 	try {
 		const corpus = await corpusApi.createCorpus(req);
+		if (!guard.isValid()) return null;
 		await loadCorpora(currentPage);
 		await loadPersonalCorpora(personalCurrentPage);
 		return corpus;
 	} catch {
+		if (!guard.isValid()) return null;
 		error = 'Failed to create collection.';
 		return null;
 	}
 }
 
 async function updateCorpus(id: string, req: UpdateCorpusRequest): Promise<Corpus | null> {
+	const guard = authService.createSessionGuard();
 	try {
 		const corpus = await corpusApi.updateCorpus(id, req);
+		if (!guard.isValid()) return null;
 		await loadCorpora(currentPage);
 		if (currentCorpus?.id === id) {
 			currentCorpus = corpus;
 		}
 		return corpus;
 	} catch {
+		if (!guard.isValid()) return null;
 		error = 'Failed to update collection.';
 		return null;
 	}
 }
 
 async function deleteCorpus(id: string): Promise<boolean> {
+	const guard = authService.createSessionGuard();
 	try {
 		await corpusApi.deleteCorpus(id);
+		if (!guard.isValid()) return false;
 		await Promise.all([
 			loadCorpora(currentPage),
 			loadPersonalCorpora(personalCurrentPage),
@@ -188,14 +206,17 @@ async function deleteCorpus(id: string): Promise<boolean> {
 		}
 		return true;
 	} catch {
+		if (!guard.isValid()) return false;
 		error = 'Failed to delete collection.';
 		return false;
 	}
 }
 
 async function toggleEnabled(id: string, enabled: boolean): Promise<boolean> {
+	const guard = authService.createSessionGuard();
 	try {
 		await corpusApi.toggleEnabled(id, enabled);
+		if (!guard.isValid()) return false;
 		await Promise.all([
 			loadCorpora(currentPage),
 			loadPersonalCorpora(personalCurrentPage),
@@ -206,25 +227,31 @@ async function toggleEnabled(id: string, enabled: boolean): Promise<boolean> {
 		}
 		return true;
 	} catch {
+		if (!guard.isValid()) return false;
 		error = 'Failed to update collection status.';
 		return false;
 	}
 }
 
 async function loadCorpusDetail(id: string) {
+	const guard = authService.createSessionGuard();
 	isLoading = true;
 	error = null;
 	try {
-		currentCorpus = await corpusApi.getCorpus(id);
+		const corpus = await corpusApi.getCorpus(id);
+		if (!guard.isValid()) return;
+		currentCorpus = corpus;
 	} catch {
+		if (!guard.isValid()) return;
 		error = 'Failed to load collection details.';
 		currentCorpus = null;
 	} finally {
-		isLoading = false;
+		if (guard.isValid()) isLoading = false;
 	}
 }
 
 async function loadCorpusFiles(corpusId: string, page = 0) {
+	const guard = authService.createSessionGuard();
 	isLoadingFiles = true;
 	error = null;
 	try {
@@ -232,14 +259,16 @@ async function loadCorpusFiles(corpusId: string, page = 0) {
 			page,
 			size: pageSize
 		});
+		if (!guard.isValid()) return;
 		corpusFiles = result.content;
 		fileTotalElements = result.totalElements;
 		fileTotalPages = result.totalPages;
 		fileCurrentPage = result.number;
 	} catch {
+		if (!guard.isValid()) return;
 		error = 'Failed to load collection files.';
 	} finally {
-		isLoadingFiles = false;
+		if (guard.isValid()) isLoadingFiles = false;
 	}
 }
 
@@ -267,26 +296,33 @@ function setSearch(query: string) {
 }
 
 async function reingestFile(corpusId: string, fileId: string): Promise<boolean> {
+	const guard = authService.createSessionGuard();
 	try {
 		await corpusApi.reingestFile(corpusId, fileId);
+		if (!guard.isValid()) return false;
 		await loadCorpusFiles(corpusId, fileCurrentPage);
 		return true;
 	} catch {
+		if (!guard.isValid()) return false;
 		return false;
 	}
 }
 
 async function deleteFile(corpusId: string, fileId: string): Promise<boolean> {
+	const guard = authService.createSessionGuard();
 	try {
 		await corpusApi.deleteCorpusFile(corpusId, fileId);
+		if (!guard.isValid()) return false;
 		await loadCorpusFiles(corpusId, fileCurrentPage);
 		return true;
 	} catch {
+		if (!guard.isValid()) return false;
 		return false;
 	}
 }
 
 async function uploadFiles(corpusId: string, files: File[]) {
+	const guard = authService.createSessionGuard();
 	const entries: CorpusUploadEntry[] = files.map((file) => ({
 		localId: crypto.randomUUID(),
 		file,
@@ -317,10 +353,12 @@ async function uploadFiles(corpusId: string, files: File[]) {
 				},
 				entry.abortController.signal
 			);
+			if (!guard.isValid()) return;
 			uploads = uploads.filter((u) => u.localId !== entry.localId);
 			await loadCorpusFiles(corpusId, fileCurrentPage);
 			startPolling(corpusId);
 		} catch (err) {
+			if (!guard.isValid()) return;
 			if (err instanceof DOMException && err.name === 'AbortError') {
 				uploads = uploads.filter((u) => u.localId !== entry.localId);
 			} else {
@@ -342,6 +380,7 @@ function cancelUpload(localId: string) {
 }
 
 async function retryUpload(corpusId: string, localId: string) {
+	const guard = authService.createSessionGuard();
 	const entry = uploads.find((u) => u.localId === localId);
 	if (!entry || entry.state !== 'failed') return;
 
@@ -368,10 +407,12 @@ async function retryUpload(corpusId: string, localId: string) {
 			},
 			newController.signal
 		);
+		if (!guard.isValid()) return;
 		uploads = uploads.filter((u) => u.localId !== localId);
 		await loadCorpusFiles(corpusId, fileCurrentPage);
 		startPolling(corpusId);
 	} catch (err) {
+		if (!guard.isValid()) return;
 		if (err instanceof DOMException && err.name === 'AbortError') {
 			uploads = uploads.filter((u) => u.localId !== localId);
 		} else {
@@ -431,12 +472,14 @@ async function semanticSearch(corpusId: string, query: string, maxResults = 10) 
 		clearSearch();
 		return;
 	}
+	const guard = authService.createSessionGuard();
 	semanticSearchQuery = query;
 	isSearching = true;
 	searchRequestId++;
 	const thisRequestId = searchRequestId;
 	try {
 		const response = await corpusApi.searchCorpus(corpusId, { q: query, maxResults });
+		if (!guard.isValid()) return;
 		if (thisRequestId !== searchRequestId) return;
 		searchResults = response.hits;
 		searchTotal = response.total;
@@ -445,11 +488,12 @@ async function semanticSearch(corpusId: string, query: string, maxResults = 10) 
 			recentSearches = [trimmed, ...recentSearches.filter((s) => s !== trimmed)].slice(0, 10);
 		}
 	} catch {
+		if (!guard.isValid()) return;
 		if (thisRequestId !== searchRequestId) return;
 		searchResults = [];
 		searchTotal = 0;
 	} finally {
-		if (thisRequestId === searchRequestId) {
+		if (guard.isValid() && thisRequestId === searchRequestId) {
 			isSearching = false;
 		}
 	}
@@ -485,6 +529,7 @@ function isImageMime(contentType: string): boolean {
 }
 
 async function openPreview(corpusId: string, file: CorpusFile) {
+	const guard = authService.createSessionGuard();
 	if (previewBlobUrl) {
 		URL.revokeObjectURL(previewBlobUrl);
 	}
@@ -497,16 +542,21 @@ async function openPreview(corpusId: string, file: CorpusFile) {
 
 	try {
 		if (isTextMime(file.contentType)) {
-			previewContent = await fetchFileText(file.id);
+			const text = await fetchFileText(file.id);
+			if (!guard.isValid()) return;
+			previewContent = text;
 		} else if (isImageMime(file.contentType)) {
-			previewBlobUrl = await fetchFileUrl(file.id);
+			const blobUrl = await fetchFileUrl(file.id);
+			if (!guard.isValid()) return;
+			previewBlobUrl = blobUrl;
 		}
 		// For unsupported types, leave both null — component shows "unsupported" message
 	} catch {
+		if (!guard.isValid()) return;
 		previewContent = null;
 		previewBlobUrl = null;
 	} finally {
-		isLoadingPreview = false;
+		if (guard.isValid()) isLoadingPreview = false;
 	}
 }
 
@@ -525,21 +575,24 @@ function closePreview() {
 // --- Chunk visualization ---
 
 async function loadChunks(corpusId: string, fileId: string, page = 0) {
+	const guard = authService.createSessionGuard();
 	isLoadingChunks = true;
 	try {
 		const result = await corpusApi.listFileChunks(corpusId, fileId, {
 			page,
 			size: pageSize
 		});
+		if (!guard.isValid()) return;
 		chunks = result.content;
 		chunkTotal = result.totalElements;
 		chunkTotalPages = result.totalPages;
 		chunkCurrentPage = result.number;
 	} catch {
+		if (!guard.isValid()) return;
 		chunks = [];
 		chunkTotal = 0;
 	} finally {
-		isLoadingChunks = false;
+		if (guard.isValid()) isLoadingChunks = false;
 	}
 }
 
@@ -554,18 +607,22 @@ function clearChunks() {
 // --- Knowledge sources ---
 
 async function loadKnowledgeSources(projectId?: string) {
+	const guard = authService.createSessionGuard();
 	const cacheKey = projectId ?? '__global__';
 	if (knowledgeSourcesCacheKey === cacheKey) return;
 	isLoadingKnowledgeSources = true;
 	try {
-		knowledgeSources = await corpusApi.getKnowledgeSources({
+		const sources = await corpusApi.getKnowledgeSources({
 			projectId: projectId || undefined
 		});
+		if (!guard.isValid()) return;
+		knowledgeSources = sources;
 		knowledgeSourcesCacheKey = cacheKey;
 	} catch {
+		if (!guard.isValid()) return;
 		knowledgeSources = [];
 	} finally {
-		isLoadingKnowledgeSources = false;
+		if (guard.isValid()) isLoadingKnowledgeSources = false;
 	}
 }
 

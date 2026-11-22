@@ -16,8 +16,10 @@ package ai.evacortex.nyravio.event;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
@@ -34,14 +36,16 @@ public class EventPublisher {
     private static final int MAX_TENANTS = 1024;
 
     private final EventRouter router;
+    private final ConnectionRegistry connectionRegistry;
     private final RealtimeEventProperties properties;
     private final ObjectMapper objectMapper;
     private final ConcurrentHashMap<String, AtomicLong> idGenerators = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, TenantEventBuffer> buffers = new ConcurrentHashMap<>();
 
-    public EventPublisher(EventRouter router, RealtimeEventProperties properties,
-                          ObjectMapper objectMapper) {
+    public EventPublisher(EventRouter router, ConnectionRegistry connectionRegistry,
+                          RealtimeEventProperties properties, ObjectMapper objectMapper) {
         this.router = router;
+        this.connectionRegistry = connectionRegistry;
         this.properties = properties;
         this.objectMapper = objectMapper;
     }
@@ -111,12 +115,51 @@ public class EventPublisher {
 
     @Scheduled(fixedDelay = 300_000)
     void evictInactiveTenants() {
-        buffers.entrySet().removeIf(e -> e.getValue().size() == 0);
-        idGenerators.keySet().retainAll(buffers.keySet());
+        int stale = evictStaleBuffers();
+        int lru = 0;
         if (buffers.size() > MAX_TENANTS) {
-            log.warn("Active tenant buffer count ({}) exceeds cap ({})",
+            lru = evictLruInactive(buffers.size() - MAX_TENANTS);
+        }
+        if (stale > 0 || lru > 0) {
+            log.info("Evicted {} stale + {} LRU tenant buffers, {} remaining",
+                    stale, lru, buffers.size());
+        }
+        if (buffers.size() > MAX_TENANTS) {
+            log.warn("Active tenant buffer count ({}) exceeds cap ({}) "
+                    + "— all remaining tenants have live connections",
                     buffers.size(), MAX_TENANTS);
         }
+    }
+
+    /** Evict buffers for tenants that are stale and have no active connections. */
+    private int evictStaleBuffers() {
+        Set<String> activeTenants = connectionRegistry.activeTenants();
+        List<String> stale = buffers.entrySet().stream()
+                .filter(e -> e.getValue().isStale() && !activeTenants.contains(e.getKey()))
+                .map(Map.Entry::getKey)
+                .toList();
+        for (String tenantId : stale) {
+            buffers.remove(tenantId);
+            idGenerators.remove(tenantId);
+        }
+        return stale.size();
+    }
+
+    /** Evict the oldest inactive tenant buffers (by last activity) to make room. */
+    private int evictLruInactive(int count) {
+        if (count <= 0) return 0;
+        Set<String> activeTenants = connectionRegistry.activeTenants();
+        List<String> candidates = buffers.entrySet().stream()
+                .filter(e -> !activeTenants.contains(e.getKey()))
+                .sorted(Comparator.comparing(e -> e.getValue().lastActivityTime()))
+                .limit(count)
+                .map(Map.Entry::getKey)
+                .toList();
+        for (String tenantId : candidates) {
+            buffers.remove(tenantId);
+            idGenerators.remove(tenantId);
+        }
+        return candidates.size();
     }
 
     private long nextId(String tenantId) {
@@ -125,9 +168,19 @@ public class EventPublisher {
     }
 
     private TenantEventBuffer getBuffer(String tenantId) {
+        TenantEventBuffer existing = buffers.get(tenantId);
+        if (existing != null) return existing;
+        enforceCapacity();
         return buffers.computeIfAbsent(tenantId, k ->
                 new TenantEventBuffer(
                         properties.eventBufferCapacity(),
                         Duration.ofMinutes(properties.eventBufferTtlMinutes())));
+    }
+
+    private void enforceCapacity() {
+        if (buffers.size() < MAX_TENANTS) return;
+        evictStaleBuffers();
+        if (buffers.size() < MAX_TENANTS) return;
+        evictLruInactive(buffers.size() - MAX_TENANTS + 1);
     }
 }

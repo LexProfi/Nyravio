@@ -15,6 +15,7 @@
 
 import { SvelteSet } from 'svelte/reactivity';
 import { api } from '#lib/api/client.ts';
+import { authService } from '#lib/auth/service.svelte.ts';
 import { notificationStore } from '#lib/notifications/store.svelte.ts';
 import type { UserPreferences } from '#lib/stores/preferences.svelte.ts';
 import type { ModelInfo, GroupingMode } from './types.ts';
@@ -105,9 +106,11 @@ function toModelInfo(r: ModelResponse): ModelInfo {
 
 async function loadModels(): Promise<void> {
 	if (isLoading) return;
+	const guard = authService.createSessionGuard();
 	isLoading = true;
 	try {
 		const response = await api.get<ModelResponse[]>('/api/models');
+		if (!guard.isValid()) return;
 		models = response.map(toModelInfo);
 		// Clean stale pins that reference models no longer in the list
 		const validIds = new Set(models.map((m) => m.id));
@@ -141,7 +144,9 @@ async function loadModels(): Promise<void> {
 	} catch {
 		// model loading failure is non-fatal
 	} finally {
-		isLoading = false;
+		if (guard.isValid()) {
+			isLoading = false;
+		}
 	}
 }
 

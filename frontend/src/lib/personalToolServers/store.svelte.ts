@@ -20,20 +20,27 @@ import type {
 	ToolDiscoveryResponse
 } from './types.ts';
 import * as personalApi from './api.ts';
+import { authService } from '#lib/auth/service.svelte.ts';
 
 let servers: PersonalToolServerResponse[] = $state([]);
 let isLoading = $state(false);
 let error: string | null = $state(null);
 
 async function loadServers(): Promise<void> {
+	const guard = authService.createSessionGuard();
 	isLoading = true;
 	error = null;
 	try {
-		servers = await personalApi.listPersonalToolServers();
+		const result = await personalApi.listPersonalToolServers();
+		if (!guard.isValid()) return;
+		servers = result;
 	} catch {
+		if (!guard.isValid()) return;
 		error = 'Failed to load personal tool servers.';
 	} finally {
-		isLoading = false;
+		if (guard.isValid()) {
+			isLoading = false;
+		}
 	}
 }
 
@@ -52,8 +59,10 @@ async function updateServer(
 	id: string,
 	req: PersonalToolServerRequest
 ): Promise<PersonalToolServerResponse> {
+	const guard = authService.createSessionGuard();
 	try {
 		const updated = await personalApi.updatePersonalToolServer(id, req);
+		if (!guard.isValid()) return updated;
 		const idx = servers.findIndex((s) => s.id === id);
 		if (idx !== -1) {
 			servers[idx] = updated;
@@ -66,8 +75,10 @@ async function updateServer(
 }
 
 async function deleteServer(id: string): Promise<void> {
+	const guard = authService.createSessionGuard();
 	try {
 		await personalApi.deletePersonalToolServer(id);
+		if (!guard.isValid()) return;
 		servers = servers.filter((s) => s.id !== id);
 	} catch {
 		throw new Error('Failed to delete tool server.');

@@ -92,6 +92,11 @@
 	});
 
 	async function handleLogout() {
+		// logout() synchronously calls clearSession() → advanceSession(), which
+		// increments the session generation and aborts the session AbortController.
+		// This immediately invalidates all session guards and cancels in-flight
+		// fetch requests. The server logout call is best-effort and awaited after.
+		await authService.logout();
 		eventStore.clearOnLogout();
 		notificationStore.clearOnLogout();
 		errorStore.clearOnLogout();
@@ -121,7 +126,6 @@
 		sttStore.clearOnLogout();
 		onboardingStore.clearOnLogout();
 		clearAllDrafts();
-		await authService.logout();
 		window.location.href = '/login';
 	}
 

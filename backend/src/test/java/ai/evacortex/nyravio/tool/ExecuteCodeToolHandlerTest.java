@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Test;
 class ExecuteCodeToolHandlerTest {
 
     private final ExecuteCodeToolHandler handler =
-            new ExecuteCodeToolHandler();
+            new ExecuteCodeToolHandler("http://localhost:8090/sandbox");
 
     private final ToolDispatchContext context =
             new ToolDispatchContext(
@@ -70,7 +70,7 @@ class ExecuteCodeToolHandlerTest {
                 .isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("sandbox")
-                .contains("not configured");
+                .contains("not yet implemented");
     }
 
     @Test

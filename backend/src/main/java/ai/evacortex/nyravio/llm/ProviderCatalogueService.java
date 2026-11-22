@@ -101,13 +101,11 @@ public class ProviderCatalogueService {
                 })
                 .toList();
         if (tenantId != null) {
-            if (catalogueCache.size() >= maxCachedTenants) {
-                evictExpired();
-            }
-            if (catalogueCache.size() >= maxCachedTenants) {
-                evictOldest();
-            }
-            catalogueCache.put(tenantId, new CachedCatalogue(result, Instant.now().plusSeconds(cacheTtlSeconds)));
+            catalogueCache.compute(tenantId, (k, existing) -> {
+                if (existing != null && !existing.isExpired()) return existing;
+                return new CachedCatalogue(result, Instant.now().plusSeconds(cacheTtlSeconds));
+            });
+            enforceCacheBounds();
         }
         return result;
     }
@@ -121,6 +119,13 @@ public class ProviderCatalogueService {
 
     void clearCache() {
         catalogueCache.clear();
+    }
+
+    private void enforceCacheBounds() {
+        if (catalogueCache.size() <= maxCachedTenants) return;
+        evictExpired();
+        if (catalogueCache.size() <= maxCachedTenants) return;
+        evictOldest();
     }
 
     @Scheduled(fixedDelay = 120_000)

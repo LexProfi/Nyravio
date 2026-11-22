@@ -15,6 +15,7 @@
 
 import { api } from '#lib/api/client.ts';
 import { HttpError } from '#lib/api/types.ts';
+import { authService } from '#lib/auth/service.svelte.ts';
 
 export type Verbosity = 'CONCISE' | 'BALANCED' | 'DETAILED';
 export type Formality = 'CASUAL' | 'NEUTRAL' | 'FORMAL';
@@ -98,9 +99,9 @@ let saveError: string | null = $state(null);
 let lastSavedAt: number | null = $state(null);
 let loaded: boolean = $state(false);
 
-// Session guard: prevents writes after logout and avoids epoch collision
-// across user sessions by using a unique token per login.
-let sessionToken: object = {};
+// Session guard is provided by authService.createSessionGuard() —
+// no store-local token needed. The centralized generation counter
+// prevents cross-session state contamination.
 
 // Sequential operation queue: at most one PUT/DELETE in flight at a time.
 // While an operation is in flight, incoming mutations queue up and are
@@ -115,14 +116,11 @@ let queuedOp: QueuedOperation | null = null;
 async function load(): Promise<void> {
 	if (isLoading || saveInFlight) return;
 	isLoading = true;
-	const token = sessionToken;
+	const guard = authService.createSessionGuard();
 	try {
 		const response = await api.get<PreferencesResponse>('/api/preferences');
-		if (token !== sessionToken) return; // session changed
+		if (!guard.isValid()) return;
 		if (saveInFlight || queuedOp) {
-			// A mutation started while the GET was in flight — the user's
-			// optimistic changes take priority over the stale server state.
-			// Mark loaded to remove spinner but do not overwrite.
 			loaded = true;
 			return;
 		}
@@ -130,13 +128,12 @@ async function load(): Promise<void> {
 		loaded = true;
 		saveError = null;
 	} catch (err: unknown) {
-		if (token !== sessionToken) return;
+		if (!guard.isValid()) return;
 		if (err instanceof HttpError && err.status === 401) {
 			saveError = 'Session expired — sign in to load preferences';
 		}
-		// non-fatal — user can retry
 	} finally {
-		if (token === sessionToken) {
+		if (guard.isValid()) {
 			isLoading = false;
 		}
 	}
@@ -229,7 +226,7 @@ async function doSave(
 	partial: Record<string, unknown>,
 	rollback?: Record<string, unknown>
 ): Promise<void> {
-	const token = sessionToken;
+	const guard = authService.createSessionGuard();
 	const previous = rollback ?? { ...preferences };
 
 	saveInFlight = true;
@@ -238,30 +235,19 @@ async function doSave(
 
 	try {
 		const response = await api.put<PreferencesResponse>('/api/preferences', partial);
-		if (token !== sessionToken) return; // session changed during save
-		// Reconcile server state — only touch properties that differ.
+		if (!guard.isValid()) return;
 		applyPartial(preferences, snapshotResponse(response));
-		// Update queued rollback to reflect the confirmed server state so
-		// that if the queued operation also fails, rollback targets the
-		// true last-known-good state rather than stale optimistic data.
 		if (queuedOp) {
 			queuedOp.rollback = { ...preferences } as unknown as Record<string, unknown>;
 		}
-		// Re-apply queued optimistic changes so the server response
-		// does not overwrite the user's pending edits.
 		reapplyQueuedOptimistic();
 		lastSavedAt = Date.now();
 	} catch (err: unknown) {
-		if (token !== sessionToken) return;
-		// Rollback to previous state, property by property.
+		if (!guard.isValid()) return;
 		applyPartial(preferences, previous as unknown as Record<string, unknown>);
-		// Update queued rollback to reflect the post-rollback state (the last
-		// confirmed server state) so a subsequent failure rolls back correctly.
 		if (queuedOp) {
 			queuedOp.rollback = { ...preferences } as unknown as Record<string, unknown>;
 		}
-		// Re-apply queued optimistic state on top of the rollback so the
-		// UI shows what the user expects for the next pending operation.
 		reapplyQueuedOptimistic();
 		if (err instanceof HttpError && err.status === 401) {
 			saveError = 'Session expired — sign in to save changes';
@@ -272,7 +258,7 @@ async function doSave(
 			saveError = 'Failed to save preferences';
 		}
 	} finally {
-		if (token === sessionToken) {
+		if (guard.isValid()) {
 			saveInFlight = false;
 			await drainQueue();
 		}
@@ -299,7 +285,7 @@ async function reset(): Promise<void> {
 }
 
 async function doReset(rollback: Record<string, unknown>): Promise<void> {
-	const token = sessionToken;
+	const guard = authService.createSessionGuard();
 
 	saveInFlight = true;
 	isSaving = true;
@@ -307,7 +293,7 @@ async function doReset(rollback: Record<string, unknown>): Promise<void> {
 
 	try {
 		await api.delete('/api/preferences');
-		if (token !== sessionToken) return;
+		if (!guard.isValid()) return;
 		if (queuedOp) {
 			queuedOp.rollback = {
 				...DEFAULT_PREFERENCES,
@@ -317,7 +303,7 @@ async function doReset(rollback: Record<string, unknown>): Promise<void> {
 		lastSavedAt = Date.now();
 		loaded = false;
 	} catch (err: unknown) {
-		if (token !== sessionToken) return;
+		if (!guard.isValid()) return;
 		applyPartial(preferences, rollback);
 		if (queuedOp) {
 			queuedOp.rollback = { ...preferences } as unknown as Record<string, unknown>;
@@ -329,7 +315,7 @@ async function doReset(rollback: Record<string, unknown>): Promise<void> {
 			saveError = 'Failed to reset preferences';
 		}
 	} finally {
-		if (token === sessionToken) {
+		if (guard.isValid()) {
 			saveInFlight = false;
 			await drainQueue();
 		}
@@ -364,9 +350,8 @@ async function drainQueue(): Promise<void> {
 }
 
 function clearOnLogout(): void {
-	// New session token invalidates all in-flight requests from
-	// the previous session — their callbacks will early-return.
-	sessionToken = {};
+	// authService.advanceSession() already invalidated all guards from
+	// the previous session — in-flight callbacks will early-return.
 	queuedOp = null;
 	saveInFlight = false;
 

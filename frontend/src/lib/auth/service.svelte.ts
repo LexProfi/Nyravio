@@ -28,12 +28,38 @@ export interface AuthUser {
 	avatarUrl: string | null;
 }
 
+export interface SessionGuard {
+	isValid(): boolean;
+	readonly signal: AbortSignal;
+}
+
 let accessToken: string | null = $state(null);
 let user: AuthUser | null = $state(null);
 let avatarBlobUrl: string | null = $state(null);
 let tokenExpiresAt: number = $state(0);
 let initialized: boolean = $state(false);
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+let sessionGeneration = 0;
+let sessionController = new AbortController();
+
+function advanceSession(): void {
+	sessionGeneration++;
+	sessionController.abort();
+	sessionController = new AbortController();
+}
+
+function createSessionGuard(): SessionGuard {
+	const gen = sessionGeneration;
+	const sig = sessionController.signal;
+	return {
+		isValid: () => sessionGeneration === gen,
+		signal: sig
+	};
+}
+
+function getSessionSignal(): AbortSignal {
+	return sessionController.signal;
+}
 
 function getStoredRefreshToken(): string | null {
 	try {
@@ -101,6 +127,9 @@ function scheduleProactiveRefresh(): void {
 }
 
 function setSession(response: LoginResponse): void {
+	if (user && user.id !== response.userId) {
+		advanceSession();
+	}
 	accessToken = response.accessToken;
 	storeRefreshToken(response.refreshToken);
 	tokenExpiresAt = Date.now() + response.expiresIn * 1000;
@@ -118,6 +147,7 @@ function setSession(response: LoginResponse): void {
 }
 
 function clearSession(): void {
+	advanceSession();
 	accessToken = null;
 	user = null;
 	if (avatarBlobUrl) {
@@ -165,15 +195,17 @@ async function verifyMfa(
 }
 
 async function silentRefresh(): Promise<boolean> {
+	const guard = createSessionGuard();
 	const refreshToken = getStoredRefreshToken();
 	if (!refreshToken) return false;
 
 	try {
 		const response = await api.post<LoginResponse>('/api/auth/refresh', { refreshToken }, true);
-		if (!getStoredRefreshToken()) return false;
+		if (!guard.isValid()) return false;
 		setSession(response);
 		return true;
 	} catch (e) {
+		if (!guard.isValid()) return false;
 		if (e instanceof HttpError && (e.status === 401 || e.status === 403)) {
 			clearSession();
 			const returnUrl =
@@ -218,7 +250,8 @@ async function initialize(): Promise<void> {
 			const returnUrl =
 				typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
 			errorStore.setSessionExpired(returnUrl);
-		}
+		},
+		getSessionSignal
 	});
 
 	const refreshToken = getStoredRefreshToken();
@@ -234,12 +267,19 @@ function loadAvatarBlob(url: string | null): void {
 		avatarBlobUrl = null;
 	}
 	if (!url) return;
+	const guard = createSessionGuard();
 	fetchBlobUrl(url, 'avatar')
 		.then((blobUrl) => {
-			avatarBlobUrl = blobUrl;
+			if (guard.isValid()) {
+				avatarBlobUrl = blobUrl;
+			} else {
+				URL.revokeObjectURL(blobUrl);
+			}
 		})
 		.catch(() => {
-			avatarBlobUrl = null;
+			if (guard.isValid()) {
+				avatarBlobUrl = null;
+			}
 		});
 }
 
@@ -270,5 +310,7 @@ export const authService = {
 	initialize,
 	createSession: setSession,
 	clearTrustedDeviceToken,
-	updateAvatarUrl
+	updateAvatarUrl,
+	createSessionGuard,
+	getSessionSignal
 };

@@ -459,6 +459,7 @@ describe('preferencesStore', () => {
 	it('clearOnLogout cancels in-flight save', async () => {
 		fetchMock.mockResolvedValueOnce(mockFetchJson(MOCK_PREFS));
 		const { preferencesStore } = await import('../preferences.svelte');
+		const { authService } = await import('../../auth/service.svelte');
 		await preferencesStore.load();
 
 		// PUT in-flight
@@ -468,7 +469,8 @@ describe('preferencesStore', () => {
 
 		const p1 = preferencesStore.update({ verbosity: 'DETAILED' });
 
-		// Logout during save
+		// Logout during save — advance session to invalidate guards, then clear store
+		void authService.logout();
 		preferencesStore.clearOnLogout();
 
 		expect(preferencesStore.preferences.verbosity).toBeNull();

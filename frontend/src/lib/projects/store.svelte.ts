@@ -15,6 +15,7 @@
 
 import { SvelteMap } from 'svelte/reactivity';
 import { api } from '#lib/api/client.ts';
+import { authService } from '#lib/auth/service.svelte.ts';
 import type { PageResponse } from '#lib/api/types.ts';
 import type { ThreadSummary } from '#lib/chat/types.ts';
 import type { Corpus } from '#lib/corpus/types.ts';
@@ -83,32 +84,43 @@ function getProjectName(projectId: string): string | null {
 
 async function loadProjects(): Promise<void> {
 	if (isLoadingProjects) return;
+	const guard = authService.createSessionGuard();
 	isLoadingProjects = true;
 	try {
 		const response = await api.get<PageResponse<ProjectSummary>>(
 			'/api/projects?page=0&size=50&sort=updatedAt,desc'
 		);
+		if (!guard.isValid()) return;
 		projects = response.content;
 	} catch {
 		// non-fatal
 	} finally {
-		isLoadingProjects = false;
+		if (guard.isValid()) {
+			isLoadingProjects = false;
+		}
 	}
 }
 
 async function createProject(payload: CreateProjectPayload): Promise<ProjectSummary> {
+	const guard = authService.createSessionGuard();
 	isCreating = true;
 	try {
 		const project = await api.post<ProjectSummary>('/api/projects', payload);
-		projects = [project, ...projects];
+		if (guard.isValid()) {
+			projects = [project, ...projects];
+		}
 		return project;
 	} finally {
-		isCreating = false;
+		if (guard.isValid()) {
+			isCreating = false;
+		}
 	}
 }
 
 async function updateProject(id: string, payload: UpdateProjectPayload): Promise<ProjectSummary> {
+	const guard = authService.createSessionGuard();
 	const updated = await api.patch<ProjectSummary>(`/api/projects/${id}`, payload);
+	if (!guard.isValid()) return updated;
 	projects = projects.map((p) => (p.id === id ? updated : p));
 	if (activeContext.type === 'project' && activeContext.projectId === id && updated.name) {
 		setContext({ type: 'project', projectId: id, projectName: updated.name });
@@ -117,7 +129,9 @@ async function updateProject(id: string, payload: UpdateProjectPayload): Promise
 }
 
 async function archiveProject(id: string): Promise<ProjectSummary> {
+	const guard = authService.createSessionGuard();
 	const archived = await api.post<ProjectSummary>(`/api/projects/${id}/archive`);
+	if (!guard.isValid()) return archived;
 	projects = projects.map((p) => (p.id === id ? archived : p));
 	if (activeContext.type === 'project' && activeContext.projectId === id) {
 		setContext({ type: 'personal' });
@@ -126,7 +140,9 @@ async function archiveProject(id: string): Promise<ProjectSummary> {
 }
 
 async function deleteProject(id: string): Promise<void> {
+	const guard = authService.createSessionGuard();
 	await api.delete(`/api/projects/${id}`);
+	if (!guard.isValid()) return;
 	projects = projects.filter((p) => p.id !== id);
 	membersCache.delete(id);
 	if (activeContext.type === 'project' && activeContext.projectId === id) {
@@ -136,6 +152,7 @@ async function deleteProject(id: string): Promise<void> {
 
 async function loadProjectThreads(projectId: string): Promise<void> {
 	if (isLoadingProjectThreads && projectThreadsId === projectId) return;
+	const guard = authService.createSessionGuard();
 	if (projectThreadsId !== projectId) {
 		projectThreads = [];
 	}
@@ -145,32 +162,38 @@ async function loadProjectThreads(projectId: string): Promise<void> {
 		const response = await api.get<PageResponse<ThreadSummary>>(
 			`/api/threads?projectId=${encodeURIComponent(projectId)}&page=0&size=50&sort=updatedAt,desc`
 		);
+		if (!guard.isValid()) return;
 		if (projectThreadsId === projectId) {
 			projectThreads = response.content;
 		}
 	} catch {
 		// non-fatal
 	} finally {
-		if (projectThreadsId === projectId) {
+		if (guard.isValid() && projectThreadsId === projectId) {
 			isLoadingProjectThreads = false;
 		}
 	}
 }
 
 async function loadMembers(projectId: string): Promise<void> {
+	const guard = authService.createSessionGuard();
 	isLoadingMembers = true;
 	try {
 		const members = await api.get<ProjectMember[]>(`/api/projects/${projectId}/members`);
+		if (!guard.isValid()) return;
 		membersCache.set(projectId, members);
 	} catch {
 		// non-fatal
 	} finally {
-		isLoadingMembers = false;
+		if (guard.isValid()) {
+			isLoadingMembers = false;
+		}
 	}
 }
 
 async function loadProjectCorpora(projectId: string, page = 0): Promise<void> {
 	if (isLoadingProjectCorpora && projectCorporaId === projectId) return;
+	const guard = authService.createSessionGuard();
 	if (projectCorporaId !== projectId) {
 		projectCorpora = [];
 		projectCorporaTotalElements = 0;
@@ -184,17 +207,18 @@ async function loadProjectCorpora(projectId: string, page = 0): Promise<void> {
 			page,
 			size: 20
 		});
+		if (!guard.isValid()) return;
 		if (projectCorporaId === projectId) {
 			projectCorpora = result.content;
 			projectCorporaTotalElements = result.totalElements;
 		}
 	} catch {
-		if (projectCorporaId === projectId) {
+		if (guard.isValid() && projectCorporaId === projectId) {
 			projectCorpora = [];
 			projectCorporaTotalElements = 0;
 		}
 	} finally {
-		if (projectCorporaId === projectId) {
+		if (guard.isValid() && projectCorporaId === projectId) {
 			isLoadingProjectCorpora = false;
 		}
 	}
@@ -202,6 +226,7 @@ async function loadProjectCorpora(projectId: string, page = 0): Promise<void> {
 
 async function loadBoundCorpora(projectId: string): Promise<void> {
 	if (isLoadingBoundCorpora && boundCorporaProjectId === projectId) return;
+	const guard = authService.createSessionGuard();
 	if (boundCorporaProjectId !== projectId) {
 		boundCorpora = [];
 	}
@@ -211,30 +236,34 @@ async function loadBoundCorpora(projectId: string): Promise<void> {
 		const bindings = await api.get<CorpusBinding[]>(
 			`/api/projects/${encodeURIComponent(projectId)}/corpus-bindings`
 		);
+		if (!guard.isValid()) return;
 		if (boundCorporaProjectId !== projectId) return;
 		if (bindings.length === 0) {
 			boundCorpora = [];
 			return;
 		}
 		const results = await Promise.allSettled(bindings.map((b) => getCorpus(b.corpusId)));
+		if (!guard.isValid()) return;
 		if (boundCorporaProjectId !== projectId) return;
 		boundCorpora = results
 			.filter((r): r is PromiseFulfilledResult<Corpus> => r.status === 'fulfilled')
 			.map((r) => r.value);
 	} catch {
-		if (boundCorporaProjectId === projectId) {
+		if (guard.isValid() && boundCorporaProjectId === projectId) {
 			boundCorpora = [];
 		}
 	} finally {
-		if (boundCorporaProjectId === projectId) {
+		if (guard.isValid() && boundCorporaProjectId === projectId) {
 			isLoadingBoundCorpora = false;
 		}
 	}
 }
 
 async function bindCorpus(projectId: string, corpusId: string): Promise<boolean> {
+	const guard = authService.createSessionGuard();
 	try {
 		await api.post(`/api/projects/${encodeURIComponent(projectId)}/corpus-bindings`, { corpusId });
+		if (!guard.isValid()) return false;
 		await Promise.all([loadBoundCorpora(projectId), loadProjectCorpora(projectId)]);
 		return true;
 	} catch {
@@ -243,10 +272,12 @@ async function bindCorpus(projectId: string, corpusId: string): Promise<boolean>
 }
 
 async function unbindCorpus(projectId: string, corpusId: string): Promise<boolean> {
+	const guard = authService.createSessionGuard();
 	try {
 		await api.delete(
 			`/api/projects/${encodeURIComponent(projectId)}/corpus-bindings/${encodeURIComponent(corpusId)}`
 		);
+		if (!guard.isValid()) return false;
 		await loadBoundCorpora(projectId);
 		return true;
 	} catch {
@@ -255,7 +286,9 @@ async function unbindCorpus(projectId: string, corpusId: string): Promise<boolea
 }
 
 async function addMember(projectId: string, userId: string): Promise<ProjectMember> {
+	const guard = authService.createSessionGuard();
 	const member = await api.post<ProjectMember>(`/api/projects/${projectId}/members`, { userId });
+	if (!guard.isValid()) return member;
 	const existing = membersCache.get(projectId) ?? [];
 	membersCache.set(projectId, [...existing, member]);
 	projects = projects.map((p) =>
@@ -265,7 +298,9 @@ async function addMember(projectId: string, userId: string): Promise<ProjectMemb
 }
 
 async function removeMember(projectId: string, userId: string): Promise<void> {
+	const guard = authService.createSessionGuard();
 	await api.delete(`/api/projects/${projectId}/members/${userId}`);
+	if (!guard.isValid()) return;
 	const existing = membersCache.get(projectId) ?? [];
 	membersCache.set(
 		projectId,

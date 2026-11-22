@@ -14,6 +14,7 @@
  */
 
 import { getAuthHeaders, attemptRefresh } from '#lib/api/client.ts';
+import { authService } from '#lib/auth/service.svelte.ts';
 import { HttpError, RateLimitError, type ApiError } from '#lib/api/types.ts';
 import type { CompletionRequest, StreamChunk, MemoryEventInfo } from './types.ts';
 
@@ -229,6 +230,7 @@ export async function streamCompletion(
 ): Promise<void> {
 	const headers = getAuthHeaders();
 	headers['Accept'] = 'text/event-stream';
+	const combinedSignal = AbortSignal.any([authService.getSessionSignal(), signal]);
 
 	let response: Response;
 	try {
@@ -236,7 +238,7 @@ export async function streamCompletion(
 			method: 'POST',
 			headers,
 			body: JSON.stringify(request),
-			signal
+			signal: combinedSignal
 		});
 	} catch (err) {
 		if (signal.aborted) return;

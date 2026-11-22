@@ -96,8 +96,11 @@ public class OidcMetadataCache {
             requireHttpsUrl(jwksUriValue, "jwks_uri");
             OidcDiscovery discovery = new OidcDiscovery(
                     authEndpoint, tokenEndpoint, jwksUriValue, issuerValue);
+            discoveryCache.compute(issuerUrl, (k, existing) -> {
+                if (existing != null && !existing.isExpired()) return existing;
+                return new CachedEntry<>(discovery, Instant.now().plus(discoveryTtl));
+            });
             evictExpired(discoveryCache);
-            discoveryCache.put(issuerUrl, new CachedEntry<>(discovery, Instant.now().plus(discoveryTtl)));
             log.debug("OIDC discovery cached (issuer={})", issuerUrl);
             return discovery;
         } catch (Exception e) {
@@ -123,8 +126,11 @@ public class OidcMetadataCache {
                     : new String(BoundedBodyHandler.bounded(jwksIs, 524_288)
                             .readAllBytes(), StandardCharsets.UTF_8);
             JWKSet jwkSet = JWKSet.parse(jwksBody);
+            jwksCache.compute(jwksUri, (k, existing) -> {
+                if (existing != null && !existing.isExpired()) return existing;
+                return new CachedEntry<>(jwkSet, Instant.now().plus(jwksTtl));
+            });
             evictExpired(jwksCache);
-            jwksCache.put(jwksUri, new CachedEntry<>(jwkSet, Instant.now().plus(jwksTtl)));
             log.debug("JWKS cached (uri={})", jwksUri);
             return jwkSet;
         } catch (Exception e) {

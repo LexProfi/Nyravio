@@ -17,6 +17,7 @@ import type { AgentTaskInfo, AgentTaskStepInfo, TaskState } from './types.ts';
 import { isTerminalState } from './types.ts';
 import * as agentApi from './api.ts';
 import { eventStore } from '#lib/events/store.svelte.ts';
+import { authService } from '#lib/auth/service.svelte.ts';
 
 let tasks: AgentTaskInfo[] = $state([]);
 let selectedTask: AgentTaskInfo | null = $state(null);
@@ -31,6 +32,7 @@ let stateFilter = $state('');
 const pageSize = 20;
 
 async function loadTasks(page = 0) {
+	const guard = authService.createSessionGuard();
 	isLoading = true;
 	error = null;
 	try {
@@ -39,48 +41,67 @@ async function loadTasks(page = 0) {
 			size: pageSize,
 			state: stateFilter || undefined
 		});
+		if (!guard.isValid()) return;
 		tasks = result.content;
 		totalElements = result.totalElements;
 		totalPages = result.totalPages;
 		currentPage = result.number;
 	} catch {
+		if (!guard.isValid()) return;
 		error = 'Failed to load tasks.';
 	} finally {
-		isLoading = false;
+		if (guard.isValid()) {
+			isLoading = false;
+		}
 	}
 }
 
 async function loadTask(taskId: string) {
+	const guard = authService.createSessionGuard();
 	isLoading = true;
 	error = null;
 	try {
-		selectedTask = await agentApi.getAgentTask(taskId);
+		const result = await agentApi.getAgentTask(taskId);
+		if (!guard.isValid()) return;
+		selectedTask = result;
 	} catch {
+		if (!guard.isValid()) return;
 		error = 'Failed to load task.';
 	} finally {
-		isLoading = false;
+		if (guard.isValid()) {
+			isLoading = false;
+		}
 	}
 }
 
 async function loadTaskSteps(taskId: string) {
+	const guard = authService.createSessionGuard();
 	isLoadingSteps = true;
 	try {
-		selectedTaskSteps = await agentApi.getAgentTaskSteps(taskId);
+		const result = await agentApi.getAgentTaskSteps(taskId);
+		if (!guard.isValid()) return;
+		selectedTaskSteps = result;
 	} catch {
+		if (!guard.isValid()) return;
 		error = 'Failed to load task steps.';
 	} finally {
-		isLoadingSteps = false;
+		if (guard.isValid()) {
+			isLoadingSteps = false;
+		}
 	}
 }
 
 async function cancelTask(taskId: string): Promise<boolean> {
+	const guard = authService.createSessionGuard();
 	try {
 		const result = await agentApi.cancelAgentTask(taskId);
+		if (!guard.isValid()) return false;
 		if (result.cancelled && selectedTask && selectedTask.id === taskId) {
 			selectedTask = { ...selectedTask, state: 'CANCELLED' as TaskState };
 		}
 		return result.cancelled;
 	} catch {
+		if (!guard.isValid()) return false;
 		error = 'Failed to cancel task.';
 		return false;
 	}

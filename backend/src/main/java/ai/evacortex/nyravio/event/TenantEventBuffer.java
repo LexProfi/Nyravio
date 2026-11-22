@@ -77,6 +77,27 @@ public class TenantEventBuffer {
         }
     }
 
+    /** Timestamp of the newest event, or {@link Instant#EPOCH} if empty. */
+    public Instant lastActivityTime() {
+        lock.readLock().lock();
+        try {
+            return buffer.isEmpty() ? Instant.EPOCH : buffer.getLast().timestamp();
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
+    /** True when empty or when every buffered event has exceeded the TTL. */
+    public boolean isStale() {
+        lock.readLock().lock();
+        try {
+            if (buffer.isEmpty()) return true;
+            return buffer.getLast().timestamp().plus(maxAge).isBefore(Instant.now());
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
     private void evict() {
         Instant cutoff = Instant.now().minus(maxAge);
         while (!buffer.isEmpty() && buffer.getFirst().timestamp().isBefore(cutoff)) {

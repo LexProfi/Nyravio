@@ -22,6 +22,7 @@ import {
 	createArtifactVersion
 } from './api.ts';
 import { HttpError } from '#lib/api/types.ts';
+import { authService } from '#lib/auth/service.svelte.ts';
 import type {
 	ArtifactSummary,
 	ArtifactFull,
@@ -81,8 +82,10 @@ function loadRatio(): number {
 }
 
 async function loadArtifacts(threadId: string): Promise<void> {
+	const guard = authService.createSessionGuard();
 	try {
 		const result = await fetchThreadArtifacts(threadId);
+		if (!guard.isValid()) return;
 		artifacts.set(threadId, result);
 	} catch {
 		// supplementary data, silently fail
@@ -213,8 +216,10 @@ function setCanvasWidthRatio(ratio: number): void {
 async function loadArtifactContent(artifactId: string): Promise<string | null> {
 	const cached = artifactContents.get(artifactId);
 	if (cached !== undefined) return cached;
+	const guard = authService.createSessionGuard();
 	try {
 		const full = await fetchArtifact(artifactId);
+		if (!guard.isValid()) return null;
 		artifactContents.set(artifactId, full.content);
 		if (full.files && full.files.length > 0) {
 			artifactFiles.set(artifactId, full.files);
@@ -261,8 +266,10 @@ function getActiveArtifactContent(): string | null {
 }
 
 async function loadVersions(artifactId: string): Promise<void> {
+	const guard = authService.createSessionGuard();
 	try {
 		const result = await fetchArtifactVersions(artifactId);
+		if (!guard.isValid()) return;
 		versionLists.set(artifactId, result);
 	} catch {
 		// Supplementary data, silently fail
@@ -270,13 +277,16 @@ async function loadVersions(artifactId: string): Promise<void> {
 }
 
 async function selectVersion(artifactId: string, version: number): Promise<void> {
+	const guard = authService.createSessionGuard();
 	selectedVersion = version;
 	const key = `${artifactId}@${version}`;
 	if (versionContents.has(key)) return;
 	try {
 		const full = await fetchArtifactVersion(artifactId, version);
+		if (!guard.isValid()) return;
 		versionContents.set(key, full.content);
 	} catch {
+		if (!guard.isValid()) return;
 		selectedVersion = null;
 	}
 }
@@ -308,6 +318,7 @@ async function startDiff(
 	baseVersion: number,
 	compareVersion: number
 ): Promise<void> {
+	const guard = authService.createSessionGuard();
 	diffBaseVersion = baseVersion;
 	diffCompareVersion = compareVersion;
 	diffMode = 'side-by-side';
@@ -318,6 +329,7 @@ async function startDiff(
 	if (!versionContents.has(baseKey)) {
 		loads.push(
 			fetchArtifactVersion(artifactId, baseVersion).then((full) => {
+				if (!guard.isValid()) return;
 				versionContents.set(baseKey, full.content);
 			})
 		);
@@ -325,6 +337,7 @@ async function startDiff(
 	if (!versionContents.has(compareKey)) {
 		loads.push(
 			fetchArtifactVersion(artifactId, compareVersion).then((full) => {
+				if (!guard.isValid()) return;
 				versionContents.set(compareKey, full.content);
 			})
 		);
@@ -333,6 +346,7 @@ async function startDiff(
 		try {
 			await Promise.all(loads);
 		} catch {
+			if (!guard.isValid()) return;
 			stopDiff();
 		}
 	}
@@ -387,13 +401,16 @@ function cancelEditing(): void {
 
 async function saveEditedContent(artifactId: string): Promise<boolean> {
 	if (editedContent === null) return false;
+	const guard = authService.createSessionGuard();
+	const contentSnapshot = editedContent;
 	try {
 		const response: ArtifactVersionCreateResponse = await createArtifactVersion(
 			artifactId,
-			editedContent
+			contentSnapshot
 		);
+		if (!guard.isValid()) return false;
 		// Update local cache with new content
-		artifactContents.set(artifactId, editedContent);
+		artifactContents.set(artifactId, contentSnapshot);
 		// Update version in artifact summaries
 		for (const [threadId, list] of artifacts) {
 			const idx = list.findIndex((a) => a.artifactId === artifactId);
@@ -408,9 +425,10 @@ async function saveEditedContent(artifactId: string): Promise<boolean> {
 		cancelEditing();
 		return true;
 	} catch (err: unknown) {
+		if (!guard.isValid()) return false;
 		if (err instanceof HttpError && err.status === 404) {
 			// Backend endpoint not yet available — save to local cache only
-			artifactContents.set(artifactId, editedContent);
+			artifactContents.set(artifactId, contentSnapshot);
 			cancelEditing();
 			return true;
 		}

@@ -26,6 +26,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.scheduling.annotation.Scheduled;
 
 /**
  * Selects the appropriate {@link VectorIndex} implementation based on
@@ -41,6 +42,8 @@ class VectorIndexConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(VectorIndexConfiguration.class);
 
+    private volatile VectorIndex vectorIndexRef;
+
     @Bean
     VectorIndex vectorIndex(DataSource dataSource,
                             DocumentChunkRepository documentChunkRepository,
@@ -48,12 +51,16 @@ class VectorIndexConfiguration {
         if (isPgvectorAvailable(dataSource)) {
             log.info("Vector index: pgvector (PostgreSQL native)");
             validatePgvectorColumnDimensions(dataSource, embeddingProperties.dimensions());
-            return new PgvectorVectorIndex(documentChunkRepository);
+            VectorIndex idx = new PgvectorVectorIndex(documentChunkRepository);
+            vectorIndexRef = idx;
+            return idx;
         }
         log.info("Vector index: embedded (JVector in-process ANN, {} dimensions)",
                 embeddingProperties.dimensions());
-        return new EmbeddedVectorIndex(documentChunkRepository,
+        VectorIndex idx = new EmbeddedVectorIndex(documentChunkRepository,
                 embeddingProperties.dimensions());
+        vectorIndexRef = idx;
+        return idx;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -68,6 +75,13 @@ class VectorIndexConfiguration {
             } catch (Exception e) {
                 log.debug("MeterRegistry not available, skipping vector index metrics");
             }
+        }
+    }
+
+    @Scheduled(fixedDelay = 60_000)
+    void reconcileEmbeddedIndex() {
+        if (vectorIndexRef instanceof EmbeddedVectorIndex embedded) {
+            embedded.reconcileIfDirty();
         }
     }
 
