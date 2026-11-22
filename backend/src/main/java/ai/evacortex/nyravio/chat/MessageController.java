@@ -172,6 +172,21 @@ public class MessageController {
         return ResponseEntity.ok(responses);
     }
 
+    @PostMapping("/{messageId}/activate")
+    public ResponseEntity<Void> activateBranch(
+            @PathVariable String threadId,
+            @PathVariable String messageId,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        messageService.activateBranch(
+                claims.tenantId(), claims.subject(),
+                threadId, messageId);
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping("/{messageId}/versions")
     public ResponseEntity<List<MessageVersionResponse>> versions(
             @PathVariable String threadId,

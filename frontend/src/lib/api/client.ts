@@ -40,6 +40,7 @@ export function configureAuth(config: {
 	onRefreshNeeded = config.onRefreshNeeded;
 	onAuthFailure = config.onAuthFailure;
 	getSessionSignal = config.getSessionSignal;
+	refreshPromise = null; // discard stale in-flight refresh from prior session
 }
 
 async function parseErrorBody(response: Response): Promise<ApiError> {
@@ -190,6 +191,8 @@ function request<T>(
 	}
 	return executeWithRetry<T>(path, options, skipAuth);
 }
+
+export { getSessionSignal };
 
 export function getApiBaseUrl(): string {
 	return BASE_URL;

@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { getApiBaseUrl, getAuthHeaders } from '#lib/api/client.ts';
+import { getApiBaseUrl, getAuthHeaders, getSessionSignal } from '#lib/api/client.ts';
 
 const AUTOCOMPLETE_TIMEOUT_MS = 10_000;
 
@@ -21,7 +21,7 @@ export async function checkAutocompleteEnabled(): Promise<boolean> {
 	const res = await fetch(`${getApiBaseUrl()}/api/tasks/autocomplete/enabled`, {
 		method: 'GET',
 		headers: getAuthHeaders(),
-		signal: AbortSignal.timeout(AUTOCOMPLETE_TIMEOUT_MS)
+		signal: AbortSignal.any([getSessionSignal(), AbortSignal.timeout(AUTOCOMPLETE_TIMEOUT_MS)])
 	});
 	if (!res.ok) return false;
 	const data: { enabled: boolean } = await res.json();
@@ -36,7 +36,10 @@ export async function requestAutocomplete(
 		method: 'POST',
 		headers: getAuthHeaders(),
 		body: JSON.stringify({ input }),
-		signal: signal ?? AbortSignal.timeout(AUTOCOMPLETE_TIMEOUT_MS)
+		signal: AbortSignal.any([
+			getSessionSignal(),
+			signal ?? AbortSignal.timeout(AUTOCOMPLETE_TIMEOUT_MS)
+		])
 	});
 	if (!res.ok) return null;
 	const data: { continuation: string | null } = await res.json();

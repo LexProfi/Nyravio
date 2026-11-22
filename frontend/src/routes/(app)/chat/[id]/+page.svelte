@@ -99,7 +99,7 @@
 			const threadId = chatStore.activeThreadId;
 			if (threadId) {
 				chatStore
-					.fetchSiblings(threadId, messageId)
+					.fetchSiblings(threadId, parentMessageId)
 					.then((siblings) => {
 						if (siblings.length > 1) {
 							const ids = siblings.map((s) => s.id);
@@ -130,8 +130,9 @@
 		if (newIndex < 0 || newIndex >= info.ids.length) return;
 		const threadId = chatStore.activeThreadId;
 		if (!threadId) return;
+		const targetId = info.ids[newIndex];
 		siblingCache.set(parentMessageId, { ...info, currentIndex: newIndex });
-		await chatStore.switchToBranch(threadId);
+		await chatStore.switchToBranch(threadId, targetId);
 	}
 
 	const canvasMode = $derived(artifactStore.canvasMode);

@@ -84,6 +84,17 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
                               @Param("afterId") String afterId);
 
     /**
+     * Bulk un-truncate messages by ID within a single thread.
+     * Used to restore a previously inactive branch.
+     */
+    @Transactional
+    @Modifying
+    @Query("UPDATE ChatMessage m SET m.truncated = false "
+            + "WHERE m.threadId = :threadId AND m.id IN :ids")
+    int untruncateMessages(@Param("threadId") String threadId,
+                           @Param("ids") Collection<String> ids);
+
+    /**
      * Targeted embedding update — avoids full JPA merge on a potentially
      * detached entity. Safe to call from async embedding threads.
      */

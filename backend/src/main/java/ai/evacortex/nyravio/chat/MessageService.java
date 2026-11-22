@@ -20,6 +20,7 @@ import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.search.MessageEmbeddingService;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -358,6 +359,63 @@ public class MessageService {
                         threadId, publicRoles, capped)
                 : messageRepository.findAllByThreadIdAndTruncatedFalseAndRoleInOrderByCreatedAtAscIdAsc(
                         threadId, publicRoles, capped);
+    }
+
+    /**
+     * Switch the active conversation branch to the given sibling message.
+     * Truncates the current branch from the branch-point onward,
+     * then walks the target's descendant chain and un-truncates it.
+     */
+    @Transactional
+    public void activateBranch(String tenantId, String ownerId,
+                               String threadId, String targetMessageId) {
+        threadService.lockThreadForOwner(threadId, tenantId, ownerId);
+        rejectConcurrentTurn(threadId);
+
+        ChatMessage target = messageRepository.findByIdAndThreadId(targetMessageId, threadId)
+                .filter(m -> m.getTenantId().equals(tenantId))
+                .orElseThrow(MessageNotFoundException::new);
+
+        String parentId = target.getParentMessageId();
+        if (parentId == null) {
+            throw new IllegalArgumentException("Cannot switch branch of a root message");
+        }
+
+        ChatMessage parent = messageRepository.findByIdAndThreadId(parentId, threadId)
+                .filter(m -> m.getTenantId().equals(tenantId))
+                .orElseThrow(MessageNotFoundException::new);
+
+        // Collect the chain: target + latest descendant at each level
+        List<String> chain = new ArrayList<>();
+        chain.add(target.getId());
+        String currentId = target.getId();
+        while (true) {
+            List<ChatMessage> children = messageRepository
+                    .findAllByThreadIdAndParentMessageIdOrderByCreatedAtAsc(
+                            threadId, currentId, PageRequest.of(0, 100));
+            if (children.isEmpty()) break;
+            // Pick the latest child (most recent regeneration/continuation)
+            ChatMessage latest = children.getLast();
+            chain.add(latest.getId());
+            currentId = latest.getId();
+        }
+
+        // Truncate all messages after the branch point
+        messageRepository.truncateMessagesAfter(threadId, parent.getCreatedAt(), parent.getId());
+
+        // Un-truncate the target chain
+        messageRepository.untruncateMessages(threadId, chain);
+
+        auditService.record(AuditEntry.builder(tenantId, AuditAction.BRANCH_SWITCHED,
+                        AuditResourceType.MESSAGE)
+                .actorId(ownerId)
+                .resourceId(targetMessageId)
+                .details("{\"threadId\":\"" + escapeJson(threadId)
+                        + "\",\"chainSize\":" + chain.size() + "}")
+                .build());
+
+        log.info("Branch activated (target={}, threadId={}, chainSize={}, tenant={})",
+                targetMessageId, threadId, chain.size(), tenantId);
     }
 
     private static Pageable capPageSize(Pageable pageable, int max, int defaultSize) {

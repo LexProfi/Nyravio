@@ -19,7 +19,7 @@ import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import java.util.List;
-import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -59,7 +59,7 @@ public class ArtifactService {
     @Transactional(readOnly = true)
     public List<Artifact> listByThread(String threadId, String tenantId) {
         return artifactRepository.findLatestByThread(threadId, tenantId,
-                Pageable.unpaged());
+                PageRequest.of(0, 200));
     }
 
     @Transactional(readOnly = true)
@@ -71,7 +71,7 @@ public class ArtifactService {
     @Transactional(readOnly = true)
     public List<Artifact> listVersions(String artifactId, String tenantId) {
         return artifactRepository.findAllByArtifactIdAndTenantIdOrderByVersionDesc(
-                artifactId, tenantId, Pageable.unpaged());
+                artifactId, tenantId, PageRequest.of(0, 200));
     }
 
     @Transactional(readOnly = true)

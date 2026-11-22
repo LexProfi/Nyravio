@@ -61,8 +61,8 @@ public class ConnectionEntry {
         return droppedEventCount.getAndSet(0);
     }
 
-    public void incrementDropped() {
-        droppedEventCount.incrementAndGet();
+    public int incrementDropped() {
+        return droppedEventCount.incrementAndGet();
     }
 
     public int droppedCount() {

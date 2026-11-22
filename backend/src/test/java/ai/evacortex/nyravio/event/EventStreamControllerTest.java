@@ -32,11 +32,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.mock.web.MockHttpServletRequest;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
-import reactor.test.StepVerifier;
 
 @ExtendWith(MockitoExtension.class)
 class EventStreamControllerTest {
@@ -70,15 +71,10 @@ class EventStreamControllerTest {
     class Authentication {
 
         @Test
-        void returnsErrorForUnauthenticatedRequest() {
-            Flux<ServerSentEvent<String>> result = controller.stream(request);
-
-            StepVerifier.create(result)
-                    .assertNext(sse -> {
-                        assertThat(sse.event()).isEqualTo("error");
-                        assertThat(sse.data()).contains("Unauthorized");
-                    })
-                    .verifyComplete();
+        void returnsUnauthorizedForUnauthenticatedRequest() {
+            ResponseEntity<Flux<ServerSentEvent<String>>> result = controller.stream(request);
+            assertThat(result.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+            assertThat(result.getBody()).isNull();
         }
 
         @Test
@@ -92,21 +88,16 @@ class EventStreamControllerTest {
     class DisabledChannel {
 
         @Test
-        void returnsErrorWhenDisabled() {
+        void returnsServiceUnavailableWhenDisabled() {
             RealtimeEventProperties disabledProps = new RealtimeEventProperties(
                     false, 5, 50, 60, 100, 10, 100);
             EventStreamController disabledController =
                     new EventStreamController(registry, publisher, disabledProps);
 
             authenticateRequest();
-            Flux<ServerSentEvent<String>> result = disabledController.stream(request);
-
-            StepVerifier.create(result)
-                    .assertNext(sse -> {
-                        assertThat(sse.event()).isEqualTo("error");
-                        assertThat(sse.data()).contains("disabled");
-                    })
-                    .verifyComplete();
+            ResponseEntity<Flux<ServerSentEvent<String>>> result = disabledController.stream(request);
+            assertThat(result.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+            assertThat(result.getBody()).isNull();
         }
     }
 
@@ -173,16 +164,14 @@ class EventStreamControllerTest {
     class ConnectionLimit {
 
         @Test
-        void propagatesConnectionLimitException() {
+        void returnsTooManyRequestsOnConnectionLimit() {
             authenticateRequest();
             doThrow(new ConnectionLimitExceededException("Per-user connection limit exceeded: 10"))
                     .when(registry).register(any(), any(), any(), any());
 
-            try {
-                controller.stream(request);
-            } catch (ConnectionLimitExceededException e) {
-                assertThat(e.getMessage()).contains("Per-user");
-            }
+            ResponseEntity<Flux<ServerSentEvent<String>>> result = controller.stream(request);
+            assertThat(result.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+            assertThat(result.getBody()).isNull();
         }
     }
 
@@ -190,14 +179,15 @@ class EventStreamControllerTest {
     class StreamLifecycle {
 
         @Test
-        void returnsFlux() {
+        void returnsOkWithFluxBody() {
             authenticateRequest();
             Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast().onBackpressureBuffer();
             ConnectionEntry entry = new ConnectionEntry("c1", TENANT, USER, sink);
             when(registry.register(eq(TENANT), eq(USER), any(), any())).thenReturn(entry);
 
-            Flux<ServerSentEvent<String>> result = controller.stream(request);
-            assertThat(result).isNotNull();
+            ResponseEntity<Flux<ServerSentEvent<String>>> result = controller.stream(request);
+            assertThat(result.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(result.getBody()).isNotNull();
         }
     }
 }

@@ -13,7 +13,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { api, getApiBaseUrl, getAuthHeaders, attemptRefresh } from '#lib/api/client.ts';
+import {
+	api,
+	getApiBaseUrl,
+	getAuthHeaders,
+	getSessionSignal,
+	attemptRefresh
+} from '#lib/api/client.ts';
 import { HttpError, NetworkError } from '#lib/api/types.ts';
 import type { PageResponse } from '#lib/api/types.ts';
 import type {
@@ -169,8 +175,11 @@ function doUploadCorpusFile(
 		const xhr = new XMLHttpRequest();
 		const url = `${getApiBaseUrl()}/api/corpora/${encodeURIComponent(corpusId)}/files`;
 
+		const sessionSig = getSessionSignal();
 		const onAbort = () => xhr.abort();
 		signal.addEventListener('abort', onAbort);
+		const onSessionAbort = () => xhr.abort();
+		sessionSig.addEventListener('abort', onSessionAbort, { once: true });
 
 		xhr.upload.onprogress = (event) => {
 			if (event.lengthComputable) {
@@ -180,6 +189,7 @@ function doUploadCorpusFile(
 
 		xhr.onload = () => {
 			signal.removeEventListener('abort', onAbort);
+			sessionSig.removeEventListener('abort', onSessionAbort);
 			if (xhr.status === 201) {
 				try {
 					resolve(JSON.parse(xhr.responseText) as CorpusFile);
@@ -212,10 +222,12 @@ function doUploadCorpusFile(
 
 		xhr.onerror = () => {
 			signal.removeEventListener('abort', onAbort);
+			sessionSig.removeEventListener('abort', onSessionAbort);
 			reject(new NetworkError('Upload failed'));
 		};
 		xhr.onabort = () => {
 			signal.removeEventListener('abort', onAbort);
+			sessionSig.removeEventListener('abort', onSessionAbort);
 			reject(new DOMException('Upload cancelled', 'AbortError'));
 		};
 

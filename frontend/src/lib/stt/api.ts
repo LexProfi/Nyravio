@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { getApiBaseUrl, getAuthHeaders } from '#lib/api/client.ts';
+import { getApiBaseUrl, getAuthHeaders, getSessionSignal } from '#lib/api/client.ts';
 
 export interface TranscriptionResponse {
 	text: string;
@@ -48,7 +48,7 @@ export async function transcribe(
 		method: 'POST',
 		headers: authHeaders,
 		body: formData,
-		signal
+		signal: signal ? AbortSignal.any([getSessionSignal(), signal]) : getSessionSignal()
 	});
 
 	if (!response.ok) {

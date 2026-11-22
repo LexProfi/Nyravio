@@ -612,10 +612,11 @@ class ModelRegistryIntegrationTest {
         Awaitility.await().atMost(3, TimeUnit.SECONDS).untilAsserted(() -> {
             List<AuditEntry> entries = auditRepository.findAll().stream()
                     .filter(e -> e.getAction() == AuditAction.CREATED
-                            && e.getResourceType() == AuditResourceType.MODEL)
+                            && e.getResourceType() == AuditResourceType.MODEL
+                            && e.getDetails() != null
+                            && e.getDetails().contains("Audited Model"))
                     .toList();
             assertThat(entries).isNotEmpty();
-            assertThat(entries.get(0).getDetails()).contains("Audited Model");
         });
     }
 

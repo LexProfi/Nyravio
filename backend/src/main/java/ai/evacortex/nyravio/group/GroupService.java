@@ -91,7 +91,7 @@ public class GroupService {
     }
 
     public List<Group> listGroups(String tenantId) {
-        return groupRepository.findAllByTenantId(tenantId, Pageable.unpaged());
+        return groupRepository.findAllByTenantId(tenantId, PageRequest.of(0, 500));
     }
 
     @Transactional

@@ -21,7 +21,9 @@ import java.util.UUID;
 import java.util.concurrent.LinkedBlockingQueue;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -47,20 +49,14 @@ public class EventStreamController {
     }
 
     @GetMapping(value = "/api/events/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public Flux<ServerSentEvent<String>> stream(HttpServletRequest request) {
+    public ResponseEntity<Flux<ServerSentEvent<String>>> stream(HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
-            return Flux.just(ServerSentEvent.<String>builder()
-                    .event("error")
-                    .data("{\"message\":\"Unauthorized\"}")
-                    .build());
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
         if (!properties.enabled()) {
-            return Flux.just(ServerSentEvent.<String>builder()
-                    .event("error")
-                    .data("{\"message\":\"Realtime events channel is disabled\"}")
-                    .build());
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
         }
 
         String connectionId = UUID.randomUUID().toString();
@@ -72,10 +68,7 @@ public class EventStreamController {
             entry = registry.register(
                     claims.tenantId(), claims.subject(), connectionId, sink);
         } catch (ConnectionLimitExceededException e) {
-            return Flux.just(ServerSentEvent.<String>builder()
-                    .event("error")
-                    .data("{\"message\":\"Connection limit exceeded\"}")
-                    .build());
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).build();
         }
 
         publisher.sendSystemConnected(entry);
@@ -95,12 +88,15 @@ public class EventStreamController {
                         Duration.ofSeconds(properties.heartbeatIntervalSeconds()))
                 .map(i -> ServerSentEvent.<String>builder().comment("heartbeat").build());
 
-        return Flux.merge(sink.asFlux(), heartbeat)
+        Flux<ServerSentEvent<String>> events = Flux.merge(sink.asFlux(), heartbeat)
                 .doFinally(signal -> {
                     registry.unregister(claims.tenantId(), connectionId);
                     log.debug("Event stream finalized: tenant={}, user={}, signal={}",
                             claims.tenantId(), claims.subject(), signal);
                 });
+        return ResponseEntity.ok()
+                .contentType(MediaType.TEXT_EVENT_STREAM)
+                .body(events);
     }
 
     private TokenClaims requireClaims(HttpServletRequest request) {

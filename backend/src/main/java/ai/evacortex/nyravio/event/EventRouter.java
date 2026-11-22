@@ -116,8 +116,11 @@ public class EventRouter {
                 || result == Sinks.EmitResult.FAIL_CANCELLED) {
             registry.unregister(entry.tenantId(), entry.connectionId());
         } else if (result == Sinks.EmitResult.FAIL_OVERFLOW) {
-            entry.incrementDropped();
-            log.debug("Event dropped for connection {}: buffer overflow", entry.connectionId());
+            int dropped = entry.incrementDropped();
+            if (dropped == 1 || dropped % 100 == 0) {
+                log.warn("Event dropped for connection {} (total dropped: {}): buffer overflow",
+                        entry.connectionId(), dropped);
+            }
         }
     }
 

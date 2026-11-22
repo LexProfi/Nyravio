@@ -15,7 +15,7 @@
 
 import { SvelteMap } from 'svelte/reactivity';
 import { authService } from '#lib/auth/service.svelte.ts';
-import { api, getApiBaseUrl, getAuthHeaders } from '#lib/api/client.ts';
+import { api, getApiBaseUrl, getAuthHeaders, getSessionSignal } from '#lib/api/client.ts';
 import { HttpError, RateLimitError, NetworkError } from '#lib/api/types.ts';
 import { modelStore } from '#lib/model/store.svelte.ts';
 import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
@@ -744,7 +744,10 @@ async function exportThread(threadId: string): Promise<void> {
 	const headers = getAuthHeaders();
 	let response: Response;
 	try {
-		response = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
+		response = await fetch(url, {
+			headers,
+			signal: AbortSignal.any([getSessionSignal(), AbortSignal.timeout(30_000)])
+		});
 	} catch (err) {
 		if (err instanceof DOMException && err.name === 'TimeoutError') {
 			throw new NetworkError('Export timed out');
@@ -873,7 +876,10 @@ async function fetchSiblings(threadId: string, messageId: string): Promise<ChatM
 	}));
 }
 
-async function switchToBranch(threadId: string): Promise<void> {
+async function switchToBranch(threadId: string, targetMessageId: string): Promise<void> {
+	await api.post(
+		`/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(targetMessageId)}/activate`
+	);
 	await loadMessages(threadId, true);
 }
 
