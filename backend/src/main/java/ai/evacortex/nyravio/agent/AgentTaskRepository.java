@@ -53,6 +53,26 @@ public interface AgentTaskRepository extends JpaRepository<AgentTask, String> {
     List<AgentTask> findByStateIn(Collection<TaskState> states, Pageable pageable);
 
     /**
+     * Finds stale tasks directly in the database. A task is stale if its
+     * reference time (startedAt, or createdAt if not started) plus
+     * maxWallClockSeconds plus graceSeconds is before the cutoff instant.
+     *
+     * <p>Uses keyset pagination (id > lastId) for stability when concurrent
+     * state transitions modify the result set during iteration.
+     */
+    @Query("SELECT t FROM AgentTask t WHERE t.state IN :states "
+            + "AND t.id > :lastId "
+            + "AND ("
+            + "  (t.startedAt IS NOT NULL AND t.startedAt < :cutoff) "
+            + "  OR "
+            + "  (t.startedAt IS NULL AND t.createdAt < :cutoff)"
+            + ") ORDER BY t.id ASC")
+    List<AgentTask> findStaleTasks(@Param("states") Collection<TaskState> states,
+                                   @Param("cutoff") Instant cutoff,
+                                   @Param("lastId") String lastId,
+                                   Pageable pageable);
+
+    /**
      * Atomic state transition: updates the task state only if the current
      * state matches {@code expectedState}. Returns the number of rows
      * affected (0 = race condition or invalid transition, 1 = success).

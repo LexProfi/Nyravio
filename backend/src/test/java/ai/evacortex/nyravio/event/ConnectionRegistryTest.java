@@ -270,6 +270,73 @@ class ConnectionRegistryTest {
     }
 
     @Nested
+    class ConcurrencyRegression {
+
+        /**
+         * Regression: unregister() used to read the tenant map OUTSIDE the lock,
+         * then remove() inside the lock. If a concurrent register() re-created the
+         * tenant map between the read and the lock acquisition, unregister() would
+         * conditionally remove the NEW map (since it held a stale reference).
+         *
+         * Fix: moved tenants.get() inside the lock and used conditional
+         * tenants.remove(key, mapInstance) to prevent removing a re-created partition.
+         */
+        @Test
+        void concurrentUnregisterAndRegisterDoNotLoseTenantPartition() throws Exception {
+            int iterations = 200;
+            java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(2);
+            java.util.concurrent.CyclicBarrier barrier = new java.util.concurrent.CyclicBarrier(2);
+            java.util.concurrent.atomic.AtomicInteger lostRegistrations = new java.util.concurrent.atomic.AtomicInteger(0);
+
+            for (int i = 0; i < iterations; i++) {
+                registry.register(TENANT, USER, "existing-" + i, newSink());
+                String newConnId = "new-" + i;
+                String existingConnId = "existing-" + i;
+
+                latch = new java.util.concurrent.CountDownLatch(2);
+                java.util.concurrent.CyclicBarrier round = new java.util.concurrent.CyclicBarrier(2);
+                java.util.concurrent.CountDownLatch roundLatch = latch;
+
+                Thread unregisterThread = Thread.ofVirtual().start(() -> {
+                    try {
+                        round.await();
+                        registry.unregister(TENANT, existingConnId);
+                    } catch (Exception ignored) {
+                    } finally {
+                        roundLatch.countDown();
+                    }
+                });
+
+                Thread registerThread = Thread.ofVirtual().start(() -> {
+                    try {
+                        round.await();
+                        registry.register(TENANT, USER, newConnId, newSink());
+                    } catch (Exception ignored) {
+                    } finally {
+                        roundLatch.countDown();
+                    }
+                });
+
+                latch.await();
+
+                // The newly registered connection must be present
+                Collection<ConnectionEntry> entries = registry.getByTenant(TENANT);
+                boolean found = entries.stream().anyMatch(e -> e.connectionId().equals(newConnId));
+                if (!found) {
+                    lostRegistrations.incrementAndGet();
+                }
+
+                // Clean up for next iteration
+                registry.unregister(TENANT, newConnId);
+            }
+
+            assertThat(lostRegistrations.get())
+                    .describedAs("Concurrent unregister must not remove a re-created tenant partition")
+                    .isZero();
+        }
+    }
+
+    @Nested
     class TenantIsolation {
 
         @Test

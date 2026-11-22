@@ -21,7 +21,6 @@ import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.event.EventPublisher;
 import ai.evacortex.nyravio.event.EventTarget;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -261,33 +260,38 @@ public class AgentTaskService {
      * plus a grace period. Safe to call periodically without killing
      * legitimately running tasks.
      *
-     * <p>Collects all candidates first (read-only pagination), then filters
-     * and fails stale ones, avoiding offset-shift problems from mid-loop
-     * state changes.
+     * <p>Uses DB-side staleness filtering and keyset pagination (id > lastId)
+     * for stability when state transitions modify the result set mid-loop.
+     * The cutoff is conservative: {@code now - graceSeconds} ensures only
+     * tasks whose maxWallClockSeconds + graceSeconds have elapsed are matched.
      *
      * @param graceSeconds extra seconds beyond maxWallClockSeconds before
      *                     a task is considered stale
      */
     @Transactional
     public int failStaleTasks(String reason, long graceSeconds) {
-        List<AgentTask> allCandidates = new ArrayList<>();
-        int page = 0;
+        // Conservative cutoff: tasks whose reference time is before this are
+        // candidates. The DB query uses (startedAt < cutoff OR createdAt < cutoff),
+        // which intentionally over-selects — we re-check per-task maxWallClockSeconds
+        // in-memory for precision, since each task has its own budget.
+        Instant cutoff = Instant.now().minusSeconds(graceSeconds);
+        String lastId = "";
+        int total = 0;
         List<AgentTask> batch;
         do {
-            batch = taskRepository.findByStateIn(
-                    RECOVERY_STATES, PageRequest.of(page, MAX_RECOVERY_BATCH));
-            allCandidates.addAll(batch);
-            page++;
+            batch = taskRepository.findStaleTasks(
+                    RECOVERY_STATES, cutoff, lastId, PageRequest.of(0, MAX_RECOVERY_BATCH));
+            if (batch.isEmpty()) {
+                break;
+            }
+            lastId = batch.getLast().getId();
+            Instant now = Instant.now();
+            List<AgentTask> confirmed = batch.stream()
+                    .filter(task -> isStale(task, now, graceSeconds))
+                    .toList();
+            total += failTasks(confirmed, reason);
         } while (batch.size() == MAX_RECOVERY_BATCH);
-
-        if (allCandidates.isEmpty()) {
-            return 0;
-        }
-        Instant now = Instant.now();
-        List<AgentTask> stale = allCandidates.stream()
-                .filter(task -> isStale(task, now, graceSeconds))
-                .toList();
-        return failTasks(stale, reason);
+        return total;
     }
 
     private boolean isStale(AgentTask task, Instant now, long graceSeconds) {

@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -57,6 +58,8 @@ public class PermissionService {
     private final Duration cacheTtl;
     private final int maxCacheEntries;
     private final ConcurrentHashMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
+    /** Incremented on each invalidation; prevents a stale resolve() from overwriting a concurrent invalidation. */
+    private final AtomicLong cacheGeneration = new AtomicLong(0);
 
     public PermissionService(UserRepository userRepository,
                              GroupMemberRepository groupMemberRepository,
@@ -92,13 +95,23 @@ public class PermissionService {
         if (entry != null && !entry.isExpired()) {
             return Collections.unmodifiableSet(entry.permissions);
         }
+        long genBefore = cacheGeneration.get();
         Set<Permission> resolved = resolve(tenantId, userId);
+        // Only publish to cache if no invalidation occurred during resolve().
+        // If generation changed, the resolved data may be stale (read pre-commit
+        // DB state while a concurrent writer already committed and invalidated).
+        if (cacheGeneration.get() != genBefore) {
+            return Collections.unmodifiableSet(resolved);
+        }
         CacheEntry result = cache.compute(cacheKey, (k, existing) -> {
             if (existing != null && !existing.isExpired()) return existing;
+            // Double-check generation inside compute to close the race between
+            // the outer check and the atomic map update.
+            if (cacheGeneration.get() != genBefore) return existing;
             return new CacheEntry(resolved, Instant.now().plus(cacheTtl));
         });
         enforceCacheBounds();
-        return Collections.unmodifiableSet(result.permissions);
+        return Collections.unmodifiableSet(result != null ? result.permissions : resolved);
     }
 
     private void enforceCacheBounds() {
@@ -128,10 +141,12 @@ public class PermissionService {
     }
 
     public void invalidate(String tenantId, String userId) {
+        cacheGeneration.incrementAndGet();
         cache.remove(tenantId + ":" + userId);
     }
 
     public void invalidateAll() {
+        cacheGeneration.incrementAndGet();
         cache.clear();
     }
 

@@ -22,7 +22,6 @@ import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Sinks;
@@ -103,9 +102,8 @@ public class EventRouter {
             projectRepository.findByIdAndTenantId(projectId, tenantId)
                     .ifPresent(project -> {
                         userIds.add(project.getOwnerId());
-                        projectMemberRepository.findAllByProjectId(
-                                        projectId, PageRequest.of(0, 10_000))
-                                .forEach(member -> userIds.add(member.getUserId()));
+                        userIds.addAll(projectMemberRepository
+                                .findAllUserIdsByProjectId(projectId));
                     });
         } catch (Exception e) {
             log.warn("Failed to resolve project members for project {}: {}", projectId, e.getMessage());

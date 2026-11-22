@@ -89,18 +89,19 @@ public class ConnectionRegistry {
     }
 
     public void unregister(String tenantId, String connectionId) {
-        ConcurrentHashMap<String, ConnectionEntry> connections = tenants.get(tenantId);
-        if (connections == null) {
-            return;
-        }
-
         ConnectionEntry removed;
         ReentrantLock lock = lockFor(tenantId);
         lock.lock();
         try {
+            ConcurrentHashMap<String, ConnectionEntry> connections = tenants.get(tenantId);
+            if (connections == null) {
+                return;
+            }
             removed = connections.remove(connectionId);
             if (connections.isEmpty()) {
-                tenants.remove(tenantId);
+                // Conditional remove: only delete if still the same map instance,
+                // preventing removal of a concurrently re-created tenant partition.
+                tenants.remove(tenantId, connections);
             }
         } finally {
             lock.unlock();

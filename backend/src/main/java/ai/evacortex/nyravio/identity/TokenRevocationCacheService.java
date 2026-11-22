@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.identity;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -54,6 +55,8 @@ public class TokenRevocationCacheService {
 
     private volatile CacheSnapshot snapshot = CacheSnapshot.EMPTY;
     private final ReentrantLock refreshLock = new ReentrantLock();
+    /** Incremented on each invalidation; prevents a stale DB read from overwriting an invalidation. */
+    private final AtomicLong invalidationGeneration = new AtomicLong(0);
 
     public TokenRevocationCacheService(TokenRevocationRepository repository,
                                        IdentityProperties properties) {
@@ -90,6 +93,7 @@ public class TokenRevocationCacheService {
      * fallback reads committed data.
      */
     void invalidate() {
+        invalidationGeneration.incrementAndGet();
         CacheSnapshot current = snapshot;
         // Keep existing jtis for positive hits, but force DB fallback for
         // any JTI not in the set (exhausted=true) until next refresh.
@@ -103,12 +107,18 @@ public class TokenRevocationCacheService {
             try {
                 current = snapshot;
                 if (Duration.between(current.refreshedAt, Instant.now()).compareTo(cacheTtl) > 0) {
+                    long genBefore = invalidationGeneration.get();
                     try {
                         var jtis = repository.findActiveJtis(
                                 Instant.now(), PageRequest.of(0, MAX_CACHED_JTIS));
                         boolean exhausted = jtis.size() >= MAX_CACHED_JTIS;
-                        snapshot = new CacheSnapshot(
-                                Set.copyOf(jtis), exhausted, Instant.now());
+                        // Only publish if no invalidation occurred during DB read.
+                        // If generation changed, the invalidated snapshot stays,
+                        // forcing DB fallback until a clean refresh succeeds.
+                        if (invalidationGeneration.get() == genBefore) {
+                            snapshot = new CacheSnapshot(
+                                    Set.copyOf(jtis), exhausted, Instant.now());
+                        }
                     } catch (Exception ex) {
                         log.warn("Failed to refresh revocation cache — using stale data", ex);
                     }

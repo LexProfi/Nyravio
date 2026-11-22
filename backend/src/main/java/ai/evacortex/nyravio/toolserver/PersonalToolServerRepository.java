@@ -18,6 +18,8 @@ import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface PersonalToolServerRepository
         extends JpaRepository<PersonalToolServer, String> {
@@ -43,4 +45,10 @@ public interface PersonalToolServerRepository
             String tenantId, String userId, Pageable pageable);
 
     List<PersonalToolServer> findByAuthCredentialIsNotNull(Pageable pageable);
+
+    @Query("SELECT s FROM PersonalToolServer s "
+            + "WHERE s.authCredential IS NOT NULL AND s.id > :lastId "
+            + "ORDER BY s.id ASC")
+    List<PersonalToolServer> findCredentialedAfterId(
+            @Param("lastId") String lastId, Pageable pageable);
 }

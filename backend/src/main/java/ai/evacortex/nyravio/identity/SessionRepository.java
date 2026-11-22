@@ -68,6 +68,24 @@ public interface SessionRepository extends JpaRepository<Session, String> {
     long countByUserIdAndTenantIdAndExpiresAtAfter(String userId, String tenantId, Instant now);
 
     /**
+     * Atomic CAS for refresh token rotation. Only succeeds if the session's
+     * current refresh JTI matches {@code oldRefreshJti} and the session has
+     * not expired. Returns 0 if the session was already rotated, deleted,
+     * or expired — preventing concurrent double-issue.
+     */
+    @Modifying
+    @Transactional
+    @Query("UPDATE Session s SET s.refreshTokenJti = :newRefreshJti, "
+            + "s.accessTokenJti = :newAccessJti, s.lastActiveAt = :now "
+            + "WHERE s.refreshTokenJti = :oldRefreshJti "
+            + "AND s.tenantId = :tenantId AND s.expiresAt > :now")
+    int rotateTokens(@Param("oldRefreshJti") String oldRefreshJti,
+                     @Param("newRefreshJti") String newRefreshJti,
+                     @Param("newAccessJti") String newAccessJti,
+                     @Param("tenantId") String tenantId,
+                     @Param("now") Instant now);
+
+    /**
      * Bulk-create revocation records for ALL access and refresh JTIs belonging
      * to sessions of the specified user/tenant. Uses INSERT...SELECT to avoid
      * loading sessions into application memory. NOT EXISTS prevents conflicts

@@ -20,14 +20,13 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.project.Project;
-import ai.evacortex.nyravio.project.ProjectMember;
 import ai.evacortex.nyravio.project.ProjectMemberRepository;
 import ai.evacortex.nyravio.project.ProjectRepository;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import org.springframework.data.domain.Pageable;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -181,9 +180,8 @@ class EventRouterTest {
             Project project = new Project(TENANT, "owner", "Test", "desc");
             when(projectRepository.findByIdAndTenantId(eq("proj-1"), eq(TENANT)))
                     .thenReturn(Optional.of(project));
-            ProjectMember pm = new ProjectMember("proj-1", "member");
-            when(projectMemberRepository.findAllByProjectId(eq("proj-1"), any(Pageable.class)))
-                    .thenReturn(List.of(pm));
+            when(projectMemberRepository.findAllUserIdsByProjectId(eq("proj-1")))
+                    .thenReturn(List.of("member"));
 
             router.route(TENANT, event(1, EventTarget.forProject("proj-1")));
 
@@ -202,7 +200,7 @@ class EventRouterTest {
             Project project = new Project(TENANT, "owner", "Test", "desc");
             when(projectRepository.findByIdAndTenantId(any(), any()))
                     .thenReturn(Optional.of(project));
-            when(projectMemberRepository.findAllByProjectId(any(), any(Pageable.class)))
+            when(projectMemberRepository.findAllUserIdsByProjectId(any()))
                     .thenReturn(List.of());
 
             router.route(TENANT, event(1, EventTarget.forProject("proj-1")));

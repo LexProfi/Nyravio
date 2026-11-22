@@ -118,6 +118,19 @@ public class SessionService {
                 .map(Session::getId);
     }
 
+    /**
+     * Atomic CAS token rotation: only succeeds if the session's current
+     * refresh JTI matches the expected value and the session has not expired.
+     * Returns the number of updated rows (0 or 1). Zero means the session
+     * was already rotated by a concurrent request, deleted, or expired.
+     */
+    @Transactional
+    public int rotateSessionTokens(String oldRefreshJti, String newRefreshJti,
+                                   String newAccessJti, String tenantId) {
+        return sessionRepository.rotateTokens(
+                oldRefreshJti, newRefreshJti, newAccessJti, tenantId, Instant.now());
+    }
+
     @Transactional
     public void updateSessionTokens(String oldRefreshJti, String newRefreshJti,
                                     String newAccessJti, String tenantId) {

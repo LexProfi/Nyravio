@@ -31,6 +31,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class PersonalToolServerService {
@@ -48,6 +49,7 @@ public class PersonalToolServerService {
     private final ToolTrustService trustService;
     private final McpCredentialCipher credentialCipher;
     private final McpOAuthService oauthService;
+    private final TransactionTemplate txTemplate;
 
     @Autowired
     public PersonalToolServerService(
@@ -58,7 +60,8 @@ public class PersonalToolServerService {
             PersonalToolServerConfigService configService,
             ToolTrustService trustService,
             McpCredentialCipher credentialCipher,
-            McpOAuthService oauthService) {
+            McpOAuthService oauthService,
+            TransactionTemplate txTemplate) {
         this.repository = repository;
         this.clientCache = clientCache;
         this.properties = properties;
@@ -67,6 +70,20 @@ public class PersonalToolServerService {
         this.trustService = trustService;
         this.credentialCipher = credentialCipher;
         this.oauthService = oauthService;
+        this.txTemplate = txTemplate;
+    }
+
+    public PersonalToolServerService(
+            PersonalToolServerRepository repository,
+            McpClientCache clientCache,
+            ToolServerProperties properties,
+            AuditService auditService,
+            PersonalToolServerConfigService configService,
+            ToolTrustService trustService,
+            McpCredentialCipher credentialCipher,
+            McpOAuthService oauthService) {
+        this(repository, clientCache, properties, auditService,
+                configService, trustService, credentialCipher, oauthService, null);
     }
 
     public PersonalToolServerService(
@@ -78,7 +95,7 @@ public class PersonalToolServerService {
             ToolTrustService trustService,
             McpCredentialCipher credentialCipher) {
         this(repository, clientCache, properties, auditService,
-                configService, trustService, credentialCipher, null);
+                configService, trustService, credentialCipher, null, null);
     }
 
     public PersonalToolServerService(
@@ -89,7 +106,7 @@ public class PersonalToolServerService {
             PersonalToolServerConfigService configService,
             ToolTrustService trustService) {
         this(repository, clientCache, properties, auditService,
-                configService, trustService, null, null);
+                configService, trustService, null, null, null);
     }
 
     public PersonalToolServerService(
@@ -99,7 +116,7 @@ public class PersonalToolServerService {
             AuditService auditService,
             PersonalToolServerConfigService configService) {
         this(repository, clientCache, properties, auditService,
-                configService, null, null, null);
+                configService, null, null, null, null);
     }
 
     @Transactional(readOnly = true)
@@ -444,31 +461,52 @@ public class PersonalToolServerService {
 
     private static final int ROTATION_BATCH_SIZE = 500;
 
+    /**
+     * Rotates stored credentials that need re-encryption under the current key.
+     *
+     * <p>Uses keyset pagination (id > lastId) for stability and per-batch
+     * transactions to avoid holding a single giant transaction open across
+     * thousands of rows.
+     */
     @Scheduled(initialDelay = 30_000, fixedDelay = 3_600_000)
-    @Transactional
     public void rotateStoredCredentials() {
         if (credentialCipher == null || !credentialCipher.configured()) {
             return;
         }
-        int page = 0;
+        String lastId = "";
         List<PersonalToolServer> batch;
         do {
-            batch = repository.findByAuthCredentialIsNotNull(
-                    org.springframework.data.domain.PageRequest.of(page, ROTATION_BATCH_SIZE));
-            for (PersonalToolServer server : batch) {
-                String stored = server.getAuthCredential();
-                if (!credentialCipher.needsRotation(stored)) {
-                    continue;
-                }
-                String plain = unprotectCredential(server);
-                server.setAuthCredential(protectCredential(
-                        plain, server.getTenantId(), server.getUserId(), server.getId()));
-                repository.save(server);
-                clientCache.evictPersonal(
-                        server.getTenantId(), server.getUserId(), server.getId());
+            final String cursor = lastId;
+            batch = repository.findCredentialedAfterId(
+                    cursor, PageRequest.of(0, ROTATION_BATCH_SIZE));
+            if (batch.isEmpty()) {
+                break;
             }
-            page++;
+            lastId = batch.getLast().getId();
+
+            List<PersonalToolServer> needsRotation = batch.stream()
+                    .filter(s -> credentialCipher.needsRotation(s.getAuthCredential()))
+                    .toList();
+
+            if (!needsRotation.isEmpty()) {
+                if (txTemplate != null) {
+                    txTemplate.executeWithoutResult(status -> rotateBatch(needsRotation));
+                } else {
+                    rotateBatch(needsRotation);
+                }
+            }
         } while (batch.size() == ROTATION_BATCH_SIZE);
+    }
+
+    private void rotateBatch(List<PersonalToolServer> servers) {
+        for (PersonalToolServer server : servers) {
+            String plain = unprotectCredential(server);
+            server.setAuthCredential(protectCredential(
+                    plain, server.getTenantId(), server.getUserId(), server.getId()));
+            repository.save(server);
+            clientCache.evictPersonal(
+                    server.getTenantId(), server.getUserId(), server.getId());
+        }
     }
 
     private void auditVerify(String tenantId, String userId,

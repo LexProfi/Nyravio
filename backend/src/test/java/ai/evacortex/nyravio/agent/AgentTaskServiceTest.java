@@ -409,7 +409,10 @@ class AgentTaskServiceTest {
         // Simulate started 10 seconds ago, well within budget
         fresh.setStartedAt(Instant.now().minusSeconds(10));
 
-        when(taskRepository.findByStateIn(any(), any(Pageable.class))).thenReturn(List.of(stale, fresh));
+        // findStaleTasks returns both (DB-side filter is conservative);
+        // in-memory isStale() does the precise check.
+        when(taskRepository.findStaleTasks(any(), any(Instant.class), any(String.class), any(Pageable.class)))
+                .thenReturn(List.of(stale, fresh));
         when(taskRepository.transitionState(any(), any(), any(), any())).thenReturn(1);
         when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -427,7 +430,8 @@ class AgentTaskServiceTest {
         // Simulate @PrePersist to set createdAt (no setter, package-private)
         queued.onPrePersist();
 
-        when(taskRepository.findByStateIn(any(), any(Pageable.class))).thenReturn(List.of(queued));
+        when(taskRepository.findStaleTasks(any(), any(Instant.class), any(String.class), any(Pageable.class)))
+                .thenReturn(List.of(queued));
 
         // Task was just created, so with grace of 60s and wallClock of 300s
         // it should NOT be stale
