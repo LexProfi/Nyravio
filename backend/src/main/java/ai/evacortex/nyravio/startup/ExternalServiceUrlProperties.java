@@ -24,4 +24,20 @@ public record ExternalServiceUrlProperties(
         String embeddingUrl,
         String defaultProviderUrl,
         boolean allowPrivateNetworks) {
+
+    public ExternalServiceUrlProperties {
+        validateUrl(retrievalUrl, "retrieval-url");
+        validateUrl(encoderUrl, "encoder-url");
+        validateUrl(extractorUrl, "extractor-url");
+        validateUrl(embeddingUrl, "embedding-url");
+        validateUrl(defaultProviderUrl, "default-provider-url");
+    }
+
+    private static void validateUrl(String url, String name) {
+        if (url != null && !url.isBlank()
+                && !url.startsWith("http://") && !url.startsWith("https://")) {
+            throw new IllegalArgumentException(
+                    "nyravio.services." + name + " must be an HTTP(S) URL: " + url);
+        }
+    }
 }

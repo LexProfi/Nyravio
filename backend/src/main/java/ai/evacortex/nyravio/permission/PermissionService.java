@@ -96,6 +96,9 @@ public class PermissionService {
         if (cache.size() >= maxCacheEntries) {
             evictExpired();
         }
+        if (cache.size() >= maxCacheEntries) {
+            evictOldest();
+        }
         cache.put(cacheKey, new CacheEntry(resolved, Instant.now().plus(cacheTtl)));
         return Collections.unmodifiableSet(resolved);
     }
@@ -103,6 +106,15 @@ public class PermissionService {
     @Scheduled(fixedDelay = 120_000)
     void evictExpired() {
         cache.entrySet().removeIf(e -> e.getValue().isExpired());
+    }
+
+    private void evictOldest() {
+        cache.entrySet().stream()
+                .sorted((a, b) -> a.getValue().expiresAt().compareTo(b.getValue().expiresAt()))
+                .limit(Math.max(1, cache.size() - maxCacheEntries + 1))
+                .map(Map.Entry::getKey)
+                .toList()
+                .forEach(cache::remove);
     }
 
     public static Set<Permission> defaultsForRole(Role role) {

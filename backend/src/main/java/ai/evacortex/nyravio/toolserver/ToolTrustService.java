@@ -51,6 +51,7 @@ public class ToolTrustService {
 
     private static final long SESSION_TTL_MILLIS =
             24 * 60 * 60 * 1000L;
+    private static final int MAX_SESSION_ENTRIES = 10_000;
 
     private final ToolTrustPreferenceRepository repository;
     private final PersonalToolServerConfigService configService;
@@ -338,6 +339,16 @@ public class ToolTrustService {
         if (removed > 0) {
             log.info("Cleaned up {} stale session trust entries",
                     removed);
+        }
+        if (sessionTrust.size() > MAX_SESSION_ENTRIES) {
+            sessionTrust.entrySet().stream()
+                    .sorted((a, b) -> Long.compare(
+                            a.getValue().lastAccess, b.getValue().lastAccess))
+                    .limit(Math.max(1,
+                            sessionTrust.size() - MAX_SESSION_ENTRIES + 1))
+                    .map(Map.Entry::getKey)
+                    .toList()
+                    .forEach(sessionTrust::remove);
         }
     }
 

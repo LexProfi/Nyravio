@@ -16,14 +16,15 @@ package ai.evacortex.nyravio.websearch;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doReturn;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.net.http.HttpClient;
+import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,14 +38,14 @@ import tools.jackson.databind.ObjectMapper;
 class BraveSearchAdapterTest {
 
     @Mock
-    private HttpClient httpClient;
+    private SsrfSafeTransport transport;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private BraveSearchAdapter adapter;
 
     @BeforeEach
     void setUp() {
-        adapter = new BraveSearchAdapter(objectMapper, httpClient);
+        adapter = new BraveSearchAdapter(objectMapper, transport);
     }
 
     @Test
@@ -63,7 +64,7 @@ class BraveSearchAdapterTest {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn(responseBody);
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        when(transport.sendBounded(any(), any(), anyInt())).thenReturn(mockResponse);
 
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "brave-token", null, 10, 300);
@@ -83,7 +84,7 @@ class BraveSearchAdapterTest {
     void httpErrorReturnsEmptyList() throws Exception {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(403);
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        when(transport.sendBounded(any(), any(), anyInt())).thenReturn(mockResponse);
 
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "token", null, 10, 300);
@@ -102,7 +103,7 @@ class BraveSearchAdapterTest {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn(responseBody);
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        when(transport.sendBounded(any(), any(), anyInt())).thenReturn(mockResponse);
 
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "token", null, 10, 300);
@@ -118,7 +119,7 @@ class BraveSearchAdapterTest {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn("{}");
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        when(transport.sendBounded(any(), any(), anyInt())).thenReturn(mockResponse);
 
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "token", null, 10, 300);
@@ -134,7 +135,7 @@ class BraveSearchAdapterTest {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn("{\"web\":{\"results\":[]}}");
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        when(transport.sendBounded(any(), any(), anyInt())).thenReturn(mockResponse);
 
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "my-brave-token", null, 10, 300);
@@ -143,7 +144,7 @@ class BraveSearchAdapterTest {
 
         ArgumentCaptor<HttpRequest> captor =
                 ArgumentCaptor.forClass(HttpRequest.class);
-        verify(httpClient).send(captor.capture(), any());
+        verify(transport).sendBounded(captor.capture(), any(Duration.class), anyInt());
         HttpRequest captured = captor.getValue();
         assertThat(captured.headers()
                 .firstValue("X-Subscription-Token"))

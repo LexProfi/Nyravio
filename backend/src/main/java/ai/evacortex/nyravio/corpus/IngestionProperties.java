@@ -95,6 +95,11 @@ public record IngestionProperties(
         if (extractorProfile == null || extractorProfile.isBlank()) {
             extractorProfile = DEFAULT_EXTRACTOR_PROFILE;
         }
+        if (chunkOverlap >= chunkSize) {
+            throw new IllegalArgumentException(
+                    "nyravio.ingestion.chunk-overlap (" + chunkOverlap
+                            + ") must be less than chunk-size (" + chunkSize + ")");
+        }
         // ocrEnabled: boolean, no validation needed (false is valid default)
         if (maxDocumentProcessingTimeMinutes <= 0) {
             maxDocumentProcessingTimeMinutes = DEFAULT_MAX_DOCUMENT_PROCESSING_TIME_MINUTES;

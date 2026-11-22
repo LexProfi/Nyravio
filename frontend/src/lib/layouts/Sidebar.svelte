@@ -45,6 +45,9 @@
 	import { uploadStore } from '#lib/upload/store.svelte.ts';
 	import { autocompleteStore } from '#lib/chat/autocomplete.svelte.ts';
 	import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
+	import { sttStore } from '#lib/stt/store.svelte.ts';
+	import { onboardingStore } from '#lib/onboarding/store.svelte.ts';
+	import { clearAllDrafts } from '#lib/chat/draftStore.svelte.ts';
 
 	interface Props {
 		open: boolean;
@@ -115,6 +118,9 @@
 		uploadStore.clearOnLogout();
 		autocompleteStore.clearOnLogout();
 		preferencesStore.clearOnLogout();
+		sttStore.clearOnLogout();
+		onboardingStore.clearOnLogout();
+		clearAllDrafts();
 		await authService.logout();
 		window.location.href = '/login';
 	}

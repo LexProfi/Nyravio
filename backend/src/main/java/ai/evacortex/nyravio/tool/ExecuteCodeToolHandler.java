@@ -19,12 +19,17 @@ import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
 import java.util.concurrent.CompletableFuture;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 @Service
 @ConditionalOnProperty(name = "nyravio.tools.code-execution.enabled", havingValue = "true")
 public class ExecuteCodeToolHandler implements BuiltInToolHandler {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(ExecuteCodeToolHandler.class);
 
     static final String TOOL_NAME = "execute_code";
 
@@ -45,6 +50,12 @@ public class ExecuteCodeToolHandler implements BuiltInToolHandler {
 
     private static final ToolDefinition DEFINITION =
             new ToolDefinition(TOOL_NAME, DESCRIPTION, PARAMETERS_SCHEMA);
+
+    ExecuteCodeToolHandler() {
+        log.warn("Code execution tool enabled but no sandbox backend is "
+                + "configured — all invocations will fail. Set "
+                + "nyravio.tools.code-execution.enabled=false to suppress.");
+    }
 
     @Override
     public String toolName() {

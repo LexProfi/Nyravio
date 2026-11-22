@@ -26,6 +26,13 @@ public record AlertingProperties(
     static final long DEFAULT_TIMEOUT_SECONDS = 5;
 
     public AlertingProperties {
+        if (webhookUrl != null && !webhookUrl.isBlank()
+                && !webhookUrl.startsWith("http://")
+                && !webhookUrl.startsWith("https://")) {
+            throw new IllegalArgumentException(
+                    "nyravio.alerting.webhook-url must be an HTTP(S) URL: "
+                            + webhookUrl);
+        }
         if (cooldownSeconds <= 0) {
             cooldownSeconds = DEFAULT_COOLDOWN_SECONDS;
         }

@@ -142,7 +142,11 @@ public class MessageService {
                         new TransactionSynchronization() {
                             @Override
                             public void afterCommit() {
-                                messageEmbeddingService.embedAsync(savedId, tenantId);
+                                try {
+                                    messageEmbeddingService.embedAsync(savedId, tenantId);
+                                } catch (Exception e) {
+                                    log.error("afterCommit embedAsync failed for message {}", savedId, e);
+                                }
                             }
                         });
             } else {
@@ -370,7 +374,11 @@ public class MessageService {
                     new TransactionSynchronization() {
                         @Override
                         public void afterCommit() {
-                            messageEmbeddingService.reEmbedAsync(messageId, tenantId);
+                            try {
+                                messageEmbeddingService.reEmbedAsync(messageId, tenantId);
+                            } catch (Exception e) {
+                                log.error("afterCommit reEmbedAsync failed for message {}", messageId, e);
+                            }
                         }
                     });
         } else {

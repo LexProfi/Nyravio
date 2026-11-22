@@ -69,17 +69,32 @@ class SharedEndpointRateLimiter {
 
         long now = System.currentTimeMillis();
 
-        if (counters.size() > MAX_TRACKED_IPS) {
-            evictStale(now);
+        WindowCounter existing = counters.get(clientIp);
+        if (existing != null) {
+            if (existing.isExpired(now, windowMillis)) {
+                counters.remove(clientIp, existing);
+            } else {
+                int count = existing.count.incrementAndGet();
+                if (count > maxRequests) {
+                    long remaining = existing.windowStart.get() + windowMillis - now;
+                    long retryAfter = Math.max(1, remaining / 1000);
+                    throw new RateLimitException(
+                            "Too many requests to shared endpoint", retryAfter);
+                }
+                return;
+            }
         }
 
-        WindowCounter counter = counters.compute(clientIp, (ip, existing) -> {
-            if (existing == null || existing.isExpired(now, windowMillis)) {
-                return new WindowCounter(now);
-            }
-            return existing;
-        });
+        if (counters.size() >= MAX_TRACKED_IPS) {
+            evictExpiredEntries(now);
+        }
+        if (counters.size() >= MAX_TRACKED_IPS) {
+            throw new RateLimitException(
+                    "Service under load — please retry later", windowMillis / 1000);
+        }
 
+        WindowCounter counter = counters.computeIfAbsent(clientIp,
+                ip -> new WindowCounter(now));
         int count = counter.count.incrementAndGet();
         if (count > maxRequests) {
             long remaining = counter.windowStart.get() + windowMillis - now;
@@ -89,20 +104,9 @@ class SharedEndpointRateLimiter {
         }
     }
 
-    private void evictStale(long now) {
+    private void evictExpiredEntries(long now) {
         counters.entrySet().removeIf(
                 e -> e.getValue().isExpired(now, windowMillis));
-        if (counters.size() > MAX_TRACKED_IPS) {
-            // Hard cap: evict oldest windows regardless of count
-            counters.entrySet().stream()
-                    .sorted((a, b) -> Long.compare(
-                            a.getValue().windowStart.get(),
-                            b.getValue().windowStart.get()))
-                    .limit(counters.size() - MAX_TRACKED_IPS)
-                    .map(java.util.Map.Entry::getKey)
-                    .toList()
-                    .forEach(counters::remove);
-        }
     }
 
     /** Evict expired windows every 2 minutes. */

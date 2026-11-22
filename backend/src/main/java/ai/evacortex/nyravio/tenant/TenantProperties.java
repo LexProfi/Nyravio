@@ -29,5 +29,10 @@ public record TenantProperties(
         if (defaultId == null || defaultId.isBlank()) {
             defaultId = "default";
         }
+        if (!TENANT_ID_PATTERN.matcher(defaultId).matches()) {
+            throw new IllegalArgumentException(
+                    "nyravio.tenant.default-id must match pattern "
+                            + TENANT_ID_PATTERN.pattern() + ": " + defaultId);
+        }
     }
 }

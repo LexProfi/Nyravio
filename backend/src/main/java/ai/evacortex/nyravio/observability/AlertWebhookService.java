@@ -28,6 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -36,6 +37,7 @@ public class AlertWebhookService {
     private static final Logger log = LoggerFactory.getLogger(AlertWebhookService.class);
     private static final int INITIAL_PAYLOAD_CAPACITY = 256;
     private static final int FIRST_PRINTABLE_ASCII = 0x20;
+    private static final int MAX_TRACKED_EVENTS = 1024;
 
     private final AlertingProperties properties;
     private final SsrfSafeTransport transport;
@@ -137,6 +139,21 @@ public class AlertWebhookService {
         }
         sb.append("}");
         return sb.toString();
+    }
+
+    @Scheduled(fixedDelay = 300_000)
+    void evictStaleEntries() {
+        long cooldown = properties.cooldownSeconds();
+        Instant cutoff = Instant.now().minusSeconds(cooldown);
+        lastFiredByEvent.entrySet().removeIf(e -> e.getValue().isBefore(cutoff));
+        if (lastFiredByEvent.size() > MAX_TRACKED_EVENTS) {
+            lastFiredByEvent.entrySet().stream()
+                    .sorted((a, b) -> a.getValue().compareTo(b.getValue()))
+                    .limit(Math.max(1, lastFiredByEvent.size() - MAX_TRACKED_EVENTS + 1))
+                    .map(Map.Entry::getKey)
+                    .toList()
+                    .forEach(lastFiredByEvent::remove);
+        }
     }
 
     static String escapeJson(String value) {

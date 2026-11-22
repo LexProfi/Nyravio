@@ -41,5 +41,12 @@ public record CircuitBreakerProperties(
         if (halfOpenProbeIntervalSeconds <= 0) {
             halfOpenProbeIntervalSeconds = DEFAULT_HALF_OPEN_PROBE_SECONDS;
         }
+        if (cooldownSeconds > windowSeconds) {
+            throw new IllegalArgumentException(
+                    "nyravio.circuit-breaker.cooldown-seconds ("
+                            + cooldownSeconds
+                            + ") must not exceed window-seconds ("
+                            + windowSeconds + ")");
+        }
     }
 }

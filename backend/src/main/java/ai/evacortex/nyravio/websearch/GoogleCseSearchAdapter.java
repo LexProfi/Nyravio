@@ -14,10 +14,9 @@
  */
 package ai.evacortex.nyravio.websearch;
 
-import ai.evacortex.nyravio.net.BoundedBodyHandler;
+import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import java.net.URI;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -27,7 +26,6 @@ import java.util.Collections;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -42,24 +40,15 @@ public class GoogleCseSearchAdapter implements WebSearchProviderAdapter {
     private static final String BASE_URL =
             "https://www.googleapis.com/customsearch/v1";
     private static final int GOOGLE_MAX_RESULTS = 10;
-    private static final Duration DEFAULT_CONNECT_TIMEOUT =
-            Duration.ofSeconds(5);
+    private static final int MAX_RESPONSE_BYTES = 2_097_152;
 
     private final ObjectMapper objectMapper;
-    private final HttpClient httpClient;
+    private final SsrfSafeTransport transport;
 
-    @Autowired
-    public GoogleCseSearchAdapter(ObjectMapper objectMapper) {
+    public GoogleCseSearchAdapter(ObjectMapper objectMapper,
+                                   SsrfSafeTransport transport) {
         this.objectMapper = objectMapper;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
-    }
-
-    GoogleCseSearchAdapter(ObjectMapper objectMapper, HttpClient httpClient) {
-        this.objectMapper = objectMapper;
-        this.httpClient = httpClient;
+        this.transport = transport;
     }
 
     @Override
@@ -96,8 +85,9 @@ public class GoogleCseSearchAdapter implements WebSearchProviderAdapter {
                     .GET()
                     .build();
 
-            HttpResponse<String> response = httpClient.send(
-                    httpRequest, BoundedBodyHandler.ofString(2_097_152));
+            HttpResponse<String> response = transport.sendBounded(
+                    httpRequest, Duration.ofSeconds(request.timeoutSeconds()),
+                    MAX_RESPONSE_BYTES);
 
             if (response.statusCode() >= 400) {
                 log.warn("Google CSE returned HTTP {}", response.statusCode());
@@ -105,10 +95,6 @@ public class GoogleCseSearchAdapter implements WebSearchProviderAdapter {
             }
 
             return parseResponse(response.body(), request.maxContentLength());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            log.warn("Google CSE search interrupted");
-            return List.of();
         } catch (Exception e) {
             log.warn("Google CSE search failed: {}",
                     sanitizeMessage(e.getMessage()));

@@ -280,13 +280,18 @@ class EmbeddedVectorIndex implements VectorIndex {
      * database. When no transaction is active (startup, tests), runs the
      * action immediately.
      */
-    private static void runAfterCommit(Runnable action) {
+    private void runAfterCommit(Runnable action) {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             TransactionSynchronizationManager.registerSynchronization(
                     new TransactionSynchronization() {
                         @Override
                         public void afterCommit() {
-                            action.run();
+                            try {
+                                action.run();
+                            } catch (Exception e) {
+                                log.error("afterCommit vector index mutation failed "
+                                        + "— DB and index may be inconsistent", e);
+                            }
                         }
                     });
         } else {

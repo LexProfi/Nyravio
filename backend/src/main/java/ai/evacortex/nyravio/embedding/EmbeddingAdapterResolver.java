@@ -20,10 +20,12 @@ import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import ai.evacortex.nyravio.startup.ExternalServiceUrlProperties;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -45,6 +47,7 @@ public class EmbeddingAdapterResolver {
     private static final Logger log = LoggerFactory.getLogger(EmbeddingAdapterResolver.class);
 
     static final String CONFIG_KEY = "embedding.endpoint";
+    private static final int MAX_CACHED_ADAPTERS = 256;
 
     private final AdminConfigRepository adminConfigRepository;
     private final ExternalServiceUrlProperties serviceUrls;
@@ -92,7 +95,25 @@ public class EmbeddingAdapterResolver {
             }
             return new CachedAdapter(createAdapter(url), Instant.now());
         });
+        if (adapterCache.size() > MAX_CACHED_ADAPTERS) {
+            evictExpired();
+        }
         return Optional.of(cached.adapter());
+    }
+
+    @Scheduled(fixedDelay = 120_000)
+    void evictExpired() {
+        long ttlSeconds = embeddingProperties.cacheTtlSeconds();
+        Instant cutoff = Instant.now().minusSeconds(ttlSeconds);
+        adapterCache.entrySet().removeIf(e -> e.getValue().createdAt().isBefore(cutoff));
+        if (adapterCache.size() > MAX_CACHED_ADAPTERS) {
+            adapterCache.entrySet().stream()
+                    .sorted((a, b) -> a.getValue().createdAt().compareTo(b.getValue().createdAt()))
+                    .limit(Math.max(1, adapterCache.size() - MAX_CACHED_ADAPTERS + 1))
+                    .map(Map.Entry::getKey)
+                    .toList()
+                    .forEach(adapterCache::remove);
+        }
     }
 
     /**

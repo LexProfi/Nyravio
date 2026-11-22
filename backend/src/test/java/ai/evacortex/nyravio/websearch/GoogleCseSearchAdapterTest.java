@@ -16,14 +16,15 @@ package ai.evacortex.nyravio.websearch;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doReturn;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.net.http.HttpClient;
+import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,14 +38,14 @@ import tools.jackson.databind.ObjectMapper;
 class GoogleCseSearchAdapterTest {
 
     @Mock
-    private HttpClient httpClient;
+    private SsrfSafeTransport transport;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private GoogleCseSearchAdapter adapter;
 
     @BeforeEach
     void setUp() {
-        adapter = new GoogleCseSearchAdapter(objectMapper, httpClient);
+        adapter = new GoogleCseSearchAdapter(objectMapper, transport);
     }
 
     @Test
@@ -63,7 +64,7 @@ class GoogleCseSearchAdapterTest {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn(responseBody);
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        when(transport.sendBounded(any(), any(), anyInt())).thenReturn(mockResponse);
 
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "mykey:mycx", null, 10, 300);
@@ -84,7 +85,7 @@ class GoogleCseSearchAdapterTest {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn("{\"items\":[]}");
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        when(transport.sendBounded(any(), any(), anyInt())).thenReturn(mockResponse);
 
         WebSearchRequest request = new WebSearchRequest(
                 "test", 25, "mykey:mycx", null, 10, 300);
@@ -93,7 +94,7 @@ class GoogleCseSearchAdapterTest {
 
         ArgumentCaptor<HttpRequest> captor =
                 ArgumentCaptor.forClass(HttpRequest.class);
-        verify(httpClient).send(captor.capture(), any());
+        verify(transport).sendBounded(captor.capture(), any(Duration.class), anyInt());
         String uri = captor.getValue().uri().toString();
         assertThat(uri).contains("num=10");
     }
@@ -133,7 +134,7 @@ class GoogleCseSearchAdapterTest {
     void httpErrorReturnsEmptyList() throws Exception {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(400);
-        doReturn(mockResponse).when(httpClient).send(any(), any());
+        when(transport.sendBounded(any(), any(), anyInt())).thenReturn(mockResponse);
 
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "key:cx", null, 10, 300);

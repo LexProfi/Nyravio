@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 
@@ -30,6 +31,7 @@ import tools.jackson.databind.ObjectMapper;
 public class EventPublisher {
 
     private static final Logger log = LoggerFactory.getLogger(EventPublisher.class);
+    private static final int MAX_TENANTS = 1024;
 
     private final EventRouter router;
     private final RealtimeEventProperties properties;
@@ -104,6 +106,16 @@ public class EventPublisher {
         } catch (Exception e) {
             log.warn("Failed to serialize system event payload: {}", e.getMessage());
             return "{}";
+        }
+    }
+
+    @Scheduled(fixedDelay = 300_000)
+    void evictInactiveTenants() {
+        buffers.entrySet().removeIf(e -> e.getValue().size() == 0);
+        idGenerators.keySet().retainAll(buffers.keySet());
+        if (buffers.size() > MAX_TENANTS) {
+            log.warn("Active tenant buffer count ({}) exceeds cap ({})",
+                    buffers.size(), MAX_TENANTS);
         }
     }
 

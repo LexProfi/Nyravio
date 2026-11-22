@@ -248,6 +248,11 @@ function scheduleErrorReset() {
 	}, 4000);
 }
 
+function clearOnLogout(): void {
+	cancel();
+	onTranscriptCallback = null;
+}
+
 export const sttStore = {
 	get state() {
 		return state;
@@ -270,5 +275,6 @@ export const sttStore = {
 	startListening,
 	stopAndTranscribe,
 	cancel,
-	toggle
+	toggle,
+	clearOnLogout
 };

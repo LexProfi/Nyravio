@@ -46,6 +46,7 @@ public class ToolApprovalService {
             LoggerFactory.getLogger(ToolApprovalService.class);
 
     static final long APPROVAL_TIMEOUT_SECONDS = 120;
+    private static final int MAX_PENDING_APPROVALS = 10_000;
 
     private final ToolTrustService trustService;
     private final DurableToolApprovals durable;
@@ -89,6 +90,14 @@ public class ToolApprovalService {
      */
     public PendingApprovalHandle requestApproval(
             ApprovalRequest request) {
+
+        if (pending.size() >= MAX_PENDING_APPROVALS) {
+            cleanupExpired();
+            if (pending.size() >= MAX_PENDING_APPROVALS) {
+                throw new IllegalStateException(
+                        "Too many pending approvals — please retry later");
+            }
+        }
 
         String approvalId = UUID.randomUUID().toString();
         CompletableFuture<ApprovalDecision> future =

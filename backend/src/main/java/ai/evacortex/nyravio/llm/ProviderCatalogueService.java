@@ -104,6 +104,9 @@ public class ProviderCatalogueService {
             if (catalogueCache.size() >= maxCachedTenants) {
                 evictExpired();
             }
+            if (catalogueCache.size() >= maxCachedTenants) {
+                evictOldest();
+            }
             catalogueCache.put(tenantId, new CachedCatalogue(result, Instant.now().plusSeconds(cacheTtlSeconds)));
         }
         return result;
@@ -123,6 +126,15 @@ public class ProviderCatalogueService {
     @Scheduled(fixedDelay = 120_000)
     void evictExpired() {
         catalogueCache.entrySet().removeIf(e -> e.getValue().isExpired());
+    }
+
+    private void evictOldest() {
+        catalogueCache.entrySet().stream()
+                .sorted((a, b) -> a.getValue().expiresAt().compareTo(b.getValue().expiresAt()))
+                .limit(Math.max(1, catalogueCache.size() - maxCachedTenants + 1))
+                .map(Map.Entry::getKey)
+                .toList()
+                .forEach(catalogueCache::remove);
     }
 
     @Transactional
