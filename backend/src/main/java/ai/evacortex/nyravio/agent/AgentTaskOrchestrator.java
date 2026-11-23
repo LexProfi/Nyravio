@@ -143,13 +143,16 @@ public class AgentTaskOrchestrator {
                                         java.time.Duration.between(executionStart,
                                                 Instant.now()).toMillis()));
                     }
-                    taskService.completeTask(task);
+                    // Do NOT complete the task here — the durable assistant
+                    // message has not been persisted yet. ChatCompletionHandler
+                    // will atomically complete the task after successful
+                    // persistence, ensuring COMPLETED ⇒ durable history.
                     long totalDuration = Instant.now().toEpochMilli()
                             - executionStart.toEpochMilli();
                     return Flux.just(
                             new StreamEvent.AgentParentResolved(resolvedParent),
                             new StreamEvent.TaskStateChange(
-                                    task.getId(), "completed",
+                                    task.getId(), "finalizing",
                                     "natural_completion",
                                     stepCounter.get(), totalDuration));
                 }))

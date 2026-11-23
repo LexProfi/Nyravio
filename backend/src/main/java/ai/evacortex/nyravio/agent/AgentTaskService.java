@@ -121,9 +121,16 @@ public class AgentTaskService {
 
     @Transactional
     public AgentTask completeTask(AgentTask task) {
+        Instant now = Instant.now();
+        int rows = taskRepository.completeOrFail(
+                task.getId(), TaskState.RUNNING, TaskState.COMPLETED, now);
+        if (rows == 0) {
+            log.warn("completeTask CAS lost (id={}, current state likely changed by cancel)",
+                    task.getId());
+            return task;
+        }
         task.setState(TaskState.COMPLETED);
-        task.setCompletedAt(Instant.now());
-        AgentTask saved = taskRepository.save(task);
+        task.setCompletedAt(now);
 
         auditService.record(AuditEntry.builder(task.getTenantId(),
                         AuditAction.AGENT_TASK_COMPLETED, AuditResourceType.AGENT_TASK)
@@ -133,18 +140,81 @@ public class AgentTaskService {
                         + ",\"tool_calls\":" + task.getTotalToolCalls() + "}")
                 .build());
 
-        publishTaskEvent(saved, "agent.task.state_changed");
+        publishTaskEvent(task, "agent.task.state_changed");
         log.info("Agent task completed (id={}, iterations={}, tool_calls={})",
-                saved.getId(), saved.getIterationCount(), saved.getTotalToolCalls());
-        return saved;
+                task.getId(), task.getIterationCount(), task.getTotalToolCalls());
+        return task;
+    }
+
+    /**
+     * Atomically completes a task by ID. Used by ChatCompletionHandler after
+     * durable assistant message persistence succeeds.
+     *
+     * @return {@code true} if the task was successfully completed
+     */
+    @Transactional
+    public boolean completeTaskById(String taskId) {
+        Instant now = Instant.now();
+        int rows = taskRepository.completeOrFail(
+                taskId, TaskState.RUNNING, TaskState.COMPLETED, now);
+        if (rows == 0) {
+            log.warn("completeTaskById CAS lost (id={})", taskId);
+            return false;
+        }
+        taskRepository.findById(taskId).ifPresent(t -> {
+            auditService.record(AuditEntry.builder(t.getTenantId(),
+                            AuditAction.AGENT_TASK_COMPLETED, AuditResourceType.AGENT_TASK)
+                    .actorId(t.getOwnerId())
+                    .resourceId(t.getId())
+                    .details("{\"iterations\":" + t.getIterationCount()
+                            + ",\"tool_calls\":" + t.getTotalToolCalls() + "}")
+                    .build());
+            publishTaskEvent(t, "agent.task.state_changed");
+        });
+        log.info("Agent task completed via persistence gate (id={})", taskId);
+        return true;
+    }
+
+    /**
+     * Atomically fails a task by ID. Used by ChatCompletionHandler when
+     * durable assistant message persistence fails after the tool loop.
+     */
+    @Transactional
+    public boolean failTaskById(String taskId, String errorDetail) {
+        Instant now = Instant.now();
+        int rows = taskRepository.failWithError(
+                taskId, TaskState.RUNNING, truncate(errorDetail, 2000), now);
+        if (rows == 0) {
+            log.warn("failTaskById CAS lost (id={})", taskId);
+            return false;
+        }
+        taskRepository.findById(taskId).ifPresent(t -> {
+            auditService.record(AuditEntry.builder(t.getTenantId(),
+                            AuditAction.AGENT_TASK_FAILED, AuditResourceType.AGENT_TASK)
+                    .actorId(t.getOwnerId())
+                    .resourceId(t.getId())
+                    .details("{\"error\":\"" + escapeJson(truncate(errorDetail, 200)) + "\"}")
+                    .build());
+            publishTaskEvent(t, "agent.task.state_changed");
+        });
+        log.warn("Agent task failed via persistence gate (id={}, error={})",
+                taskId, truncate(errorDetail, 100));
+        return true;
     }
 
     @Transactional
     public AgentTask failTask(AgentTask task, String errorDetail) {
+        Instant now = Instant.now();
+        int rows = taskRepository.failWithError(
+                task.getId(), TaskState.RUNNING, truncate(errorDetail, 2000), now);
+        if (rows == 0) {
+            log.warn("failTask CAS lost (id={}, current state likely changed by cancel)",
+                    task.getId());
+            return task;
+        }
         task.setState(TaskState.FAILED);
         task.setErrorDetail(errorDetail);
-        task.setCompletedAt(Instant.now());
-        AgentTask saved = taskRepository.save(task);
+        task.setCompletedAt(now);
 
         auditService.record(AuditEntry.builder(task.getTenantId(),
                         AuditAction.AGENT_TASK_FAILED, AuditResourceType.AGENT_TASK)
@@ -153,10 +223,10 @@ public class AgentTaskService {
                 .details("{\"error\":\"" + escapeJson(truncate(errorDetail, 200)) + "\"}")
                 .build());
 
-        publishTaskEvent(saved, "agent.task.state_changed");
-        log.warn("Agent task failed (id={}, error={})", saved.getId(),
+        publishTaskEvent(task, "agent.task.state_changed");
+        log.warn("Agent task failed (id={}, error={})", task.getId(),
                 truncate(errorDetail, 100));
-        return saved;
+        return task;
     }
 
     @Transactional

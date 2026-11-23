@@ -119,13 +119,31 @@ public class SessionService {
     }
 
     /**
-     * Atomic CAS token rotation with full revocation of old tokens.
+     * Atomically find the current session and revoke all others in a single
+     * transaction. Prevents the TOCTOU race where a concurrent refresh
+     * between the session lookup and the bulk revocation could cause the
+     * refreshed (current) session to be revoked as well.
      *
-     * <p>Captures the old access JTI before the CAS update, then atomically
-     * rotates the session's token pair. On success, revokes both the old
-     * refresh and old access JTIs so that neither can be reused. This closes
-     * the previous gap where old access tokens survived a refresh rotation
-     * and remained valid until natural expiry.
+     * @return {@code true} if the current session was found and others were revoked
+     */
+    @Transactional
+    public boolean revokeAllOtherSessions(String accessTokenJti, String userId, String tenantId) {
+        Optional<String> currentId = findCurrentSessionId(accessTokenJti, tenantId);
+        if (currentId.isEmpty()) {
+            return false;
+        }
+        revokeAllExcept(userId, tenantId, currentId.get());
+        return true;
+    }
+
+    /**
+     * Atomic token rotation with full revocation of old tokens.
+     *
+     * <p>Acquires a pessimistic write lock on the session row matched by
+     * {@code oldRefreshJti}, atomically reading the old access JTI and
+     * updating both token JTIs in a single locked window. This eliminates
+     * the TOCTOU between the read and the update that the previous
+     * SELECT + CAS UPDATE pattern had.
      *
      * @return 0 if the session was already rotated, deleted, or expired; 1 on success
      */
@@ -133,45 +151,34 @@ public class SessionService {
     public int rotateSessionTokens(String oldRefreshJti, String newRefreshJti,
                                    String newAccessJti, String tenantId,
                                    String userId, Instant oldRefreshExpiresAt) {
-        // Capture old access JTI before CAS overwrites it
-        String oldAccessJti = sessionRepository
-                .findByRefreshTokenJtiAndTenantId(oldRefreshJti, tenantId)
-                .map(Session::getAccessTokenJti)
-                .orElse(null);
-
-        int rotated = sessionRepository.rotateTokens(
-                oldRefreshJti, newRefreshJti, newAccessJti, tenantId, Instant.now());
-        if (rotated == 0) {
+        Instant now = Instant.now();
+        // Lock-then-update: the pessimistic lock guarantees that
+        // oldAccessJti is consistent with the row we update.
+        Optional<Session> locked = sessionRepository
+                .findAndLockForRotation(oldRefreshJti, tenantId, now);
+        if (locked.isEmpty()) {
             return 0;
         }
+        Session session = locked.get();
+        String oldAccessJti = session.getAccessTokenJti();
+
+        session.setRefreshTokenJti(newRefreshJti);
+        session.setAccessTokenJti(newAccessJti);
+        session.setLastActiveAt(now);
 
         // Revoke old refresh token
         revocationRepository.save(new TokenRevocation(
                 oldRefreshJti, userId, tenantId, oldRefreshExpiresAt));
 
         // Revoke old access token to close the token-reuse window.
-        // Use accessTokenSeconds as a conservative upper bound for expiry
-        // since the token was issued in the past.
         if (oldAccessJti != null) {
             revocationRepository.save(new TokenRevocation(
                     oldAccessJti, userId, tenantId,
-                    Instant.now().plusSeconds(properties.accessTokenSeconds())));
+                    now.plusSeconds(properties.accessTokenSeconds())));
         }
 
         invalidateCacheAfterCommit();
-        return rotated;
-    }
-
-    @Transactional
-    public void updateSessionTokens(String oldRefreshJti, String newRefreshJti,
-                                    String newAccessJti, String tenantId) {
-        sessionRepository.findByRefreshTokenJtiAndTenantId(oldRefreshJti, tenantId)
-                .ifPresent(session -> {
-                    session.setRefreshTokenJti(newRefreshJti);
-                    session.setAccessTokenJti(newAccessJti);
-                    session.setLastActiveAt(Instant.now());
-                    sessionRepository.save(session);
-                });
+        return 1;
     }
 
     @Transactional
@@ -186,8 +193,12 @@ public class SessionService {
 
         while (active.size() >= maxSessions) {
             Session oldest = active.removeFirst();
-            revokeSessionTokens(oldest);
-            sessionRepository.delete(oldest);
+            // Atomic delete guards against concurrent eviction of the same
+            // session from a parallel login. Only the winner revokes tokens.
+            int deleted = sessionRepository.evictById(oldest.getId());
+            if (deleted > 0) {
+                revokeSessionTokens(oldest);
+            }
             log.info("Session evicted (FIFO, sessionId={}, userId={})", oldest.getId(), userId);
         }
     }

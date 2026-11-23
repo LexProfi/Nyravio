@@ -146,6 +146,7 @@ public class MessageService {
 
         ChatMessage saved = messageRepository.save(message);
 
+        thread.setActiveHeadMessageId(saved.getId());
         thread.setUpdatedAt(Instant.now());
 
         auditService.record(AuditEntry.builder(tenantId, AuditAction.CREATED,
@@ -198,7 +199,7 @@ public class MessageService {
     public ChatMessage editMessage(String tenantId, String ownerId,
                                    String threadId, String messageId,
                                    String newContent) {
-        threadService.lockThreadForOwner(threadId, tenantId, ownerId);
+        ChatThread thread = threadService.lockThreadForOwner(threadId, tenantId, ownerId);
         rejectConcurrentTurn(threadId);
 
         ChatMessage message = messageRepository.findByIdAndThreadId(messageId, threadId)
@@ -227,6 +228,10 @@ public class MessageService {
         // message, without loading the entire conversation into memory.
         messageRepository.truncateMessagesAfter(
                 threadId, message.getCreatedAt(), message.getId());
+
+        // After truncation the edited message is the new active-branch tail.
+        thread.setActiveHeadMessageId(messageId);
+        thread.setUpdatedAt(Instant.now());
         message.setContent(newContent);
         message.setEdited(true);
         message.setEditCount(message.getEditCount() + 1);
@@ -411,7 +416,7 @@ public class MessageService {
     @Transactional
     public void activateBranch(String tenantId, String ownerId,
                                String threadId, String targetMessageId) {
-        threadService.lockThreadForOwner(threadId, tenantId, ownerId);
+        ChatThread thread = threadService.lockThreadForOwner(threadId, tenantId, ownerId);
         rejectConcurrentTurn(threadId);
 
         ChatMessage target = messageRepository.findByIdAndThreadId(targetMessageId, threadId)
@@ -452,6 +457,10 @@ public class MessageService {
 
         // Un-truncate the target chain
         messageRepository.untruncateMessages(threadId, chain);
+
+        // Persist the new active-branch head on the thread row.
+        thread.setActiveHeadMessageId(chain.getLast());
+        thread.setUpdatedAt(Instant.now());
 
         auditService.record(AuditEntry.builder(tenantId, AuditAction.BRANCH_SWITCHED,
                         AuditResourceType.MESSAGE)

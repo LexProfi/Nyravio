@@ -21,7 +21,8 @@ vi.mock('#lib/api/client.ts', () => ({
 	getAuthHeaders: vi.fn(() => ({
 		'Content-Type': 'application/json',
 		'X-Requested-With': 'Nyravio'
-	}))
+	})),
+	getSessionSignal: vi.fn(() => new AbortController().signal)
 }));
 
 import { transcribe } from '../api.ts';

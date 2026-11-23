@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.agent.AgentTaskService;
 import ai.evacortex.nyravio.artifact.ArtifactDetectionOperator;
 import ai.evacortex.nyravio.artifact.ArtifactService;
 import ai.evacortex.nyravio.chat.ChatThread;
@@ -80,10 +81,16 @@ public class ChatCompletionHandler {
     private final ToolExecutionProperties toolExecutionProperties;
     private TransactionTemplate persistenceTransaction;
     private ManagedConversationHistoryService managedHistory;
+    private AgentTaskService agentTaskService;
 
     @Autowired
     public void configureManagedHistory(ManagedConversationHistoryService history) {
         this.managedHistory = history;
+    }
+
+    @Autowired
+    public void configureAgentTaskService(AgentTaskService agentTaskService) {
+        this.agentTaskService = agentTaskService;
     }
 
     /** Spring supplies the transaction boundary; tests constructing the handler directly
@@ -216,12 +223,40 @@ public class ChatCompletionHandler {
                             persistArtifacts(accumulator, chatId, tenantId,
                                     ownerId, messageId);
                         };
-                        if (persistenceTransaction != null) {
-                            // One rollback boundary for assistant, tool history and artifacts.
-                            persistenceTransaction.executeWithoutResult(tx -> persistFinal.run());
-                        } else {
-                            persistFinal.run();
+                        String agentTaskId = accumulator.getAgentTaskId();
+                        try {
+                            if (persistenceTransaction != null) {
+                                // One rollback boundary for assistant, tool history and artifacts.
+                                persistenceTransaction.executeWithoutResult(tx -> persistFinal.run());
+                            } else {
+                                persistFinal.run();
+                            }
+                        } catch (Exception ex) {
+                            // Durable persistence failed. If this is an agent task, fail it
+                            // so it never reaches COMPLETED with incomplete history.
+                            if (agentTaskId != null && agentTaskService != null) {
+                                try {
+                                    agentTaskService.failTaskById(agentTaskId,
+                                            "Final assistant message persistence failed");
+                                } catch (Exception inner) {
+                                    log.error("Could not fail agent task {} after persistence error",
+                                            agentTaskId, inner);
+                                }
+                            }
+                            throw ex;
                         }
+
+                        // Agent task completion gate: only now mark COMPLETED,
+                        // after the durable assistant message is committed.
+                        if (agentTaskId != null && agentTaskService != null) {
+                            try {
+                                agentTaskService.completeTaskById(agentTaskId);
+                            } catch (Exception ex) {
+                                log.error("Failed to complete agent task {} after "
+                                        + "successful persistence", agentTaskId, ex);
+                            }
+                        }
+
                         // Title and suggestions are not part of the durability gate.
                         try {
                             VIRTUAL_EXECUTOR.submit(() -> {

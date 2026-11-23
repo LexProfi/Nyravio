@@ -68,6 +68,9 @@ public class ChatThread {
     @Column(name = "memory_extraction_enabled", nullable = false)
     private boolean memoryExtractionEnabled;
 
+    @Column(name = "active_head_message_id", length = 255)
+    private String activeHeadMessageId;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -143,6 +146,11 @@ public class ChatThread {
     public boolean isMemoryExtractionEnabled() { return memoryExtractionEnabled; }
     public void setMemoryExtractionEnabled(boolean memoryExtractionEnabled) {
         this.memoryExtractionEnabled = memoryExtractionEnabled;
+    }
+
+    public String getActiveHeadMessageId() { return activeHeadMessageId; }
+    public void setActiveHeadMessageId(String activeHeadMessageId) {
+        this.activeHeadMessageId = activeHeadMessageId;
     }
 
     public Instant getCreatedAt() { return createdAt; }

@@ -108,7 +108,8 @@ class AgentTaskServiceTest {
         task.setState(TaskState.RUNNING);
         task.setIterationCount(5);
         task.setTotalToolCalls(12);
-        when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(taskRepository.completeOrFail(eq(task.getId()), eq(TaskState.RUNNING),
+                eq(TaskState.COMPLETED), any(Instant.class))).thenReturn(1);
 
         AgentTask result = service.completeTask(task);
 
@@ -129,7 +130,8 @@ class AgentTaskServiceTest {
     void failTaskSetsErrorAndAudits() {
         AgentTask task = newTask();
         task.setState(TaskState.RUNNING);
-        when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(taskRepository.failWithError(eq(task.getId()), eq(TaskState.RUNNING),
+                eq("Provider timeout"), any(Instant.class))).thenReturn(1);
 
         AgentTask result = service.failTask(task, "Provider timeout");
 

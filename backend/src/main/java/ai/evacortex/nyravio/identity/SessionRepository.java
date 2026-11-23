@@ -14,11 +14,13 @@
  */
 package ai.evacortex.nyravio.identity;
 
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -68,60 +70,95 @@ public interface SessionRepository extends JpaRepository<Session, String> {
     long countByUserIdAndTenantIdAndExpiresAtAfter(String userId, String tenantId, Instant now);
 
     /**
-     * Atomic CAS for refresh token rotation. Only succeeds if the session's
-     * current refresh JTI matches {@code oldRefreshJti} and the session has
-     * not expired. Returns 0 if the session was already rotated, deleted,
-     * or expired — preventing concurrent double-issue.
+     * Acquire a pessimistic write lock on the session matched by its current
+     * refresh JTI. Only returns a session that is not yet expired. Used by
+     * {@link SessionService#rotateSessionTokens} to atomically read the old
+     * access JTI and update both token JTIs in a single locked window.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM Session s WHERE s.refreshTokenJti = :jti "
+            + "AND s.tenantId = :tenantId AND s.expiresAt > :now")
+    Optional<Session> findAndLockForRotation(@Param("jti") String refreshTokenJti,
+                                             @Param("tenantId") String tenantId,
+                                             @Param("now") Instant now);
+
+    /**
+     * Atomic single-row delete that returns the affected-row count. Used by
+     * FIFO eviction to guard against concurrent eviction of the same session.
      */
     @Modifying
     @Transactional
-    @Query("UPDATE Session s SET s.refreshTokenJti = :newRefreshJti, "
-            + "s.accessTokenJti = :newAccessJti, s.lastActiveAt = :now "
-            + "WHERE s.refreshTokenJti = :oldRefreshJti "
-            + "AND s.tenantId = :tenantId AND s.expiresAt > :now")
-    int rotateTokens(@Param("oldRefreshJti") String oldRefreshJti,
-                     @Param("newRefreshJti") String newRefreshJti,
-                     @Param("newAccessJti") String newAccessJti,
-                     @Param("tenantId") String tenantId,
-                     @Param("now") Instant now);
+    @Query("DELETE FROM Session s WHERE s.id = :id")
+    int evictById(@Param("id") String id);
 
     /**
      * Bulk-create revocation records for ALL access and refresh JTIs belonging
-     * to sessions of the specified user/tenant. Uses INSERT...SELECT to avoid
-     * loading sessions into application memory. NOT EXISTS prevents conflicts
-     * with previously revoked tokens.
+     * to sessions of the specified user/tenant. Uses standard SQL MERGE to
+     * make the operation idempotent: existing revocation records are skipped,
+     * preventing PK violations when concurrent revocations race.
      */
     @Modifying
     @Transactional
-    @Query(value = "INSERT INTO token_revocations (jti, user_id, tenant_id, expires_at, created_at) "
-            + "SELECT s.access_token_jti, s.user_id, s.tenant_id, s.expires_at, NOW() "
-            + "FROM sessions s WHERE s.user_id = :userId AND s.tenant_id = :tenantId "
-            + "AND NOT EXISTS (SELECT 1 FROM token_revocations t WHERE t.jti = s.access_token_jti) "
-            + "UNION ALL "
-            + "SELECT s.refresh_token_jti, s.user_id, s.tenant_id, s.expires_at, NOW() "
-            + "FROM sessions s WHERE s.user_id = :userId AND s.tenant_id = :tenantId "
-            + "AND NOT EXISTS (SELECT 1 FROM token_revocations t WHERE t.jti = s.refresh_token_jti)",
+    @Query(value = "MERGE INTO token_revocations t "
+            + "USING (SELECT s.access_token_jti AS jti, s.user_id, s.tenant_id, s.expires_at "
+            + "       FROM sessions s WHERE s.user_id = :userId AND s.tenant_id = :tenantId) src "
+            + "ON t.jti = src.jti "
+            + "WHEN NOT MATCHED THEN INSERT (jti, user_id, tenant_id, expires_at, created_at) "
+            + "VALUES (src.jti, src.user_id, src.tenant_id, src.expires_at, NOW())",
             nativeQuery = true)
-    int bulkRevokeTokens(@Param("userId") String userId,
-                         @Param("tenantId") String tenantId);
+    int bulkRevokeAccessTokens(@Param("userId") String userId,
+                               @Param("tenantId") String tenantId);
+
+    @Modifying
+    @Transactional
+    @Query(value = "MERGE INTO token_revocations t "
+            + "USING (SELECT s.refresh_token_jti AS jti, s.user_id, s.tenant_id, s.expires_at "
+            + "       FROM sessions s WHERE s.user_id = :userId AND s.tenant_id = :tenantId) src "
+            + "ON t.jti = src.jti "
+            + "WHEN NOT MATCHED THEN INSERT (jti, user_id, tenant_id, expires_at, created_at) "
+            + "VALUES (src.jti, src.user_id, src.tenant_id, src.expires_at, NOW())",
+            nativeQuery = true)
+    int bulkRevokeRefreshTokens(@Param("userId") String userId,
+                                @Param("tenantId") String tenantId);
+
+    default int bulkRevokeTokens(String userId, String tenantId) {
+        return bulkRevokeAccessTokens(userId, tenantId)
+                + bulkRevokeRefreshTokens(userId, tenantId);
+    }
 
     /**
-     * Same as {@link #bulkRevokeTokens} but excludes one session (the current one).
+     * Same as individual revocation methods but excludes one session (the current one).
      */
     @Modifying
     @Transactional
-    @Query(value = "INSERT INTO token_revocations (jti, user_id, tenant_id, expires_at, created_at) "
-            + "SELECT s.access_token_jti, s.user_id, s.tenant_id, s.expires_at, NOW() "
-            + "FROM sessions s WHERE s.user_id = :userId AND s.tenant_id = :tenantId "
-            + "AND s.id <> :excludeId "
-            + "AND NOT EXISTS (SELECT 1 FROM token_revocations t WHERE t.jti = s.access_token_jti) "
-            + "UNION ALL "
-            + "SELECT s.refresh_token_jti, s.user_id, s.tenant_id, s.expires_at, NOW() "
-            + "FROM sessions s WHERE s.user_id = :userId AND s.tenant_id = :tenantId "
-            + "AND s.id <> :excludeId "
-            + "AND NOT EXISTS (SELECT 1 FROM token_revocations t WHERE t.jti = s.refresh_token_jti)",
+    @Query(value = "MERGE INTO token_revocations t "
+            + "USING (SELECT s.access_token_jti AS jti, s.user_id, s.tenant_id, s.expires_at "
+            + "       FROM sessions s WHERE s.user_id = :userId AND s.tenant_id = :tenantId "
+            + "       AND s.id <> :excludeId) src "
+            + "ON t.jti = src.jti "
+            + "WHEN NOT MATCHED THEN INSERT (jti, user_id, tenant_id, expires_at, created_at) "
+            + "VALUES (src.jti, src.user_id, src.tenant_id, src.expires_at, NOW())",
             nativeQuery = true)
-    int bulkRevokeTokensExcluding(@Param("userId") String userId,
-                                   @Param("tenantId") String tenantId,
-                                   @Param("excludeId") String excludeId);
+    int bulkRevokeAccessTokensExcluding(@Param("userId") String userId,
+                                        @Param("tenantId") String tenantId,
+                                        @Param("excludeId") String excludeId);
+
+    @Modifying
+    @Transactional
+    @Query(value = "MERGE INTO token_revocations t "
+            + "USING (SELECT s.refresh_token_jti AS jti, s.user_id, s.tenant_id, s.expires_at "
+            + "       FROM sessions s WHERE s.user_id = :userId AND s.tenant_id = :tenantId "
+            + "       AND s.id <> :excludeId) src "
+            + "ON t.jti = src.jti "
+            + "WHEN NOT MATCHED THEN INSERT (jti, user_id, tenant_id, expires_at, created_at) "
+            + "VALUES (src.jti, src.user_id, src.tenant_id, src.expires_at, NOW())",
+            nativeQuery = true)
+    int bulkRevokeRefreshTokensExcluding(@Param("userId") String userId,
+                                         @Param("tenantId") String tenantId,
+                                         @Param("excludeId") String excludeId);
+
+    default int bulkRevokeTokensExcluding(String userId, String tenantId, String excludeId) {
+        return bulkRevokeAccessTokensExcluding(userId, tenantId, excludeId)
+                + bulkRevokeRefreshTokensExcluding(userId, tenantId, excludeId);
+    }
 }

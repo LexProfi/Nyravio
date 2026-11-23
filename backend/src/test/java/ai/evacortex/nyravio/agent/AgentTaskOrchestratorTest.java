@@ -151,7 +151,7 @@ class AgentTaskOrchestratorTest {
                     assertThat(event).isInstanceOf(StreamEvent.TaskStateChange.class);
                     StreamEvent.TaskStateChange tsc = (StreamEvent.TaskStateChange) event;
                     assertThat(tsc.taskId()).isEqualTo(task.getId());
-                    assertThat(tsc.state()).isEqualTo("completed");
+                    assertThat(tsc.state()).isEqualTo("finalizing");
                     assertThat(tsc.reason()).isEqualTo("natural_completion");
                     assertThat(tsc.totalSteps()).isNotNull();
                     assertThat(tsc.totalDurationMs()).isNotNull();
@@ -162,7 +162,8 @@ class AgentTaskOrchestratorTest {
                 any(), eq("gpt-4o"), eq(TaskExecutionMode.INLINE),
                 eq(25), eq(300L), eq(50));
         verify(taskService).startTask(any());
-        verify(taskService).completeTask(any());
+        // Task completion is deferred to ChatCompletionHandler persistence gate
+        verify(taskService, never()).completeTask(any());
     }
 
     @Test
@@ -231,7 +232,7 @@ class AgentTaskOrchestratorTest {
                 .assertNext(e -> {
                     assertThat(e).isInstanceOf(StreamEvent.TaskStateChange.class);
                     StreamEvent.TaskStateChange tsc = (StreamEvent.TaskStateChange) e;
-                    assertThat(tsc.state()).isEqualTo("completed");
+                    assertThat(tsc.state()).isEqualTo("finalizing");
                 })
                 .verifyComplete();
 
@@ -267,7 +268,7 @@ class AgentTaskOrchestratorTest {
     }
 
     @Test
-    void emptyInnerStreamStillCompletesTask() {
+    void emptyInnerStreamEmitsFinalizingState() {
         stubTask();
 
         when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(), any()))
@@ -279,11 +280,12 @@ class AgentTaskOrchestratorTest {
                 .assertNext(e -> {
                     assertThat(e).isInstanceOf(StreamEvent.TaskStateChange.class);
                     StreamEvent.TaskStateChange tsc = (StreamEvent.TaskStateChange) e;
-                    assertThat(tsc.state()).isEqualTo("completed");
+                    assertThat(tsc.state()).isEqualTo("finalizing");
                 })
                 .verifyComplete();
 
-        verify(taskService).completeTask(any());
+        // Task completion is deferred to ChatCompletionHandler persistence gate
+        verify(taskService, never()).completeTask(any());
     }
 
     @Test

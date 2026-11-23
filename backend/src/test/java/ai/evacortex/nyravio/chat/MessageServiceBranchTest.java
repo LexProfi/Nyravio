@@ -34,6 +34,8 @@ class MessageServiceBranchTest {
         MessageRepository repository = mock(MessageRepository.class);
         MessageVersionRepository versions = mock(MessageVersionRepository.class);
         ThreadService threads = mock(ThreadService.class);
+        ChatThread thread = new ChatThread("tenant", "owner", "test", null, null, null);
+        when(threads.lockThreadForOwner("thread", "tenant", "owner")).thenReturn(thread);
         ChatProperties properties = mock(ChatProperties.class);
         when(properties.maxEditContentLength()).thenReturn(100_000);
         MessageService service = new MessageService(repository, versions, threads,

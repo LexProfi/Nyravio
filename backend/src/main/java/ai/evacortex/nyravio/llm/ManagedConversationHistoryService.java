@@ -166,6 +166,10 @@ public class ManagedConversationHistoryService {
             restoreFailedBranch(active.get());
             active.get().finish(false);
             operations.saveAndFlush(active.get());
+            // Re-derive the head after branch restoration so the
+            // concurrency check below uses the correct value.
+            messageRepository.findFirstByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
+                    threadId).ifPresent(head -> thread.setActiveHeadMessageId(head.getId()));
             // Force the unique active_thread_key to be cleared before
             // Hibernate inserts the next request in the same transaction.
         }
@@ -189,7 +193,12 @@ public class ManagedConversationHistoryService {
                             threadId, PageRequest.of(0, maxBranchLoad));
             live = new ArrayList<>(fullPage.getContent());
         }
-        String actualHead = live.isEmpty() ? null : live.getLast().getId();
+        // Prefer the persisted head pointer for the concurrency check;
+        // fall back to the scan for threads not yet migrated.
+        String actualHead = thread.getActiveHeadMessageId();
+        if (actualHead == null && !live.isEmpty()) {
+            actualHead = live.getLast().getId();
+        }
         if (!java.util.Objects.equals(expectedHeadId, actualHead)) {
             throw new IllegalStateException("Conversation changed; reload it before sending");
         }
@@ -255,6 +264,12 @@ public class ManagedConversationHistoryService {
             }
             messageRepository.saveAll(live.subList(cutoff, live.size()));
             live = new ArrayList<>(live.subList(0, cutoff));
+            // Advance the persisted head to the new branch tail. For edits
+            // the subsequent createMessage call will set it again; for
+            // regeneration this is the final update before completion.
+            if (!live.isEmpty()) {
+                thread.setActiveHeadMessageId(live.getLast().getId());
+            }
         }
 
         List<String> restoredFileIds = inheritedEditFileIds;
@@ -380,8 +395,9 @@ public class ManagedConversationHistoryService {
                 || !ownerId.equals(operation.getOwnerId())) {
             return false;
         }
-        if (threadRepository.lockOwned(
-                operation.getThreadId(), tenantId, ownerId).isEmpty()) {
+        var threadOpt = threadRepository.lockOwned(
+                operation.getThreadId(), tenantId, ownerId);
+        if (threadOpt.isEmpty()) {
             return false;
         }
         if (operations.existsByIdAndTenantIdAndOwnerIdAndStatus(
@@ -393,6 +409,11 @@ public class ManagedConversationHistoryService {
             return false; // Completed, or not yet durably admitted.
         }
         restoreFailedBranch(operation);
+        // Re-derive the active-branch head after restoration.
+        ChatThread cancelThread = threadOpt.get();
+        messageRepository.findFirstByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
+                operation.getThreadId())
+                .ifPresent(head -> cancelThread.setActiveHeadMessageId(head.getId()));
         operation.finish(false);
         operations.save(operation);
         return true;
@@ -409,15 +430,26 @@ public class ManagedConversationHistoryService {
                 || !operation.getOwnerId().equals(ownerId)) return;
         // Match lock ordering with prepareTurn. This also prevents an
         // unsuccessful operation from restoring messages over a newer turn.
+        ChatThread finishThread = null;
         if (threadRepository != null) {
-            threadRepository.lockOwned(operation.getThreadId(), tenantId, ownerId)
+            finishThread = threadRepository.lockOwned(operation.getThreadId(), tenantId, ownerId)
                     .orElseThrow(() -> new IllegalArgumentException(
                             "Thread not found or forbidden"));
         }
         if (!operations.existsByIdAndTenantIdAndOwnerIdAndStatus(
                 requestId, tenantId, ownerId, "IN_PROGRESS")) return;
         if (!succeeded) {
+            boolean hadReplacements = !operation.replacedMessageIds().isEmpty();
             restoreFailedBranch(operation);
+            // Re-derive the active-branch head only if the branch was
+            // actually modified. Normal failed sends have no replaced
+            // messages and the head remains unchanged.
+            if (hadReplacements && finishThread != null) {
+                ChatThread ft = finishThread;
+                messageRepository.findFirstByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
+                        operation.getThreadId())
+                        .ifPresent(head -> ft.setActiveHeadMessageId(head.getId()));
+            }
         }
         operation.finish(succeeded);
         operations.save(operation);

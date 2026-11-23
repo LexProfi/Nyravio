@@ -79,16 +79,16 @@ public class SessionController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
-        sessionService.findCurrentSessionId(claims.jti(), claims.tenantId())
-                .ifPresent(currentId -> {
-                    sessionService.revokeAllExcept(claims.subject(), claims.tenantId(), currentId);
-                    auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.SESSION_REVOKED,
-                                    AuditResourceType.SESSION)
-                            .actorId(claims.subject())
-                            .sourceAddress(request.getRemoteAddr())
-                            .details("{\"scope\":\"all_other\"}")
-                            .build());
-                });
+        boolean revoked = sessionService.revokeAllOtherSessions(
+                claims.jti(), claims.subject(), claims.tenantId());
+        if (revoked) {
+            auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.SESSION_REVOKED,
+                            AuditResourceType.SESSION)
+                    .actorId(claims.subject())
+                    .sourceAddress(request.getRemoteAddr())
+                    .details("{\"scope\":\"all_other\"}")
+                    .build());
+        }
 
         return ResponseEntity.noContent().build();
     }

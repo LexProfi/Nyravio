@@ -86,6 +86,24 @@ public interface AgentTaskRepository extends JpaRepository<AgentTask, String> {
                         @Param("now") Instant now);
 
     @Modifying
+    @Query("UPDATE AgentTask t SET t.state = :newState, t.completedAt = :now, "
+            + "t.updatedAt = :now "
+            + "WHERE t.id = :taskId AND t.state = :expectedState")
+    int completeOrFail(@Param("taskId") String taskId,
+                       @Param("expectedState") TaskState expectedState,
+                       @Param("newState") TaskState newState,
+                       @Param("now") Instant now);
+
+    @Modifying
+    @Query("UPDATE AgentTask t SET t.state = 'FAILED', t.completedAt = :now, "
+            + "t.updatedAt = :now, t.errorDetail = :error "
+            + "WHERE t.id = :taskId AND t.state = :expectedState")
+    int failWithError(@Param("taskId") String taskId,
+                      @Param("expectedState") TaskState expectedState,
+                      @Param("error") String error,
+                      @Param("now") Instant now);
+
+    @Modifying
     @Query("UPDATE AgentTask t SET t.iterationCount = t.iterationCount + 1 "
             + "WHERE t.id = :taskId")
     void incrementIterationCount(@Param("taskId") String taskId);
