@@ -73,6 +73,16 @@ final class AgentTaskMessageProducer {
         this.lastParentId = parentId;
     }
 
+    /** Returns the ID of the most recently persisted message in this task's chain. */
+    String getLastParentId() {
+        lock.lock();
+        try {
+            return lastParentId;
+        } finally {
+            lock.unlock();
+        }
+    }
+
     void observe(StreamEvent event) {
         lock.lock();
         try {
@@ -166,7 +176,10 @@ final class AgentTaskMessageProducer {
             lastParentId = toolCallMsg.getId();
         } catch (Exception e) {
             log.warn("Failed to persist tool-call assistant message "
-                    + "(taskId={}): {}", taskId, e.getMessage());
+                    + "(taskId={}): {} — skipping {} tool-result messages to avoid orphans",
+                    taskId, e.getMessage(), pendingResults.size());
+            resetIteration();
+            return;
         }
 
         for (StreamEvent.ToolResultEvent result : pendingResults) {
@@ -202,8 +215,10 @@ final class AgentTaskMessageProducer {
                     null, buildMetadataJson());
             lastParentId = msg.getId();
         } catch (Exception e) {
-            log.warn("Failed to persist system message "
-                    + "(taskId={}): {}", taskId, e.getMessage());
+            // Terminal messages (cancellation/failure) are critical audit trail —
+            // log at error level so operators notice the gap.
+            log.error("Failed to persist terminal agent message "
+                    + "(taskId={}, threadId={}): {}", taskId, threadId, e.getMessage(), e);
         }
     }
 

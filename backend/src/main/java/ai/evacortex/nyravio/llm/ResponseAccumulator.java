@@ -27,6 +27,7 @@ public final class ResponseAccumulator {
     private StreamEvent.UsageReport usageReport;
     private StreamEvent.FinishEvent finishEvent;
     private String agentTaskId;
+    private volatile String agentLastParentId;
 
     public void observe(StreamEvent event) {
         switch (event) {
@@ -122,6 +123,16 @@ public final class ResponseAccumulator {
 
     public String getAgentTaskId() {
         return agentTaskId;
+    }
+
+    /** Set by AgentTaskOrchestrator after flushing intermediate messages. */
+    public void setAgentLastParentId(String parentId) {
+        this.agentLastParentId = parentId;
+    }
+
+    /** Returns the last parent ID from agent intermediate messages, or null. */
+    public String getAgentLastParentId() {
+        return agentLastParentId;
     }
 
     private static StreamEvent.UsageReport mergeUsage(
