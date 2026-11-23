@@ -320,7 +320,13 @@ public class AgentTaskService {
         do {
             batch = taskRepository.findByStateIn(
                     RECOVERY_STATES, PageRequest.of(0, MAX_RECOVERY_BATCH));
-            total += failTasks(batch, reason);
+            int recovered = failTasks(batch, reason);
+            total += recovered;
+            if (recovered == 0 && !batch.isEmpty()) {
+                log.warn("failOrphanedTasks: batch of {} tasks yielded no transitions, "
+                        + "aborting to avoid infinite loop", batch.size());
+                break;
+            }
         } while (batch.size() == MAX_RECOVERY_BATCH);
         return total;
     }

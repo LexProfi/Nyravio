@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -49,6 +50,36 @@ public class TenantEventBuffer {
             return buffer.stream()
                     .filter(event -> event.id() > lastEventId)
                     .toList();
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
+    /**
+     * Atomically checks whether {@code lastEventId} is within the buffered
+     * range and, if so, returns all events after it. The contains-check and
+     * the replay happen under a single read-lock acquisition, eliminating
+     * the TOCTOU race where an eviction between separate contains() and
+     * replayAfter() calls could produce incorrect results.
+     *
+     * @return {@link Optional#empty()} when the ID falls outside the buffered
+     *         range (gap); otherwise the list of subsequent events (may be empty
+     *         when lastEventId equals the latest buffered ID).
+     */
+    public Optional<List<RealtimeEvent>> replayAfterChecked(long lastEventId) {
+        lock.readLock().lock();
+        try {
+            if (buffer.isEmpty()) {
+                return Optional.empty();
+            }
+            long firstId = buffer.getFirst().id();
+            long lastId = buffer.getLast().id();
+            if (lastEventId < firstId || lastEventId > lastId) {
+                return Optional.empty();
+            }
+            return Optional.of(buffer.stream()
+                    .filter(event -> event.id() > lastEventId)
+                    .toList());
         } finally {
             lock.readLock().unlock();
         }

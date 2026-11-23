@@ -224,6 +224,66 @@ class TenantEventBufferTest {
     }
 
     @Nested
+    class ReplayAfterChecked {
+
+        @Test
+        void returnsEventsWhenIdInRange() {
+            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR);
+            buffer.add(event(1));
+            buffer.add(event(2));
+            buffer.add(event(3));
+
+            var result = buffer.replayAfterChecked(1);
+            assertThat(result).isPresent();
+            assertThat(result.get()).hasSize(2);
+            assertThat(result.get().get(0).id()).isEqualTo(2);
+            assertThat(result.get().get(1).id()).isEqualTo(3);
+        }
+
+        @Test
+        void returnsEmptyListWhenIdIsLast() {
+            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR);
+            buffer.add(event(1));
+            buffer.add(event(2));
+
+            var result = buffer.replayAfterChecked(2);
+            assertThat(result).isPresent();
+            assertThat(result.get()).isEmpty();
+        }
+
+        @Test
+        void returnsEmptyOptionalWhenBufferEmpty() {
+            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR);
+            assertThat(buffer.replayAfterChecked(1)).isEmpty();
+        }
+
+        @Test
+        void returnsEmptyOptionalWhenIdBelowRange() {
+            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR);
+            buffer.add(event(5));
+            buffer.add(event(6));
+            assertThat(buffer.replayAfterChecked(3)).isEmpty();
+        }
+
+        @Test
+        void returnsEmptyOptionalWhenIdAboveRange() {
+            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR);
+            buffer.add(event(5));
+            buffer.add(event(6));
+            assertThat(buffer.replayAfterChecked(10)).isEmpty();
+        }
+
+        @Test
+        void returnsEmptyOptionalForEvictedId() {
+            TenantEventBuffer buffer = new TenantEventBuffer(2, ONE_HOUR);
+            buffer.add(event(1));
+            buffer.add(event(2));
+            buffer.add(event(3));
+            assertThat(buffer.replayAfterChecked(1)).isEmpty();
+        }
+    }
+
+    @Nested
     class Size {
 
         @Test

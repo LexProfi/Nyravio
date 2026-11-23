@@ -21,6 +21,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,6 +56,7 @@ public class ToolApprovalService {
 
     private final Map<String, PendingApproval> pending =
             new ConcurrentHashMap<>();
+    private final AtomicInteger pendingCount = new AtomicInteger();
 
     @Autowired
     public ToolApprovalService(ToolTrustService trustService,
@@ -91,9 +93,13 @@ public class ToolApprovalService {
     public PendingApprovalHandle requestApproval(
             ApprovalRequest request) {
 
-        if (pending.size() >= MAX_PENDING_APPROVALS) {
+        int count = pendingCount.incrementAndGet();
+        if (count > MAX_PENDING_APPROVALS) {
+            pendingCount.decrementAndGet();
             cleanupExpired();
-            if (pending.size() >= MAX_PENDING_APPROVALS) {
+            count = pendingCount.incrementAndGet();
+            if (count > MAX_PENDING_APPROVALS) {
+                pendingCount.decrementAndGet();
                 throw new IllegalStateException(
                         "Too many pending approvals — please retry later");
             }
@@ -106,7 +112,11 @@ public class ToolApprovalService {
         if (durable == null) {
             future.orTimeout(APPROVAL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                     .whenComplete((decision, ex) -> {
-                        if (ex != null) pending.remove(approvalId);
+                        if (ex != null) {
+                            if (pending.remove(approvalId) != null) {
+                                pendingCount.decrementAndGet();
+                            }
+                        }
                     });
         }
 
@@ -204,7 +214,9 @@ public class ToolApprovalService {
                     row.id(), row.conversation(), row.tenant(), row.user(),
                     row.tool(), null, null, null, row.personal(),
                     row.connectionFingerprint());
-            pending.remove(approvalId);
+            if (pending.remove(approvalId) != null) {
+                pendingCount.decrementAndGet();
+            }
         } else {
             if (approval == null) {
                 throw new IllegalArgumentException(
@@ -218,6 +230,7 @@ public class ToolApprovalService {
             if (!pending.remove(approvalId, approval)) {
                 throw new IllegalArgumentException("Approval already resolved: " + approvalId);
             }
+            pendingCount.decrementAndGet();
             source = approval.request();
         }
 
@@ -286,6 +299,7 @@ public class ToolApprovalService {
         if (durable != null) durable.cancel(approvalId);
         PendingApproval approval = pending.remove(approvalId);
         if (approval != null) {
+            pendingCount.decrementAndGet();
             approval.future().complete(ApprovalDecision.CANCELLED);
         }
     }
@@ -304,6 +318,7 @@ public class ToolApprovalService {
             PendingApproval approval = entry.getValue();
             if (conversationId.equals(
                     approval.request().conversationId())) {
+                pendingCount.decrementAndGet();
                 approval.future().complete(
                         ApprovalDecision.CANCELLED);
                 return true;
@@ -332,6 +347,7 @@ public class ToolApprovalService {
         for (Map.Entry<String, ApprovalDecision> decision : resolved.entrySet()) {
             PendingApproval completed = pending.remove(decision.getKey());
             if (completed != null) {
+                pendingCount.decrementAndGet();
                 completed.future().complete(decision.getValue());
             }
         }
@@ -348,6 +364,7 @@ public class ToolApprovalService {
         pending.entrySet().removeIf(entry -> {
             PendingApproval approval = entry.getValue();
             if (approval.createdAt().isBefore(cutoff)) {
+                pendingCount.decrementAndGet();
                 approval.future().complete(
                         ApprovalDecision.REJECTED);
                 log.info("Expired approval cleaned up: "

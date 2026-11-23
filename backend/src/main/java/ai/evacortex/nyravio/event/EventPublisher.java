@@ -62,12 +62,13 @@ public class EventPublisher {
 
     public void replay(String tenantId, long lastEventId, ConnectionEntry connection) {
         TenantEventBuffer buffer = getBuffer(tenantId);
-        if (!buffer.contains(lastEventId)) {
+        var maybeEvents = buffer.replayAfterChecked(lastEventId);
+        if (maybeEvents.isEmpty()) {
             sendGapEvent(connection);
             return;
         }
 
-        List<RealtimeEvent> missed = buffer.replayAfter(lastEventId);
+        List<RealtimeEvent> missed = maybeEvents.get();
         int delivered = 0;
         for (RealtimeEvent event : missed) {
             if (!router.matchesTarget(connection, event.target())) {
@@ -164,7 +165,7 @@ public class EventPublisher {
 
     private long nextId(String tenantId) {
         return idGenerators.computeIfAbsent(tenantId,
-                        k -> new AtomicLong(System.currentTimeMillis()))
+                        k -> new AtomicLong(0))
                 .incrementAndGet();
     }
 

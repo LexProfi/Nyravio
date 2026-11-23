@@ -256,7 +256,7 @@ public class McpOAuthService {
      * Refresh uses the same resource indicator and never forwards another
      * connection's token or an unverified frontend credential.
      */
-    @Transactional
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public void revoke(String tenant, String user, String connection) {
         // Serialize explicit revocation with a concurrent token exchange.
         // saveTokens locks the same connection row before inserting tokens.
