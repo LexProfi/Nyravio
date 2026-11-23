@@ -53,11 +53,12 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
 
     long countByThreadIdAndTenantId(String threadId, String tenantId);
 
-    void deleteAllByThreadId(String threadId);
+    void deleteAllByThreadIdAndTenantId(String threadId, String tenantId);
 
     @Modifying
-    @Query("DELETE FROM ChatMessage m WHERE m.threadId IN :threadIds")
-    int deleteAllByThreadIdIn(@Param("threadIds") Collection<String> threadIds);
+    @Query("DELETE FROM ChatMessage m WHERE m.threadId IN :threadIds AND m.tenantId = :tenantId")
+    int deleteAllByThreadIdInAndTenantId(@Param("threadIds") Collection<String> threadIds,
+                                         @Param("tenantId") String tenantId);
 
     Optional<ChatMessage> findByIdAndThreadId(String id, String threadId);
 
@@ -119,16 +120,6 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
             + "WHERE m.threadId = :threadId AND m.id IN :ids")
     int untruncateMessages(@Param("threadId") String threadId,
                            @Param("ids") Collection<String> ids);
-
-    /**
-     * Targeted embedding update — avoids full JPA merge on a potentially
-     * detached entity. Safe to call from async embedding threads.
-     */
-    @Transactional
-    @Modifying
-    @Query("UPDATE ChatMessage m SET m.embedding = :embedding WHERE m.id = :id")
-    int updateEmbedding(@Param("id") String id,
-                        @Param("embedding") String embedding);
 
     @Transactional
     @Modifying

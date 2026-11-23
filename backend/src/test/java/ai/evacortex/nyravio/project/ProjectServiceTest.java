@@ -473,7 +473,7 @@ class ProjectServiceTest {
 
             InOrder order = inOrder(threadRepository, corpusRepository,
                     userFactRepository, memberRepository, projectRepository);
-            order.verify(threadRepository).clearProjectId(project.getId());
+            order.verify(threadRepository).clearProjectId(project.getId(), TENANT);
             order.verify(corpusRepository).reclaimProjectCorpora(project.getId());
             order.verify(userFactRepository).forgetByProjectId(project.getId());
             order.verify(memberRepository).deleteAllByProjectId(project.getId());

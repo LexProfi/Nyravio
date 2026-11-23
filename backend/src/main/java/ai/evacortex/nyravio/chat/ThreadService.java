@@ -320,8 +320,8 @@ public class ThreadService {
                 .findAllByIdInAndTenantIdAndOwnerId(threadIds, tenantId, ownerId);
 
         List<String> ids = threads.stream().map(ChatThread::getId).toList();
-        artifactRepository.deleteAllByThreadIdIn(ids);
-        messageRepository.deleteAllByThreadIdIn(ids);
+        artifactRepository.deleteAllByThreadIdInAndTenantId(ids, tenantId);
+        messageRepository.deleteAllByThreadIdInAndTenantId(ids, tenantId);
         threadRepository.deleteAll(threads);
 
         auditService.record(AuditEntry.builder(tenantId,
@@ -341,8 +341,8 @@ public class ThreadService {
                         threadId, tenantId, ownerId)
                 .orElseThrow(ThreadNotFoundException::new);
 
-        artifactRepository.deleteAllByThreadId(threadId);
-        messageRepository.deleteAllByThreadId(threadId);
+        artifactRepository.deleteAllByThreadIdAndTenantId(threadId, tenantId);
+        messageRepository.deleteAllByThreadIdAndTenantId(threadId, tenantId);
         threadRepository.delete(thread);
 
         auditService.record(AuditEntry.builder(tenantId,

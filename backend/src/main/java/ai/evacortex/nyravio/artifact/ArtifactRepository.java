@@ -42,9 +42,10 @@ public interface ArtifactRepository extends JpaRepository<Artifact, String> {
 
     Optional<Artifact> findByArtifactIdAndTenantIdAndVersion(String artifactId, String tenantId, int version);
 
-    void deleteAllByThreadId(String threadId);
+    void deleteAllByThreadIdAndTenantId(String threadId, String tenantId);
 
     @Modifying
-    @Query("DELETE FROM Artifact a WHERE a.threadId IN :threadIds")
-    int deleteAllByThreadIdIn(@Param("threadIds") Collection<String> threadIds);
+    @Query("DELETE FROM Artifact a WHERE a.threadId IN :threadIds AND a.tenantId = :tenantId")
+    int deleteAllByThreadIdInAndTenantId(@Param("threadIds") Collection<String> threadIds,
+                                         @Param("tenantId") String tenantId);
 }

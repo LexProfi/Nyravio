@@ -147,7 +147,7 @@ public class ProjectService {
     public void deleteProject(String id, String tenantId, String actorId, Role role) {
         Project project = requireProject(id, tenantId);
         requireAdmin(role);
-        threadRepository.clearProjectId(id);
+        threadRepository.clearProjectId(id, tenantId);
         corpusRepository.reclaimProjectCorpora(id);
         userFactRepository.forgetByProjectId(id);
         memberRepository.deleteAllByProjectId(id);

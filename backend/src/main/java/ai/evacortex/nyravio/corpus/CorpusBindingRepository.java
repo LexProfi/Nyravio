@@ -32,6 +32,7 @@ public interface CorpusBindingRepository extends JpaRepository<CorpusBinding, St
             String projectId, String corpusId, String tenantId);
 
     @Modifying
-    @Query("DELETE FROM CorpusBinding b WHERE b.corpusId = :corpusId")
-    int deleteAllByCorpusIdBulk(@Param("corpusId") String corpusId);
+    @Query("DELETE FROM CorpusBinding b WHERE b.corpusId = :corpusId AND b.tenantId = :tenantId")
+    int deleteAllByCorpusIdBulk(@Param("corpusId") String corpusId,
+                                @Param("tenantId") String tenantId);
 }

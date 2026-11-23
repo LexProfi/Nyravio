@@ -261,8 +261,8 @@ public class CorpusService {
 
         vectorIndex.afterCorpusChunksDeleted(corpusId);
         documentChunkRepository.deleteAllByCorpusId(corpusId, tenantId);
-        ingestJobRepository.deleteAllByCorpusIdBulk(corpusId);
-        corpusBindingRepository.deleteAllByCorpusIdBulk(corpusId);
+        ingestJobRepository.deleteAllByCorpusIdBulk(corpusId, tenantId);
+        corpusBindingRepository.deleteAllByCorpusIdBulk(corpusId, tenantId);
         parseJobRepository.deleteAllByCorpusFiles(corpusId);
         fileUploadRepository.detachAllFromCorpus(corpusId, FileIngestionStatus.UPLOADED);
 

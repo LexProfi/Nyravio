@@ -56,8 +56,9 @@ public interface IngestJobRepository extends JpaRepository<IngestJob, String> {
     List<IngestJob> findByStatusAndStartedAtBefore(JobStatus status, Instant before, Pageable pageable);
 
     @Modifying
-    @Query("DELETE FROM IngestJob i WHERE i.corpusId = :corpusId")
-    int deleteAllByCorpusIdBulk(@Param("corpusId") String corpusId);
+    @Query("DELETE FROM IngestJob i WHERE i.corpusId = :corpusId AND i.tenantId = :tenantId")
+    int deleteAllByCorpusIdBulk(@Param("corpusId") String corpusId,
+                                @Param("tenantId") String tenantId);
 
     @Modifying
     @Query("UPDATE IngestJob i SET i.status = 'COMPLETED', i.completedAt = :now "

@@ -56,6 +56,7 @@ public interface ThreadRepository extends JpaRepository<ChatThread, String> {
             Collection<String> ids, String tenantId, String ownerId);
 
     @Modifying
-    @Query("UPDATE ChatThread t SET t.projectId = null WHERE t.projectId = :projectId")
-    int clearProjectId(@Param("projectId") String projectId);
+    @Query("UPDATE ChatThread t SET t.projectId = null WHERE t.projectId = :projectId AND t.tenantId = :tenantId")
+    int clearProjectId(@Param("projectId") String projectId,
+                       @Param("tenantId") String tenantId);
 }
