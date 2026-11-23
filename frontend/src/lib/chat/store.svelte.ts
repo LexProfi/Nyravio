@@ -296,7 +296,9 @@ async function loadOlderMessages(threadId: string): Promise<void> {
 			role: m.role.toLowerCase() as ChatMessage['role']
 		}));
 		const existing = messagesCache.get(threadId) ?? [];
-		messagesCache.set(threadId, [...hydrateToolResults(normalized), ...existing]);
+		const existingIds = new Set(existing.map((m) => m.id));
+		const deduped = hydrateToolResults(normalized).filter((m) => !existingIds.has(m.id));
+		messagesCache.set(threadId, [...deduped, ...existing]);
 		messagesPageMap.set(threadId, nextPage);
 		hasMoreMessages.set(threadId, response.number + 1 < response.totalPages);
 	} catch {

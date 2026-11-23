@@ -35,9 +35,13 @@ public class TokenRevocationCleanupScheduler {
     @Scheduled(fixedDelayString = "${nyravio.identity.revocation-cleanup-interval-ms:3600000}")
     @Transactional
     public void purgeExpired() {
-        int deleted = repository.deleteExpiredBefore(Instant.now());
-        if (deleted > 0) {
-            log.info("Purged {} expired token revocation entries", deleted);
+        try {
+            int deleted = repository.deleteExpiredBefore(Instant.now());
+            if (deleted > 0) {
+                log.info("Purged {} expired token revocation entries", deleted);
+            }
+        } catch (Exception e) {
+            log.warn("Token revocation cleanup failed", e);
         }
     }
 }

@@ -322,9 +322,13 @@ public class ToolTrustService {
      */
     @Scheduled(fixedDelay = 3600_000)
     void cleanupStaleSessions() {
-        if (jdbc != null) {
-            jdbc.update("DELETE FROM tool_trust_session_grants WHERE expires_at<=?",
-                    Timestamp.from(Instant.now()));
+        try {
+            if (jdbc != null) {
+                jdbc.update("DELETE FROM tool_trust_session_grants WHERE expires_at<=?",
+                        Timestamp.from(Instant.now()));
+            }
+        } catch (Exception e) {
+            log.warn("Failed to purge stale tool trust DB entries", e);
         }
         long cutoff = System.currentTimeMillis() - SESSION_TTL_MILLIS;
         int removed = 0;

@@ -475,27 +475,35 @@ public class PersonalToolServerService {
         }
         String lastId = "";
         List<PersonalToolServer> batch;
-        do {
-            final String cursor = lastId;
-            batch = repository.findCredentialedAfterId(
-                    cursor, PageRequest.of(0, ROTATION_BATCH_SIZE));
-            if (batch.isEmpty()) {
-                break;
-            }
-            lastId = batch.getLast().getId();
-
-            List<PersonalToolServer> needsRotation = batch.stream()
-                    .filter(s -> credentialCipher.needsRotation(s.getAuthCredential()))
-                    .toList();
-
-            if (!needsRotation.isEmpty()) {
-                if (txTemplate != null) {
-                    txTemplate.executeWithoutResult(status -> rotateBatch(needsRotation));
-                } else {
-                    rotateBatch(needsRotation);
+        try {
+            do {
+                final String cursor = lastId;
+                batch = repository.findCredentialedAfterId(
+                        cursor, PageRequest.of(0, ROTATION_BATCH_SIZE));
+                if (batch.isEmpty()) {
+                    break;
                 }
-            }
-        } while (batch.size() == ROTATION_BATCH_SIZE);
+                lastId = batch.getLast().getId();
+
+                List<PersonalToolServer> needsRotation = batch.stream()
+                        .filter(s -> credentialCipher.needsRotation(s.getAuthCredential()))
+                        .toList();
+
+                if (!needsRotation.isEmpty()) {
+                    try {
+                        if (txTemplate != null) {
+                            txTemplate.executeWithoutResult(status -> rotateBatch(needsRotation));
+                        } else {
+                            rotateBatch(needsRotation);
+                        }
+                    } catch (Exception e) {
+                        log.warn("Credential rotation batch failed at cursor={}, skipping batch", cursor, e);
+                    }
+                }
+            } while (batch.size() == ROTATION_BATCH_SIZE);
+        } catch (Exception e) {
+            log.error("Credential rotation aborted", e);
+        }
     }
 
     private void rotateBatch(List<PersonalToolServer> servers) {

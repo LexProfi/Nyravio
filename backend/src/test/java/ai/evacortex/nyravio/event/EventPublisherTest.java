@@ -72,9 +72,9 @@ class EventPublisherTest {
 
             verify(router, times(3)).route(eq(TENANT), captor.capture());
             List<RealtimeEvent> events = captor.getAllValues();
-            assertThat(events.get(0).id()).isEqualTo(1);
-            assertThat(events.get(1).id()).isEqualTo(2);
-            assertThat(events.get(2).id()).isEqualTo(3);
+            assertThat(events.get(0).id()).isPositive();
+            assertThat(events.get(1).id()).isEqualTo(events.get(0).id() + 1);
+            assertThat(events.get(2).id()).isEqualTo(events.get(1).id() + 1);
         }
 
         @Test
@@ -87,9 +87,12 @@ class EventPublisherTest {
 
             verify(router, times(3)).route(any(), captor.capture());
             List<RealtimeEvent> events = captor.getAllValues();
-            assertThat(events.get(0).id()).isEqualTo(1);
-            assertThat(events.get(1).id()).isEqualTo(1);
-            assertThat(events.get(2).id()).isEqualTo(2);
+            long t1First = events.get(0).id();
+            long t2First = events.get(1).id();
+            long t1Second = events.get(2).id();
+            assertThat(t1First).isPositive();
+            assertThat(t2First).isPositive();
+            assertThat(t1Second).isEqualTo(t1First + 1);
         }
 
         @Test
@@ -138,10 +141,12 @@ class EventPublisherTest {
             publisher.publish(TENANT, "e2", Map.of(), EventTarget.broadcast());
             publisher.publish(TENANT, "e3", Map.of(), EventTarget.broadcast());
 
+            long firstId = routedEvents.get(0).id();
+
             Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast().onBackpressureBuffer();
             ConnectionEntry connection = new ConnectionEntry("c1", TENANT, "u1", sink);
 
-            publisher.replay(TENANT, 1, connection);
+            publisher.replay(TENANT, firstId, connection);
 
             verify(router, times(2)).deliverDirect(eq(connection), any());
         }
@@ -172,10 +177,12 @@ class EventPublisherTest {
                 publisher.publish(TENANT, "e" + i, Map.of(), EventTarget.broadcast());
             }
 
+            long thirdId = routedEvents.get(2).id();
+
             Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast().onBackpressureBuffer();
             ConnectionEntry connection = new ConnectionEntry("c1", TENANT, "u1", sink);
 
-            publisher.replay(TENANT, 3, connection);
+            publisher.replay(TENANT, thirdId, connection);
 
             verify(router, times(2)).deliverDirect(eq(connection), any());
         }

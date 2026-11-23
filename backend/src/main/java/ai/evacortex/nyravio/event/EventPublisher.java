@@ -163,7 +163,8 @@ public class EventPublisher {
     }
 
     private long nextId(String tenantId) {
-        return idGenerators.computeIfAbsent(tenantId, k -> new AtomicLong(0))
+        return idGenerators.computeIfAbsent(tenantId,
+                        k -> new AtomicLong(System.currentTimeMillis()))
                 .incrementAndGet();
     }
 

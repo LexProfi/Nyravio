@@ -260,7 +260,11 @@ public class McpClientCache {
                 }
             }
             for (CacheKey key : keysToEvict) {
-                closeEntry(key);
+                try {
+                    closeEntry(key);
+                } catch (Exception e) {
+                    log.warn("Failed to close idle MCP client {}", key, e);
+                }
             }
         } finally {
             capacityLock.unlock();
