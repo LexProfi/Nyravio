@@ -29,7 +29,8 @@ public record KnowledgeRetrievalProperties(
         double minRelevance,
         int timeoutSeconds,
         int invocationCap,
-        String attributionTemplate
+        String attributionTemplate,
+        int maxAccessibleCorpora
 ) {
 
     static final KnowledgeRetrievalMode DEFAULT_MODE = KnowledgeRetrievalMode.AUTOMATIC;
@@ -38,6 +39,7 @@ public record KnowledgeRetrievalProperties(
     static final int DEFAULT_TIMEOUT_SECONDS = 3;
     static final int DEFAULT_INVOCATION_CAP = 3;
     static final String DEFAULT_ATTRIBUTION_TEMPLATE = "From \"%s\" [%s]: %s";
+    static final int DEFAULT_MAX_ACCESSIBLE_CORPORA = 500;
 
     public KnowledgeRetrievalProperties {
         if (mode == null) {
@@ -57,6 +59,9 @@ public record KnowledgeRetrievalProperties(
         }
         if (attributionTemplate == null || attributionTemplate.isBlank()) {
             attributionTemplate = DEFAULT_ATTRIBUTION_TEMPLATE;
+        }
+        if (maxAccessibleCorpora <= 0) {
+            maxAccessibleCorpora = DEFAULT_MAX_ACCESSIBLE_CORPORA;
         }
     }
 }

@@ -52,7 +52,6 @@ public class VectorSearchService {
     private static final Logger log = LoggerFactory.getLogger(VectorSearchService.class);
 
     static final int MAX_RESULTS_CAP = 50;
-    static final int MAX_ACCESSIBLE_CORPORA = 500;
 
     private static final ExecutorService SEARCH_EXECUTOR =
             Executors.newVirtualThreadPerTaskExecutor();
@@ -263,14 +262,14 @@ public class VectorSearchService {
         // Tenant-shared corpora (enabled) — always included
         addCorporaWithTruncationWarning(
                 corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                        tenantId, CorpusScope.TENANT_SHARED, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA)),
+                        tenantId, CorpusScope.TENANT_SHARED, PageRequest.of(0, retrievalProperties.maxAccessibleCorpora())),
                 ids, corpora, tenantId, "TENANT_SHARED");
 
         if (projectId != null) {
             // Project scope: project-private, EXCLUDE user-private
             addCorporaWithTruncationWarning(
                     corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                            tenantId, projectId, CorpusScope.PROJECT_PRIVATE, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA)),
+                            tenantId, projectId, CorpusScope.PROJECT_PRIVATE, PageRequest.of(0, retrievalProperties.maxAccessibleCorpora())),
                     ids, corpora, tenantId, "PROJECT_PRIVATE");
 
             // Cross-scope bindings: batch-load to avoid N+1
@@ -309,7 +308,7 @@ public class VectorSearchService {
             // Global scope: user-private
             addCorporaWithTruncationWarning(
                     corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                            tenantId, userId, CorpusScope.USER_PRIVATE, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA)),
+                            tenantId, userId, CorpusScope.USER_PRIVATE, PageRequest.of(0, retrievalProperties.maxAccessibleCorpora())),
                     ids, corpora, tenantId, "USER_PRIVATE");
         }
 
@@ -322,9 +321,9 @@ public class VectorSearchService {
                                                    String tenantId,
                                                    String scope) {
         page.forEach(c -> { if (ids.add(c.getId())) corpora.add(c); });
-        if (page.getNumberOfElements() >= MAX_ACCESSIBLE_CORPORA) {
+        if (page.getNumberOfElements() >= retrievalProperties.maxAccessibleCorpora()) {
             log.warn("Corpus limit reached ({}) for tenant={} scope={}; some corpora excluded from search",
-                    MAX_ACCESSIBLE_CORPORA, tenantId, scope);
+                    retrievalProperties.maxAccessibleCorpora(), tenantId, scope);
         }
     }
 

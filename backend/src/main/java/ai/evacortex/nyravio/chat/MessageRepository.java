@@ -28,10 +28,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 public interface MessageRepository extends JpaRepository<ChatMessage, String> {
 
-    Page<ChatMessage> findAllByThreadIdOrderByCreatedAtAsc(String threadId, Pageable pageable);
-
-    Page<ChatMessage> findAllByThreadIdOrderByCreatedAtDesc(String threadId, Pageable pageable);
-
     /** Query the live branch before applying pagination. */
     Page<ChatMessage> findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
             String threadId, Pageable pageable);

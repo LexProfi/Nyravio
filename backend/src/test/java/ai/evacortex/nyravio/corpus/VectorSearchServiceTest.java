@@ -61,7 +61,7 @@ class VectorSearchServiceTest {
                 org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
         org.mockito.Mockito.lenient().when(embeddingAdapter.dimensions()).thenReturn(3);
         KnowledgeRetrievalProperties retrievalProps = new KnowledgeRetrievalProperties(
-                null, 0, -1.0, 0, 0, null);
+                null, 0, -1.0, 0, 0, null, 0);
         service = new VectorSearchService(
                 embeddingAdapterResolver, vectorIndex, corpusRepository,
                 corpusBindingRepository, projectAccessPolicy, fileUploadRepository, retrievalProps);
