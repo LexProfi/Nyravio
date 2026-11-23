@@ -99,6 +99,7 @@ class StreamEventTest {
                 case StreamEvent.TaskStateChange e -> "task_state_change";
                 case StreamEvent.IterationComplete e -> "iteration_complete";
                 case StreamEvent.MemoryEvent e -> "memory";
+                case StreamEvent.AgentParentResolved e -> "agent_parent_resolved";
             };
             assertThat(type).isNotBlank();
         }

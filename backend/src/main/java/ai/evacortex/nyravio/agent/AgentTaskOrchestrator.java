@@ -125,6 +125,9 @@ public class AgentTaskOrchestrator {
                 })
                 .concatWith(Flux.defer(() -> {
                     flushRemainingMessages(messageProducer);
+                    // Publish the last parent ID so the final assistant message
+                    // chains to it without a racy DB query.
+                    String resolvedParent = messageProducer.getLastParentId();
                     FinishReason terminal = terminalFailure.get();
                     if (terminal != null) {
                         String code = switch (terminal) {
@@ -133,18 +136,22 @@ public class AgentTaskOrchestrator {
                             default -> "provider_execution_failed";
                         };
                         taskService.failTask(task, code);
-                        return Flux.just(new StreamEvent.TaskStateChange(
-                                task.getId(), "failed", code, stepCounter.get(),
-                                java.time.Duration.between(executionStart,
-                                        Instant.now()).toMillis()));
+                        return Flux.just(
+                                new StreamEvent.AgentParentResolved(resolvedParent),
+                                new StreamEvent.TaskStateChange(
+                                        task.getId(), "failed", code, stepCounter.get(),
+                                        java.time.Duration.between(executionStart,
+                                                Instant.now()).toMillis()));
                     }
                     taskService.completeTask(task);
                     long totalDuration = Instant.now().toEpochMilli()
                             - executionStart.toEpochMilli();
-                    return Flux.just(new StreamEvent.TaskStateChange(
-                            task.getId(), "completed",
-                            "natural_completion",
-                            stepCounter.get(), totalDuration));
+                    return Flux.just(
+                            new StreamEvent.AgentParentResolved(resolvedParent),
+                            new StreamEvent.TaskStateChange(
+                                    task.getId(), "completed",
+                                    "natural_completion",
+                                    stepCounter.get(), totalDuration));
                 }))
                 .doOnCancel(() -> {
                     flushRemainingMessages(messageProducer);

@@ -206,8 +206,11 @@ public class CompletionController {
         }
 
         Flux<ServerSentEvent<String>> dataEvents = events
-                .map(event -> sseData(serializer.serialize(
-                        event, completionId, body.model(), createdAt)))
+                .mapNotNull(event -> {
+                    String json = serializer.serialize(
+                            event, completionId, body.model(), createdAt);
+                    return json != null ? sseData(json) : null;
+                })
                 .concatWith(Mono.just(sseData("[DONE]")))
                 .onErrorResume(e -> {
                     log.warn("Completion stream interrupted [correlationId={}]",

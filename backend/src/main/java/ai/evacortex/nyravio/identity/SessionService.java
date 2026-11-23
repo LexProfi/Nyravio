@@ -119,16 +119,47 @@ public class SessionService {
     }
 
     /**
-     * Atomic CAS token rotation: only succeeds if the session's current
-     * refresh JTI matches the expected value and the session has not expired.
-     * Returns the number of updated rows (0 or 1). Zero means the session
-     * was already rotated by a concurrent request, deleted, or expired.
+     * Atomic CAS token rotation with full revocation of old tokens.
+     *
+     * <p>Captures the old access JTI before the CAS update, then atomically
+     * rotates the session's token pair. On success, revokes both the old
+     * refresh and old access JTIs so that neither can be reused. This closes
+     * the previous gap where old access tokens survived a refresh rotation
+     * and remained valid until natural expiry.
+     *
+     * @return 0 if the session was already rotated, deleted, or expired; 1 on success
      */
     @Transactional
     public int rotateSessionTokens(String oldRefreshJti, String newRefreshJti,
-                                   String newAccessJti, String tenantId) {
-        return sessionRepository.rotateTokens(
+                                   String newAccessJti, String tenantId,
+                                   String userId, Instant oldRefreshExpiresAt) {
+        // Capture old access JTI before CAS overwrites it
+        String oldAccessJti = sessionRepository
+                .findByRefreshTokenJtiAndTenantId(oldRefreshJti, tenantId)
+                .map(Session::getAccessTokenJti)
+                .orElse(null);
+
+        int rotated = sessionRepository.rotateTokens(
                 oldRefreshJti, newRefreshJti, newAccessJti, tenantId, Instant.now());
+        if (rotated == 0) {
+            return 0;
+        }
+
+        // Revoke old refresh token
+        revocationRepository.save(new TokenRevocation(
+                oldRefreshJti, userId, tenantId, oldRefreshExpiresAt));
+
+        // Revoke old access token to close the token-reuse window.
+        // Use accessTokenSeconds as a conservative upper bound for expiry
+        // since the token was issued in the past.
+        if (oldAccessJti != null) {
+            revocationRepository.save(new TokenRevocation(
+                    oldAccessJti, userId, tenantId,
+                    Instant.now().plusSeconds(properties.accessTokenSeconds())));
+        }
+
+        invalidateCacheAfterCommit();
+        return rotated;
     }
 
     @Transactional

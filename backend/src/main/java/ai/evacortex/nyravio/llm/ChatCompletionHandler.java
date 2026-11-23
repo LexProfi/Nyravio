@@ -202,11 +202,13 @@ public class ChatCompletionHandler {
                                 lastParentId = persistToolIterations(toolCollector,
                                         chatId, tenantId, ownerId, modelId, lastParentId);
                             } else {
-                                // The last message in the thread is the most recent
-                                // tool-result saved by AgentTaskMessageProducer.
-                                lastParentId = messageRepository
-                                        .findFirstByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(chatId)
-                                        .map(ChatMessage::getId).orElse(preparedUserMessageId);
+                                // Use the in-band parent ID published by
+                                // AgentTaskOrchestrator after flushing intermediate
+                                // messages. Falls back to preparedUserMessageId if the
+                                // agent produced no intermediate messages.
+                                String agentParent = accumulator.getAgentLastParentId();
+                                lastParentId = agentParent != null
+                                        ? agentParent : preparedUserMessageId;
                             }
                             String messageId = persistAssistantMessage(
                                     accumulator, chatId, tenantId,

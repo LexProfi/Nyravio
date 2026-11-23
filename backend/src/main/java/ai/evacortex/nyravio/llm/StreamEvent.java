@@ -66,6 +66,11 @@ public sealed interface StreamEvent {
 
     record IterationComplete(int iteration) implements StreamEvent {}
 
+    /** Emitted by AgentTaskOrchestrator after flushing intermediate messages,
+     *  carrying the last persisted message ID so the final assistant message
+     *  can chain to it without a racy DB query. */
+    record AgentParentResolved(String lastParentId) implements StreamEvent {}
+
     record MemoryEvent(MemoryEventType type, int count,
                        String summary) implements StreamEvent {
         public enum MemoryEventType { RECALLED, STORED }

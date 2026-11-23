@@ -49,6 +49,8 @@ public final class ResponseAccumulator {
             }
             case StreamEvent.TaskStarted started ->
                     this.agentTaskId = started.taskId();
+            case StreamEvent.AgentParentResolved resolved ->
+                    this.agentLastParentId = resolved.lastParentId();
             default -> {}
         }
     }
@@ -123,11 +125,6 @@ public final class ResponseAccumulator {
 
     public String getAgentTaskId() {
         return agentTaskId;
-    }
-
-    /** Set by AgentTaskOrchestrator after flushing intermediate messages. */
-    public void setAgentLastParentId(String parentId) {
-        this.agentLastParentId = parentId;
     }
 
     /** Returns the last parent ID from agent intermediate messages, or null. */

@@ -145,6 +145,8 @@ class AgentTaskOrchestratorTest {
                         assertThat(event).isInstanceOf(StreamEvent.ContentDelta.class))
                 .assertNext(event ->
                         assertThat(event).isInstanceOf(StreamEvent.FinishEvent.class))
+                .assertNext(event ->
+                        assertThat(event).isInstanceOf(StreamEvent.AgentParentResolved.class))
                 .assertNext(event -> {
                     assertThat(event).isInstanceOf(StreamEvent.TaskStateChange.class);
                     StreamEvent.TaskStateChange tsc = (StreamEvent.TaskStateChange) event;
@@ -177,7 +179,7 @@ class AgentTaskOrchestratorTest {
                         new StreamEvent.FinishEvent(FinishReason.STOP, null)));
 
         StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
-                .expectNextCount(4)
+                .expectNextCount(5)
                 .verifyComplete();
 
         ToolLoopLimits limits = limitsCaptor.getValue();
@@ -201,7 +203,7 @@ class AgentTaskOrchestratorTest {
                         new StreamEvent.FinishEvent(FinishReason.STOP, null)));
 
         StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
-                .expectNextCount(4)
+                .expectNextCount(5)
                 .verifyComplete();
 
         verify(taskService, never()).recordStep(
@@ -225,6 +227,7 @@ class AgentTaskOrchestratorTest {
                 .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.ToolResultEvent.class))
                 .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.ContentDelta.class))
                 .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.FinishEvent.class))
+                .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.AgentParentResolved.class))
                 .assertNext(e -> {
                     assertThat(e).isInstanceOf(StreamEvent.TaskStateChange.class);
                     StreamEvent.TaskStateChange tsc = (StreamEvent.TaskStateChange) e;
@@ -272,6 +275,7 @@ class AgentTaskOrchestratorTest {
 
         StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
                 .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.TaskStarted.class))
+                .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.AgentParentResolved.class))
                 .assertNext(e -> {
                     assertThat(e).isInstanceOf(StreamEvent.TaskStateChange.class);
                     StreamEvent.TaskStateChange tsc = (StreamEvent.TaskStateChange) e;
@@ -293,7 +297,7 @@ class AgentTaskOrchestratorTest {
                         new StreamEvent.FinishEvent(FinishReason.STOP, null)));
 
         StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
-                .expectNextCount(5)
+                .expectNextCount(6)
                 .verifyComplete();
 
         verify(taskService, never()).recordStep(
@@ -317,7 +321,7 @@ class AgentTaskOrchestratorTest {
                         new StreamEvent.FinishEvent(FinishReason.STOP, null)));
 
         StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
-                .expectNextCount(8)
+                .expectNextCount(9)
                 .verifyComplete();
 
         ArgumentCaptor<MessageRole> roleCaptor =
@@ -371,7 +375,7 @@ class AgentTaskOrchestratorTest {
                         new StreamEvent.FinishEvent(FinishReason.STOP, null)));
 
         StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
-                .expectNextCount(3)
+                .expectNextCount(4)
                 .verifyComplete();
 
         ChatCompletionRequest captured = requestCaptor.getValue();
@@ -484,6 +488,8 @@ class AgentTaskOrchestratorTest {
                 .assertNext(e -> assertThat(e)
                         .isInstanceOf(StreamEvent.FinishEvent.class))
                 .assertNext(e -> assertThat(e)
+                        .isInstanceOf(StreamEvent.AgentParentResolved.class))
+                .assertNext(e -> assertThat(e)
                         .isInstanceOf(
                                 StreamEvent.TaskStateChange.class))
                 .verifyComplete();
@@ -512,7 +518,7 @@ class AgentTaskOrchestratorTest {
 
         StepVerifier.create(orchestrator.execute(
                         request, route, adapter, context, dispatchFn))
-                .expectNextCount(4)
+                .expectNextCount(5)
                 .verifyComplete();
 
         ArgumentCaptor<AgentTaskStep> stepCaptor =
@@ -542,7 +548,7 @@ class AgentTaskOrchestratorTest {
                         new StreamEvent.FinishEvent(FinishReason.STOP, null)));
 
         StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
-                .expectNextCount(6)
+                .expectNextCount(7)
                 .verifyComplete();
 
         verify(taskService, org.mockito.Mockito.times(2))
@@ -560,7 +566,7 @@ class AgentTaskOrchestratorTest {
                         new StreamEvent.FinishEvent(FinishReason.STOP, null)));
 
         StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
-                .expectNextCount(5)
+                .expectNextCount(6)
                 .verifyComplete();
 
         verify(taskService).addTokenUsage(eq(task), eq(100), eq(50));
@@ -581,6 +587,8 @@ class AgentTaskOrchestratorTest {
                         .isInstanceOf(StreamEvent.TaskStarted.class))
                 .assertNext(event -> assertThat(event)
                         .isInstanceOf(StreamEvent.FinishEvent.class))
+                .assertNext(event -> assertThat(event)
+                        .isInstanceOf(StreamEvent.AgentParentResolved.class))
                 .assertNext(event -> {
                     assertThat(event).isInstanceOf(StreamEvent.TaskStateChange.class);
                     var state = (StreamEvent.TaskStateChange) event;

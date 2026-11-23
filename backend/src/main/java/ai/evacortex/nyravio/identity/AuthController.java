@@ -316,18 +316,15 @@ public class AuthController {
 
         TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(), user.getRole());
 
-        // Atomic CAS: only succeeds if the session's current refresh JTI
-        // matches the presented token. Prevents concurrent double-refresh
-        // and replay of already-rotated tokens.
+        // Atomic CAS rotation + revocation of both old refresh and old access
+        // tokens. Closes the gap where old access tokens survived rotation.
         int rotated = sessionService.rotateSessionTokens(
-                claims.jti(), tokens.refreshJti(), tokens.accessJti(), user.getTenantId());
+                claims.jti(), tokens.refreshJti(), tokens.accessJti(),
+                user.getTenantId(), user.getId(), claims.expiresAt());
         if (rotated == 0) {
             log.debug("Refresh rejected: session not found or already rotated (jti={})", claims.jti());
             return unauthorized();
         }
-
-        revocationRepository.save(new TokenRevocation(
-                claims.jti(), user.getId(), user.getTenantId(), claims.expiresAt()));
 
         LoginResponse response = new LoginResponse(
                 tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),

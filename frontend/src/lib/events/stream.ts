@@ -14,6 +14,7 @@
  */
 
 import { getAuthHeaders, attemptRefresh } from '#lib/api/client.ts';
+import { authService } from '#lib/auth/service.svelte.ts';
 import type { RealtimeEvent } from './types.ts';
 
 const EVENT_STREAM_URL = '/api/events/stream';
@@ -113,11 +114,14 @@ async function doConnect(
 	}
 
 	if (response.status === 401 && !isRetry) {
+		const preRefreshSignal = authService.getSessionSignal();
 		const refreshed = await attemptRefresh();
-		if (refreshed) {
+		if (refreshed && !preRefreshSignal.aborted) {
 			return doConnect(lastEventId, handlers, signal, true);
 		}
-		handlers.onDisconnected('unauthorized');
+		if (!preRefreshSignal.aborted) {
+			handlers.onDisconnected('unauthorized');
+		}
 		return null;
 	}
 
