@@ -24,6 +24,7 @@ import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ai.evacortex.nyravio.agent.AgentTaskService;
 import ai.evacortex.nyravio.artifact.ArtifactDetectionOperator;
 import ai.evacortex.nyravio.artifact.ArtifactService;
 import ai.evacortex.nyravio.chat.ChatMessage;
@@ -749,6 +750,69 @@ class ChatCompletionHandlerTest {
         verify(backgroundTaskService, timeout(2000))
                 .generateFollowUpSuggestions(
                         CHAT_ID, TENANT_ID, OWNER_ID, MODEL_ID);
+    }
+
+    @Test
+    void agentTaskFailedWhenNoFinalAssistantMessagePersisted() {
+        AgentTaskService agentTaskService =
+                org.mockito.Mockito.mock(AgentTaskService.class);
+        handler.configureAgentTaskService(agentTaskService);
+
+        // Agent mode: TaskStarted but no content — persistAssistantMessage
+        // returns null, so task must NOT reach COMPLETED.
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                MODEL_ID,
+                List.of(new MessageEntry(LlmRole.USER, "Do something", null, null)),
+                true, null, null, null, null, null, null, null,
+                Map.of(ChatCompletionHandler.CHAT_ID_KEY, CHAT_ID,
+                        "nyravio.prepared_user_persisted", "true"));
+
+        // Stream emits TaskStarted (sets agentTaskId) but no ContentDelta
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.TaskStarted("task-99", "running", "inline"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        StepVerifier.create(handler.wrapWithPersistence(
+                        source, request, TENANT_ID, OWNER_ID))
+                .expectNextCount(2)
+                .verifyComplete();
+
+        // completeTaskById must NOT have been called
+        verify(agentTaskService, never()).completeTaskById(any());
+        // failTaskById must have been called because no content was persisted
+        verify(agentTaskService, org.mockito.Mockito.timeout(2000))
+                .failTaskById(eq("task-99"),
+                        eq("No final assistant message persisted"));
+    }
+
+    @Test
+    void agentTaskCompletedWhenFinalAssistantMessagePersisted() {
+        AgentTaskService agentTaskService =
+                org.mockito.Mockito.mock(AgentTaskService.class);
+        handler.configureAgentTaskService(agentTaskService);
+        stubAssistantMessageCreationWithMetadata();
+
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                MODEL_ID,
+                List.of(new MessageEntry(LlmRole.USER, "Do something", null, null)),
+                true, null, null, null, null, null, null, null,
+                Map.of(ChatCompletionHandler.CHAT_ID_KEY, CHAT_ID,
+                        "nyravio.prepared_user_persisted", "true"));
+
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.TaskStarted("task-100", "running", "inline"),
+                new StreamEvent.ContentDelta("Here are the results"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        StepVerifier.create(handler.wrapWithPersistence(
+                        source, request, TENANT_ID, OWNER_ID))
+                .expectNextCount(3)
+                .verifyComplete();
+
+        // completeTaskById must have been called because content was persisted
+        verify(agentTaskService, org.mockito.Mockito.timeout(2000))
+                .completeTaskById(eq("task-100"));
+        verify(agentTaskService, never()).failTaskById(any(), any());
     }
 
     private ChatCompletionRequest requestWithChatId(String userContent) {

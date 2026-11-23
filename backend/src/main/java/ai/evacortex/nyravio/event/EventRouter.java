@@ -131,7 +131,7 @@ public class EventRouter {
 
     ServerSentEvent<String> toSse(RealtimeEvent event) {
         return ServerSentEvent.<String>builder()
-                .id(String.valueOf(event.id()))
+                .id(event.sseId())
                 .event(event.type())
                 .data(serializePayload(event))
                 .build();
@@ -140,7 +140,7 @@ public class EventRouter {
     private String serializePayload(RealtimeEvent event) {
         try {
             Map<String, Object> envelope = Map.of(
-                    "id", event.id(),
+                    "id", event.sseId(),
                     "type", event.type(),
                     "timestamp", event.timestamp().toString(),
                     "payload", event.payload() != null ? event.payload() : Map.of());

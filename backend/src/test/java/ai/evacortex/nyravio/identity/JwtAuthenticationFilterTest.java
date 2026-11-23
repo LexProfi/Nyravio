@@ -54,6 +54,9 @@ class JwtAuthenticationFilterTest {
     @Autowired
     private TokenRevocationCacheService revocationCache;
 
+    @Autowired
+    private SecurityEpochCacheService epochCache;
+
     private MockMvc mockMvc;
 
     @BeforeEach
@@ -98,7 +101,7 @@ class JwtAuthenticationFilterTest {
                 passwordService.hash("testSecure1"), Role.USER);
         userRepository.save(user);
 
-        TokenPair tokens = tokenService.issueTokens(user.getId(), "test-tenant", Role.USER);
+        TokenPair tokens = tokenService.issueTokens(user.getId(), "test-tenant", Role.USER, 0);
 
         mockMvc.perform(get("/api/some-protected-resource")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokens.accessToken()))
@@ -111,7 +114,7 @@ class JwtAuthenticationFilterTest {
                 passwordService.hash("testSecure1"), Role.USER);
         userRepository.save(user);
 
-        TokenPair tokens = tokenService.issueTokens(user.getId(), "test-tenant", Role.USER);
+        TokenPair tokens = tokenService.issueTokens(user.getId(), "test-tenant", Role.USER, 0);
 
         mockMvc.perform(get("/api/some-protected-resource")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokens.refreshToken()))
@@ -124,7 +127,7 @@ class JwtAuthenticationFilterTest {
                 passwordService.hash("testSecure1"), Role.USER);
         userRepository.save(user);
 
-        TokenPair tokens = tokenService.issueTokens(user.getId(), "test-tenant", Role.USER);
+        TokenPair tokens = tokenService.issueTokens(user.getId(), "test-tenant", Role.USER, 0);
         TokenClaims claims = tokenService.validate(tokens.accessToken());
 
         revocationRepository.save(new TokenRevocation(
@@ -134,5 +137,39 @@ class JwtAuthenticationFilterTest {
         mockMvc.perform(get("/api/some-protected-resource")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokens.accessToken()))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void staleSecurityEpochTokenIsRejected() throws Exception {
+        User user = new User("test-tenant", "epoch@example.com", "EpochUser",
+                passwordService.hash("testSecure1"), Role.USER);
+        userRepository.save(user);
+
+        TokenPair tokens = tokenService.issueTokens(user.getId(), "test-tenant", Role.USER, 0);
+
+        // Increment the security epoch — simulates password change or admin disable
+        userRepository.incrementSecurityEpoch(user.getId());
+        epochCache.evict(user.getId());
+
+        mockMvc.perform(get("/api/some-protected-resource")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokens.accessToken()))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void currentSecurityEpochTokenIsAccepted() throws Exception {
+        User user = new User("test-tenant", "epoch-ok@example.com", "EpochOk",
+                passwordService.hash("testSecure1"), Role.USER);
+        userRepository.save(user);
+
+        userRepository.incrementSecurityEpoch(user.getId());
+        epochCache.evict(user.getId());
+
+        // Issue token with the CURRENT epoch (1)
+        TokenPair tokens = tokenService.issueTokens(user.getId(), "test-tenant", Role.USER, 1);
+
+        mockMvc.perform(get("/api/some-protected-resource")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokens.accessToken()))
+                .andExpect(status().isNotFound());
     }
 }

@@ -169,7 +169,7 @@ public class AuthController {
             throw new MfaEnrollmentRequiredException();
         }
 
-        TokenPair tokens = tokenService.issueTokens(user.getId(), tenantId, user.getRole());
+        TokenPair tokens = tokenService.issueTokens(user.getId(), tenantId, user.getRole(), user.getSecurityEpoch());
         Instant sessionExpiry = Instant.now().plusSeconds(identityProperties.refreshTokenSeconds());
         sessionService.createSession(user.getId(), tenantId, tokens.refreshJti(), tokens.accessJti(),
                 httpRequest.getHeader("User-Agent"), sourceAddress, sessionExpiry);
@@ -247,7 +247,7 @@ public class AuthController {
         user.setLastActive(Instant.now());
         userRepository.save(user);
 
-        TokenPair tokens = tokenService.issueTokens(user.getId(), claims.tenantId(), user.getRole());
+        TokenPair tokens = tokenService.issueTokens(user.getId(), claims.tenantId(), user.getRole(), user.getSecurityEpoch());
         Instant sessionExpiry = Instant.now().plusSeconds(identityProperties.refreshTokenSeconds());
         String userAgent = httpRequest.getHeader("User-Agent");
         sessionService.createSession(user.getId(), claims.tenantId(), tokens.refreshJti(), tokens.accessJti(),
@@ -314,7 +314,7 @@ public class AuthController {
             return unauthorized();
         }
 
-        TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(), user.getRole());
+        TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(), user.getRole(), user.getSecurityEpoch());
 
         // Atomic CAS rotation + revocation of both old refresh and old access
         // tokens. Closes the gap where old access tokens survived rotation.

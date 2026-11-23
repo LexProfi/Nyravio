@@ -218,7 +218,7 @@ public class OidcService {
 
             User user = jitService.provisionOrMatch(email, displayName, state.getTenantId(), provider);
 
-            TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(), user.getRole());
+            TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(), user.getRole(), user.getSecurityEpoch());
             Instant sessionExpiry = Instant.now().plusSeconds(identityProperties.refreshTokenSeconds());
             sessionService.createSession(user.getId(), user.getTenantId(),
                     tokens.refreshJti(), tokens.accessJti(), null, sourceAddress, sessionExpiry);

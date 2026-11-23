@@ -152,7 +152,7 @@ public class SetupController {
         completedFlag.setUpdatedAt(now);
         adminConfigRepository.save(completedFlag);
 
-        TokenPair tokens = tokenService.issueTokens(user.getId(), tenantId, user.getRole());
+        TokenPair tokens = tokenService.issueTokens(user.getId(), tenantId, user.getRole(), user.getSecurityEpoch());
         LoginResponse response = new LoginResponse(
                 tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
                 user.getId(), user.getDisplayName(), user.getRole().name(),

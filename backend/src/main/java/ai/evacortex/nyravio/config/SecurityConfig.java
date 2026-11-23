@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.config;
 import ai.evacortex.nyravio.identity.ApiKeyAuthenticationFilter;
 import ai.evacortex.nyravio.identity.ApiKeyService;
 import ai.evacortex.nyravio.identity.JwtAuthenticationFilter;
+import ai.evacortex.nyravio.identity.SecurityEpochCacheService;
 import ai.evacortex.nyravio.identity.TokenRevocationCacheService;
 import ai.evacortex.nyravio.identity.TokenService;
 import jakarta.servlet.http.HttpServletResponse;
@@ -39,15 +40,18 @@ public class SecurityConfig {
 
     private final TokenService tokenService;
     private final TokenRevocationCacheService revocationCache;
+    private final SecurityEpochCacheService epochCache;
     private final ApiKeyService apiKeyService;
     private final SecurityHeaderProperties headerProperties;
 
     public SecurityConfig(TokenService tokenService,
                           TokenRevocationCacheService revocationCache,
+                          SecurityEpochCacheService epochCache,
                           ApiKeyService apiKeyService,
                           SecurityHeaderProperties headerProperties) {
         this.tokenService = tokenService;
         this.revocationCache = revocationCache;
+        this.epochCache = epochCache;
         this.apiKeyService = apiKeyService;
         this.headerProperties = headerProperties;
     }
@@ -84,7 +88,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/favicon.ico").permitAll()
                         .anyRequest().authenticated())
                 .addFilterBefore(
-                        new JwtAuthenticationFilter(tokenService, revocationCache),
+                        new JwtAuthenticationFilter(tokenService, revocationCache, epochCache),
                         UsernamePasswordAuthenticationFilter.class)
                 .addFilterAfter(
                         new ApiKeyAuthenticationFilter(apiKeyService),

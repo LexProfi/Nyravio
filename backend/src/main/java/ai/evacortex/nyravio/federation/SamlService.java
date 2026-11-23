@@ -215,7 +215,7 @@ public class SamlService {
 
         String sessionIndex = state.getNonce();
 
-        TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(), user.getRole());
+        TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(), user.getRole(), user.getSecurityEpoch());
         Instant sessionExpiry = Instant.now().plusSeconds(identityProperties.refreshTokenSeconds());
         sessionService.createSession(user.getId(), user.getTenantId(),
                 tokens.refreshJti(), tokens.accessJti(), null, sourceAddress, sessionExpiry);

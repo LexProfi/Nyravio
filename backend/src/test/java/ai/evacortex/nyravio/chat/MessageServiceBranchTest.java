@@ -17,15 +17,22 @@ package ai.evacortex.nyravio.chat;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.search.MessageEmbeddingService;
+import java.time.Instant;
+import java.util.Collections;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.data.domain.PageRequest;
 
 class MessageServiceBranchTest {
 
@@ -220,5 +227,163 @@ class MessageServiceBranchTest {
                 "thread", answer.getId(), "  "))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Patched content cannot be empty");
+    }
+
+    // ---- activateBranch tests (DEF-006) ----
+
+    /**
+     * Builds a message with explicit parentMessageId and returns it.
+     * The createdAt uses a slight offset so truncation ordering is deterministic.
+     */
+    private static ChatMessage msg(String threadId, String tenantId,
+                                   MessageRole role, String content, String parentId) {
+        ChatMessage m = new ChatMessage(threadId, tenantId, role, content, "text/plain");
+        m.setParentMessageId(parentId);
+        return m;
+    }
+
+    private MessageService buildServiceForBranch(MessageRepository repo, ThreadService threads) {
+        ChatTurnRequestRepository turns = mock(ChatTurnRequestRepository.class);
+        when(turns.findFirstByThreadIdAndStatusOrderByCreatedAtDesc(anyString(), anyString()))
+                .thenReturn(Optional.empty());
+        MessageService svc = new MessageService(repo, mock(MessageVersionRepository.class),
+                threads, mock(ChatProperties.class), mock(AuditService.class),
+                mock(MessageEmbeddingService.class));
+        svc.configureTurnRequests(turns);
+        return svc;
+    }
+
+    @Test
+    void activateBranchReconstructsFullAncestorChain() {
+        // Tree: A → B1 → C1
+        //       A → B2 → C2
+        // Activate C1 → chain must be [A, B1, C1]
+        MessageRepository repo = mock(MessageRepository.class);
+        ThreadService threads = mock(ThreadService.class);
+        ChatThread thread = new ChatThread("tenant", "owner", "test", null, null, null);
+        when(threads.lockThreadForOwner("thread", "tenant", "owner")).thenReturn(thread);
+
+        ChatMessage a = msg("thread", "tenant", MessageRole.USER, "root", null);
+        ChatMessage b1 = msg("thread", "tenant", MessageRole.ASSISTANT, "B1", a.getId());
+        ChatMessage c1 = msg("thread", "tenant", MessageRole.USER, "C1", b1.getId());
+
+        when(repo.findByIdAndThreadId(c1.getId(), "thread")).thenReturn(Optional.of(c1));
+        when(repo.findByIdAndThreadId(b1.getId(), "thread")).thenReturn(Optional.of(b1));
+        when(repo.findByIdAndThreadId(a.getId(), "thread")).thenReturn(Optional.of(a));
+
+        // No descendants beyond C1
+        when(repo.findChildrenPreferringActive(eq("thread"), eq(c1.getId()), any(PageRequest.class)))
+                .thenReturn(Collections.emptyList());
+
+        MessageService service = buildServiceForBranch(repo, threads);
+        service.activateBranch("tenant", "owner", "thread", c1.getId());
+
+        // Verify untruncateMessages was called with all three IDs (ancestor walk is bottom-up)
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<String>> chainCaptor = ArgumentCaptor.forClass(List.class);
+        verify(repo).untruncateMessages(eq("thread"), chainCaptor.capture());
+        List<String> chain = chainCaptor.getValue();
+        assertThat(chain).containsExactlyInAnyOrder(a.getId(), b1.getId(), c1.getId());
+
+        // Verify active head is set to the last element (leaf)
+        assertThat(thread.getActiveHeadMessageId()).isEqualTo(c1.getId());
+    }
+
+    @Test
+    void activateBranchWithDescendantsIncludesThem() {
+        // Tree: A → B → C → D
+        // Activate B → chain must be [A, B, C, D]
+        MessageRepository repo = mock(MessageRepository.class);
+        ThreadService threads = mock(ThreadService.class);
+        ChatThread thread = new ChatThread("tenant", "owner", "test", null, null, null);
+        when(threads.lockThreadForOwner("thread", "tenant", "owner")).thenReturn(thread);
+
+        ChatMessage a = msg("thread", "tenant", MessageRole.USER, "root", null);
+        ChatMessage b = msg("thread", "tenant", MessageRole.ASSISTANT, "B", a.getId());
+        ChatMessage c = msg("thread", "tenant", MessageRole.USER, "C", b.getId());
+        ChatMessage d = msg("thread", "tenant", MessageRole.ASSISTANT, "D", c.getId());
+
+        when(repo.findByIdAndThreadId(b.getId(), "thread")).thenReturn(Optional.of(b));
+        when(repo.findByIdAndThreadId(a.getId(), "thread")).thenReturn(Optional.of(a));
+        when(repo.findChildrenPreferringActive(eq("thread"), eq(b.getId()), any(PageRequest.class)))
+                .thenReturn(List.of(c));
+        when(repo.findChildrenPreferringActive(eq("thread"), eq(c.getId()), any(PageRequest.class)))
+                .thenReturn(List.of(d));
+        when(repo.findChildrenPreferringActive(eq("thread"), eq(d.getId()), any(PageRequest.class)))
+                .thenReturn(Collections.emptyList());
+
+        MessageService service = buildServiceForBranch(repo, threads);
+        service.activateBranch("tenant", "owner", "thread", b.getId());
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<String>> chainCaptor = ArgumentCaptor.forClass(List.class);
+        verify(repo).untruncateMessages(eq("thread"), chainCaptor.capture());
+        assertThat(chainCaptor.getValue())
+                .containsExactlyInAnyOrder(a.getId(), b.getId(), c.getId(), d.getId());
+        assertThat(thread.getActiveHeadMessageId()).isEqualTo(d.getId());
+    }
+
+    @Test
+    void activateBranchOnRootMessageTruncatesFromEpoch() {
+        // Switching to a root-level alternative: should truncate from EPOCH
+        MessageRepository repo = mock(MessageRepository.class);
+        ThreadService threads = mock(ThreadService.class);
+        ChatThread thread = new ChatThread("tenant", "owner", "test", null, null, null);
+        when(threads.lockThreadForOwner("thread", "tenant", "owner")).thenReturn(thread);
+
+        ChatMessage root = msg("thread", "tenant", MessageRole.USER, "alt root", null);
+        when(repo.findByIdAndThreadId(root.getId(), "thread")).thenReturn(Optional.of(root));
+        when(repo.findChildrenPreferringActive(eq("thread"), eq(root.getId()), any(PageRequest.class)))
+                .thenReturn(Collections.emptyList());
+
+        MessageService service = buildServiceForBranch(repo, threads);
+        service.activateBranch("tenant", "owner", "thread", root.getId());
+
+        verify(repo).truncateMessagesAfter("thread", Instant.EPOCH, "");
+        verify(repo).untruncateMessages(eq("thread"), eq(List.of(root.getId())));
+        assertThat(thread.getActiveHeadMessageId()).isEqualTo(root.getId());
+    }
+
+    @Test
+    void activateBranchTruncatesFromBranchPointParent() {
+        MessageRepository repo = mock(MessageRepository.class);
+        ThreadService threads = mock(ThreadService.class);
+        ChatThread thread = new ChatThread("tenant", "owner", "test", null, null, null);
+        when(threads.lockThreadForOwner("thread", "tenant", "owner")).thenReturn(thread);
+
+        ChatMessage parent = msg("thread", "tenant", MessageRole.USER, "parent", null);
+        ChatMessage sibling = msg("thread", "tenant", MessageRole.ASSISTANT, "sibling", parent.getId());
+
+        when(repo.findByIdAndThreadId(sibling.getId(), "thread")).thenReturn(Optional.of(sibling));
+        when(repo.findByIdAndThreadId(parent.getId(), "thread")).thenReturn(Optional.of(parent));
+        when(repo.findChildrenPreferringActive(eq("thread"), eq(sibling.getId()), any(PageRequest.class)))
+                .thenReturn(Collections.emptyList());
+
+        MessageService service = buildServiceForBranch(repo, threads);
+        service.activateBranch("tenant", "owner", "thread", sibling.getId());
+
+        verify(repo).truncateMessagesAfter("thread", parent.getCreatedAt(), parent.getId());
+    }
+
+    @Test
+    void activateBranchRejectsConcurrentTurn() {
+        MessageRepository repo = mock(MessageRepository.class);
+        ThreadService threads = mock(ThreadService.class);
+        when(threads.lockThreadForOwner("thread", "tenant", "owner"))
+                .thenReturn(new ChatThread("tenant", "owner", "test", null, null, null));
+
+        ChatTurnRequestRepository turns = mock(ChatTurnRequestRepository.class);
+        when(turns.findFirstByThreadIdAndStatusOrderByCreatedAtDesc("thread", "IN_PROGRESS"))
+                .thenReturn(Optional.of(new ChatTurnRequest(
+                        java.util.UUID.randomUUID().toString(), "thread", "tenant", "owner")));
+        MessageService service = new MessageService(repo, mock(MessageVersionRepository.class),
+                threads, mock(ChatProperties.class), mock(AuditService.class),
+                mock(MessageEmbeddingService.class));
+        service.configureTurnRequests(turns);
+
+        assertThatThrownBy(() -> service.activateBranch("tenant", "owner", "thread", "any-id"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("generating");
+        verify(repo, never()).untruncateMessages(anyString(), any());
     }
 }

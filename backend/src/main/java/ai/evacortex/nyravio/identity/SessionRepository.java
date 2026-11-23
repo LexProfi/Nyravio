@@ -93,30 +93,26 @@ public interface SessionRepository extends JpaRepository<Session, String> {
 
     /**
      * Bulk-create revocation records for ALL access and refresh JTIs belonging
-     * to sessions of the specified user/tenant. Uses standard SQL MERGE to
+     * to sessions of the specified user/tenant. Uses INSERT ... ON CONFLICT to
      * make the operation idempotent: existing revocation records are skipped,
-     * preventing PK violations when concurrent revocations race.
+     * preventing unique violations when concurrent revocations race.
      */
     @Modifying
     @Transactional
-    @Query(value = "MERGE INTO token_revocations t "
-            + "USING (SELECT s.access_token_jti AS jti, s.user_id, s.tenant_id, s.expires_at "
-            + "       FROM sessions s WHERE s.user_id = :userId AND s.tenant_id = :tenantId) src "
-            + "ON t.jti = src.jti "
-            + "WHEN NOT MATCHED THEN INSERT (jti, user_id, tenant_id, expires_at, created_at) "
-            + "VALUES (src.jti, src.user_id, src.tenant_id, src.expires_at, NOW())",
+    @Query(value = "INSERT INTO token_revocations (jti, user_id, tenant_id, expires_at, created_at) "
+            + "SELECT s.access_token_jti, s.user_id, s.tenant_id, s.expires_at, NOW() "
+            + "FROM sessions s WHERE s.user_id = :userId AND s.tenant_id = :tenantId "
+            + "ON CONFLICT (jti) DO NOTHING",
             nativeQuery = true)
     int bulkRevokeAccessTokens(@Param("userId") String userId,
                                @Param("tenantId") String tenantId);
 
     @Modifying
     @Transactional
-    @Query(value = "MERGE INTO token_revocations t "
-            + "USING (SELECT s.refresh_token_jti AS jti, s.user_id, s.tenant_id, s.expires_at "
-            + "       FROM sessions s WHERE s.user_id = :userId AND s.tenant_id = :tenantId) src "
-            + "ON t.jti = src.jti "
-            + "WHEN NOT MATCHED THEN INSERT (jti, user_id, tenant_id, expires_at, created_at) "
-            + "VALUES (src.jti, src.user_id, src.tenant_id, src.expires_at, NOW())",
+    @Query(value = "INSERT INTO token_revocations (jti, user_id, tenant_id, expires_at, created_at) "
+            + "SELECT s.refresh_token_jti, s.user_id, s.tenant_id, s.expires_at, NOW() "
+            + "FROM sessions s WHERE s.user_id = :userId AND s.tenant_id = :tenantId "
+            + "ON CONFLICT (jti) DO NOTHING",
             nativeQuery = true)
     int bulkRevokeRefreshTokens(@Param("userId") String userId,
                                 @Param("tenantId") String tenantId);
@@ -131,13 +127,11 @@ public interface SessionRepository extends JpaRepository<Session, String> {
      */
     @Modifying
     @Transactional
-    @Query(value = "MERGE INTO token_revocations t "
-            + "USING (SELECT s.access_token_jti AS jti, s.user_id, s.tenant_id, s.expires_at "
-            + "       FROM sessions s WHERE s.user_id = :userId AND s.tenant_id = :tenantId "
-            + "       AND s.id <> :excludeId) src "
-            + "ON t.jti = src.jti "
-            + "WHEN NOT MATCHED THEN INSERT (jti, user_id, tenant_id, expires_at, created_at) "
-            + "VALUES (src.jti, src.user_id, src.tenant_id, src.expires_at, NOW())",
+    @Query(value = "INSERT INTO token_revocations (jti, user_id, tenant_id, expires_at, created_at) "
+            + "SELECT s.access_token_jti, s.user_id, s.tenant_id, s.expires_at, NOW() "
+            + "FROM sessions s WHERE s.user_id = :userId AND s.tenant_id = :tenantId "
+            + "AND s.id <> :excludeId "
+            + "ON CONFLICT (jti) DO NOTHING",
             nativeQuery = true)
     int bulkRevokeAccessTokensExcluding(@Param("userId") String userId,
                                         @Param("tenantId") String tenantId,
@@ -145,13 +139,11 @@ public interface SessionRepository extends JpaRepository<Session, String> {
 
     @Modifying
     @Transactional
-    @Query(value = "MERGE INTO token_revocations t "
-            + "USING (SELECT s.refresh_token_jti AS jti, s.user_id, s.tenant_id, s.expires_at "
-            + "       FROM sessions s WHERE s.user_id = :userId AND s.tenant_id = :tenantId "
-            + "       AND s.id <> :excludeId) src "
-            + "ON t.jti = src.jti "
-            + "WHEN NOT MATCHED THEN INSERT (jti, user_id, tenant_id, expires_at, created_at) "
-            + "VALUES (src.jti, src.user_id, src.tenant_id, src.expires_at, NOW())",
+    @Query(value = "INSERT INTO token_revocations (jti, user_id, tenant_id, expires_at, created_at) "
+            + "SELECT s.refresh_token_jti, s.user_id, s.tenant_id, s.expires_at, NOW() "
+            + "FROM sessions s WHERE s.user_id = :userId AND s.tenant_id = :tenantId "
+            + "AND s.id <> :excludeId "
+            + "ON CONFLICT (jti) DO NOTHING",
             nativeQuery = true)
     int bulkRevokeRefreshTokensExcluding(@Param("userId") String userId,
                                          @Param("tenantId") String tenantId,

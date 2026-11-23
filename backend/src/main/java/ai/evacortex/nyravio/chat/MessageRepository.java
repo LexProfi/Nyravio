@@ -140,7 +140,7 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
                        t.title,
                        t.project_id,
                        t.updated_at,
-                       1 - (m.embedding <=> cast(:queryVector AS vector)) AS similarity
+                       1 - (m.embedding::vector <=> cast(:queryVector AS vector)) AS similarity
                 FROM chat_messages m
                 JOIN chat_threads t ON t.id = m.thread_id
                 WHERE m.tenant_id = :tenantId
@@ -150,7 +150,7 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
                   AND m.truncated = false
                   AND t.archived = false
                   AND (:projectId IS NULL OR t.project_id = :projectId)
-                ORDER BY t.id, m.embedding <=> cast(:queryVector AS vector)
+                ORDER BY t.id, m.embedding::vector <=> cast(:queryVector AS vector)
             ) sub
             ORDER BY similarity DESC
             LIMIT :maxResults

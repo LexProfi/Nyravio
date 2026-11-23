@@ -229,12 +229,21 @@ public class AgentTaskService {
         return task;
     }
 
+    /**
+     * Atomically cancels a task from any active state. Uses a conditional
+     * UPDATE to prevent overwriting a concurrent terminal transition.
+     * Returns the task (possibly stale if cancel lost the race).
+     */
     @Transactional
     public AgentTask cancelTask(AgentTask task, String reason) {
-        task.setState(TaskState.CANCELLED);
-        task.setCancellationReason(reason);
-        task.setCompletedAt(Instant.now());
-        AgentTask saved = taskRepository.save(task);
+        Instant now = Instant.now();
+        int rows = taskRepository.cancelFromActive(
+                task.getId(), ACTIVE_STATES, truncate(reason, 2000), now);
+        if (rows == 0) {
+            log.info("cancelTask CAS lost (id={}, currentState={})",
+                    task.getId(), task.getState());
+            return task;
+        }
 
         auditService.record(AuditEntry.builder(task.getTenantId(),
                         AuditAction.AGENT_TASK_CANCELLED, AuditResourceType.AGENT_TASK)
@@ -243,15 +252,16 @@ public class AgentTaskService {
                 .details("{\"reason\":\"" + escapeJson(truncate(reason, 200)) + "\"}")
                 .build());
 
-        publishTaskEvent(saved, "agent.task.state_changed");
-        log.info("Agent task cancelled (id={}, reason={})", saved.getId(),
+        publishStateChangeEvent(task.getTenantId(), task.getOwnerId(),
+                task.getId(), TaskState.CANCELLED.name(), reason);
+        log.info("Agent task cancelled (id={}, reason={})", task.getId(),
                 truncate(reason, 100));
-        return saved;
+        return task;
     }
 
     /**
-     * Attempts an atomic cancel via conditional UPDATE. Returns {@code true}
-     * if the task was still in an active state and was transitioned.
+     * Attempts an atomic cancel via conditional UPDATE across all active
+     * states. Returns {@code true} if the task was transitioned.
      */
     @Transactional
     public boolean tryCancelTask(String taskId, String tenantId, String ownerId, String reason) {
@@ -262,13 +272,10 @@ public class AgentTaskService {
             return false;
         }
 
-        boolean transitioned = transitionState(taskId, task.getState(), TaskState.CANCELLED);
-        if (transitioned) {
-            task.setState(TaskState.CANCELLED);
-            task.setCancellationReason(truncate(reason, 2000));
-            task.setCompletedAt(Instant.now());
-            taskRepository.save(task);
-
+        Instant now = Instant.now();
+        int rows = taskRepository.cancelFromActive(
+                taskId, ACTIVE_STATES, truncate(reason, 2000), now);
+        if (rows > 0) {
             auditService.record(AuditEntry.builder(tenantId,
                             AuditAction.AGENT_TASK_CANCELLED, AuditResourceType.AGENT_TASK)
                     .actorId(ownerId)
@@ -280,8 +287,9 @@ public class AgentTaskService {
                     TaskState.CANCELLED.name(), reason);
             log.info("Agent task cancelled via API (id={}, reason={})", taskId,
                     truncate(reason, 100));
+            return true;
         }
-        return transitioned;
+        return false;
     }
 
     // ---- Counter updates ----

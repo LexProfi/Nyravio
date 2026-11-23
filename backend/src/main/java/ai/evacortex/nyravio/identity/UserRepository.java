@@ -18,6 +18,9 @@ import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.transaction.annotation.Transactional;
 
 public interface UserRepository extends JpaRepository<User, String> {
 
@@ -32,4 +35,12 @@ public interface UserRepository extends JpaRepository<User, String> {
     Page<User> findAllByTenantId(String tenantId, Pageable pageable);
 
     long countByTenantIdAndRole(String tenantId, Role role);
+
+    @Query("SELECT u.securityEpoch FROM User u WHERE u.id = :userId")
+    Optional<Long> findSecurityEpochById(String userId);
+
+    @Modifying
+    @Transactional
+    @Query("UPDATE User u SET u.securityEpoch = u.securityEpoch + 1 WHERE u.id = :userId")
+    int incrementSecurityEpoch(String userId);
 }

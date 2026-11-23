@@ -46,6 +46,7 @@ class AccountDataEndpointTest {
     @Mock private FileUploadService fileUploadService;
     @Mock private UserPreferencesService preferencesService;
     @Mock private SessionService sessionService;
+    @Mock private SecurityEpochCacheService epochCache;
 
     private ProfileController controller;
 
@@ -53,7 +54,7 @@ class AccountDataEndpointTest {
     void setUp() {
         controller = new ProfileController(
                 userRepository, passwordService, lockoutService,
-                auditService, fileUploadService, preferencesService, sessionService);
+                auditService, fileUploadService, preferencesService, sessionService, epochCache);
     }
 
     @Test

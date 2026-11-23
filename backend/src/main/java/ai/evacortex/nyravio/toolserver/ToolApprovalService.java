@@ -132,8 +132,27 @@ public class ToolApprovalService {
                 request.personal(), request.connectionFingerprint());
 
         if (durable != null) {
-            durable.create(approvalId, enriched,
-                    Instant.now().plusSeconds(APPROVAL_TIMEOUT_SECONDS));
+            try {
+                durable.create(approvalId, enriched,
+                        Instant.now().plusSeconds(APPROVAL_TIMEOUT_SECONDS));
+            } catch (Exception e) {
+                pending.remove(approvalId);
+                pendingCount.decrementAndGet();
+                throw e;
+            }
+            // Belt-and-suspenders: if the durable layer silently drops the
+            // row (purge, partition, etc.) and synchronizeDecisions() never
+            // sees a resolved state, the in-memory slot would leak forever.
+            // The orTimeout here ensures the future still completes and the
+            // whenComplete handler reclaims the slot.
+            future.orTimeout(APPROVAL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    .whenComplete((decision, ex) -> {
+                        if (ex != null) {
+                            if (pending.remove(approvalId) != null) {
+                                pendingCount.decrementAndGet();
+                            }
+                        }
+                    });
         }
         pending.put(approvalId, new PendingApproval(
                 future, enriched, Instant.now()));
@@ -357,6 +376,25 @@ public class ToolApprovalService {
     void cleanupExpired() {
         if (durable != null) {
             synchronizeDecisions();
+            // Belt-and-suspenders: sweep any in-memory entries whose
+            // creation time has passed APPROVAL_TIMEOUT_SECONDS + 60 s.
+            // This reclaims slots whose orTimeout fired but whose
+            // whenComplete callback lost the race, or entries that were
+            // inserted just before a future durable.create() exception
+            // handler could remove them.
+            Instant durableCutoff = Instant.now().minusSeconds(
+                    APPROVAL_TIMEOUT_SECONDS + 60);
+            pending.entrySet().removeIf(entry -> {
+                PendingApproval approval = entry.getValue();
+                if (approval.createdAt().isBefore(durableCutoff)) {
+                    pendingCount.decrementAndGet();
+                    approval.future().complete(ApprovalDecision.REJECTED);
+                    log.info("Stale durable approval cleaned up: "
+                            + "approvalId={}", entry.getKey());
+                    return true;
+                }
+                return false;
+            });
             return;
         }
         Instant cutoff = Instant.now().minusSeconds(

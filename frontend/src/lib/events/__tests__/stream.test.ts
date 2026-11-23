@@ -14,7 +14,22 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { parseSseFrames, type StreamHandlers } from '../stream';
+import { parseSseFrames, connectEventStream, type StreamHandlers } from '../stream';
+
+// Module-level session controller used by the authService mock below.
+// Each test that needs a fresh session signal should reassign sessionAc.
+let sessionAc = new AbortController();
+
+vi.mock('#lib/auth/service.svelte.ts', () => ({
+	authService: {
+		getSessionSignal: vi.fn(() => sessionAc.signal)
+	}
+}));
+
+vi.mock('#lib/api/client.ts', () => ({
+	getAuthHeaders: vi.fn(() => ({ 'X-Requested-With': 'Nyravio' })),
+	attemptRefresh: vi.fn(() => Promise.resolve(false))
+}));
 
 function makeHandlers(): StreamHandlers & {
 	events: Array<{ type: string; payload: Record<string, unknown> }>;
@@ -156,7 +171,7 @@ describe('connectEventStream', () => {
 	let fetchMock: ReturnType<typeof vi.fn>;
 
 	beforeEach(() => {
-		vi.resetModules();
+		sessionAc = new AbortController();
 		fetchMock = vi.fn();
 		vi.stubGlobal('fetch', fetchMock);
 		vi.stubGlobal('localStorage', {
@@ -198,7 +213,6 @@ describe('connectEventStream', () => {
 			'id: 1\nevent: thread.title_updated\ndata: {"id":1,"type":"thread.title_updated","timestamp":"2026-01-01T00:00:00Z","payload":{"threadId":"t1","title":"Test"}}\n\n';
 		fetchMock.mockResolvedValue(makeOkResponse([sseData]));
 
-		const { connectEventStream } = await import('../stream');
 		const handlers = makeHandlers();
 		const ac = new AbortController();
 
@@ -213,7 +227,6 @@ describe('connectEventStream', () => {
 		const sseData = 'event: system.connected\ndata: {"payload":{"connectionId":"conn-1"}}\n\n';
 		fetchMock.mockResolvedValue(makeOkResponse([sseData]));
 
-		const { connectEventStream } = await import('../stream');
 		const handlers = makeHandlers();
 		const ac = new AbortController();
 
@@ -227,7 +240,6 @@ describe('connectEventStream', () => {
 		const sseData = 'event: system.gap\ndata: {}\n\n';
 		fetchMock.mockResolvedValue(makeOkResponse([sseData]));
 
-		const { connectEventStream } = await import('../stream');
 		const handlers = makeHandlers();
 		const ac = new AbortController();
 
@@ -240,7 +252,6 @@ describe('connectEventStream', () => {
 		const sseData = 'event: system.shutting_down\ndata: {}\n\n';
 		fetchMock.mockResolvedValue(makeOkResponse([sseData]));
 
-		const { connectEventStream } = await import('../stream');
 		const handlers = makeHandlers();
 		const ac = new AbortController();
 
@@ -253,7 +264,6 @@ describe('connectEventStream', () => {
 		const sseData = ': heartbeat\n\n';
 		fetchMock.mockResolvedValue(makeOkResponse([sseData]));
 
-		const { connectEventStream } = await import('../stream');
 		const handlers = makeHandlers();
 		const ac = new AbortController();
 
@@ -265,7 +275,6 @@ describe('connectEventStream', () => {
 	it('calls onDisconnected on network error', async () => {
 		fetchMock.mockRejectedValue(new Error('Network failure'));
 
-		const { connectEventStream } = await import('../stream');
 		const handlers = makeHandlers();
 		const ac = new AbortController();
 
@@ -277,7 +286,6 @@ describe('connectEventStream', () => {
 	it('calls onDisconnected closed when stream ends', async () => {
 		fetchMock.mockResolvedValue(makeOkResponse([]));
 
-		const { connectEventStream } = await import('../stream');
 		const handlers = makeHandlers();
 		const ac = new AbortController();
 
@@ -289,7 +297,6 @@ describe('connectEventStream', () => {
 	it('sends Last-Event-ID header when provided', async () => {
 		fetchMock.mockResolvedValue(makeOkResponse([]));
 
-		const { connectEventStream } = await import('../stream');
 		const handlers = makeHandlers();
 		const ac = new AbortController();
 
@@ -302,7 +309,6 @@ describe('connectEventStream', () => {
 	it('does not send Last-Event-ID when null', async () => {
 		fetchMock.mockResolvedValue(makeOkResponse([]));
 
-		const { connectEventStream } = await import('../stream');
 		const handlers = makeHandlers();
 		const ac = new AbortController();
 
@@ -315,7 +321,6 @@ describe('connectEventStream', () => {
 	it('returns silently when signal is already aborted', async () => {
 		fetchMock.mockRejectedValue(new DOMException('Aborted', 'AbortError'));
 
-		const { connectEventStream } = await import('../stream');
 		const handlers = makeHandlers();
 		const ac = new AbortController();
 		ac.abort();
@@ -333,7 +338,6 @@ describe('connectEventStream', () => {
 			headers: new Headers()
 		} as unknown as Response);
 
-		const { connectEventStream } = await import('../stream');
 		const handlers = makeHandlers();
 		const ac = new AbortController();
 
@@ -350,12 +354,60 @@ describe('connectEventStream', () => {
 			headers: new Headers()
 		} as unknown as Response);
 
-		const { connectEventStream } = await import('../stream');
 		const handlers = makeHandlers();
 		const ac = new AbortController();
 
 		await connectEventStream(null, handlers, ac.signal);
 
 		expect(handlers.disconnections).toEqual(['closed']);
+	});
+
+	it('aborts fetch when session signal fires before connection (DEF-012)', async () => {
+		// Session signal is already aborted before the fetch resolves.
+		sessionAc.abort();
+		fetchMock.mockRejectedValue(new DOMException('Aborted', 'AbortError'));
+
+		const handlers = makeHandlers();
+		const ac = new AbortController();
+
+		await connectEventStream(null, handlers, ac.signal);
+
+		// combinedSignal is aborted (via session), so no disconnect callback fired.
+		expect(handlers.disconnections).toHaveLength(0);
+		// Fetch was called with an already-aborted signal.
+		const fetchSignal: AbortSignal = fetchMock.mock.calls[0][1].signal;
+		expect(fetchSignal.aborted).toBe(true);
+	});
+
+	it('tears down stream silently when session signal fires mid-stream (DEF-012)', async () => {
+		// Provide a stream body that never closes on its own; the session abort
+		// is what should terminate the read loop.
+		let streamController!: ReadableStreamDefaultController<Uint8Array>;
+		const neverEndingBody = new ReadableStream<Uint8Array>({
+			start(c) {
+				streamController = c;
+			}
+		});
+		fetchMock.mockResolvedValue({
+			ok: true,
+			status: 200,
+			body: neverEndingBody,
+			headers: new Headers({ 'content-type': 'text/event-stream' })
+		} as unknown as Response);
+
+		const handlers = makeHandlers();
+		const ac = new AbortController();
+
+		// Start the stream, then abort the session signal after one tick.
+		const streamPromise = connectEventStream(null, handlers, ac.signal);
+		// Abort the session (simulates logout / user switch).
+		sessionAc.abort();
+		// Close the underlying stream to unblock the reader after abort.
+		streamController.close();
+
+		await streamPromise;
+
+		// Session abort should suppress the onDisconnected callback.
+		expect(handlers.disconnections).toHaveLength(0);
 	});
 });

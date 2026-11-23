@@ -120,7 +120,7 @@ class EventStreamControllerTest {
         @Test
         void replaysOnLastEventId() {
             authenticateRequest();
-            request.addHeader("Last-Event-ID", "42");
+            request.addHeader("Last-Event-ID", "9999:42");
 
             Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast().onBackpressureBuffer();
             ConnectionEntry entry = new ConnectionEntry("c1", TENANT, USER, sink);
@@ -128,13 +128,13 @@ class EventStreamControllerTest {
 
             controller.stream(request);
 
-            verify(publisher).replay(TENANT, 42L, entry);
+            verify(publisher).replay(TENANT, "9999:42", entry);
         }
 
         @Test
-        void ignoresInvalidLastEventId() {
+        void passesCompositeIdToPublisher() {
             authenticateRequest();
-            request.addHeader("Last-Event-ID", "not-a-number");
+            request.addHeader("Last-Event-ID", "not-valid-but-parsed-by-publisher");
 
             Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast().onBackpressureBuffer();
             ConnectionEntry entry = new ConnectionEntry("c1", TENANT, USER, sink);
@@ -142,7 +142,8 @@ class EventStreamControllerTest {
 
             controller.stream(request);
 
-            verify(publisher, never()).replay(any(), any(long.class), any());
+            // Controller now passes the raw string to publisher for parsing
+            verify(publisher).replay(eq(TENANT), eq("not-valid-but-parsed-by-publisher"), eq(entry));
         }
 
         @Test
@@ -156,7 +157,7 @@ class EventStreamControllerTest {
 
             controller.stream(request);
 
-            verify(publisher, never()).replay(any(), any(long.class), any());
+            verify(publisher, never()).replay(any(), any(String.class), any());
         }
     }
 

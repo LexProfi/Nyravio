@@ -65,8 +65,11 @@ class EventRouterTest {
         router = new EventRouter(registry, projectRepository, projectMemberRepository, mapper, props);
     }
 
+    private static final long GEN = 5000L;
+
     private RealtimeEvent event(long id, EventTarget target) {
-        return new RealtimeEvent(id, "test.event", Instant.now(), Map.of("key", "value"), target);
+        return new RealtimeEvent(id, GEN + ":" + id, "test.event", Instant.now(),
+                Map.of("key", "value"), target);
     }
 
     @Nested
@@ -83,14 +86,14 @@ class EventRouterTest {
 
             StepVerifier.create(sink1.asFlux().take(1))
                     .assertNext(sse -> {
-                        assertThat(sse.id()).isEqualTo("1");
+                        assertThat(sse.id()).isEqualTo(GEN + ":1");
                         assertThat(sse.event()).isEqualTo("test.event");
                         assertThat(sse.data()).contains("\"key\"");
                     })
                     .verifyComplete();
 
             StepVerifier.create(sink2.asFlux().take(1))
-                    .assertNext(sse -> assertThat(sse.id()).isEqualTo("1"))
+                    .assertNext(sse -> assertThat(sse.id()).isEqualTo(GEN + ":1"))
                     .verifyComplete();
         }
 
@@ -259,21 +262,22 @@ class EventRouterTest {
 
         @Test
         void producesCorrectSseFormat() {
-            RealtimeEvent re = new RealtimeEvent(42, "test.type", Instant.parse("2026-01-01T00:00:00Z"),
+            RealtimeEvent re = new RealtimeEvent(42, GEN + ":42", "test.type",
+                    Instant.parse("2026-01-01T00:00:00Z"),
                     Map.of("status", "ok"), EventTarget.broadcast());
 
             ServerSentEvent<String> sse = router.toSse(re);
 
-            assertThat(sse.id()).isEqualTo("42");
+            assertThat(sse.id()).isEqualTo(GEN + ":42");
             assertThat(sse.event()).isEqualTo("test.type");
-            assertThat(sse.data()).contains("\"id\":42");
+            assertThat(sse.data()).contains("\"id\":\"" + GEN + ":42\"");
             assertThat(sse.data()).contains("\"type\":\"test.type\"");
             assertThat(sse.data()).contains("\"status\":\"ok\"");
         }
 
         @Test
         void handlesNullPayload() {
-            RealtimeEvent re = new RealtimeEvent(1, "test.type", Instant.now(),
+            RealtimeEvent re = new RealtimeEvent(1, GEN + ":1", "test.type", Instant.now(),
                     null, EventTarget.broadcast());
 
             ServerSentEvent<String> sse = router.toSse(re);

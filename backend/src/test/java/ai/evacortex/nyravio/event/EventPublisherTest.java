@@ -42,6 +42,7 @@ import tools.jackson.databind.json.JsonMapper;
 class EventPublisherTest {
 
     private static final String TENANT = "t1";
+    private static final long GENERATION = 9999L;
 
     @Mock
     private EventRouter router;
@@ -56,14 +57,14 @@ class EventPublisherTest {
         RealtimeEventProperties props = new RealtimeEventProperties(
                 true, 30, 50, 60, 100, 10, 100, 500);
         ObjectMapper objectMapper = JsonMapper.builder().build();
-        publisher = new EventPublisher(router, connectionRegistry, props, objectMapper);
+        publisher = new EventPublisher(router, connectionRegistry, props, objectMapper, GENERATION);
     }
 
     @Nested
     class Publish {
 
         @Test
-        void assignsMonotonicIds() {
+        void assignsMonotonicSequenceIds() {
             ArgumentCaptor<RealtimeEvent> captor = ArgumentCaptor.forClass(RealtimeEvent.class);
 
             publisher.publish(TENANT, "test.event", Map.of(), EventTarget.broadcast());
@@ -72,9 +73,20 @@ class EventPublisherTest {
 
             verify(router, times(3)).route(eq(TENANT), captor.capture());
             List<RealtimeEvent> events = captor.getAllValues();
-            assertThat(events.get(0).id()).isPositive();
-            assertThat(events.get(1).id()).isEqualTo(events.get(0).id() + 1);
-            assertThat(events.get(2).id()).isEqualTo(events.get(1).id() + 1);
+            assertThat(events.get(0).sequenceId()).isPositive();
+            assertThat(events.get(1).sequenceId()).isEqualTo(events.get(0).sequenceId() + 1);
+            assertThat(events.get(2).sequenceId()).isEqualTo(events.get(1).sequenceId() + 1);
+        }
+
+        @Test
+        void producesCompositeSseIds() {
+            ArgumentCaptor<RealtimeEvent> captor = ArgumentCaptor.forClass(RealtimeEvent.class);
+
+            publisher.publish(TENANT, "test.event", Map.of(), EventTarget.broadcast());
+
+            verify(router).route(eq(TENANT), captor.capture());
+            RealtimeEvent event = captor.getValue();
+            assertThat(event.sseId()).isEqualTo(GENERATION + ":" + event.sequenceId());
         }
 
         @Test
@@ -87,9 +99,9 @@ class EventPublisherTest {
 
             verify(router, times(3)).route(any(), captor.capture());
             List<RealtimeEvent> events = captor.getAllValues();
-            long t1First = events.get(0).id();
-            long t2First = events.get(1).id();
-            long t1Second = events.get(2).id();
+            long t1First = events.get(0).sequenceId();
+            long t2First = events.get(1).sequenceId();
+            long t1Second = events.get(2).sequenceId();
             assertThat(t1First).isPositive();
             assertThat(t2First).isPositive();
             assertThat(t1Second).isEqualTo(t1First + 1);
@@ -141,12 +153,12 @@ class EventPublisherTest {
             publisher.publish(TENANT, "e2", Map.of(), EventTarget.broadcast());
             publisher.publish(TENANT, "e3", Map.of(), EventTarget.broadcast());
 
-            long firstId = routedEvents.get(0).id();
+            String firstSseId = routedEvents.get(0).sseId();
 
             Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast().onBackpressureBuffer();
             ConnectionEntry connection = new ConnectionEntry("c1", TENANT, "u1", sink);
 
-            publisher.replay(TENANT, firstId, connection);
+            publisher.replay(TENANT, firstSseId, connection);
 
             verify(router, times(2)).deliverDirect(eq(connection), any());
         }
@@ -156,7 +168,37 @@ class EventPublisherTest {
             Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast().onBackpressureBuffer();
             ConnectionEntry connection = new ConnectionEntry("c1", TENANT, "u1", sink);
 
-            publisher.replay(TENANT, 999, connection);
+            publisher.replay(TENANT, GENERATION + ":999", connection);
+
+            verify(router).deliverDirect(eq(connection), any());
+            verify(router, never()).route(any(), any());
+        }
+
+        @Test
+        void sendsGapWhenGenerationMismatches() {
+            List<RealtimeEvent> routedEvents = new ArrayList<>();
+            doAnswer(inv -> {
+                routedEvents.add(inv.getArgument(1));
+                return null;
+            }).when(router).route(any(), any());
+
+            publisher.publish(TENANT, "e1", Map.of(), EventTarget.broadcast());
+
+            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast().onBackpressureBuffer();
+            ConnectionEntry connection = new ConnectionEntry("c1", TENANT, "u1", sink);
+
+            // Use a different generation (simulating post-restart reconnect)
+            publisher.replay(TENANT, "1234:1", connection);
+
+            verify(router).deliverDirect(eq(connection), any());
+        }
+
+        @Test
+        void sendsGapWhenCompositeIdInvalid() {
+            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast().onBackpressureBuffer();
+            ConnectionEntry connection = new ConnectionEntry("c1", TENANT, "u1", sink);
+
+            publisher.replay(TENANT, "not-valid", connection);
 
             verify(router).deliverDirect(eq(connection), any());
             verify(router, never()).route(any(), any());
@@ -177,12 +219,12 @@ class EventPublisherTest {
                 publisher.publish(TENANT, "e" + i, Map.of(), EventTarget.broadcast());
             }
 
-            long thirdId = routedEvents.get(2).id();
+            String thirdSseId = routedEvents.get(2).sseId();
 
             Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast().onBackpressureBuffer();
             ConnectionEntry connection = new ConnectionEntry("c1", TENANT, "u1", sink);
 
-            publisher.replay(TENANT, thirdId, connection);
+            publisher.replay(TENANT, thirdSseId, connection);
 
             verify(router, times(2)).deliverDirect(eq(connection), any());
         }

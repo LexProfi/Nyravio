@@ -35,7 +35,8 @@ public record IdentityProperties(
         int maxPasswordLength,
         int revocationCacheTtlSeconds,
         int defaultMultiTenantMaxSessions,
-        int authRateLimitWindowSeconds
+        int authRateLimitWindowSeconds,
+        int securityEpochCacheTtlSeconds
 ) {
     public IdentityProperties {
         if (accessTokenSeconds <= 0) accessTokenSeconds = 900;
@@ -67,5 +68,6 @@ public record IdentityProperties(
         if (revocationCacheTtlSeconds <= 0) revocationCacheTtlSeconds = 30;
         if (defaultMultiTenantMaxSessions <= 0) defaultMultiTenantMaxSessions = 10;
         if (authRateLimitWindowSeconds <= 0) authRateLimitWindowSeconds = 60;
+        if (securityEpochCacheTtlSeconds <= 0) securityEpochCacheTtlSeconds = 5;
     }
 }

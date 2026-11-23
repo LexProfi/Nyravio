@@ -44,6 +44,7 @@ public class TokenService {
     private static final String CLAIM_TENANT = "tenant";
     private static final String CLAIM_ROLE = "role";
     private static final String CLAIM_TOKEN_TYPE = "type";
+    private static final String CLAIM_SECURITY_EPOCH = "sep";
     private static final int MIN_SECRET_BYTES = 32;
     private static final String ISSUER = "nyravio";
     private static final String AUDIENCE = "nyravio";
@@ -85,15 +86,15 @@ public class TokenService {
         log.info("Token signing initialized ({})", algorithm.getName());
     }
 
-    public TokenPair issueTokens(String userId, String tenantId, Role role) {
+    public TokenPair issueTokens(String userId, String tenantId, Role role, long securityEpoch) {
         Instant now = Instant.now();
         String accessJti = UUID.randomUUID().toString();
         String refreshJti = UUID.randomUUID().toString();
 
         String accessToken = buildToken(userId, tenantId, role, TokenType.ACCESS,
-                accessJti, now, Duration.ofSeconds(properties.accessTokenSeconds()));
+                accessJti, now, Duration.ofSeconds(properties.accessTokenSeconds()), securityEpoch);
         String refreshToken = buildToken(userId, tenantId, role, TokenType.REFRESH,
-                refreshJti, now, Duration.ofSeconds(properties.refreshTokenSeconds()));
+                refreshJti, now, Duration.ofSeconds(properties.refreshTokenSeconds()), securityEpoch);
 
         return new TokenPair(accessToken, refreshToken, properties.accessTokenSeconds(), accessJti, refreshJti);
     }
@@ -102,7 +103,7 @@ public class TokenService {
         Instant now = Instant.now();
         String jti = UUID.randomUUID().toString();
         return buildToken(userId, tenantId, role, TokenType.PENDING_MFA,
-                jti, now, Duration.ofSeconds(properties.pendingMfaTokenSeconds()));
+                jti, now, Duration.ofSeconds(properties.pendingMfaTokenSeconds()), 0);
     }
 
     public TokenClaims validate(String token) {
@@ -148,7 +149,9 @@ public class TokenService {
 
             Role role = Role.valueOf(roleStr);
             TokenType tokenType = TokenType.valueOf(typeStr);
-            return new TokenClaims(subject, tenantId, role, tokenType, jti, expiration.toInstant());
+            Long epochClaim = claims.getLongClaim(CLAIM_SECURITY_EPOCH);
+            long securityEpoch = epochClaim != null ? epochClaim : 0;
+            return new TokenClaims(subject, tenantId, role, tokenType, jti, expiration.toInstant(), securityEpoch);
         } catch (ParseException | IllegalArgumentException e) {
             log.debug("JWT parse/validation error: {}", e.getMessage());
             return null;
@@ -165,7 +168,7 @@ public class TokenService {
     }
 
     private String buildToken(String userId, String tenantId, Role role, TokenType type,
-                              String jti, Instant issuedAt, Duration lifetime) {
+                              String jti, Instant issuedAt, Duration lifetime, long securityEpoch) {
         try {
             JWTClaimsSet claims = new JWTClaimsSet.Builder()
                     .subject(userId)
@@ -175,6 +178,7 @@ public class TokenService {
                     .claim(CLAIM_TENANT, tenantId)
                     .claim(CLAIM_ROLE, role.name())
                     .claim(CLAIM_TOKEN_TYPE, type.name())
+                    .claim(CLAIM_SECURITY_EPOCH, securityEpoch)
                     .issueTime(Date.from(issuedAt))
                     .expirationTime(Date.from(issuedAt.plus(lifetime)))
                     .build();

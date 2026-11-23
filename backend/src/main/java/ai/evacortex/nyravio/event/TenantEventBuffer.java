@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -28,12 +29,40 @@ public class TenantEventBuffer {
     private final Duration maxAge;
     private final LinkedList<RealtimeEvent> buffer = new LinkedList<>();
     private final ReadWriteLock lock = new ReentrantReadWriteLock();
+    /** Protected by the write lock — only accessed inside addWithId / add. */
+    private long sequenceCounter;
 
     public TenantEventBuffer(int maxCapacity, Duration maxAge) {
         this.maxCapacity = maxCapacity;
         this.maxAge = maxAge;
     }
 
+    /**
+     * Atomically assigns a composite SSE ID and inserts the event into the
+     * buffer. The sequence counter increment and the buffer insertion happen
+     * under a single write-lock acquisition, guaranteeing that buffer order
+     * always matches sequence order (DEF-008 fix).
+     *
+     * @param generation JVM-scoped generation epoch (from {@code EventPublisher})
+     * @return the fully constructed {@link RealtimeEvent} with its assigned IDs
+     */
+    public RealtimeEvent addWithId(String type, Instant timestamp,
+                                   Map<String, Object> payload,
+                                   EventTarget target, long generation) {
+        lock.writeLock().lock();
+        try {
+            long seq = ++sequenceCounter;
+            String sseId = generation + ":" + seq;
+            RealtimeEvent event = new RealtimeEvent(seq, sseId, type, timestamp, payload, target);
+            buffer.addLast(event);
+            evict();
+            return event;
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+
+    /** Add a pre-constructed event (for testing or replaying from external sources). */
     public void add(RealtimeEvent event) {
         lock.writeLock().lock();
         try {
@@ -44,11 +73,11 @@ public class TenantEventBuffer {
         }
     }
 
-    public List<RealtimeEvent> replayAfter(long lastEventId) {
+    public List<RealtimeEvent> replayAfter(long lastSequenceId) {
         lock.readLock().lock();
         try {
             return buffer.stream()
-                    .filter(event -> event.id() > lastEventId)
+                    .filter(event -> event.sequenceId() > lastSequenceId)
                     .toList();
         } finally {
             lock.readLock().unlock();
@@ -56,44 +85,76 @@ public class TenantEventBuffer {
     }
 
     /**
-     * Atomically checks whether {@code lastEventId} is within the buffered
-     * range and, if so, returns all events after it. The contains-check and
-     * the replay happen under a single read-lock acquisition, eliminating
-     * the TOCTOU race where an eviction between separate contains() and
-     * replayAfter() calls could produce incorrect results.
+     * Atomically checks whether the given generation and sequence are within
+     * the buffered range and, if so, returns all events after that point.
+     * <p>
+     * A generation mismatch (e.g. client reconnecting after a JVM restart)
+     * returns {@link Optional#empty()} to trigger a gap/full-refresh,
+     * since sequence numbers from a previous generation are not comparable.
      *
-     * @return {@link Optional#empty()} when the ID falls outside the buffered
-     *         range (gap); otherwise the list of subsequent events (may be empty
-     *         when lastEventId equals the latest buffered ID).
+     * @param generation the generation epoch from the client's last-event-id
+     * @param lastSequenceId the sequence number from the client's last-event-id
+     * @param currentGeneration the current JVM generation epoch
+     * @return {@link Optional#empty()} on gap/generation mismatch; otherwise
+     *         the list of subsequent events (may be empty when caught up).
      */
-    public Optional<List<RealtimeEvent>> replayAfterChecked(long lastEventId) {
+    public Optional<List<RealtimeEvent>> replayAfterChecked(
+            long generation, long lastSequenceId, long currentGeneration) {
         lock.readLock().lock();
         try {
+            if (generation != currentGeneration) {
+                return Optional.empty();
+            }
             if (buffer.isEmpty()) {
                 return Optional.empty();
             }
-            long firstId = buffer.getFirst().id();
-            long lastId = buffer.getLast().id();
-            if (lastEventId < firstId || lastEventId > lastId) {
+            long firstSeq = buffer.getFirst().sequenceId();
+            long lastSeq = buffer.getLast().sequenceId();
+            if (lastSequenceId < firstSeq || lastSequenceId > lastSeq) {
                 return Optional.empty();
             }
             return Optional.of(buffer.stream()
-                    .filter(event -> event.id() > lastEventId)
+                    .filter(event -> event.sequenceId() > lastSequenceId)
                     .toList());
         } finally {
             lock.readLock().unlock();
         }
     }
 
-    public boolean contains(long eventId) {
+    /**
+     * @deprecated Use {@link #replayAfterChecked(long, long, long)} with
+     *             generation-aware composite IDs. Retained only for backward
+     *             compatibility in tests that pre-construct events.
+     */
+    @Deprecated
+    public Optional<List<RealtimeEvent>> replayAfterChecked(long lastSequenceId) {
+        lock.readLock().lock();
+        try {
+            if (buffer.isEmpty()) {
+                return Optional.empty();
+            }
+            long firstSeq = buffer.getFirst().sequenceId();
+            long lastSeq = buffer.getLast().sequenceId();
+            if (lastSequenceId < firstSeq || lastSequenceId > lastSeq) {
+                return Optional.empty();
+            }
+            return Optional.of(buffer.stream()
+                    .filter(event -> event.sequenceId() > lastSequenceId)
+                    .toList());
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
+    public boolean contains(long sequenceId) {
         lock.readLock().lock();
         try {
             if (buffer.isEmpty()) {
                 return false;
             }
-            long firstId = buffer.getFirst().id();
-            long lastId = buffer.getLast().id();
-            return eventId >= firstId && eventId <= lastId;
+            long firstSeq = buffer.getFirst().sequenceId();
+            long lastSeq = buffer.getLast().sequenceId();
+            return sequenceId >= firstSeq && sequenceId <= lastSeq;
         } finally {
             lock.readLock().unlock();
         }

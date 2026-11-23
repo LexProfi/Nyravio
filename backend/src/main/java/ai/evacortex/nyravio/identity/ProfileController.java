@@ -30,6 +30,8 @@ import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -55,6 +57,7 @@ public class ProfileController {
     private final FileUploadService fileUploadService;
     private final UserPreferencesService preferencesService;
     private final SessionService sessionService;
+    private final SecurityEpochCacheService epochCache;
 
     public ProfileController(UserRepository userRepository,
                              PasswordService passwordService,
@@ -62,7 +65,8 @@ public class ProfileController {
                              AuditService auditService,
                              FileUploadService fileUploadService,
                              UserPreferencesService preferencesService,
-                             SessionService sessionService) {
+                             SessionService sessionService,
+                             SecurityEpochCacheService epochCache) {
         this.userRepository = userRepository;
         this.passwordService = passwordService;
         this.lockoutService = lockoutService;
@@ -70,6 +74,7 @@ public class ProfileController {
         this.fileUploadService = fileUploadService;
         this.preferencesService = preferencesService;
         this.sessionService = sessionService;
+        this.epochCache = epochCache;
     }
 
     @GetMapping
@@ -150,6 +155,8 @@ public class ProfileController {
                     .body(java.util.Map.of("message", e.getMessage()));
         }
 
+        userRepository.incrementSecurityEpoch(user.getId());
+        evictEpochCacheAfterCommit(user.getId());
         sessionService.revokeAllForUser(user.getId(), claims.tenantId());
 
         auditService.record(
@@ -292,6 +299,10 @@ public class ProfileController {
         user.setEnabled(false);
         userRepository.save(user);
 
+        userRepository.incrementSecurityEpoch(claims.subject());
+        evictEpochCacheAfterCommit(claims.subject());
+        sessionService.revokeAllForUser(claims.subject(), claims.tenantId());
+
         auditService.record(
                 AuditEntry.builder(claims.tenantId(), AuditAction.DELETED, AuditResourceType.USER)
                         .actorId(claims.subject())
@@ -302,6 +313,15 @@ public class ProfileController {
         return ResponseEntity.ok(Map.of(
                 "message", "Account scheduled for deletion",
                 "gracePeriodDays", 30));
+    }
+
+    private void evictEpochCacheAfterCommit(String userId) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                epochCache.evict(userId);
+            }
+        });
     }
 
     private static TokenClaims requireClaims(HttpServletRequest request) {

@@ -36,11 +36,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final TokenService tokenService;
     private final TokenRevocationCacheService revocationCache;
+    private final SecurityEpochCacheService epochCache;
 
     public JwtAuthenticationFilter(TokenService tokenService,
-                                   TokenRevocationCacheService revocationCache) {
+                                   TokenRevocationCacheService revocationCache,
+                                   SecurityEpochCacheService epochCache) {
         this.tokenService = tokenService;
         this.revocationCache = revocationCache;
+        this.epochCache = epochCache;
     }
 
     @Override
@@ -58,6 +61,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 if (claims != null && claims.tokenType() == TokenType.ACCESS) {
                     if (revocationCache.isRevoked(claims.jti())) {
                         log.debug("Token rejected: revoked (jti={})", claims.jti());
+                    } else if (!epochCache.isEpochCurrent(claims.subject(), claims.securityEpoch())) {
+                        log.debug("Token rejected: stale security epoch (userId={})", claims.subject());
                     } else {
                         var authorities = List.of(new SimpleGrantedAuthority("ROLE_" + claims.role().name()));
                         var auth = new UsernamePasswordAuthenticationToken(claims.subject(), null, authorities);

@@ -75,12 +75,7 @@ public class EventStreamController {
 
         String lastEventId = request.getHeader(LAST_EVENT_ID_HEADER);
         if (lastEventId != null && !lastEventId.isBlank()) {
-            try {
-                long id = Long.parseLong(lastEventId);
-                publisher.replay(claims.tenantId(), id, entry);
-            } catch (NumberFormatException e) {
-                log.debug("Invalid Last-Event-ID header: {}", lastEventId);
-            }
+            publisher.replay(claims.tenantId(), lastEventId.trim(), entry);
         }
 
         Flux<ServerSentEvent<String>> heartbeat = Flux.interval(

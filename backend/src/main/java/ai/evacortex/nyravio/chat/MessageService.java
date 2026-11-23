@@ -425,12 +425,25 @@ public class MessageService {
 
         String parentId = target.getParentMessageId();
 
+        // Walk UP from the target to the root, collecting all ancestor IDs.
+        // Each ancestor's parentMessageId is needed to continue the walk, so
+        // the traversal is inherently sequential; we accumulate the IDs and
+        // issue a single untruncateMessages call with the full set at the end.
+        List<String> ancestors = new ArrayList<>();
+        String ancestorId = parentId;
+        while (ancestorId != null) {
+            ChatMessage ancestor = messageRepository.findByIdAndThreadId(ancestorId, threadId)
+                    .filter(m -> m.getTenantId().equals(tenantId))
+                    .orElseThrow(MessageNotFoundException::new);
+            ancestors.add(ancestor.getId());
+            ancestorId = ancestor.getParentMessageId();
+        }
+
         // Collect the chain: target + latest descendant at each level.
         // Uses a targeted single-row query per level instead of loading all
         // siblings, eliminating the risk of silent truncation for messages
         // with many regenerations/continuations.
-        List<String> chain = new ArrayList<>();
-        chain.add(target.getId());
+        List<String> descendants = new ArrayList<>();
         String currentId = target.getId();
         while (true) {
             // Prefer non-truncated (active branch) children, then most recent.
@@ -440,9 +453,15 @@ public class MessageService {
                             PageRequest.of(0, 1));
             if (children.isEmpty()) break;
             ChatMessage preferred = children.getFirst();
-            chain.add(preferred.getId());
+            descendants.add(preferred.getId());
             currentId = preferred.getId();
         }
+
+        // Full chain to un-truncate: ancestors (root → parent) + target + descendants.
+        List<String> chain = new ArrayList<>(ancestors.size() + 1 + descendants.size());
+        chain.addAll(ancestors);
+        chain.add(target.getId());
+        chain.addAll(descendants);
 
         if (parentId != null) {
             ChatMessage parent = messageRepository.findByIdAndThreadId(parentId, threadId)
@@ -455,7 +474,7 @@ public class MessageService {
             messageRepository.truncateMessagesAfter(threadId, Instant.EPOCH, "");
         }
 
-        // Un-truncate the target chain
+        // Un-truncate the full ancestor + target + descendant chain
         messageRepository.untruncateMessages(threadId, chain);
 
         // Persist the new active-branch head on the thread row.

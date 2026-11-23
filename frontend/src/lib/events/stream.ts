@@ -86,9 +86,11 @@ export async function connectEventStream(
 	handlers: StreamHandlers,
 	signal: AbortSignal
 ): Promise<void> {
-	const response = await doConnect(lastEventId, handlers, signal, false);
+	const sessionSignal = authService.getSessionSignal();
+	const combinedSignal = AbortSignal.any([sessionSignal, signal]);
+	const response = await doConnect(lastEventId, handlers, combinedSignal, false);
 	if (!response) return;
-	await consumeStream(response, handlers, signal);
+	await consumeStream(response, handlers, combinedSignal);
 }
 
 async function doConnect(

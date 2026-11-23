@@ -24,6 +24,7 @@ import ai.evacortex.nyravio.llm.ToolLoopOrchestrator;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
@@ -45,6 +46,7 @@ final class AgentTaskMessageProducer {
     private final int maxToolCallsPerIteration;
 
     private final ReentrantLock lock = new ReentrantLock();
+    private final AtomicBoolean persistenceFailure = new AtomicBoolean(false);
     private ToolCallAccumulator currentAccumulator;
     private final List<StreamEvent.ToolResultEvent> pendingResults =
             new ArrayList<>();
@@ -81,6 +83,15 @@ final class AgentTaskMessageProducer {
         } finally {
             lock.unlock();
         }
+    }
+
+    /**
+     * Returns {@code true} if any mandatory persistence operation (tool-call
+     * or tool-result message) failed during this task's execution. The flag
+     * is monotonic: once set it is never cleared.
+     */
+    boolean hasPersistenceFailure() {
+        return persistenceFailure.get();
     }
 
     void observe(StreamEvent event) {
@@ -178,6 +189,7 @@ final class AgentTaskMessageProducer {
             log.warn("Failed to persist tool-call assistant message "
                     + "(taskId={}): {} — skipping {} tool-result messages to avoid orphans",
                     taskId, e.getMessage(), pendingResults.size());
+            persistenceFailure.set(true);
             resetIteration();
             return;
         }
@@ -193,6 +205,7 @@ final class AgentTaskMessageProducer {
                 log.warn("Failed to persist tool-result message "
                         + "(taskId={}, toolCallId={}): {}",
                         taskId, result.toolCallId(), e.getMessage());
+                persistenceFailure.set(true);
             }
         }
 

@@ -324,6 +324,97 @@ class AgentTaskMessageProducerTest {
     }
 
     @Test
+    void toolCallPersistenceFailureSetsFlag() {
+        doThrow(new RuntimeException("DB down"))
+                .when(messageService).createMessage(
+                        anyString(), anyString(), anyString(),
+                        eq(MessageRole.ASSISTANT), any(), any(),
+                        any(), any(), any(), any(), any(), any(),
+                        any());
+
+        assertThat(producer.hasPersistenceFailure()).isFalse();
+
+        producer.observe(new StreamEvent.ToolCallDelta(
+                0, "tc-1", "search", "{}"));
+        producer.observe(new StreamEvent.FinishEvent(
+                FinishReason.TOOL_CALL, null));
+        producer.observe(new StreamEvent.ToolResultEvent(
+                "tc-1", "ok"));
+        producer.observe(new StreamEvent.StatusEvent(
+                null, "tool_execution",
+                "Tool execution completed", StatusPhase.COMPLETED));
+
+        assertThat(producer.hasPersistenceFailure()).isTrue();
+    }
+
+    @Test
+    void toolResultPersistenceFailureSetsFlag() {
+        // First call (ASSISTANT tool-call) succeeds, second call (TOOL result) fails
+        ChatMessage toolCallMsg = new ChatMessage(THREAD, TENANT,
+                MessageRole.ASSISTANT, "stub", "text/plain");
+        when(messageService.createMessage(anyString(), anyString(),
+                anyString(), eq(MessageRole.ASSISTANT), any(), any(),
+                any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(toolCallMsg);
+        doThrow(new RuntimeException("DB down"))
+                .when(messageService).createMessage(
+                        anyString(), anyString(), anyString(),
+                        eq(MessageRole.TOOL), any(), any(),
+                        any(), any(), any(), any(), any(), any(),
+                        any());
+
+        assertThat(producer.hasPersistenceFailure()).isFalse();
+
+        producer.observe(new StreamEvent.ToolCallDelta(
+                0, "tc-1", "search", "{}"));
+        producer.observe(new StreamEvent.FinishEvent(
+                FinishReason.TOOL_CALL, null));
+        producer.observe(new StreamEvent.ToolResultEvent(
+                "tc-1", "ok"));
+        producer.observe(new StreamEvent.StatusEvent(
+                null, "tool_execution",
+                "Tool execution completed", StatusPhase.COMPLETED));
+
+        assertThat(producer.hasPersistenceFailure()).isTrue();
+    }
+
+    @Test
+    void persistenceFailureFlagIsMonotonic() {
+        // First iteration fails, second succeeds — flag stays true
+        java.util.concurrent.atomic.AtomicInteger callCount =
+                new java.util.concurrent.atomic.AtomicInteger(0);
+        when(messageService.createMessage(anyString(), anyString(),
+                anyString(), eq(MessageRole.ASSISTANT), any(), any(),
+                any(), any(), any(), any(), any(), any(), any()))
+                .thenAnswer(inv -> {
+                    if (callCount.getAndIncrement() == 0) {
+                        throw new RuntimeException("DB down");
+                    }
+                    return new ChatMessage(THREAD, TENANT,
+                            MessageRole.ASSISTANT, "stub", "text/plain");
+                });
+
+        // First iteration — fails
+        emitFullIteration("tc-1", "search", "result-1");
+        assertThat(producer.hasPersistenceFailure()).isTrue();
+
+        // Second iteration — succeeds, but flag stays true
+        lenient().when(messageService.createMessage(anyString(), anyString(),
+                anyString(), eq(MessageRole.TOOL), any(), any(),
+                any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new ChatMessage(THREAD, TENANT,
+                        MessageRole.TOOL, "stub", "text/plain"));
+        emitFullIteration("tc-2", "fetch", "result-2");
+        assertThat(producer.hasPersistenceFailure()).isTrue();
+    }
+
+    @Test
+    void successfulIterationDoesNotSetPersistenceFailure() {
+        emitFullIteration("tc-1", "search", "result-1");
+        assertThat(producer.hasPersistenceFailure()).isFalse();
+    }
+
+    @Test
     void flushRemainingPersistsBufferedIteration() {
         producer.observe(new StreamEvent.ToolCallDelta(
                 0, "tc-1", "search", "{}"));

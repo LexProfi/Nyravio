@@ -21,7 +21,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.codec.ServerSentEvent;
@@ -39,8 +38,14 @@ public class EventPublisher {
     private final ConnectionRegistry connectionRegistry;
     private final RealtimeEventProperties properties;
     private final ObjectMapper objectMapper;
-    private final ConcurrentHashMap<String, AtomicLong> idGenerators = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, TenantEventBuffer> buffers = new ConcurrentHashMap<>();
+
+    /**
+     * JVM-scoped generation epoch. Initialised once at bean creation time from the
+     * system clock. After an application restart this value changes, so SSE event
+     * IDs from a previous process are never confused with new ones (DEF-007 fix).
+     */
+    private final long generation;
 
     public EventPublisher(EventRouter router, ConnectionRegistry connectionRegistry,
                           RealtimeEventProperties properties, ObjectMapper objectMapper) {
@@ -48,21 +53,44 @@ public class EventPublisher {
         this.connectionRegistry = connectionRegistry;
         this.properties = properties;
         this.objectMapper = objectMapper;
+        this.generation = System.currentTimeMillis();
+    }
+
+    /** Visible for testing — allows injecting a known generation value. */
+    EventPublisher(EventRouter router, ConnectionRegistry connectionRegistry,
+                   RealtimeEventProperties properties, ObjectMapper objectMapper,
+                   long generation) {
+        this.router = router;
+        this.connectionRegistry = connectionRegistry;
+        this.properties = properties;
+        this.objectMapper = objectMapper;
+        this.generation = generation;
     }
 
     public void publish(String tenantId, String type, Map<String, Object> payload, EventTarget target) {
-        long id = nextId(tenantId);
-        RealtimeEvent event = new RealtimeEvent(id, type, Instant.now(), payload, target);
-
-        getBuffer(tenantId).add(event);
+        TenantEventBuffer buffer = getBuffer(tenantId);
+        RealtimeEvent event = buffer.addWithId(type, Instant.now(), payload, target, generation);
         router.route(tenantId, event);
 
-        log.debug("Event published: tenant={}, type={}, id={}", tenantId, type, id);
+        log.debug("Event published: tenant={}, type={}, sseId={}", tenantId, type, event.sseId());
     }
 
-    public void replay(String tenantId, long lastEventId, ConnectionEntry connection) {
+    /**
+     * Replays buffered events after the given composite SSE event ID.
+     *
+     * @param tenantId   the tenant whose buffer to replay from
+     * @param sseEventId the composite ID in {@code "generation:sequence"} format
+     * @param connection the reconnecting client connection
+     */
+    public void replay(String tenantId, String sseEventId, ConnectionEntry connection) {
+        long[] parsed = parseCompositeId(sseEventId);
+        if (parsed == null) {
+            sendGapEvent(connection);
+            return;
+        }
+
         TenantEventBuffer buffer = getBuffer(tenantId);
-        var maybeEvents = buffer.replayAfterChecked(lastEventId);
+        var maybeEvents = buffer.replayAfterChecked(parsed[0], parsed[1], generation);
         if (maybeEvents.isEmpty()) {
             sendGapEvent(connection);
             return;
@@ -79,8 +107,32 @@ public class EventPublisher {
             delivered++;
         }
 
-        log.debug("Replayed {} of {} buffered events for connection {} after id {}",
-                delivered, missed.size(), connection.connectionId(), lastEventId);
+        log.debug("Replayed {} of {} buffered events for connection {} after sseId {}",
+                delivered, missed.size(), connection.connectionId(), sseEventId);
+    }
+
+    /** @return the JVM-scoped generation epoch (visible for testing) */
+    long generation() {
+        return generation;
+    }
+
+    /**
+     * Parses a composite SSE event ID of format {@code "generation:sequence"}.
+     *
+     * @return a two-element array {@code [generation, sequence]}, or {@code null}
+     *         if the format is invalid
+     */
+    static long[] parseCompositeId(String compositeId) {
+        if (compositeId == null) return null;
+        int colon = compositeId.indexOf(':');
+        if (colon < 1 || colon == compositeId.length() - 1) return null;
+        try {
+            long gen = Long.parseLong(compositeId.substring(0, colon));
+            long seq = Long.parseLong(compositeId.substring(colon + 1));
+            return new long[]{gen, seq};
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     public void sendSystemConnected(ConnectionEntry connection) {
@@ -141,7 +193,6 @@ public class EventPublisher {
                 .toList();
         for (String tenantId : stale) {
             buffers.remove(tenantId);
-            idGenerators.remove(tenantId);
         }
         return stale.size();
     }
@@ -158,15 +209,8 @@ public class EventPublisher {
                 .toList();
         for (String tenantId : candidates) {
             buffers.remove(tenantId);
-            idGenerators.remove(tenantId);
         }
         return candidates.size();
-    }
-
-    private long nextId(String tenantId) {
-        return idGenerators.computeIfAbsent(tenantId,
-                        k -> new AtomicLong(0))
-                .incrementAndGet();
     }
 
     private TenantEventBuffer getBuffer(String tenantId) {

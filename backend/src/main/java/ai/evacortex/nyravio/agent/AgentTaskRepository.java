@@ -123,6 +123,15 @@ public interface AgentTaskRepository extends JpaRepository<AgentTask, String> {
                        @Param("output") int output);
 
     @Modifying
+    @Query("UPDATE AgentTask t SET t.state = 'CANCELLED', t.completedAt = :now, "
+            + "t.updatedAt = :now, t.cancellationReason = :reason "
+            + "WHERE t.id = :taskId AND t.state IN :activeStates")
+    int cancelFromActive(@Param("taskId") String taskId,
+                         @Param("activeStates") Collection<TaskState> activeStates,
+                         @Param("reason") String reason,
+                         @Param("now") Instant now);
+
+    @Modifying
     @Query("DELETE FROM AgentTask t WHERE t.state IN :states "
             + "AND t.completedAt IS NOT NULL AND t.completedAt < :before")
     int deleteTerminalBefore(@Param("states") Collection<TaskState> states,

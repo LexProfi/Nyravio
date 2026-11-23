@@ -143,6 +143,24 @@ public class AgentTaskOrchestrator {
                                         java.time.Duration.between(executionStart,
                                                 Instant.now()).toMillis()));
                     }
+                    // If any intermediate tool-call/result persistence failed
+                    // during the stream, the transcript is incomplete. Fail the
+                    // task instead of allowing ChatCompletionHandler to mark it
+                    // COMPLETED with gaps in the durable history.
+                    if (messageProducer.hasPersistenceFailure()) {
+                        String failReason = "Incomplete transcript: intermediate "
+                                + "message persistence failed";
+                        taskService.failTask(task, failReason);
+                        persistFailureMessage(messageProducer,
+                                stepCounter.get(), failReason);
+                        long failDuration = Instant.now().toEpochMilli()
+                                - executionStart.toEpochMilli();
+                        return Flux.just(
+                                new StreamEvent.AgentParentResolved(resolvedParent),
+                                new StreamEvent.TaskStateChange(
+                                        task.getId(), "failed", failReason,
+                                        stepCounter.get(), failDuration));
+                    }
                     // Do NOT complete the task here — the durable assistant
                     // message has not been persisted yet. ChatCompletionHandler
                     // will atomically complete the task after successful
@@ -243,7 +261,8 @@ public class AgentTaskOrchestrator {
         try {
             producer.observe(event);
         } catch (Exception e) {
-            log.warn("Failed to produce intermediate message");
+            log.warn("Failed to produce intermediate message "
+                    + "(taskId observation): {}", e.getMessage());
         }
     }
 
@@ -252,7 +271,8 @@ public class AgentTaskOrchestrator {
         try {
             producer.flushRemaining();
         } catch (Exception e) {
-            log.warn("Failed to flush remaining messages");
+            log.warn("Failed to flush remaining messages: {}",
+                    e.getMessage());
         }
     }
 

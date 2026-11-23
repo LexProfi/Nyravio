@@ -17,8 +17,16 @@ package ai.evacortex.nyravio.event;
 import java.time.Instant;
 import java.util.Map;
 
+/**
+ * An event in the realtime SSE stream.
+ *
+ * @param sequenceId per-buffer monotonic sequence number (used for ordering and replay)
+ * @param sseId      composite SSE event ID in format {@code "generation:sequence"} that
+ *                   survives JVM restarts and buffer eviction without collisions
+ */
 public record RealtimeEvent(
-        long id,
+        long sequenceId,
+        String sseId,
         String type,
         Instant timestamp,
         Map<String, Object> payload,

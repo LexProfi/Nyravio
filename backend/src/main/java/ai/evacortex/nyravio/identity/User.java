@@ -85,6 +85,9 @@ public class User {
     @Column(name = "api_key_expires_at")
     private Instant apiKeyExpiresAt;
 
+    @Column(name = "security_epoch", nullable = false)
+    private long securityEpoch = 0;
+
     @Column(name = "avatar_file_id", length = 255)
     private String avatarFileId;
 
@@ -153,6 +156,9 @@ public class User {
     public boolean isLockedAt(Instant now) {
         return lockedUntil != null && now.isBefore(lockedUntil);
     }
+
+    public long getSecurityEpoch() { return securityEpoch; }
+    public void setSecurityEpoch(long securityEpoch) { this.securityEpoch = securityEpoch; }
 
     public String getAvatarFileId() { return avatarFileId; }
     public void setAvatarFileId(String avatarFileId) { this.avatarFileId = avatarFileId; }

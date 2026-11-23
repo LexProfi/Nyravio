@@ -40,17 +40,20 @@ public class UserAdminService {
     private final AccountLockoutService lockoutService;
     private final AuditService auditService;
     private final PermissionService permissionService;
+    private final SecurityEpochCacheService epochCache;
 
     public UserAdminService(UserRepository userRepository,
                             SessionService sessionService,
                             AccountLockoutService lockoutService,
                             AuditService auditService,
-                            PermissionService permissionService) {
+                            PermissionService permissionService,
+                            SecurityEpochCacheService epochCache) {
         this.userRepository = userRepository;
         this.sessionService = sessionService;
         this.lockoutService = lockoutService;
         this.auditService = auditService;
         this.permissionService = permissionService;
+        this.epochCache = epochCache;
     }
 
     public Page<UserAdminResponse> listUsers(String tenantId, int page, int size) {
@@ -86,6 +89,8 @@ public class UserAdminService {
         userRepository.save(user);
 
         if (roleChanged) {
+            userRepository.incrementSecurityEpoch(userId);
+            evictEpochCacheAfterCommit(userId);
             invalidatePermissionAfterCommit(tenantId, userId);
             sessionService.revokeAllForUser(userId, tenantId);
             auditService.record(AuditEntry.builder(tenantId, AuditAction.UPDATED, AuditResourceType.USER)
@@ -120,6 +125,8 @@ public class UserAdminService {
         user.setEnabled(false);
         userRepository.save(user);
 
+        userRepository.incrementSecurityEpoch(userId);
+        evictEpochCacheAfterCommit(userId);
         invalidatePermissionAfterCommit(tenantId, userId);
         sessionService.revokeAllForUser(userId, tenantId);
 
@@ -171,6 +178,15 @@ public class UserAdminService {
             @Override
             public void afterCommit() {
                 permissionService.invalidate(tenantId, userId);
+            }
+        });
+    }
+
+    private void evictEpochCacheAfterCommit(String userId) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                epochCache.evict(userId);
             }
         });
     }

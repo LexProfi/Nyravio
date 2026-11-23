@@ -575,6 +575,138 @@ class AgentTaskOrchestratorTest {
     }
 
     @Test
+    void toolCallPersistenceFailureCausesTaskFailed() {
+        AgentTask task = stubTask();
+
+        // Make intermediate message persistence fail when creating
+        // the ASSISTANT tool-call message
+        when(messageService.createMessage(anyString(), anyString(),
+                anyString(), eq(MessageRole.ASSISTANT), any(), isNull(),
+                any(), any(), any(), isNull(), any(), any(), anyString()))
+                .thenThrow(new RuntimeException("DB down"));
+
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(), any()))
+                .thenReturn(Flux.just(
+                        new StreamEvent.ToolCallDelta(0, "tc-1", "search",
+                                "{\"q\":\"test\"}"),
+                        new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null),
+                        new StreamEvent.ToolResultEvent("tc-1", "5 results"),
+                        new StreamEvent.StatusEvent(null, "tool_execution",
+                                "Tool execution completed",
+                                StatusPhase.COMPLETED),
+                        new StreamEvent.ContentDelta("Based on search..."),
+                        new StreamEvent.FinishEvent(FinishReason.STOP, null)));
+
+        StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
+                .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.TaskStarted.class))
+                // Inner stream events pass through
+                .thenConsumeWhile(e -> !(e instanceof StreamEvent.AgentParentResolved))
+                .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.AgentParentResolved.class))
+                .assertNext(e -> {
+                    assertThat(e).isInstanceOf(StreamEvent.TaskStateChange.class);
+                    StreamEvent.TaskStateChange tsc = (StreamEvent.TaskStateChange) e;
+                    assertThat(tsc.state()).isEqualTo("failed");
+                    assertThat(tsc.reason()).contains("Incomplete transcript");
+                })
+                .verifyComplete();
+
+        verify(taskService).failTask(eq(task),
+                eq("Incomplete transcript: intermediate message persistence failed"));
+        verify(taskService, never()).completeTask(any());
+    }
+
+    @Test
+    void toolResultPersistenceFailureCausesTaskFailed() {
+        AgentTask task = stubTask();
+
+        // ASSISTANT tool-call message succeeds
+        ChatMessage assistantMsg = new ChatMessage(THREAD, TENANT,
+                MessageRole.ASSISTANT, "stub", "text/plain");
+        when(messageService.createMessage(anyString(), anyString(),
+                anyString(), eq(MessageRole.ASSISTANT), any(), isNull(),
+                any(), any(), any(), isNull(), any(), any(), anyString()))
+                .thenReturn(assistantMsg);
+        // TOOL result message fails
+        when(messageService.createMessage(anyString(), anyString(),
+                anyString(), eq(MessageRole.TOOL), any(), isNull(),
+                any(), any(), any(), isNull(), any(), any(), anyString()))
+                .thenThrow(new RuntimeException("DB down"));
+
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(), any()))
+                .thenReturn(Flux.just(
+                        new StreamEvent.ToolCallDelta(0, "tc-1", "search",
+                                "{\"q\":\"test\"}"),
+                        new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null),
+                        new StreamEvent.ToolResultEvent("tc-1", "5 results"),
+                        new StreamEvent.StatusEvent(null, "tool_execution",
+                                "Tool execution completed",
+                                StatusPhase.COMPLETED),
+                        new StreamEvent.ContentDelta("Based on search..."),
+                        new StreamEvent.FinishEvent(FinishReason.STOP, null)));
+
+        StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
+                .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.TaskStarted.class))
+                .thenConsumeWhile(e -> !(e instanceof StreamEvent.AgentParentResolved))
+                .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.AgentParentResolved.class))
+                .assertNext(e -> {
+                    assertThat(e).isInstanceOf(StreamEvent.TaskStateChange.class);
+                    StreamEvent.TaskStateChange tsc = (StreamEvent.TaskStateChange) e;
+                    assertThat(tsc.state()).isEqualTo("failed");
+                    assertThat(tsc.reason()).contains("Incomplete transcript");
+                })
+                .verifyComplete();
+
+        verify(taskService).failTask(eq(task),
+                eq("Incomplete transcript: intermediate message persistence failed"));
+        verify(taskService, never()).completeTask(any());
+    }
+
+    @Test
+    void successfulMultiIterationTaskReachesFinalizingState() {
+        stubTask();
+
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(), any()))
+                .thenReturn(Flux.just(
+                        // First tool iteration
+                        new StreamEvent.ToolCallDelta(0, "tc-1", "search",
+                                "{\"q\":\"test\"}"),
+                        new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null),
+                        new StreamEvent.ToolResultEvent("tc-1", "5 results"),
+                        new StreamEvent.StatusEvent(null, "tool_execution",
+                                "Tool execution completed",
+                                StatusPhase.COMPLETED),
+                        new StreamEvent.IterationComplete(0),
+                        // Second tool iteration
+                        new StreamEvent.ToolCallDelta(0, "tc-2", "fetch",
+                                "{\"url\":\"http://example.com\"}"),
+                        new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null),
+                        new StreamEvent.ToolResultEvent("tc-2", "page content"),
+                        new StreamEvent.StatusEvent(null, "tool_execution",
+                                "Tool execution completed",
+                                StatusPhase.COMPLETED),
+                        new StreamEvent.IterationComplete(1),
+                        // Final answer
+                        new StreamEvent.ContentDelta("Here are the results..."),
+                        new StreamEvent.FinishEvent(FinishReason.STOP, null)));
+
+        StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
+                .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.TaskStarted.class))
+                // Consume all inner events
+                .thenConsumeWhile(e -> !(e instanceof StreamEvent.AgentParentResolved))
+                .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.AgentParentResolved.class))
+                .assertNext(e -> {
+                    assertThat(e).isInstanceOf(StreamEvent.TaskStateChange.class);
+                    StreamEvent.TaskStateChange tsc = (StreamEvent.TaskStateChange) e;
+                    assertThat(tsc.state()).isEqualTo("finalizing");
+                    assertThat(tsc.reason()).isEqualTo("natural_completion");
+                })
+                .verifyComplete();
+
+        // Task completion is deferred — not called here
+        verify(taskService, never()).completeTask(any());
+    }
+
+    @Test
     void limitReachedRecordsStepWithContent() {
         stubTask();
 

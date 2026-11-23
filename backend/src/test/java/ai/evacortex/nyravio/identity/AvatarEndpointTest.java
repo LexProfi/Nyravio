@@ -50,6 +50,7 @@ class AvatarEndpointTest {
     @Mock private FileUploadService fileUploadService;
     @Mock private ai.evacortex.nyravio.preferences.UserPreferencesService preferencesService;
     @Mock private SessionService sessionService;
+    @Mock private SecurityEpochCacheService epochCache;
 
     private ProfileController controller;
 
@@ -57,7 +58,7 @@ class AvatarEndpointTest {
     void setUp() {
         controller = new ProfileController(
                 userRepository, passwordService, lockoutService,
-                auditService, fileUploadService, preferencesService, sessionService);
+                auditService, fileUploadService, preferencesService, sessionService, epochCache);
     }
 
     @Test

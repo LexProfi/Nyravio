@@ -34,7 +34,7 @@ class TokenServiceTest {
 
     @Test
     void issueAndValidateAccessToken() {
-        TokenPair pair = tokenService.issueTokens("user-1", "tenant-a", Role.USER);
+        TokenPair pair = tokenService.issueTokens("user-1", "tenant-a", Role.USER, 0);
 
         assertThat(pair.accessToken()).isNotBlank();
         assertThat(pair.refreshToken()).isNotBlank();
@@ -51,7 +51,7 @@ class TokenServiceTest {
 
     @Test
     void issueAndValidateRefreshToken() {
-        TokenPair pair = tokenService.issueTokens("user-2", "tenant-b", Role.ADMIN);
+        TokenPair pair = tokenService.issueTokens("user-2", "tenant-b", Role.ADMIN, 0);
 
         TokenClaims claims = tokenService.validate(pair.refreshToken());
         assertThat(claims).isNotNull();
@@ -73,7 +73,7 @@ class TokenServiceTest {
 
     @Test
     void validateRejectsTamperedToken() {
-        TokenPair pair = tokenService.issueTokens("user-3", "tenant-c", Role.USER);
+        TokenPair pair = tokenService.issueTokens("user-3", "tenant-c", Role.USER, 0);
         String original = pair.accessToken();
         char last = original.charAt(original.length() - 1);
         char replacement = (last == 'A') ? 'B' : 'A';
@@ -83,8 +83,8 @@ class TokenServiceTest {
 
     @Test
     void eachTokenHasUniqueJti() {
-        TokenPair pair1 = tokenService.issueTokens("user-1", "tenant-a", Role.USER);
-        TokenPair pair2 = tokenService.issueTokens("user-1", "tenant-a", Role.USER);
+        TokenPair pair1 = tokenService.issueTokens("user-1", "tenant-a", Role.USER, 0);
+        TokenPair pair2 = tokenService.issueTokens("user-1", "tenant-a", Role.USER, 0);
 
         TokenClaims claims1 = tokenService.validate(pair1.accessToken());
         TokenClaims claims2 = tokenService.validate(pair2.accessToken());
@@ -94,7 +94,7 @@ class TokenServiceTest {
 
     @Test
     void accessAndRefreshTokensHaveDifferentJtis() {
-        TokenPair pair = tokenService.issueTokens("user-1", "tenant-a", Role.USER);
+        TokenPair pair = tokenService.issueTokens("user-1", "tenant-a", Role.USER, 0);
 
         TokenClaims accessClaims = tokenService.validate(pair.accessToken());
         TokenClaims refreshClaims = tokenService.validate(pair.refreshToken());
@@ -103,8 +103,30 @@ class TokenServiceTest {
     }
 
     @Test
+    void securityEpochRoundTrip() {
+        TokenPair pair = tokenService.issueTokens("user-epoch", "tenant-e", Role.USER, 42);
+
+        TokenClaims accessClaims = tokenService.validate(pair.accessToken());
+        assertThat(accessClaims).isNotNull();
+        assertThat(accessClaims.securityEpoch()).isEqualTo(42);
+
+        TokenClaims refreshClaims = tokenService.validate(pair.refreshToken());
+        assertThat(refreshClaims).isNotNull();
+        assertThat(refreshClaims.securityEpoch()).isEqualTo(42);
+    }
+
+    @Test
+    void zeroEpochIsDefaultForLegacyTokens() {
+        TokenPair pair = tokenService.issueTokens("user-legacy", "tenant-l", Role.USER, 0);
+
+        TokenClaims claims = tokenService.validate(pair.accessToken());
+        assertThat(claims).isNotNull();
+        assertThat(claims.securityEpoch()).isEqualTo(0);
+    }
+
+    @Test
     void tokenServiceFailsWithoutSigningSecret() {
-        IdentityProperties badProps = new IdentityProperties(null, 300, 3600, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        IdentityProperties badProps = new IdentityProperties(null, 300, 3600, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
         SecretResolutionService secretService = new SecretResolutionService(
                 List.of(), new ai.evacortex.nyravio.secret.SecretProperties(false));
         TokenService badService = new TokenService(badProps, secretService);
