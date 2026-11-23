@@ -16,6 +16,7 @@
 import { api } from '#lib/api/client.ts';
 import { HttpError } from '#lib/api/types.ts';
 import { authService } from '#lib/auth/service.svelte.ts';
+import { errorStore } from '#lib/errors/store.svelte.ts';
 
 export type Verbosity = 'CONCISE' | 'BALANCED' | 'DETAILED';
 export type Formality = 'CASUAL' | 'NEUTRAL' | 'FORMAL';
@@ -243,14 +244,16 @@ async function doSave(
 		reapplyQueuedOptimistic();
 		lastSavedAt = Date.now();
 	} catch (err: unknown) {
-		if (!guard.isValid()) return;
+		const is401 = err instanceof HttpError && err.status === 401;
+		if (!is401 && !guard.isValid()) return;
 		applyPartial(preferences, previous as unknown as Record<string, unknown>);
 		if (queuedOp) {
 			queuedOp.rollback = { ...preferences } as unknown as Record<string, unknown>;
 		}
 		reapplyQueuedOptimistic();
-		if (err instanceof HttpError && err.status === 401) {
+		if (is401) {
 			saveError = 'Session expired — sign in to save changes';
+			errorStore.dismissSessionExpired();
 		} else if (err && typeof err === 'object' && 'body' in err) {
 			const body = (err as { body?: { message?: string } }).body;
 			saveError = body?.message ?? 'Failed to save preferences';
@@ -258,9 +261,11 @@ async function doSave(
 			saveError = 'Failed to save preferences';
 		}
 	} finally {
-		if (guard.isValid()) {
+		if (guard.isValid() || saveError) {
 			saveInFlight = false;
-			await drainQueue();
+			if (guard.isValid()) {
+				await drainQueue();
+			}
 		}
 	}
 }
