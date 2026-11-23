@@ -68,6 +68,35 @@ tasks.withType<Test> {
     useJUnitPlatform()
 }
 
+// ---- PostgreSQL integration tests (real PostgreSQL 16 + pgvector) ----
+sourceSets {
+    create("integrationTest") {
+        compileClasspath += sourceSets.main.get().output + sourceSets.test.get().output
+        runtimeClasspath += sourceSets.main.get().output + sourceSets.test.get().output
+    }
+}
+
+configurations["integrationTestImplementation"].extendsFrom(configurations.testImplementation.get())
+configurations["integrationTestRuntimeOnly"].extendsFrom(configurations.testRuntimeOnly.get())
+
+dependencies {
+    "integrationTestImplementation"(platform("org.testcontainers:testcontainers-bom:1.20.4"))
+    "integrationTestImplementation"("org.testcontainers:postgresql")
+    "integrationTestImplementation"("org.testcontainers:junit-jupiter")
+    "integrationTestImplementation"("org.springframework.boot:spring-boot-testcontainers")
+    "integrationTestRuntimeOnly"("org.postgresql:postgresql")
+    "integrationTestRuntimeOnly"("org.flywaydb:flyway-database-postgresql")
+}
+
+tasks.register<Test>("postgresIntegrationTest") {
+    description = "Runs integration tests against real PostgreSQL 16 + pgvector"
+    group = "verification"
+    testClassesDirs = sourceSets["integrationTest"].output.classesDirs
+    classpath = sourceSets["integrationTest"].runtimeClasspath
+    useJUnitPlatform()
+    shouldRunAfter(tasks.test)
+}
+
 tasks.withType<JavaCompile> {
     options.compilerArgs.addAll(listOf("-parameters", "-Xlint:deprecation"))
 }

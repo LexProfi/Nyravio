@@ -1,0 +1,81 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import javax.sql.DataSource;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Verifies that the V63 migration converted chat_messages.embedding to the
+ * native pgvector {@code vector} type and that the cosine distance operator
+ * {@code <=>} works correctly against real PostgreSQL + pgvector.
+ */
+class PgvectorEmbeddingPostgresTest extends PostgresIntegrationTestBase {
+
+    @Autowired
+    private DataSource dataSource;
+
+    @Test
+    void embeddingColumnIsVectorType() {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        String dataType = jdbc.queryForObject(
+                "SELECT data_type FROM information_schema.columns "
+                        + "WHERE table_name = 'chat_messages' AND column_name = 'embedding'",
+                String.class);
+        // After V63 with pgvector installed, the column type is USER-DEFINED (vector)
+        assertThat(dataType).isEqualTo("USER-DEFINED");
+
+        String udtName = jdbc.queryForObject(
+                "SELECT udt_name FROM information_schema.columns "
+                        + "WHERE table_name = 'chat_messages' AND column_name = 'embedding'",
+                String.class);
+        assertThat(udtName).isEqualTo("vector");
+    }
+
+    @Test
+    @Transactional
+    void cosineDistanceOperatorWorks() {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        // Insert a test message with a 3-dimensional embedding
+        jdbc.update("INSERT INTO tenants (id, name) VALUES ('pg-test', 'PG Test') "
+                + "ON CONFLICT (id) DO NOTHING");
+        jdbc.update("INSERT INTO chat_threads (id, tenant_id, owner_id, title) "
+                + "VALUES ('t1', 'pg-test', 'u1', 'test') ON CONFLICT (id) DO NOTHING");
+        jdbc.update("INSERT INTO chat_messages "
+                + "(id, thread_id, tenant_id, role, content, content_type, "
+                + " active_generation, truncated, edited, edit_count, created_at, embedding) "
+                + "VALUES ('m1', 't1', 'pg-test', 'USER', 'hello', 'text/plain', "
+                + " false, false, false, 0, NOW(), '[1,0,0]')");
+
+        // Verify cosine distance operator <=> works with explicit cast
+        Double distance = jdbc.queryForObject(
+                "SELECT embedding::vector <=> cast('[0,1,0]' AS vector) "
+                        + "FROM chat_messages WHERE id = 'm1'",
+                Double.class);
+        assertThat(distance).isNotNull().isGreaterThan(0.0);
+
+        // Same vectors should have distance 0
+        Double self = jdbc.queryForObject(
+                "SELECT embedding::vector <=> cast('[1,0,0]' AS vector) "
+                        + "FROM chat_messages WHERE id = 'm1'",
+                Double.class);
+        assertThat(self).isNotNull().isEqualTo(0.0);
+    }
+}

@@ -135,6 +135,25 @@
 	--shadow-color-8: oklch(0.4 0.01 250 / 0.08);
 	--shadow-color-12: oklch(0.4 0.01 250 / 0.12);
 	--shadow-color-16: oklch(0.4 0.01 250 / 0.16);
+
+	/* Convenience aliases consumed by components */
+	--color-border: var(--color-border-default);
+	--color-bg-primary: var(--color-surface);
+	--color-bg-secondary: var(--color-surface-elevated);
+	--color-bg-tertiary: var(--color-surface-sunken);
+	--color-bg-hover: var(--color-state-hover-bg);
+	--color-bg-warning: var(--color-feedback-warning-bg);
+	--color-border-hover: var(--color-border-strong);
+	--color-text-error: var(--color-feedback-error-fg);
+	--color-accent-subtle: var(--color-accent-subtle-bg);
+	--color-accent-default: var(--color-accent);
+	--color-success-subtle: var(--color-feedback-success-bg);
+	--color-success-border: var(--color-feedback-success-border);
+	--color-success-default: var(--color-feedback-success-fg);
+	--color-success-subtle-hover: oklch(0.92 0.05 145);
+	--color-feedback-warning-subtle-bg: var(--color-feedback-warning-bg);
+	--color-feedback-success-subtle-bg: var(--color-feedback-success-bg);
+	--color-feedback-error-subtle-bg: var(--color-feedback-error-bg);
 }
 
 :root.dark {
@@ -258,6 +277,25 @@
 	--shadow-color-8: oklch(0.08 0.005 250 / 0.08);
 	--shadow-color-12: oklch(0.08 0.005 250 / 0.12);
 	--shadow-color-16: oklch(0.08 0.005 250 / 0.16);
+
+	/* Convenience aliases consumed by components */
+	--color-border: var(--color-border-default);
+	--color-bg-primary: var(--color-surface);
+	--color-bg-secondary: var(--color-surface-elevated);
+	--color-bg-tertiary: var(--color-surface-sunken);
+	--color-bg-hover: var(--color-state-hover-bg);
+	--color-bg-warning: var(--color-feedback-warning-bg);
+	--color-border-hover: var(--color-border-strong);
+	--color-text-error: var(--color-feedback-error-fg);
+	--color-accent-subtle: var(--color-accent-subtle-bg);
+	--color-accent-default: var(--color-accent);
+	--color-success-subtle: var(--color-feedback-success-bg);
+	--color-success-border: var(--color-feedback-success-border);
+	--color-success-default: var(--color-feedback-success-fg);
+	--color-success-subtle-hover: oklch(0.28 0.05 145);
+	--color-feedback-warning-subtle-bg: var(--color-feedback-warning-bg);
+	--color-feedback-success-subtle-bg: var(--color-feedback-success-bg);
+	--color-feedback-error-subtle-bg: var(--color-feedback-error-bg);
 }
 
 :root {
