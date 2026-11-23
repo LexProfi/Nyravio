@@ -26,7 +26,7 @@ import java.util.Collections;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -93,8 +93,10 @@ public class ModelService {
 
     @Transactional(readOnly = true)
     public List<RegisteredModel> listModels(String tenantId, String userId, Role role) {
+        // Models are admin-managed (not user-generated content), so total count
+        // per tenant is bounded in practice. Use unpaged to avoid silent truncation.
         List<RegisteredModel> all = modelRepository.findAllByTenantIdAndDeletedFalse(
-                tenantId, PageRequest.of(0, 500));
+                tenantId, Pageable.unpaged());
 
         if (role == Role.ADMIN || role == Role.SYSTEM_ADMIN) {
             return all;
@@ -323,7 +325,7 @@ public class ModelService {
                                                   String userId, Role role) {
         List<RegisteredModel> candidates = modelRepository
                 .findAllByTenantIdAndBaseModelIdAndDeletedFalse(
-                        tenantId, baseModelId, PageRequest.of(0, 50));
+                        tenantId, baseModelId, Pageable.unpaged());
         if (candidates.isEmpty()) {
             throw new ModelNotFoundException();
         }

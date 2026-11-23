@@ -29,6 +29,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class UserAdminService {
@@ -84,7 +86,7 @@ public class UserAdminService {
         userRepository.save(user);
 
         if (roleChanged) {
-            permissionService.invalidate(tenantId, userId);
+            invalidatePermissionAfterCommit(tenantId, userId);
             sessionService.revokeAllForUser(userId, tenantId);
             auditService.record(AuditEntry.builder(tenantId, AuditAction.UPDATED, AuditResourceType.USER)
                     .actorId(actorId)
@@ -118,6 +120,7 @@ public class UserAdminService {
         user.setEnabled(false);
         userRepository.save(user);
 
+        invalidatePermissionAfterCommit(tenantId, userId);
         sessionService.revokeAllForUser(userId, tenantId);
 
         auditService.record(AuditEntry.builder(tenantId, AuditAction.DISABLED, AuditResourceType.USER)
@@ -137,6 +140,8 @@ public class UserAdminService {
         user.setEnabled(true);
         userRepository.save(user);
 
+        invalidatePermissionAfterCommit(tenantId, userId);
+
         auditService.record(AuditEntry.builder(tenantId, AuditAction.ENABLED, AuditResourceType.USER)
                 .actorId(actorId)
                 .resourceId(userId)
@@ -154,6 +159,20 @@ public class UserAdminService {
                 .actorId(actorId)
                 .resourceId(userId)
                 .build());
+    }
+
+    /**
+     * Defers permission cache invalidation to after the transaction commits,
+     * preventing other threads from re-reading stale (pre-commit) DB state
+     * into the cache while the transaction is still in-flight.
+     */
+    private void invalidatePermissionAfterCommit(String tenantId, String userId) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                permissionService.invalidate(tenantId, userId);
+            }
+        });
     }
 
     private User findTenantUser(String tenantId, String userId) {

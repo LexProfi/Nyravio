@@ -89,29 +89,43 @@ public class PermissionService {
         return effective.contains(permission);
     }
 
+    /** Maximum retries when concurrent invalidation races with resolve(). */
+    private static final int MAX_RESOLVE_RETRIES = 3;
+
     public Set<Permission> getEffective(String tenantId, String userId) {
         String cacheKey = tenantId + ":" + userId;
         CacheEntry entry = cache.get(cacheKey);
         if (entry != null && !entry.isExpired()) {
             return Collections.unmodifiableSet(entry.permissions);
         }
-        long genBefore = cacheGeneration.get();
-        Set<Permission> resolved = resolve(tenantId, userId);
-        // Only publish to cache if no invalidation occurred during resolve().
-        // If generation changed, the resolved data may be stale (read pre-commit
-        // DB state while a concurrent writer already committed and invalidated).
-        if (cacheGeneration.get() != genBefore) {
-            return Collections.unmodifiableSet(resolved);
+
+        for (int attempt = 0; attempt < MAX_RESOLVE_RETRIES; attempt++) {
+            long genBefore = cacheGeneration.get();
+            Set<Permission> resolved = resolve(tenantId, userId);
+
+            // If generation changed during resolve(), the data may be stale
+            // (read pre-commit DB state while a concurrent writer already
+            // committed and invalidated). Retry with fresh DB state.
+            if (cacheGeneration.get() != genBefore) {
+                continue;
+            }
+
+            CacheEntry result = cache.compute(cacheKey, (k, existing) -> {
+                if (existing != null && !existing.isExpired()) return existing;
+                // Double-check generation inside compute to close the race between
+                // the outer check and the atomic map update.
+                if (cacheGeneration.get() != genBefore) return existing;
+                return new CacheEntry(resolved, Instant.now().plus(cacheTtl));
+            });
+            enforceCacheBounds();
+            return Collections.unmodifiableSet(result != null ? result.permissions : resolved);
         }
-        CacheEntry result = cache.compute(cacheKey, (k, existing) -> {
-            if (existing != null && !existing.isExpired()) return existing;
-            // Double-check generation inside compute to close the race between
-            // the outer check and the atomic map update.
-            if (cacheGeneration.get() != genBefore) return existing;
-            return new CacheEntry(resolved, Instant.now().plus(cacheTtl));
-        });
-        enforceCacheBounds();
-        return Collections.unmodifiableSet(result != null ? result.permissions : resolved);
+
+        // Exhausted retries — resolve once more without caching.
+        // This path is rare: requires sustained concurrent invalidation.
+        log.debug("Permission resolve retries exhausted for {}:{}, returning uncached result",
+                tenantId, userId);
+        return Collections.unmodifiableSet(resolve(tenantId, userId));
     }
 
     private void enforceCacheBounds() {

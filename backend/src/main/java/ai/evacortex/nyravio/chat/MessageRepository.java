@@ -68,6 +68,19 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
     Optional<ChatMessage> findFirstByThreadIdAndParentMessageIdOrderByCreatedAtDescIdDesc(
             String threadId, String parentMessageId);
 
+    /**
+     * Returns the preferred child for branch walk-down: non-truncated children
+     * are preferred (current active branch), then most recent by createdAt.
+     * This avoids the nondeterministic UUID string tiebreaker.
+     */
+    @Query("SELECT m FROM ChatMessage m WHERE m.threadId = :threadId "
+            + "AND m.parentMessageId = :parentId "
+            + "ORDER BY m.truncated ASC, m.createdAt DESC")
+    List<ChatMessage> findChildrenPreferringActive(
+            @Param("threadId") String threadId,
+            @Param("parentId") String parentId,
+            Pageable pageable);
+
     @Query("SELECT m FROM ChatMessage m WHERE m.threadId = :threadId "
             + "AND m.parentMessageId IS NULL ORDER BY m.createdAt ASC")
     List<ChatMessage> findRootMessagesByThreadId(

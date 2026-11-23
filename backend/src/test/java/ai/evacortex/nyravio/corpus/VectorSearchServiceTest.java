@@ -422,8 +422,8 @@ class VectorSearchServiceTest {
                 TENANT_ID, projectId, boundCorpus.getId(), USER_ID);
         when(corpusBindingRepository.findAllByProjectIdAndTenantId(projectId, TENANT_ID))
                 .thenReturn(List.of(binding));
-        when(corpusRepository.findByIdAndTenantId(boundCorpus.getId(), TENANT_ID))
-                .thenReturn(Optional.of(boundCorpus));
+        when(corpusRepository.findAllById(any()))
+                .thenReturn(List.of(boundCorpus));
 
         List<String> ids = service.resolveAccessibleCorpusIds(
                 TENANT_ID, USER_ID, projectId);
@@ -476,8 +476,8 @@ class VectorSearchServiceTest {
                 TENANT_ID, projectId, disabledCorpus.getId(), USER_ID);
         when(corpusBindingRepository.findAllByProjectIdAndTenantId(projectId, TENANT_ID))
                 .thenReturn(List.of(binding));
-        when(corpusRepository.findByIdAndTenantId(disabledCorpus.getId(), TENANT_ID))
-                .thenReturn(Optional.of(disabledCorpus));
+        when(corpusRepository.findAllById(any()))
+                .thenReturn(List.of(disabledCorpus));
 
         List<String> ids = service.resolveAccessibleCorpusIds(
                 TENANT_ID, USER_ID, projectId);

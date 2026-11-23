@@ -164,7 +164,7 @@ public class MessageController {
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        List<ChatMessage> siblings = messageService.getSiblings(
+        List<ChatMessage> siblings = messageService.getSiblingsOf(
                 claims.tenantId(), claims.subject(),
                 threadId, messageId);
         List<MessageResponse> responses = siblings.stream()

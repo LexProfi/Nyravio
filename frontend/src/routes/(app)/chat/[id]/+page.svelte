@@ -87,51 +87,46 @@
 	const siblingCache = new SvelteMap<string, SiblingInfo>();
 	let siblingFetchPending = new SvelteSet<string>();
 
-	function getSiblingInfo(
-		messageId: string,
-		parentMessageId: string | undefined
-	): SiblingInfo | undefined {
-		if (!parentMessageId) return undefined;
-		const cached = siblingCache.get(parentMessageId);
+	function getSiblingInfo(messageId: string): SiblingInfo | undefined {
+		// Use messageId as the lookup key — backend resolves siblings from the
+		// message's parentMessageId (including null for root-level messages).
+		const cacheKey = messageId;
+		const cached = siblingCache.get(cacheKey);
 		if (cached) return cached;
-		if (!siblingFetchPending.has(parentMessageId)) {
-			siblingFetchPending.add(parentMessageId);
+		if (!siblingFetchPending.has(cacheKey)) {
+			siblingFetchPending.add(cacheKey);
 			const threadId = chatStore.activeThreadId;
 			if (threadId) {
 				chatStore
-					.fetchSiblings(threadId, parentMessageId)
+					.fetchSiblings(threadId, messageId)
 					.then((siblings) => {
 						if (siblings.length > 1) {
 							const ids = siblings.map((s) => s.id);
 							const idx = ids.indexOf(messageId);
-							siblingCache.set(parentMessageId, {
+							siblingCache.set(cacheKey, {
 								ids,
 								currentIndex: idx >= 0 ? idx : ids.length - 1
 							});
 						}
-						siblingFetchPending.delete(parentMessageId);
+						siblingFetchPending.delete(cacheKey);
 					})
 					.catch(() => {
-						siblingFetchPending.delete(parentMessageId);
+						siblingFetchPending.delete(cacheKey);
 					});
 			}
 		}
 		return undefined;
 	}
 
-	async function handleSiblingNavigate(
-		messageId: string,
-		parentMessageId: string,
-		direction: 'previous' | 'next'
-	) {
-		const info = siblingCache.get(parentMessageId);
+	async function handleSiblingNavigate(messageId: string, direction: 'previous' | 'next') {
+		const info = siblingCache.get(messageId);
 		if (!info) return;
 		const newIndex = direction === 'previous' ? info.currentIndex - 1 : info.currentIndex + 1;
 		if (newIndex < 0 || newIndex >= info.ids.length) return;
 		const threadId = chatStore.activeThreadId;
 		if (!threadId) return;
 		const targetId = info.ids[newIndex];
-		siblingCache.set(parentMessageId, { ...info, currentIndex: newIndex });
+		siblingCache.set(messageId, { ...info, currentIndex: newIndex });
 		await chatStore.switchToBranch(threadId, targetId);
 	}
 
@@ -606,7 +601,7 @@
 									prevMsg?.role === 'assistant' &&
 									prevMsg.modelId &&
 									message.modelId !== prevMsg.modelId}
-								{@const siblings = getSiblingInfo(message.id, message.parentMessageId)}
+								{@const siblings = getSiblingInfo(message.id)}
 								{#if showModelDivider}
 									<ModelSwitchDivider
 										modelName={modelStore.models.find((m) => m.id === message.modelId)
@@ -633,9 +628,7 @@
 										}}
 										siblingIndex={siblings?.currentIndex ?? -1}
 										siblingCount={siblings?.ids.length ?? 0}
-										onsiblingnavigate={message.parentMessageId
-											? (dir) => handleSiblingNavigate(message.id, message.parentMessageId!, dir)
-											: undefined}
+										onsiblingnavigate={(dir) => handleSiblingNavigate(message.id, dir)}
 									/>
 								</div>
 							{/each}

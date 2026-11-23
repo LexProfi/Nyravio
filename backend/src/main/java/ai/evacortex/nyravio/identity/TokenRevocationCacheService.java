@@ -91,13 +91,22 @@ public class TokenRevocationCacheService {
      * <p>Must be called AFTER the transaction that created the revocation
      * records has committed (via afterCommit callback), so that the DB
      * fallback reads committed data.
+     *
+     * <p>Acquires {@code refreshLock} to serialize with snapshot publication
+     * in {@code refreshIfStale()}, preventing the race where a stale refresh
+     * overwrites a more recent invalidation.
      */
     void invalidate() {
-        invalidationGeneration.incrementAndGet();
-        CacheSnapshot current = snapshot;
-        // Keep existing jtis for positive hits, but force DB fallback for
-        // any JTI not in the set (exhausted=true) until next refresh.
-        snapshot = new CacheSnapshot(current.jtis, true, Instant.EPOCH);
+        refreshLock.lock();
+        try {
+            invalidationGeneration.incrementAndGet();
+            CacheSnapshot current = snapshot;
+            // Keep existing jtis for positive hits, but force DB fallback for
+            // any JTI not in the set (exhausted=true) until next refresh.
+            snapshot = new CacheSnapshot(current.jtis, true, Instant.EPOCH);
+        } finally {
+            refreshLock.unlock();
+        }
     }
 
     private void refreshIfStale() {

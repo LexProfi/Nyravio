@@ -330,6 +330,21 @@ public class MessageService {
                         threadId, parentMessageId, PageRequest.of(0, 100));
     }
 
+    /**
+     * Looks up the message by ID, determines its parentMessageId, and
+     * returns all siblings (messages sharing the same parent).
+     * For root-level messages (parentMessageId == null), returns all root messages.
+     */
+    @Transactional(readOnly = true)
+    public List<ChatMessage> getSiblingsOf(String tenantId, String ownerId,
+                                            String threadId, String messageId) {
+        threadService.getThreadForOwner(threadId, tenantId, ownerId);
+        ChatMessage message = messageRepository.findByIdAndThreadId(messageId, threadId)
+                .filter(m -> m.getTenantId().equals(tenantId))
+                .orElseThrow(MessageNotFoundException::new);
+        return getSiblings(tenantId, ownerId, threadId, message.getParentMessageId());
+    }
+
     @Transactional
     public void setActiveGeneration(String tenantId, String threadId,
                                     String messageId, boolean active) {
@@ -413,13 +428,15 @@ public class MessageService {
         chain.add(target.getId());
         String currentId = target.getId();
         while (true) {
-            var latestChild = messageRepository
-                    .findFirstByThreadIdAndParentMessageIdOrderByCreatedAtDescIdDesc(
-                            threadId, currentId);
-            if (latestChild.isEmpty()) break;
-            ChatMessage latest = latestChild.get();
-            chain.add(latest.getId());
-            currentId = latest.getId();
+            // Prefer non-truncated (active branch) children, then most recent.
+            // This avoids the nondeterministic UUID string tiebreaker.
+            var children = messageRepository
+                    .findChildrenPreferringActive(threadId, currentId,
+                            PageRequest.of(0, 1));
+            if (children.isEmpty()) break;
+            ChatMessage preferred = children.getFirst();
+            chain.add(preferred.getId());
+            currentId = preferred.getId();
         }
 
         if (parentId != null) {

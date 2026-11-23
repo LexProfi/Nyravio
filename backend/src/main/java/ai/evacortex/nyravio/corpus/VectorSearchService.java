@@ -261,40 +261,71 @@ public class VectorSearchService {
         List<Corpus> corpora = new ArrayList<>();
 
         // Tenant-shared corpora (enabled) — always included
-        corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                tenantId, CorpusScope.TENANT_SHARED, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA))
-                .forEach(c -> { if (ids.add(c.getId())) corpora.add(c); });
+        addCorporaWithTruncationWarning(
+                corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                        tenantId, CorpusScope.TENANT_SHARED, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA)),
+                ids, corpora, tenantId, "TENANT_SHARED");
 
         if (projectId != null) {
             // Project scope: project-private, EXCLUDE user-private
-            corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                    tenantId, projectId, CorpusScope.PROJECT_PRIVATE, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA))
-                    .forEach(c -> { if (ids.add(c.getId())) corpora.add(c); });
+            addCorporaWithTruncationWarning(
+                    corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                            tenantId, projectId, CorpusScope.PROJECT_PRIVATE, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA)),
+                    ids, corpora, tenantId, "PROJECT_PRIVATE");
 
-            // Cross-scope bindings: project consumes external corpus
-            for (CorpusBinding binding : corpusBindingRepository.findAllByProjectIdAndTenantId(
-                    projectId, tenantId)) {
-                if (!ids.contains(binding.getCorpusId())) {
-                    corpusRepository.findByIdAndTenantId(binding.getCorpusId(), tenantId)
-                            .filter(Corpus::isEnabled)
-                            // Reject legacy bindings made by users without source access.
-                            .filter(c -> switch (c.getScope()) {
-                                case TENANT_SHARED -> true;
-                                case USER_PRIVATE -> binding.getCreatedBy().equals(c.getOwnerId());
-                                case PROJECT_PRIVATE -> projectAccessPolicy.canAccess(
-                                        tenantId, binding.getCreatedBy(), c.getProjectId());
-                            })
-                            .ifPresent(c -> { ids.add(c.getId()); corpora.add(c); });
+            // Cross-scope bindings: batch-load to avoid N+1
+            List<CorpusBinding> bindings = corpusBindingRepository.findAllByProjectIdAndTenantId(
+                    projectId, tenantId);
+            List<String> bindingCorpusIds = bindings.stream()
+                    .map(CorpusBinding::getCorpusId)
+                    .filter(cid -> !ids.contains(cid))
+                    .distinct()
+                    .toList();
+            if (!bindingCorpusIds.isEmpty()) {
+                Map<String, Corpus> bindingCorpora = corpusRepository
+                        .findAllById(bindingCorpusIds).stream()
+                        .filter(c -> c.getTenantId().equals(tenantId))
+                        .collect(Collectors.toMap(Corpus::getId, c -> c, (a, b) -> a));
+                // Build binding-creator lookup for access policy checks
+                Map<String, String> creatorByCorpusId = bindings.stream()
+                        .collect(Collectors.toMap(CorpusBinding::getCorpusId,
+                                CorpusBinding::getCreatedBy, (a, b) -> a));
+                for (Corpus c : bindingCorpora.values()) {
+                    if (!c.isEnabled() || ids.contains(c.getId())) continue;
+                    String creator = creatorByCorpusId.get(c.getId());
+                    boolean allowed = switch (c.getScope()) {
+                        case TENANT_SHARED -> true;
+                        case USER_PRIVATE -> creator != null && creator.equals(c.getOwnerId());
+                        case PROJECT_PRIVATE -> creator != null && projectAccessPolicy.canAccess(
+                                tenantId, creator, c.getProjectId());
+                    };
+                    if (allowed) {
+                        ids.add(c.getId());
+                        corpora.add(c);
+                    }
                 }
             }
         } else if (userId != null) {
             // Global scope: user-private
-            corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                    tenantId, userId, CorpusScope.USER_PRIVATE, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA))
-                    .forEach(c -> { if (ids.add(c.getId())) corpora.add(c); });
+            addCorporaWithTruncationWarning(
+                    corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
+                            tenantId, userId, CorpusScope.USER_PRIVATE, PageRequest.of(0, MAX_ACCESSIBLE_CORPORA)),
+                    ids, corpora, tenantId, "USER_PRIVATE");
         }
 
         return corpora;
+    }
+
+    private void addCorporaWithTruncationWarning(org.springframework.data.domain.Page<Corpus> page,
+                                                   Set<String> ids,
+                                                   List<Corpus> corpora,
+                                                   String tenantId,
+                                                   String scope) {
+        page.forEach(c -> { if (ids.add(c.getId())) corpora.add(c); });
+        if (page.getNumberOfElements() >= MAX_ACCESSIBLE_CORPORA) {
+            log.warn("Corpus limit reached ({}) for tenant={} scope={}; some corpora excluded from search",
+                    MAX_ACCESSIBLE_CORPORA, tenantId, scope);
+        }
     }
 
     List<String> resolveAccessibleCorpusIds(String tenantId, String userId,
