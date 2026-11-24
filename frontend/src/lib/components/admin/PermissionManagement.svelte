@@ -507,7 +507,7 @@
 
 	.toggle-active {
 		background: var(--color-accent);
-		color: var(--color-text-on-accent);
+		color: var(--color-accent-text);
 	}
 
 	.toggle-disabled {
