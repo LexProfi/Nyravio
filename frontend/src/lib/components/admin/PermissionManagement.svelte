@@ -15,6 +15,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { authService } from '#lib/auth/service.svelte.ts';
 	import { groupApi } from '#lib/admin/groupApi.ts';
 	import type {
 		GroupResponse,
@@ -63,43 +64,60 @@
 	/* --- Data loading --- */
 
 	async function loadGroups() {
+		const guard = authService.createSessionGuard();
 		groupsLoading = true;
 		try {
-			groups = await groupApi.listGroups();
+			const result = await groupApi.listGroups();
+			if (!guard.isValid()) return;
+			groups = result;
 		} catch {
 			// Groups are optional for the selector; swallow quietly.
 		} finally {
-			groupsLoading = false;
+			if (guard.isValid()) {
+				groupsLoading = false;
+			}
 		}
 	}
 
 	async function loadGrants() {
 		if (!canLoad) return;
+		const guard = authService.createSessionGuard();
 		loading = true;
 		error = '';
 		grantsLoaded = false;
 		effectivePerms = null;
 		try {
-			grants = await groupApi.listGrants(granteeType, granteeId.trim());
+			const result = await groupApi.listGrants(granteeType, granteeId.trim());
+			if (!guard.isValid()) return;
+			grants = result;
 			grantsLoaded = true;
 			if (granteeType === 'USER') {
 				await loadEffectivePerms();
 			}
 		} catch (err) {
+			if (!guard.isValid()) return;
 			error = err instanceof Error ? err.message : 'Failed to load grants';
 		} finally {
-			loading = false;
+			if (guard.isValid()) {
+				loading = false;
+			}
 		}
 	}
 
 	async function loadEffectivePerms() {
+		const guard = authService.createSessionGuard();
 		effectiveLoading = true;
 		try {
-			effectivePerms = await groupApi.getEffectivePerms(granteeId.trim());
+			const result = await groupApi.getEffectivePerms(granteeId.trim());
+			if (!guard.isValid()) return;
+			effectivePerms = result;
 		} catch {
+			if (!guard.isValid()) return;
 			effectivePerms = null;
 		} finally {
-			effectiveLoading = false;
+			if (guard.isValid()) {
+				effectiveLoading = false;
+			}
 		}
 	}
 
@@ -107,6 +125,7 @@
 
 	async function handleCreateGrant() {
 		if (granting) return;
+		const guard = authService.createSessionGuard();
 		granting = true;
 		try {
 			await groupApi.createGrant({
@@ -115,12 +134,16 @@
 				permission: newPermission,
 				grantType: newGrantType
 			});
+			if (!guard.isValid()) return;
 			toast.success('Permission grant created');
 			await loadGrants();
 		} catch (err) {
+			if (!guard.isValid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to create grant');
 		} finally {
-			granting = false;
+			if (guard.isValid()) {
+				granting = false;
+			}
 		}
 	}
 
@@ -133,16 +156,19 @@
 
 	async function handleRevoke() {
 		if (!revokeTargetId) return;
+		const guard = authService.createSessionGuard();
 		const id = revokeTargetId;
 		revokeTargetId = null;
 		try {
 			await groupApi.revokeGrant(id);
+			if (!guard.isValid()) return;
 			grants = grants.filter((g) => g.id !== id);
 			toast.success('Grant revoked');
 			if (granteeType === 'USER') {
 				await loadEffectivePerms();
 			}
 		} catch (err) {
+			if (!guard.isValid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to revoke grant');
 		}
 	}

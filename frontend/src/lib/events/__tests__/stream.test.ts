@@ -35,6 +35,7 @@ function makeHandlers(): StreamHandlers & {
 	events: Array<{ type: string; payload: Record<string, unknown> }>;
 	systemGaps: number;
 	shuttingDowns: number;
+	sessionRevocations: number;
 	connections: string[];
 	disconnections: Array<'network' | 'unauthorized' | 'closed'>;
 	heartbeats: number;
@@ -47,6 +48,7 @@ function makeHandlers(): StreamHandlers & {
 		events,
 		systemGaps: 0,
 		shuttingDowns: 0,
+		sessionRevocations: 0,
 		connections,
 		disconnections,
 		heartbeats: 0,
@@ -58,6 +60,9 @@ function makeHandlers(): StreamHandlers & {
 		},
 		onShuttingDown() {
 			this.shuttingDowns++;
+		},
+		onSessionRevoked() {
+			this.sessionRevocations++;
 		},
 		onConnected(connectionId: string) {
 			connections.push(connectionId);
@@ -258,6 +263,18 @@ describe('connectEventStream', () => {
 		await connectEventStream(null, handlers, ac.signal);
 
 		expect(handlers.shuttingDowns).toBe(1);
+	});
+
+	it('dispatches system.session_revoked event', async () => {
+		const sseData = 'event: system.session_revoked\ndata: {"reason":"session_revoked"}\n\n';
+		fetchMock.mockResolvedValue(makeOkResponse([sseData]));
+
+		const handlers = makeHandlers();
+		const ac = new AbortController();
+
+		await connectEventStream(null, handlers, ac.signal);
+
+		expect(handlers.sessionRevocations).toBe(1);
 	});
 
 	it('recognizes heartbeat frames', async () => {

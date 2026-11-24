@@ -23,6 +23,7 @@ export interface StreamHandlers {
 	onEvent(event: RealtimeEvent): void;
 	onSystemGap(): void;
 	onShuttingDown(): void;
+	onSessionRevoked(): void;
 	onConnected(connectionId: string): void;
 	onDisconnected(reason: 'network' | 'unauthorized' | 'closed'): void;
 	onHeartbeat(): void;
@@ -211,6 +212,11 @@ function dispatchFrame(frame: SseFrame, handlers: StreamHandlers): void {
 
 	if (eventType === 'system.shutting_down') {
 		handlers.onShuttingDown();
+		return;
+	}
+
+	if (eventType === 'system.session_revoked') {
+		handlers.onSessionRevoked();
 		return;
 	}
 

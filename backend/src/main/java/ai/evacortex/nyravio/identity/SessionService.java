@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.identity;
 
+import ai.evacortex.nyravio.event.ConnectionRegistry;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -37,15 +38,18 @@ public class SessionService {
     private final SessionRepository sessionRepository;
     private final TokenRevocationRepository revocationRepository;
     private final TokenRevocationCacheService revocationCache;
+    private final ConnectionRegistry connectionRegistry;
     private final IdentityProperties properties;
 
     public SessionService(SessionRepository sessionRepository,
                           TokenRevocationRepository revocationRepository,
                           TokenRevocationCacheService revocationCache,
+                          ConnectionRegistry connectionRegistry,
                           IdentityProperties properties) {
         this.sessionRepository = sessionRepository;
         this.revocationRepository = revocationRepository;
         this.revocationCache = revocationCache;
+        this.connectionRegistry = connectionRegistry;
         this.properties = properties;
     }
 
@@ -85,6 +89,7 @@ public class SessionService {
                 .ifPresent(session -> {
                     revokeSessionTokens(session);
                     sessionRepository.delete(session);
+                    disconnectUserAfterCommit(tenantId, userId, null);
                     log.info("Session revoked (sessionId={}, userId={})", sessionId, userId);
                 });
     }
@@ -98,6 +103,11 @@ public class SessionService {
         sessionRepository.bulkRevokeTokensExcluding(userId, tenantId, currentSessionId);
         sessionRepository.deleteByUserIdAndTenantIdExcluding(userId, tenantId, currentSessionId);
         invalidateCacheAfterCommit();
+        // Disconnect all SSE connections except the one belonging to the
+        // session that initiated the revocation. The exclude connection ID
+        // is not available here — disconnect all; the initiating client
+        // keeps its session and will simply reconnect.
+        disconnectUserAfterCommit(tenantId, userId, null);
         log.info("All sessions revoked except current (userId={}, kept={})", userId, currentSessionId);
     }
 
@@ -110,6 +120,7 @@ public class SessionService {
         sessionRepository.bulkRevokeTokens(userId, tenantId);
         sessionRepository.deleteAllByUserIdAndTenantId(userId, tenantId);
         invalidateCacheAfterCommit();
+        disconnectUserAfterCommit(tenantId, userId, null);
         log.info("All sessions revoked (userId={})", userId);
     }
 
@@ -215,6 +226,26 @@ public class SessionService {
                 session.getAccessTokenJti(), session.getUserId(),
                 session.getTenantId(), session.getExpiresAt()));
         invalidateCacheAfterCommit();
+    }
+
+    /**
+     * Schedule SSE connection termination AFTER the current transaction
+     * commits. This ensures tokens are revoked in the DB before the
+     * client's reconnect attempt hits the auth filter.
+     */
+    private void disconnectUserAfterCommit(String tenantId, String userId,
+                                            String excludeConnectionId) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            connectionRegistry.disconnectUser(tenantId, userId, excludeConnectionId);
+                        }
+                    });
+        } else {
+            connectionRegistry.disconnectUser(tenantId, userId, excludeConnectionId);
+        }
     }
 
     /**

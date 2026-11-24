@@ -71,8 +71,9 @@ public class EventPublisher {
 
     public void publish(String tenantId, String type, Map<String, Object> payload, EventTarget target) {
         TenantEventBuffer buffer = getBuffer(tenantId);
-        RealtimeEvent event = buffer.addWithId(type, Instant.now(), payload, target, generation);
-        router.route(tenantId, event);
+        RealtimeEvent event = buffer.addWithIdAndDeliver(
+                type, Instant.now(), payload, target, generation,
+                e -> router.route(tenantId, e));
 
         log.debug("Event published: tenant={}, type={}, sseId={}", tenantId, type, event.sseId());
     }

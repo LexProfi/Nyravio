@@ -14,6 +14,7 @@
  */
 
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { toast } from 'svelte-sonner';
 import { connectEventStream } from './stream.ts';
 import type { RealtimeEvent, EventHandler, ConnectionState } from './types.ts';
 import type { StreamHandlers } from './stream.ts';
@@ -144,6 +145,23 @@ function attemptConnect(attempt: number): void {
 				abortController.abort();
 			}
 			scheduleReconnect(0, true);
+		},
+		onSessionRevoked() {
+			clearHeartbeatTimer();
+			stopped = true;
+			if (abortController && !abortController.signal.aborted) {
+				abortController.abort();
+			}
+			connectionState = 'disconnected';
+			toast.error('Session ended', {
+				description: 'Your session was revoked. Please sign in again.'
+			});
+			dispatch({
+				id: -1,
+				type: 'system.session_revoked',
+				timestamp: new Date().toISOString(),
+				payload: {}
+			});
 		},
 		onDisconnected(reason) {
 			clearHeartbeatTimer();

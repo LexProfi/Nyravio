@@ -25,7 +25,7 @@ function getTree(): FolderTreeNode[] {
 	return buildFolderTree(folders);
 }
 
-function getThreadFolderIndex(): Map<string, string> {
+const threadFolderIndex: Map<string, string> = $derived.by(() => {
 	const index = new SvelteMap<string, string>();
 	for (const folder of folders) {
 		for (const item of folder.items) {
@@ -35,7 +35,7 @@ function getThreadFolderIndex(): Map<string, string> {
 		}
 	}
 	return index;
-}
+});
 
 async function loadFolders(): Promise<void> {
 	if (isLoading) return;
@@ -124,33 +124,26 @@ async function toggleExpanded(id: string): Promise<void> {
 async function moveThreadToFolder(threadId: string, folderId: string): Promise<boolean> {
 	const guard = authService.createSessionGuard();
 
-	// Remove from old folder first (if any)
-	const currentFolderId = getThreadFolderIndex().get(threadId);
-	if (currentFolderId) {
-		if (currentFolderId === folderId) return true;
-		try {
-			await folderApi.removeItem(currentFolderId, 'conversation', threadId);
-			if (!guard.isValid()) return false;
-			folders = folders.map((f) => {
-				if (f.id === currentFolderId) {
-					return {
-						...f,
-						items: f.items.filter((i) => !(i.type === 'conversation' && i.id === threadId))
-					};
-				}
-				return f;
-			});
-		} catch {
-			return false;
-		}
-	}
+	const currentFolderId = threadFolderIndex.get(threadId);
+	if (currentFolderId === folderId) return true;
 
-	// Add to new folder
+	// Backend addItem atomically removes the item from any other folder
+	// within the same transaction — no separate removeItem call needed.
 	try {
 		const raw = await folderApi.addItem(folderId, { type: 'conversation', id: threadId });
 		if (!guard.isValid()) return false;
 		const updated = parseFolderResponse(raw);
-		folders = folders.map((f) => (f.id === folderId ? updated : f));
+		folders = folders.map((f) => {
+			if (f.id === folderId) return updated;
+			// Remove from previous folder in local state
+			if (f.id === currentFolderId) {
+				return {
+					...f,
+					items: f.items.filter((i) => !(i.type === 'conversation' && i.id === threadId))
+				};
+			}
+			return f;
+		});
 		return true;
 	} catch {
 		return false;
@@ -193,7 +186,7 @@ export const folderStore = {
 		return getTree();
 	},
 	get threadFolderIndex() {
-		return getThreadFolderIndex();
+		return threadFolderIndex;
 	},
 	loadFolders,
 	createFolder,

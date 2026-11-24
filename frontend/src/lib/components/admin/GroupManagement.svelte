@@ -15,6 +15,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { authService } from '#lib/auth/service.svelte.ts';
 	import { groupApi } from '#lib/admin/groupApi.ts';
 	import type { GroupResponse, GroupMemberResponse } from '#lib/admin/groupTypes.ts';
 	import Spinner from '../Spinner.svelte';
@@ -68,14 +69,20 @@
 	});
 
 	async function loadGroups() {
+		const guard = authService.createSessionGuard();
 		loading = true;
 		error = '';
 		try {
-			groups = await groupApi.listGroups();
+			const result = await groupApi.listGroups();
+			if (!guard.isValid()) return;
+			groups = result;
 		} catch (err) {
+			if (!guard.isValid()) return;
 			error = err instanceof Error ? err.message : 'Failed to load groups';
 		} finally {
-			loading = false;
+			if (guard.isValid()) {
+				loading = false;
+			}
 		}
 	}
 
@@ -102,6 +109,7 @@
 
 	async function handleSave() {
 		if (!canSave || saving) return;
+		const guard = authService.createSessionGuard();
 		saving = true;
 		try {
 			if (editingGroup) {
@@ -109,6 +117,7 @@
 					name: formName.trim(),
 					description: formDescription.trim() || undefined
 				});
+				if (!guard.isValid()) return;
 				groups = groups.map((g) => (g.id === updated.id ? updated : g));
 				toast.success('Group updated');
 			} else {
@@ -116,14 +125,18 @@
 					name: formName.trim(),
 					description: formDescription.trim() || undefined
 				});
+				if (!guard.isValid()) return;
 				groups = [...groups, created];
 				toast.success('Group created');
 			}
 			closeForm();
 		} catch (err) {
+			if (!guard.isValid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to save group');
 		} finally {
-			saving = false;
+			if (guard.isValid()) {
+				saving = false;
+			}
 		}
 	}
 
@@ -136,10 +149,12 @@
 
 	async function handleDelete() {
 		if (!deleteTargetId) return;
+		const guard = authService.createSessionGuard();
 		const id = deleteTargetId;
 		deleteTargetId = null;
 		try {
 			await groupApi.deleteGroup(id);
+			if (!guard.isValid()) return;
 			groups = groups.filter((g) => g.id !== id);
 			if (expandedGroupId === id) {
 				expandedGroupId = null;
@@ -147,6 +162,7 @@
 			}
 			toast.success('Group deleted');
 		} catch (err) {
+			if (!guard.isValid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to delete group');
 		}
 	}
@@ -159,16 +175,22 @@
 			members = [];
 			return;
 		}
+		const guard = authService.createSessionGuard();
 		expandedGroupId = group.id;
 		membersLoading = true;
 		members = [];
 		try {
-			members = await groupApi.listMembers(group.id);
+			const result = await groupApi.listMembers(group.id);
+			if (!guard.isValid()) return;
+			members = result;
 		} catch (err) {
+			if (!guard.isValid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to load members');
 			expandedGroupId = null;
 		} finally {
-			membersLoading = false;
+			if (guard.isValid()) {
+				membersLoading = false;
+			}
 		}
 	}
 
@@ -176,9 +198,11 @@
 
 	async function handleAddMember(userId: string) {
 		if (!expandedGroupId) return;
+		const guard = authService.createSessionGuard();
 		addMemberLoading = true;
 		try {
 			const member = await groupApi.addMember(expandedGroupId, { userId });
+			if (!guard.isValid()) return;
 			members = [...members, member];
 			groups = groups.map((g) =>
 				g.id === expandedGroupId ? { ...g, memberCount: g.memberCount + 1 } : g
@@ -186,23 +210,29 @@
 			addMemberOpen = false;
 			toast.success('Member added');
 		} catch (err) {
+			if (!guard.isValid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to add member');
 		} finally {
-			addMemberLoading = false;
+			if (guard.isValid()) {
+				addMemberLoading = false;
+			}
 		}
 	}
 
 	async function handleRemoveMember(member: GroupMemberResponse) {
 		if (!expandedGroupId) return;
+		const guard = authService.createSessionGuard();
 		const groupId = expandedGroupId;
 		try {
 			await groupApi.removeMember(groupId, member.userId);
+			if (!guard.isValid()) return;
 			members = members.filter((m) => m.id !== member.id);
 			groups = groups.map((g) =>
 				g.id === groupId ? { ...g, memberCount: Math.max(0, g.memberCount - 1) } : g
 			);
 			toast.success('Member removed');
 		} catch (err) {
+			if (!guard.isValid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to remove member');
 		}
 	}

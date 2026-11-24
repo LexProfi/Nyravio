@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.Consumer;
 
 public class TenantEventBuffer {
 
@@ -56,6 +57,31 @@ public class TenantEventBuffer {
             RealtimeEvent event = new RealtimeEvent(seq, sseId, type, timestamp, payload, target);
             buffer.addLast(event);
             evict();
+            return event;
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+
+    /**
+     * Atomically assigns a composite SSE ID, inserts the event, and invokes
+     * the given callback — all under the write lock. This guarantees that
+     * delivery (via the callback) happens in the same order as sequence
+     * assignment, preventing out-of-order delivery when multiple threads
+     * publish concurrently.
+     */
+    public RealtimeEvent addWithIdAndDeliver(String type, Instant timestamp,
+                                              Map<String, Object> payload,
+                                              EventTarget target, long generation,
+                                              Consumer<RealtimeEvent> deliveryCallback) {
+        lock.writeLock().lock();
+        try {
+            long seq = ++sequenceCounter;
+            String sseId = generation + ":" + seq;
+            RealtimeEvent event = new RealtimeEvent(seq, sseId, type, timestamp, payload, target);
+            buffer.addLast(event);
+            evict();
+            deliveryCallback.accept(event);
             return event;
         } finally {
             lock.writeLock().unlock();

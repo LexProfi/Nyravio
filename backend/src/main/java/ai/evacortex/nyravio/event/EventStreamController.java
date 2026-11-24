@@ -18,7 +18,6 @@ import ai.evacortex.nyravio.identity.TokenClaims;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Duration;
 import java.util.UUID;
-import java.util.concurrent.LinkedBlockingQueue;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -60,8 +59,8 @@ public class EventStreamController {
         }
 
         String connectionId = UUID.randomUUID().toString();
-        Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast()
-                .onBackpressureBuffer(new LinkedBlockingQueue<>(properties.connectionOutputBufferSize()));
+        Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().multicast()
+                .onBackpressureBuffer(properties.connectionOutputBufferSize());
 
         ConnectionEntry entry;
         try {

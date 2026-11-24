@@ -15,8 +15,10 @@
 package ai.evacortex.nyravio.event;
 
 import jakarta.annotation.PreDestroy;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
@@ -144,6 +146,65 @@ public class ConnectionRegistry {
     public int countByTenant(String tenantId) {
         ConcurrentHashMap<String, ConnectionEntry> connections = tenants.get(tenantId);
         return connections == null ? 0 : connections.size();
+    }
+
+    /**
+     * Terminates all SSE connections for the given user within a tenant.
+     * Sends a {@code system.session_revoked} event before closing each
+     * connection so the client can react (e.g. redirect to login).
+     *
+     * @param tenantId   the tenant scope
+     * @param userId     the user whose connections should be terminated
+     * @param excludeConnectionId optional connection ID to keep alive (e.g.
+     *                            the connection that initiated the revocation);
+     *                            pass {@code null} to disconnect all
+     */
+    public void disconnectUser(String tenantId, String userId, String excludeConnectionId) {
+        ServerSentEvent<String> revokedEvent = ServerSentEvent.<String>builder()
+                .event("system.session_revoked")
+                .data("{\"reason\":\"session_revoked\"}")
+                .build();
+
+        List<ConnectionEntry> toDisconnect;
+        ReentrantLock lock = lockFor(tenantId);
+        lock.lock();
+        try {
+            ConcurrentHashMap<String, ConnectionEntry> connections = tenants.get(tenantId);
+            if (connections == null) {
+                return;
+            }
+            toDisconnect = new ArrayList<>();
+            for (ConnectionEntry entry : connections.values()) {
+                if (entry.userId().equals(userId)
+                        && (excludeConnectionId == null
+                            || !entry.connectionId().equals(excludeConnectionId))) {
+                    toDisconnect.add(entry);
+                }
+            }
+            for (ConnectionEntry entry : toDisconnect) {
+                connections.remove(entry.connectionId());
+            }
+            if (connections.isEmpty()) {
+                tenants.remove(tenantId, connections);
+            }
+        } finally {
+            lock.unlock();
+        }
+
+        for (ConnectionEntry entry : toDisconnect) {
+            try {
+                entry.sink().tryEmitNext(revokedEvent);
+                entry.sink().tryEmitComplete();
+            } catch (Exception e) {
+                log.debug("Error sending session_revoked to connection {}: {}",
+                        entry.connectionId(), e.getMessage());
+            }
+        }
+
+        if (!toDisconnect.isEmpty()) {
+            log.info("Disconnected {} SSE connection(s) for revoked user: tenant={}, user={}",
+                    toDisconnect.size(), tenantId, userId);
+        }
     }
 
     public Set<String> activeTenants() {
