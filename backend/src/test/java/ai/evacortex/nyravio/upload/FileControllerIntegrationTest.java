@@ -91,16 +91,26 @@ class FileControllerIntegrationTest {
         MockMultipartFile file = new MockMultipartFile(
                 "file", "document.txt", "text/plain", "hello world".getBytes());
 
-        mockMvc.perform(multipart("/api/files")
+        MvcResult result = mockMvc.perform(multipart("/api/files")
                         .file(file)
                         .header("Authorization", "Bearer " + accessToken))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.id").isNotEmpty())
-                .andExpect(jsonPath("$.originalFilename").value("document.txt"))
-                .andExpect(jsonPath("$.fileSize").value(11))
-                .andExpect(jsonPath("$.contentType").value("text/plain"))
-                .andExpect(jsonPath("$.status").value("READY"))
-                .andExpect(jsonPath("$.createdAt").isNotEmpty());
+                .andReturn();
+
+        int httpStatus = result.getResponse().getStatus();
+        String responseBody = result.getResponse().getContentAsString();
+        String resolvedExMessage = result.getResolvedException() != null
+                ? result.getResolvedException().toString() : "none";
+        assertThat(httpStatus)
+                .as("Upload response (body=%s, resolvedException=%s)", responseBody, resolvedExMessage)
+                .isEqualTo(201);
+
+        JsonNode body = objectMapper.readTree(responseBody);
+        assertThat(body.get("id").stringValue()).isNotEmpty();
+        assertThat(body.get("originalFilename").stringValue()).isEqualTo("document.txt");
+        assertThat(body.get("fileSize").longValue()).isEqualTo(11);
+        assertThat(body.get("contentType").stringValue()).isEqualTo("text/plain");
+        assertThat(body.get("status").stringValue()).isEqualTo("READY");
+        assertThat(body.get("createdAt").stringValue()).isNotEmpty();
     }
 
     @Test
@@ -109,11 +119,19 @@ class FileControllerIntegrationTest {
         MockMultipartFile file = new MockMultipartFile(
                 "file", "photo.png", "application/octet-stream", pngData);
 
-        mockMvc.perform(multipart("/api/files")
+        MvcResult result = mockMvc.perform(multipart("/api/files")
                         .file(file)
                         .header("Authorization", "Bearer " + accessToken))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.contentType").value("image/png"));
+                .andReturn();
+
+        String resolvedExMessage = result.getResolvedException() != null
+                ? result.getResolvedException().toString() : "none";
+        assertThat(result.getResponse().getStatus())
+                .as("PNG upload (body=%s, resolvedException=%s)",
+                        result.getResponse().getContentAsString(), resolvedExMessage)
+                .isEqualTo(201);
+        assertThat(objectMapper.readTree(result.getResponse().getContentAsString())
+                .get("contentType").stringValue()).isEqualTo("image/png");
     }
 
     @Test
@@ -266,10 +284,18 @@ class FileControllerIntegrationTest {
         MvcResult result = mockMvc.perform(multipart("/api/files")
                         .file(file)
                         .header("Authorization", "Bearer " + accessToken))
-                .andExpect(status().isCreated())
                 .andReturn();
 
-        JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
+        int httpStatus = result.getResponse().getStatus();
+        String responseBody = result.getResponse().getContentAsString();
+        String resolvedExMessage = result.getResolvedException() != null
+                ? result.getResolvedException().toString() : "none";
+        assertThat(httpStatus)
+                .as("Upload '%s' (body=%s, resolvedException=%s)",
+                        filename, responseBody, resolvedExMessage)
+                .isEqualTo(201);
+
+        JsonNode body = objectMapper.readTree(responseBody);
         return body.get("id").stringValue();
     }
 }
