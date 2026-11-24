@@ -593,12 +593,12 @@ test.describe('Admin — tab switching stability', () => {
 		}
 	});
 
-	test('all 14 admin section headers have aria-expanded attribute', async ({ page }) => {
+	test('all 16 admin section headers have aria-expanded attribute', async ({ page }) => {
 		await navigateTo(page, '/settings');
 		await page.getByRole('tab', { name: /admin/i }).click();
 		await expect(page.locator('.admin-notice')).toBeVisible({ timeout: 5_000 });
 
 		const headers = page.locator('.admin-settings button[aria-expanded]');
-		await expect(headers).toHaveCount(14);
+		await expect(headers).toHaveCount(16);
 	});
 });
