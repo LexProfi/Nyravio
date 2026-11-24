@@ -53,11 +53,13 @@ class PgvectorEmbeddingPostgresTest extends PostgresIntegrationTestBase {
     @Transactional
     void cosineDistanceOperatorWorks() {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
-        // Insert a test message with a 3-dimensional embedding
-        jdbc.update("INSERT INTO tenants (id, name) VALUES ('pg-test', 'PG Test') "
+
+        // Create referencing tenant, thread and message
+        jdbc.update("INSERT INTO tenants (id, display_name) VALUES ('pg-test', 'PG Test') "
                 + "ON CONFLICT (id) DO NOTHING");
-        jdbc.update("INSERT INTO chat_threads (id, tenant_id, owner_id, title) "
-                + "VALUES ('t1', 'pg-test', 'u1', 'test') ON CONFLICT (id) DO NOTHING");
+        jdbc.update("INSERT INTO chat_threads (id, tenant_id, owner_id, title, created_at, updated_at) "
+                + "VALUES ('t1', 'pg-test', 'u1', 'test', NOW(), NOW()) "
+                + "ON CONFLICT (id) DO NOTHING");
         jdbc.update("INSERT INTO chat_messages "
                 + "(id, thread_id, tenant_id, role, content, content_type, "
                 + " active_generation, truncated, edited, edit_count, created_at, embedding) "

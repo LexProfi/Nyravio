@@ -25,9 +25,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Verifies that bulk token revocation uses PostgreSQL-native
- * INSERT ... ON CONFLICT (jti) DO NOTHING, ensuring idempotency
- * under concurrent revocations.
+ * Verifies token revocation idempotency via INSERT ... ON CONFLICT (jti) DO NOTHING
+ * and atomic security epoch increments against real PostgreSQL.
  */
 class SessionRevocationPostgresTest extends PostgresIntegrationTestBase {
 
@@ -40,16 +39,20 @@ class SessionRevocationPostgresTest extends PostgresIntegrationTestBase {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         Instant expires = Instant.now().plusSeconds(3600);
 
+        // Ensure referencing tenant exists
+        jdbc.update("INSERT INTO tenants (id, display_name) VALUES ('rev-test', 'Rev Test') "
+                + "ON CONFLICT (id) DO NOTHING");
+
         // First insert
         jdbc.update("INSERT INTO token_revocations (jti, user_id, tenant_id, expires_at) "
                 + "VALUES (?, ?, ?, ?) ON CONFLICT (jti) DO NOTHING",
-                "jti-dup-1", "user1", "tenant1", java.sql.Timestamp.from(expires));
+                "jti-dup-1", "user1", "rev-test", java.sql.Timestamp.from(expires));
 
         // Duplicate insert — should NOT throw
         assertThatCode(() -> jdbc.update(
                 "INSERT INTO token_revocations (jti, user_id, tenant_id, expires_at) "
                         + "VALUES (?, ?, ?, ?) ON CONFLICT (jti) DO NOTHING",
-                "jti-dup-1", "user1", "tenant1", java.sql.Timestamp.from(expires)))
+                "jti-dup-1", "user1", "rev-test", java.sql.Timestamp.from(expires)))
                 .doesNotThrowAnyException();
 
         Integer count = jdbc.queryForObject(
@@ -63,8 +66,8 @@ class SessionRevocationPostgresTest extends PostgresIntegrationTestBase {
     void securityEpochIncrementIsAtomic() {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
 
-        // Create a test user with epoch 0
-        jdbc.update("INSERT INTO tenants (id, name) VALUES ('epoch-test', 'Epoch') "
+        // Create tenant and test user with epoch 0
+        jdbc.update("INSERT INTO tenants (id, display_name) VALUES ('epoch-test', 'Epoch') "
                 + "ON CONFLICT (id) DO NOTHING");
         jdbc.update("INSERT INTO users (id, tenant_id, email, display_name, password_hash, "
                 + "role, enabled, mfa_enabled, security_epoch, created_at) "

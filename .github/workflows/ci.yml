@@ -25,7 +25,7 @@ jobs:
 
       - name: Build and test
         working-directory: backend
-        run: ./gradlew build --no-daemon
+        run: ./gradlew clean build --no-daemon
 
   frontend:
     name: Frontend
@@ -99,7 +99,7 @@ jobs:
 
       - name: PostgreSQL integration tests
         working-directory: backend
-        run: ./gradlew postgresIntegrationTest --no-daemon
+        run: ./gradlew clean postgresIntegrationTest --no-daemon
 
   sbom:
     name: SBOM Generation

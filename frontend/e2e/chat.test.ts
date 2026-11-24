@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { expect, test } from '@playwright/test';
-import { mockAuthenticatedApi, navigateTo } from './helpers';
+import { mockAuthenticatedApi, navigateTo, navigateToThread } from './helpers';
 
 test.describe('New chat page', () => {
 	test.beforeEach(async ({ page }) => {
@@ -134,7 +134,7 @@ test.describe('Chat conversation flow', () => {
 			return route.continue();
 		});
 
-		await navigateTo(page, '/chat/t-existing');
+		await navigateToThread(page, 't-existing');
 
 		await expect(page.getByText('What is Nyravio?')).toBeVisible();
 		await expect(page.getByText('Nyravio is an open-source AI workspace.')).toBeVisible();

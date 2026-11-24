@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+	import { SvelteMap } from 'svelte/reactivity';
 	import { tick, onMount, untrack } from 'svelte';
 	import { fly, fade } from 'svelte/transition';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
@@ -85,7 +85,8 @@
 		currentIndex: number;
 	}
 	const siblingCache = new SvelteMap<string, SiblingInfo>();
-	const siblingFetchPending = new SvelteSet<string>();
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- intentionally non-reactive: mutated during render in getSiblingInfo
+	const siblingFetchPending = new Set<string>();
 
 	function getSiblingInfo(messageId: string): SiblingInfo | undefined {
 		// Use messageId as the lookup key — backend resolves siblings from the

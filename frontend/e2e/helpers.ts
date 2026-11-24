@@ -242,6 +242,23 @@ export async function mockAuthenticatedApi(page: Page): Promise<MockApiTracker> 
 		})
 	);
 
+	// Thread sub-resources — chat page loads artifacts and sibling branches
+	await page.route(/^https?:\/\/[^/]+\/api\/threads\/[^/]+\/artifacts/, (route) =>
+		route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify([])
+		})
+	);
+
+	await page.route(/^https?:\/\/[^/]+\/api\/threads\/[^/]+\/messages\/[^/]+\/siblings/, (route) =>
+		route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify([])
+		})
+	);
+
 	// User profile — required by settings page
 	await page.route(/^https?:\/\/[^/]+\/api\/user\/profile/, (route) => {
 		if (route.request().method() === 'GET') {
@@ -321,6 +338,33 @@ export async function navigateTo(page: Page, path: string): Promise<void> {
 	await page.click('#__e2e_nav_link');
 	await page.evaluate(() => document.getElementById('__e2e_nav_link')?.remove());
 	await page.waitForURL(`**${path}`, { timeout: 5_000 });
+}
+
+/**
+ * Navigate to a chat thread via SPA routing and wait for the messages API
+ * response to complete before returning.
+ *
+ * `navigateTo` only waits for the URL change. The chat page's `$effect` then
+ * fires `chatStore.setActiveThread` asynchronously, which triggers an API
+ * fetch for messages. Without waiting for that fetch, tests that immediately
+ * assert on message content will race against the still-in-flight request and
+ * see an empty message list.
+ *
+ * This helper resolves that race by racing the `waitForResponse` for the
+ * messages endpoint against the `waitForURL` completion, ensuring the
+ * messages response has been received before the caller continues.
+ */
+export async function navigateToThread(page: Page, threadId: string): Promise<void> {
+	const path = `/chat/${threadId}`;
+	// Start listening for the messages response BEFORE triggering navigation so
+	// the response is not missed if it arrives before waitForResponse is called.
+	const messagesResponsePromise = page.waitForResponse(
+		(response) =>
+			response.url().includes(`/api/threads/${threadId}/messages`) && response.status() === 200,
+		{ timeout: 15_000 }
+	);
+	await navigateTo(page, path);
+	await messagesResponsePromise;
 }
 
 /** Mock API for the unauthenticated state (no refresh token, setup not required). */

@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { expect, test } from '@playwright/test';
-import { mockAuthenticatedApi, navigateTo } from './helpers';
+import { mockAuthenticatedApi, navigateToThread } from './helpers';
 
 const THREAD_MESSAGES = {
 	content: [
@@ -44,8 +44,10 @@ const THREAD_MESSAGES = {
 	number: 0
 };
 
-async function setupChatThread(page: import('@playwright/test').Page) {
-	await mockAuthenticatedApi(page);
+async function setupChatThread(
+	page: import('@playwright/test').Page
+): Promise<import('./helpers').MockApiTracker> {
+	const tracker = await mockAuthenticatedApi(page);
 
 	await page.route(/\/api\/threads(\?|$)/, (route) => {
 		if (route.request().method() === 'GET') {
@@ -72,6 +74,8 @@ async function setupChatThread(page: import('@playwright/test').Page) {
 			body: JSON.stringify(THREAD_MESSAGES)
 		})
 	);
+
+	return tracker;
 }
 
 test.describe('Message editing', () => {
@@ -80,7 +84,7 @@ test.describe('Message editing', () => {
 	});
 
 	test('user message has edit button', async ({ page }) => {
-		await navigateTo(page, '/chat/t-edit');
+		await navigateToThread(page, 't-edit');
 		await expect(page.getByText('Original question')).toBeVisible();
 
 		// Hover over the user message to reveal action buttons
@@ -89,7 +93,7 @@ test.describe('Message editing', () => {
 	});
 
 	test('clicking edit opens inline editor with current content', async ({ page }) => {
-		await navigateTo(page, '/chat/t-edit');
+		await navigateToThread(page, 't-edit');
 		await page.getByText('Original question').hover();
 		await page.locator('button[aria-label="Edit message"]').click();
 
@@ -100,7 +104,7 @@ test.describe('Message editing', () => {
 	});
 
 	test('cancel edit restores original message', async ({ page }) => {
-		await navigateTo(page, '/chat/t-edit');
+		await navigateToThread(page, 't-edit');
 		await page.getByText('Original question').hover();
 		await page.locator('button[aria-label="Edit message"]').click();
 
@@ -129,7 +133,7 @@ test.describe('Message editing', () => {
 			return route.continue();
 		});
 
-		await navigateTo(page, '/chat/t-edit');
+		await navigateToThread(page, 't-edit');
 		await page.getByText('Original question').hover();
 		await page.locator('button[aria-label="Edit message"]').click();
 
@@ -142,14 +146,14 @@ test.describe('Message editing', () => {
 	});
 
 	test('assistant message has copy and rating buttons', async ({ page }) => {
-		await navigateTo(page, '/chat/t-edit');
+		await navigateToThread(page, 't-edit');
 		await page.getByText('Original response from the assistant.').hover();
 
 		await expect(page.locator('button[aria-label="Copy message"]').first()).toBeVisible();
 	});
 
 	test('assistant message has edit response button', async ({ page }) => {
-		await navigateTo(page, '/chat/t-edit');
+		await navigateToThread(page, 't-edit');
 		await page.getByText('Original response from the assistant.').hover();
 
 		const editBtn = page.locator('button[aria-label="Edit response"]');
@@ -168,7 +172,7 @@ test.describe('Message actions', () => {
 
 	test('copy message button copies to clipboard', async ({ page, context }) => {
 		await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-		await navigateTo(page, '/chat/t-edit');
+		await navigateToThread(page, 't-edit');
 		await page.getByText('Original response from the assistant.').hover();
 
 		const copyBtn = page.locator('button[aria-label="Copy message"]').first();
@@ -184,7 +188,7 @@ test.describe('Message actions', () => {
 	});
 
 	test('regenerate response button is available on assistant messages', async ({ page }) => {
-		await navigateTo(page, '/chat/t-edit');
+		await navigateToThread(page, 't-edit');
 		await page.getByText('Original response from the assistant.').hover();
 
 		const regenBtn = page.locator('button[aria-label="Regenerate response"]');

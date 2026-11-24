@@ -55,7 +55,7 @@ class FlywayMigrationPostgresTest extends PostgresIntegrationTestBase {
         // Verify a representative set of tables created by migrations
         for (String table : new String[]{
                 "users", "tenants", "audit_log", "chat_threads", "chat_messages",
-                "user_sessions", "token_revocations", "agent_tasks",
+                "sessions", "token_revocations", "agent_tasks",
                 "registered_models", "user_preferences"}) {
             Integer count = jdbc.queryForObject(
                     "SELECT COUNT(*) FROM information_schema.tables "
