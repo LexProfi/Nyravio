@@ -27,6 +27,9 @@ import ai.evacortex.nyravio.identity.PasswordService;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.User;
 import ai.evacortex.nyravio.identity.UserRepository;
+import ai.evacortex.nyravio.storage.FileStorageProperties;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -51,12 +54,20 @@ class FileControllerIntegrationTest {
     @Autowired private PasswordService passwordService;
     @Autowired private FileUploadRepository fileUploadRepository;
     @Autowired private ObjectMapper objectMapper;
+    @Autowired private FileStorageProperties storageProperties;
 
     private MockMvc mockMvc;
     private String accessToken;
 
     @BeforeEach
     void setUp() throws Exception {
+        // Ensure storage base directory exists and is writable
+        Path baseDir = Path.of(storageProperties.baseDirectory());
+        Files.createDirectories(baseDir);
+        assertThat(Files.isWritable(baseDir))
+                .as("Storage base directory %s must be writable", baseDir)
+                .isTrue();
+
         mockMvc = MockMvcBuilders.webAppContextSetup(context)
                 .apply(springSecurity())
                 .build();
@@ -98,10 +109,9 @@ class FileControllerIntegrationTest {
 
         int httpStatus = result.getResponse().getStatus();
         String responseBody = result.getResponse().getContentAsString();
-        String resolvedExMessage = result.getResolvedException() != null
-                ? result.getResolvedException().toString() : "none";
+        String exChain = describeException(result.getResolvedException());
         assertThat(httpStatus)
-                .as("Upload response (body=%s, resolvedException=%s)", responseBody, resolvedExMessage)
+                .as("Upload response (body=%s, exChain=%s)", responseBody, exChain)
                 .isEqualTo(201);
 
         JsonNode body = objectMapper.readTree(responseBody);
@@ -124,11 +134,10 @@ class FileControllerIntegrationTest {
                         .header("Authorization", "Bearer " + accessToken))
                 .andReturn();
 
-        String resolvedExMessage = result.getResolvedException() != null
-                ? result.getResolvedException().toString() : "none";
+        String exChain = describeException(result.getResolvedException());
         assertThat(result.getResponse().getStatus())
-                .as("PNG upload (body=%s, resolvedException=%s)",
-                        result.getResponse().getContentAsString(), resolvedExMessage)
+                .as("PNG upload (body=%s, exChain=%s)",
+                        result.getResponse().getContentAsString(), exChain)
                 .isEqualTo(201);
         assertThat(objectMapper.readTree(result.getResponse().getContentAsString())
                 .get("contentType").stringValue()).isEqualTo("image/png");
@@ -288,14 +297,25 @@ class FileControllerIntegrationTest {
 
         int httpStatus = result.getResponse().getStatus();
         String responseBody = result.getResponse().getContentAsString();
-        String resolvedExMessage = result.getResolvedException() != null
-                ? result.getResolvedException().toString() : "none";
+        String exChain = describeException(result.getResolvedException());
         assertThat(httpStatus)
-                .as("Upload '%s' (body=%s, resolvedException=%s)",
-                        filename, responseBody, resolvedExMessage)
+                .as("Upload '%s' (body=%s, exChain=%s)",
+                        filename, responseBody, exChain)
                 .isEqualTo(201);
 
         JsonNode body = objectMapper.readTree(responseBody);
         return body.get("id").stringValue();
+    }
+
+    private static String describeException(Exception ex) {
+        if (ex == null) return "none";
+        StringBuilder sb = new StringBuilder();
+        Throwable t = ex;
+        while (t != null) {
+            if (sb.length() > 0) sb.append(" -> ");
+            sb.append(t.getClass().getSimpleName()).append(": ").append(t.getMessage());
+            t = t.getCause();
+        }
+        return sb.toString();
     }
 }

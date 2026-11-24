@@ -23,9 +23,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Verifies that the V63 migration converted chat_messages.embedding to the
- * native pgvector {@code vector} type and that the cosine distance operator
- * {@code <=>} works correctly against real PostgreSQL + pgvector.
+ * Verifies that the chat_messages.embedding column uses the native pgvector
+ * {@code vector} type and that the cosine distance operator {@code <=>}
+ * works correctly against real PostgreSQL + pgvector.
  */
 class PgvectorEmbeddingPostgresTest extends PostgresIntegrationTestBase {
 
@@ -39,7 +39,6 @@ class PgvectorEmbeddingPostgresTest extends PostgresIntegrationTestBase {
                 "SELECT data_type FROM information_schema.columns "
                         + "WHERE table_name = 'chat_messages' AND column_name = 'embedding'",
                 String.class);
-        // After V63 with pgvector installed, the column type is USER-DEFINED (vector)
         assertThat(dataType).isEqualTo("USER-DEFINED");
 
         String udtName = jdbc.queryForObject(
@@ -53,6 +52,17 @@ class PgvectorEmbeddingPostgresTest extends PostgresIntegrationTestBase {
     @Transactional
     void cosineDistanceOperatorWorks() {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+
+        // Query the vector dimension from the column type modifier
+        int dim = jdbc.queryForObject(
+                "SELECT atttypmod FROM pg_attribute "
+                        + "WHERE attrelid = 'chat_messages'::regclass "
+                        + "AND attname = 'embedding'",
+                Integer.class);
+
+        // Build test vectors matching the column dimension
+        String vecA = buildUnitVector(dim, 0);
+        String vecB = buildUnitVector(dim, 1);
 
         // Create referencing tenant, user, thread and message
         jdbc.update("INSERT INTO tenants (id, display_name) VALUES ('pg-test', 'PG Test') "
@@ -69,20 +79,32 @@ class PgvectorEmbeddingPostgresTest extends PostgresIntegrationTestBase {
                 + "(id, thread_id, tenant_id, role, content, content_type, "
                 + " active_generation, truncated, edited, edit_count, created_at, embedding) "
                 + "VALUES ('m1', 't1', 'pg-test', 'USER', 'hello', 'text/plain', "
-                + " false, false, false, 0, NOW(), '[1,0,0]')");
+                + " false, false, false, 0, NOW(), '" + vecA + "')");
 
-        // Verify cosine distance operator <=> works with explicit cast
+        // Verify cosine distance operator <=> works — orthogonal vectors have distance 1
         Double distance = jdbc.queryForObject(
-                "SELECT embedding::vector <=> cast('[0,1,0]' AS vector) "
+                "SELECT embedding <=> '" + vecB + "'::vector "
                         + "FROM chat_messages WHERE id = 'm1'",
                 Double.class);
         assertThat(distance).isNotNull().isGreaterThan(0.0);
 
         // Same vectors should have distance 0
         Double self = jdbc.queryForObject(
-                "SELECT embedding::vector <=> cast('[1,0,0]' AS vector) "
+                "SELECT embedding <=> '" + vecA + "'::vector "
                         + "FROM chat_messages WHERE id = 'm1'",
                 Double.class);
         assertThat(self).isNotNull().isEqualTo(0.0);
+    }
+
+    /** Builds a vector string like {@code [0,0,...,1,...,0]} with 1 at {@code oneIndex}. */
+    private static String buildUnitVector(int dim, int oneIndex) {
+        StringBuilder sb = new StringBuilder(dim * 2 + 2);
+        sb.append('[');
+        for (int i = 0; i < dim; i++) {
+            if (i > 0) sb.append(',');
+            sb.append(i == oneIndex ? '1' : '0');
+        }
+        sb.append(']');
+        return sb.toString();
     }
 }
