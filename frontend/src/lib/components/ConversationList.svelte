@@ -26,6 +26,8 @@
 	import ShareDialog from './ShareDialog.svelte';
 	import SystemInstructionsDialog from './SystemInstructionsDialog.svelte';
 	import Spinner from './Spinner.svelte';
+	import MoveToFolderDialog from './MoveToFolderDialog.svelte';
+	import { folderStore } from '#lib/folders/store.svelte.ts';
 
 	let {
 		onselect,
@@ -43,6 +45,7 @@
 	let deleteThread: ThreadSummary | null = $state(null);
 	let shareDialogThread: ThreadSummary | null = $state(null);
 	let instructionsThreadId: string | null = $state(null);
+	let moveToFolderThread: ThreadSummary | null = $state(null);
 	let loadMoreSentinel: HTMLDivElement | undefined = $state();
 	let observer: IntersectionObserver | undefined;
 
@@ -80,8 +83,12 @@
 		return allThreads.filter((t) => t.projectId === projectId);
 	});
 
-	const pinnedThreads = $derived(contextThreads.filter((t) => t.pinned));
-	const recentThreads = $derived(contextThreads.filter((t) => !t.pinned));
+	const unfolderedThreads = $derived(
+		contextThreads.filter((t) => !folderStore.threadFolderIndex.has(t.id))
+	);
+
+	const pinnedThreads = $derived(unfolderedThreads.filter((t) => t.pinned));
+	const recentThreads = $derived(unfolderedThreads.filter((t) => !t.pinned));
 	const dateGroups = $derived(groupByDate(recentThreads));
 
 	function openMenu(thread: ThreadSummary, position: { x: number; y: number }) {
@@ -147,6 +154,28 @@
 			} catch {
 				toast.error('Failed to export conversation');
 			}
+		}
+	}
+
+	function handleMoveToFolder() {
+		if (menuThread) {
+			moveToFolderThread = menuThread;
+		}
+	}
+
+	async function handleFolderMove(folderId: string | null) {
+		if (!moveToFolderThread) return;
+		const threadId = moveToFolderThread.id;
+		const currentFolderId = folderStore.threadFolderIndex.get(threadId) ?? null;
+		moveToFolderThread = null;
+		try {
+			if (folderId === null && currentFolderId) {
+				await folderStore.removeThreadFromFolder(threadId, currentFolderId);
+			} else if (folderId) {
+				await folderStore.moveThreadToFolder(threadId, folderId);
+			}
+		} catch {
+			toast.error('Failed to move conversation');
 		}
 	}
 
@@ -258,6 +287,7 @@
 		ontogglepin={handleTogglePin}
 		onshare={handleShare}
 		onexport={handleExport}
+		onmovetofolder={handleMoveToFolder}
 		onsysteminstructions={handleSystemInstructions}
 		onarchive={handleArchive}
 		ondelete={handleDeleteRequest}
@@ -285,6 +315,16 @@
 	open={instructionsThreadId !== null}
 	onclose={() => (instructionsThreadId = null)}
 />
+
+{#if moveToFolderThread}
+	<MoveToFolderDialog
+		open={true}
+		threadId={moveToFolderThread.id}
+		currentFolderId={folderStore.threadFolderIndex.get(moveToFolderThread.id) ?? null}
+		onmove={handleFolderMove}
+		onclose={() => (moveToFolderThread = null)}
+	/>
+{/if}
 
 <style>
 	.conversation-list {

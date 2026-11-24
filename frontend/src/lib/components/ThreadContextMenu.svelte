@@ -25,6 +25,7 @@
 		onexport,
 		onsysteminstructions,
 		onarchive,
+		onmovetofolder,
 		ondelete
 	}: {
 		thread: ThreadSummary;
@@ -35,6 +36,7 @@
 		onshare: () => void;
 		onexport: () => void;
 		onsysteminstructions: () => void;
+		onmovetofolder?: () => void;
 		onarchive: () => void;
 		ondelete: () => void;
 	} = $props();
@@ -53,6 +55,9 @@
 			action: onsysteminstructions,
 			destructive: false
 		},
+		...(onmovetofolder
+			? [{ id: 'folder', label: 'Move to folder', action: onmovetofolder, destructive: false }]
+			: []),
 		{ id: 'archive', label: 'Archive', action: onarchive, destructive: false },
 		{ id: 'delete', label: 'Delete', action: ondelete, destructive: true }
 	]);

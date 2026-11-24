@@ -42,6 +42,7 @@
 	import SessionExpiredModal from '#lib/errors/SessionExpiredModal.svelte';
 	import { heartbeatService } from '#lib/errors/heartbeat.svelte.ts';
 	import { sttStore } from '#lib/stt/store.svelte.ts';
+	import { folderStore } from '#lib/folders/store.svelte.ts';
 	import BottomTabBar from '#lib/components/BottomTabBar.svelte';
 	import { createSwipeListener } from '#lib/gestures/swipe.ts';
 	import type { LayoutProps } from './$types';
@@ -178,6 +179,7 @@
 			}
 		});
 		projectStore.loadProjects();
+		folderStore.loadFolders();
 		eventStore.connect();
 		heartbeatService.start();
 

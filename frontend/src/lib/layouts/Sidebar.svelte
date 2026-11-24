@@ -48,6 +48,8 @@
 	import { sttStore } from '#lib/stt/store.svelte.ts';
 	import { onboardingStore } from '#lib/onboarding/store.svelte.ts';
 	import { clearAllDrafts } from '#lib/chat/draftStore.svelte.ts';
+	import { folderStore } from '#lib/folders/store.svelte.ts';
+	import FolderTree from '#lib/components/FolderTree.svelte';
 
 	interface Props {
 		open: boolean;
@@ -125,6 +127,7 @@
 		preferencesStore.clearOnLogout();
 		sttStore.clearOnLogout();
 		onboardingStore.clearOnLogout();
+		folderStore.clearOnLogout();
 		clearAllDrafts();
 		window.location.href = '/login';
 	}
@@ -359,6 +362,13 @@
 		</div>
 
 		<div class="sidebar-content">
+			<FolderTree
+				activeThreadId={chatStore.activeThreadId}
+				onthreadselect={(threadId) => {
+					onthreadselect(threadId);
+					if (isOverlay) onclose();
+				}}
+			/>
 			<ConversationList
 				activeThreadId={chatStore.activeThreadId}
 				projectId={projectStore.activeContext.type === 'project'

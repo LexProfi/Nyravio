@@ -28,6 +28,8 @@
 	import ImageGenerationConfig from './admin/ImageGenerationConfig.svelte';
 	import SpeechToTextConfig from './admin/SpeechToTextConfig.svelte';
 	import KnowledgeBase from './admin/KnowledgeBase.svelte';
+	import GroupManagement from './admin/GroupManagement.svelte';
+	import PermissionManagement from './admin/PermissionManagement.svelte';
 
 	let expandedSections = new SvelteSet(['models']);
 
@@ -190,6 +192,74 @@
 		{#if expandedSections.has('users')}
 			<div class="section-body">
 				<UserManagement />
+			</div>
+		{/if}
+	</div>
+
+	<div class="admin-section">
+		<button
+			type="button"
+			class="section-header"
+			onclick={() => toggleSection('groups')}
+			aria-expanded={expandedSections.has('groups')}
+		>
+			<div class="section-header-text">
+				<h3 class="section-title">Group Management</h3>
+				<p class="section-desc">Create and manage user groups, assign members</p>
+			</div>
+			<svg
+				width="16"
+				height="16"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				class="chevron"
+				class:expanded={expandedSections.has('groups')}
+				aria-hidden="true"
+			>
+				<polyline points="6 9 12 15 18 9" />
+			</svg>
+		</button>
+		{#if expandedSections.has('groups')}
+			<div class="section-body">
+				<GroupManagement />
+			</div>
+		{/if}
+	</div>
+
+	<div class="admin-section">
+		<button
+			type="button"
+			class="section-header"
+			onclick={() => toggleSection('permissions')}
+			aria-expanded={expandedSections.has('permissions')}
+		>
+			<div class="section-header-text">
+				<h3 class="section-title">Permission Management</h3>
+				<p class="section-desc">Grant and revoke permissions for users and groups</p>
+			</div>
+			<svg
+				width="16"
+				height="16"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				class="chevron"
+				class:expanded={expandedSections.has('permissions')}
+				aria-hidden="true"
+			>
+				<polyline points="6 9 12 15 18 9" />
+			</svg>
+		</button>
+		{#if expandedSections.has('permissions')}
+			<div class="section-body">
+				<PermissionManagement />
 			</div>
 		{/if}
 	</div>

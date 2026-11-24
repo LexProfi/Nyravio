@@ -314,6 +314,18 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 		section: 'User management'
 	},
 	{
+		label: 'Group management',
+		description: 'Create and manage user groups, assign members',
+		tab: 'admin',
+		section: 'Group management'
+	},
+	{
+		label: 'Permission management',
+		description: 'Grant and revoke permissions for users and groups',
+		tab: 'admin',
+		section: 'Permission management'
+	},
+	{
 		label: 'Tool servers (admin)',
 		description: 'Manage system-wide tool server configurations',
 		tab: 'admin',
