@@ -29,7 +29,7 @@ import org.testcontainers.utility.DockerImageName;
  * </ul>
  */
 @SpringBootTest
-@ActiveProfiles("postgres")
+@ActiveProfiles({"test", "postgres"})
 public abstract class PostgresIntegrationTestBase {
 
     private static final PostgreSQLContainer<?> LOCAL_POSTGRES;

@@ -25,6 +25,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 
@@ -47,6 +48,7 @@ public class EventPublisher {
      */
     private final long generation;
 
+    @Autowired
     public EventPublisher(EventRouter router, ConnectionRegistry connectionRegistry,
                           RealtimeEventProperties properties, ObjectMapper objectMapper) {
         this.router = router;

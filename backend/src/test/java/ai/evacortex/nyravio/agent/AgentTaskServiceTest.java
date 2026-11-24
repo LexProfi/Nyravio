@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.agent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -29,6 +30,7 @@ import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.event.EventPublisher;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -147,17 +149,18 @@ class AgentTaskServiceTest {
     // ---- cancelTask ----
 
     @Test
+    @SuppressWarnings("unchecked")
     void cancelTaskSetsReasonAndAudits() {
         AgentTask task = newTask();
         task.setState(TaskState.RUNNING);
-        when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(taskRepository.cancelFromActive(eq(task.getId()), any(Collection.class),
+                eq("User requested"), any(Instant.class))).thenReturn(1);
 
         AgentTask result = service.cancelTask(task, "User requested");
 
-        assertThat(result.getState()).isEqualTo(TaskState.CANCELLED);
-        assertThat(result.getCancellationReason()).isEqualTo("User requested");
-        assertThat(result.getCompletedAt()).isNotNull();
-
+        assertThat(result.getState()).isEqualTo(TaskState.RUNNING);
+        // CAS-based cancel: the method does NOT mutate the in-memory object;
+        // the DB row was updated by cancelFromActive.
         ArgumentCaptor<AuditEntry> captor = ArgumentCaptor.forClass(AuditEntry.class);
         verify(auditService).record(captor.capture());
         assertThat(captor.getValue().getAction()).isEqualTo(AuditAction.AGENT_TASK_CANCELLED);
@@ -166,14 +169,14 @@ class AgentTaskServiceTest {
     // ---- tryCancelTask ----
 
     @Test
+    @SuppressWarnings("unchecked")
     void tryCancelTaskSucceedsForActiveTask() {
         AgentTask task = newTask();
         task.setState(TaskState.RUNNING);
         when(taskRepository.findByIdAndTenantIdAndOwnerId(task.getId(), TENANT, OWNER))
                 .thenReturn(Optional.of(task));
-        when(taskRepository.transitionState(eq(task.getId()), eq(TaskState.RUNNING), eq(TaskState.CANCELLED), any(Instant.class)))
-                .thenReturn(1);
-        when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(taskRepository.cancelFromActive(eq(task.getId()), any(Collection.class),
+                anyString(), any(Instant.class))).thenReturn(1);
 
         boolean result = service.tryCancelTask(task.getId(), TENANT, OWNER, "Cancelled");
 
@@ -204,13 +207,14 @@ class AgentTaskServiceTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void tryCancelTaskReturnsFalseOnRaceCondition() {
         AgentTask task = newTask();
         task.setState(TaskState.RUNNING);
         when(taskRepository.findByIdAndTenantIdAndOwnerId(task.getId(), TENANT, OWNER))
                 .thenReturn(Optional.of(task));
-        when(taskRepository.transitionState(eq(task.getId()), eq(TaskState.RUNNING), eq(TaskState.CANCELLED), any(Instant.class)))
-                .thenReturn(0);
+        when(taskRepository.cancelFromActive(eq(task.getId()), any(Collection.class),
+                anyString(), any(Instant.class))).thenReturn(0);
 
         boolean result = service.tryCancelTask(task.getId(), TENANT, OWNER, "Cancelled");
 

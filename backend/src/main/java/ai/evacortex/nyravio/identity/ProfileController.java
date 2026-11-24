@@ -316,12 +316,16 @@ public class ProfileController {
     }
 
     private void evictEpochCacheAfterCommit(String userId) {
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                epochCache.evict(userId);
-            }
-        });
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    epochCache.evict(userId);
+                }
+            });
+        } else {
+            epochCache.evict(userId);
+        }
     }
 
     private static TokenClaims requireClaims(HttpServletRequest request) {
