@@ -27,17 +27,18 @@ import ai.evacortex.nyravio.identity.PasswordService;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.User;
 import ai.evacortex.nyravio.identity.UserRepository;
-import ai.evacortex.nyravio.storage.FileStorageProperties;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -49,25 +50,25 @@ import tools.jackson.databind.ObjectMapper;
 @ActiveProfiles("test")
 class FileControllerIntegrationTest {
 
+    @TempDir
+    static Path tempStorage;
+
+    @DynamicPropertySource
+    static void overrideStorage(DynamicPropertyRegistry registry) {
+        registry.add("nyravio.storage.base-directory", () -> tempStorage.toString());
+    }
+
     @Autowired private WebApplicationContext context;
     @Autowired private UserRepository userRepository;
     @Autowired private PasswordService passwordService;
     @Autowired private FileUploadRepository fileUploadRepository;
     @Autowired private ObjectMapper objectMapper;
-    @Autowired private FileStorageProperties storageProperties;
 
     private MockMvc mockMvc;
     private String accessToken;
 
     @BeforeEach
     void setUp() throws Exception {
-        // Ensure storage base directory exists and is writable
-        Path baseDir = Path.of(storageProperties.baseDirectory());
-        Files.createDirectories(baseDir);
-        assertThat(Files.isWritable(baseDir))
-                .as("Storage base directory %s must be writable", baseDir)
-                .isTrue();
-
         mockMvc = MockMvcBuilders.webAppContextSetup(context)
                 .apply(springSecurity())
                 .build();
