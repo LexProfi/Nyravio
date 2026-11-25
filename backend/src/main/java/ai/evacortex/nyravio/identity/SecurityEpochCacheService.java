@@ -52,7 +52,7 @@ public class SecurityEpochCacheService {
     public boolean isEpochCurrent(String userId, long tokenEpoch) {
         CachedEpoch cached = cache.get(userId);
         if (cached != null && Duration.between(cached.fetchedAt, Instant.now()).compareTo(entryTtl) <= 0) {
-            return tokenEpoch >= cached.epoch;
+            return tokenEpoch == cached.epoch;
         }
 
         long genBefore = evictionGeneration.get();
@@ -64,20 +64,15 @@ public class SecurityEpochCacheService {
         long currentEpoch = dbEpoch.get();
 
         if (evictionGeneration.get() != genBefore) {
-            // Eviction happened during the DB read — the value may be stale.
-            // Re-read without caching to get the latest epoch.
             dbEpoch = userRepository.findSecurityEpochById(userId);
-            return dbEpoch.isPresent() && tokenEpoch >= dbEpoch.get();
+            return dbEpoch.isPresent() && tokenEpoch == dbEpoch.get();
         }
 
-        // Generation stable — atomically check generation and cache.
-        // Using compute() prevents a concurrent evict() from clearing
-        // the entry between the generation check and the put.
         CachedEpoch newEntry = new CachedEpoch(currentEpoch, Instant.now());
         cache.compute(userId, (k, existing) ->
                 evictionGeneration.get() == genBefore ? newEntry : existing);
         enforceCapIfNeeded();
-        return tokenEpoch >= currentEpoch;
+        return tokenEpoch == currentEpoch;
     }
 
     public void evict(String userId) {

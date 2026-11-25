@@ -293,6 +293,7 @@ public class AuthController {
     }
 
     @PostMapping("/refresh")
+    @Transactional
     public ResponseEntity<LoginResponse> refresh(@Valid @RequestBody RefreshRequest request) {
         TokenClaims claims = tokenService.validate(request.refreshToken());
         if (claims == null || claims.tokenType() != TokenType.REFRESH) {
@@ -304,6 +305,24 @@ public class AuthController {
             return unauthorized();
         }
 
+        // Generate JTIs upfront so rotation can record them before token issuance.
+        String newAccessJti = UUID.randomUUID().toString();
+        String newRefreshJti = UUID.randomUUID().toString();
+
+        // Rotate first — acquires pessimistic lock on the session row and
+        // returns the authoritative session ID. Within this @Transactional
+        // scope the lock persists until the method returns.
+        Optional<String> sessionIdOpt = sessionService.rotateSessionTokens(
+                claims.jti(), newRefreshJti, newAccessJti,
+                claims.tenantId(), claims.subject(), claims.expiresAt());
+        if (sessionIdOpt.isEmpty()) {
+            log.debug("Refresh rejected: session not found or already rotated (jti={})", claims.jti());
+            return unauthorized();
+        }
+
+        // Re-read user AFTER rotation to close the TOCTOU window.
+        // The session lock is held in this transaction so the user state
+        // we read here is consistent with the rotation outcome.
         var userOpt = userRepository.findById(claims.subject());
         if (userOpt.isEmpty() || !userOpt.get().isEnabled()) {
             return unauthorized();
@@ -317,22 +336,7 @@ public class AuthController {
             return unauthorized();
         }
 
-        // Generate JTIs upfront so rotation can record them before token issuance.
-        String newAccessJti = UUID.randomUUID().toString();
-        String newRefreshJti = UUID.randomUUID().toString();
-
-        // Rotate first — the locked row returns the authoritative session ID.
-        // This eliminates the DEF-01 bug where legacy tokens without 'sid' used
-        // findCurrentSessionId(refreshJti) which queries by access JTI.
-        Optional<String> sessionIdOpt = sessionService.rotateSessionTokens(
-                claims.jti(), newRefreshJti, newAccessJti,
-                user.getTenantId(), user.getId(), claims.expiresAt());
-        if (sessionIdOpt.isEmpty()) {
-            log.debug("Refresh rejected: session not found or already rotated (jti={})", claims.jti());
-            return unauthorized();
-        }
-
-        // Issue tokens with the authoritative session ID from the locked row.
+        // Issue tokens with fresh security epoch from the post-rotation read.
         TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(),
                 user.getRole(), user.getSecurityEpoch(), sessionIdOpt.get(),
                 newAccessJti, newRefreshJti);
@@ -361,6 +365,8 @@ public class AuthController {
                 : sessionService.findCurrentSessionId(claims.jti(), claims.tenantId()).orElse(null);
         if (sessionId != null) {
             sessionService.revokeSession(sessionId, claims.subject(), claims.tenantId());
+        } else {
+            sessionService.invalidateRevocationCacheAfterCommit();
         }
 
         auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.LOGGED_OUT,

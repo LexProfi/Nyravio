@@ -177,7 +177,16 @@ public class FolderService {
     @Transactional
     public Folder addItem(String folderId, String tenantId, String ownerId,
                           String itemType, String itemId) {
-        Folder folder = requireFolder(folderId, tenantId, ownerId);
+        // Acquire pessimistic write locks on ALL user folders to prevent
+        // concurrent addItem calls from placing the same item in two folders.
+        List<Folder> allFolders = folderRepository
+                .findAllByTenantIdAndOwnerIdForUpdate(tenantId, ownerId);
+
+        Folder folder = allFolders.stream()
+                .filter(f -> f.getId().equals(folderId))
+                .findFirst()
+                .orElseThrow(FolderNotFoundException::new);
+
         List<FolderItem> currentItems = parseItems(folder.getItems());
 
         boolean alreadyPresent = currentItems.stream()
@@ -193,8 +202,6 @@ public class FolderService {
 
         // Remove item from any other folder. An item can only exist in one
         // folder at a time, so break after the first match.
-        List<Folder> allFolders = folderRepository
-                .findAllByTenantIdAndOwnerId(tenantId, ownerId);
         for (Folder other : allFolders) {
             if (other.getId().equals(folderId)) {
                 continue;

@@ -30,6 +30,8 @@ public interface ModelRepository extends JpaRepository<RegisteredModel, String> 
 
     boolean existsByTenantIdAndDeletedFalse(String tenantId);
 
+    long countByTenantIdAndDeletedFalse(String tenantId);
+
     boolean existsByTenantIdAndDisplayNameAndDeletedFalse(String tenantId, String displayName);
 
     Optional<RegisteredModel> findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(

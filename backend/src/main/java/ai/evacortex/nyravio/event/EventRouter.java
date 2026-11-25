@@ -133,7 +133,8 @@ public class EventRouter {
             }
         }
         if (result == Sinks.EmitResult.FAIL_TERMINATED
-                || result == Sinks.EmitResult.FAIL_CANCELLED) {
+                || result == Sinks.EmitResult.FAIL_CANCELLED
+                || result == Sinks.EmitResult.FAIL_ZERO_SUBSCRIBER) {
             registry.unregister(entry.tenantId(), entry.connectionId());
         } else if (result == Sinks.EmitResult.FAIL_OVERFLOW
                 || result == Sinks.EmitResult.FAIL_NON_SERIALIZED) {

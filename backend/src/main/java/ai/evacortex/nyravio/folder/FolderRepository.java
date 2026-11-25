@@ -14,15 +14,24 @@
  */
 package ai.evacortex.nyravio.folder;
 
+import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface FolderRepository extends JpaRepository<Folder, String> {
 
     Optional<Folder> findByIdAndTenantId(String id, String tenantId);
 
     List<Folder> findAllByTenantIdAndOwnerId(String tenantId, String ownerId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT f FROM Folder f WHERE f.tenantId = :tenantId AND f.ownerId = :ownerId ORDER BY f.createdAt")
+    List<Folder> findAllByTenantIdAndOwnerIdForUpdate(@Param("tenantId") String tenantId,
+                                                       @Param("ownerId") String ownerId);
 
     long countByTenantIdAndOwnerId(String tenantId, String ownerId);
 }

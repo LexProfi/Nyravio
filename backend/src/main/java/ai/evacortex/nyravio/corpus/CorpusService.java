@@ -263,8 +263,8 @@ public class CorpusService {
         documentChunkRepository.deleteAllByCorpusId(corpusId, tenantId);
         ingestJobRepository.deleteAllByCorpusIdBulk(corpusId, tenantId);
         corpusBindingRepository.deleteAllByCorpusIdBulk(corpusId, tenantId);
-        parseJobRepository.deleteAllByCorpusFiles(corpusId);
-        fileUploadRepository.detachAllFromCorpus(corpusId, FileIngestionStatus.UPLOADED);
+        parseJobRepository.deleteAllByCorpusFiles(corpusId, tenantId);
+        fileUploadRepository.detachAllFromCorpus(corpusId, FileIngestionStatus.UPLOADED, tenantId);
 
         corpusRepository.delete(corpus);
 
@@ -325,6 +325,12 @@ public class CorpusService {
         if (file.getCorpusId() != null) {
             throw new ConflictException(
                     "File is already assigned to another collection");
+        }
+        long docCount = fileUploadRepository.countByCorpusIdAndTenantId(corpusId, tenantId);
+        if (docCount >= corpusProperties.maxDocumentsPerCorpus()) {
+            throw new ConflictException(
+                    "Document limit reached (" + corpusProperties.maxDocumentsPerCorpus()
+                            + " per collection)");
         }
         file.assignToCorpus(corpusId);
         fileUploadRepository.save(file);

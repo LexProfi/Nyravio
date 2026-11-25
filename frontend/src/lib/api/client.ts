@@ -267,7 +267,7 @@ function doUploadFile(
 		const url = `${BASE_URL}/api/files`;
 
 		const onAbort = () => xhr.abort();
-		signal.addEventListener('abort', onAbort);
+		signal.addEventListener('abort', onAbort, { once: true });
 		const onSessionAbort = () => xhr.abort();
 		sessionSig.addEventListener('abort', onSessionAbort, { once: true });
 

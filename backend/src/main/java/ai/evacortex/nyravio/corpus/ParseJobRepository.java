@@ -52,8 +52,9 @@ public interface ParseJobRepository extends JpaRepository<ParseJob, String> {
 
     @Modifying
     @Query("DELETE FROM ParseJob p WHERE p.fileId IN "
-            + "(SELECT f.id FROM FileUpload f WHERE f.corpusId = :corpusId)")
-    int deleteAllByCorpusFiles(@Param("corpusId") String corpusId);
+            + "(SELECT f.id FROM FileUpload f WHERE f.corpusId = :corpusId AND f.tenantId = :tenantId)")
+    int deleteAllByCorpusFiles(@Param("corpusId") String corpusId,
+                                @Param("tenantId") String tenantId);
 
     @Modifying
     @Query("UPDATE ParseJob p SET p.status = 'COMPLETED', "

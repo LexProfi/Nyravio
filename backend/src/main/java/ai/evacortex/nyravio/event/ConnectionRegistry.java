@@ -245,6 +245,21 @@ public class ConnectionRegistry {
         return Collections.unmodifiableSet(tenants.keySet());
     }
 
+    /**
+     * Returns a snapshot of all session IDs with active SSE connections,
+     * grouped by tenant. Used by the cross-instance revocation poller.
+     */
+    public Map<String, Set<String>> activeSessionsByTenant() {
+        Map<String, Set<String>> result = new java.util.HashMap<>();
+        for (var entry : sessionIndex.entrySet()) {
+            var sessions = entry.getValue();
+            if (sessions != null && !sessions.isEmpty()) {
+                result.put(entry.getKey(), new HashSet<>(sessions.keySet()));
+            }
+        }
+        return result;
+    }
+
     @PreDestroy
     void shutdown() {
         log.info("Shutting down realtime event connections");
@@ -349,7 +364,7 @@ public class ConnectionRegistry {
         enforceRevokedSessionsCap();
     }
 
-    boolean isSessionRevoked(String sessionId) {
+    public boolean isSessionRevoked(String sessionId) {
         return sessionId != null && revokedSessions.containsKey(sessionId);
     }
 

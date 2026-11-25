@@ -17,11 +17,15 @@ package ai.evacortex.nyravio.identity;
 import ai.evacortex.nyravio.event.ConnectionRegistry;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -207,7 +211,7 @@ public class SessionService {
     private void evictOldestIfNeeded(String userId, String tenantId, int maxSessions) {
         Instant now = Instant.now();
         List<Session> active = sessionRepository
-                .findByUserIdAndTenantIdAndExpiresAtAfterOrderByCreatedAtAsc(userId, tenantId, now, SESSION_LIST_CAP);
+                .findByUserIdAndTenantIdAndExpiresAtAfterOrderByCreatedAtAsc(userId, tenantId, now, Pageable.unpaged());
 
         while (active.size() >= maxSessions) {
             Session oldest = active.removeFirst();
@@ -299,6 +303,45 @@ public class SessionService {
                     });
         } else {
             revocationCache.invalidate();
+        }
+    }
+
+    public void invalidateRevocationCacheAfterCommit() {
+        invalidateCacheAfterCommit();
+    }
+
+    /**
+     * Cross-instance SSE revocation poller. Periodically checks whether
+     * sessions with active SSE connections still exist in the database.
+     * When a session has been deleted by another instance (or this one),
+     * the corresponding SSE connections are disconnected.
+     *
+     * <p>JVM-local {@code revokedSessions} in {@link ConnectionRegistry}
+     * still provides instant same-instance revocation. This poller closes
+     * the multi-instance gap with bounded latency.
+     */
+    @Scheduled(fixedDelay = 5_000)
+    void pollForRevokedSseSessions() {
+        Map<String, Set<String>> activeByTenant = connectionRegistry.activeSessionsByTenant();
+        Set<String> allSessionIds = activeByTenant.values().stream()
+                .flatMap(Set::stream)
+                .collect(Collectors.toSet());
+        if (allSessionIds.isEmpty()) {
+            return;
+        }
+
+        Set<String> existing = sessionRepository.findExistingIds(allSessionIds);
+
+        for (var entry : activeByTenant.entrySet()) {
+            String tenantId = entry.getKey();
+            for (String sessionId : entry.getValue()) {
+                if (!existing.contains(sessionId)
+                        && !connectionRegistry.isSessionRevoked(sessionId)) {
+                    log.info("Cross-instance revocation detected: disconnecting session {} (tenant={})",
+                            sessionId, tenantId);
+                    connectionRegistry.disconnectBySession(tenantId, sessionId);
+                }
+            }
         }
     }
 

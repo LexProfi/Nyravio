@@ -47,9 +47,17 @@ public class ModelService {
         this.auditService = auditService;
     }
 
+    private static final int MAX_MODELS_PER_TENANT = 500;
+
     @Transactional
     public RegisteredModel createModel(String tenantId, String ownerId,
                                        CreateModelRequest request) {
+        long count = modelRepository.countByTenantIdAndDeletedFalse(tenantId);
+        if (count >= MAX_MODELS_PER_TENANT) {
+            throw new ConflictException(
+                    "Model limit reached (" + MAX_MODELS_PER_TENANT + " per tenant)");
+        }
+
         if (modelRepository.existsByTenantIdAndDisplayNameAndDeletedFalse(
                 tenantId, request.displayName())) {
             throw new ConflictException("Model display name already exists for this tenant");

@@ -67,9 +67,10 @@ public interface FileUploadRepository extends JpaRepository<FileUpload, String> 
 
     @Modifying
     @Query("UPDATE FileUpload f SET f.corpusId = null, "
-            + "f.ingestionStatus = :status WHERE f.corpusId = :corpusId")
+            + "f.ingestionStatus = :status WHERE f.corpusId = :corpusId AND f.tenantId = :tenantId")
     int detachAllFromCorpus(@Param("corpusId") String corpusId,
-                            @Param("status") FileIngestionStatus status);
+                            @Param("status") FileIngestionStatus status,
+                            @Param("tenantId") String tenantId);
 
     /**
      * Atomically advance ingestion status forward. Returns 1 if updated,

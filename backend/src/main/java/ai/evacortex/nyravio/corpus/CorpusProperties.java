@@ -18,14 +18,19 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties(prefix = "nyravio.corpus")
 public record CorpusProperties(
-        int maxUserCorpora
+        int maxUserCorpora,
+        int maxDocumentsPerCorpus
 ) {
 
     static final int DEFAULT_MAX_USER_CORPORA = 50;
+    static final int DEFAULT_MAX_DOCUMENTS_PER_CORPUS = 500;
 
     public CorpusProperties {
         if (maxUserCorpora <= 0) {
             maxUserCorpora = DEFAULT_MAX_USER_CORPORA;
+        }
+        if (maxDocumentsPerCorpus <= 0) {
+            maxDocumentsPerCorpus = DEFAULT_MAX_DOCUMENTS_PER_CORPUS;
         }
     }
 }

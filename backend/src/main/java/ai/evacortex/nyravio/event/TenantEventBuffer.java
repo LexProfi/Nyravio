@@ -24,6 +24,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
@@ -46,6 +47,7 @@ public class TenantEventBuffer {
     private final ConcurrentLinkedQueue<DispatchEntry> dispatchQueue = new ConcurrentLinkedQueue<>();
     private final AtomicInteger dispatchQueueSize = new AtomicInteger(0);
     private final AtomicBoolean draining = new AtomicBoolean(false);
+    private final AtomicLong dispatchOverflowCount = new AtomicLong(0);
 
     public TenantEventBuffer(int maxCapacity, Duration maxAge) {
         this.maxCapacity = maxCapacity;
@@ -61,6 +63,10 @@ public class TenantEventBuffer {
 
     public String incarnation() {
         return incarnation;
+    }
+
+    public long dispatchOverflowCount() {
+        return dispatchOverflowCount.get();
     }
 
     public RealtimeEvent addWithId(String type, Instant timestamp,
@@ -95,8 +101,9 @@ public class TenantEventBuffer {
                 dispatchQueue.add(new DispatchEntry(event, deliveryCallback));
                 dispatchQueueSize.incrementAndGet();
             } else {
-                log.warn("Dispatch queue full ({}), skipping live delivery for sseId={}",
-                        MAX_DISPATCH_QUEUE_SIZE, event.sseId());
+                dispatchOverflowCount.incrementAndGet();
+                log.warn("Dispatch queue full ({}), skipping live delivery for sseId={} (total overflows: {})",
+                        MAX_DISPATCH_QUEUE_SIZE, event.sseId(), dispatchOverflowCount.get());
             }
         } finally {
             lock.writeLock().unlock();

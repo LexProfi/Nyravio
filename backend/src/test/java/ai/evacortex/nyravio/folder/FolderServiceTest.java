@@ -517,9 +517,7 @@ class FolderServiceTest {
         @Test
         void addsItemToFolder() {
             Folder folder = makeFolder("Work");
-            when(folderRepository.findByIdAndTenantId(folder.getId(), TENANT))
-                    .thenReturn(Optional.of(folder));
-            when(folderRepository.findAllByTenantIdAndOwnerId(TENANT, OWNER))
+            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
                     .thenReturn(List.of(folder));
             when(folderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
@@ -535,9 +533,7 @@ class FolderServiceTest {
             source.setItems("[{\"type\":\"conversation\",\"id\":\"c1\"}]");
             Folder target = makeFolder("Target");
 
-            when(folderRepository.findByIdAndTenantId(target.getId(), TENANT))
-                    .thenReturn(Optional.of(target));
-            when(folderRepository.findAllByTenantIdAndOwnerId(TENANT, OWNER))
+            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
                     .thenReturn(List.of(source, target));
             when(folderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
@@ -550,12 +546,13 @@ class FolderServiceTest {
         void noOpWhenItemAlreadyPresent() {
             Folder folder = makeFolder("Work");
             folder.setItems("[{\"type\":\"conversation\",\"id\":\"c1\"}]");
-            when(folderRepository.findByIdAndTenantId(folder.getId(), TENANT))
-                    .thenReturn(Optional.of(folder));
+            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
+                    .thenReturn(List.of(folder));
 
-            service.addItem(folder.getId(), TENANT, OWNER, "conversation", "c1");
+            Folder result = service.addItem(folder.getId(), TENANT, OWNER, "conversation", "c1");
 
-            verify(folderRepository, never()).findAllByTenantIdAndOwnerId(any(), any());
+            assertThat(result).isSameAs(folder);
+            verify(folderRepository, never()).save(any());
         }
 
         @Test
@@ -566,8 +563,8 @@ class FolderServiceTest {
 
             Folder folder = makeFolder("Work");
             folder.setItems("[{\"type\":\"conversation\",\"id\":\"c1\"},{\"type\":\"conversation\",\"id\":\"c2\"}]");
-            when(folderRepository.findByIdAndTenantId(folder.getId(), TENANT))
-                    .thenReturn(Optional.of(folder));
+            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
+                    .thenReturn(List.of(folder));
 
             assertThatThrownBy(() -> smallService.addItem(
                     folder.getId(), TENANT, OWNER, "conversation", "c3"))
@@ -576,8 +573,8 @@ class FolderServiceTest {
 
         @Test
         void throwsNotFoundForMissingFolder() {
-            when(folderRepository.findByIdAndTenantId("missing", TENANT))
-                    .thenReturn(Optional.empty());
+            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
+                    .thenReturn(List.of());
 
             assertThatThrownBy(() ->
                     service.addItem("missing", TENANT, OWNER, "conversation", "c1"))

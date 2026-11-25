@@ -520,6 +520,41 @@ class TenantEventBufferTest {
         }
     }
 
+    @Nested
+    class DispatchOverflow {
+
+        @Test
+        void overflowCounterStartsAtZero() {
+            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR);
+            assertThat(buffer.dispatchOverflowCount()).isZero();
+        }
+
+        @Test
+        void overflowIncrementsCounterWhenQueueFull() throws Exception {
+            TenantEventBuffer buffer = new TenantEventBuffer(100_000, ONE_HOUR);
+            java.util.concurrent.CountDownLatch blockDrain = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.CountDownLatch drainStarted = new java.util.concurrent.CountDownLatch(1);
+
+            Thread drainer = Thread.ofVirtual().start(() -> {
+                buffer.addAndDispatch("t", Instant.now(), Map.of(), EventTarget.broadcast(), evt -> {
+                    drainStarted.countDown();
+                    try { blockDrain.await(); } catch (InterruptedException ignored) {}
+                });
+            });
+
+            drainStarted.await();
+
+            for (int i = 0; i < TenantEventBuffer.MAX_DISPATCH_QUEUE_SIZE + 5; i++) {
+                buffer.addAndDispatch("t", Instant.now(), Map.of(), EventTarget.broadcast(), evt -> {});
+            }
+
+            assertThat(buffer.dispatchOverflowCount()).isPositive();
+
+            blockDrain.countDown();
+            drainer.join(5_000);
+        }
+    }
+
     /**
      * T14: Replay while events are being published must not lose or duplicate events.
      */

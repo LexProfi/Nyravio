@@ -58,10 +58,10 @@ class SecurityEpochCacheServiceTest {
         }
 
         @Test
-        void returnsTrueWhenTokenEpochIsHigher() {
+        void returnsFalseWhenTokenEpochIsHigherThanCurrent() {
             when(userRepository.findSecurityEpochById("user1"))
                     .thenReturn(Optional.of(3L));
-            assertThat(cacheService.isEpochCurrent("user1", 5)).isTrue();
+            assertThat(cacheService.isEpochCurrent("user1", 5)).isFalse();
         }
 
         @Test

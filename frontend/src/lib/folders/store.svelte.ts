@@ -48,9 +48,7 @@ async function loadFolders(): Promise<void> {
 	} catch {
 		// Silently degrade — folders are optional UI enhancement
 	} finally {
-		if (guard.isValid()) {
-			isLoading = false;
-		}
+		isLoading = false;
 	}
 }
 

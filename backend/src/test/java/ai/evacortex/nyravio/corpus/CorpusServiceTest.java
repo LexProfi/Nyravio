@@ -76,7 +76,7 @@ class CorpusServiceTest {
                 fileUploadRepository,
                 parseJobRepository, ingestJobRepository, documentChunkRepository,
                 vectorIndex, projectMemberRepository, projectAccessPolicy, auditService,
-                new CorpusProperties(0));
+                new CorpusProperties(0, 0));
     }
 
     @Test
@@ -376,7 +376,7 @@ class CorpusServiceTest {
 
     @Test
     void maxUserCorpora_fromProperties() {
-        CorpusProperties customProps = new CorpusProperties(5);
+        CorpusProperties customProps = new CorpusProperties(5, 0);
         CorpusService customService = new CorpusService(
                 corpusRepository, corpusBindingRepository, fileUploadRepository,
                 parseJobRepository, ingestJobRepository, documentChunkRepository,

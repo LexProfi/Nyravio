@@ -221,7 +221,7 @@
 			if (!guard.isValid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to add member');
 		} finally {
-			if (guard.isValid()) {
+			if (guard.isValid() && expandedGroupId === targetGroupId) {
 				addMemberLoading = false;
 			}
 		}
