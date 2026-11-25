@@ -101,8 +101,9 @@ public class ModelService {
 
     @Transactional(readOnly = true)
     public List<RegisteredModel> listModels(String tenantId, String userId, Role role) {
+        // Page size matches the quota cap so all models are returned (MODEL-01).
         List<RegisteredModel> all = modelRepository.findAllByTenantIdAndDeletedFalse(
-                tenantId, PageRequest.of(0, 500));
+                tenantId, PageRequest.of(0, MAX_MODELS_PER_TENANT));
 
         if (role == Role.ADMIN || role == Role.SYSTEM_ADMIN) {
             return all;

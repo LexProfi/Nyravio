@@ -32,6 +32,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Persistence and state-machine layer for agent tasks and steps.
@@ -492,73 +494,109 @@ public class AgentTaskService {
 
     // ---- Event publishing ----
 
+    /**
+     * Publish task event AFTER the current transaction commits to prevent
+     * clients from seeing state changes that may be rolled back (AGENT-02).
+     */
     private void publishTaskEvent(AgentTask task, String eventType) {
-        try {
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("taskId", task.getId());
-            payload.put("state", task.getState().name());
-            payload.put("threadId", task.getThreadId());
-            if (task.getExecutionMode() != null) {
-                payload.put("mode", task.getExecutionMode().name());
+        // Capture values before afterCommit — the entity may be detached later.
+        String tenantId = task.getTenantId();
+        String ownerId = task.getOwnerId();
+        Map<String, Object> payload = buildTaskPayload(task);
+
+        afterCommit(() -> {
+            try {
+                eventPublisher.publish(tenantId, eventType, payload,
+                        EventTarget.forUser(ownerId));
+            } catch (Exception e) {
+                log.warn("Failed to publish agent task event: {}", e.getMessage());
             }
-            if (task.getErrorDetail() != null) {
-                payload.put("error", truncate(task.getErrorDetail(), 200));
-            }
-            if (task.getCancellationReason() != null) {
-                payload.put("reason", truncate(task.getCancellationReason(), 200));
-            }
-            if (task.getIterationCount() > 0) {
-                payload.put("iterations", task.getIterationCount());
-            }
-            if (task.getTotalToolCalls() > 0) {
-                payload.put("totalToolCalls", task.getTotalToolCalls());
-            }
-            if (task.getTotalInputTokens() > 0) {
-                payload.put("totalInputTokens", task.getTotalInputTokens());
-            }
-            if (task.getTotalOutputTokens() > 0) {
-                payload.put("totalOutputTokens", task.getTotalOutputTokens());
-            }
-            eventPublisher.publish(task.getTenantId(), eventType, payload,
-                    EventTarget.forUser(task.getOwnerId()));
-        } catch (Exception e) {
-            log.warn("Failed to publish agent task event: {}", e.getMessage());
-        }
+        });
     }
 
     private void publishStateChangeEvent(String tenantId, String ownerId,
                                           String taskId, String state, String reason) {
-        try {
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("taskId", taskId);
-            payload.put("state", state);
-            if (reason != null) {
-                payload.put("reason", truncate(reason, 200));
-            }
-            eventPublisher.publish(tenantId, "agent.task.state_changed", payload,
-                    EventTarget.forUser(ownerId));
-        } catch (Exception e) {
-            log.warn("Failed to publish agent task state change event: {}", e.getMessage());
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("taskId", taskId);
+        payload.put("state", state);
+        if (reason != null) {
+            payload.put("reason", truncate(reason, 200));
         }
+
+        afterCommit(() -> {
+            try {
+                eventPublisher.publish(tenantId, "agent.task.state_changed", payload,
+                        EventTarget.forUser(ownerId));
+            } catch (Exception e) {
+                log.warn("Failed to publish agent task state change event: {}", e.getMessage());
+            }
+        });
     }
 
     private void publishStepEvent(AgentTaskStep step, String ownerId) {
-        try {
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("taskId", step.getTaskId());
-            payload.put("step", step.getStepNumber());
-            payload.put("type", step.getStepType().name());
-            payload.put("status", step.getStatus().name());
-            if (step.getToolName() != null) {
-                payload.put("label", step.getToolName());
+        String tenantId = step.getTenantId();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("taskId", step.getTaskId());
+        payload.put("step", step.getStepNumber());
+        payload.put("type", step.getStepType().name());
+        payload.put("status", step.getStatus().name());
+        if (step.getToolName() != null) {
+            payload.put("label", step.getToolName());
+        }
+        if (step.getDurationMs() != null) {
+            payload.put("durationMs", step.getDurationMs());
+        }
+
+        afterCommit(() -> {
+            try {
+                eventPublisher.publish(tenantId, "agent.task.step", payload,
+                        EventTarget.forUser(ownerId));
+            } catch (Exception e) {
+                log.warn("Failed to publish agent task step event: {}", e.getMessage());
             }
-            if (step.getDurationMs() != null) {
-                payload.put("durationMs", step.getDurationMs());
-            }
-            eventPublisher.publish(step.getTenantId(), "agent.task.step", payload,
-                    EventTarget.forUser(ownerId));
-        } catch (Exception e) {
-            log.warn("Failed to publish agent task step event: {}", e.getMessage());
+        });
+    }
+
+    private Map<String, Object> buildTaskPayload(AgentTask task) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("taskId", task.getId());
+        payload.put("state", task.getState().name());
+        payload.put("threadId", task.getThreadId());
+        if (task.getExecutionMode() != null) {
+            payload.put("mode", task.getExecutionMode().name());
+        }
+        if (task.getErrorDetail() != null) {
+            payload.put("error", truncate(task.getErrorDetail(), 200));
+        }
+        if (task.getCancellationReason() != null) {
+            payload.put("reason", truncate(task.getCancellationReason(), 200));
+        }
+        if (task.getIterationCount() > 0) {
+            payload.put("iterations", task.getIterationCount());
+        }
+        if (task.getTotalToolCalls() > 0) {
+            payload.put("totalToolCalls", task.getTotalToolCalls());
+        }
+        if (task.getTotalInputTokens() > 0) {
+            payload.put("totalInputTokens", task.getTotalInputTokens());
+        }
+        if (task.getTotalOutputTokens() > 0) {
+            payload.put("totalOutputTokens", task.getTotalOutputTokens());
+        }
+        return payload;
+    }
+
+    private static void afterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            action.run();
+                        }
+                    });
+        } else {
+            action.run();
         }
     }
 

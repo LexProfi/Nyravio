@@ -323,9 +323,11 @@ public class AuthController {
         // Re-read user AFTER rotation to close the TOCTOU window.
         // The session lock is held in this transaction so the user state
         // we read here is consistent with the rotation outcome.
+        // Throw instead of returning 401 so the transaction rolls back,
+        // preventing orphaned rotated credentials (AUTH-03).
         var userOpt = userRepository.findById(claims.subject());
         if (userOpt.isEmpty() || !userOpt.get().isEnabled()) {
-            return unauthorized();
+            throw new RefreshRejectedException("user not found or disabled");
         }
 
         User user = userOpt.get();
@@ -333,7 +335,7 @@ public class AuthController {
         if (!claims.tenantId().equals(user.getTenantId())) {
             log.debug("Refresh rejected: tenant mismatch (token={}, user={})",
                     claims.tenantId(), user.getTenantId());
-            return unauthorized();
+            throw new RefreshRejectedException("tenant mismatch");
         }
 
         // Issue tokens with fresh security epoch from the post-rotation read.

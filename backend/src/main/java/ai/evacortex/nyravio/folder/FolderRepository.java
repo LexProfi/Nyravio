@@ -29,7 +29,7 @@ public interface FolderRepository extends JpaRepository<Folder, String> {
     List<Folder> findAllByTenantIdAndOwnerId(String tenantId, String ownerId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT f FROM Folder f WHERE f.tenantId = :tenantId AND f.ownerId = :ownerId ORDER BY f.createdAt")
+    @Query("SELECT f FROM Folder f WHERE f.tenantId = :tenantId AND f.ownerId = :ownerId ORDER BY f.id")
     List<Folder> findAllByTenantIdAndOwnerIdForUpdate(@Param("tenantId") String tenantId,
                                                        @Param("ownerId") String ownerId);
 

@@ -102,7 +102,8 @@ class FolderServiceTest {
         @Test
         void rejectsInvalidJsonInItemsField() {
             Folder folder = makeFolder("Test");
-            stubFolderLookup(folder);
+            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
+                    .thenReturn(List.of(folder));
 
             assertThatThrownBy(() -> service.updateFolder(
                     folder.getId(), TENANT, OWNER,
@@ -143,7 +144,8 @@ class FolderServiceTest {
         @Test
         void rejectsOversizedItemsField() {
             Folder folder = makeFolder("Test");
-            stubFolderLookup(folder);
+            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
+                    .thenReturn(List.of(folder));
             String oversized = "[" + "\"a\",".repeat(16400) + "\"a\"]";
 
             assertThatThrownBy(() -> service.updateFolder(
@@ -387,8 +389,8 @@ class FolderServiceTest {
         @Test
         void updatesItemsJson() {
             Folder folder = makeFolder("Folder");
-            when(folderRepository.findByIdAndTenantId(folder.getId(), TENANT))
-                    .thenReturn(Optional.of(folder));
+            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
+                    .thenReturn(List.of(folder));
             when(folderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
             String items = "[{\"type\":\"conversation\",\"id\":\"c1\"}]";
@@ -449,8 +451,8 @@ class FolderServiceTest {
         @Test
         void rejectsItemCountExceedingCap() {
             Folder folder = makeFolder("Folder");
-            when(folderRepository.findByIdAndTenantId(folder.getId(), TENANT))
-                    .thenReturn(Optional.of(folder));
+            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
+                    .thenReturn(List.of(folder));
 
             StringBuilder sb = new StringBuilder("[");
             for (int i = 0; i < 501; i++) {
@@ -589,8 +591,8 @@ class FolderServiceTest {
         void removesExistingItem() {
             Folder folder = makeFolder("Work");
             folder.setItems("[{\"type\":\"conversation\",\"id\":\"c1\"},{\"type\":\"file\",\"id\":\"f1\"}]");
-            when(folderRepository.findByIdAndTenantId(folder.getId(), TENANT))
-                    .thenReturn(Optional.of(folder));
+            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
+                    .thenReturn(List.of(folder));
             when(folderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
             service.removeItem(folder.getId(), TENANT, OWNER, "conversation", "c1");
@@ -603,8 +605,8 @@ class FolderServiceTest {
         void noOpWhenItemNotPresent() {
             Folder folder = makeFolder("Work");
             folder.setItems("[{\"type\":\"conversation\",\"id\":\"c1\"}]");
-            when(folderRepository.findByIdAndTenantId(folder.getId(), TENANT))
-                    .thenReturn(Optional.of(folder));
+            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
+                    .thenReturn(List.of(folder));
 
             service.removeItem(folder.getId(), TENANT, OWNER, "conversation", "c99");
 
@@ -613,8 +615,8 @@ class FolderServiceTest {
 
         @Test
         void throwsNotFoundForMissingFolder() {
-            when(folderRepository.findByIdAndTenantId("missing", TENANT))
-                    .thenReturn(Optional.empty());
+            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
+                    .thenReturn(List.of());
 
             assertThatThrownBy(() ->
                     service.removeItem("missing", TENANT, OWNER, "conversation", "c1"))

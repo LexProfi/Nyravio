@@ -230,7 +230,11 @@ public class ChatCompletionHandler {
                                 boolean hasContent = accumulator.hasContent()
                                         || accumulator.hasArtifacts();
                                 if (hasContent) {
-                                    agentTaskService.completeTaskById(agentTaskId);
+                                    if (!agentTaskService.completeTaskById(agentTaskId)) {
+                                        log.warn("Agent task {} completion CAS lost — "
+                                                + "task was likely cancelled concurrently",
+                                                agentTaskId);
+                                    }
                                 } else {
                                     log.warn("Agent task {} produced no final assistant "
                                             + "message — failing instead of completing",
