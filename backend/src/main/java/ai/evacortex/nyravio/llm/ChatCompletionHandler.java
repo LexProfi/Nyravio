@@ -224,61 +224,45 @@ public class ChatCompletionHandler {
                                     ownerId, messageId);
                         };
                         String agentTaskId = accumulator.getAgentTaskId();
-                        // Track whether the final assistant message was
-                        // actually persisted. Used to guard task completion.
-                        final String[] finalMessageId = {null};
                         try {
+                            Runnable taskGate = () -> {
+                                if (agentTaskId == null || agentTaskService == null) return;
+                                boolean hasContent = accumulator.hasContent()
+                                        || accumulator.hasArtifacts();
+                                if (hasContent) {
+                                    agentTaskService.completeTaskById(agentTaskId);
+                                } else {
+                                    log.warn("Agent task {} produced no final assistant "
+                                            + "message — failing instead of completing",
+                                            agentTaskId);
+                                    agentTaskService.failTaskById(agentTaskId,
+                                            "No final assistant message persisted");
+                                }
+                            };
                             if (persistenceTransaction != null) {
-                                // One rollback boundary for assistant, tool history and artifacts.
+                                // One rollback boundary for assistant message, tool
+                                // history, artifacts AND task state transition. This
+                                // prevents the task staying RUNNING if the app crashes
+                                // after message persistence but before task completion.
                                 persistenceTransaction.executeWithoutResult(tx -> {
                                     persistFinal.run();
+                                    taskGate.run();
                                 });
                             } else {
                                 persistFinal.run();
+                                taskGate.run();
                             }
-                            // If we reach here, persistence succeeded (no exception).
-                            // Check if the assistant message was actually produced.
-                            // The accumulator tells us whether there was content to save.
-                            finalMessageId[0] = (accumulator.hasContent() || accumulator.hasArtifacts())
-                                    ? "persisted" : null;
                         } catch (Exception ex) {
-                            // Durable persistence failed. If this is an agent task, fail it
-                            // so it never reaches COMPLETED with incomplete history.
                             if (agentTaskId != null && agentTaskService != null) {
                                 try {
                                     agentTaskService.failTaskById(agentTaskId,
-                                            "Final assistant message persistence failed");
+                                            "Final persistence failed: " + ex.getMessage());
                                 } catch (Exception inner) {
-                                    log.error("Could not fail agent task {} after persistence error",
-                                            agentTaskId, inner);
+                                    log.error("Could not fail agent task {} after "
+                                            + "persistence error", agentTaskId, inner);
                                 }
                             }
                             throw ex;
-                        }
-
-                        // Agent task completion gate: only mark COMPLETED when the
-                        // durable assistant message was actually committed. If
-                        // persistAssistantMessage returned null (no content/artifacts),
-                        // the task has no final answer and must not reach COMPLETED.
-                        if (agentTaskId != null && agentTaskService != null) {
-                            if (finalMessageId[0] != null) {
-                                try {
-                                    agentTaskService.completeTaskById(agentTaskId);
-                                } catch (Exception ex) {
-                                    log.error("Failed to complete agent task {} after "
-                                            + "successful persistence", agentTaskId, ex);
-                                }
-                            } else {
-                                log.warn("Agent task {} produced no final assistant "
-                                        + "message — failing instead of completing", agentTaskId);
-                                try {
-                                    agentTaskService.failTaskById(agentTaskId,
-                                            "No final assistant message persisted");
-                                } catch (Exception ex) {
-                                    log.error("Could not fail agent task {} after "
-                                            + "empty persistence", agentTaskId, ex);
-                                }
-                            }
                         }
 
                         // Title and suggestions are not part of the durability gate.

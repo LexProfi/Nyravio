@@ -152,21 +152,32 @@ public class SessionService {
      * the TOCTOU between the read and the update that the previous
      * SELECT + CAS UPDATE pattern had.
      *
-     * @return 0 if the session was already rotated, deleted, or expired; 1 on success
+     * <p>Returns the stable session ID from the locked row. This is the
+     * authoritative session identity for the new tokens — it does not
+     * change across rotations and is correct for both legacy and modern
+     * refresh tokens. The caller must embed this ID in the new JWT.
+     *
+     * @return the session ID on success, or empty if the session was already
+     *         rotated, deleted, or expired
      */
     @Transactional
-    public int rotateSessionTokens(String oldRefreshJti, String newRefreshJti,
-                                   String newAccessJti, String tenantId,
-                                   String userId, Instant oldRefreshExpiresAt) {
+    public Optional<String> rotateSessionTokens(String oldRefreshJti, String newRefreshJti,
+                                                String newAccessJti, String tenantId,
+                                                String userId, Instant oldRefreshExpiresAt) {
         Instant now = Instant.now();
-        // Lock-then-update: the pessimistic lock guarantees that
-        // oldAccessJti is consistent with the row we update.
         Optional<Session> locked = sessionRepository
                 .findAndLockForRotation(oldRefreshJti, tenantId, now);
         if (locked.isEmpty()) {
-            return 0;
+            return Optional.empty();
         }
         Session session = locked.get();
+
+        if (!session.getUserId().equals(userId)) {
+            log.warn("Refresh rejected: userId mismatch (session={}, token={})",
+                    session.getUserId(), userId);
+            return Optional.empty();
+        }
+
         String oldAccessJti = session.getAccessTokenJti();
 
         session.setRefreshTokenJti(newRefreshJti);
@@ -185,7 +196,7 @@ public class SessionService {
         }
 
         invalidateCacheAfterCommit();
-        return 1;
+        return Optional.of(session.getId());
     }
 
     @Transactional

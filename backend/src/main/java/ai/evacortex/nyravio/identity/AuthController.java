@@ -28,6 +28,7 @@ import jakarta.validation.Valid;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -292,7 +293,6 @@ public class AuthController {
     }
 
     @PostMapping("/refresh")
-    @Transactional
     public ResponseEntity<LoginResponse> refresh(@Valid @RequestBody RefreshRequest request) {
         TokenClaims claims = tokenService.validate(request.refreshToken());
         if (claims == null || claims.tokenType() != TokenType.REFRESH) {
@@ -317,18 +317,25 @@ public class AuthController {
             return unauthorized();
         }
 
-        String sessionId = claims.sessionId() != null
-                ? claims.sessionId()
-                : sessionService.findCurrentSessionId(claims.jti(), user.getTenantId()).orElse(null);
-        TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(), user.getRole(), user.getSecurityEpoch(), sessionId);
+        // Generate JTIs upfront so rotation can record them before token issuance.
+        String newAccessJti = UUID.randomUUID().toString();
+        String newRefreshJti = UUID.randomUUID().toString();
 
-        int rotated = sessionService.rotateSessionTokens(
-                claims.jti(), tokens.refreshJti(), tokens.accessJti(),
+        // Rotate first — the locked row returns the authoritative session ID.
+        // This eliminates the DEF-01 bug where legacy tokens without 'sid' used
+        // findCurrentSessionId(refreshJti) which queries by access JTI.
+        Optional<String> sessionIdOpt = sessionService.rotateSessionTokens(
+                claims.jti(), newRefreshJti, newAccessJti,
                 user.getTenantId(), user.getId(), claims.expiresAt());
-        if (rotated == 0) {
+        if (sessionIdOpt.isEmpty()) {
             log.debug("Refresh rejected: session not found or already rotated (jti={})", claims.jti());
             return unauthorized();
         }
+
+        // Issue tokens with the authoritative session ID from the locked row.
+        TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(),
+                user.getRole(), user.getSecurityEpoch(), sessionIdOpt.get(),
+                newAccessJti, newRefreshJti);
 
         LoginResponse response = new LoginResponse(
                 tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),

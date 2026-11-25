@@ -112,10 +112,12 @@ public class EventRouter {
     }
 
     private void deliver(ConnectionEntry entry, ServerSentEvent<String> sse) {
-        if (entry.tryEnqueueWhileReplaying(sse)) {
-            return;
+        ConnectionEntry.EnqueueResult result = entry.tryEnqueueWhileReplaying(sse);
+        switch (result) {
+            case ENQUEUED -> { /* queued for flush after replay completes */ }
+            case ALREADY_LIVE -> emitToSink(entry, sse);
+            case OVERFLOW -> { /* dropped; gap event will be sent on transition */ }
         }
-        emitToSink(entry, sse);
     }
 
     void emitToSink(ConnectionEntry entry, ServerSentEvent<String> sse) {

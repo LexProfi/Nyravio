@@ -161,11 +161,67 @@ public class ConnectionRegistry {
         return connections == null ? 0 : connections.size();
     }
 
+    /**
+     * Disconnect all connections for a specific session using O(1) index lookup.
+     *
+     * <p>Note: revokedSessions is JVM-local. In a multi-instance deployment,
+     * cross-instance revocation requires a pub/sub or database-polling mechanism.
+     * Currently Nyravio targets single-instance self-hosted deployment.
+     */
     public void disconnectBySession(String tenantId, String sessionId) {
         if (sessionId == null) return;
         markSessionRevoked(sessionId);
-        disconnectMatching(tenantId, entry -> sessionId.equals(entry.sessionId()),
-                "session_revoked");
+
+        ServerSentEvent<String> revokedEvent = ServerSentEvent.<String>builder()
+                .event("system.session_revoked")
+                .data("{\"reason\":\"session_revoked\"}")
+                .build();
+
+        List<ConnectionEntry> toDisconnect;
+        ReentrantLock lock = lockFor(tenantId);
+        lock.lock();
+        try {
+            ConcurrentHashMap<String, ConnectionEntry> connections = tenants.get(tenantId);
+            if (connections == null) return;
+
+            ConcurrentHashMap<String, Set<String>> tenantSessions = sessionIndex.get(tenantId);
+            Set<String> connectionIds = tenantSessions != null ? tenantSessions.get(sessionId) : null;
+            if (connectionIds == null || connectionIds.isEmpty()) return;
+
+            toDisconnect = new ArrayList<>();
+            for (String connId : new ArrayList<>(connectionIds)) {
+                ConnectionEntry entry = connections.remove(connId);
+                if (entry != null) {
+                    toDisconnect.add(entry);
+                }
+            }
+            if (tenantSessions != null) {
+                tenantSessions.remove(sessionId);
+                if (tenantSessions.isEmpty()) {
+                    sessionIndex.remove(tenantId, tenantSessions);
+                }
+            }
+            if (connections.isEmpty()) {
+                tenants.remove(tenantId, connections);
+            }
+        } finally {
+            lock.unlock();
+        }
+
+        for (ConnectionEntry entry : toDisconnect) {
+            try {
+                entry.sink().tryEmitNext(revokedEvent);
+                entry.sink().tryEmitComplete();
+            } catch (Exception e) {
+                log.debug("Error sending session_revoked to {}: {}",
+                        entry.connectionId(), e.getMessage());
+            }
+        }
+
+        if (!toDisconnect.isEmpty()) {
+            log.info("Disconnected {} SSE connection(s) for session: tenant={}, session={}",
+                    toDisconnect.size(), tenantId, sessionId);
+        }
     }
 
     public void disconnectUserExceptSession(String tenantId, String userId, String keepSessionId) {

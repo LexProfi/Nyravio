@@ -62,12 +62,21 @@ public class SecurityEpochCacheService {
         }
 
         long currentEpoch = dbEpoch.get();
-        // Only cache if no eviction happened during the DB read.
-        // If generation changed, skip caching to avoid inserting a stale
-        // value that an eviction was meant to clear.
-        if (evictionGeneration.get() == genBefore) {
-            putWithCapEnforcement(userId, new CachedEpoch(currentEpoch, Instant.now()));
+
+        if (evictionGeneration.get() != genBefore) {
+            // Eviction happened during the DB read — the value may be stale.
+            // Re-read without caching to get the latest epoch.
+            dbEpoch = userRepository.findSecurityEpochById(userId);
+            return dbEpoch.isPresent() && tokenEpoch >= dbEpoch.get();
         }
+
+        // Generation stable — atomically check generation and cache.
+        // Using compute() prevents a concurrent evict() from clearing
+        // the entry between the generation check and the put.
+        CachedEpoch newEntry = new CachedEpoch(currentEpoch, Instant.now());
+        cache.compute(userId, (k, existing) ->
+                evictionGeneration.get() == genBefore ? newEntry : existing);
+        enforceCapIfNeeded();
         return tokenEpoch >= currentEpoch;
     }
 
@@ -86,8 +95,7 @@ public class SecurityEpochCacheService {
         cache.entrySet().removeIf(entry -> entry.getValue().fetchedAt.isBefore(cutoff));
     }
 
-    private void putWithCapEnforcement(String userId, CachedEpoch entry) {
-        cache.put(userId, entry);
+    private void enforceCapIfNeeded() {
         if (cache.size() > MAX_CACHED_USERS) {
             cache.entrySet().stream()
                     .min(Comparator.comparing(e -> e.getValue().fetchedAt))

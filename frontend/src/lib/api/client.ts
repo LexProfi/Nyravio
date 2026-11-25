@@ -140,17 +140,15 @@ function parseRetryAfter(value: string | null): number | null {
 function delay(ms: number, signal?: AbortSignal): Promise<void> {
 	if (signal?.aborted) return Promise.reject(new DOMException('Session changed', 'AbortError'));
 	return new Promise((resolve, reject) => {
-		const timer = setTimeout(resolve, ms);
-		if (signal) {
-			signal.addEventListener(
-				'abort',
-				() => {
-					clearTimeout(timer);
-					reject(new DOMException('Session changed', 'AbortError'));
-				},
-				{ once: true }
-			);
-		}
+		const onAbort = () => {
+			clearTimeout(timer);
+			reject(new DOMException('Session changed', 'AbortError'));
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener('abort', onAbort);
+			resolve();
+		}, ms);
+		signal?.addEventListener('abort', onAbort, { once: true });
 	});
 }
 
@@ -162,13 +160,20 @@ async function executeWithRetry<T>(
 	const method = (options.method ?? 'GET').toUpperCase();
 	const canRetry = method === 'GET';
 	const pinnedSessionSignal = skipAuth ? undefined : getSessionSignal();
+	// Track auth retry separately from network retry attempt counter.
+	// This prevents a 401 on a network retry from being denied refresh
+	// just because it's not the first attempt.
+	let authRetried = false;
 
 	for (let attempt = 0; attempt <= (canRetry ? RETRY_DELAYS.length : 0); attempt++) {
 		try {
-			return await executeRequest<T>(path, options, skipAuth, attempt > 0, pinnedSessionSignal);
+			return await executeRequest<T>(path, options, skipAuth, authRetried, pinnedSessionSignal);
 		} catch (err) {
 			if (pinnedSessionSignal?.aborted) throw err;
 			if (err instanceof RateLimitError) throw err;
+			if (err instanceof HttpError && err.status === 401) {
+				authRetried = true;
+			}
 			if (
 				canRetry &&
 				err instanceof HttpError &&

@@ -58,6 +58,7 @@
 	let expandedGroupId = $state<string | null>(null);
 	let members = $state<GroupMemberResponse[]>([]);
 	let membersLoading = $state(false);
+	let memberRequestGen = 0;
 
 	/* --- Add member dialog --- */
 
@@ -177,21 +178,22 @@
 		}
 		const guard = authService.createSessionGuard();
 		const targetGroupId = group.id;
+		const gen = ++memberRequestGen;
 		expandedGroupId = targetGroupId;
 		membersLoading = true;
 		members = [];
 		try {
 			const result = await groupApi.listMembers(targetGroupId);
 			if (!guard.isValid()) return;
-			if (expandedGroupId !== targetGroupId) return;
+			if (memberRequestGen !== gen) return;
 			members = result;
 		} catch (err) {
 			if (!guard.isValid()) return;
-			if (expandedGroupId !== targetGroupId) return;
+			if (memberRequestGen !== gen) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to load members');
 			expandedGroupId = null;
 		} finally {
-			if (guard.isValid() && expandedGroupId === targetGroupId) {
+			if (guard.isValid() && memberRequestGen === gen) {
 				membersLoading = false;
 			}
 		}

@@ -86,21 +86,24 @@ public class ConnectionEntry {
         return droppedEventCount.get();
     }
 
+    public enum EnqueueResult { ENQUEUED, ALREADY_LIVE, OVERFLOW }
+
     /**
      * Enqueue a live event while replay is in progress.
      *
-     * @return {@code true} if enqueued; {@code false} if not replaying or overflow occurred
+     * @return ENQUEUED if queued, ALREADY_LIVE if no longer replaying,
+     *         OVERFLOW if the pending queue is full (gap event required)
      */
-    public boolean tryEnqueueWhileReplaying(ServerSentEvent<String> sse) {
+    public EnqueueResult tryEnqueueWhileReplaying(ServerSentEvent<String> sse) {
         lifecycleLock.lock();
         try {
-            if (!replaying) return false;
+            if (!replaying) return EnqueueResult.ALREADY_LIVE;
             if (pendingLiveEvents.size() >= MAX_PENDING_LIVE_EVENTS) {
                 replayOverflowed = true;
-                return false;
+                return EnqueueResult.OVERFLOW;
             }
             pendingLiveEvents.add(sse);
-            return true;
+            return EnqueueResult.ENQUEUED;
         } finally {
             lifecycleLock.unlock();
         }

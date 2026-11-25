@@ -85,7 +85,7 @@ class EventPublisherTest {
 
             verify(router).route(eq(TENANT), captor.capture());
             RealtimeEvent event = captor.getValue();
-            assertThat(event.sseId()).matches("[a-f0-9]{12}:" + event.sequenceId());
+            assertThat(event.sseId()).matches("[a-f0-9]{32}:" + event.sequenceId());
         }
 
         @Test

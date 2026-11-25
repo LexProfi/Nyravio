@@ -89,14 +89,18 @@ public class EventStreamController {
             publisher.sendGapEvent(entry);
         }
 
-        Flux<ServerSentEvent<String>> sinkFlux = sink.asFlux();
-        Mono<Void> sinkDone = sinkFlux.then();
+        // Use a separate signal to stop heartbeats instead of sinkFlux.then()
+        // which would create an extra subscription on the multicast sink.
+        Sinks.Empty<Void> termination = Sinks.empty();
+        Flux<ServerSentEvent<String>> sinkFlux = sink.asFlux()
+                .doOnComplete(() -> termination.tryEmitEmpty())
+                .doOnCancel(() -> termination.tryEmitEmpty());
 
         Flux<ServerSentEvent<String>> heartbeat = Flux.interval(
                         Duration.ofSeconds(properties.heartbeatIntervalSeconds()),
                         Duration.ofSeconds(properties.heartbeatIntervalSeconds()))
                 .map(i -> ServerSentEvent.<String>builder().comment("heartbeat").build())
-                .takeUntilOther(sinkDone);
+                .takeUntilOther(termination.asMono());
 
         Flux<ServerSentEvent<String>> events = Flux.merge(sinkFlux, heartbeat)
                 .doFinally(signal -> {

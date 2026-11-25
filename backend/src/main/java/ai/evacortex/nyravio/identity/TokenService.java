@@ -93,9 +93,13 @@ public class TokenService {
 
     public TokenPair issueTokens(String userId, String tenantId, Role role, long securityEpoch,
                                  String sessionId) {
+        return issueTokens(userId, tenantId, role, securityEpoch, sessionId,
+                UUID.randomUUID().toString(), UUID.randomUUID().toString());
+    }
+
+    public TokenPair issueTokens(String userId, String tenantId, Role role, long securityEpoch,
+                                 String sessionId, String accessJti, String refreshJti) {
         Instant now = Instant.now();
-        String accessJti = UUID.randomUUID().toString();
-        String refreshJti = UUID.randomUUID().toString();
 
         String accessToken = buildToken(userId, tenantId, role, TokenType.ACCESS,
                 accessJti, now, Duration.ofSeconds(properties.accessTokenSeconds()), securityEpoch, sessionId);

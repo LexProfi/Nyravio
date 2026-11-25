@@ -191,6 +191,8 @@ public class FolderService {
                     "items per folder", properties.maxItemsPerFolder());
         }
 
+        // Remove item from any other folder. An item can only exist in one
+        // folder at a time, so break after the first match.
         List<Folder> allFolders = folderRepository
                 .findAllByTenantIdAndOwnerId(tenantId, ownerId);
         for (Folder other : allFolders) {
@@ -203,6 +205,7 @@ public class FolderService {
             if (removed) {
                 other.setItems(serializeItems(otherItems));
                 folderRepository.save(other);
+                break;
             }
         }
 

@@ -52,6 +52,7 @@
 
 	let revokeTargetId = $state<string | null>(null);
 	let revokeTargetLabel = $state('');
+	let grantRequestGen = 0;
 
 	const canLoad = $derived(granteeId.trim().length > 0);
 
@@ -84,6 +85,7 @@
 		const guard = authService.createSessionGuard();
 		const targetType = granteeType;
 		const targetId = granteeId.trim();
+		const gen = ++grantRequestGen;
 		loading = true;
 		error = '';
 		grantsLoaded = false;
@@ -91,7 +93,7 @@
 		try {
 			const result = await groupApi.listGrants(targetType, targetId);
 			if (!guard.isValid()) return;
-			if (granteeType !== targetType || granteeId.trim() !== targetId) return;
+			if (grantRequestGen !== gen) return;
 			grants = result;
 			grantsLoaded = true;
 			if (targetType === 'USER') {
@@ -99,10 +101,10 @@
 			}
 		} catch (err) {
 			if (!guard.isValid()) return;
-			if (granteeType !== targetType || granteeId.trim() !== targetId) return;
+			if (grantRequestGen !== gen) return;
 			error = err instanceof Error ? err.message : 'Failed to load grants';
 		} finally {
-			if (guard.isValid() && granteeType === targetType && granteeId.trim() === targetId) {
+			if (guard.isValid() && grantRequestGen === gen) {
 				loading = false;
 			}
 		}

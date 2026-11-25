@@ -23,11 +23,17 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public class TenantEventBuffer {
+
+    private static final Logger log = LoggerFactory.getLogger(TenantEventBuffer.class);
+    static final int MAX_DISPATCH_QUEUE_SIZE = 10_000;
 
     private final int maxCapacity;
     private final Duration maxAge;
@@ -38,12 +44,13 @@ public class TenantEventBuffer {
     private final String incarnation;
 
     private final ConcurrentLinkedQueue<DispatchEntry> dispatchQueue = new ConcurrentLinkedQueue<>();
+    private final AtomicInteger dispatchQueueSize = new AtomicInteger(0);
     private final AtomicBoolean draining = new AtomicBoolean(false);
 
     public TenantEventBuffer(int maxCapacity, Duration maxAge) {
         this.maxCapacity = maxCapacity;
         this.maxAge = maxAge;
-        this.incarnation = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        this.incarnation = UUID.randomUUID().toString().replace("-", "");
     }
 
     TenantEventBuffer(int maxCapacity, Duration maxAge, String incarnation) {
@@ -84,7 +91,13 @@ public class TenantEventBuffer {
             event = new RealtimeEvent(seq, sseId, type, timestamp, payload, target);
             buffer.addLast(event);
             evict();
-            dispatchQueue.add(new DispatchEntry(event, deliveryCallback));
+            if (dispatchQueueSize.get() < MAX_DISPATCH_QUEUE_SIZE) {
+                dispatchQueue.add(new DispatchEntry(event, deliveryCallback));
+                dispatchQueueSize.incrementAndGet();
+            } else {
+                log.warn("Dispatch queue full ({}), skipping live delivery for sseId={}",
+                        MAX_DISPATCH_QUEUE_SIZE, event.sseId());
+            }
         } finally {
             lock.writeLock().unlock();
         }
@@ -232,20 +245,22 @@ public class TenantEventBuffer {
     }
 
     private void drainDispatchQueue() {
-        if (!draining.compareAndSet(false, true)) {
-            return;
-        }
-        try {
-            DispatchEntry entry;
-            while ((entry = dispatchQueue.poll()) != null) {
-                entry.callback.accept(entry.event);
+        do {
+            if (!draining.compareAndSet(false, true)) {
+                return;
             }
-        } finally {
-            draining.set(false);
-            if (!dispatchQueue.isEmpty()) {
-                drainDispatchQueue();
+            try {
+                DispatchEntry entry;
+                while ((entry = dispatchQueue.poll()) != null) {
+                    dispatchQueueSize.decrementAndGet();
+                    entry.callback.accept(entry.event);
+                }
+            } finally {
+                draining.set(false);
             }
-        }
+            // Re-check: a producer may have added an entry between the last poll()
+            // returning null and draining.set(false). Loop instead of recursing.
+        } while (!dispatchQueue.isEmpty());
     }
 
     private record DispatchEntry(RealtimeEvent event, Consumer<RealtimeEvent> callback) {}
