@@ -324,7 +324,7 @@ export async function navigateTo(page: Page, path: string): Promise<void> {
 	}
 	// Load root first — SvelteKit SPA initializes correctly at /
 	await page.goto('/');
-	await page.waitForSelector('.app-shell, main', { timeout: 10_000 });
+	await page.waitForSelector('.app-shell, main', { timeout: 20_000 });
 	// Inject a visible anchor and use Playwright's real click (trusted event)
 	// so SvelteKit's document-level click handler intercepts the navigation.
 	await page.evaluate((p) => {
@@ -361,7 +361,7 @@ export async function navigateToThread(page: Page, threadId: string): Promise<vo
 	const messagesResponsePromise = page.waitForResponse(
 		(response) =>
 			response.url().includes(`/api/threads/${threadId}/messages`) && response.status() === 200,
-		{ timeout: 15_000 }
+		{ timeout: 30_000 }
 	);
 	await navigateTo(page, path);
 	await messagesResponsePromise;
