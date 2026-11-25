@@ -42,7 +42,6 @@ import tools.jackson.databind.json.JsonMapper;
 class EventPublisherTest {
 
     private static final String TENANT = "t1";
-    private static final long GENERATION = 9999L;
 
     @Mock
     private EventRouter router;
@@ -57,7 +56,7 @@ class EventPublisherTest {
         RealtimeEventProperties props = new RealtimeEventProperties(
                 true, 30, 50, 60, 100, 10, 100, 500);
         ObjectMapper objectMapper = JsonMapper.builder().build();
-        publisher = new EventPublisher(router, connectionRegistry, props, objectMapper, GENERATION);
+        publisher = new EventPublisher(router, connectionRegistry, props, objectMapper);
     }
 
     @Nested
@@ -86,7 +85,7 @@ class EventPublisherTest {
 
             verify(router).route(eq(TENANT), captor.capture());
             RealtimeEvent event = captor.getValue();
-            assertThat(event.sseId()).isEqualTo(GENERATION + ":" + event.sequenceId());
+            assertThat(event.sseId()).matches("[a-f0-9]{12}:" + event.sequenceId());
         }
 
         @Test
@@ -155,27 +154,27 @@ class EventPublisherTest {
 
             String firstSseId = routedEvents.get(0).sseId();
 
-            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast().onBackpressureBuffer();
-            ConnectionEntry connection = new ConnectionEntry("c1", TENANT, "u1", sink);
+            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().multicast().onBackpressureBuffer();
+            ConnectionEntry connection = new ConnectionEntry("c1", TENANT, "u1", "s1", sink);
 
             publisher.replay(TENANT, firstSseId, connection);
 
-            verify(router, times(2)).deliverDirect(eq(connection), any());
+            verify(router, times(2)).emitToSink(eq(connection), any());
         }
 
         @Test
         void sendsGapWhenIdNotInBuffer() {
-            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast().onBackpressureBuffer();
-            ConnectionEntry connection = new ConnectionEntry("c1", TENANT, "u1", sink);
+            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().multicast().onBackpressureBuffer();
+            ConnectionEntry connection = new ConnectionEntry("c1", TENANT, "u1", "s1", sink);
 
-            publisher.replay(TENANT, GENERATION + ":999", connection);
+            publisher.replay(TENANT, "abcdef012345:999", connection);
 
-            verify(router).deliverDirect(eq(connection), any());
+            verify(router).emitToSink(eq(connection), any());
             verify(router, never()).route(any(), any());
         }
 
         @Test
-        void sendsGapWhenGenerationMismatches() {
+        void sendsGapWhenIncarnationMismatches() {
             List<RealtimeEvent> routedEvents = new ArrayList<>();
             doAnswer(inv -> {
                 routedEvents.add(inv.getArgument(1));
@@ -184,23 +183,22 @@ class EventPublisherTest {
 
             publisher.publish(TENANT, "e1", Map.of(), EventTarget.broadcast());
 
-            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast().onBackpressureBuffer();
-            ConnectionEntry connection = new ConnectionEntry("c1", TENANT, "u1", sink);
+            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().multicast().onBackpressureBuffer();
+            ConnectionEntry connection = new ConnectionEntry("c1", TENANT, "u1", "s1", sink);
 
-            // Use a different generation (simulating post-restart reconnect)
-            publisher.replay(TENANT, "1234:1", connection);
+            publisher.replay(TENANT, "differentinc:1", connection);
 
-            verify(router).deliverDirect(eq(connection), any());
+            verify(router).emitToSink(eq(connection), any());
         }
 
         @Test
         void sendsGapWhenCompositeIdInvalid() {
-            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast().onBackpressureBuffer();
-            ConnectionEntry connection = new ConnectionEntry("c1", TENANT, "u1", sink);
+            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().multicast().onBackpressureBuffer();
+            ConnectionEntry connection = new ConnectionEntry("c1", TENANT, "u1", "s1", sink);
 
             publisher.replay(TENANT, "not-valid", connection);
 
-            verify(router).deliverDirect(eq(connection), any());
+            verify(router).emitToSink(eq(connection), any());
             verify(router, never()).route(any(), any());
         }
 
@@ -221,12 +219,49 @@ class EventPublisherTest {
 
             String thirdSseId = routedEvents.get(2).sseId();
 
-            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast().onBackpressureBuffer();
-            ConnectionEntry connection = new ConnectionEntry("c1", TENANT, "u1", sink);
+            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().multicast().onBackpressureBuffer();
+            ConnectionEntry connection = new ConnectionEntry("c1", TENANT, "u1", "s1", sink);
 
             publisher.replay(TENANT, thirdSseId, connection);
 
-            verify(router, times(2)).deliverDirect(eq(connection), any());
+            verify(router, times(2)).emitToSink(eq(connection), any());
+        }
+    }
+
+    @Nested
+    class ParseCompositeId {
+
+        @Test
+        void parsesValidIncarnationSequence() {
+            EventPublisher.ParsedSseId parsed = EventPublisher.parseCompositeId("abcdef012345:42");
+            assertThat(parsed).isNotNull();
+            assertThat(parsed.incarnation()).isEqualTo("abcdef012345");
+            assertThat(parsed.sequence()).isEqualTo(42L);
+        }
+
+        @Test
+        void returnsNullForNullInput() {
+            assertThat(EventPublisher.parseCompositeId(null)).isNull();
+        }
+
+        @Test
+        void returnsNullForMissingColon() {
+            assertThat(EventPublisher.parseCompositeId("nocolon")).isNull();
+        }
+
+        @Test
+        void returnsNullForEmptyIncarnation() {
+            assertThat(EventPublisher.parseCompositeId(":42")).isNull();
+        }
+
+        @Test
+        void returnsNullForEmptySequence() {
+            assertThat(EventPublisher.parseCompositeId("abc:")).isNull();
+        }
+
+        @Test
+        void returnsNullForNonNumericSequence() {
+            assertThat(EventPublisher.parseCompositeId("abc:xyz")).isNull();
         }
     }
 
@@ -235,12 +270,12 @@ class EventPublisherTest {
 
         @Test
         void sendsConnectedEvent() {
-            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast().onBackpressureBuffer();
-            ConnectionEntry connection = new ConnectionEntry("c1", TENANT, "u1", sink);
+            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().multicast().onBackpressureBuffer();
+            ConnectionEntry connection = new ConnectionEntry("c1", TENANT, "u1", "s1", sink);
 
             publisher.sendSystemConnected(connection);
 
-            verify(router).deliverDirect(eq(connection), any());
+            verify(router).emitToSink(eq(connection), any());
         }
     }
 }

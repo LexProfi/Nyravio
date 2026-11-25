@@ -17,10 +17,15 @@ package ai.evacortex.nyravio.identity;
 import java.time.Instant;
 
 public record TokenClaims(String subject, String tenantId, Role role, TokenType tokenType, String jti,
-                          Instant expiresAt, long securityEpoch) {
+                          Instant expiresAt, long securityEpoch, String sessionId) {
+
+    public TokenClaims(String subject, String tenantId, Role role, TokenType tokenType, String jti,
+                       Instant expiresAt, long securityEpoch) {
+        this(subject, tenantId, role, tokenType, jti, expiresAt, securityEpoch, null);
+    }
 
     public TokenClaims(String subject, String tenantId, Role role, TokenType tokenType, String jti,
                        Instant expiresAt) {
-        this(subject, tenantId, role, tokenType, jti, expiresAt, 0);
+        this(subject, tenantId, role, tokenType, jti, expiresAt, 0, null);
     }
 }

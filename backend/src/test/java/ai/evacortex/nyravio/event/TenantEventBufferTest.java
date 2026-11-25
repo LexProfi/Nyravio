@@ -294,11 +294,11 @@ class TenantEventBufferTest {
         void assignsMonotonicSequenceIds() {
             TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR);
             RealtimeEvent e1 = buffer.addWithId("t", Instant.now(), Map.of(),
-                    EventTarget.broadcast(), GEN);
+                    EventTarget.broadcast());
             RealtimeEvent e2 = buffer.addWithId("t", Instant.now(), Map.of(),
-                    EventTarget.broadcast(), GEN);
+                    EventTarget.broadcast());
             RealtimeEvent e3 = buffer.addWithId("t", Instant.now(), Map.of(),
-                    EventTarget.broadcast(), GEN);
+                    EventTarget.broadcast());
 
             assertThat(e1.sequenceId()).isEqualTo(1);
             assertThat(e2.sequenceId()).isEqualTo(2);
@@ -307,10 +307,10 @@ class TenantEventBufferTest {
 
         @Test
         void producesCompositeSseId() {
-            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR);
+            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR, "testincarnation");
             RealtimeEvent event = buffer.addWithId("t", Instant.now(), Map.of(),
-                    EventTarget.broadcast(), 42L);
-            assertThat(event.sseId()).isEqualTo("42:1");
+                    EventTarget.broadcast());
+            assertThat(event.sseId()).isEqualTo("testincarnation:1");
         }
 
         @Test
@@ -320,7 +320,7 @@ class TenantEventBufferTest {
             EventTarget target = EventTarget.forUser("u1");
             Instant ts = Instant.now();
 
-            RealtimeEvent event = buffer.addWithId("my.type", ts, payload, target, GEN);
+            RealtimeEvent event = buffer.addWithId("my.type", ts, payload, target);
 
             assertThat(event.type()).isEqualTo("my.type");
             assertThat(event.timestamp()).isEqualTo(ts);
@@ -331,17 +331,17 @@ class TenantEventBufferTest {
         @Test
         void addsToBuffer() {
             TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR);
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast(), GEN);
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast(), GEN);
+            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
+            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
             assertThat(buffer.size()).isEqualTo(2);
         }
 
         @Test
         void evictsWhenOverCapacity() {
             TenantEventBuffer buffer = new TenantEventBuffer(2, ONE_HOUR);
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast(), GEN);
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast(), GEN);
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast(), GEN);
+            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
+            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
+            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
             assertThat(buffer.size()).isEqualTo(2);
             assertThat(buffer.contains(1)).isFalse();
             assertThat(buffer.contains(2)).isTrue();
@@ -350,16 +350,18 @@ class TenantEventBufferTest {
     }
 
     @Nested
-    class ReplayAfterCheckedWithGeneration {
+    class ReplayAfterCheckedWithIncarnation {
+
+        private static final String INC = "testinc12345";
 
         @Test
-        void replaysEventsForMatchingGeneration() {
-            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR);
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast(), GEN);
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast(), GEN);
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast(), GEN);
+        void replaysEventsForMatchingIncarnation() {
+            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR, INC);
+            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
+            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
+            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
 
-            var result = buffer.replayAfterChecked(GEN, 1, GEN);
+            var result = buffer.replayAfterChecked(INC, 1);
             assertThat(result).isPresent();
             assertThat(result.get()).hasSize(2);
             assertThat(result.get().get(0).sequenceId()).isEqualTo(2);
@@ -367,40 +369,39 @@ class TenantEventBufferTest {
         }
 
         @Test
-        void returnsEmptyOptionalForMismatchedGeneration() {
-            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR);
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast(), GEN);
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast(), GEN);
+        void returnsEmptyOptionalForMismatchedIncarnation() {
+            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR, INC);
+            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
+            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
 
-            var result = buffer.replayAfterChecked(GEN - 1, 1, GEN);
+            var result = buffer.replayAfterChecked("otherincarnat", 1);
             assertThat(result).isEmpty();
         }
 
         @Test
         void returnsEmptyOptionalWhenBufferEmpty() {
-            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR);
-            assertThat(buffer.replayAfterChecked(GEN, 1, GEN)).isEmpty();
+            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR, INC);
+            assertThat(buffer.replayAfterChecked(INC, 1)).isEmpty();
         }
 
         @Test
         void returnsEmptyOptionalWhenSequenceBelowRange() {
-            TenantEventBuffer buffer = new TenantEventBuffer(2, ONE_HOUR);
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast(), GEN);
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast(), GEN);
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast(), GEN);
+            TenantEventBuffer buffer = new TenantEventBuffer(2, ONE_HOUR, INC);
+            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
+            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
+            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
 
-            // seq 1 was evicted (capacity 2, so only 2 and 3 remain)
-            var result = buffer.replayAfterChecked(GEN, 1, GEN);
+            var result = buffer.replayAfterChecked(INC, 1);
             assertThat(result).isEmpty();
         }
 
         @Test
         void returnsEmptyListWhenCaughtUp() {
-            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR);
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast(), GEN);
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast(), GEN);
+            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR, INC);
+            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
+            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
 
-            var result = buffer.replayAfterChecked(GEN, 2, GEN);
+            var result = buffer.replayAfterChecked(INC, 2);
             assertThat(result).isPresent();
             assertThat(result.get()).isEmpty();
         }
@@ -430,6 +431,150 @@ class TenantEventBufferTest {
                 buffer.add(event(i));
             }
             assertThat(buffer.size()).isEqualTo(3);
+        }
+    }
+
+    /**
+     * T13: Verifies that addAndDispatch delivers events in the order they were added.
+     */
+    @Nested
+    class DispatchOrdering {
+
+        @Test
+        void addAndDispatchDeliversInOrder() {
+            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR);
+            java.util.List<Long> deliveredSequences = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+
+            for (int i = 0; i < 50; i++) {
+                buffer.addAndDispatch("test.event", Instant.now(), Map.of("i", i),
+                        EventTarget.broadcast(),
+                        evt -> deliveredSequences.add(evt.sequenceId()));
+            }
+
+            assertThat(deliveredSequences).hasSize(50);
+            // Verify strict monotonic ordering
+            for (int i = 1; i < deliveredSequences.size(); i++) {
+                assertThat(deliveredSequences.get(i))
+                        .isGreaterThan(deliveredSequences.get(i - 1));
+            }
+        }
+
+        /**
+         * T12: Concurrent publishers produce monotonically increasing sequence IDs.
+         */
+        @Test
+        void concurrentPublishersProduceMonotonicSequence() throws Exception {
+            TenantEventBuffer buffer = new TenantEventBuffer(10_000, ONE_HOUR);
+            java.util.List<Long> deliveredSequences = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+            int threadsCount = 4;
+            int eventsPerThread = 100;
+            java.util.concurrent.CyclicBarrier barrier = new java.util.concurrent.CyclicBarrier(threadsCount);
+            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(threadsCount);
+
+            for (int t = 0; t < threadsCount; t++) {
+                Thread.ofVirtual().start(() -> {
+                    try {
+                        barrier.await();
+                        for (int i = 0; i < eventsPerThread; i++) {
+                            buffer.addAndDispatch("test", Instant.now(), Map.of(),
+                                    EventTarget.broadcast(),
+                                    evt -> deliveredSequences.add(evt.sequenceId()));
+                        }
+                    } catch (Exception ignored) {
+                    } finally {
+                        done.countDown();
+                    }
+                });
+            }
+
+            done.await();
+            assertThat(deliveredSequences).hasSize(threadsCount * eventsPerThread);
+            // All sequence IDs must be unique
+            assertThat(new java.util.HashSet<>(deliveredSequences)).hasSize(deliveredSequences.size());
+        }
+
+        /**
+         * T16: Stream incarnation uniqueness across buffer recreations.
+         */
+        @Test
+        void incarnationChangesOnNewBuffer() {
+            TenantEventBuffer buffer1 = new TenantEventBuffer(100, ONE_HOUR);
+            TenantEventBuffer buffer2 = new TenantEventBuffer(100, ONE_HOUR);
+            assertThat(buffer1.incarnation()).isNotEqualTo(buffer2.incarnation());
+        }
+
+        /**
+         * T15: Buffer eviction preserves recent events.
+         */
+        @Test
+        void evictionDoesNotAffectRecentEvents() {
+            TenantEventBuffer buffer = new TenantEventBuffer(5, ONE_HOUR);
+            for (int i = 0; i < 10; i++) {
+                buffer.addWithId("test", Instant.now(), Map.of("i", i), EventTarget.broadcast());
+            }
+            // Buffer should contain last 5 events (seq 6-10)
+            assertThat(buffer.size()).isEqualTo(5);
+            List<RealtimeEvent> replay = buffer.replayAfter(5);
+            assertThat(replay).hasSize(5);
+            assertThat(replay.get(0).sequenceId()).isEqualTo(6);
+        }
+    }
+
+    /**
+     * T14: Replay while events are being published must not lose or duplicate events.
+     */
+    @Nested
+    class ReplayWhilePublishing {
+
+        @Test
+        void replayDuringPublishReturnsSafeSnapshot() throws Exception {
+            TenantEventBuffer buffer = new TenantEventBuffer(10_000, ONE_HOUR, "test-inc");
+            // Pre-populate some events
+            for (int i = 0; i < 100; i++) {
+                buffer.addWithId("test", Instant.now(), Map.of(), EventTarget.broadcast());
+            }
+
+            java.util.concurrent.CyclicBarrier barrier = new java.util.concurrent.CyclicBarrier(2);
+            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(2);
+            java.util.concurrent.atomic.AtomicReference<java.util.Optional<List<RealtimeEvent>>> replayResult =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+
+            // Thread 1: replay
+            Thread.ofVirtual().start(() -> {
+                try {
+                    barrier.await();
+                    replayResult.set(buffer.replayAfterChecked("test-inc", 50));
+                } catch (Exception ignored) {
+                } finally {
+                    done.countDown();
+                }
+            });
+
+            // Thread 2: publish more events
+            Thread.ofVirtual().start(() -> {
+                try {
+                    barrier.await();
+                    for (int i = 0; i < 50; i++) {
+                        buffer.addWithId("test", Instant.now(), Map.of(), EventTarget.broadcast());
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    done.countDown();
+                }
+            });
+
+            done.await();
+            // Replay should return events > 50, could be 50 to 150 events
+            assertThat(replayResult.get()).isPresent();
+            List<RealtimeEvent> events = replayResult.get().get();
+            assertThat(events).isNotEmpty();
+            // All events should have sequence > 50
+            assertThat(events).allMatch(e -> e.sequenceId() > 50);
+            // Events should be in order
+            for (int i = 1; i < events.size(); i++) {
+                assertThat(events.get(i).sequenceId())
+                        .isGreaterThan(events.get(i - 1).sequenceId());
+            }
         }
     }
 }

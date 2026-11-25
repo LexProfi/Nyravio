@@ -176,19 +176,22 @@
 			return;
 		}
 		const guard = authService.createSessionGuard();
-		expandedGroupId = group.id;
+		const targetGroupId = group.id;
+		expandedGroupId = targetGroupId;
 		membersLoading = true;
 		members = [];
 		try {
-			const result = await groupApi.listMembers(group.id);
+			const result = await groupApi.listMembers(targetGroupId);
 			if (!guard.isValid()) return;
+			if (expandedGroupId !== targetGroupId) return;
 			members = result;
 		} catch (err) {
 			if (!guard.isValid()) return;
+			if (expandedGroupId !== targetGroupId) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to load members');
 			expandedGroupId = null;
 		} finally {
-			if (guard.isValid()) {
+			if (guard.isValid() && expandedGroupId === targetGroupId) {
 				membersLoading = false;
 			}
 		}
@@ -199,13 +202,16 @@
 	async function handleAddMember(userId: string) {
 		if (!expandedGroupId) return;
 		const guard = authService.createSessionGuard();
+		const targetGroupId = expandedGroupId;
 		addMemberLoading = true;
 		try {
-			const member = await groupApi.addMember(expandedGroupId, { userId });
+			const member = await groupApi.addMember(targetGroupId, { userId });
 			if (!guard.isValid()) return;
-			members = [...members, member];
+			if (expandedGroupId === targetGroupId) {
+				members = [...members, member];
+			}
 			groups = groups.map((g) =>
-				g.id === expandedGroupId ? { ...g, memberCount: g.memberCount + 1 } : g
+				g.id === targetGroupId ? { ...g, memberCount: g.memberCount + 1 } : g
 			);
 			addMemberOpen = false;
 			toast.success('Member added');
@@ -222,13 +228,15 @@
 	async function handleRemoveMember(member: GroupMemberResponse) {
 		if (!expandedGroupId) return;
 		const guard = authService.createSessionGuard();
-		const groupId = expandedGroupId;
+		const targetGroupId = expandedGroupId;
 		try {
-			await groupApi.removeMember(groupId, member.userId);
+			await groupApi.removeMember(targetGroupId, member.userId);
 			if (!guard.isValid()) return;
-			members = members.filter((m) => m.id !== member.id);
+			if (expandedGroupId === targetGroupId) {
+				members = members.filter((m) => m.id !== member.id);
+			}
 			groups = groups.map((g) =>
-				g.id === groupId ? { ...g, memberCount: Math.max(0, g.memberCount - 1) } : g
+				g.id === targetGroupId ? { ...g, memberCount: Math.max(0, g.memberCount - 1) } : g
 			);
 			toast.success('Member removed');
 		} catch (err) {

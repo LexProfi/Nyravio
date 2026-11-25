@@ -21,7 +21,7 @@ import java.util.Map;
  * An event in the realtime SSE stream.
  *
  * @param sequenceId per-buffer monotonic sequence number (used for ordering and replay)
- * @param sseId      composite SSE event ID in format {@code "generation:sequence"} that
+ * @param sseId      composite SSE event ID in format {@code "incarnation:sequence"} that
  *                   survives JVM restarts and buffer eviction without collisions
  */
 public record RealtimeEvent(

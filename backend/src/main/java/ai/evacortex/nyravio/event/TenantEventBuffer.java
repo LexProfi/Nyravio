@@ -20,6 +20,9 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
@@ -30,30 +33,36 @@ public class TenantEventBuffer {
     private final Duration maxAge;
     private final LinkedList<RealtimeEvent> buffer = new LinkedList<>();
     private final ReadWriteLock lock = new ReentrantReadWriteLock();
-    /** Protected by the write lock — only accessed inside addWithId / add. */
     private long sequenceCounter;
+
+    private final String incarnation;
+
+    private final ConcurrentLinkedQueue<DispatchEntry> dispatchQueue = new ConcurrentLinkedQueue<>();
+    private final AtomicBoolean draining = new AtomicBoolean(false);
 
     public TenantEventBuffer(int maxCapacity, Duration maxAge) {
         this.maxCapacity = maxCapacity;
         this.maxAge = maxAge;
+        this.incarnation = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
     }
 
-    /**
-     * Atomically assigns a composite SSE ID and inserts the event into the
-     * buffer. The sequence counter increment and the buffer insertion happen
-     * under a single write-lock acquisition, guaranteeing that buffer order
-     * always matches sequence order (DEF-008 fix).
-     *
-     * @param generation JVM-scoped generation epoch (from {@code EventPublisher})
-     * @return the fully constructed {@link RealtimeEvent} with its assigned IDs
-     */
+    TenantEventBuffer(int maxCapacity, Duration maxAge, String incarnation) {
+        this.maxCapacity = maxCapacity;
+        this.maxAge = maxAge;
+        this.incarnation = incarnation;
+    }
+
+    public String incarnation() {
+        return incarnation;
+    }
+
     public RealtimeEvent addWithId(String type, Instant timestamp,
                                    Map<String, Object> payload,
-                                   EventTarget target, long generation) {
+                                   EventTarget target) {
         lock.writeLock().lock();
         try {
             long seq = ++sequenceCounter;
-            String sseId = generation + ":" + seq;
+            String sseId = incarnation + ":" + seq;
             RealtimeEvent event = new RealtimeEvent(seq, sseId, type, timestamp, payload, target);
             buffer.addLast(event);
             evict();
@@ -63,32 +72,26 @@ public class TenantEventBuffer {
         }
     }
 
-    /**
-     * Atomically assigns a composite SSE ID, inserts the event, and invokes
-     * the given callback — all under the write lock. This guarantees that
-     * delivery (via the callback) happens in the same order as sequence
-     * assignment, preventing out-of-order delivery when multiple threads
-     * publish concurrently.
-     */
-    public RealtimeEvent addWithIdAndDeliver(String type, Instant timestamp,
-                                              Map<String, Object> payload,
-                                              EventTarget target, long generation,
-                                              Consumer<RealtimeEvent> deliveryCallback) {
+    public RealtimeEvent addAndDispatch(String type, Instant timestamp,
+                                         Map<String, Object> payload,
+                                         EventTarget target,
+                                         Consumer<RealtimeEvent> deliveryCallback) {
+        RealtimeEvent event;
         lock.writeLock().lock();
         try {
             long seq = ++sequenceCounter;
-            String sseId = generation + ":" + seq;
-            RealtimeEvent event = new RealtimeEvent(seq, sseId, type, timestamp, payload, target);
+            String sseId = incarnation + ":" + seq;
+            event = new RealtimeEvent(seq, sseId, type, timestamp, payload, target);
             buffer.addLast(event);
             evict();
-            deliveryCallback.accept(event);
-            return event;
+            dispatchQueue.add(new DispatchEntry(event, deliveryCallback));
         } finally {
             lock.writeLock().unlock();
         }
+        drainDispatchQueue();
+        return event;
     }
 
-    /** Add a pre-constructed event (for testing or replaying from external sources). */
     public void add(RealtimeEvent event) {
         lock.writeLock().lock();
         try {
@@ -110,20 +113,29 @@ public class TenantEventBuffer {
         }
     }
 
-    /**
-     * Atomically checks whether the given generation and sequence are within
-     * the buffered range and, if so, returns all events after that point.
-     * <p>
-     * A generation mismatch (e.g. client reconnecting after a JVM restart)
-     * returns {@link Optional#empty()} to trigger a gap/full-refresh,
-     * since sequence numbers from a previous generation are not comparable.
-     *
-     * @param generation the generation epoch from the client's last-event-id
-     * @param lastSequenceId the sequence number from the client's last-event-id
-     * @param currentGeneration the current JVM generation epoch
-     * @return {@link Optional#empty()} on gap/generation mismatch; otherwise
-     *         the list of subsequent events (may be empty when caught up).
-     */
+    public Optional<List<RealtimeEvent>> replayAfterChecked(
+            String clientIncarnation, long lastSequenceId) {
+        lock.readLock().lock();
+        try {
+            if (!incarnation.equals(clientIncarnation)) {
+                return Optional.empty();
+            }
+            if (buffer.isEmpty()) {
+                return Optional.empty();
+            }
+            long firstSeq = buffer.getFirst().sequenceId();
+            long lastSeq = buffer.getLast().sequenceId();
+            if (lastSequenceId < firstSeq || lastSequenceId > lastSeq) {
+                return Optional.empty();
+            }
+            return Optional.of(buffer.stream()
+                    .filter(event -> event.sequenceId() > lastSequenceId)
+                    .toList());
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
     public Optional<List<RealtimeEvent>> replayAfterChecked(
             long generation, long lastSequenceId, long currentGeneration) {
         lock.readLock().lock();
@@ -147,11 +159,6 @@ public class TenantEventBuffer {
         }
     }
 
-    /**
-     * @deprecated Use {@link #replayAfterChecked(long, long, long)} with
-     *             generation-aware composite IDs. Retained only for backward
-     *             compatibility in tests that pre-construct events.
-     */
     @Deprecated
     public Optional<List<RealtimeEvent>> replayAfterChecked(long lastSequenceId) {
         lock.readLock().lock();
@@ -195,7 +202,6 @@ public class TenantEventBuffer {
         }
     }
 
-    /** Timestamp of the newest event, or {@link Instant#EPOCH} if empty. */
     public Instant lastActivityTime() {
         lock.readLock().lock();
         try {
@@ -205,7 +211,6 @@ public class TenantEventBuffer {
         }
     }
 
-    /** True when empty or when every buffered event has exceeded the TTL. */
     public boolean isStale() {
         lock.readLock().lock();
         try {
@@ -225,4 +230,23 @@ public class TenantEventBuffer {
             buffer.removeFirst();
         }
     }
+
+    private void drainDispatchQueue() {
+        if (!draining.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            DispatchEntry entry;
+            while ((entry = dispatchQueue.poll()) != null) {
+                entry.callback.accept(entry.event);
+            }
+        } finally {
+            draining.set(false);
+            if (!dispatchQueue.isEmpty()) {
+                drainDispatchQueue();
+            }
+        }
+    }
+
+    private record DispatchEntry(RealtimeEvent event, Consumer<RealtimeEvent> callback) {}
 }

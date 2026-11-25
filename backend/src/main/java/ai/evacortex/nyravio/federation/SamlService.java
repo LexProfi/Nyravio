@@ -35,6 +35,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.UUID;
 import org.opensaml.core.xml.XMLObject;
 import org.opensaml.core.xml.config.XMLObjectProviderRegistrySupport;
 import org.opensaml.core.xml.io.Unmarshaller;
@@ -215,9 +216,10 @@ public class SamlService {
 
         String sessionIndex = state.getNonce();
 
-        TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(), user.getRole(), user.getSecurityEpoch());
+        String sessionId = UUID.randomUUID().toString();
+        TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(), user.getRole(), user.getSecurityEpoch(), sessionId);
         Instant sessionExpiry = Instant.now().plusSeconds(identityProperties.refreshTokenSeconds());
-        sessionService.createSession(user.getId(), user.getTenantId(),
+        sessionService.createSession(sessionId, user.getId(), user.getTenantId(),
                 tokens.refreshJti(), tokens.accessJti(), null, sourceAddress, sessionExpiry);
 
         String idpIdentifier = provider.getIdpEntityId() != null

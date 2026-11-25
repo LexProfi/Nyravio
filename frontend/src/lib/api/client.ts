@@ -64,7 +64,8 @@ async function executeRequest<T>(
 	path: string,
 	options: RequestInit,
 	skipAuth = false,
-	isRetry = false
+	isRetry = false,
+	pinnedSessionSignal?: AbortSignal
 ): Promise<T> {
 	const url = `${BASE_URL}${path}`;
 	const headers: Record<string, string> = {
@@ -79,8 +80,9 @@ async function executeRequest<T>(
 		}
 	}
 
+	const sessionSignal = pinnedSessionSignal ?? (skipAuth ? undefined : getSessionSignal());
 	const requestSignal = options.signal ?? AbortSignal.timeout(API_TIMEOUT_MS);
-	const signal = skipAuth ? requestSignal : AbortSignal.any([getSessionSignal(), requestSignal]);
+	const signal = sessionSignal ? AbortSignal.any([sessionSignal, requestSignal]) : requestSignal;
 
 	let response: Response;
 	try {
@@ -97,12 +99,14 @@ async function executeRequest<T>(
 	}
 
 	if (response.status === 401 && !skipAuth && !isRetry) {
-		const preRefreshSignal = getSessionSignal();
-		const refreshed = await attemptRefresh();
-		if (refreshed && !preRefreshSignal.aborted) {
-			return executeRequest<T>(path, options, false, true);
+		if (sessionSignal?.aborted) {
+			throw new HttpError(401, { status: 401, message: 'Session expired' });
 		}
-		if (!preRefreshSignal.aborted) {
+		const refreshed = await attemptRefresh();
+		if (refreshed && !sessionSignal?.aborted) {
+			return executeRequest<T>(path, options, false, true, pinnedSessionSignal);
+		}
+		if (!sessionSignal?.aborted) {
 			onAuthFailure();
 		}
 		throw new HttpError(401, { status: 401, message: 'Session expired' });
@@ -133,8 +137,21 @@ function parseRetryAfter(value: string | null): number | null {
 	return null;
 }
 
-function delay(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+	if (signal?.aborted) return Promise.reject(new DOMException('Session changed', 'AbortError'));
+	return new Promise((resolve, reject) => {
+		const timer = setTimeout(resolve, ms);
+		if (signal) {
+			signal.addEventListener(
+				'abort',
+				() => {
+					clearTimeout(timer);
+					reject(new DOMException('Session changed', 'AbortError'));
+				},
+				{ once: true }
+			);
+		}
+	});
 }
 
 async function executeWithRetry<T>(
@@ -144,11 +161,13 @@ async function executeWithRetry<T>(
 ): Promise<T> {
 	const method = (options.method ?? 'GET').toUpperCase();
 	const canRetry = method === 'GET';
+	const pinnedSessionSignal = skipAuth ? undefined : getSessionSignal();
 
 	for (let attempt = 0; attempt <= (canRetry ? RETRY_DELAYS.length : 0); attempt++) {
 		try {
-			return await executeRequest<T>(path, options, skipAuth);
+			return await executeRequest<T>(path, options, skipAuth, attempt > 0, pinnedSessionSignal);
 		} catch (err) {
+			if (pinnedSessionSignal?.aborted) throw err;
 			if (err instanceof RateLimitError) throw err;
 			if (
 				canRetry &&
@@ -156,7 +175,7 @@ async function executeWithRetry<T>(
 				isRetryableStatus(err.status) &&
 				attempt < RETRY_DELAYS.length
 			) {
-				await delay(RETRY_DELAYS[attempt]);
+				await delay(RETRY_DELAYS[attempt], pinnedSessionSignal);
 				continue;
 			}
 			throw err;
@@ -218,24 +237,30 @@ export function uploadFile(
 	onProgress: (loaded: number, total: number) => void,
 	signal: AbortSignal
 ): Promise<FileUploadResponse> {
-	return doUploadFile(file, onProgress, signal, false);
+	const pinnedSessionSignal = getSessionSignal();
+	return doUploadFile(file, onProgress, signal, false, pinnedSessionSignal);
 }
 
 function doUploadFile(
 	file: File,
 	onProgress: (loaded: number, total: number) => void,
 	signal: AbortSignal,
-	isRetry: boolean
+	isRetry: boolean,
+	pinnedSessionSignal?: AbortSignal
 ): Promise<FileUploadResponse> {
 	if (signal.aborted) {
 		return Promise.reject(new DOMException('Upload cancelled', 'AbortError'));
+	}
+
+	const sessionSig = pinnedSessionSignal ?? getSessionSignal();
+	if (sessionSig.aborted) {
+		return Promise.reject(new DOMException('Session changed', 'AbortError'));
 	}
 
 	return new Promise((resolve, reject) => {
 		const xhr = new XMLHttpRequest();
 		const url = `${BASE_URL}/api/files`;
 
-		const sessionSig = getSessionSignal();
 		const onAbort = () => xhr.abort();
 		signal.addEventListener('abort', onAbort);
 		const onSessionAbort = () => xhr.abort();
@@ -260,7 +285,7 @@ function doUploadFile(
 				attemptRefresh()
 					.then((refreshed) => {
 						if (refreshed && !sessionSig.aborted) {
-							doUploadFile(file, onProgress, signal, true).then(resolve, reject);
+							doUploadFile(file, onProgress, signal, true, sessionSig).then(resolve, reject);
 						} else {
 							if (!sessionSig.aborted) onAuthFailure();
 							reject(new HttpError(401, { status: 401, message: 'Session expired' }));
@@ -308,8 +333,13 @@ function doUploadFile(
 
 export async function downloadFile(fileId: string, filename: string): Promise<void> {
 	const url = `${BASE_URL}/api/files/${encodeURIComponent(fileId)}/content`;
+	const pinnedSessionSignal = getSessionSignal();
 
 	async function doFetch(isRetry: boolean): Promise<Response> {
+		if (pinnedSessionSignal.aborted) {
+			throw new DOMException('Session changed', 'AbortError');
+		}
+
 		const headers: Record<string, string> = {
 			[CSRF_HEADER]: CSRF_VALUE
 		};
@@ -318,12 +348,11 @@ export async function downloadFile(fileId: string, filename: string): Promise<vo
 			headers['Authorization'] = `Bearer ${token}`;
 		}
 
-		const currentSessionSignal = getSessionSignal();
 		let response: Response;
 		try {
 			response = await fetch(url, {
 				headers,
-				signal: AbortSignal.any([currentSessionSignal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)])
+				signal: AbortSignal.any([pinnedSessionSignal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)])
 			});
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'TimeoutError') {
@@ -334,10 +363,10 @@ export async function downloadFile(fileId: string, filename: string): Promise<vo
 
 		if (response.status === 401 && !isRetry) {
 			const refreshed = await attemptRefresh();
-			if (refreshed && !currentSessionSignal.aborted) {
+			if (refreshed && !pinnedSessionSignal.aborted) {
 				return doFetch(true);
 			}
-			if (!currentSessionSignal.aborted) onAuthFailure();
+			if (!pinnedSessionSignal.aborted) onAuthFailure();
 			throw new HttpError(401, { status: 401, message: 'Session expired' });
 		}
 
@@ -363,8 +392,13 @@ export async function downloadFile(fileId: string, filename: string): Promise<vo
 
 export async function fetchBlobUrl(path: string, errorLabel: string): Promise<string> {
 	const url = `${BASE_URL}${path}`;
+	const pinnedSessionSignal = getSessionSignal();
 
 	async function doFetch(isRetry: boolean): Promise<Response> {
+		if (pinnedSessionSignal.aborted) {
+			throw new DOMException('Session changed', 'AbortError');
+		}
+
 		const headers: Record<string, string> = {
 			[CSRF_HEADER]: CSRF_VALUE
 		};
@@ -373,12 +407,11 @@ export async function fetchBlobUrl(path: string, errorLabel: string): Promise<st
 			headers['Authorization'] = `Bearer ${token}`;
 		}
 
-		const currentSessionSignal = getSessionSignal();
 		let response: Response;
 		try {
 			response = await fetch(url, {
 				headers,
-				signal: AbortSignal.any([currentSessionSignal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)])
+				signal: AbortSignal.any([pinnedSessionSignal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)])
 			});
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'TimeoutError') {
@@ -389,10 +422,10 @@ export async function fetchBlobUrl(path: string, errorLabel: string): Promise<st
 
 		if (response.status === 401 && !isRetry) {
 			const refreshed = await attemptRefresh();
-			if (refreshed && !currentSessionSignal.aborted) {
+			if (refreshed && !pinnedSessionSignal.aborted) {
 				return doFetch(true);
 			}
-			if (!currentSessionSignal.aborted) onAuthFailure();
+			if (!pinnedSessionSignal.aborted) onAuthFailure();
 			throw new HttpError(401, { status: 401, message: 'Session expired' });
 		}
 
@@ -415,8 +448,13 @@ export async function fetchFileUrl(fileId: string): Promise<string> {
 
 export async function fetchFileText(fileId: string): Promise<string> {
 	const url = `${BASE_URL}/api/files/${encodeURIComponent(fileId)}/content`;
+	const pinnedSessionSignal = getSessionSignal();
 
 	async function doFetch(isRetry: boolean): Promise<Response> {
+		if (pinnedSessionSignal.aborted) {
+			throw new DOMException('Session changed', 'AbortError');
+		}
+
 		const headers: Record<string, string> = {
 			[CSRF_HEADER]: CSRF_VALUE
 		};
@@ -425,12 +463,11 @@ export async function fetchFileText(fileId: string): Promise<string> {
 			headers['Authorization'] = `Bearer ${token}`;
 		}
 
-		const currentSessionSignal = getSessionSignal();
 		let response: Response;
 		try {
 			response = await fetch(url, {
 				headers,
-				signal: AbortSignal.any([currentSessionSignal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)])
+				signal: AbortSignal.any([pinnedSessionSignal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)])
 			});
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'TimeoutError') {
@@ -441,10 +478,10 @@ export async function fetchFileText(fileId: string): Promise<string> {
 
 		if (response.status === 401 && !isRetry) {
 			const refreshed = await attemptRefresh();
-			if (refreshed && !currentSessionSignal.aborted) {
+			if (refreshed && !pinnedSessionSignal.aborted) {
 				return doFetch(true);
 			}
-			if (!currentSessionSignal.aborted) onAuthFailure();
+			if (!pinnedSessionSignal.aborted) onAuthFailure();
 			throw new HttpError(401, { status: 401, message: 'Session expired' });
 		}
 

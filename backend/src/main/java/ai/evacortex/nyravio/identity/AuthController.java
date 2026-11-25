@@ -28,6 +28,7 @@ import jakarta.validation.Valid;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -169,9 +170,10 @@ public class AuthController {
             throw new MfaEnrollmentRequiredException();
         }
 
-        TokenPair tokens = tokenService.issueTokens(user.getId(), tenantId, user.getRole(), user.getSecurityEpoch());
+        String sessionId = UUID.randomUUID().toString();
+        TokenPair tokens = tokenService.issueTokens(user.getId(), tenantId, user.getRole(), user.getSecurityEpoch(), sessionId);
         Instant sessionExpiry = Instant.now().plusSeconds(identityProperties.refreshTokenSeconds());
-        sessionService.createSession(user.getId(), tenantId, tokens.refreshJti(), tokens.accessJti(),
+        sessionService.createSession(sessionId, user.getId(), tenantId, tokens.refreshJti(), tokens.accessJti(),
                 httpRequest.getHeader("User-Agent"), sourceAddress, sessionExpiry);
 
         LoginResponse response = new LoginResponse(
@@ -247,10 +249,11 @@ public class AuthController {
         user.setLastActive(Instant.now());
         userRepository.save(user);
 
-        TokenPair tokens = tokenService.issueTokens(user.getId(), claims.tenantId(), user.getRole(), user.getSecurityEpoch());
+        String sessionId = UUID.randomUUID().toString();
+        TokenPair tokens = tokenService.issueTokens(user.getId(), claims.tenantId(), user.getRole(), user.getSecurityEpoch(), sessionId);
         Instant sessionExpiry = Instant.now().plusSeconds(identityProperties.refreshTokenSeconds());
         String userAgent = httpRequest.getHeader("User-Agent");
-        sessionService.createSession(user.getId(), claims.tenantId(), tokens.refreshJti(), tokens.accessJti(),
+        sessionService.createSession(sessionId, user.getId(), claims.tenantId(), tokens.refreshJti(), tokens.accessJti(),
                 userAgent, sourceAddress, sessionExpiry);
 
         String trustedDeviceToken = null;
@@ -314,10 +317,11 @@ public class AuthController {
             return unauthorized();
         }
 
-        TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(), user.getRole(), user.getSecurityEpoch());
+        String sessionId = claims.sessionId() != null
+                ? claims.sessionId()
+                : sessionService.findCurrentSessionId(claims.jti(), user.getTenantId()).orElse(null);
+        TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(), user.getRole(), user.getSecurityEpoch(), sessionId);
 
-        // Atomic CAS rotation + revocation of both old refresh and old access
-        // tokens. Closes the gap where old access tokens survived rotation.
         int rotated = sessionService.rotateSessionTokens(
                 claims.jti(), tokens.refreshJti(), tokens.accessJti(),
                 user.getTenantId(), user.getId(), claims.expiresAt());
@@ -345,9 +349,12 @@ public class AuthController {
         revocationRepository.save(new TokenRevocation(
                 claims.jti(), claims.subject(), claims.tenantId(), claims.expiresAt()));
 
-        sessionService.findCurrentSessionId(claims.jti(), claims.tenantId())
-                .ifPresent(sessionId ->
-                        sessionService.revokeSession(sessionId, claims.subject(), claims.tenantId()));
+        String sessionId = claims.sessionId() != null
+                ? claims.sessionId()
+                : sessionService.findCurrentSessionId(claims.jti(), claims.tenantId()).orElse(null);
+        if (sessionId != null) {
+            sessionService.revokeSession(sessionId, claims.subject(), claims.tenantId());
+        }
 
         auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.LOGGED_OUT,
                         AuditResourceType.USER)

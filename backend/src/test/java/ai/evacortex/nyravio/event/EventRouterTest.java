@@ -43,6 +43,7 @@ import tools.jackson.databind.json.JsonMapper;
 class EventRouterTest {
 
     private static final String TENANT = "t1";
+    private static final String INCARNATION = "abcdef012345";
 
     @Mock
     private ProjectRepository projectRepository;
@@ -65,11 +66,17 @@ class EventRouterTest {
         router = new EventRouter(registry, projectRepository, projectMemberRepository, mapper, props);
     }
 
-    private static final long GEN = 5000L;
-
     private RealtimeEvent event(long id, EventTarget target) {
-        return new RealtimeEvent(id, GEN + ":" + id, "test.event", Instant.now(),
+        return new RealtimeEvent(id, INCARNATION + ":" + id, "test.event", Instant.now(),
                 Map.of("key", "value"), target);
+    }
+
+    /** Register and immediately transition to live mode (skip replay). */
+    private ConnectionEntry registerLive(String tenantId, String userId, String connId,
+                                         String sessionId, Sinks.Many<ServerSentEvent<String>> sink) {
+        ConnectionEntry entry = registry.register(tenantId, userId, connId, sessionId, sink);
+        entry.skipReplay();
+        return entry;
     }
 
     @Nested
@@ -79,21 +86,21 @@ class EventRouterTest {
         void routesToAllTenantConnections() {
             Sinks.Many<ServerSentEvent<String>> sink1 = newSink();
             Sinks.Many<ServerSentEvent<String>> sink2 = newSink();
-            registry.register(TENANT, "u1", "c1", sink1);
-            registry.register(TENANT, "u2", "c2", sink2);
+            registerLive(TENANT, "u1", "c1", "s1", sink1);
+            registerLive(TENANT, "u2", "c2", "s2", sink2);
 
             router.route(TENANT, event(1, EventTarget.broadcast()));
 
             StepVerifier.create(sink1.asFlux().take(1))
                     .assertNext(sse -> {
-                        assertThat(sse.id()).isEqualTo(GEN + ":1");
+                        assertThat(sse.id()).isEqualTo(INCARNATION + ":1");
                         assertThat(sse.event()).isEqualTo("test.event");
                         assertThat(sse.data()).contains("\"key\"");
                     })
                     .verifyComplete();
 
             StepVerifier.create(sink2.asFlux().take(1))
-                    .assertNext(sse -> assertThat(sse.id()).isEqualTo(GEN + ":1"))
+                    .assertNext(sse -> assertThat(sse.id()).isEqualTo(INCARNATION + ":1"))
                     .verifyComplete();
         }
 
@@ -106,8 +113,8 @@ class EventRouterTest {
         void doesNotCrossTenantBoundary() {
             Sinks.Many<ServerSentEvent<String>> sink1 = newSink();
             Sinks.Many<ServerSentEvent<String>> sink2 = newSink();
-            registry.register("t1", "u1", "c1", sink1);
-            registry.register("t2", "u2", "c2", sink2);
+            registerLive("t1", "u1", "c1", "s1", sink1);
+            registerLive("t2", "u2", "c2", "s2", sink2);
 
             router.route("t1", event(1, EventTarget.broadcast()));
 
@@ -128,8 +135,8 @@ class EventRouterTest {
         void routesToTargetUserOnly() {
             Sinks.Many<ServerSentEvent<String>> sink1 = newSink();
             Sinks.Many<ServerSentEvent<String>> sink2 = newSink();
-            registry.register(TENANT, "u1", "c1", sink1);
-            registry.register(TENANT, "u2", "c2", sink2);
+            registerLive(TENANT, "u1", "c1", "s1", sink1);
+            registerLive(TENANT, "u2", "c2", "s2", sink2);
 
             router.route(TENANT, event(1, EventTarget.forUser("u1")));
 
@@ -146,8 +153,8 @@ class EventRouterTest {
         void routesToAllConnectionsOfTargetUser() {
             Sinks.Many<ServerSentEvent<String>> sink1 = newSink();
             Sinks.Many<ServerSentEvent<String>> sink2 = newSink();
-            registry.register(TENANT, "u1", "c1", sink1);
-            registry.register(TENANT, "u1", "c2", sink2);
+            registerLive(TENANT, "u1", "c1", "s1", sink1);
+            registerLive(TENANT, "u1", "c2", "s1", sink2);
 
             router.route(TENANT, event(1, EventTarget.forUser("u1")));
 
@@ -158,7 +165,7 @@ class EventRouterTest {
         @Test
         void noOpWhenTargetUserNotConnected() {
             Sinks.Many<ServerSentEvent<String>> sink = newSink();
-            registry.register(TENANT, "u1", "c1", sink);
+            registerLive(TENANT, "u1", "c1", "s1", sink);
 
             router.route(TENANT, event(1, EventTarget.forUser("u2")));
 
@@ -176,9 +183,9 @@ class EventRouterTest {
             Sinks.Many<ServerSentEvent<String>> sinkOwner = newSink();
             Sinks.Many<ServerSentEvent<String>> sinkMember = newSink();
             Sinks.Many<ServerSentEvent<String>> sinkOutsider = newSink();
-            registry.register(TENANT, "owner", "c1", sinkOwner);
-            registry.register(TENANT, "member", "c2", sinkMember);
-            registry.register(TENANT, "outsider", "c3", sinkOutsider);
+            registerLive(TENANT, "owner", "c1", "s1", sinkOwner);
+            registerLive(TENANT, "member", "c2", "s2", sinkMember);
+            registerLive(TENANT, "outsider", "c3", "s3", sinkOutsider);
 
             Project project = new Project(TENANT, "owner", "Test", "desc");
             when(projectRepository.findByIdAndTenantId(eq("proj-1"), eq(TENANT)))
@@ -198,7 +205,7 @@ class EventRouterTest {
         @Test
         void includesProjectOwner() {
             Sinks.Many<ServerSentEvent<String>> sinkOwner = newSink();
-            registry.register(TENANT, "owner", "c1", sinkOwner);
+            registerLive(TENANT, "owner", "c1", "s1", sinkOwner);
 
             Project project = new Project(TENANT, "owner", "Test", "desc");
             when(projectRepository.findByIdAndTenantId(any(), any()))
@@ -214,7 +221,7 @@ class EventRouterTest {
         @Test
         void noOpWhenProjectNotFound() {
             Sinks.Many<ServerSentEvent<String>> sink = newSink();
-            registry.register(TENANT, "u1", "c1", sink);
+            registerLive(TENANT, "u1", "c1", "s1", sink);
 
             when(projectRepository.findByIdAndTenantId(any(), any()))
                     .thenReturn(Optional.empty());
@@ -229,7 +236,7 @@ class EventRouterTest {
         @Test
         void gracefullyHandlesRepositoryException() {
             Sinks.Many<ServerSentEvent<String>> sink = newSink();
-            registry.register(TENANT, "u1", "c1", sink);
+            registerLive(TENANT, "u1", "c1", "s1", sink);
 
             when(projectRepository.findByIdAndTenantId(any(), any()))
                     .thenThrow(new RuntimeException("DB error"));
@@ -248,7 +255,7 @@ class EventRouterTest {
         @Test
         void unregistersTerminatedConnection() {
             Sinks.Many<ServerSentEvent<String>> sink = newSink();
-            registry.register(TENANT, "u1", "c1", sink);
+            registerLive(TENANT, "u1", "c1", "s1", sink);
             sink.tryEmitComplete();
 
             router.route(TENANT, event(1, EventTarget.broadcast()));
@@ -262,22 +269,22 @@ class EventRouterTest {
 
         @Test
         void producesCorrectSseFormat() {
-            RealtimeEvent re = new RealtimeEvent(42, GEN + ":42", "test.type",
+            RealtimeEvent re = new RealtimeEvent(42, INCARNATION + ":42", "test.type",
                     Instant.parse("2026-01-01T00:00:00Z"),
                     Map.of("status", "ok"), EventTarget.broadcast());
 
             ServerSentEvent<String> sse = router.toSse(re);
 
-            assertThat(sse.id()).isEqualTo(GEN + ":42");
+            assertThat(sse.id()).isEqualTo(INCARNATION + ":42");
             assertThat(sse.event()).isEqualTo("test.type");
-            assertThat(sse.data()).contains("\"id\":\"" + GEN + ":42\"");
+            assertThat(sse.data()).contains("\"id\":\"" + INCARNATION + ":42\"");
             assertThat(sse.data()).contains("\"type\":\"test.type\"");
             assertThat(sse.data()).contains("\"status\":\"ok\"");
         }
 
         @Test
         void handlesNullPayload() {
-            RealtimeEvent re = new RealtimeEvent(1, GEN + ":1", "test.type", Instant.now(),
+            RealtimeEvent re = new RealtimeEvent(1, INCARNATION + ":1", "test.type", Instant.now(),
                     null, EventTarget.broadcast());
 
             ServerSentEvent<String> sse = router.toSse(re);

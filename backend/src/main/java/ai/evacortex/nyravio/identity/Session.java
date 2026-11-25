@@ -61,7 +61,13 @@ public class Session {
 
     public Session(String userId, String tenantId, String refreshTokenJti, String accessTokenJti,
                    String userAgent, String ipAddress, Instant expiresAt) {
-        this.id = UUID.randomUUID().toString();
+        this(UUID.randomUUID().toString(), userId, tenantId, refreshTokenJti, accessTokenJti,
+                userAgent, ipAddress, expiresAt);
+    }
+
+    public Session(String id, String userId, String tenantId, String refreshTokenJti, String accessTokenJti,
+                   String userAgent, String ipAddress, Instant expiresAt) {
+        this.id = id;
         this.userId = userId;
         this.tenantId = tenantId;
         this.refreshTokenJti = refreshTokenJti;

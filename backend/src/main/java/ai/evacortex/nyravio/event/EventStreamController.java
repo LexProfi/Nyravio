@@ -27,6 +27,7 @@ import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 
 @RestController
@@ -37,13 +38,16 @@ public class EventStreamController {
 
     private final ConnectionRegistry registry;
     private final EventPublisher publisher;
+    private final EventRouter router;
     private final RealtimeEventProperties properties;
 
     public EventStreamController(ConnectionRegistry registry,
                                  EventPublisher publisher,
+                                 EventRouter router,
                                  RealtimeEventProperties properties) {
         this.registry = registry;
         this.publisher = publisher;
+        this.router = router;
         this.properties = properties;
     }
 
@@ -59,13 +63,16 @@ public class EventStreamController {
         }
 
         String connectionId = UUID.randomUUID().toString();
+        String sessionId = claims.sessionId();
         Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().multicast()
                 .onBackpressureBuffer(properties.connectionOutputBufferSize());
 
         ConnectionEntry entry;
         try {
             entry = registry.register(
-                    claims.tenantId(), claims.subject(), connectionId, sink);
+                    claims.tenantId(), claims.subject(), connectionId, sessionId, sink);
+        } catch (SessionRevokedException e) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         } catch (ConnectionLimitExceededException e) {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).build();
         }
@@ -77,12 +84,21 @@ public class EventStreamController {
             publisher.replay(claims.tenantId(), lastEventId.trim(), entry);
         }
 
+        boolean cleanTransition = entry.transitionToLive(sse -> router.emitToSink(entry, sse));
+        if (!cleanTransition) {
+            publisher.sendGapEvent(entry);
+        }
+
+        Flux<ServerSentEvent<String>> sinkFlux = sink.asFlux();
+        Mono<Void> sinkDone = sinkFlux.then();
+
         Flux<ServerSentEvent<String>> heartbeat = Flux.interval(
                         Duration.ofSeconds(properties.heartbeatIntervalSeconds()),
                         Duration.ofSeconds(properties.heartbeatIntervalSeconds()))
-                .map(i -> ServerSentEvent.<String>builder().comment("heartbeat").build());
+                .map(i -> ServerSentEvent.<String>builder().comment("heartbeat").build())
+                .takeUntilOther(sinkDone);
 
-        Flux<ServerSentEvent<String>> events = Flux.merge(sink.asFlux(), heartbeat)
+        Flux<ServerSentEvent<String>> events = Flux.merge(sinkFlux, heartbeat)
                 .doFinally(signal -> {
                     registry.unregister(claims.tenantId(), connectionId);
                     log.debug("Event stream finalized: tenant={}, user={}, signal={}",

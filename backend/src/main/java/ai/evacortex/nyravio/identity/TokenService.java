@@ -45,6 +45,7 @@ public class TokenService {
     private static final String CLAIM_ROLE = "role";
     private static final String CLAIM_TOKEN_TYPE = "type";
     private static final String CLAIM_SECURITY_EPOCH = "sep";
+    private static final String CLAIM_SESSION_ID = "sid";
     private static final int MIN_SECRET_BYTES = 32;
     private static final String ISSUER = "nyravio";
     private static final String AUDIENCE = "nyravio";
@@ -87,14 +88,19 @@ public class TokenService {
     }
 
     public TokenPair issueTokens(String userId, String tenantId, Role role, long securityEpoch) {
+        return issueTokens(userId, tenantId, role, securityEpoch, null);
+    }
+
+    public TokenPair issueTokens(String userId, String tenantId, Role role, long securityEpoch,
+                                 String sessionId) {
         Instant now = Instant.now();
         String accessJti = UUID.randomUUID().toString();
         String refreshJti = UUID.randomUUID().toString();
 
         String accessToken = buildToken(userId, tenantId, role, TokenType.ACCESS,
-                accessJti, now, Duration.ofSeconds(properties.accessTokenSeconds()), securityEpoch);
+                accessJti, now, Duration.ofSeconds(properties.accessTokenSeconds()), securityEpoch, sessionId);
         String refreshToken = buildToken(userId, tenantId, role, TokenType.REFRESH,
-                refreshJti, now, Duration.ofSeconds(properties.refreshTokenSeconds()), securityEpoch);
+                refreshJti, now, Duration.ofSeconds(properties.refreshTokenSeconds()), securityEpoch, sessionId);
 
         return new TokenPair(accessToken, refreshToken, properties.accessTokenSeconds(), accessJti, refreshJti);
     }
@@ -103,7 +109,7 @@ public class TokenService {
         Instant now = Instant.now();
         String jti = UUID.randomUUID().toString();
         return buildToken(userId, tenantId, role, TokenType.PENDING_MFA,
-                jti, now, Duration.ofSeconds(properties.pendingMfaTokenSeconds()), 0);
+                jti, now, Duration.ofSeconds(properties.pendingMfaTokenSeconds()), 0, null);
     }
 
     public TokenClaims validate(String token) {
@@ -151,7 +157,8 @@ public class TokenService {
             TokenType tokenType = TokenType.valueOf(typeStr);
             Long epochClaim = claims.getLongClaim(CLAIM_SECURITY_EPOCH);
             long securityEpoch = epochClaim != null ? epochClaim : 0;
-            return new TokenClaims(subject, tenantId, role, tokenType, jti, expiration.toInstant(), securityEpoch);
+            String sessionId = claims.getStringClaim(CLAIM_SESSION_ID);
+            return new TokenClaims(subject, tenantId, role, tokenType, jti, expiration.toInstant(), securityEpoch, sessionId);
         } catch (ParseException | IllegalArgumentException e) {
             log.debug("JWT parse/validation error: {}", e.getMessage());
             return null;
@@ -168,9 +175,10 @@ public class TokenService {
     }
 
     private String buildToken(String userId, String tenantId, Role role, TokenType type,
-                              String jti, Instant issuedAt, Duration lifetime, long securityEpoch) {
+                              String jti, Instant issuedAt, Duration lifetime, long securityEpoch,
+                              String sessionId) {
         try {
-            JWTClaimsSet claims = new JWTClaimsSet.Builder()
+            JWTClaimsSet.Builder builder = new JWTClaimsSet.Builder()
                     .subject(userId)
                     .issuer(ISSUER)
                     .audience(AUDIENCE)
@@ -180,8 +188,11 @@ public class TokenService {
                     .claim(CLAIM_TOKEN_TYPE, type.name())
                     .claim(CLAIM_SECURITY_EPOCH, securityEpoch)
                     .issueTime(Date.from(issuedAt))
-                    .expirationTime(Date.from(issuedAt.plus(lifetime)))
-                    .build();
+                    .expirationTime(Date.from(issuedAt.plus(lifetime)));
+            if (sessionId != null) {
+                builder.claim(CLAIM_SESSION_ID, sessionId);
+            }
+            JWTClaimsSet claims = builder.build();
 
             SignedJWT jwt = new SignedJWT(new JWSHeader(algorithm), claims);
             jwt.sign(signer);

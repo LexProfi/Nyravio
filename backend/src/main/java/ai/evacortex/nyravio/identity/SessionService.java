@@ -54,14 +54,14 @@ public class SessionService {
     }
 
     @Transactional
-    public Session createSession(String userId, String tenantId, String refreshJti, String accessJti,
-                                 String userAgent, String ipAddress, Instant expiresAt) {
+    public Session createSession(String sessionId, String userId, String tenantId, String refreshJti,
+                                 String accessJti, String userAgent, String ipAddress, Instant expiresAt) {
         int maxSessions = resolveMaxSessions();
         if (maxSessions > 0) {
             evictOldestIfNeeded(userId, tenantId, maxSessions);
         }
 
-        Session session = new Session(userId, tenantId, refreshJti, accessJti, userAgent, ipAddress, expiresAt);
+        Session session = new Session(sessionId, userId, tenantId, refreshJti, accessJti, userAgent, ipAddress, expiresAt);
         return sessionRepository.save(session);
     }
 
@@ -89,7 +89,7 @@ public class SessionService {
                 .ifPresent(session -> {
                     revokeSessionTokens(session);
                     sessionRepository.delete(session);
-                    disconnectUserAfterCommit(tenantId, userId, null);
+                    disconnectBySessionAfterCommit(tenantId, sessionId);
                     log.info("Session revoked (sessionId={}, userId={})", sessionId, userId);
                 });
     }
@@ -103,11 +103,7 @@ public class SessionService {
         sessionRepository.bulkRevokeTokensExcluding(userId, tenantId, currentSessionId);
         sessionRepository.deleteByUserIdAndTenantIdExcluding(userId, tenantId, currentSessionId);
         invalidateCacheAfterCommit();
-        // Disconnect all SSE connections except the one belonging to the
-        // session that initiated the revocation. The exclude connection ID
-        // is not available here — disconnect all; the initiating client
-        // keeps its session and will simply reconnect.
-        disconnectUserAfterCommit(tenantId, userId, null);
+        disconnectUserExceptSessionAfterCommit(tenantId, userId, currentSessionId);
         log.info("All sessions revoked except current (userId={}, kept={})", userId, currentSessionId);
     }
 
@@ -120,7 +116,7 @@ public class SessionService {
         sessionRepository.bulkRevokeTokens(userId, tenantId);
         sessionRepository.deleteAllByUserIdAndTenantId(userId, tenantId);
         invalidateCacheAfterCommit();
-        disconnectUserAfterCommit(tenantId, userId, null);
+        disconnectUserAfterCommit(tenantId, userId);
         log.info("All sessions revoked (userId={})", userId);
     }
 
@@ -233,18 +229,46 @@ public class SessionService {
      * commits. This ensures tokens are revoked in the DB before the
      * client's reconnect attempt hits the auth filter.
      */
-    private void disconnectUserAfterCommit(String tenantId, String userId,
-                                            String excludeConnectionId) {
+    private void disconnectBySessionAfterCommit(String tenantId, String sessionId) {
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(
                     new TransactionSynchronization() {
                         @Override
                         public void afterCommit() {
-                            connectionRegistry.disconnectUser(tenantId, userId, excludeConnectionId);
+                            connectionRegistry.disconnectBySession(tenantId, sessionId);
                         }
                     });
         } else {
-            connectionRegistry.disconnectUser(tenantId, userId, excludeConnectionId);
+            connectionRegistry.disconnectBySession(tenantId, sessionId);
+        }
+    }
+
+    private void disconnectUserExceptSessionAfterCommit(String tenantId, String userId,
+                                                         String keepSessionId) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            connectionRegistry.disconnectUserExceptSession(tenantId, userId, keepSessionId);
+                        }
+                    });
+        } else {
+            connectionRegistry.disconnectUserExceptSession(tenantId, userId, keepSessionId);
+        }
+    }
+
+    private void disconnectUserAfterCommit(String tenantId, String userId) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            connectionRegistry.disconnectUser(tenantId, userId, null);
+                        }
+                    });
+        } else {
+            connectionRegistry.disconnectUser(tenantId, userId, null);
         }
     }
 

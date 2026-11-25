@@ -15,16 +15,21 @@
 package ai.evacortex.nyravio.event;
 
 import jakarta.annotation.PreDestroy;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Sinks;
 
@@ -33,18 +38,17 @@ public class ConnectionRegistry {
 
     private static final Logger log = LoggerFactory.getLogger(ConnectionRegistry.class);
 
-    /**
-     * Fixed-size striped lock pool. Tenant IDs are hashed to a lock stripe,
-     * so locks are never dynamically created or removed. This eliminates the
-     * race where unregister() deletes a lock that register() just acquired
-     * via computeIfAbsent.
-     */
     private static final int STRIPE_COUNT = 64;
+    private static final int MAX_REVOKED_SESSIONS = 10_000;
+    private static final long REVOKED_SESSION_TTL_SECONDS = 900;
     private final ReentrantLock[] stripes;
 
     private final RealtimeEventProperties properties;
     private final ConcurrentHashMap<String, ConcurrentHashMap<String, ConnectionEntry>> tenants =
             new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, ConcurrentHashMap<String, Set<String>>> sessionIndex =
+            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Instant> revokedSessions = new ConcurrentHashMap<>();
 
     public ConnectionRegistry(RealtimeEventProperties properties) {
         this.properties = properties;
@@ -60,10 +64,16 @@ public class ConnectionRegistry {
     }
 
     public ConnectionEntry register(String tenantId, String userId, String connectionId,
+                                    String sessionId,
                                     Sinks.Many<ServerSentEvent<String>> sink) {
         ReentrantLock lock = lockFor(tenantId);
         lock.lock();
         try {
+            if (sessionId != null && revokedSessions.containsKey(sessionId)) {
+                throw new SessionRevokedException(
+                        "Session was revoked: " + sessionId);
+            }
+
             ConcurrentHashMap<String, ConnectionEntry> connections =
                     tenants.computeIfAbsent(tenantId, k -> new ConcurrentHashMap<>());
 
@@ -80,10 +90,12 @@ public class ConnectionRegistry {
                         "Per-user connection limit exceeded: " + properties.maxConnectionsPerUser());
             }
 
-            ConnectionEntry entry = new ConnectionEntry(connectionId, tenantId, userId, sink);
+            ConnectionEntry entry = new ConnectionEntry(connectionId, tenantId, userId, sessionId, sink);
             connections.put(connectionId, entry);
+            addToSessionIndex(tenantId, sessionId, connectionId);
 
-            log.debug("Connection registered: tenant={}, user={}, id={}", tenantId, userId, connectionId);
+            log.debug("Connection registered: tenant={}, user={}, session={}, id={}",
+                    tenantId, userId, sessionId, connectionId);
             return entry;
         } finally {
             lock.unlock();
@@ -100,9 +112,10 @@ public class ConnectionRegistry {
                 return;
             }
             removed = connections.remove(connectionId);
+            if (removed != null) {
+                removeFromSessionIndex(tenantId, removed.sessionId(), connectionId);
+            }
             if (connections.isEmpty()) {
-                // Conditional remove: only delete if still the same map instance,
-                // preventing removal of a concurrently re-created tenant partition.
                 tenants.remove(tenantId, connections);
             }
         } finally {
@@ -148,63 +161,28 @@ public class ConnectionRegistry {
         return connections == null ? 0 : connections.size();
     }
 
-    /**
-     * Terminates all SSE connections for the given user within a tenant.
-     * Sends a {@code system.session_revoked} event before closing each
-     * connection so the client can react (e.g. redirect to login).
-     *
-     * @param tenantId   the tenant scope
-     * @param userId     the user whose connections should be terminated
-     * @param excludeConnectionId optional connection ID to keep alive (e.g.
-     *                            the connection that initiated the revocation);
-     *                            pass {@code null} to disconnect all
-     */
+    public void disconnectBySession(String tenantId, String sessionId) {
+        if (sessionId == null) return;
+        markSessionRevoked(sessionId);
+        disconnectMatching(tenantId, entry -> sessionId.equals(entry.sessionId()),
+                "session_revoked");
+    }
+
+    public void disconnectUserExceptSession(String tenantId, String userId, String keepSessionId) {
+        disconnectMatching(tenantId,
+                entry -> entry.userId().equals(userId)
+                        && (keepSessionId == null || !keepSessionId.equals(entry.sessionId())),
+                "session_revoked",
+                true);
+    }
+
     public void disconnectUser(String tenantId, String userId, String excludeConnectionId) {
-        ServerSentEvent<String> revokedEvent = ServerSentEvent.<String>builder()
-                .event("system.session_revoked")
-                .data("{\"reason\":\"session_revoked\"}")
-                .build();
-
-        List<ConnectionEntry> toDisconnect;
-        ReentrantLock lock = lockFor(tenantId);
-        lock.lock();
-        try {
-            ConcurrentHashMap<String, ConnectionEntry> connections = tenants.get(tenantId);
-            if (connections == null) {
-                return;
-            }
-            toDisconnect = new ArrayList<>();
-            for (ConnectionEntry entry : connections.values()) {
-                if (entry.userId().equals(userId)
+        disconnectMatching(tenantId,
+                entry -> entry.userId().equals(userId)
                         && (excludeConnectionId == null
-                            || !entry.connectionId().equals(excludeConnectionId))) {
-                    toDisconnect.add(entry);
-                }
-            }
-            for (ConnectionEntry entry : toDisconnect) {
-                connections.remove(entry.connectionId());
-            }
-            if (connections.isEmpty()) {
-                tenants.remove(tenantId, connections);
-            }
-        } finally {
-            lock.unlock();
-        }
-
-        for (ConnectionEntry entry : toDisconnect) {
-            try {
-                entry.sink().tryEmitNext(revokedEvent);
-                entry.sink().tryEmitComplete();
-            } catch (Exception e) {
-                log.debug("Error sending session_revoked to connection {}: {}",
-                        entry.connectionId(), e.getMessage());
-            }
-        }
-
-        if (!toDisconnect.isEmpty()) {
-            log.info("Disconnected {} SSE connection(s) for revoked user: tenant={}, user={}",
-                    toDisconnect.size(), tenantId, userId);
-        }
+                            || !entry.connectionId().equals(excludeConnectionId)),
+                "session_revoked",
+                true);
     }
 
     public Set<String> activeTenants() {
@@ -229,5 +207,121 @@ public class ConnectionRegistry {
                     }
                 }));
         tenants.clear();
+        sessionIndex.clear();
+    }
+
+    private void disconnectMatching(String tenantId, java.util.function.Predicate<ConnectionEntry> predicate,
+                                     String reason) {
+        disconnectMatching(tenantId, predicate, reason, false);
+    }
+
+    private void disconnectMatching(String tenantId, java.util.function.Predicate<ConnectionEntry> predicate,
+                                     String reason, boolean recordRevokedSessions) {
+        ServerSentEvent<String> revokedEvent = ServerSentEvent.<String>builder()
+                .event("system.session_revoked")
+                .data("{\"reason\":\"" + reason + "\"}")
+                .build();
+
+        List<ConnectionEntry> toDisconnect;
+        ReentrantLock lock = lockFor(tenantId);
+        lock.lock();
+        try {
+            ConcurrentHashMap<String, ConnectionEntry> connections = tenants.get(tenantId);
+            if (connections == null) {
+                return;
+            }
+            toDisconnect = new ArrayList<>();
+            for (ConnectionEntry entry : connections.values()) {
+                if (predicate.test(entry)) {
+                    toDisconnect.add(entry);
+                }
+            }
+            for (ConnectionEntry entry : toDisconnect) {
+                connections.remove(entry.connectionId());
+                removeFromSessionIndex(tenantId, entry.sessionId(), entry.connectionId());
+                if (recordRevokedSessions && entry.sessionId() != null) {
+                    markSessionRevoked(entry.sessionId());
+                }
+            }
+            if (connections.isEmpty()) {
+                tenants.remove(tenantId, connections);
+            }
+        } finally {
+            lock.unlock();
+        }
+
+        for (ConnectionEntry entry : toDisconnect) {
+            try {
+                entry.sink().tryEmitNext(revokedEvent);
+                entry.sink().tryEmitComplete();
+            } catch (Exception e) {
+                log.debug("Error sending {} to connection {}: {}",
+                        reason, entry.connectionId(), e.getMessage());
+            }
+        }
+
+        if (!toDisconnect.isEmpty()) {
+            log.info("Disconnected {} SSE connection(s): tenant={}, reason={}",
+                    toDisconnect.size(), tenantId, reason);
+        }
+    }
+
+    private void addToSessionIndex(String tenantId, String sessionId, String connectionId) {
+        if (sessionId == null) return;
+        sessionIndex.computeIfAbsent(tenantId, k -> new ConcurrentHashMap<>())
+                .computeIfAbsent(sessionId, k -> ConcurrentHashMap.newKeySet())
+                .add(connectionId);
+    }
+
+    private void removeFromSessionIndex(String tenantId, String sessionId, String connectionId) {
+        if (sessionId == null) return;
+        ConcurrentHashMap<String, Set<String>> tenantSessions = sessionIndex.get(tenantId);
+        if (tenantSessions == null) return;
+        Set<String> connectionIds = tenantSessions.get(sessionId);
+        if (connectionIds == null) return;
+        connectionIds.remove(connectionId);
+        if (connectionIds.isEmpty()) {
+            tenantSessions.remove(sessionId, connectionIds);
+        }
+        if (tenantSessions.isEmpty()) {
+            sessionIndex.remove(tenantId, tenantSessions);
+        }
+    }
+
+    private void markSessionRevoked(String sessionId) {
+        revokedSessions.put(sessionId, Instant.now());
+        enforceRevokedSessionsCap();
+    }
+
+    boolean isSessionRevoked(String sessionId) {
+        return sessionId != null && revokedSessions.containsKey(sessionId);
+    }
+
+    private void enforceRevokedSessionsCap() {
+        if (revokedSessions.size() <= MAX_REVOKED_SESSIONS) {
+            return;
+        }
+        revokedSessions.entrySet().stream()
+                .sorted(Comparator.comparing(Map.Entry::getValue))
+                .limit(revokedSessions.size() - MAX_REVOKED_SESSIONS)
+                .map(Map.Entry::getKey)
+                .toList()
+                .forEach(revokedSessions::remove);
+    }
+
+    @Scheduled(fixedDelay = 60_000)
+    void evictExpiredRevocations() {
+        Instant cutoff = Instant.now().minusSeconds(REVOKED_SESSION_TTL_SECONDS);
+        int removed = 0;
+        var it = revokedSessions.entrySet().iterator();
+        while (it.hasNext()) {
+            if (it.next().getValue().isBefore(cutoff)) {
+                it.remove();
+                removed++;
+            }
+        }
+        if (removed > 0) {
+            log.debug("Evicted {} expired revoked session entries", removed);
+        }
     }
 }

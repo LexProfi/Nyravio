@@ -44,11 +44,14 @@ class EventStreamControllerTest {
 
     private static final String TENANT = "t1";
     private static final String USER = "u1";
+    private static final String SESSION = "s1";
 
     @Mock
     private ConnectionRegistry registry;
     @Mock
     private EventPublisher publisher;
+    @Mock
+    private EventRouter router;
 
     private EventStreamController controller;
     private MockHttpServletRequest request;
@@ -57,13 +60,13 @@ class EventStreamControllerTest {
     void setUp() {
         RealtimeEventProperties props = new RealtimeEventProperties(
                 true, 5, 50, 60, 100, 10, 100, 500);
-        controller = new EventStreamController(registry, publisher, props);
+        controller = new EventStreamController(registry, publisher, router, props);
         request = new MockHttpServletRequest();
     }
 
     private void authenticateRequest() {
         TokenClaims claims = new TokenClaims(USER, TENANT, Role.USER, TokenType.ACCESS,
-                "jti-1", Instant.now().plusSeconds(300));
+                "jti-1", Instant.now().plusSeconds(300), 0, SESSION);
         request.setAttribute("tokenClaims", claims);
     }
 
@@ -80,7 +83,7 @@ class EventStreamControllerTest {
         @Test
         void doesNotRegisterUnauthenticatedConnection() {
             controller.stream(request);
-            verify(registry, never()).register(any(), any(), any(), any());
+            verify(registry, never()).register(any(), any(), any(), any(), any());
         }
     }
 
@@ -92,7 +95,7 @@ class EventStreamControllerTest {
             RealtimeEventProperties disabledProps = new RealtimeEventProperties(
                     false, 5, 50, 60, 100, 10, 100, 500);
             EventStreamController disabledController =
-                    new EventStreamController(registry, publisher, disabledProps);
+                    new EventStreamController(registry, publisher, router, disabledProps);
 
             authenticateRequest();
             ResponseEntity<Flux<ServerSentEvent<String>>> result = disabledController.stream(request);
@@ -107,28 +110,28 @@ class EventStreamControllerTest {
         @Test
         void registersConnectionAndSendsConnected() {
             authenticateRequest();
-            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast().onBackpressureBuffer();
-            ConnectionEntry entry = new ConnectionEntry("c1", TENANT, USER, sink);
-            when(registry.register(eq(TENANT), eq(USER), any(), any())).thenReturn(entry);
+            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().multicast().onBackpressureBuffer();
+            ConnectionEntry entry = new ConnectionEntry("c1", TENANT, USER, SESSION, sink);
+            when(registry.register(eq(TENANT), eq(USER), any(), eq(SESSION), any())).thenReturn(entry);
 
             controller.stream(request);
 
-            verify(registry).register(eq(TENANT), eq(USER), any(), any());
+            verify(registry).register(eq(TENANT), eq(USER), any(), eq(SESSION), any());
             verify(publisher).sendSystemConnected(entry);
         }
 
         @Test
         void replaysOnLastEventId() {
             authenticateRequest();
-            request.addHeader("Last-Event-ID", "9999:42");
+            request.addHeader("Last-Event-ID", "abcdef012345:42");
 
-            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast().onBackpressureBuffer();
-            ConnectionEntry entry = new ConnectionEntry("c1", TENANT, USER, sink);
-            when(registry.register(eq(TENANT), eq(USER), any(), any())).thenReturn(entry);
+            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().multicast().onBackpressureBuffer();
+            ConnectionEntry entry = new ConnectionEntry("c1", TENANT, USER, SESSION, sink);
+            when(registry.register(eq(TENANT), eq(USER), any(), eq(SESSION), any())).thenReturn(entry);
 
             controller.stream(request);
 
-            verify(publisher).replay(TENANT, "9999:42", entry);
+            verify(publisher).replay(TENANT, "abcdef012345:42", entry);
         }
 
         @Test
@@ -136,13 +139,12 @@ class EventStreamControllerTest {
             authenticateRequest();
             request.addHeader("Last-Event-ID", "not-valid-but-parsed-by-publisher");
 
-            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast().onBackpressureBuffer();
-            ConnectionEntry entry = new ConnectionEntry("c1", TENANT, USER, sink);
-            when(registry.register(eq(TENANT), eq(USER), any(), any())).thenReturn(entry);
+            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().multicast().onBackpressureBuffer();
+            ConnectionEntry entry = new ConnectionEntry("c1", TENANT, USER, SESSION, sink);
+            when(registry.register(eq(TENANT), eq(USER), any(), eq(SESSION), any())).thenReturn(entry);
 
             controller.stream(request);
 
-            // Controller now passes the raw string to publisher for parsing
             verify(publisher).replay(eq(TENANT), eq("not-valid-but-parsed-by-publisher"), eq(entry));
         }
 
@@ -151,9 +153,9 @@ class EventStreamControllerTest {
             authenticateRequest();
             request.addHeader("Last-Event-ID", "  ");
 
-            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast().onBackpressureBuffer();
-            ConnectionEntry entry = new ConnectionEntry("c1", TENANT, USER, sink);
-            when(registry.register(eq(TENANT), eq(USER), any(), any())).thenReturn(entry);
+            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().multicast().onBackpressureBuffer();
+            ConnectionEntry entry = new ConnectionEntry("c1", TENANT, USER, SESSION, sink);
+            when(registry.register(eq(TENANT), eq(USER), any(), eq(SESSION), any())).thenReturn(entry);
 
             controller.stream(request);
 
@@ -168,7 +170,7 @@ class EventStreamControllerTest {
         void returnsTooManyRequestsOnConnectionLimit() {
             authenticateRequest();
             doThrow(new ConnectionLimitExceededException("Per-user connection limit exceeded: 10"))
-                    .when(registry).register(any(), any(), any(), any());
+                    .when(registry).register(any(), any(), any(), any(), any());
 
             ResponseEntity<Flux<ServerSentEvent<String>>> result = controller.stream(request);
             assertThat(result.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
@@ -182,9 +184,9 @@ class EventStreamControllerTest {
         @Test
         void returnsOkWithFluxBody() {
             authenticateRequest();
-            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().unicast().onBackpressureBuffer();
-            ConnectionEntry entry = new ConnectionEntry("c1", TENANT, USER, sink);
-            when(registry.register(eq(TENANT), eq(USER), any(), any())).thenReturn(entry);
+            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().multicast().onBackpressureBuffer();
+            ConnectionEntry entry = new ConnectionEntry("c1", TENANT, USER, SESSION, sink);
+            when(registry.register(eq(TENANT), eq(USER), any(), eq(SESSION), any())).thenReturn(entry);
 
             ResponseEntity<Flux<ServerSentEvent<String>>> result = controller.stream(request);
             assertThat(result.getStatusCode()).isEqualTo(HttpStatus.OK);

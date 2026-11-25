@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -35,6 +36,13 @@ public class SecurityEpochCacheService {
 
     private final ConcurrentHashMap<String, CachedEpoch> cache = new ConcurrentHashMap<>();
 
+    /**
+     * Incremented on each eviction. Prevents a concurrent DB read that
+     * started before the eviction from writing a stale epoch back into
+     * the cache after the eviction has cleared it.
+     */
+    private final AtomicLong evictionGeneration = new AtomicLong(0);
+
     public SecurityEpochCacheService(UserRepository userRepository,
                                      IdentityProperties properties) {
         this.userRepository = userRepository;
@@ -47,18 +55,29 @@ public class SecurityEpochCacheService {
             return tokenEpoch >= cached.epoch;
         }
 
+        long genBefore = evictionGeneration.get();
         Optional<Long> dbEpoch = userRepository.findSecurityEpochById(userId);
         if (dbEpoch.isEmpty()) {
             return false;
         }
 
         long currentEpoch = dbEpoch.get();
-        putWithCapEnforcement(userId, new CachedEpoch(currentEpoch, Instant.now()));
+        // Only cache if no eviction happened during the DB read.
+        // If generation changed, skip caching to avoid inserting a stale
+        // value that an eviction was meant to clear.
+        if (evictionGeneration.get() == genBefore) {
+            putWithCapEnforcement(userId, new CachedEpoch(currentEpoch, Instant.now()));
+        }
         return tokenEpoch >= currentEpoch;
     }
 
     public void evict(String userId) {
+        evictionGeneration.incrementAndGet();
         cache.remove(userId);
+    }
+
+    long evictionGeneration() {
+        return evictionGeneration.get();
     }
 
     @Scheduled(fixedDelay = EVICTION_INTERVAL_MS)

@@ -109,14 +109,14 @@ async function toggleExpanded(id: string): Promise<void> {
 	const folder = folders.find((f) => f.id === id);
 	if (!folder) return;
 
-	// Optimistic update
+	const guard = authService.createSessionGuard();
 	const newExpanded = !folder.expanded;
 	folders = folders.map((f) => (f.id === id ? { ...f, expanded: newExpanded } : f));
 
 	try {
 		await folderApi.update(id, { expanded: newExpanded });
 	} catch {
-		// Revert on failure
+		if (!guard.isValid()) return;
 		folders = folders.map((f) => (f.id === id ? { ...f, expanded: !newExpanded } : f));
 	}
 }
@@ -133,16 +133,15 @@ async function moveThreadToFolder(threadId: string, folderId: string): Promise<b
 		const raw = await folderApi.addItem(folderId, { type: 'conversation', id: threadId });
 		if (!guard.isValid()) return false;
 		const updated = parseFolderResponse(raw);
+		// Remove from ALL other folders — not just the captured currentFolderId.
+		// This ensures correctness even under concurrent moves where a prior
+		// move may have placed the thread in a different folder than expected.
 		folders = folders.map((f) => {
 			if (f.id === folderId) return updated;
-			// Remove from previous folder in local state
-			if (f.id === currentFolderId) {
-				return {
-					...f,
-					items: f.items.filter((i) => !(i.type === 'conversation' && i.id === threadId))
-				};
-			}
-			return f;
+			return {
+				...f,
+				items: f.items.filter((i) => !(i.type === 'conversation' && i.id === threadId))
+			};
 		});
 		return true;
 	} catch {

@@ -112,19 +112,37 @@ public class EventRouter {
     }
 
     private void deliver(ConnectionEntry entry, ServerSentEvent<String> sse) {
+        if (entry.tryEnqueueWhileReplaying(sse)) {
+            return;
+        }
+        emitToSink(entry, sse);
+    }
+
+    void emitToSink(ConnectionEntry entry, ServerSentEvent<String> sse) {
         Sinks.EmitResult result = entry.sink().tryEmitNext(sse);
+        if (result == Sinks.EmitResult.OK) {
+            return;
+        }
+        if (result == Sinks.EmitResult.FAIL_NON_SERIALIZED) {
+            // Single retry for concurrent emission (e.g. system event vs live delivery)
+            result = entry.sink().tryEmitNext(sse);
+            if (result == Sinks.EmitResult.OK) {
+                return;
+            }
+        }
         if (result == Sinks.EmitResult.FAIL_TERMINATED
                 || result == Sinks.EmitResult.FAIL_CANCELLED) {
             registry.unregister(entry.tenantId(), entry.connectionId());
-        } else if (result == Sinks.EmitResult.FAIL_OVERFLOW) {
+        } else if (result == Sinks.EmitResult.FAIL_OVERFLOW
+                || result == Sinks.EmitResult.FAIL_NON_SERIALIZED) {
             int dropped = entry.incrementDropped();
             if (dropped >= maxDroppedBeforeDisconnect) {
                 log.warn("Disconnecting stale connection {} after {} dropped events",
                         entry.connectionId(), dropped);
                 registry.unregister(entry.tenantId(), entry.connectionId());
             } else if (dropped == 1 || dropped % 100 == 0) {
-                log.warn("Event dropped for connection {} (total dropped: {}): buffer overflow",
-                        entry.connectionId(), dropped);
+                log.warn("Event dropped for connection {} (total dropped: {}, reason: {})",
+                        entry.connectionId(), dropped, result);
             }
         }
     }
