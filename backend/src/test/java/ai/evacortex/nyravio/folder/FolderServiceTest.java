@@ -34,12 +34,14 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import static org.mockito.ArgumentMatchers.eq;
 import tools.jackson.databind.ObjectMapper;
 
 @ExtendWith(MockitoExtension.class)
 class FolderServiceTest {
 
     @Mock private FolderRepository folderRepository;
+    @Mock private FolderMemberRepository memberRepository;
     @Mock private AuditService auditService;
 
     private FolderService service;
@@ -52,7 +54,8 @@ class FolderServiceTest {
     @BeforeEach
     void setUp() {
         FolderProperties props = new FolderProperties(5, 200, 500);
-        service = new FolderService(folderRepository, auditService, props, objectMapper);
+        service = new FolderService(
+                folderRepository, memberRepository, auditService, props, objectMapper);
     }
 
     private Folder makeFolder(String name) {
@@ -102,8 +105,7 @@ class FolderServiceTest {
         @Test
         void rejectsInvalidJsonInItemsField() {
             Folder folder = makeFolder("Test");
-            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
-                    .thenReturn(List.of(folder));
+            stubFolderLookup(folder);
 
             assertThatThrownBy(() -> service.updateFolder(
                     folder.getId(), TENANT, OWNER,
@@ -144,8 +146,7 @@ class FolderServiceTest {
         @Test
         void rejectsOversizedItemsField() {
             Folder folder = makeFolder("Test");
-            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
-                    .thenReturn(List.of(folder));
+            stubFolderLookup(folder);
             String oversized = "[" + "\"a\",".repeat(16400) + "\"a\"]";
 
             assertThatThrownBy(() -> service.updateFolder(
@@ -389,15 +390,23 @@ class FolderServiceTest {
         @Test
         void updatesItemsJson() {
             Folder folder = makeFolder("Folder");
-            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
-                    .thenReturn(List.of(folder));
+            stubFolderLookup(folder);
             when(folderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            when(memberRepository.save(any(FolderMember.class)))
+                    .thenAnswer(inv -> inv.getArgument(0));
+            FolderMember member = new FolderMember(
+                    folder.getId(), "c1", "conversation", TENANT);
+            when(memberRepository.findAllByFolderIdOrderByAddedAtAsc(folder.getId()))
+                    .thenReturn(List.of(member));
 
             String items = "[{\"type\":\"conversation\",\"id\":\"c1\"}]";
             Folder result = service.updateFolder(folder.getId(), TENANT, OWNER,
                     null, null, false, null, null, items, null, null);
 
-            assertThat(result.getItems()).isEqualTo(items);
+            verify(memberRepository).deleteAllByFolderId(folder.getId());
+            verify(memberRepository).deleteByItemIdAndTenantId("c1", TENANT);
+            verify(memberRepository).save(any(FolderMember.class));
+            assertThat(result.getItems()).contains("c1");
         }
 
         @Test
@@ -451,8 +460,7 @@ class FolderServiceTest {
         @Test
         void rejectsItemCountExceedingCap() {
             Folder folder = makeFolder("Folder");
-            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
-                    .thenReturn(List.of(folder));
+            stubFolderLookup(folder);
 
             StringBuilder sb = new StringBuilder("[");
             for (int i = 0; i < 501; i++) {
@@ -519,54 +527,74 @@ class FolderServiceTest {
         @Test
         void addsItemToFolder() {
             Folder folder = makeFolder("Work");
-            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
-                    .thenReturn(List.of(folder));
-            when(folderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            stubFolderLookup(folder);
+            when(memberRepository.findByFolderIdAndItemId(folder.getId(), "c1"))
+                    .thenReturn(Optional.empty());
+            when(memberRepository.countByFolderId(folder.getId())).thenReturn(0L);
+            when(memberRepository.save(any(FolderMember.class)))
+                    .thenAnswer(inv -> inv.getArgument(0));
+            FolderMember saved = new FolderMember(
+                    folder.getId(), "c1", "conversation", TENANT);
+            when(memberRepository.findAllByFolderIdOrderByAddedAtAsc(folder.getId()))
+                    .thenReturn(List.of(saved));
 
             Folder result = service.addItem(
                     folder.getId(), TENANT, OWNER, "conversation", "c1");
 
+            verify(memberRepository).deleteByItemIdAndTenantId("c1", TENANT);
+            verify(memberRepository).save(any(FolderMember.class));
             assertThat(result.getItems()).contains("c1");
         }
 
         @Test
         void silentlyMovesFromOtherFolder() {
-            Folder source = makeFolder("Source");
-            source.setItems("[{\"type\":\"conversation\",\"id\":\"c1\"}]");
             Folder target = makeFolder("Target");
-
-            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
-                    .thenReturn(List.of(source, target));
-            when(folderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            stubFolderLookup(target);
+            when(memberRepository.findByFolderIdAndItemId(target.getId(), "c1"))
+                    .thenReturn(Optional.empty());
+            when(memberRepository.countByFolderId(target.getId())).thenReturn(0L);
+            when(memberRepository.deleteByItemIdAndTenantId("c1", TENANT)).thenReturn(1);
+            when(memberRepository.save(any(FolderMember.class)))
+                    .thenAnswer(inv -> inv.getArgument(0));
+            when(memberRepository.findAllByFolderIdOrderByAddedAtAsc(target.getId()))
+                    .thenReturn(List.of());
 
             service.addItem(target.getId(), TENANT, OWNER, "conversation", "c1");
 
-            assertThat(source.getItems()).doesNotContain("c1");
+            verify(memberRepository).deleteByItemIdAndTenantId("c1", TENANT);
+            verify(memberRepository).save(any(FolderMember.class));
         }
 
         @Test
         void noOpWhenItemAlreadyPresent() {
             Folder folder = makeFolder("Work");
-            folder.setItems("[{\"type\":\"conversation\",\"id\":\"c1\"}]");
-            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
-                    .thenReturn(List.of(folder));
+            stubFolderLookup(folder);
+            FolderMember existing = new FolderMember(
+                    folder.getId(), "c1", "conversation", TENANT);
+            when(memberRepository.findByFolderIdAndItemId(folder.getId(), "c1"))
+                    .thenReturn(Optional.of(existing));
+            when(memberRepository.findAllByFolderIdOrderByAddedAtAsc(folder.getId()))
+                    .thenReturn(List.of(existing));
 
-            Folder result = service.addItem(folder.getId(), TENANT, OWNER, "conversation", "c1");
+            Folder result = service.addItem(
+                    folder.getId(), TENANT, OWNER, "conversation", "c1");
 
             assertThat(result).isSameAs(folder);
-            verify(folderRepository, never()).save(any());
+            verify(memberRepository, never()).save(any());
         }
 
         @Test
         void rejectsItemCountExceedingCap() {
             FolderProperties smallCap = new FolderProperties(5, 200, 2);
             FolderService smallService = new FolderService(
-                    folderRepository, auditService, smallCap, objectMapper);
+                    folderRepository, memberRepository, auditService,
+                    smallCap, objectMapper);
 
             Folder folder = makeFolder("Work");
-            folder.setItems("[{\"type\":\"conversation\",\"id\":\"c1\"},{\"type\":\"conversation\",\"id\":\"c2\"}]");
-            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
-                    .thenReturn(List.of(folder));
+            stubFolderLookup(folder);
+            when(memberRepository.findByFolderIdAndItemId(folder.getId(), "c3"))
+                    .thenReturn(Optional.empty());
+            when(memberRepository.countByFolderId(folder.getId())).thenReturn(2L);
 
             assertThatThrownBy(() -> smallService.addItem(
                     folder.getId(), TENANT, OWNER, "conversation", "c3"))
@@ -575,8 +603,8 @@ class FolderServiceTest {
 
         @Test
         void throwsNotFoundForMissingFolder() {
-            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
-                    .thenReturn(List.of());
+            when(folderRepository.findByIdAndTenantId("missing", TENANT))
+                    .thenReturn(Optional.empty());
 
             assertThatThrownBy(() ->
                     service.addItem("missing", TENANT, OWNER, "conversation", "c1"))
@@ -590,33 +618,39 @@ class FolderServiceTest {
         @Test
         void removesExistingItem() {
             Folder folder = makeFolder("Work");
-            folder.setItems("[{\"type\":\"conversation\",\"id\":\"c1\"},{\"type\":\"file\",\"id\":\"f1\"}]");
-            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
-                    .thenReturn(List.of(folder));
-            when(folderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            stubFolderLookup(folder);
+            when(memberRepository.deleteByFolderIdAndItemIdAndItemType(
+                    folder.getId(), "c1", "conversation")).thenReturn(1);
+            FolderMember remaining = new FolderMember(
+                    folder.getId(), "f1", "file", TENANT);
+            when(memberRepository.findAllByFolderIdOrderByAddedAtAsc(folder.getId()))
+                    .thenReturn(List.of(remaining));
 
             service.removeItem(folder.getId(), TENANT, OWNER, "conversation", "c1");
 
+            verify(memberRepository).deleteByFolderIdAndItemIdAndItemType(
+                    folder.getId(), "c1", "conversation");
             assertThat(folder.getItems()).doesNotContain("c1");
             assertThat(folder.getItems()).contains("f1");
+            verify(auditService).record(any());
         }
 
         @Test
         void noOpWhenItemNotPresent() {
             Folder folder = makeFolder("Work");
-            folder.setItems("[{\"type\":\"conversation\",\"id\":\"c1\"}]");
-            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
-                    .thenReturn(List.of(folder));
+            stubFolderLookup(folder);
+            when(memberRepository.deleteByFolderIdAndItemIdAndItemType(
+                    folder.getId(), "c99", "conversation")).thenReturn(0);
 
             service.removeItem(folder.getId(), TENANT, OWNER, "conversation", "c99");
 
-            verify(folderRepository, never()).save(any());
+            verify(auditService, never()).record(any());
         }
 
         @Test
         void throwsNotFoundForMissingFolder() {
-            when(folderRepository.findAllByTenantIdAndOwnerIdForUpdate(TENANT, OWNER))
-                    .thenReturn(List.of());
+            when(folderRepository.findByIdAndTenantId("missing", TENANT))
+                    .thenReturn(Optional.empty());
 
             assertThatThrownBy(() ->
                     service.removeItem("missing", TENANT, OWNER, "conversation", "c1"))

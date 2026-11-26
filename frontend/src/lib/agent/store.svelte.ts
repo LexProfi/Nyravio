@@ -18,6 +18,7 @@ import { isTerminalState } from './types.ts';
 import * as agentApi from './api.ts';
 import { eventStore } from '#lib/events/store.svelte.ts';
 import { authService } from '#lib/auth/service.svelte.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 let tasks: AgentTaskInfo[] = $state([]);
 let selectedTask: AgentTaskInfo | null = $state(null);
@@ -188,6 +189,8 @@ function clearOnLogout() {
 	currentPage = 0;
 	stateFilter = '';
 }
+
+registerSessionStore(clearOnLogout);
 
 export const agentTaskStore = {
 	get tasks() {

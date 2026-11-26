@@ -96,4 +96,6 @@ public interface SessionRepository extends JpaRepository<Session, String>, BulkR
     @Query("DELETE FROM Session s WHERE s.id = :id")
     int evictById(@Param("id") String id);
 
+    boolean existsByIdAndExpiresAtAfter(String id, Instant now);
+
 }

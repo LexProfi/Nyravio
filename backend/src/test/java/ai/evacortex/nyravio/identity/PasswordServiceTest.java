@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test;
 class PasswordServiceTest {
 
     private final PasswordService service = new PasswordService(
-            new IdentityProperties(null, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+            new IdentityProperties(null, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
 
     @Test
     void hashProducesBcryptOutput() {

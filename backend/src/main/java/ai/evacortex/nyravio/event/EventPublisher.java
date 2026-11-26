@@ -26,6 +26,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
 @Service
@@ -36,44 +37,90 @@ public class EventPublisher {
 
     private final EventRouter router;
     private final ConnectionRegistry connectionRegistry;
+    private final EventLogSequenceService sequenceService;
+    private final EventLogRepository eventLogRepository;
     private final RealtimeEventProperties properties;
     private final ObjectMapper objectMapper;
     private final ConcurrentHashMap<String, TenantEventBuffer> buffers = new ConcurrentHashMap<>();
 
     public EventPublisher(EventRouter router, ConnectionRegistry connectionRegistry,
+                          EventLogSequenceService sequenceService,
+                          EventLogRepository eventLogRepository,
                           RealtimeEventProperties properties, ObjectMapper objectMapper) {
         this.router = router;
         this.connectionRegistry = connectionRegistry;
+        this.sequenceService = sequenceService;
+        this.eventLogRepository = eventLogRepository;
         this.properties = properties;
         this.objectMapper = objectMapper;
     }
 
+    /**
+     * Persist an event to the durable event log and deliver to live SSE
+     * connections. The event log write participates in the caller's
+     * transaction (or creates one if none exists), ensuring atomicity
+     * with the business operation.
+     */
+    @Transactional
     public void publish(String tenantId, String type, Map<String, Object> payload, EventTarget target) {
-        TenantEventBuffer buffer = getBuffer(tenantId);
-        RealtimeEvent event = buffer.addAndDispatch(
-                type, Instant.now(), payload, target,
-                e -> router.route(tenantId, e));
+        Instant now = Instant.now();
+        long seq = sequenceService.nextSequence(tenantId);
+        String sseId = String.valueOf(seq);
 
-        log.debug("Event published: tenant={}, type={}, sseId={}", tenantId, type, event.sseId());
+        String payloadJson = serializeToJson(payload);
+        eventLogRepository.save(new EventLogEntry(
+                tenantId, seq, type, target.scope(), target.targetId(), payloadJson, now));
+
+        RealtimeEvent event = new RealtimeEvent(seq, sseId, type, now, payload, target);
+        TenantEventBuffer buffer = getBuffer(tenantId);
+        buffer.addAndDispatch(event, e -> router.route(tenantId, e));
+
+        log.debug("Event published: tenant={}, type={}, seq={}", tenantId, type, seq);
     }
 
+    /**
+     * Replay missed events for a reconnecting client. Tries the in-memory
+     * buffer first; falls back to the durable event log if the buffer
+     * does not cover the requested range.
+     */
     public void replay(String tenantId, String sseEventId, ConnectionEntry connection) {
-        ParsedSseId parsed = parseCompositeId(sseEventId);
-        if (parsed == null) {
+        Long sequence = parseNumericSseId(sseEventId);
+        if (sequence == null) {
+            // Legacy incarnation:sequence format or invalid — send gap
             sendGapEvent(connection);
             return;
         }
 
+        // Try in-memory buffer first
         TenantEventBuffer buffer = getBuffer(tenantId);
-        var maybeEvents = buffer.replayAfterChecked(parsed.incarnation, parsed.sequence);
-        if (maybeEvents.isEmpty()) {
-            sendGapEvent(connection);
+        var maybeEvents = buffer.replayAfterChecked(sequence);
+        if (maybeEvents.isPresent()) {
+            replayEvents(maybeEvents.get(), connection);
             return;
         }
 
-        List<RealtimeEvent> missed = maybeEvents.get();
+        // Fall back to durable event log
+        try {
+            List<EventLogEntry> logEntries = eventLogRepository.findAfterSequence(tenantId, sequence);
+            if (logEntries.isEmpty()) {
+                sendGapEvent(connection);
+                return;
+            }
+            List<RealtimeEvent> events = logEntries.stream()
+                    .map(this::toRealtimeEvent)
+                    .toList();
+            replayEvents(events, connection);
+            log.debug("Replayed {} events from event_log for connection {} after seq {}",
+                    events.size(), connection.connectionId(), sequence);
+        } catch (Exception e) {
+            log.warn("Failed to replay from event_log: {}", e.getMessage());
+            sendGapEvent(connection);
+        }
+    }
+
+    private void replayEvents(List<RealtimeEvent> events, ConnectionEntry connection) {
         int delivered = 0;
-        for (RealtimeEvent event : missed) {
+        for (RealtimeEvent event : events) {
             if (!router.matchesTarget(connection, event.target())) {
                 continue;
             }
@@ -81,25 +128,38 @@ public class EventPublisher {
             router.emitToSink(connection, sse);
             delivered++;
         }
-
-        log.debug("Replayed {} of {} buffered events for connection {} after sseId {}",
-                delivered, missed.size(), connection.connectionId(), sseEventId);
+        log.debug("Replayed {} events for connection {}", delivered, connection.connectionId());
     }
 
-    static ParsedSseId parseCompositeId(String compositeId) {
-        if (compositeId == null) return null;
-        int colon = compositeId.indexOf(':');
-        if (colon < 1 || colon == compositeId.length() - 1) return null;
+    /**
+     * Parse SSE event ID as a numeric sequence. Returns {@code null} for
+     * legacy incarnation:sequence format or invalid input.
+     */
+    static Long parseNumericSseId(String sseId) {
+        if (sseId == null || sseId.isEmpty()) return null;
+        // Legacy format contains ':' — reject
+        if (sseId.indexOf(':') >= 0) return null;
         try {
-            String incarnation = compositeId.substring(0, colon);
-            long seq = Long.parseLong(compositeId.substring(colon + 1));
-            return new ParsedSseId(incarnation, seq);
+            long seq = Long.parseLong(sseId);
+            return seq > 0 ? seq : null;
         } catch (NumberFormatException e) {
             return null;
         }
     }
 
-    record ParsedSseId(String incarnation, long sequence) {}
+    private RealtimeEvent toRealtimeEvent(EventLogEntry entry) {
+        Map<String, Object> payload = deserializePayload(entry.getPayload());
+        EventTarget target = entry.getTargetId() != null
+                ? new EventTarget(entry.getTargetScope(), entry.getTargetId())
+                : new EventTarget(entry.getTargetScope(), null);
+        return new RealtimeEvent(
+                entry.getSequenceNumber(),
+                String.valueOf(entry.getSequenceNumber()),
+                entry.getEventType(),
+                entry.getCreatedAt(),
+                payload,
+                target);
+    }
 
     public void sendSystemConnected(ConnectionEntry connection) {
         String data = serializeSystemPayload(Map.of(
@@ -123,12 +183,13 @@ public class EventPublisher {
         log.debug("Gap event sent to connection {}", connection.connectionId());
     }
 
-    private String serializeSystemPayload(Map<String, String> payload) {
-        try {
-            return objectMapper.writeValueAsString(payload);
-        } catch (Exception e) {
-            log.warn("Failed to serialize system event payload: {}", e.getMessage());
-            return "{}";
+    @Scheduled(cron = "0 0 * * * *")
+    @Transactional
+    void cleanupOldEventLogEntries() {
+        Instant cutoff = Instant.now().minus(Duration.ofHours(24));
+        int deleted = eventLogRepository.deleteOlderThan(cutoff);
+        if (deleted > 0) {
+            log.info("Cleaned up {} event_log entries older than 24h", deleted);
         }
     }
 
@@ -147,6 +208,36 @@ public class EventPublisher {
             log.warn("Active tenant buffer count ({}) exceeds cap ({}) "
                     + "— all remaining tenants have live connections",
                     buffers.size(), MAX_TENANTS);
+        }
+    }
+
+    private String serializeToJson(Map<String, Object> payload) {
+        if (payload == null || payload.isEmpty()) return "{}";
+        try {
+            return objectMapper.writeValueAsString(payload);
+        } catch (Exception e) {
+            log.warn("Failed to serialize event payload: {}", e.getMessage());
+            return "{}";
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> deserializePayload(String json) {
+        if (json == null || json.isBlank()) return Map.of();
+        try {
+            return objectMapper.readValue(json, Map.class);
+        } catch (Exception e) {
+            log.warn("Failed to deserialize event payload: {}", e.getMessage());
+            return Map.of();
+        }
+    }
+
+    private String serializeSystemPayload(Map<String, String> payload) {
+        try {
+            return objectMapper.writeValueAsString(payload);
+        } catch (Exception e) {
+            log.warn("Failed to serialize system event payload: {}", e.getMessage());
+            return "{}";
         }
     }
 

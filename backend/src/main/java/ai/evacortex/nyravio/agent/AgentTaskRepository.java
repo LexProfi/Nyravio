@@ -46,6 +46,12 @@ public interface AgentTaskRepository extends JpaRepository<AgentTask, String> {
 
     boolean existsByThreadIdAndStateIn(String threadId, Collection<TaskState> states);
 
+    /** Finds the most recent task per thread for the given thread IDs. */
+    @Query("SELECT t FROM AgentTask t WHERE t.threadId IN :threadIds "
+            + "AND t.createdAt = (SELECT MAX(t2.createdAt) FROM AgentTask t2 "
+            + "WHERE t2.threadId = t.threadId)")
+    List<AgentTask> findLatestByThreadIdIn(@Param("threadIds") Collection<String> threadIds);
+
     /**
      * Finds tasks across all tenants in the given states, bounded by page size.
      * Used by the recovery scheduler to detect orphaned/stale tasks.
@@ -78,30 +84,38 @@ public interface AgentTaskRepository extends JpaRepository<AgentTask, String> {
      * affected (0 = race condition or invalid transition, 1 = success).
      */
     @Modifying
-    @Query("UPDATE AgentTask t SET t.state = :newState, t.updatedAt = :now "
-            + "WHERE t.id = :taskId AND t.state = :expectedState")
+    @Query("UPDATE AgentTask t SET t.state = :newState, t.updatedAt = :now, "
+            + "t.generation = t.generation + 1 "
+            + "WHERE t.id = :taskId AND t.state = :expectedState "
+            + "AND t.generation = :expectedGen")
     int transitionState(@Param("taskId") String taskId,
                         @Param("expectedState") TaskState expectedState,
                         @Param("newState") TaskState newState,
-                        @Param("now") Instant now);
+                        @Param("now") Instant now,
+                        @Param("expectedGen") int expectedGen);
 
     @Modifying
     @Query("UPDATE AgentTask t SET t.state = :newState, t.completedAt = :now, "
-            + "t.updatedAt = :now "
-            + "WHERE t.id = :taskId AND t.state = :expectedState")
+            + "t.updatedAt = :now, t.generation = t.generation + 1 "
+            + "WHERE t.id = :taskId AND t.state = :expectedState "
+            + "AND t.generation = :expectedGen")
     int completeOrFail(@Param("taskId") String taskId,
                        @Param("expectedState") TaskState expectedState,
                        @Param("newState") TaskState newState,
-                       @Param("now") Instant now);
+                       @Param("now") Instant now,
+                       @Param("expectedGen") int expectedGen);
 
     @Modifying
     @Query("UPDATE AgentTask t SET t.state = 'FAILED', t.completedAt = :now, "
-            + "t.updatedAt = :now, t.errorDetail = :error "
-            + "WHERE t.id = :taskId AND t.state = :expectedState")
+            + "t.updatedAt = :now, t.errorDetail = :error, "
+            + "t.generation = t.generation + 1 "
+            + "WHERE t.id = :taskId AND t.state = :expectedState "
+            + "AND t.generation = :expectedGen")
     int failWithError(@Param("taskId") String taskId,
                       @Param("expectedState") TaskState expectedState,
                       @Param("error") String error,
-                      @Param("now") Instant now);
+                      @Param("now") Instant now,
+                      @Param("expectedGen") int expectedGen);
 
     @Modifying
     @Query("UPDATE AgentTask t SET t.iterationCount = t.iterationCount + 1 "
@@ -124,16 +138,77 @@ public interface AgentTaskRepository extends JpaRepository<AgentTask, String> {
 
     @Modifying
     @Query("UPDATE AgentTask t SET t.state = 'CANCELLED', t.completedAt = :now, "
-            + "t.updatedAt = :now, t.cancellationReason = :reason "
-            + "WHERE t.id = :taskId AND t.state IN :activeStates")
+            + "t.updatedAt = :now, t.cancellationReason = :reason, "
+            + "t.generation = t.generation + 1 "
+            + "WHERE t.id = :taskId AND t.state IN :activeStates "
+            + "AND t.generation = :expectedGen")
     int cancelFromActive(@Param("taskId") String taskId,
                          @Param("activeStates") Collection<TaskState> activeStates,
                          @Param("reason") String reason,
-                         @Param("now") Instant now);
+                         @Param("now") Instant now,
+                         @Param("expectedGen") int expectedGen);
 
     @Modifying
     @Query("DELETE FROM AgentTask t WHERE t.state IN :states "
             + "AND t.completedAt IS NOT NULL AND t.completedAt < :before")
     int deleteTerminalBefore(@Param("states") Collection<TaskState> states,
                              @Param("before") Instant before);
+
+    /**
+     * Claims ownership of a QUEUED task for the given instance. Only tasks
+     * without an owner are claimable. Sets state to RUNNING, assigns
+     * ownership and lease expiry atomically.
+     */
+    @Modifying
+    @Query("UPDATE AgentTask t SET t.state = 'RUNNING', t.ownerInstanceId = :instanceId, "
+            + "t.leaseExpiresAt = :leaseExpiry, t.startedAt = :now, t.updatedAt = :now, "
+            + "t.generation = t.generation + 1 "
+            + "WHERE t.id = :taskId AND t.state = 'QUEUED' "
+            + "AND t.ownerInstanceId IS NULL AND t.generation = :expectedGen")
+    int claimOwnership(@Param("taskId") String taskId,
+                       @Param("instanceId") String instanceId,
+                       @Param("leaseExpiry") Instant leaseExpiry,
+                       @Param("now") Instant now,
+                       @Param("expectedGen") int expectedGen);
+
+    /**
+     * Renews the lease for a task owned by the given instance.
+     */
+    @Modifying
+    @Query("UPDATE AgentTask t SET t.leaseExpiresAt = :newExpiry, t.updatedAt = :now "
+            + "WHERE t.id = :taskId AND t.ownerInstanceId = :instanceId "
+            + "AND t.state IN :activeStates")
+    int renewLease(@Param("taskId") String taskId,
+                   @Param("instanceId") String instanceId,
+                   @Param("newExpiry") Instant newExpiry,
+                   @Param("now") Instant now,
+                   @Param("activeStates") Collection<TaskState> activeStates);
+
+    /**
+     * Finds tasks with expired leases in active states — candidates for
+     * recovery by another instance.
+     */
+    @Query("SELECT t FROM AgentTask t WHERE t.state IN :states "
+            + "AND t.leaseExpiresAt IS NOT NULL AND t.leaseExpiresAt < :now "
+            + "ORDER BY t.leaseExpiresAt ASC")
+    List<AgentTask> findWithExpiredLease(@Param("states") Collection<TaskState> states,
+                                         @Param("now") Instant now,
+                                         Pageable pageable);
+
+    /**
+     * Reclaims an expired-lease task for a new owner instance. Only succeeds
+     * if the lease is still expired (no concurrent renewal).
+     */
+    @Modifying
+    @Query("UPDATE AgentTask t SET t.ownerInstanceId = :instanceId, "
+            + "t.leaseExpiresAt = :newExpiry, t.updatedAt = :now, "
+            + "t.generation = t.generation + 1 "
+            + "WHERE t.id = :taskId AND t.leaseExpiresAt < :now "
+            + "AND t.state IN :activeStates AND t.generation = :expectedGen")
+    int reclaimExpiredLease(@Param("taskId") String taskId,
+                            @Param("instanceId") String instanceId,
+                            @Param("newExpiry") Instant newExpiry,
+                            @Param("now") Instant now,
+                            @Param("activeStates") Collection<TaskState> activeStates,
+                            @Param("expectedGen") int expectedGen);
 }

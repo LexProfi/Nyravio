@@ -15,7 +15,8 @@
 
 import { HttpError, NetworkError, RateLimitError, type ApiError } from './types';
 import type { FileUploadResponse } from '#lib/upload/types.ts';
-import { isRetryableStatus, RETRY_DELAYS } from '#lib/errors/types.ts';
+import { isRetryableStatus, READ_RETRY_DELAYS, WRITE_RETRY_DELAYS } from '#lib/errors/types.ts';
+import { IDEMPOTENCY_HEADER } from './operation.ts';
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';
 const CSRF_HEADER = 'X-Requested-With';
@@ -158,14 +159,15 @@ async function executeWithRetry<T>(
 	skipAuth = false
 ): Promise<T> {
 	const method = (options.method ?? 'GET').toUpperCase();
-	const canRetry = method === 'GET';
+	const isRead = method === 'GET' || method === 'HEAD';
+	const delays = isRead ? READ_RETRY_DELAYS : WRITE_RETRY_DELAYS;
 	const pinnedSessionSignal = skipAuth ? undefined : getSessionSignal();
 	// Track auth retry separately from network retry attempt counter.
 	// This prevents a 401 on a network retry from being denied refresh
 	// just because it's not the first attempt.
 	let authRetried = false;
 
-	for (let attempt = 0; attempt <= (canRetry ? RETRY_DELAYS.length : 0); attempt++) {
+	for (let attempt = 0; attempt <= delays.length; attempt++) {
 		try {
 			return await executeRequest<T>(path, options, skipAuth, authRetried, pinnedSessionSignal);
 		} catch (err) {
@@ -175,12 +177,14 @@ async function executeWithRetry<T>(
 				authRetried = true;
 			}
 			if (
-				canRetry &&
+				isRead &&
 				err instanceof HttpError &&
 				isRetryableStatus(err.status) &&
-				attempt < RETRY_DELAYS.length
+				attempt < delays.length
 			) {
-				await delay(RETRY_DELAYS[attempt], pinnedSessionSignal);
+				// Add random jitter (0–500 ms) to avoid thundering herd
+				const jitter = Math.floor(Math.random() * 500);
+				await delay(delays[attempt] + jitter, pinnedSessionSignal);
 				continue;
 			}
 			throw err;
@@ -206,11 +210,15 @@ function request<T>(
 	path: string,
 	body?: unknown,
 	skipAuth = false,
-	extraHeaders?: Record<string, string>
+	extraHeaders?: Record<string, string>,
+	operationId?: string
 ): Promise<T> {
 	const headers: Record<string, string> = { ...extraHeaders };
 	if (body !== undefined) {
 		headers['Content-Type'] = 'application/json';
+	}
+	if (operationId) {
+		headers[IDEMPOTENCY_HEADER] = operationId;
 	}
 	const options: RequestInit = { method, headers };
 	if (body !== undefined) {
@@ -514,17 +522,18 @@ export const api = {
 		path: string,
 		body?: unknown,
 		skipAuth = false,
-		extraHeaders?: Record<string, string>
+		extraHeaders?: Record<string, string>,
+		operationId?: string
 	): Promise<T> {
-		return request<T>('POST', path, body, skipAuth, extraHeaders);
+		return request<T>('POST', path, body, skipAuth, extraHeaders, operationId);
 	},
-	put<T>(path: string, body?: unknown): Promise<T> {
-		return request<T>('PUT', path, body);
+	put<T>(path: string, body?: unknown, operationId?: string): Promise<T> {
+		return request<T>('PUT', path, body, false, undefined, operationId);
 	},
-	patch<T>(path: string, body?: unknown): Promise<T> {
-		return request<T>('PATCH', path, body);
+	patch<T>(path: string, body?: unknown, operationId?: string): Promise<T> {
+		return request<T>('PATCH', path, body, false, undefined, operationId);
 	},
-	delete<T>(path: string): Promise<T> {
-		return executeWithRetry<T>(path, { method: 'DELETE' });
+	delete<T>(path: string, operationId?: string): Promise<T> {
+		return request<T>('DELETE', path, undefined, false, undefined, operationId);
 	}
 };

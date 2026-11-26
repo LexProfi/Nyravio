@@ -22,10 +22,13 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -49,14 +52,30 @@ class EventPublisherTest {
     @Mock
     private ConnectionRegistry connectionRegistry;
 
+    @Mock
+    private EventLogSequenceService sequenceService;
+
+    @Mock
+    private EventLogRepository eventLogRepository;
+
     private EventPublisher publisher;
 
     @BeforeEach
     void setUp() {
         RealtimeEventProperties props = new RealtimeEventProperties(
-                true, 30, 50, 60, 100, 10, 100, 500);
+                true, 30, 50, 60, 100, 10, 100, 500, false);
         ObjectMapper objectMapper = JsonMapper.builder().build();
-        publisher = new EventPublisher(router, connectionRegistry, props, objectMapper);
+
+        // Simulate increasing sequences per tenant
+        ConcurrentHashMap<String, AtomicLong> tenantCounters = new ConcurrentHashMap<>();
+        lenient().when(sequenceService.nextSequence(any())).thenAnswer(inv -> {
+            String tenantId = inv.getArgument(0);
+            return tenantCounters.computeIfAbsent(tenantId, k -> new AtomicLong(0))
+                    .incrementAndGet();
+        });
+
+        publisher = new EventPublisher(router, connectionRegistry, sequenceService,
+                eventLogRepository, props, objectMapper);
     }
 
     @Nested
@@ -78,14 +97,14 @@ class EventPublisherTest {
         }
 
         @Test
-        void producesCompositeSseIds() {
+        void producesNumericSseIds() {
             ArgumentCaptor<RealtimeEvent> captor = ArgumentCaptor.forClass(RealtimeEvent.class);
 
             publisher.publish(TENANT, "test.event", Map.of(), EventTarget.broadcast());
 
             verify(router).route(eq(TENANT), captor.capture());
             RealtimeEvent event = captor.getValue();
-            assertThat(event.sseId()).matches("[a-f0-9]{32}:" + event.sequenceId());
+            assertThat(event.sseId()).isEqualTo(String.valueOf(event.sequenceId()));
         }
 
         @Test
@@ -167,14 +186,14 @@ class EventPublisherTest {
             Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().multicast().onBackpressureBuffer();
             ConnectionEntry connection = new ConnectionEntry("c1", TENANT, "u1", "s1", sink);
 
-            publisher.replay(TENANT, "abcdef012345:999", connection);
+            publisher.replay(TENANT, "999", connection);
 
             verify(router).emitToSink(eq(connection), any());
             verify(router, never()).route(any(), any());
         }
 
         @Test
-        void sendsGapWhenIncarnationMismatches() {
+        void sendsGapWhenLegacyIncarnationFormat() {
             List<RealtimeEvent> routedEvents = new ArrayList<>();
             doAnswer(inv -> {
                 routedEvents.add(inv.getArgument(1));
@@ -229,39 +248,51 @@ class EventPublisherTest {
     }
 
     @Nested
-    class ParseCompositeId {
+    class ParseNumericSseId {
 
         @Test
-        void parsesValidIncarnationSequence() {
-            EventPublisher.ParsedSseId parsed = EventPublisher.parseCompositeId("abcdef012345:42");
-            assertThat(parsed).isNotNull();
-            assertThat(parsed.incarnation()).isEqualTo("abcdef012345");
-            assertThat(parsed.sequence()).isEqualTo(42L);
+        void parsesValidNumericId() {
+            assertThat(EventPublisher.parseNumericSseId("42")).isEqualTo(42L);
         }
 
         @Test
         void returnsNullForNullInput() {
-            assertThat(EventPublisher.parseCompositeId(null)).isNull();
+            assertThat(EventPublisher.parseNumericSseId(null)).isNull();
         }
 
         @Test
-        void returnsNullForMissingColon() {
-            assertThat(EventPublisher.parseCompositeId("nocolon")).isNull();
+        void returnsNullForNonNumericInput() {
+            assertThat(EventPublisher.parseNumericSseId("abc")).isNull();
         }
 
         @Test
-        void returnsNullForEmptyIncarnation() {
-            assertThat(EventPublisher.parseCompositeId(":42")).isNull();
+        void returnsNullForLegacyColonFormat() {
+            assertThat(EventPublisher.parseNumericSseId(":42")).isNull();
         }
 
         @Test
-        void returnsNullForEmptySequence() {
-            assertThat(EventPublisher.parseCompositeId("abc:")).isNull();
+        void returnsNullForEmptyString() {
+            assertThat(EventPublisher.parseNumericSseId("")).isNull();
         }
 
         @Test
-        void returnsNullForNonNumericSequence() {
-            assertThat(EventPublisher.parseCompositeId("abc:xyz")).isNull();
+        void returnsNullForNonNumericColonFormat() {
+            assertThat(EventPublisher.parseNumericSseId("abc:xyz")).isNull();
+        }
+
+        @Test
+        void returnsNullForZero() {
+            assertThat(EventPublisher.parseNumericSseId("0")).isNull();
+        }
+
+        @Test
+        void returnsNullForNegative() {
+            assertThat(EventPublisher.parseNumericSseId("-1")).isNull();
+        }
+
+        @Test
+        void returnsNullForLegacyIncarnationFormat() {
+            assertThat(EventPublisher.parseNumericSseId("abcdef012345:42")).isNull();
         }
     }
 

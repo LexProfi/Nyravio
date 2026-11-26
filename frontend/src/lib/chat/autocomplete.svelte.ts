@@ -14,6 +14,7 @@
  */
 
 import { checkAutocompleteEnabled, requestAutocomplete } from './autocomplete-api.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 const DEBOUNCE_MS = 600;
 const MIN_INPUT_LENGTH = 5;
@@ -117,6 +118,8 @@ function clearOnLogout(): void {
 	enabled = null;
 	enabledChecked = false;
 }
+
+registerSessionStore(clearOnLogout);
 
 export const autocompleteStore = {
 	get enabled() {

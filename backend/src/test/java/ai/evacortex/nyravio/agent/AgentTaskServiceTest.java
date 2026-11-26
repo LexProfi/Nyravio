@@ -55,6 +55,7 @@ class AgentTaskServiceTest {
 
     @Mock private AgentTaskRepository taskRepository;
     @Mock private AgentTaskStepRepository stepRepository;
+    @Mock private AgentTaskTranscriptRepository transcriptRepository;
     @Mock private AuditService auditService;
     @Mock private EventPublisher eventPublisher;
 
@@ -62,7 +63,8 @@ class AgentTaskServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new AgentTaskService(taskRepository, stepRepository, auditService, eventPublisher);
+        service = new AgentTaskService(taskRepository, stepRepository,
+                transcriptRepository, auditService, eventPublisher);
     }
 
     // ---- createTask ----
@@ -111,7 +113,7 @@ class AgentTaskServiceTest {
         task.setIterationCount(5);
         task.setTotalToolCalls(12);
         when(taskRepository.completeOrFail(eq(task.getId()), eq(TaskState.RUNNING),
-                eq(TaskState.COMPLETED), any(Instant.class))).thenReturn(1);
+                eq(TaskState.COMPLETED), any(Instant.class), eq(0))).thenReturn(1);
 
         AgentTask result = service.completeTask(task);
 
@@ -126,6 +128,18 @@ class AgentTaskServiceTest {
         assertThat(audit.getDetails()).contains("\"tool_calls\":12");
     }
 
+    @Test
+    void completeTaskThrowsOnCasFailure() {
+        AgentTask task = newTask();
+        task.setState(TaskState.RUNNING);
+        when(taskRepository.completeOrFail(eq(task.getId()), eq(TaskState.RUNNING),
+                eq(TaskState.COMPLETED), any(Instant.class), eq(0))).thenReturn(0);
+
+        assertThatThrownBy(() -> service.completeTask(task))
+                .isInstanceOf(AgentTaskCasFailedException.class)
+                .hasMessageContaining("completeTask CAS failed");
+    }
+
     // ---- failTask ----
 
     @Test
@@ -133,7 +147,7 @@ class AgentTaskServiceTest {
         AgentTask task = newTask();
         task.setState(TaskState.RUNNING);
         when(taskRepository.failWithError(eq(task.getId()), eq(TaskState.RUNNING),
-                eq("Provider timeout"), any(Instant.class))).thenReturn(1);
+                eq("Provider timeout"), any(Instant.class), eq(0))).thenReturn(1);
 
         AgentTask result = service.failTask(task, "Provider timeout");
 
@@ -146,6 +160,18 @@ class AgentTaskServiceTest {
         assertThat(captor.getValue().getAction()).isEqualTo(AuditAction.AGENT_TASK_FAILED);
     }
 
+    @Test
+    void failTaskThrowsOnCasFailure() {
+        AgentTask task = newTask();
+        task.setState(TaskState.RUNNING);
+        when(taskRepository.failWithError(eq(task.getId()), eq(TaskState.RUNNING),
+                eq("Provider timeout"), any(Instant.class), eq(0))).thenReturn(0);
+
+        assertThatThrownBy(() -> service.failTask(task, "Provider timeout"))
+                .isInstanceOf(AgentTaskCasFailedException.class)
+                .hasMessageContaining("failTask CAS failed");
+    }
+
     // ---- cancelTask ----
 
     @Test
@@ -154,7 +180,7 @@ class AgentTaskServiceTest {
         AgentTask task = newTask();
         task.setState(TaskState.RUNNING);
         when(taskRepository.cancelFromActive(eq(task.getId()), any(Collection.class),
-                eq("User requested"), any(Instant.class))).thenReturn(1);
+                eq("User requested"), any(Instant.class), eq(0))).thenReturn(1);
 
         AgentTask result = service.cancelTask(task, "User requested");
 
@@ -164,6 +190,19 @@ class AgentTaskServiceTest {
         ArgumentCaptor<AuditEntry> captor = ArgumentCaptor.forClass(AuditEntry.class);
         verify(auditService).record(captor.capture());
         assertThat(captor.getValue().getAction()).isEqualTo(AuditAction.AGENT_TASK_CANCELLED);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void cancelTaskThrowsOnCasFailure() {
+        AgentTask task = newTask();
+        task.setState(TaskState.RUNNING);
+        when(taskRepository.cancelFromActive(eq(task.getId()), any(Collection.class),
+                eq("User requested"), any(Instant.class), eq(0))).thenReturn(0);
+
+        assertThatThrownBy(() -> service.cancelTask(task, "User requested"))
+                .isInstanceOf(AgentTaskCasFailedException.class)
+                .hasMessageContaining("cancelTask CAS failed");
     }
 
     // ---- tryCancelTask ----
@@ -176,7 +215,7 @@ class AgentTaskServiceTest {
         when(taskRepository.findByIdAndTenantIdAndOwnerId(task.getId(), TENANT, OWNER))
                 .thenReturn(Optional.of(task));
         when(taskRepository.cancelFromActive(eq(task.getId()), any(Collection.class),
-                anyString(), any(Instant.class))).thenReturn(1);
+                anyString(), any(Instant.class), eq(0))).thenReturn(1);
 
         boolean result = service.tryCancelTask(task.getId(), TENANT, OWNER, "Cancelled");
 
@@ -214,7 +253,7 @@ class AgentTaskServiceTest {
         when(taskRepository.findByIdAndTenantIdAndOwnerId(task.getId(), TENANT, OWNER))
                 .thenReturn(Optional.of(task));
         when(taskRepository.cancelFromActive(eq(task.getId()), any(Collection.class),
-                anyString(), any(Instant.class))).thenReturn(0);
+                anyString(), any(Instant.class), eq(0))).thenReturn(0);
 
         boolean result = service.tryCancelTask(task.getId(), TENANT, OWNER, "Cancelled");
 
@@ -226,19 +265,21 @@ class AgentTaskServiceTest {
 
     @Test
     void transitionStateReturnsTrueOnSuccess() {
-        when(taskRepository.transitionState(eq("task-1"), eq(TaskState.QUEUED), eq(TaskState.RUNNING), any(Instant.class)))
+        when(taskRepository.transitionState(eq("task-1"), eq(TaskState.QUEUED),
+                eq(TaskState.RUNNING), any(Instant.class), eq(0)))
                 .thenReturn(1);
 
-        assertThat(service.transitionState("task-1", TaskState.QUEUED, TaskState.RUNNING))
+        assertThat(service.transitionState("task-1", TaskState.QUEUED, TaskState.RUNNING, 0))
                 .isTrue();
     }
 
     @Test
     void transitionStateReturnsFalseOnMismatch() {
-        when(taskRepository.transitionState(eq("task-1"), eq(TaskState.QUEUED), eq(TaskState.RUNNING), any(Instant.class)))
+        when(taskRepository.transitionState(eq("task-1"), eq(TaskState.QUEUED),
+                eq(TaskState.RUNNING), any(Instant.class), eq(0)))
                 .thenReturn(0);
 
-        assertThat(service.transitionState("task-1", TaskState.QUEUED, TaskState.RUNNING))
+        assertThat(service.transitionState("task-1", TaskState.QUEUED, TaskState.RUNNING, 0))
                 .isFalse();
     }
 
@@ -380,8 +421,7 @@ class AgentTaskServiceTest {
         AgentTask queued = newTask();
         queued.setState(TaskState.QUEUED);
         when(taskRepository.findByStateIn(any(), any(Pageable.class))).thenReturn(List.of(running, queued));
-        when(taskRepository.transitionState(any(), any(), any(), any())).thenReturn(1);
-        when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(taskRepository.failWithError(any(), any(), any(), any(Instant.class), eq(0))).thenReturn(1);
 
         int count = service.failOrphanedTasks("Server restarted");
 
@@ -400,7 +440,6 @@ class AgentTaskServiceTest {
         int count = service.failOrphanedTasks("Server restarted");
 
         assertThat(count).isZero();
-        verify(taskRepository, never()).save(any(AgentTask.class));
     }
 
     @Test
@@ -419,8 +458,7 @@ class AgentTaskServiceTest {
         // in-memory isStale() does the precise check.
         when(taskRepository.findStaleTasks(any(), any(Instant.class), any(String.class), any(Pageable.class)))
                 .thenReturn(List.of(stale, fresh));
-        when(taskRepository.transitionState(any(), any(), any(), any())).thenReturn(1);
-        when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(taskRepository.failWithError(any(), any(), any(), any(Instant.class), eq(0))).thenReturn(1);
 
         int count = service.failStaleTasks("Stale recovery", 60);
 

@@ -13,6 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { registerSessionStore } from '#lib/session/registry.ts';
+
 export type FontScale = 'small' | 'medium' | 'large' | 'extra-large';
 
 const STORAGE_KEY = 'nyravio:font-scale';
@@ -74,6 +76,8 @@ function clearOnLogout(): void {
 	}
 	applyToDocument();
 }
+
+registerSessionStore(clearOnLogout);
 
 export const fontScaleStore = {
 	get scale(): FontScale {

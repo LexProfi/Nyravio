@@ -27,6 +27,7 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -52,7 +53,7 @@ public class ModelService {
     @Transactional
     public RegisteredModel createModel(String tenantId, String ownerId,
                                        CreateModelRequest request) {
-        long count = modelRepository.countByTenantIdAndDeletedFalse(tenantId);
+        long count = modelRepository.countForUpdateByTenantId(tenantId);
         if (count >= MAX_MODELS_PER_TENANT) {
             throw new ConflictException(
                     "Model limit reached (" + MAX_MODELS_PER_TENANT + " per tenant)");
@@ -101,20 +102,44 @@ public class ModelService {
 
     @Transactional(readOnly = true)
     public List<RegisteredModel> listModels(String tenantId, String userId, Role role) {
-        // Page size matches the quota cap so all models are returned (MODEL-01).
-        List<RegisteredModel> all = modelRepository.findAllByTenantIdAndDeletedFalse(
-                tenantId, PageRequest.of(0, MAX_MODELS_PER_TENANT));
+        return listModelsPaginated(tenantId, userId, role, null, MAX_MODELS_PER_TENANT)
+                .content();
+    }
 
-        if (role == Role.ADMIN || role == Role.SYSTEM_ADMIN) {
-            return all;
+    @Transactional(readOnly = true)
+    public ModelPage listModelsPaginated(String tenantId, String userId, Role role,
+                                          String afterCursor, int pageSize) {
+        int querySize = pageSize + 1;
+
+        List<RegisteredModel> raw;
+        if (afterCursor != null) {
+            RegisteredModel cursor = modelRepository.findByIdAndTenantId(afterCursor, tenantId)
+                    .orElseThrow(ModelNotFoundException::new);
+            raw = modelRepository.findPageAfterCursor(
+                    tenantId, cursor.getCreatedAt(), cursor.getId(),
+                    PageRequest.of(0, querySize));
+        } else {
+            raw = modelRepository.findAllByTenantIdAndDeletedFalse(
+                    tenantId, PageRequest.of(0, querySize,
+                            Sort.by("createdAt", "id")));
         }
 
-        List<String> userGroupIds = groupMemberRepository
-                .findGroupIdsByUserIdAndTenantId(userId, tenantId);
+        boolean hasMore = raw.size() > pageSize;
+        List<RegisteredModel> page = hasMore ? raw.subList(0, pageSize) : raw;
 
-        return all.stream()
-                .filter(m -> isVisible(m, userId, userGroupIds))
-                .toList();
+        List<RegisteredModel> visible;
+        if (role == Role.ADMIN || role == Role.SYSTEM_ADMIN) {
+            visible = page;
+        } else {
+            List<String> userGroupIds = groupMemberRepository
+                    .findGroupIdsByUserIdAndTenantId(userId, tenantId);
+            visible = page.stream()
+                    .filter(m -> isVisible(m, userId, userGroupIds))
+                    .toList();
+        }
+
+        String nextCursorId = hasMore ? page.getLast().getId() : null;
+        return new ModelPage(visible, nextCursorId, hasMore);
     }
 
     @Transactional(readOnly = true)

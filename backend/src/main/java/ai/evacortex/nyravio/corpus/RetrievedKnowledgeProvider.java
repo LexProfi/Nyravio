@@ -194,9 +194,12 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
         for (VectorSearchResult r : results) {
             String corpusName = corpusNames.getOrDefault(
                     r.corpusId(), r.corpusId());
+            String fileLabel = r.fileName() != null ? r.fileName() : r.fileId();
             sb.append('\n').append(String.format(
                     properties.attributionTemplate(),
-                    corpusName, r.fileId(), r.textContent()));
+                    corpusName, fileLabel, r.textContent()));
+            sb.append(String.format(java.util.Locale.ROOT,
+                    "\n[Similarity: %.2f]", r.similarity()));
         }
         return sb.toString();
     }
@@ -224,9 +227,12 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
         for (VectorSearchResult r : results) {
             String corpusName = corpusNames.getOrDefault(
                     r.corpusId(), r.corpusId());
+            String fileLabel = r.fileName() != null ? r.fileName() : r.fileId();
             String chunk = String.format(
                     "\n" + properties.attributionTemplate(),
-                    corpusName, r.fileId(), r.textContent());
+                    corpusName, fileLabel, r.textContent())
+                    + String.format(java.util.Locale.ROOT,
+                    "\n[Similarity: %.2f]", r.similarity());
             String candidate = chunks.toString() + chunk;
             if (fitsWithIntro(guidanceEntry, candidate, budgetTokens)) {
                 chunks.append(chunk);

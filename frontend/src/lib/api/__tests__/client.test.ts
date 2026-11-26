@@ -477,7 +477,7 @@ describe('5xx auto-retry', () => {
 		expect(fetchMock).toHaveBeenCalledTimes(2);
 	});
 
-	it('retries on 502 up to 2 times then throws', async () => {
+	it('retries on 502 up to 3 times then throws', async () => {
 		vi.resetModules();
 		const { api } = await import('../client');
 
@@ -490,30 +490,33 @@ describe('5xx auto-retry', () => {
 			caught = err;
 		});
 
-		await vi.advanceTimersByTimeAsync(2000);
-		await vi.advanceTimersByTimeAsync(5000);
+		// READ_RETRY_DELAYS = [1000, 2000, 4000] + up to 500ms jitter each
+		await vi.advanceTimersByTimeAsync(1500);
+		await vi.advanceTimersByTimeAsync(2500);
+		await vi.advanceTimersByTimeAsync(4500);
 		await promise;
 
 		expectHttpError(caught, 502, 'Bad gateway');
-		expect(fetchMock).toHaveBeenCalledTimes(3);
+		// 1 initial + 3 retries
+		expect(fetchMock).toHaveBeenCalledTimes(4);
 	});
 
-	it('does not retry on 503 (maintenance)', async () => {
+	it('retries on 503 (now retryable)', async () => {
 		vi.resetModules();
 		const { api } = await import('../client');
 
-		fetchMock.mockResolvedValue(
-			mockResponse(503, { message: 'Unavailable' }, false, 'Service Unavailable')
-		);
+		fetchMock
+			.mockResolvedValueOnce(
+				mockResponse(503, { message: 'Unavailable' }, false, 'Service Unavailable')
+			)
+			.mockResolvedValueOnce(mockResponse(200, { recovered: true }));
 
-		try {
-			await api.get('/maintenance');
-			expect.unreachable('should have thrown');
-		} catch (err) {
-			expectHttpError(err, 503, 'Unavailable');
-		}
+		const promise = api.get('/maintenance');
+		await vi.advanceTimersByTimeAsync(1500);
+		const result = await promise;
 
-		expect(fetchMock).toHaveBeenCalledOnce();
+		expect(result).toEqual({ recovered: true });
+		expect(fetchMock).toHaveBeenCalledTimes(2);
 	});
 
 	it('does not retry POST on 500', async () => {

@@ -16,6 +16,7 @@
 import { searchConversations } from './api.ts';
 import type { ConversationSearchResult, SearchHistoryEntry } from './types.ts';
 import { authService } from '#lib/auth/service.svelte.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 const STORAGE_KEY = 'nyravio:search-history';
 const MAX_HISTORY = 10;
@@ -223,3 +224,5 @@ export const searchStore = {
 		}
 	}
 };
+
+registerSessionStore(() => searchStore.clearOnLogout());

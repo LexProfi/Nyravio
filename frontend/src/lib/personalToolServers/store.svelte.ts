@@ -21,6 +21,7 @@ import type {
 } from './types.ts';
 import * as personalApi from './api.ts';
 import { authService } from '#lib/auth/service.svelte.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 let servers: PersonalToolServerResponse[] = $state([]);
 let isLoading = $state(false);
@@ -98,6 +99,8 @@ function clearOnLogout(): void {
 	isLoading = false;
 	error = null;
 }
+
+registerSessionStore(clearOnLogout);
 
 export const personalToolServerStore = {
 	get servers() {

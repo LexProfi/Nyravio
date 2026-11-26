@@ -15,6 +15,7 @@
 
 import { SvelteMap } from 'svelte/reactivity';
 import type { MessageRating } from '#lib/chat/types.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 const ratings = new SvelteMap<string, 'good' | 'bad'>();
 
@@ -38,6 +39,8 @@ function set(messageId: string, rating: MessageRating): void {
 function clearAll(): void {
 	ratings.clear();
 }
+
+registerSessionStore(clearAll);
 
 export const messageRatingsStore = {
 	get,

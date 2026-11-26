@@ -18,37 +18,10 @@
 	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
 	import { authService } from '#lib/auth/service.svelte.ts';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
-	import { modelStore } from '#lib/model/store.svelte.ts';
-	import { scrollPositionStore } from '#lib/stores/scrollPosition.svelte.ts';
-	import { messageRatingsStore } from '#lib/stores/messageRatings.svelte.ts';
-	import { eventStore } from '#lib/events/store.svelte.ts';
-	import { notificationStore } from '#lib/notifications/store.svelte.ts';
-	import { errorStore } from '#lib/errors/store.svelte.ts';
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
-	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
-	import { fontScaleStore } from '#lib/stores/fontScale.svelte.ts';
-	import { shortcutStore } from '#lib/shortcuts/registry.svelte.ts';
-	import { paletteHistoryStore } from '#lib/palette/history.svelte.ts';
-	import { commandStore } from '#lib/palette/commands.svelte.ts';
-	import { chatSearchStore } from '#lib/chat/search.svelte.ts';
-	import { memoryStore } from '#lib/memory/store.svelte.ts';
-	import { personalToolServerStore } from '#lib/personalToolServers/store.svelte.ts';
-	import { promptLibraryStore } from '#lib/promptLibrary/store.svelte.ts';
-	import { artifactStore } from '#lib/artifact/store.svelte.ts';
-	import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
 	import ConversationList from '#lib/components/ConversationList.svelte';
 	import ContextSwitcher from '#lib/components/ContextSwitcher.svelte';
 	import { projectStore } from '#lib/projects/store.svelte.ts';
-	import { agentTaskStore } from '#lib/agent/store.svelte.ts';
-	import { corpusStore } from '#lib/corpus/store.svelte.ts';
-	import { searchStore } from '#lib/search/store.svelte.ts';
-	import { uploadStore } from '#lib/upload/store.svelte.ts';
-	import { autocompleteStore } from '#lib/chat/autocomplete.svelte.ts';
-	import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
-	import { sttStore } from '#lib/stt/store.svelte.ts';
-	import { onboardingStore } from '#lib/onboarding/store.svelte.ts';
-	import { clearAllDrafts } from '#lib/chat/draftStore.svelte.ts';
-	import { folderStore } from '#lib/folders/store.svelte.ts';
 	import FolderTree from '#lib/components/FolderTree.svelte';
 
 	interface Props {
@@ -94,41 +67,10 @@
 	});
 
 	async function handleLogout() {
-		// logout() synchronously calls clearSession() → advanceSession(), which
-		// increments the session generation and aborts the session AbortController.
-		// This immediately invalidates all session guards and cancels in-flight
-		// fetch requests. The server logout call is best-effort and awaited after.
+		// logout() calls clearSession() which advances the session generation,
+		// aborts all session-scoped AbortControllers, and invokes clearAllStores()
+		// from the session registry — every registered store is torn down automatically.
 		await authService.logout();
-		eventStore.clearOnLogout();
-		notificationStore.clearOnLogout();
-		errorStore.clearOnLogout();
-		chatStore.clearOnLogout();
-		modelStore.clearOnLogout();
-		scrollPositionStore.clearAll();
-		messageRatingsStore.clearAll();
-		reducedMotionStore.clearOnLogout();
-		displaySettingsStore.clearOnLogout();
-		fontScaleStore.clearOnLogout();
-		shortcutStore.clearOnLogout();
-		paletteHistoryStore.clearOnLogout();
-		commandStore.clearOnLogout();
-		chatSearchStore.clearOnLogout();
-		memoryStore.clearOnLogout();
-		personalToolServerStore.clearOnLogout();
-		promptLibraryStore.clearOnLogout();
-		artifactStore.clearOnLogout();
-		composerBridge.clearOnLogout();
-		projectStore.clearOnLogout();
-		agentTaskStore.clearOnLogout();
-		corpusStore.clearOnLogout();
-		searchStore.clearOnLogout();
-		uploadStore.clearOnLogout();
-		autocompleteStore.clearOnLogout();
-		preferencesStore.clearOnLogout();
-		sttStore.clearOnLogout();
-		onboardingStore.clearOnLogout();
-		folderStore.clearOnLogout();
-		clearAllDrafts();
 		window.location.href = '/login';
 	}
 

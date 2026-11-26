@@ -76,6 +76,9 @@ public class PersonalToolServer {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    @Column(name = "credential_version", nullable = false)
+    private int credentialVersion = 1;
+
     protected PersonalToolServer() {}
 
     public PersonalToolServer(String tenantId, String userId,
@@ -184,6 +187,10 @@ public class PersonalToolServer {
     public Instant getCreatedAt() { return createdAt; }
 
     public Instant getUpdatedAt() { return updatedAt; }
+
+    public int getCredentialVersion() { return credentialVersion; }
+
+    public void incrementCredentialVersion() { this.credentialVersion++; }
 
     @Override
     public boolean equals(Object o) {

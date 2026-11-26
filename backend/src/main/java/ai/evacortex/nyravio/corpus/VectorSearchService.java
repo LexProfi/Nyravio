@@ -128,23 +128,30 @@ public class VectorSearchService {
     public List<VectorSearchResult> search(String tenantId, String userId,
                                            String projectId, String query,
                                            String corpusId, int maxResults) {
+        return searchWithMeta(tenantId, userId, projectId, query, corpusId, maxResults)
+                .results();
+    }
+
+    public VectorSearchResponse searchWithMeta(String tenantId, String userId,
+                                                String projectId, String query,
+                                                String corpusId, int maxResults) {
+        VectorSearchResponse empty = new VectorSearchResponse(List.of(), false, 0);
         if (projectId != null && !projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
-            return List.of();
+            return empty;
         }
         Optional<EmbeddingAdapter> adapterOpt = embeddingAdapterResolver.resolve(tenantId);
         if (adapterOpt.isEmpty()) {
             log.debug("Vector search unavailable — embedding adapter not configured");
-            return List.of();
+            return empty;
         }
 
-        // Assemble accessible corpus IDs with scope/access check
         List<String> corpusIds;
         if (corpusId != null && !corpusId.isBlank()) {
             Corpus corpus = corpusRepository.findByIdAndTenantId(corpusId, tenantId)
                     .orElse(null);
             if (corpus == null || !corpus.isEnabled()
                     || !hasSearchAccess(corpus, userId, projectId)) {
-                return List.of();
+                return empty;
             }
             corpusIds = List.of(corpusId);
         } else {
@@ -152,14 +159,16 @@ public class VectorSearchService {
         }
 
         if (corpusIds.isEmpty()) {
-            return List.of();
+            return empty;
         }
 
         int effectiveMax = Math.min(Math.max(1, maxResults), MAX_RESULTS_CAP);
         double minRelevance = retrievalProperties.minRelevance();
         int timeoutSeconds = retrievalProperties.timeoutSeconds();
 
-        // Timeouts propagate interruption; semaphore bounds in-flight work.
+        // Fetch one extra to detect truncation
+        int querySize = effectiveMax + 1;
+
         Future<List<VectorSearchResult>> pending = SEARCH_EXECUTOR.submit(() -> {
             if (!SEARCH_PERMITS.tryAcquire()) {
                 log.warn("Vector retrieval capacity exhausted (tenant={})", tenantId);
@@ -174,31 +183,35 @@ public class VectorSearchService {
                             expected, queryVector.length, tenantId);
                     return List.of();
                 }
-                return vectorIndex.findSimilar(tenantId, corpusIds, queryVector, effectiveMax);
+                return vectorIndex.findSimilar(tenantId, corpusIds, queryVector, querySize);
             } finally {
                 SEARCH_PERMITS.release();
             }
         });
         try {
-            List<VectorSearchResult> results = pending.get(timeoutSeconds, TimeUnit.SECONDS);
-            List<VectorSearchResult> filtered = results.stream()
+            List<VectorSearchResult> rawResults = pending.get(timeoutSeconds, TimeUnit.SECONDS);
+            boolean truncated = rawResults.size() > effectiveMax;
+            List<VectorSearchResult> capped = truncated
+                    ? rawResults.subList(0, effectiveMax) : rawResults;
+            List<VectorSearchResult> filtered = capped.stream()
                     .filter(r -> r.similarity() >= minRelevance)
                     .toList();
 
-            return enrichWithNames(filtered);
+            return new VectorSearchResponse(
+                    enrichWithNames(filtered), truncated, effectiveMax);
         } catch (TimeoutException e) {
             pending.cancel(true);
             log.warn("Vector search timed out after {}s for tenant={}",
                     timeoutSeconds, tenantId);
-            return List.of();
+            return empty;
         } catch (InterruptedException e) {
             pending.cancel(true);
             Thread.currentThread().interrupt();
-            return List.of();
+            return empty;
         } catch (Exception e) {
             pending.cancel(true);
             log.warn("Vector search failed: {}", e.getMessage());
-            return List.of();
+            return empty;
         }
     }
 

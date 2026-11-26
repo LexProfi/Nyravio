@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -49,6 +50,7 @@ public class ConnectionRegistry {
     private final ConcurrentHashMap<String, ConcurrentHashMap<String, Set<String>>> sessionIndex =
             new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Instant> revokedSessions = new ConcurrentHashMap<>();
+    private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
 
     public ConnectionRegistry(RealtimeEventProperties properties) {
         this.properties = properties;
@@ -260,21 +262,44 @@ public class ConnectionRegistry {
         return result;
     }
 
+    public boolean isShuttingDown() {
+        return shuttingDown.get();
+    }
+
     @PreDestroy
     void shutdown() {
+        shuttingDown.set(true);
         log.info("Shutting down realtime event connections");
         ServerSentEvent<String> shutdownEvent = ServerSentEvent.<String>builder()
                 .event("system.shutting_down")
                 .data("{\"reason\":\"server_restart\"}")
                 .build();
 
+        // Send shutdown event to all connections
         tenants.values().forEach(connections ->
                 connections.values().forEach(entry -> {
                     try {
+                        entry.markClosing();
                         entry.sink().tryEmitNext(shutdownEvent);
-                        entry.sink().tryEmitComplete();
                     } catch (Exception e) {
                         log.debug("Error during shutdown event delivery: {}", e.getMessage());
+                    }
+                }));
+
+        // Brief drain window to allow clients to receive the shutdown event
+        try {
+            Thread.sleep(100);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+
+        // Force-close all connections
+        tenants.values().forEach(connections ->
+                connections.values().forEach(entry -> {
+                    try {
+                        entry.sink().tryEmitComplete();
+                    } catch (Exception e) {
+                        log.debug("Error during forced connection close: {}", e.getMessage());
                     }
                 }));
         tenants.clear();

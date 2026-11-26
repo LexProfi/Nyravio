@@ -108,4 +108,15 @@ public interface ParseJobRepository extends JpaRepository<ParseJob, String> {
     int retryIfInProgress(@Param("id") String id,
                           @Param("gen") int generation,
                           @Param("nextRetry") Instant nextRetryAt);
+
+    /** JOBS-01: Update checkpoint progress for resumable parsing. */
+    @Modifying
+    @Transactional
+    @Query("UPDATE ParseJob p SET p.checkpointCursor = :cursor, "
+            + "p.chunksProcessed = :processed "
+            + "WHERE p.id = :id AND p.generation = :gen AND p.status = 'IN_PROGRESS'")
+    int updateCheckpoint(@Param("id") String id,
+                         @Param("gen") int generation,
+                         @Param("cursor") String cursor,
+                         @Param("processed") int processed);
 }

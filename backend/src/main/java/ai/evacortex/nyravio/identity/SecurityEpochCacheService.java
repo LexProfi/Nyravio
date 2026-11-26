@@ -20,12 +20,15 @@ import java.util.Comparator;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 @Service
 public class SecurityEpochCacheService {
 
+    private static final Logger log = LoggerFactory.getLogger(SecurityEpochCacheService.class);
     static final int MAX_CACHED_USERS = 10_000;
     private static final long EVICTION_INTERVAL_MS = 30_000;
 
@@ -56,7 +59,13 @@ public class SecurityEpochCacheService {
         }
 
         long genBefore = evictionGeneration.get();
-        Optional<Long> dbEpoch = userRepository.findSecurityEpochById(userId);
+        Optional<Long> dbEpoch;
+        try {
+            dbEpoch = userRepository.findSecurityEpochById(userId);
+        } catch (Exception ex) {
+            log.warn("Epoch DB lookup failed — rejecting token (fail-closed)", ex);
+            return false;
+        }
         if (dbEpoch.isEmpty()) {
             return false;
         }
@@ -64,7 +73,12 @@ public class SecurityEpochCacheService {
         long currentEpoch = dbEpoch.get();
 
         if (evictionGeneration.get() != genBefore) {
-            dbEpoch = userRepository.findSecurityEpochById(userId);
+            try {
+                dbEpoch = userRepository.findSecurityEpochById(userId);
+            } catch (Exception ex) {
+                log.warn("Epoch DB re-read failed — rejecting token (fail-closed)", ex);
+                return false;
+            }
             return dbEpoch.isPresent() && tokenEpoch == dbEpoch.get();
         }
 

@@ -122,15 +122,15 @@ describe('cross-session GET retry pinning', () => {
 		expect(globalThis.fetch).toHaveBeenCalledTimes(1);
 	});
 
-	it('retries GET up to RETRY_DELAYS.length times on retryable status', async () => {
+	it('retries GET up to READ_RETRY_DELAYS.length times on retryable status', async () => {
 		vi.spyOn(globalThis, 'fetch').mockResolvedValue(
 			mockJsonResponse(502, { message: 'Bad Gateway' })
 		);
 
 		await expect(api.get('/api/test')).rejects.toThrow(HttpError);
-		// 1 initial + 2 retries (RETRY_DELAYS has 2 entries)
-		expect(globalThis.fetch).toHaveBeenCalledTimes(3);
-	}, 15_000);
+		// 1 initial + 3 retries (READ_RETRY_DELAYS has 3 entries)
+		expect(globalThis.fetch).toHaveBeenCalledTimes(4);
+	}, 30_000);
 });
 
 // ── T21: 401 refresh with session pinning ────────────────────────────

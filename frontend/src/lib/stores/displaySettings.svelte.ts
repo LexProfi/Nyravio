@@ -14,6 +14,7 @@
  */
 
 import type { TimestampFormat } from '#lib/utils/time.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 export type { TimestampFormat };
 export type SidebarDefault = 'expanded' | 'collapsed';
@@ -73,6 +74,8 @@ function clearOnLogout(): void {
 		localStorage.removeItem(SIDEBAR_KEY);
 	}
 }
+
+registerSessionStore(clearOnLogout);
 
 export const displaySettingsStore = {
 	get timestampFormat(): TimestampFormat {

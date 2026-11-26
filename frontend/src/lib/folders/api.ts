@@ -14,6 +14,7 @@
  */
 
 import { api } from '#lib/api/client.ts';
+import { generateOperationId } from '#lib/api/operation.ts';
 import type {
 	FolderResponse,
 	CreateFolderRequest,
@@ -29,24 +30,35 @@ export const folderApi = {
 	},
 
 	create(req: CreateFolderRequest): Promise<FolderResponse> {
-		return api.post<FolderResponse>(BASE, req);
+		return api.post<FolderResponse>(BASE, req, false, undefined, generateOperationId());
 	},
 
 	update(id: string, req: UpdateFolderRequest): Promise<FolderResponse> {
-		return api.patch<FolderResponse>(`${BASE}/${encodeURIComponent(id)}`, req);
+		return api.patch<FolderResponse>(
+			`${BASE}/${encodeURIComponent(id)}`,
+			req,
+			generateOperationId()
+		);
 	},
 
 	remove(id: string): Promise<void> {
-		return api.delete(`${BASE}/${encodeURIComponent(id)}`);
+		return api.delete(`${BASE}/${encodeURIComponent(id)}`, generateOperationId());
 	},
 
 	addItem(folderId: string, req: FolderItemRequest): Promise<FolderResponse> {
-		return api.post<FolderResponse>(`${BASE}/${encodeURIComponent(folderId)}/items`, req);
+		return api.post<FolderResponse>(
+			`${BASE}/${encodeURIComponent(folderId)}/items`,
+			req,
+			false,
+			undefined,
+			generateOperationId()
+		);
 	},
 
 	removeItem(folderId: string, itemType: string, itemId: string): Promise<void> {
 		return api.delete(
-			`${BASE}/${encodeURIComponent(folderId)}/items/${encodeURIComponent(itemType)}/${encodeURIComponent(itemId)}`
+			`${BASE}/${encodeURIComponent(folderId)}/items/${encodeURIComponent(itemType)}/${encodeURIComponent(itemId)}`,
+			generateOperationId()
 		);
 	}
 };

@@ -23,6 +23,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.corpus.KnowledgeRetrievalProperties;
+import ai.evacortex.nyravio.corpus.VectorSearchResponse;
 import ai.evacortex.nyravio.corpus.VectorSearchResult;
 import ai.evacortex.nyravio.corpus.VectorSearchService;
 import ai.evacortex.nyravio.llm.AccumulatedToolCall;
@@ -104,12 +105,12 @@ class SearchKnowledgeToolHandlerTest {
     @Test
     void executeReturnsSuccess_withResults() {
         when(vectorSearchService.isAvailable("tenant")).thenReturn(true);
-        when(vectorSearchService.search(
+        when(vectorSearchService.searchWithMeta(
                 eq("tenant"), eq("user"), isNull(),
                 eq("deployment process"), any(), anyInt()))
-                .thenReturn(List.of(new VectorSearchResult(
+                .thenReturn(new VectorSearchResponse(List.of(new VectorSearchResult(
                         "chunk-1", "file-1", "corpus-1", 0,
-                        "Deployment is done via CI/CD pipeline.", 0.85)));
+                        "Deployment is done via CI/CD pipeline.", 0.85)), false, 5));
 
         var call = new AccumulatedToolCall(
                 0, "c1", "search_knowledge",
@@ -127,10 +128,10 @@ class SearchKnowledgeToolHandlerTest {
     @Test
     void executeReturnsSuccess_noResults() {
         when(vectorSearchService.isAvailable("tenant")).thenReturn(true);
-        when(vectorSearchService.search(
+        when(vectorSearchService.searchWithMeta(
                 eq("tenant"), eq("user"), isNull(),
                 eq("obscure topic"), any(), anyInt()))
-                .thenReturn(List.of());
+                .thenReturn(new VectorSearchResponse(List.of(), false, 5));
 
         var call = new AccumulatedToolCall(
                 0, "c1", "search_knowledge",
@@ -162,11 +163,11 @@ class SearchKnowledgeToolHandlerTest {
     @Test
     void executeWithCollectionId() {
         when(vectorSearchService.isAvailable("tenant")).thenReturn(true);
-        when(vectorSearchService.search(
+        when(vectorSearchService.searchWithMeta(
                 eq("tenant"), eq("user"), isNull(),
                 eq("test"), eq("corpus-42"), anyInt()))
-                .thenReturn(List.of(new VectorSearchResult(
-                        "c1", "f1", "corpus-42", 0, "Result text", 0.9)));
+                .thenReturn(new VectorSearchResponse(List.of(new VectorSearchResult(
+                        "c1", "f1", "corpus-42", 0, "Result text", 0.9)), false, 5));
 
         var call = new AccumulatedToolCall(
                 0, "c1", "search_knowledge",
@@ -199,11 +200,11 @@ class SearchKnowledgeToolHandlerTest {
         var projectContext = new ToolDispatchContext(
                 "tenant", "user", "proj-1", "corr", null);
         when(vectorSearchService.isAvailable("tenant")).thenReturn(true);
-        when(vectorSearchService.search(
+        when(vectorSearchService.searchWithMeta(
                 eq("tenant"), eq("user"), eq("proj-1"),
                 eq("test query"), isNull(), anyInt()))
-                .thenReturn(List.of(new VectorSearchResult(
-                        "c1", "f1", "corpus-1", 0, "Content", 0.9)));
+                .thenReturn(new VectorSearchResponse(List.of(new VectorSearchResult(
+                        "c1", "f1", "corpus-1", 0, "Content", 0.9)), false, 5));
 
         var call = new AccumulatedToolCall(
                 0, "c1", "search_knowledge",
@@ -213,7 +214,7 @@ class SearchKnowledgeToolHandlerTest {
                 handler.execute(call, projectContext).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
-        verify(vectorSearchService).search(
+        verify(vectorSearchService).searchWithMeta(
                 eq("tenant"), eq("user"), eq("proj-1"),
                 eq("test query"), isNull(), anyInt());
     }
@@ -221,10 +222,10 @@ class SearchKnowledgeToolHandlerTest {
     @Test
     void executeWithNullProjectId_passesNull() {
         when(vectorSearchService.isAvailable("tenant")).thenReturn(true);
-        when(vectorSearchService.search(
+        when(vectorSearchService.searchWithMeta(
                 eq("tenant"), eq("user"), isNull(),
                 eq("test"), isNull(), anyInt()))
-                .thenReturn(List.of());
+                .thenReturn(new VectorSearchResponse(List.of(), false, 5));
 
         var call = new AccumulatedToolCall(
                 0, "c1", "search_knowledge",
@@ -232,7 +233,7 @@ class SearchKnowledgeToolHandlerTest {
 
         handler.execute(call, context).join();
 
-        verify(vectorSearchService).search(
+        verify(vectorSearchService).searchWithMeta(
                 eq("tenant"), eq("user"), isNull(),
                 eq("test"), isNull(), anyInt());
     }
@@ -263,10 +264,10 @@ class SearchKnowledgeToolHandlerTest {
                 "tenant", "user", null, "corr", null, counters);
 
         when(vectorSearchService.isAvailable("tenant")).thenReturn(true);
-        when(vectorSearchService.search(
+        when(vectorSearchService.searchWithMeta(
                 eq("tenant"), eq("user"), isNull(),
                 eq("test"), isNull(), anyInt()))
-                .thenReturn(List.of());
+                .thenReturn(new VectorSearchResponse(List.of(), false, 5));
 
         var call = new AccumulatedToolCall(
                 0, "c1", "search_knowledge",
@@ -281,12 +282,12 @@ class SearchKnowledgeToolHandlerTest {
     @Test
     void resultsIncludeAttribution() {
         when(vectorSearchService.isAvailable("tenant")).thenReturn(true);
-        when(vectorSearchService.search(
+        when(vectorSearchService.searchWithMeta(
                 eq("tenant"), eq("user"), isNull(),
                 eq("test"), isNull(), anyInt()))
-                .thenReturn(List.of(new VectorSearchResult(
+                .thenReturn(new VectorSearchResponse(List.of(new VectorSearchResult(
                         "c1", "f1", "corpus-1", 0, "Answer text", 0.9,
-                        "Company KB", "guide.pdf")));
+                        "Company KB", "guide.pdf")), false, 5));
 
         var call = new AccumulatedToolCall(
                 0, "c1", "search_knowledge",

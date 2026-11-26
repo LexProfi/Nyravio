@@ -14,7 +14,12 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { classifyHttpError, isRetryableStatus, RETRY_DELAYS } from '../types.ts';
+import {
+	classifyHttpError,
+	isRetryableStatus,
+	READ_RETRY_DELAYS,
+	WRITE_RETRY_DELAYS
+} from '../types.ts';
 
 describe('classifyHttpError', () => {
 	it('classifies 401 as auth', () => {
@@ -71,8 +76,8 @@ describe('isRetryableStatus', () => {
 		expect(isRetryableStatus(502)).toBe(true);
 	});
 
-	it('returns false for 503 (maintenance, not retryable)', () => {
-		expect(isRetryableStatus(503)).toBe(false);
+	it('returns true for 503 (maintenance, retryable)', () => {
+		expect(isRetryableStatus(503)).toBe(true);
 	});
 
 	it('returns false for 504', () => {
@@ -88,8 +93,12 @@ describe('isRetryableStatus', () => {
 	});
 });
 
-describe('RETRY_DELAYS', () => {
-	it('has two entries: 2s and 5s', () => {
-		expect(RETRY_DELAYS).toEqual([2000, 5000]);
+describe('retry delay configuration', () => {
+	it('READ_RETRY_DELAYS has three entries: 1s, 2s, 4s', () => {
+		expect(READ_RETRY_DELAYS).toEqual([1000, 2000, 4000]);
+	});
+
+	it('WRITE_RETRY_DELAYS is empty (writes never retry)', () => {
+		expect(WRITE_RETRY_DELAYS).toEqual([]);
 	});
 });

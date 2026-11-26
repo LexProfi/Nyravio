@@ -27,15 +27,13 @@ class TenantEventBufferTest {
 
     private static final Duration ONE_HOUR = Duration.ofHours(1);
 
-    private static final long GEN = 1000L;
-
     private RealtimeEvent event(long id) {
-        return new RealtimeEvent(id, GEN + ":" + id, "test.event", Instant.now(),
+        return new RealtimeEvent(id, String.valueOf(id), "test.event", Instant.now(),
                 Map.of(), EventTarget.broadcast());
     }
 
     private RealtimeEvent eventAt(long id, Instant timestamp) {
-        return new RealtimeEvent(id, GEN + ":" + id, "test.event", timestamp,
+        return new RealtimeEvent(id, String.valueOf(id), "test.event", timestamp,
                 Map.of(), EventTarget.broadcast());
     }
 
@@ -306,11 +304,11 @@ class TenantEventBufferTest {
         }
 
         @Test
-        void producesCompositeSseId() {
-            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR, "testincarnation");
+        void producesNumericSseId() {
+            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR);
             RealtimeEvent event = buffer.addWithId("t", Instant.now(), Map.of(),
                     EventTarget.broadcast());
-            assertThat(event.sseId()).isEqualTo("testincarnation:1");
+            assertThat(event.sseId()).isEqualTo("1");
         }
 
         @Test
@@ -346,64 +344,6 @@ class TenantEventBufferTest {
             assertThat(buffer.contains(1)).isFalse();
             assertThat(buffer.contains(2)).isTrue();
             assertThat(buffer.contains(3)).isTrue();
-        }
-    }
-
-    @Nested
-    class ReplayAfterCheckedWithIncarnation {
-
-        private static final String INC = "testinc12345";
-
-        @Test
-        void replaysEventsForMatchingIncarnation() {
-            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR, INC);
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
-
-            var result = buffer.replayAfterChecked(INC, 1);
-            assertThat(result).isPresent();
-            assertThat(result.get()).hasSize(2);
-            assertThat(result.get().get(0).sequenceId()).isEqualTo(2);
-            assertThat(result.get().get(1).sequenceId()).isEqualTo(3);
-        }
-
-        @Test
-        void returnsEmptyOptionalForMismatchedIncarnation() {
-            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR, INC);
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
-
-            var result = buffer.replayAfterChecked("otherincarnat", 1);
-            assertThat(result).isEmpty();
-        }
-
-        @Test
-        void returnsEmptyOptionalWhenBufferEmpty() {
-            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR, INC);
-            assertThat(buffer.replayAfterChecked(INC, 1)).isEmpty();
-        }
-
-        @Test
-        void returnsEmptyOptionalWhenSequenceBelowRange() {
-            TenantEventBuffer buffer = new TenantEventBuffer(2, ONE_HOUR, INC);
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
-
-            var result = buffer.replayAfterChecked(INC, 1);
-            assertThat(result).isEmpty();
-        }
-
-        @Test
-        void returnsEmptyListWhenCaughtUp() {
-            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR, INC);
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
-            buffer.addWithId("t", Instant.now(), Map.of(), EventTarget.broadcast());
-
-            var result = buffer.replayAfterChecked(INC, 2);
-            assertThat(result).isPresent();
-            assertThat(result.get()).isEmpty();
         }
     }
 
@@ -494,16 +434,6 @@ class TenantEventBufferTest {
         }
 
         /**
-         * T16: Stream incarnation uniqueness across buffer recreations.
-         */
-        @Test
-        void incarnationChangesOnNewBuffer() {
-            TenantEventBuffer buffer1 = new TenantEventBuffer(100, ONE_HOUR);
-            TenantEventBuffer buffer2 = new TenantEventBuffer(100, ONE_HOUR);
-            assertThat(buffer1.incarnation()).isNotEqualTo(buffer2.incarnation());
-        }
-
-        /**
          * T15: Buffer eviction preserves recent events.
          */
         @Test
@@ -563,7 +493,7 @@ class TenantEventBufferTest {
 
         @Test
         void replayDuringPublishReturnsSafeSnapshot() throws Exception {
-            TenantEventBuffer buffer = new TenantEventBuffer(10_000, ONE_HOUR, "test-inc");
+            TenantEventBuffer buffer = new TenantEventBuffer(10_000, ONE_HOUR);
             // Pre-populate some events
             for (int i = 0; i < 100; i++) {
                 buffer.addWithId("test", Instant.now(), Map.of(), EventTarget.broadcast());
@@ -578,7 +508,7 @@ class TenantEventBufferTest {
             Thread.ofVirtual().start(() -> {
                 try {
                     barrier.await();
-                    replayResult.set(buffer.replayAfterChecked("test-inc", 50));
+                    replayResult.set(buffer.replayAfterChecked(50));
                 } catch (Exception ignored) {
                 } finally {
                     done.countDown();

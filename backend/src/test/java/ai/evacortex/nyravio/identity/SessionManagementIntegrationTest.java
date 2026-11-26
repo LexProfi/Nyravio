@@ -46,6 +46,7 @@ class SessionManagementIntegrationTest {
     @Autowired private SessionRepository sessionRepository;
     @Autowired private TokenRevocationRepository revocationRepository;
     @Autowired private TokenRevocationCacheService revocationCache;
+    @Autowired private SessionExistenceCacheService sessionExistenceCache;
     @Autowired private ObjectMapper objectMapper;
 
     private MockMvc mockMvc;
@@ -68,24 +69,22 @@ class SessionManagementIntegrationTest {
         revocationRepository.deleteAll();
         userRepository.deleteAll();
         revocationCache.invalidate();
+        sessionExistenceCache.invalidateAll();
     }
 
     @Test
-    void listSessionsReturnsEmptyWhenNoSessions() throws Exception {
+    void deletedSessionTokenReturnsUnauthorized() throws Exception {
         String accessToken = login();
 
         sessionRepository.deleteAll();
 
         revocationCache.invalidate();
 
+        // With session existence validation (AUTH-02), a token whose session
+        // has been deleted is correctly rejected with 401.
         mockMvc.perform(get("/api/user/sessions")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
-                .andExpect(status().isOk())
-                .andExpect(result -> {
-                    JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
-                    assertThat(body.isArray()).isTrue();
-                    assertThat(body.size()).isZero();
-                });
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

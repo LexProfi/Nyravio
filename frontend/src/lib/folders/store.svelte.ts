@@ -14,12 +14,17 @@
  */
 
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { toast } from 'svelte-sonner';
 import { authService } from '#lib/auth/service.svelte.ts';
 import { folderApi } from './api.ts';
 import { type Folder, type FolderTreeNode, parseFolderResponse, buildFolderTree } from './types.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 let folders: Folder[] = $state([]);
 let isLoading: boolean = $state(false);
+// Plain counter (not $state) — staleness guard for in-flight operations.
+// Incremented on every mutation; loads check it before applying responses.
+let generation = 0;
 
 function getTree(): FolderTreeNode[] {
 	return buildFolderTree(folders);
@@ -40,10 +45,11 @@ const threadFolderIndex: Map<string, string> = $derived.by(() => {
 async function loadFolders(): Promise<void> {
 	if (isLoading) return;
 	const guard = authService.createSessionGuard();
+	const gen = generation;
 	isLoading = true;
 	try {
 		const raw = await folderApi.list();
-		if (!guard.isValid()) return;
+		if (!guard.isValid() || gen !== generation) return;
 		folders = raw.map(parseFolderResponse);
 	} catch {
 		// Silently degrade — folders are optional UI enhancement
@@ -54,19 +60,43 @@ async function loadFolders(): Promise<void> {
 
 async function createFolder(name: string, parentFolderId?: string | null): Promise<Folder | null> {
 	const guard = authService.createSessionGuard();
+	generation++;
+	const snapshot = folders;
+	// Optimistic: add temporary folder
+	const tempId = `_tmp_${Date.now()}`;
+	const tempFolder: Folder = {
+		id: tempId,
+		name,
+		parentFolderId: parentFolderId ?? null,
+		expanded: true,
+		position: folders.length,
+		items: [],
+		createdAt: new Date().toISOString(),
+		updatedAt: new Date().toISOString()
+	};
+	folders = [...folders, tempFolder];
 	try {
 		const raw = await folderApi.create({ name, parentFolderId });
 		if (!guard.isValid()) return null;
 		const folder = parseFolderResponse(raw);
-		folders = [...folders, folder];
+		// Replace temp folder with server response
+		folders = folders.map((f) => (f.id === tempId ? folder : f));
 		return folder;
 	} catch {
+		if (guard.isValid()) {
+			folders = snapshot;
+			toast.error('Failed to create folder');
+		}
 		return null;
 	}
 }
 
 async function renameFolder(id: string, name: string): Promise<boolean> {
 	const guard = authService.createSessionGuard();
+	generation++;
+	const snapshot = folders;
+	// Optimistic: rename immediately
+	folders = folders.map((f) => (f.id === id ? { ...f, name } : f));
 	try {
 		const raw = await folderApi.update(id, { name });
 		if (!guard.isValid()) return false;
@@ -74,31 +104,41 @@ async function renameFolder(id: string, name: string): Promise<boolean> {
 		folders = folders.map((f) => (f.id === id ? updated : f));
 		return true;
 	} catch {
+		if (guard.isValid()) {
+			folders = snapshot;
+			toast.error('Failed to rename folder');
+		}
 		return false;
 	}
 }
 
 async function deleteFolder(id: string): Promise<boolean> {
 	const guard = authService.createSessionGuard();
+	generation++;
+	const snapshot = folders;
+	// Optimistic: remove folder and all descendants immediately
+	const idsToRemove = new SvelteSet<string>();
+	idsToRemove.add(id);
+	let changed = true;
+	while (changed) {
+		changed = false;
+		for (const f of folders) {
+			if (f.parentFolderId && idsToRemove.has(f.parentFolderId) && !idsToRemove.has(f.id)) {
+				idsToRemove.add(f.id);
+				changed = true;
+			}
+		}
+	}
+	folders = folders.filter((f) => !idsToRemove.has(f.id));
 	try {
 		await folderApi.remove(id);
 		if (!guard.isValid()) return false;
-		// Remove folder and all descendants from local state
-		const idsToRemove = new SvelteSet<string>();
-		idsToRemove.add(id);
-		let changed = true;
-		while (changed) {
-			changed = false;
-			for (const f of folders) {
-				if (f.parentFolderId && idsToRemove.has(f.parentFolderId) && !idsToRemove.has(f.id)) {
-					idsToRemove.add(f.id);
-					changed = true;
-				}
-			}
-		}
-		folders = folders.filter((f) => !idsToRemove.has(f.id));
 		return true;
 	} catch {
+		if (guard.isValid()) {
+			folders = snapshot;
+			toast.error('Failed to delete folder');
+		}
 		return false;
 	}
 }
@@ -121,19 +161,30 @@ async function toggleExpanded(id: string): Promise<void> {
 
 async function moveThreadToFolder(threadId: string, folderId: string): Promise<boolean> {
 	const guard = authService.createSessionGuard();
+	generation++;
 
 	const currentFolderId = threadFolderIndex.get(threadId);
 	if (currentFolderId === folderId) return true;
 
-	// Backend addItem atomically removes the item from any other folder
-	// within the same transaction — no separate removeItem call needed.
+	const snapshot = folders;
+	// Optimistic: move thread to target folder immediately
+	folders = folders.map((f) => {
+		if (f.id === folderId) {
+			const alreadyHas = f.items.some((i) => i.type === 'conversation' && i.id === threadId);
+			if (alreadyHas) return f;
+			return { ...f, items: [...f.items, { type: 'conversation' as const, id: threadId }] };
+		}
+		return {
+			...f,
+			items: f.items.filter((i) => !(i.type === 'conversation' && i.id === threadId))
+		};
+	});
+
 	try {
 		const raw = await folderApi.addItem(folderId, { type: 'conversation', id: threadId });
 		if (!guard.isValid()) return false;
 		const updated = parseFolderResponse(raw);
-		// Remove from ALL other folders — not just the captured currentFolderId.
-		// This ensures correctness even under concurrent moves where a prior
-		// move may have placed the thread in a different folder than expected.
+		// Reconcile with authoritative server response
 		folders = folders.map((f) => {
 			if (f.id === folderId) return updated;
 			return {
@@ -143,26 +194,37 @@ async function moveThreadToFolder(threadId: string, folderId: string): Promise<b
 		});
 		return true;
 	} catch {
+		if (guard.isValid()) {
+			folders = snapshot;
+			toast.error('Failed to move conversation');
+		}
 		return false;
 	}
 }
 
 async function removeThreadFromFolder(threadId: string, folderId: string): Promise<boolean> {
 	const guard = authService.createSessionGuard();
+	generation++;
+	const snapshot = folders;
+	// Optimistic: remove thread immediately
+	folders = folders.map((f) => {
+		if (f.id === folderId) {
+			return {
+				...f,
+				items: f.items.filter((i) => !(i.type === 'conversation' && i.id === threadId))
+			};
+		}
+		return f;
+	});
 	try {
 		await folderApi.removeItem(folderId, 'conversation', threadId);
 		if (!guard.isValid()) return false;
-		folders = folders.map((f) => {
-			if (f.id === folderId) {
-				return {
-					...f,
-					items: f.items.filter((i) => !(i.type === 'conversation' && i.id === threadId))
-				};
-			}
-			return f;
-		});
 		return true;
 	} catch {
+		if (guard.isValid()) {
+			folders = snapshot;
+			toast.error('Failed to remove conversation from folder');
+		}
 		return false;
 	}
 }
@@ -170,7 +232,10 @@ async function removeThreadFromFolder(threadId: string, folderId: string): Promi
 function clearOnLogout() {
 	folders = [];
 	isLoading = false;
+	generation++;
 }
+
+registerSessionStore(clearOnLogout);
 
 export const folderStore = {
 	get folders() {

@@ -70,6 +70,12 @@ public class ParseJob {
     @Column(name = "generation", nullable = false)
     private int generation;
 
+    @Column(name = "checkpoint_cursor", length = 255)
+    private String checkpointCursor;
+
+    @Column(name = "chunks_processed", nullable = false)
+    private int chunksProcessed;
+
     private static final long[] BACKOFF_DELAYS_SECONDS = {5, 15, 45};
 
     protected ParseJob() {}
@@ -158,6 +164,13 @@ public class ParseJob {
     public Instant getNextRetryAt() { return nextRetryAt; }
     public Instant getCreatedAt() { return createdAt; }
     public int getGeneration() { return generation; }
+    public String getCheckpointCursor() { return checkpointCursor; }
+    public int getChunksProcessed() { return chunksProcessed; }
+
+    public void updateCheckpoint(String cursor, int processed) {
+        this.checkpointCursor = cursor;
+        this.chunksProcessed = processed;
+    }
 
     @Override
     public boolean equals(Object o) {

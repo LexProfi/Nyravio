@@ -14,6 +14,7 @@
  */
 
 import type { RecentEntry } from './types.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 const RECENT_KEY = 'nyravio:palette-recent';
 const HISTORY_KEY = 'nyravio:palette-history';
@@ -86,6 +87,8 @@ function clearOnLogout(): void {
 		localStorage.removeItem(HISTORY_KEY);
 	}
 }
+
+registerSessionStore(clearOnLogout);
 
 export const paletteHistoryStore = {
 	get recentItems(): readonly RecentEntry[] {

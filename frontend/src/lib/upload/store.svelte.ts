@@ -22,6 +22,7 @@ import {
 	type FileAttachment,
 	type UploadState
 } from './types.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 let files: FileAttachment[] = $state([]);
 
@@ -173,6 +174,8 @@ function startUpload(localId: string): void {
 			});
 		});
 }
+
+registerSessionStore(clearAll);
 
 export const uploadStore = {
 	get files(): FileAttachment[] {

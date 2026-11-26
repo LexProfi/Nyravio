@@ -56,15 +56,18 @@ public class AgentTaskService {
 
     private final AgentTaskRepository taskRepository;
     private final AgentTaskStepRepository stepRepository;
+    private final AgentTaskTranscriptRepository transcriptRepository;
     private final AuditService auditService;
     private final EventPublisher eventPublisher;
 
     public AgentTaskService(AgentTaskRepository taskRepository,
                             AgentTaskStepRepository stepRepository,
+                            AgentTaskTranscriptRepository transcriptRepository,
                             AuditService auditService,
                             EventPublisher eventPublisher) {
         this.taskRepository = taskRepository;
         this.stepRepository = stepRepository;
+        this.transcriptRepository = transcriptRepository;
         this.auditService = auditService;
         this.eventPublisher = eventPublisher;
     }
@@ -93,17 +96,20 @@ public class AgentTaskService {
     }
 
     /**
-     * Atomically transitions the task from {@code expected} to {@code next}.
+     * Atomically transitions the task from {@code expected} to {@code next},
+     * guarded by the expected generation counter.
      *
      * @return {@code true} if the transition succeeded, {@code false} if the
-     *         current state did not match (race condition or invalid transition).
+     *         current state or generation did not match.
      */
     @Transactional
-    public boolean transitionState(String taskId, TaskState expected, TaskState next) {
-        int rows = taskRepository.transitionState(taskId, expected, next, Instant.now());
+    public boolean transitionState(String taskId, TaskState expected, TaskState next,
+                                   int expectedGeneration) {
+        int rows = taskRepository.transitionState(taskId, expected, next, Instant.now(),
+                expectedGeneration);
         if (rows == 0) {
-            log.warn("State transition failed: task={}, expected={}, target={}",
-                    taskId, expected, next);
+            log.warn("State transition failed: task={}, expected={}, target={}, gen={}",
+                    taskId, expected, next, expectedGeneration);
             return false;
         }
         log.debug("State transition: task={}, {} -> {}", taskId, expected, next);
@@ -125,11 +131,11 @@ public class AgentTaskService {
     public AgentTask completeTask(AgentTask task) {
         Instant now = Instant.now();
         int rows = taskRepository.completeOrFail(
-                task.getId(), TaskState.RUNNING, TaskState.COMPLETED, now);
+                task.getId(), TaskState.RUNNING, TaskState.COMPLETED, now,
+                task.getGeneration());
         if (rows == 0) {
-            log.warn("completeTask CAS lost (id={}, current state likely changed by cancel)",
-                    task.getId());
-            return task;
+            throw new AgentTaskCasFailedException(task.getId(),
+                    "completeTask CAS failed: state or generation mismatch");
         }
         task.setState(TaskState.COMPLETED);
         task.setCompletedAt(now);
@@ -157,22 +163,26 @@ public class AgentTaskService {
     @Transactional
     public boolean completeTaskById(String taskId) {
         Instant now = Instant.now();
+        AgentTask task = taskRepository.findById(taskId).orElse(null);
+        if (task == null) {
+            log.warn("completeTaskById: task not found (id={})", taskId);
+            return false;
+        }
         int rows = taskRepository.completeOrFail(
-                taskId, TaskState.RUNNING, TaskState.COMPLETED, now);
+                taskId, TaskState.RUNNING, TaskState.COMPLETED, now,
+                task.getGeneration());
         if (rows == 0) {
             log.warn("completeTaskById CAS lost (id={})", taskId);
             return false;
         }
-        taskRepository.findById(taskId).ifPresent(t -> {
-            auditService.record(AuditEntry.builder(t.getTenantId(),
-                            AuditAction.AGENT_TASK_COMPLETED, AuditResourceType.AGENT_TASK)
-                    .actorId(t.getOwnerId())
-                    .resourceId(t.getId())
-                    .details("{\"iterations\":" + t.getIterationCount()
-                            + ",\"tool_calls\":" + t.getTotalToolCalls() + "}")
-                    .build());
-            publishTaskEvent(t, "agent.task.state_changed");
-        });
+        auditService.record(AuditEntry.builder(task.getTenantId(),
+                        AuditAction.AGENT_TASK_COMPLETED, AuditResourceType.AGENT_TASK)
+                .actorId(task.getOwnerId())
+                .resourceId(task.getId())
+                .details("{\"iterations\":" + task.getIterationCount()
+                        + ",\"tool_calls\":" + task.getTotalToolCalls() + "}")
+                .build());
+        publishTaskEvent(task, "agent.task.state_changed");
         log.info("Agent task completed via persistence gate (id={})", taskId);
         return true;
     }
@@ -184,21 +194,25 @@ public class AgentTaskService {
     @Transactional
     public boolean failTaskById(String taskId, String errorDetail) {
         Instant now = Instant.now();
+        AgentTask task = taskRepository.findById(taskId).orElse(null);
+        if (task == null) {
+            log.warn("failTaskById: task not found (id={})", taskId);
+            return false;
+        }
         int rows = taskRepository.failWithError(
-                taskId, TaskState.RUNNING, truncate(errorDetail, 2000), now);
+                taskId, TaskState.RUNNING, truncate(errorDetail, 2000), now,
+                task.getGeneration());
         if (rows == 0) {
             log.warn("failTaskById CAS lost (id={})", taskId);
             return false;
         }
-        taskRepository.findById(taskId).ifPresent(t -> {
-            auditService.record(AuditEntry.builder(t.getTenantId(),
-                            AuditAction.AGENT_TASK_FAILED, AuditResourceType.AGENT_TASK)
-                    .actorId(t.getOwnerId())
-                    .resourceId(t.getId())
-                    .details("{\"error\":\"" + escapeJson(truncate(errorDetail, 200)) + "\"}")
-                    .build());
-            publishTaskEvent(t, "agent.task.state_changed");
-        });
+        auditService.record(AuditEntry.builder(task.getTenantId(),
+                        AuditAction.AGENT_TASK_FAILED, AuditResourceType.AGENT_TASK)
+                .actorId(task.getOwnerId())
+                .resourceId(task.getId())
+                .details("{\"error\":\"" + escapeJson(truncate(errorDetail, 200)) + "\"}")
+                .build());
+        publishTaskEvent(task, "agent.task.state_changed");
         log.warn("Agent task failed via persistence gate (id={}, error={})",
                 taskId, truncate(errorDetail, 100));
         return true;
@@ -208,11 +222,11 @@ public class AgentTaskService {
     public AgentTask failTask(AgentTask task, String errorDetail) {
         Instant now = Instant.now();
         int rows = taskRepository.failWithError(
-                task.getId(), TaskState.RUNNING, truncate(errorDetail, 2000), now);
+                task.getId(), TaskState.RUNNING, truncate(errorDetail, 2000), now,
+                task.getGeneration());
         if (rows == 0) {
-            log.warn("failTask CAS lost (id={}, current state likely changed by cancel)",
-                    task.getId());
-            return task;
+            throw new AgentTaskCasFailedException(task.getId(),
+                    "failTask CAS failed: state or generation mismatch");
         }
         task.setState(TaskState.FAILED);
         task.setErrorDetail(errorDetail);
@@ -240,11 +254,11 @@ public class AgentTaskService {
     public AgentTask cancelTask(AgentTask task, String reason) {
         Instant now = Instant.now();
         int rows = taskRepository.cancelFromActive(
-                task.getId(), ACTIVE_STATES, truncate(reason, 2000), now);
+                task.getId(), ACTIVE_STATES, truncate(reason, 2000), now,
+                task.getGeneration());
         if (rows == 0) {
-            log.info("cancelTask CAS lost (id={}, currentState={})",
-                    task.getId(), task.getState());
-            return task;
+            throw new AgentTaskCasFailedException(task.getId(),
+                    "cancelTask CAS failed: state or generation mismatch");
         }
 
         auditService.record(AuditEntry.builder(task.getTenantId(),
@@ -276,7 +290,8 @@ public class AgentTaskService {
 
         Instant now = Instant.now();
         int rows = taskRepository.cancelFromActive(
-                taskId, ACTIVE_STATES, truncate(reason, 2000), now);
+                taskId, ACTIVE_STATES, truncate(reason, 2000), now,
+                task.getGeneration());
         if (rows > 0) {
             auditService.record(AuditEntry.builder(tenantId,
                             AuditAction.AGENT_TASK_CANCELLED, AuditResourceType.AGENT_TASK)
@@ -310,6 +325,48 @@ public class AgentTaskService {
     public void addTokenUsage(AgentTask task, int inputTokens,
                               int outputTokens) {
         taskRepository.addTokenUsage(task.getId(), inputTokens, outputTokens);
+    }
+
+    // ---- Ownership ----
+
+    @Transactional
+    public boolean claimOwnership(String taskId, String instanceId,
+                                   Instant leaseExpiry, int expectedGeneration) {
+        Instant now = Instant.now();
+        int rows = taskRepository.claimOwnership(taskId, instanceId, leaseExpiry, now,
+                expectedGeneration);
+        if (rows > 0) {
+            log.debug("Task {} claimed by instance {}", taskId, instanceId);
+            return true;
+        }
+        return false;
+    }
+
+    @Transactional
+    public boolean renewLease(String taskId, String instanceId, Instant newExpiry) {
+        Instant now = Instant.now();
+        int rows = taskRepository.renewLease(taskId, instanceId, newExpiry, now,
+                ACTIVE_STATES);
+        return rows > 0;
+    }
+
+    @Transactional(readOnly = true)
+    public List<AgentTask> findExpiredLeaseTasks(int limit) {
+        return taskRepository.findWithExpiredLease(ACTIVE_STATES, Instant.now(),
+                PageRequest.of(0, limit));
+    }
+
+    @Transactional
+    public boolean reclaimExpiredLease(String taskId, String instanceId,
+                                       Instant newExpiry, int expectedGeneration) {
+        Instant now = Instant.now();
+        int rows = taskRepository.reclaimExpiredLease(taskId, instanceId, newExpiry, now,
+                ACTIVE_STATES, expectedGeneration);
+        if (rows > 0) {
+            log.info("Reclaimed expired lease for task {} (new owner={})", taskId, instanceId);
+            return true;
+        }
+        return false;
     }
 
     // ---- Recovery ----
@@ -395,16 +452,20 @@ public class AgentTaskService {
             return 0;
         }
         int count = 0;
+        Instant now = Instant.now();
+        String truncatedReason = truncate(reason, 2000);
         for (AgentTask task : tasks) {
-            boolean transitioned = transitionState(
-                    task.getId(), task.getState(), TaskState.FAILED);
-            if (!transitioned) {
+            int rows = taskRepository.failWithError(
+                    task.getId(), task.getState(), truncatedReason, now,
+                    task.getGeneration());
+            if (rows == 0) {
                 continue;
             }
+            // Update in-memory state for audit/event (no save needed —
+            // failWithError atomically set all DB fields including generation).
             task.setState(TaskState.FAILED);
             task.setErrorDetail(reason);
-            task.setCompletedAt(Instant.now());
-            taskRepository.save(task);
+            task.setCompletedAt(now);
 
             auditService.record(AuditEntry.builder(task.getTenantId(),
                             AuditAction.AGENT_TASK_FAILED, AuditResourceType.AGENT_TASK)
@@ -444,6 +505,24 @@ public class AgentTaskService {
             publishStepEvent(saved, ownerId);
         }
         return saved;
+    }
+
+    // ---- Transcript recording ----
+
+    @Transactional
+    public AgentTaskTranscript recordTranscript(String taskId, String tenantId,
+                                                 int sequenceNumber,
+                                                 TranscriptEntryType entryType,
+                                                 String payload) {
+        AgentTaskTranscript entry = new AgentTaskTranscript(
+                taskId, tenantId, sequenceNumber, entryType, payload);
+        return transcriptRepository.save(entry);
+    }
+
+    @Transactional(readOnly = true)
+    public List<AgentTaskTranscript> getTranscript(String taskId, String tenantId) {
+        return transcriptRepository.findByTaskIdAndTenantIdOrderBySequenceNumberAsc(
+                taskId, tenantId);
     }
 
     // ---- Queries ----

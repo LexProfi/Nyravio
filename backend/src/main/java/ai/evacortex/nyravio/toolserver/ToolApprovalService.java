@@ -15,14 +15,21 @@
 package ai.evacortex.nyravio.toolserver;
 
 import java.time.Instant;
+import ai.evacortex.nyravio.agent.AgentTaskRepository;
+import ai.evacortex.nyravio.agent.TaskState;
 import ai.evacortex.nyravio.llm.ToolNameRouter;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -46,13 +53,15 @@ public class ToolApprovalService {
     private static final Logger log =
             LoggerFactory.getLogger(ToolApprovalService.class);
 
+    /** @deprecated use {@link ToolApprovalProperties#approvalTimeoutSeconds()} */
     static final long APPROVAL_TIMEOUT_SECONDS = 120;
-    private static final int MAX_PENDING_APPROVALS = 10_000;
 
     private final ToolTrustService trustService;
     private final DurableToolApprovals durable;
     private final PersonalToolRegistry personalRegistry;
     private final SharedToolPolicy sharedToolPolicy;
+    private final ToolApprovalProperties approvalProperties;
+    private final AgentTaskRepository agentTaskRepository;
 
     private final Map<String, PendingApproval> pending =
             new ConcurrentHashMap<>();
@@ -62,26 +71,122 @@ public class ToolApprovalService {
     public ToolApprovalService(ToolTrustService trustService,
                                DurableToolApprovals durable,
                                PersonalToolRegistry personalRegistry,
-                               SharedToolPolicy sharedToolPolicy) {
+                               SharedToolPolicy sharedToolPolicy,
+                               ToolApprovalProperties approvalProperties,
+                               AgentTaskRepository agentTaskRepository) {
         this.trustService = trustService;
         this.durable = durable;
         this.personalRegistry = personalRegistry;
         this.sharedToolPolicy = sharedToolPolicy;
+        this.approvalProperties = approvalProperties;
+        this.agentTaskRepository = agentTaskRepository;
+    }
+
+    public ToolApprovalService(ToolTrustService trustService,
+                               DurableToolApprovals durable,
+                               PersonalToolRegistry personalRegistry,
+                               SharedToolPolicy sharedToolPolicy) {
+        this(trustService, durable, personalRegistry, sharedToolPolicy, null, null);
     }
 
     public ToolApprovalService(ToolTrustService trustService,
                                DurableToolApprovals durable,
                                PersonalToolRegistry personalRegistry) {
-        this(trustService, durable, personalRegistry, null);
+        this(trustService, durable, personalRegistry, null, null, null);
     }
 
     public ToolApprovalService(ToolTrustService trustService,
                                DurableToolApprovals durable) {
-        this(trustService, durable, null, null);
+        this(trustService, durable, null, null, null, null);
     }
 
     public ToolApprovalService(ToolTrustService trustService) {
-        this(trustService, null, null, null);
+        this(trustService, null, null, null, null, null);
+    }
+
+    private long timeoutSeconds() {
+        return approvalProperties != null
+                ? approvalProperties.approvalTimeoutSeconds()
+                : APPROVAL_TIMEOUT_SECONDS;
+    }
+
+    private int maxPending() {
+        return approvalProperties != null
+                ? approvalProperties.maxPendingApprovals()
+                : 10_000;
+    }
+
+    /**
+     * MCP-01: On startup, rebuild the in-memory pending map from the
+     * durable store. Auto-cancel approvals whose agent task (identified
+     * by conversationId → threadId) is already in a terminal state.
+     */
+    @EventListener(ApplicationReadyEvent.class)
+    void rebuildFromDurableStore() {
+        if (durable == null) {
+            return;
+        }
+        try {
+            List<DurableToolApprovals.Row> rows = durable.findAllPending();
+            if (rows.isEmpty()) {
+                log.info("Approval startup rebuild: no pending approvals in durable store");
+                return;
+            }
+
+            // Collect conversation IDs to cross-reference terminal agent tasks
+            Set<String> conversationIds = rows.stream()
+                    .map(DurableToolApprovals.Row::conversation)
+                    .filter(c -> c != null && !c.isBlank())
+                    .collect(Collectors.toSet());
+            Set<String> terminalConversations = Set.of();
+            if (agentTaskRepository != null && !conversationIds.isEmpty()) {
+                terminalConversations = agentTaskRepository
+                        .findLatestByThreadIdIn(conversationIds).stream()
+                        .filter(t -> t.getState().isTerminal())
+                        .map(t -> t.getThreadId())
+                        .collect(Collectors.toSet());
+            }
+
+            int rebuilt = 0;
+            int cancelled = 0;
+            for (DurableToolApprovals.Row row : rows) {
+                // Auto-cancel approvals for terminal agent tasks
+                if (row.conversation() != null
+                        && terminalConversations.contains(row.conversation())) {
+                    durable.cancel(row.id());
+                    cancelled++;
+                    continue;
+                }
+
+                // Rebuild in-memory entry
+                CompletableFuture<ApprovalDecision> future = new CompletableFuture<>();
+                future.orTimeout(
+                        Math.max(1, java.time.Duration.between(
+                                Instant.now(), row.expires()).getSeconds()),
+                        TimeUnit.SECONDS)
+                        .whenComplete((decision, ex) -> {
+                            if (ex != null) {
+                                if (pending.remove(row.id()) != null) {
+                                    pendingCount.decrementAndGet();
+                                }
+                            }
+                        });
+
+                ApprovalRequest request = new ApprovalRequest(
+                        row.id(), row.conversation(), row.tenant(),
+                        row.user(), row.tool(), null, null, null,
+                        row.personal(), row.connectionFingerprint());
+                pending.put(row.id(), new PendingApproval(
+                        future, request, Instant.now()));
+                pendingCount.incrementAndGet();
+                rebuilt++;
+            }
+
+            log.info("Approval startup rebuild complete: {} rebuilt, {} auto-cancelled",
+                    rebuilt, cancelled);
+        } catch (Exception e) {
+            log.error("Failed to rebuild approvals from durable store on startup", e);
+        }
     }
 
     /**
@@ -93,12 +198,13 @@ public class ToolApprovalService {
     public PendingApprovalHandle requestApproval(
             ApprovalRequest request) {
 
+        int maxPending = maxPending();
         int count = pendingCount.incrementAndGet();
-        if (count > MAX_PENDING_APPROVALS) {
+        if (count > maxPending) {
             pendingCount.decrementAndGet();
             cleanupExpired();
             count = pendingCount.incrementAndGet();
-            if (count > MAX_PENDING_APPROVALS) {
+            if (count > maxPending) {
                 pendingCount.decrementAndGet();
                 throw new IllegalStateException(
                         "Too many pending approvals — please retry later");
@@ -110,7 +216,7 @@ public class ToolApprovalService {
                 new CompletableFuture<>();
 
         if (durable == null) {
-            future.orTimeout(APPROVAL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            future.orTimeout(timeoutSeconds(), TimeUnit.SECONDS)
                     .whenComplete((decision, ex) -> {
                         if (ex != null) {
                             if (pending.remove(approvalId) != null) {
@@ -134,7 +240,7 @@ public class ToolApprovalService {
         if (durable != null) {
             try {
                 durable.create(approvalId, enriched,
-                        Instant.now().plusSeconds(APPROVAL_TIMEOUT_SECONDS));
+                        Instant.now().plusSeconds(timeoutSeconds()));
             } catch (Exception e) {
                 pending.remove(approvalId);
                 pendingCount.decrementAndGet();
@@ -145,7 +251,7 @@ public class ToolApprovalService {
             // sees a resolved state, the in-memory slot would leak forever.
             // The orTimeout here ensures the future still completes and the
             // whenComplete handler reclaims the slot.
-            future.orTimeout(APPROVAL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            future.orTimeout(timeoutSeconds(), TimeUnit.SECONDS)
                     .whenComplete((decision, ex) -> {
                         if (ex != null) {
                             if (pending.remove(approvalId) != null) {
@@ -383,7 +489,7 @@ public class ToolApprovalService {
             // inserted just before a future durable.create() exception
             // handler could remove them.
             Instant durableCutoff = Instant.now().minusSeconds(
-                    APPROVAL_TIMEOUT_SECONDS + 60);
+                    timeoutSeconds() + 60);
             pending.entrySet().removeIf(entry -> {
                 PendingApproval approval = entry.getValue();
                 if (approval.createdAt().isBefore(durableCutoff)) {
@@ -398,7 +504,7 @@ public class ToolApprovalService {
             return;
         }
         Instant cutoff = Instant.now().minusSeconds(
-                APPROVAL_TIMEOUT_SECONDS + 30);
+                timeoutSeconds() + 30);
         pending.entrySet().removeIf(entry -> {
             PendingApproval approval = entry.getValue();
             if (approval.createdAt().isBefore(cutoff)) {

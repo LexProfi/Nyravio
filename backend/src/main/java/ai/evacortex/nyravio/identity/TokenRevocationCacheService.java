@@ -79,7 +79,12 @@ public class TokenRevocationCacheService {
             return true;
         }
         if (current.exhausted) {
-            return repository.existsByJti(jti);
+            try {
+                return repository.existsByJti(jti);
+            } catch (Exception ex) {
+                log.warn("Revocation DB fallback failed — assuming revoked (fail-closed)", ex);
+                return true;
+            }
         }
         return false;
     }
@@ -129,7 +134,8 @@ public class TokenRevocationCacheService {
                                     Set.copyOf(jtis), exhausted, Instant.now());
                         }
                     } catch (Exception ex) {
-                        log.warn("Failed to refresh revocation cache — using stale data", ex);
+                        log.warn("Failed to refresh revocation cache — marking exhausted (fail-closed)", ex);
+                        snapshot = new CacheSnapshot(current.jtis, true, Instant.EPOCH);
                     }
                 }
             } finally {

@@ -128,6 +128,31 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
                                   @Param("expectedEditCount") int expectedEditCount);
 
     /**
+     * Walks the ancestor chain from {@code headId} upward via
+     * {@code parent_message_id}, returning up to {@code maxDepth} messages
+     * ordered root-first (oldest ancestor → head).
+     *
+     * <p>Both PostgreSQL and H2 support {@code WITH RECURSIVE}.
+     */
+    @Query(value = """
+            WITH RECURSIVE ancestor_chain(id, depth) AS (
+                SELECT m.id, 0 FROM chat_messages m
+                WHERE m.id = :headId AND m.thread_id = :threadId
+                UNION ALL
+                SELECT p.id, ac.depth + 1
+                FROM chat_messages p
+                JOIN ancestor_chain ac ON p.id = ac.parent_message_id
+                WHERE p.thread_id = :threadId AND ac.depth < :maxDepth
+            )
+            SELECT cm.* FROM chat_messages cm
+            JOIN ancestor_chain ac ON cm.id = ac.id
+            ORDER BY ac.depth DESC
+            """, nativeQuery = true)
+    List<ChatMessage> findAncestorChain(@Param("threadId") String threadId,
+                                         @Param("headId") String headId,
+                                         @Param("maxDepth") int maxDepth);
+
+    /**
      * Cosine similarity search on message embeddings using pgvector.
      * Returns thread_id, similarity grouped by thread (best match per thread).
      * Only searches messages owned by the specified user via thread ownership.

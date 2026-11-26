@@ -241,6 +241,15 @@ public class PersonalToolServerService {
         server.setDescription(request.description() != null
                 ? request.description().strip() : null);
 
+        // MCP-02: Increment credential version when credentials change.
+        // This allows cross-instance MCP clients to detect stale connections.
+        boolean credentialChanged = request.authCredential() != null
+                && !request.authCredential().isBlank();
+        boolean strategyChanged = previousStrategy != request.authStrategy();
+        if (credentialChanged || strategyChanged) {
+            server.incrementCredentialVersion();
+        }
+
         try {
             // Flush before OAuth revocation so the DB row lock serializes
             // callback / refresh against this connection revision.

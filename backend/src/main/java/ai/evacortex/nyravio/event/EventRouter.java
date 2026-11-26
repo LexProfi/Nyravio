@@ -116,8 +116,27 @@ public class EventRouter {
         switch (result) {
             case ENQUEUED -> { /* queued for flush after replay completes */ }
             case ALREADY_LIVE -> emitToSink(entry, sse);
-            case OVERFLOW -> { /* dropped; gap event will be sent on transition */ }
+            case OVERFLOW -> {
+                // Send system.overflow and close — client will reconnect with Last-Event-ID
+                sendOverflowAndClose(entry);
+            }
         }
+    }
+
+    private void sendOverflowAndClose(ConnectionEntry entry) {
+        try {
+            ServerSentEvent<String> overflowEvent = ServerSentEvent.<String>builder()
+                    .event("system.overflow")
+                    .data("{\"reason\":\"pending_queue_overflow\"}")
+                    .build();
+            entry.sink().tryEmitNext(overflowEvent);
+            entry.sink().tryEmitComplete();
+        } catch (Exception e) {
+            log.debug("Error sending overflow event to {}: {}", entry.connectionId(), e.getMessage());
+        }
+        registry.unregister(entry.tenantId(), entry.connectionId());
+        log.warn("Connection {} overflow during replay — sent system.overflow and disconnected",
+                entry.connectionId());
     }
 
     void emitToSink(ConnectionEntry entry, ServerSentEvent<String> sse) {

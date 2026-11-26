@@ -135,7 +135,12 @@ public class AgentTaskOrchestrator {
                             case CONTENT_FILTER -> "content_filtered";
                             default -> "provider_execution_failed";
                         };
-                        taskService.failTask(task, code);
+                        try {
+                            taskService.failTask(task, code);
+                        } catch (AgentTaskCasFailedException e) {
+                            log.debug("failTask CAS lost for task {} (concurrent cancel?)",
+                                    task.getId());
+                        }
                         return Flux.just(
                                 new StreamEvent.AgentParentResolved(resolvedParent),
                                 new StreamEvent.TaskStateChange(
@@ -150,7 +155,12 @@ public class AgentTaskOrchestrator {
                     if (messageProducer.hasPersistenceFailure()) {
                         String failReason = "Incomplete transcript: intermediate "
                                 + "message persistence failed";
-                        taskService.failTask(task, failReason);
+                        try {
+                            taskService.failTask(task, failReason);
+                        } catch (AgentTaskCasFailedException e) {
+                            log.debug("failTask CAS lost for task {} (concurrent cancel?)",
+                                    task.getId());
+                        }
                         persistFailureMessage(messageProducer,
                                 stepCounter.get(), failReason);
                         long failDuration = Instant.now().toEpochMilli()
@@ -177,8 +187,13 @@ public class AgentTaskOrchestrator {
                 .doOnCancel(() -> {
                     flushRemainingMessages(messageProducer);
                     if (!task.getState().isTerminal()) {
-                        taskService.cancelTask(task,
-                                "Stream cancelled");
+                        try {
+                            taskService.cancelTask(task,
+                                    "Stream cancelled");
+                        } catch (AgentTaskCasFailedException e) {
+                            log.debug("cancelTask CAS lost for task {} "
+                                    + "(concurrent state change?)", task.getId());
+                        }
                         String reason =
                                 task.getCancellationReason() != null
                                         ? task.getCancellationReason()
@@ -194,7 +209,12 @@ public class AgentTaskOrchestrator {
                     String safeFailure = "Agent execution failed; inspect server-side diagnostics";
                     log.error("Agent task failed (id={})", task.getId());
                     flushRemainingMessages(messageProducer);
-                    taskService.failTask(task, safeFailure);
+                    try {
+                        taskService.failTask(task, safeFailure);
+                    } catch (AgentTaskCasFailedException e) {
+                        log.debug("failTask CAS lost for task {} (concurrent cancel?)",
+                                task.getId());
+                    }
                     persistFailureMessage(messageProducer,
                             stepCounter.get(), safeFailure);
                     long totalDuration = Instant.now().toEpochMilli()

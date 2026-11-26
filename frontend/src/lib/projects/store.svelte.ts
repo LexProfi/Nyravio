@@ -28,6 +28,7 @@ import type {
 	WorkspaceContext,
 	CorpusBinding
 } from './types.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 const CONTEXT_STORAGE_KEY = 'nyravio:workspace-context';
 
@@ -47,6 +48,9 @@ let boundCorpora: Corpus[] = $state([]);
 let isLoadingBoundCorpora: boolean = $state(false);
 let boundCorporaProjectId: string | null = $state(null);
 const membersCache: SvelteMap<string, ProjectMember[]> = new SvelteMap();
+
+// Plain counter (not $state) — staleness guard for in-flight operations.
+let generation = 0;
 
 function loadContextFromStorage(): WorkspaceContext {
 	try {
@@ -85,12 +89,13 @@ function getProjectName(projectId: string): string | null {
 async function loadProjects(): Promise<void> {
 	if (isLoadingProjects) return;
 	const guard = authService.createSessionGuard();
+	const gen = generation;
 	isLoadingProjects = true;
 	try {
 		const response = await api.get<PageResponse<ProjectSummary>>(
 			'/api/projects?page=0&size=50&sort=updatedAt,desc'
 		);
-		if (!guard.isValid()) return;
+		if (!guard.isValid() || gen !== generation) return;
 		projects = response.content;
 	} catch {
 		// non-fatal
@@ -103,6 +108,7 @@ async function loadProjects(): Promise<void> {
 
 async function createProject(payload: CreateProjectPayload): Promise<ProjectSummary> {
 	const guard = authService.createSessionGuard();
+	generation++;
 	isCreating = true;
 	try {
 		const project = await api.post<ProjectSummary>('/api/projects', payload);
@@ -119,6 +125,7 @@ async function createProject(payload: CreateProjectPayload): Promise<ProjectSumm
 
 async function updateProject(id: string, payload: UpdateProjectPayload): Promise<ProjectSummary> {
 	const guard = authService.createSessionGuard();
+	generation++;
 	const updated = await api.patch<ProjectSummary>(`/api/projects/${id}`, payload);
 	if (!guard.isValid()) return updated;
 	projects = projects.map((p) => (p.id === id ? updated : p));
@@ -130,6 +137,7 @@ async function updateProject(id: string, payload: UpdateProjectPayload): Promise
 
 async function archiveProject(id: string): Promise<ProjectSummary> {
 	const guard = authService.createSessionGuard();
+	generation++;
 	const archived = await api.post<ProjectSummary>(`/api/projects/${id}/archive`);
 	if (!guard.isValid()) return archived;
 	projects = projects.map((p) => (p.id === id ? archived : p));
@@ -141,6 +149,7 @@ async function archiveProject(id: string): Promise<ProjectSummary> {
 
 async function deleteProject(id: string): Promise<void> {
 	const guard = authService.createSessionGuard();
+	generation++;
 	await api.delete(`/api/projects/${id}`);
 	if (!guard.isValid()) return;
 	projects = projects.filter((p) => p.id !== id);
@@ -287,6 +296,7 @@ async function unbindCorpus(projectId: string, corpusId: string): Promise<boolea
 
 async function addMember(projectId: string, userId: string): Promise<ProjectMember> {
 	const guard = authService.createSessionGuard();
+	generation++;
 	const member = await api.post<ProjectMember>(`/api/projects/${projectId}/members`, { userId });
 	if (!guard.isValid()) return member;
 	const existing = membersCache.get(projectId) ?? [];
@@ -299,6 +309,7 @@ async function addMember(projectId: string, userId: string): Promise<ProjectMemb
 
 async function removeMember(projectId: string, userId: string): Promise<void> {
 	const guard = authService.createSessionGuard();
+	generation++;
 	await api.delete(`/api/projects/${projectId}/members/${userId}`);
 	if (!guard.isValid()) return;
 	const existing = membersCache.get(projectId) ?? [];
@@ -321,6 +332,7 @@ function getMembers(projectId: string): ProjectMember[] {
 }
 
 function clearOnLogout(): void {
+	generation++;
 	projects = [];
 	membersCache.clear();
 	projectThreads = [];
@@ -343,6 +355,8 @@ function clearOnLogout(): void {
 		// non-fatal
 	}
 }
+
+registerSessionStore(clearOnLogout);
 
 export const projectStore = {
 	get projects() {

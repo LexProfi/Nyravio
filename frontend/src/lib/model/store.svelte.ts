@@ -19,6 +19,7 @@ import { authService } from '#lib/auth/service.svelte.ts';
 import { notificationStore } from '#lib/notifications/store.svelte.ts';
 import type { UserPreferences } from '#lib/stores/preferences.svelte.ts';
 import type { ModelInfo, GroupingMode } from './types.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 const PINNED_KEY = 'nyravio:pinned-models';
 const GROUPING_KEY = 'nyravio:model-grouping';
@@ -85,6 +86,9 @@ let autoRoutingEnabled: boolean = $state(loadAutoRouting());
 let personalDefaultModelId: string | null = $state(loadPersonalDefault());
 let autoResolvedModelId: string | null = $state(null);
 
+// Plain counter (not $state) — staleness guard for in-flight operations.
+let generation = 0;
+
 function toModelInfo(r: ModelResponse): ModelInfo {
 	return {
 		id: r.id,
@@ -107,10 +111,11 @@ function toModelInfo(r: ModelResponse): ModelInfo {
 async function loadModels(): Promise<void> {
 	if (isLoading) return;
 	const guard = authService.createSessionGuard();
+	const gen = generation;
 	isLoading = true;
 	try {
 		const response = await api.get<ModelResponse[]>('/api/models');
-		if (!guard.isValid()) return;
+		if (!guard.isValid() || gen !== generation) return;
 		models = response.map(toModelInfo);
 		// Clean stale pins that reference models no longer in the list
 		const validIds = new Set(models.map((m) => m.id));
@@ -262,6 +267,7 @@ function setGroupingMode(mode: GroupingMode): void {
 }
 
 function clearOnLogout(): void {
+	generation++;
 	models = [];
 	selectedModelId = null;
 	isLoading = false;
@@ -302,6 +308,8 @@ function getDisplayLabel(): string {
 	if (def) return def.displayName;
 	return 'Select model';
 }
+
+registerSessionStore(clearOnLogout);
 
 export const modelStore = {
 	get models() {

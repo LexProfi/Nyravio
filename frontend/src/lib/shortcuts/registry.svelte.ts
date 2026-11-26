@@ -15,6 +15,7 @@
 
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { ShortcutDefinition, ShortcutContext, KeyCombo } from './types.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 /** System-reserved key combos that cannot be rebound (browser-level shortcuts). */
 const SYSTEM_RESERVED: readonly string[] = [
@@ -307,3 +308,5 @@ export const shortcutStore = {
 		activeContext = 'global';
 	}
 };
+
+registerSessionStore(shortcutStore.clearOnLogout);

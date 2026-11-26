@@ -144,6 +144,12 @@ public class UserAdminService {
             throw new ConflictException("User is already enabled");
         }
 
+        // Revoke any sessions that may exist from before the account was disabled,
+        // and increment the security epoch to invalidate any cached tokens.
+        sessionService.revokeAllForUser(userId, tenantId);
+        userRepository.incrementSecurityEpoch(userId);
+        evictEpochCacheAfterCommit(userId);
+
         user.setEnabled(true);
         userRepository.save(user);
 

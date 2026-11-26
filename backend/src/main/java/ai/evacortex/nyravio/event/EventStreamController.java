@@ -17,7 +17,10 @@ package ai.evacortex.nyravio.event;
 import ai.evacortex.nyravio.identity.TokenClaims;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -27,8 +30,8 @@ import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
+import tools.jackson.databind.ObjectMapper;
 
 @RestController
 public class EventStreamController {
@@ -40,15 +43,18 @@ public class EventStreamController {
     private final EventPublisher publisher;
     private final EventRouter router;
     private final RealtimeEventProperties properties;
+    private final ObjectMapper objectMapper;
 
     public EventStreamController(ConnectionRegistry registry,
                                  EventPublisher publisher,
                                  EventRouter router,
-                                 RealtimeEventProperties properties) {
+                                 RealtimeEventProperties properties,
+                                 ObjectMapper objectMapper) {
         this.registry = registry;
         this.publisher = publisher;
         this.router = router;
         this.properties = properties;
+        this.objectMapper = objectMapper;
     }
 
     @GetMapping(value = "/api/events/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -59,6 +65,10 @@ public class EventStreamController {
         }
 
         if (!properties.enabled()) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+        }
+
+        if (registry.isShuttingDown()) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
         }
 
@@ -81,6 +91,7 @@ public class EventStreamController {
 
         String lastEventId = request.getHeader(LAST_EVENT_ID_HEADER);
         if (lastEventId != null && !lastEventId.isBlank()) {
+            entry.beginReplay();
             publisher.replay(claims.tenantId(), lastEventId.trim(), entry);
         }
 
@@ -89,17 +100,17 @@ public class EventStreamController {
             publisher.sendGapEvent(entry);
         }
 
-        // Use a separate signal to stop heartbeats instead of sinkFlux.then()
-        // which would create an extra subscription on the multicast sink.
         Sinks.Empty<Void> termination = Sinks.empty();
         Flux<ServerSentEvent<String>> sinkFlux = sink.asFlux()
                 .doOnComplete(() -> termination.tryEmitEmpty())
                 .doOnCancel(() -> termination.tryEmitEmpty());
 
+        // REALTIME-06: Heartbeat carries monotonic sequence + timestamp
+        AtomicLong heartbeatSeq = new AtomicLong(0);
         Flux<ServerSentEvent<String>> heartbeat = Flux.interval(
                         Duration.ofSeconds(properties.heartbeatIntervalSeconds()),
                         Duration.ofSeconds(properties.heartbeatIntervalSeconds()))
-                .map(i -> ServerSentEvent.<String>builder().comment("heartbeat").build())
+                .map(i -> buildHeartbeat(heartbeatSeq.incrementAndGet()))
                 .takeUntilOther(termination.asMono());
 
         Flux<ServerSentEvent<String>> events = Flux.merge(sinkFlux, heartbeat)
@@ -111,6 +122,21 @@ public class EventStreamController {
         return ResponseEntity.ok()
                 .contentType(MediaType.TEXT_EVENT_STREAM)
                 .body(events);
+    }
+
+    private ServerSentEvent<String> buildHeartbeat(long seq) {
+        String data;
+        try {
+            data = objectMapper.writeValueAsString(Map.of(
+                    "seq", seq,
+                    "timestamp", Instant.now().toString()));
+        } catch (Exception e) {
+            data = "{\"seq\":" + seq + "}";
+        }
+        return ServerSentEvent.<String>builder()
+                .event("system.heartbeat")
+                .data(data)
+                .build();
     }
 
     private TokenClaims requireClaims(HttpServletRequest request) {

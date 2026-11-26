@@ -39,6 +39,15 @@ async function importStore() {
 	vi.doMock('../stream', () => ({
 		connectEventStream: connectMock
 	}));
+	vi.doMock('#lib/auth/service.svelte.ts', () => ({
+		authService: { isAuthenticated: true }
+	}));
+	vi.doMock('#lib/errors/store.svelte.ts', () => ({
+		errorStore: { setSessionExpired: vi.fn() }
+	}));
+	vi.doMock('#lib/session/registry.ts', () => ({
+		registerSessionStore: vi.fn()
+	}));
 	const mod = await import('../store.svelte');
 	return mod.eventStore;
 }

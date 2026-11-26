@@ -326,7 +326,7 @@ public class CorpusService {
             throw new ConflictException(
                     "File is already assigned to another collection");
         }
-        long docCount = fileUploadRepository.countByCorpusIdAndTenantId(corpusId, tenantId);
+        long docCount = fileUploadRepository.countByCorpusIdAndTenantIdForUpdate(corpusId, tenantId);
         if (docCount >= corpusProperties.maxDocumentsPerCorpus()) {
             throw new ConflictException(
                     "Document limit reached (" + corpusProperties.maxDocumentsPerCorpus()

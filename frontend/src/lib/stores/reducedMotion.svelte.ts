@@ -13,6 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { registerSessionStore } from '#lib/session/registry.ts';
+
 export type MotionPreference = 'auto' | 'reduce' | 'no-preference';
 
 const STORAGE_KEY = 'nyravio:reduced-motion';
@@ -76,6 +78,8 @@ function clearOnLogout(): void {
 	}
 	applyDataAttribute();
 }
+
+registerSessionStore(clearOnLogout);
 
 export const reducedMotionStore = {
 	get active() {

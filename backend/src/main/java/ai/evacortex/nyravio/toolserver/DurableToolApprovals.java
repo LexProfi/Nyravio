@@ -140,6 +140,22 @@ public class DurableToolApprovals {
         return resolved;
     }
 
+    /** Returns all pending approval rows (for startup rebuild). */
+    public List<Row> findAllPending() {
+        return jdbc.query(
+                "SELECT id,tenant_id,user_id,conversation_id,tool_name,personal,status,"
+                        + "expires_at,connection_fingerprint "
+                        + "FROM tool_approval_requests WHERE status='PENDING' "
+                        + "AND expires_at>?",
+                (rs, i) -> {
+                    java.sql.Timestamp ts = rs.getTimestamp(8);
+                    return new Row(rs.getString(1), rs.getString(2), rs.getString(3),
+                            rs.getString(4), rs.getString(5), rs.getBoolean(6),
+                            rs.getString(7), ts != null ? ts.toInstant() : Instant.EPOCH,
+                            rs.getString(9));
+                }, Timestamp.from(Instant.now()));
+    }
+
     public List<String> pendingForConversation(String conversationId) {
         return jdbc.queryForList("SELECT id FROM tool_approval_requests "
                         + "WHERE conversation_id=? AND status='PENDING'",

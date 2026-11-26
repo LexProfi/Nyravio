@@ -16,6 +16,7 @@
 import type { ChatMessage } from './types.ts';
 import { countTextMatches, countHtmlTextMatches, MIN_QUERY_LENGTH } from './highlight.ts';
 import { renderMarkdown } from './markdown.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 let isOpen = $state(false);
 let query = $state('');
@@ -60,6 +61,16 @@ function refreshMatches(messages: ChatMessage[]): void {
 		currentIndex = 0;
 	}
 }
+
+function clearOnLogout(): void {
+	isOpen = false;
+	query = '';
+	currentIndex = -1;
+	totalMatches = 0;
+	matchOffsets = [];
+}
+
+registerSessionStore(clearOnLogout);
 
 export const chatSearchStore = {
 	get isOpen(): boolean {
@@ -114,11 +125,5 @@ export const chatSearchStore = {
 		return matchOffsets[messageIndex];
 	},
 
-	clearOnLogout(): void {
-		isOpen = false;
-		query = '';
-		currentIndex = -1;
-		totalMatches = 0;
-		matchOffsets = [];
-	}
+	clearOnLogout
 };

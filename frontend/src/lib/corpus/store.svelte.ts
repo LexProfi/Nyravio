@@ -27,6 +27,7 @@ import type {
 import * as corpusApi from './api.ts';
 import { fetchFileUrl, fetchFileText } from '#lib/api/client.ts';
 import { authService } from '#lib/auth/service.svelte.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 let corpora: Corpus[] = $state([]);
 let currentCorpus: Corpus | null = $state(null);
@@ -87,8 +88,12 @@ let knowledgeSources: KnowledgeSource[] = $state([]);
 let isLoadingKnowledgeSources = $state(false);
 let knowledgeSourcesCacheKey = $state('');
 
+// Plain counter (not $state) — staleness guard for in-flight operations.
+let generation = 0;
+
 async function loadCorpora(page = 0) {
 	const guard = authService.createSessionGuard();
+	const gen = generation;
 	isLoading = true;
 	error = null;
 	try {
@@ -98,7 +103,7 @@ async function loadCorpora(page = 0) {
 			scope: scopeFilter || undefined,
 			search: corpusListSearchQuery || undefined
 		});
-		if (!guard.isValid()) return;
+		if (!guard.isValid() || gen !== generation) return;
 		corpora = result.content;
 		totalElements = result.totalElements;
 		totalPages = result.totalPages;
@@ -113,6 +118,7 @@ async function loadCorpora(page = 0) {
 
 async function loadPersonalCorpora(page = 0) {
 	const guard = authService.createSessionGuard();
+	const gen = generation;
 	isLoadingPersonal = true;
 	error = null;
 	try {
@@ -122,7 +128,7 @@ async function loadPersonalCorpora(page = 0) {
 			scope: 'USER_PRIVATE',
 			search: corpusListSearchQuery || undefined
 		});
-		if (!guard.isValid()) return;
+		if (!guard.isValid() || gen !== generation) return;
 		personalCorpora = result.content;
 		personalTotalElements = result.totalElements;
 		personalTotalPages = result.totalPages;
@@ -137,6 +143,7 @@ async function loadPersonalCorpora(page = 0) {
 
 async function loadOrgCorpora(page = 0) {
 	const guard = authService.createSessionGuard();
+	const gen = generation;
 	isLoadingOrg = true;
 	error = null;
 	try {
@@ -146,7 +153,7 @@ async function loadOrgCorpora(page = 0) {
 			scope: 'TENANT_SHARED',
 			search: corpusListSearchQuery || undefined
 		});
-		if (!guard.isValid()) return;
+		if (!guard.isValid() || gen !== generation) return;
 		orgCorpora = result.content;
 		orgTotalElements = result.totalElements;
 		orgTotalPages = result.totalPages;
@@ -161,6 +168,7 @@ async function loadOrgCorpora(page = 0) {
 
 async function createCorpus(req: CreateCorpusRequest): Promise<Corpus | null> {
 	const guard = authService.createSessionGuard();
+	generation++;
 	try {
 		const corpus = await corpusApi.createCorpus(req);
 		if (!guard.isValid()) return null;
@@ -176,6 +184,7 @@ async function createCorpus(req: CreateCorpusRequest): Promise<Corpus | null> {
 
 async function updateCorpus(id: string, req: UpdateCorpusRequest): Promise<Corpus | null> {
 	const guard = authService.createSessionGuard();
+	generation++;
 	try {
 		const corpus = await corpusApi.updateCorpus(id, req);
 		if (!guard.isValid()) return null;
@@ -193,6 +202,7 @@ async function updateCorpus(id: string, req: UpdateCorpusRequest): Promise<Corpu
 
 async function deleteCorpus(id: string): Promise<boolean> {
 	const guard = authService.createSessionGuard();
+	generation++;
 	try {
 		await corpusApi.deleteCorpus(id);
 		if (!guard.isValid()) return false;
@@ -214,6 +224,7 @@ async function deleteCorpus(id: string): Promise<boolean> {
 
 async function toggleEnabled(id: string, enabled: boolean): Promise<boolean> {
 	const guard = authService.createSessionGuard();
+	generation++;
 	try {
 		await corpusApi.toggleEnabled(id, enabled);
 		if (!guard.isValid()) return false;
@@ -235,11 +246,12 @@ async function toggleEnabled(id: string, enabled: boolean): Promise<boolean> {
 
 async function loadCorpusDetail(id: string) {
 	const guard = authService.createSessionGuard();
+	const gen = generation;
 	isLoading = true;
 	error = null;
 	try {
 		const corpus = await corpusApi.getCorpus(id);
-		if (!guard.isValid()) return;
+		if (!guard.isValid() || gen !== generation) return;
 		currentCorpus = corpus;
 	} catch {
 		if (!guard.isValid()) return;
@@ -252,6 +264,7 @@ async function loadCorpusDetail(id: string) {
 
 async function loadCorpusFiles(corpusId: string, page = 0) {
 	const guard = authService.createSessionGuard();
+	const gen = generation;
 	isLoadingFiles = true;
 	error = null;
 	try {
@@ -259,7 +272,7 @@ async function loadCorpusFiles(corpusId: string, page = 0) {
 			page,
 			size: pageSize
 		});
-		if (!guard.isValid()) return;
+		if (!guard.isValid() || gen !== generation) return;
 		corpusFiles = result.content;
 		fileTotalElements = result.totalElements;
 		fileTotalPages = result.totalPages;
@@ -297,6 +310,7 @@ function setSearch(query: string) {
 
 async function reingestFile(corpusId: string, fileId: string): Promise<boolean> {
 	const guard = authService.createSessionGuard();
+	generation++;
 	try {
 		await corpusApi.reingestFile(corpusId, fileId);
 		if (!guard.isValid()) return false;
@@ -310,6 +324,7 @@ async function reingestFile(corpusId: string, fileId: string): Promise<boolean> 
 
 async function deleteFile(corpusId: string, fileId: string): Promise<boolean> {
 	const guard = authService.createSessionGuard();
+	generation++;
 	try {
 		await corpusApi.deleteCorpusFile(corpusId, fileId);
 		if (!guard.isValid()) return false;
@@ -633,6 +648,7 @@ function clearKnowledgeSources() {
 }
 
 function clearOnLogout() {
+	generation++;
 	corpora = [];
 	currentCorpus = null;
 	corpusFiles = [];
@@ -665,6 +681,8 @@ function clearOnLogout() {
 	clearChunks();
 	clearKnowledgeSources();
 }
+
+registerSessionStore(clearOnLogout);
 
 export const corpusStore = {
 	get corpora() {

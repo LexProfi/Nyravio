@@ -80,7 +80,7 @@ class TokenRevocationCacheDeterministicRaceTest {
 
         IdentityProperties props = new IdentityProperties(
                 "secret", 900, 604_800, 12, 5, 15, 60, 300, 30, 5, 3,
-                10, 20, 8, 1024, 0, 10, 60, 0); // TTL=0 → always stale
+                10, 20, 8, 1024, 0, 10, 60, 0, 0); // TTL=0 → always stale
 
         TokenRevocationCacheService cache = new TokenRevocationCacheService(repo, props);
 
@@ -163,7 +163,7 @@ class TokenRevocationCacheDeterministicRaceTest {
 
         IdentityProperties props = new IdentityProperties(
                 "secret", 900, 604_800, 12, 5, 15, 60, 300, 30, 5, 3,
-                10, 20, 8, 1024, 0, 10, 60, 0); // TTL=0
+                10, 20, 8, 1024, 0, 10, 60, 0, 0); // TTL=0
 
         TokenRevocationCacheService cache = new TokenRevocationCacheService(repo, props);
 
@@ -224,7 +224,7 @@ class TokenRevocationCacheDeterministicRaceTest {
 
         IdentityProperties props = new IdentityProperties(
                 "secret", 900, 604_800, 12, 5, 15, 60, 300, 30, 5, 3,
-                10, 20, 8, 1024, 0, 10, 60, 0); // TTL=0
+                10, 20, 8, 1024, 0, 10, 60, 0, 0); // TTL=0
 
         TokenRevocationCacheService cache = new TokenRevocationCacheService(repo, props);
 

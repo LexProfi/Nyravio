@@ -59,8 +59,9 @@ class EventStreamControllerTest {
     @BeforeEach
     void setUp() {
         RealtimeEventProperties props = new RealtimeEventProperties(
-                true, 5, 50, 60, 100, 10, 100, 500);
-        controller = new EventStreamController(registry, publisher, router, props);
+                true, 5, 50, 60, 100, 10, 100, 500, false);
+        controller = new EventStreamController(registry, publisher, router, props,
+                tools.jackson.databind.json.JsonMapper.builder().build());
         request = new MockHttpServletRequest();
     }
 
@@ -93,9 +94,10 @@ class EventStreamControllerTest {
         @Test
         void returnsServiceUnavailableWhenDisabled() {
             RealtimeEventProperties disabledProps = new RealtimeEventProperties(
-                    false, 5, 50, 60, 100, 10, 100, 500);
+                    false, 5, 50, 60, 100, 10, 100, 500, false);
             EventStreamController disabledController =
-                    new EventStreamController(registry, publisher, router, disabledProps);
+                    new EventStreamController(registry, publisher, router, disabledProps,
+                            tools.jackson.databind.json.JsonMapper.builder().build());
 
             authenticateRequest();
             ResponseEntity<Flux<ServerSentEvent<String>>> result = disabledController.stream(request);

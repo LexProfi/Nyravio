@@ -15,12 +15,14 @@
 package ai.evacortex.nyravio.upload;
 
 import ai.evacortex.nyravio.corpus.FileIngestionStatus;
+import jakarta.persistence.LockModeType;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -51,6 +53,13 @@ public interface FileUploadRepository extends JpaRepository<FileUpload, String> 
             @Param("tenantId") String tenantId);
 
     long countByCorpusIdAndTenantId(String corpusId, String tenantId);
+
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("SELECT COUNT(f) FROM FileUpload f "
+            + "WHERE f.corpusId = :corpusId AND f.tenantId = :tenantId")
+    long countByCorpusIdAndTenantIdForUpdate(
+            @Param("corpusId") String corpusId,
+            @Param("tenantId") String tenantId);
 
     @Query("SELECT f.corpusId, COALESCE(SUM(f.fileSize), 0) FROM FileUpload f "
             + "WHERE f.corpusId IN :corpusIds AND f.tenantId = :tenantId "

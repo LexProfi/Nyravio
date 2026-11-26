@@ -26,6 +26,7 @@ import type {
 	MemoryImportResponse
 } from './types.ts';
 import * as memoryApi from './api.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 let facts: MemoryFact[] = $state([]);
 let stats: MemoryStats | null = $state(null);
@@ -41,8 +42,12 @@ let categoryFilter = $state('');
 let sortOption: SortOption = $state('createdAt,desc');
 const selectedIds = new SvelteSet<string>();
 
+// Plain counter (not $state) — staleness guard for in-flight operations.
+let generation = 0;
+
 async function loadFacts(page = 0) {
 	const guard = authService.createSessionGuard();
+	const gen = generation;
 	isLoading = true;
 	error = null;
 	try {
@@ -53,7 +58,7 @@ async function loadFacts(page = 0) {
 			category: categoryFilter || undefined,
 			sort: sortOption
 		});
-		if (!guard.isValid()) return;
+		if (!guard.isValid() || gen !== generation) return;
 		facts = result.content;
 		totalElements = result.totalElements;
 		totalPages = result.totalPages;
@@ -68,10 +73,11 @@ async function loadFacts(page = 0) {
 
 async function loadStats() {
 	const guard = authService.createSessionGuard();
+	const gen = generation;
 	isLoadingStats = true;
 	try {
 		const result = await memoryApi.getStats();
-		if (!guard.isValid()) return;
+		if (!guard.isValid() || gen !== generation) return;
 		stats = result;
 	} catch {
 		// stats are supplementary, don't block UX
@@ -82,6 +88,7 @@ async function loadStats() {
 
 async function createFact(req: CreateMemoryFactRequest): Promise<MemoryFact | null> {
 	const guard = authService.createSessionGuard();
+	generation++;
 	try {
 		const fact = await memoryApi.createFact(req);
 		if (!guard.isValid()) return null;
@@ -95,6 +102,7 @@ async function createFact(req: CreateMemoryFactRequest): Promise<MemoryFact | nu
 
 async function updateFact(id: string, req: UpdateMemoryFactRequest): Promise<MemoryFact | null> {
 	const guard = authService.createSessionGuard();
+	generation++;
 	try {
 		const fact = await memoryApi.updateFact(id, req);
 		if (!guard.isValid()) return null;
@@ -111,6 +119,7 @@ async function updateFact(id: string, req: UpdateMemoryFactRequest): Promise<Mem
 
 async function deleteFact(id: string): Promise<void> {
 	const guard = authService.createSessionGuard();
+	generation++;
 	try {
 		await memoryApi.deleteFact(id);
 		if (!guard.isValid()) return;
@@ -126,6 +135,7 @@ async function deleteFact(id: string): Promise<void> {
 async function batchDelete(): Promise<number> {
 	if (selectedIds.size === 0) return 0;
 	const guard = authService.createSessionGuard();
+	generation++;
 	try {
 		const ids = [...selectedIds];
 		const result = await memoryApi.batchForget(ids);
@@ -151,6 +161,7 @@ async function exportMemories(): Promise<MemoryExportResponse> {
 
 async function importMemories(req: MemoryImportRequest): Promise<MemoryImportResponse> {
 	const guard = authService.createSessionGuard();
+	generation++;
 	try {
 		const result = await memoryApi.importFacts(req);
 		if (!guard.isValid()) return result;
@@ -193,6 +204,7 @@ function clearSelection() {
 }
 
 function clearOnLogout() {
+	generation++;
 	facts = [];
 	stats = null;
 	isLoading = false;
@@ -206,6 +218,8 @@ function clearOnLogout() {
 	sortOption = 'createdAt,desc';
 	selectedIds.clear();
 }
+
+registerSessionStore(clearOnLogout);
 
 export const memoryStore = {
 	get facts() {

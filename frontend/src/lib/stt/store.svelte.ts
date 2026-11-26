@@ -20,6 +20,7 @@ import {
 	type RecorderHandle
 } from './recorder.ts';
 import { transcribe } from './api.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 export type SttState = 'idle' | 'listening' | 'processing' | 'error';
 
@@ -252,6 +253,8 @@ function clearOnLogout(): void {
 	cancel();
 	onTranscriptCallback = null;
 }
+
+registerSessionStore(clearOnLogout);
 
 export const sttStore = {
 	get state() {

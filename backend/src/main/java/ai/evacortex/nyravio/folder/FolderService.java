@@ -43,15 +43,18 @@ public class FolderService {
     private static final int MAX_META_JSON_LENGTH = 16_384;
 
     private final FolderRepository folderRepository;
+    private final FolderMemberRepository memberRepository;
     private final AuditService auditService;
     private final FolderProperties properties;
     private final ObjectMapper objectMapper;
 
     public FolderService(FolderRepository folderRepository,
+                         FolderMemberRepository memberRepository,
                          AuditService auditService,
                          FolderProperties properties,
                          ObjectMapper objectMapper) {
         this.folderRepository = folderRepository;
+        this.memberRepository = memberRepository;
         this.auditService = auditService;
         this.properties = properties;
         this.objectMapper = objectMapper;
@@ -98,12 +101,18 @@ public class FolderService {
 
     @Transactional(readOnly = true)
     public Folder getFolder(String id, String tenantId, String ownerId) {
-        return requireFolder(id, tenantId, ownerId);
+        Folder folder = requireFolder(id, tenantId, ownerId);
+        folder.setItems(serializeMembersToItemsJson(folder.getId()));
+        return folder;
     }
 
     @Transactional(readOnly = true)
     public List<Folder> listFolders(String tenantId, String ownerId) {
-        return folderRepository.findAllByTenantIdAndOwnerId(tenantId, ownerId);
+        List<Folder> folders = folderRepository.findAllByTenantIdAndOwnerId(tenantId, ownerId);
+        for (Folder folder : folders) {
+            folder.setItems(serializeMembersToItemsJson(folder.getId()));
+        }
+        return folders;
     }
 
     @Transactional
@@ -112,19 +121,7 @@ public class FolderService {
                                boolean moveToRoot,
                                Integer position, Boolean expanded,
                                String items, String data, String meta) {
-        // When items are being modified, acquire pessimistic lock on all user
-        // folders to prevent races with concurrent addItem/removeItem (FOLDER-01).
-        Folder folder;
-        if (items != null) {
-            List<Folder> allFolders = folderRepository
-                    .findAllByTenantIdAndOwnerIdForUpdate(tenantId, ownerId);
-            folder = allFolders.stream()
-                    .filter(f -> f.getId().equals(id) && f.getOwnerId().equals(ownerId))
-                    .findFirst()
-                    .orElseThrow(FolderNotFoundException::new);
-        } else {
-            folder = requireFolder(id, tenantId, ownerId);
-        }
+        Folder folder = requireFolder(id, tenantId, ownerId);
 
         if (name != null && !name.isBlank()) {
             folder.setName(name);
@@ -144,14 +141,13 @@ public class FolderService {
         }
         if (items != null) {
             validateJsonField(items, "items", MAX_ITEMS_JSON_LENGTH);
-            // Deduplicate items to prevent duplicates from bypassing addItem
-            // protocol (FOLDER-02).
-            List<FolderItem> parsedItems = deduplicateItems(parseItems(items));
+            List<FolderItem> parsedItems = parseItems(items);
             if (parsedItems.size() > properties.maxItemsPerFolder()) {
                 throw new FolderLimitExceededException(
                         "items per folder", properties.maxItemsPerFolder());
             }
-            folder.setItems(serializeItems(parsedItems));
+            syncFolderMembers(folder.getId(), tenantId, parsedItems);
+            folder.setItems(serializeMembersToItemsJson(folder.getId()));
         }
         if (data != null) {
             validateJsonField(data, "data", MAX_DATA_JSON_LENGTH);
@@ -195,48 +191,26 @@ public class FolderService {
     @Transactional
     public Folder addItem(String folderId, String tenantId, String ownerId,
                           String itemType, String itemId) {
-        // Acquire pessimistic write locks on ALL user folders to prevent
-        // concurrent addItem calls from placing the same item in two folders.
-        List<Folder> allFolders = folderRepository
-                .findAllByTenantIdAndOwnerIdForUpdate(tenantId, ownerId);
+        Folder folder = requireFolder(folderId, tenantId, ownerId);
 
-        Folder folder = allFolders.stream()
-                .filter(f -> f.getId().equals(folderId))
-                .findFirst()
-                .orElseThrow(FolderNotFoundException::new);
-
-        List<FolderItem> currentItems = parseItems(folder.getItems());
-
-        boolean alreadyPresent = currentItems.stream()
-                .anyMatch(i -> i.type().equals(itemType) && i.id().equals(itemId));
-        if (alreadyPresent) {
+        // Idempotent: item already in this folder
+        if (memberRepository.findByFolderIdAndItemId(folderId, itemId).isPresent()) {
+            folder.setItems(serializeMembersToItemsJson(folderId));
             return folder;
         }
 
-        if (currentItems.size() >= properties.maxItemsPerFolder()) {
+        long count = memberRepository.countByFolderId(folderId);
+        if (count >= properties.maxItemsPerFolder()) {
             throw new FolderLimitExceededException(
                     "items per folder", properties.maxItemsPerFolder());
         }
 
-        // Remove item from any other folder. An item can only exist in one
-        // folder at a time, so break after the first match.
-        for (Folder other : allFolders) {
-            if (other.getId().equals(folderId)) {
-                continue;
-            }
-            List<FolderItem> otherItems = parseItems(other.getItems());
-            boolean removed = otherItems.removeIf(
-                    i -> i.type().equals(itemType) && i.id().equals(itemId));
-            if (removed) {
-                other.setItems(serializeItems(otherItems));
-                folderRepository.save(other);
-                break;
-            }
-        }
+        // Remove from any other folder — single-parent rule (FOLDER-02).
+        // DB UNIQUE(item_id, tenant_id) is the authoritative constraint.
+        memberRepository.deleteByItemIdAndTenantId(itemId, tenantId);
 
-        currentItems.add(new FolderItem(itemType, itemId));
-        folder.setItems(serializeItems(currentItems));
-        folderRepository.save(folder);
+        memberRepository.save(new FolderMember(folderId, itemId, itemType, tenantId));
+        folder.setItems(serializeMembersToItemsJson(folderId));
 
         log.info("Item added to folder: folderId={}, itemType={}, itemId={}",
                 folderId, sanitizeForLog(itemType), sanitizeForLog(itemId));
@@ -254,21 +228,12 @@ public class FolderService {
     @Transactional
     public Folder removeItem(String folderId, String tenantId, String ownerId,
                              String itemType, String itemId) {
-        // Acquire pessimistic lock to prevent races with concurrent addItem
-        // that might be moving the same item between folders (FOLDER-01).
-        List<Folder> allFolders = folderRepository
-                .findAllByTenantIdAndOwnerIdForUpdate(tenantId, ownerId);
-        Folder folder = allFolders.stream()
-                .filter(f -> f.getId().equals(folderId) && f.getOwnerId().equals(ownerId))
-                .findFirst()
-                .orElseThrow(FolderNotFoundException::new);
-        List<FolderItem> currentItems = parseItems(folder.getItems());
+        Folder folder = requireFolder(folderId, tenantId, ownerId);
 
-        boolean removed = currentItems.removeIf(
-                i -> i.type().equals(itemType) && i.id().equals(itemId));
-        if (removed) {
-            folder.setItems(serializeItems(currentItems));
-            folderRepository.save(folder);
+        int deleted = memberRepository.deleteByFolderIdAndItemIdAndItemType(
+                folderId, itemId, itemType);
+        if (deleted > 0) {
+            folder.setItems(serializeMembersToItemsJson(folderId));
             log.info("Item removed from folder: folderId={}, itemType={}, itemId={}",
                     folderId, sanitizeForLog(itemType), sanitizeForLog(itemId));
             auditService.record(AuditEntry.builder(
@@ -419,6 +384,25 @@ public class FolderService {
         throw new FolderNotFoundException();
     }
 
+    private String serializeMembersToItemsJson(String folderId) {
+        List<FolderMember> members =
+                memberRepository.findAllByFolderIdOrderByAddedAtAsc(folderId);
+        List<FolderItem> items = members.stream()
+                .map(m -> new FolderItem(m.getItemType(), m.getItemId()))
+                .toList();
+        return serializeItems(items);
+    }
+
+    private void syncFolderMembers(String folderId, String tenantId,
+                                   List<FolderItem> desiredItems) {
+        memberRepository.deleteAllByFolderId(folderId);
+        for (FolderItem item : desiredItems) {
+            memberRepository.deleteByItemIdAndTenantId(item.id(), tenantId);
+            memberRepository.save(
+                    new FolderMember(folderId, item.id(), item.type(), tenantId));
+        }
+    }
+
     List<FolderItem> parseItems(String itemsJson) {
         if (itemsJson == null || itemsJson.isBlank()) {
             return new ArrayList<>();
@@ -438,26 +422,6 @@ public class FolderService {
         } catch (Exception e) {
             log.warn("Failed to serialize folder items: {}", e.getMessage());
             return "[]";
-        }
-    }
-
-    private List<FolderItem> deduplicateItems(List<FolderItem> items) {
-        var seen = new java.util.LinkedHashSet<String>();
-        List<FolderItem> deduped = new ArrayList<>();
-        for (FolderItem item : items) {
-            String key = item.type() + ":" + item.id();
-            if (seen.add(key)) {
-                deduped.add(item);
-            }
-        }
-        return deduped;
-    }
-
-    private void validateItemCount(String itemsJson) {
-        List<FolderItem> items = parseItems(itemsJson);
-        if (items.size() > properties.maxItemsPerFolder()) {
-            throw new FolderLimitExceededException(
-                    "items per folder", properties.maxItemsPerFolder());
         }
     }
 

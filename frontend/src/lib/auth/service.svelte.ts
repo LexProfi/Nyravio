@@ -16,6 +16,7 @@
 import { api, configureAuth, fetchBlobUrl } from '../api/client';
 import { HttpError, type LoginResponse, type LoginResult, isMfaChallenge } from '../api/types';
 import { errorStore } from '#lib/errors/store.svelte.ts';
+import { clearAllStores } from '#lib/session/registry.ts';
 
 const REFRESH_TOKEN_KEY = 'nyravio_rt';
 const TRUSTED_DEVICE_KEY = 'nyravio_tdt';
@@ -160,6 +161,7 @@ function clearSession(): void {
 		clearTimeout(refreshTimer);
 		refreshTimer = null;
 	}
+	clearAllStores();
 }
 
 async function login(email: string, password: string): Promise<LoginResult> {

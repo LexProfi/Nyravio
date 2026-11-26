@@ -17,6 +17,7 @@ import { api } from '#lib/api/client.ts';
 import { HttpError } from '#lib/api/types.ts';
 import { authService } from '#lib/auth/service.svelte.ts';
 import { errorStore } from '#lib/errors/store.svelte.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 export type Verbosity = 'CONCISE' | 'BALANCED' | 'DETAILED';
 export type Formality = 'CASUAL' | 'NEUTRAL' | 'FORMAL';
@@ -367,6 +368,8 @@ function clearOnLogout(): void {
 	lastSavedAt = null;
 	loaded = false;
 }
+
+registerSessionStore(clearOnLogout);
 
 export const preferencesStore = {
 	get preferences() {

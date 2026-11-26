@@ -140,7 +140,7 @@ class VectorSearchServiceTest {
                 .thenReturn(Optional.of(corpus));
 
         when(vectorIndex.findSimilar(
-                eq(TENANT_ID), eq(List.of("corpus-1")), eq(queryVec), eq(10)))
+                eq(TENANT_ID), eq(List.of("corpus-1")), eq(queryVec), eq(11)))
                 .thenReturn(List.of(
                         new VectorSearchResult("chunk-1", "file-1", "corpus-1",
                                 0, "relevant text", 0.85)));
@@ -166,7 +166,7 @@ class VectorSearchServiceTest {
 
         // VectorIndex returns both high and low similarity results
         when(vectorIndex.findSimilar(
-                eq(TENANT_ID), eq(List.of("corpus-1")), eq(queryVec), eq(10)))
+                eq(TENANT_ID), eq(List.of("corpus-1")), eq(queryVec), eq(11)))
                 .thenReturn(List.of(
                         new VectorSearchResult("c1", "f1", "corpus-1", 0, "good", 0.8),
                         new VectorSearchResult("c2", "f1", "corpus-1", 1, "bad", 0.1)));
@@ -205,13 +205,13 @@ class VectorSearchServiceTest {
         when(corpusRepository.findByIdAndTenantId("corpus-1", TENANT_ID))
                 .thenReturn(Optional.of(corpus));
         when(vectorIndex.findSimilar(
-                eq(TENANT_ID), eq(List.of("corpus-1")), eq(queryVec), eq(50)))
+                eq(TENANT_ID), eq(List.of("corpus-1")), eq(queryVec), eq(51)))
                 .thenReturn(List.of());
 
         service.search(TENANT_ID, USER_ID, "test query", "corpus-1", 100);
 
         verify(vectorIndex).findSimilar(
-                eq(TENANT_ID), eq(List.of("corpus-1")), eq(queryVec), eq(50));
+                eq(TENANT_ID), eq(List.of("corpus-1")), eq(queryVec), eq(51));
     }
 
     // --- Project scope ---

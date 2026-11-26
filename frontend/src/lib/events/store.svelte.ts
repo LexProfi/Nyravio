@@ -14,10 +14,12 @@
  */
 
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { toast } from 'svelte-sonner';
 import { connectEventStream } from './stream.ts';
 import type { RealtimeEvent, EventHandler, ConnectionState } from './types.ts';
 import type { StreamHandlers } from './stream.ts';
+import { errorStore } from '#lib/errors/store.svelte.ts';
+import { authService } from '#lib/auth/service.svelte.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 const INITIAL_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 30_000;
@@ -153,9 +155,9 @@ function attemptConnect(attempt: number): void {
 				abortController.abort();
 			}
 			connectionState = 'disconnected';
-			toast.error('Session ended', {
-				description: 'Your session was revoked. Please sign in again.'
-			});
+			const returnUrl =
+				typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
+			errorStore.setSessionExpired(returnUrl);
 			dispatch({
 				id: -1,
 				type: 'system.session_revoked',
@@ -168,6 +170,9 @@ function attemptConnect(attempt: number): void {
 			if (stopped) return;
 			if (reason === 'unauthorized') {
 				connectionState = 'disconnected';
+				const returnUrl =
+					typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
+				errorStore.setSessionExpired(returnUrl);
 				return;
 			}
 			scheduleReconnect(attempt + 1, false);
@@ -187,6 +192,7 @@ function attemptConnect(attempt: number): void {
 
 function connect(): void {
 	if (connectionState !== 'disconnected') return;
+	if (!authService.isAuthenticated) return;
 	stopped = false;
 	attemptConnect(0);
 }
@@ -207,6 +213,8 @@ function clearOnLogout(): void {
 	lastEventId = null;
 	listeners.clear();
 }
+
+registerSessionStore(clearOnLogout);
 
 export const eventStore = {
 	get connectionState(): ConnectionState {

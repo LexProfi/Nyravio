@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.tool;
 
 import ai.evacortex.nyravio.corpus.KnowledgeRetrievalProperties;
+import ai.evacortex.nyravio.corpus.VectorSearchResponse;
 import ai.evacortex.nyravio.corpus.VectorSearchResult;
 import ai.evacortex.nyravio.corpus.VectorSearchService;
 import ai.evacortex.nyravio.llm.AccumulatedToolCall;
@@ -125,11 +126,12 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
             String collectionId = collectionNode != null && !collectionNode.isNull()
                     ? collectionNode.asString() : null;
 
-            List<VectorSearchResult> results = vectorSearchService.search(
+            VectorSearchResponse searchResponse = vectorSearchService.searchWithMeta(
                     context.tenantId(), context.userId(),
                     context.projectId(),
                     query, collectionId, retrievalProperties.topCount());
 
+            List<VectorSearchResult> results = searchResponse.results();
             if (results.isEmpty()) {
                 return CompletableFuture.completedFuture(
                         new ToolCallResult.Success(
@@ -137,7 +139,7 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
                                 "No relevant knowledge found for the query."));
             }
 
-            String formatted = formatResults(results);
+            String formatted = formatResults(results, searchResponse.truncated());
             return CompletableFuture.completedFuture(
                     new ToolCallResult.Success(
                             call.toolCallId(), call.name(), formatted));
@@ -151,9 +153,13 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
         }
     }
 
-    private String formatResults(List<VectorSearchResult> results) {
+    private String formatResults(List<VectorSearchResult> results, boolean truncated) {
         StringBuilder sb = new StringBuilder();
-        sb.append("Found ").append(results.size()).append(" relevant knowledge chunk(s):\n\n");
+        sb.append("Found ").append(results.size()).append(" relevant knowledge chunk(s)");
+        if (truncated) {
+            sb.append(" (results truncated — more may be available)");
+        }
+        sb.append(":\n\n");
 
         String template = retrievalProperties.attributionTemplate();
         for (int i = 0; i < results.size(); i++) {

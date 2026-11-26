@@ -25,7 +25,8 @@ public record RealtimeEventProperties(
         int connectionOutputBufferSize,
         int maxConnectionsPerUser,
         int maxConnectionsPerTenant,
-        int maxDroppedEventsBeforeDisconnect) {
+        int maxDroppedEventsBeforeDisconnect,
+        boolean crossInstanceDelivery) {
 
     static final boolean DEFAULT_ENABLED = true;
     static final int DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 30;

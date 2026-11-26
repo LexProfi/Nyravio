@@ -41,6 +41,7 @@ import type {
 	UsageInfo,
 	TaskStepInfo
 } from './types.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 let threads: ThreadSummary[] = $state([]);
 let activeThreadId: string | null = $state(null);
@@ -1367,6 +1368,8 @@ async function cancelAgentTask(): Promise<void> {
 		// best-effort — task may have already completed
 	}
 }
+
+registerSessionStore(clearOnLogout);
 
 export const chatStore = {
 	get threads() {

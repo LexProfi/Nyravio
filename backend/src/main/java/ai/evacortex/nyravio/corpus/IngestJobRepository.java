@@ -107,4 +107,15 @@ public interface IngestJobRepository extends JpaRepository<IngestJob, String> {
     int retryIfInProgress(@Param("id") String id,
                           @Param("gen") int generation,
                           @Param("nextRetry") Instant nextRetryAt);
+
+    /** JOBS-01: Update checkpoint progress for resumable ingestion. */
+    @Modifying
+    @Transactional
+    @Query("UPDATE IngestJob i SET i.checkpointCursor = :cursor, "
+            + "i.chunksProcessed = :processed "
+            + "WHERE i.id = :id AND i.generation = :gen AND i.status = 'IN_PROGRESS'")
+    int updateCheckpoint(@Param("id") String id,
+                         @Param("gen") int generation,
+                         @Param("cursor") String cursor,
+                         @Param("processed") int processed);
 }

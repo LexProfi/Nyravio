@@ -90,6 +90,15 @@ public class AgentTask {
     @Column(name = "error_detail", columnDefinition = "TEXT")
     private String errorDetail;
 
+    @Column(name = "generation", nullable = false)
+    private int generation;
+
+    @Column(name = "owner_instance_id")
+    private String ownerInstanceId;
+
+    @Column(name = "lease_expires_at")
+    private Instant leaseExpiresAt;
+
     @Column(name = "started_at")
     private Instant startedAt;
 
@@ -194,6 +203,24 @@ public class AgentTask {
 
     public void setErrorDetail(String errorDetail) {
         this.errorDetail = errorDetail;
+    }
+
+    public int getGeneration() { return generation; }
+
+    public void setGeneration(int generation) {
+        this.generation = generation;
+    }
+
+    public String getOwnerInstanceId() { return ownerInstanceId; }
+
+    public void setOwnerInstanceId(String ownerInstanceId) {
+        this.ownerInstanceId = ownerInstanceId;
+    }
+
+    public Instant getLeaseExpiresAt() { return leaseExpiresAt; }
+
+    public void setLeaseExpiresAt(Instant leaseExpiresAt) {
+        this.leaseExpiresAt = leaseExpiresAt;
     }
 
     public Instant getStartedAt() { return startedAt; }

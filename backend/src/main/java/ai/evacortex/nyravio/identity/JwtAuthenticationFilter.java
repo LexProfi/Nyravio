@@ -35,15 +35,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private static final String BEARER_PREFIX = "Bearer ";
 
     private final TokenService tokenService;
-    private final TokenRevocationCacheService revocationCache;
-    private final SecurityEpochCacheService epochCache;
+    private final AuthenticationStateValidator authValidator;
 
     public JwtAuthenticationFilter(TokenService tokenService,
-                                   TokenRevocationCacheService revocationCache,
-                                   SecurityEpochCacheService epochCache) {
+                                   AuthenticationStateValidator authValidator) {
         this.tokenService = tokenService;
-        this.revocationCache = revocationCache;
-        this.epochCache = epochCache;
+        this.authValidator = authValidator;
     }
 
     @Override
@@ -59,17 +56,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 String token = header.substring(BEARER_PREFIX.length());
                 TokenClaims claims = tokenService.validate(token);
                 if (claims != null && claims.tokenType() == TokenType.ACCESS) {
-                    if (revocationCache.isRevoked(claims.jti())) {
-                        log.debug("Token rejected: revoked (jti={})", claims.jti());
-                    } else if (!epochCache.isEpochCurrent(claims.subject(), claims.securityEpoch())) {
-                        log.debug("Token rejected: stale security epoch (userId={})", claims.subject());
-                    } else {
+                    AuthenticationResult result = authValidator.validate(claims);
+                    if (result == AuthenticationResult.VALID) {
                         var authorities = List.of(new SimpleGrantedAuthority("ROLE_" + claims.role().name()));
                         var auth = new UsernamePasswordAuthenticationToken(claims.subject(), null, authorities);
                         SecurityContextHolder.getContext().setAuthentication(auth);
                         TenantContext.set(claims.tenantId());
 
                         request.setAttribute("tokenClaims", claims);
+                    } else {
+                        log.debug("Token rejected: {} (jti={})", result, claims.jti());
                     }
                 }
             }

@@ -32,9 +32,16 @@ export interface StreamingErrorInfo {
 	correlationId?: string;
 }
 
-export const RETRY_DELAYS = [2000, 5000] as const;
+/** Base delays for read retries — actual delay adds random jitter up to 500 ms. */
+export const READ_RETRY_DELAYS = [1000, 2000, 4000] as const;
 
-const RETRYABLE_SERVER_STATUSES = new Set([500, 502]);
+/** Write operations never retry automatically. */
+export const WRITE_RETRY_DELAYS: readonly number[] = [] as const;
+
+/** @deprecated Use READ_RETRY_DELAYS instead. */
+export const RETRY_DELAYS = READ_RETRY_DELAYS;
+
+const RETRYABLE_SERVER_STATUSES = new Set([500, 502, 503]);
 
 export function classifyHttpError(status: number): ErrorCategory {
 	if (status === 401) return 'auth';

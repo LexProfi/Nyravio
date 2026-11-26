@@ -26,7 +26,7 @@ class RealtimeEventPropertiesTest {
 
         @Test
         void appliesDefaultsForZeroValues() {
-            RealtimeEventProperties props = new RealtimeEventProperties(false, 0, 0, 0, 0, 0, 0, 0);
+            RealtimeEventProperties props = new RealtimeEventProperties(false, 0, 0, 0, 0, 0, 0, 0, false);
             assertThat(props.heartbeatIntervalSeconds())
                     .isEqualTo(RealtimeEventProperties.DEFAULT_HEARTBEAT_INTERVAL_SECONDS);
             assertThat(props.eventBufferCapacity())
@@ -45,7 +45,7 @@ class RealtimeEventPropertiesTest {
 
         @Test
         void appliesDefaultsForNegativeValues() {
-            RealtimeEventProperties props = new RealtimeEventProperties(true, -1, -5, -10, -1, -1, -1, -1);
+            RealtimeEventProperties props = new RealtimeEventProperties(true, -1, -5, -10, -1, -1, -1, -1, false);
             assertThat(props.heartbeatIntervalSeconds()).isEqualTo(30);
             assertThat(props.eventBufferCapacity()).isEqualTo(1000);
             assertThat(props.eventBufferTtlMinutes()).isEqualTo(60);
@@ -57,7 +57,7 @@ class RealtimeEventPropertiesTest {
 
         @Test
         void preservesExplicitPositiveValues() {
-            RealtimeEventProperties props = new RealtimeEventProperties(true, 15, 500, 30, 50, 5, 5000, 250);
+            RealtimeEventProperties props = new RealtimeEventProperties(true, 15, 500, 30, 50, 5, 5000, 250, false);
             assertThat(props.heartbeatIntervalSeconds()).isEqualTo(15);
             assertThat(props.eventBufferCapacity()).isEqualTo(500);
             assertThat(props.eventBufferTtlMinutes()).isEqualTo(30);
@@ -74,13 +74,13 @@ class RealtimeEventPropertiesTest {
 
         @Test
         void preservesEnabledFalse() {
-            RealtimeEventProperties props = new RealtimeEventProperties(false, 30, 1000, 60, 100, 10, 10000, 500);
+            RealtimeEventProperties props = new RealtimeEventProperties(false, 30, 1000, 60, 100, 10, 10000, 500, false);
             assertThat(props.enabled()).isFalse();
         }
 
         @Test
         void preservesEnabledTrue() {
-            RealtimeEventProperties props = new RealtimeEventProperties(true, 30, 1000, 60, 100, 10, 10000, 500);
+            RealtimeEventProperties props = new RealtimeEventProperties(true, 30, 1000, 60, 100, 10, 10000, 500, false);
             assertThat(props.enabled()).isTrue();
         }
     }

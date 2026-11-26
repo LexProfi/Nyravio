@@ -14,12 +14,14 @@
  */
 package ai.evacortex.nyravio.agent;
 
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -30,12 +32,15 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class AgentTaskRecoverySchedulerTest {
 
     @Mock private AgentTaskService taskService;
+    @Mock private InstanceIdentity instanceIdentity;
 
     private AgentTaskRecoveryScheduler scheduler;
 
     @BeforeEach
     void setUp() {
-        scheduler = new AgentTaskRecoveryScheduler(taskService);
+        org.mockito.Mockito.lenient().when(instanceIdentity.getInstanceId())
+                .thenReturn("test-instance-1");
+        scheduler = new AgentTaskRecoveryScheduler(taskService, instanceIdentity);
     }
 
     @Test
@@ -54,6 +59,8 @@ class AgentTaskRecoverySchedulerTest {
     void periodicRecoveryUsesTimeGuardedFailStaleTasks() {
         when(taskService.failStaleTasks(anyString(), anyLong()))
                 .thenReturn(0);
+        when(taskService.findExpiredLeaseTasks(anyInt()))
+                .thenReturn(List.of());
 
         scheduler.periodicRecovery();
 
@@ -86,3 +93,4 @@ class AgentTaskRecoverySchedulerTest {
         verify(taskService).failStaleTasks(anyString(), anyLong());
     }
 }
+

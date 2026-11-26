@@ -176,22 +176,35 @@ public class ManagedConversationHistoryService {
 
         List<ChatMessage> live;
         boolean partialRecentWindow = false;
+        String headId = thread.getActiveHeadMessageId();
         if (targetMessageId == null || targetMessageId.isBlank()) {
             // The normal hot path must not load an unbounded full transcript.
-            var newest = messageRepository
-                    .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
-                            threadId, PageRequest.of(0, maxHistoryMessages));
-            live = new ArrayList<>(newest.getContent());
-            Collections.reverse(live);
-            partialRecentWindow = newest.hasNext();
+            if (headId != null) {
+                // CHAT-01: Walk the ancestor chain from the active head.
+                live = new ArrayList<>(messageRepository.findAncestorChain(
+                        threadId, headId, maxHistoryMessages));
+                partialRecentWindow = live.size() >= maxHistoryMessages;
+            } else {
+                // Fallback for threads without active head (pre-migration).
+                var newest = messageRepository
+                        .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
+                                threadId, PageRequest.of(0, maxHistoryMessages));
+                live = new ArrayList<>(newest.getContent());
+                Collections.reverse(live);
+                partialRecentWindow = newest.hasNext();
+            }
         } else {
             // Historical branch operations may target a message outside the
-            // recent window. Load with a generous but bounded page to prevent
-            // pathological conversations from consuming unbounded memory.
-            var fullPage = messageRepository
-                    .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
-                            threadId, PageRequest.of(0, maxBranchLoad));
-            live = new ArrayList<>(fullPage.getContent());
+            // recent window. Load with a generous but bounded page.
+            if (headId != null) {
+                live = new ArrayList<>(messageRepository.findAncestorChain(
+                        threadId, headId, maxBranchLoad));
+            } else {
+                var fullPage = messageRepository
+                        .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
+                                threadId, PageRequest.of(0, maxBranchLoad));
+                live = new ArrayList<>(fullPage.getContent());
+            }
         }
         // Prefer the persisted head pointer for the concurrency check;
         // fall back to the scan for threads not yet migrated.

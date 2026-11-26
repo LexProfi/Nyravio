@@ -15,6 +15,7 @@
 
 import { SvelteMap } from 'svelte/reactivity';
 import type { PaletteCommand, CommandCategory } from './types.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 const CATEGORY_ORDER: readonly CommandCategory[] = [
 	'general',
@@ -87,6 +88,8 @@ function execute(id: string): boolean {
 function clearOnLogout(): void {
 	registeredCommands.clear();
 }
+
+registerSessionStore(clearOnLogout);
 
 export const commandStore = {
 	get commands(): readonly PaletteCommand[] {

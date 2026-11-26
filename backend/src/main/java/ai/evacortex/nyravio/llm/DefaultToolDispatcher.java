@@ -135,6 +135,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             if (problem != null) {
                 recordOutcomeSafely(context, call,
                         ToolExecutionLedger.State.FAILED, "ASYNC_DISPATCH_FAILURE");
+                auditToolLifecycle(context, call, AuditAction.TOOL_TIMED_OUT);
                 return new ToolCallResult.Failure(
                         call.toolCallId(), call.name(), "Tool execution failed");
             }
@@ -147,9 +148,11 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     || result instanceof ToolCallResult.SideEffectAck) {
                 state = ToolExecutionLedger.State.SUCCEEDED;
                 event = "DISPATCH_SUCCEEDED";
+                auditToolLifecycle(context, call, AuditAction.TOOL_INVOKED);
             } else if (result instanceof ToolCallResult.Denied) {
                 state = ToolExecutionLedger.State.DENIED;
                 event = "DISPATCH_DENIED";
+                auditToolLifecycle(context, call, AuditAction.TOOL_DENIED);
             } else {
                 String error = result instanceof ToolCallResult.Failure failure
                         ? failure.errorMessage() : "";
@@ -846,6 +849,23 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             }
         }
         return bytes;
+    }
+
+    private void auditToolLifecycle(ToolDispatchContext context,
+                                    AccumulatedToolCall call,
+                                    AuditAction action) {
+        try {
+            AuditResourceType resourceType = PersonalToolRegistry.isPersonalTool(call.name())
+                    ? AuditResourceType.PERSONAL_TOOL_SERVER
+                    : AuditResourceType.TOOL;
+            auditService.record(
+                    AuditEntry.builder(context.tenantId(), action, resourceType)
+                            .actorId(context.userId())
+                            .resourceId(call.name())
+                            .build());
+        } catch (Exception e) {
+            log.warn("Failed to audit tool lifecycle event {}", action);
+        }
     }
 
     private void auditPersonalCall(ToolDispatchContext context,

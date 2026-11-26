@@ -35,6 +35,7 @@ import type {
 	CanvasMode
 } from './types.ts';
 import type { DiffViewStyle } from './diff.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 // Re-export types for consumers
 export type {
@@ -456,6 +457,8 @@ function clearOnLogout(): void {
 	stopDiff();
 	stopEditing();
 }
+
+registerSessionStore(clearOnLogout);
 
 export const artifactStore = {
 	get activeArtifactId() {

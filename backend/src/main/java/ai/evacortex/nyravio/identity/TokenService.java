@@ -100,13 +100,16 @@ public class TokenService {
     public TokenPair issueTokens(String userId, String tenantId, Role role, long securityEpoch,
                                  String sessionId, String accessJti, String refreshJti) {
         Instant now = Instant.now();
+        Instant accessExpiresAt = now.plusSeconds(properties.accessTokenSeconds());
+        Instant refreshExpiresAt = now.plusSeconds(properties.refreshTokenSeconds());
 
         String accessToken = buildToken(userId, tenantId, role, TokenType.ACCESS,
                 accessJti, now, Duration.ofSeconds(properties.accessTokenSeconds()), securityEpoch, sessionId);
         String refreshToken = buildToken(userId, tenantId, role, TokenType.REFRESH,
                 refreshJti, now, Duration.ofSeconds(properties.refreshTokenSeconds()), securityEpoch, sessionId);
 
-        return new TokenPair(accessToken, refreshToken, properties.accessTokenSeconds(), accessJti, refreshJti);
+        return new TokenPair(accessToken, refreshToken, properties.accessTokenSeconds(),
+                accessJti, refreshJti, accessExpiresAt, refreshExpiresAt);
     }
 
     public String issuePendingMfaToken(String userId, String tenantId, Role role) {

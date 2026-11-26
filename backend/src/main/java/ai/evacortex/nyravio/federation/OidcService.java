@@ -220,9 +220,8 @@ public class OidcService {
 
             String sessionId = UUID.randomUUID().toString();
             TokenPair tokens = tokenService.issueTokens(user.getId(), user.getTenantId(), user.getRole(), user.getSecurityEpoch(), sessionId);
-            Instant sessionExpiry = Instant.now().plusSeconds(identityProperties.refreshTokenSeconds());
             sessionService.createSession(sessionId, user.getId(), user.getTenantId(),
-                    tokens.refreshJti(), tokens.accessJti(), null, sourceAddress, sessionExpiry);
+                    tokens.refreshJti(), tokens.accessJti(), null, sourceAddress, tokens.refreshExpiresAt());
 
             String oidcSessionId = extractClaim(claims, "sid");
             auditService.record(AuditEntry.builder(user.getTenantId(), AuditAction.SSO_LOGGED_IN,

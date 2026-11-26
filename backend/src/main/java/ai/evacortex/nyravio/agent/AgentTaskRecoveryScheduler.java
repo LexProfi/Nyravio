@@ -26,6 +26,8 @@ import org.springframework.stereotype.Component;
  * restart. Runs once at startup (unconditional) and then periodically
  * to catch tasks that exceeded their wall-clock budget (time-guarded,
  * does not kill legitimately running tasks).
+ *
+ * <p>Also reclaims tasks with expired leases from other instances.
  */
 @Component
 class AgentTaskRecoveryScheduler {
@@ -37,14 +39,20 @@ class AgentTaskRecoveryScheduler {
             "Server restarted while task was in-flight";
     private static final String PERIODIC_REASON =
             "Periodic recovery — task exceeded expected lifetime";
+    private static final String EXPIRED_LEASE_REASON =
+            "Execution lease expired — owner instance likely crashed";
 
     /** Extra grace period beyond maxWallClockSeconds before a task is stale. */
     private static final long STALE_GRACE_SECONDS = 60;
+    private static final int MAX_EXPIRED_LEASE_BATCH = 100;
 
     private final AgentTaskService taskService;
+    private final InstanceIdentity instanceIdentity;
 
-    AgentTaskRecoveryScheduler(AgentTaskService taskService) {
+    AgentTaskRecoveryScheduler(AgentTaskService taskService,
+                               InstanceIdentity instanceIdentity) {
         this.taskService = taskService;
+        this.instanceIdentity = instanceIdentity;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -71,6 +79,32 @@ class AgentTaskRecoveryScheduler {
             }
         } catch (Exception e) {
             log.warn("Periodic task recovery failed: {}", e.getMessage());
+        }
+
+        recoverExpiredLeases();
+    }
+
+    private void recoverExpiredLeases() {
+        try {
+            var expired = taskService.findExpiredLeaseTasks(MAX_EXPIRED_LEASE_BATCH);
+            int recovered = 0;
+            for (var task : expired) {
+                boolean reclaimed = taskService.reclaimExpiredLease(
+                        task.getId(), instanceIdentity.getInstanceId(),
+                        java.time.Instant.now().plusSeconds(60),
+                        task.getGeneration());
+                if (reclaimed) {
+                    taskService.failTask(task, EXPIRED_LEASE_REASON);
+                    recovered++;
+                }
+            }
+            if (recovered > 0) {
+                log.info("Expired lease recovery: failed {} task(s)", recovered);
+            }
+        } catch (AgentTaskCasFailedException e) {
+            log.debug("Expired lease recovery CAS lost for task {}", e.getTaskId());
+        } catch (Exception e) {
+            log.warn("Expired lease recovery failed: {}", e.getMessage());
         }
     }
 }

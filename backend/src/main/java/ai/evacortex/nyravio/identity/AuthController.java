@@ -173,9 +173,8 @@ public class AuthController {
 
         String sessionId = UUID.randomUUID().toString();
         TokenPair tokens = tokenService.issueTokens(user.getId(), tenantId, user.getRole(), user.getSecurityEpoch(), sessionId);
-        Instant sessionExpiry = Instant.now().plusSeconds(identityProperties.refreshTokenSeconds());
         sessionService.createSession(sessionId, user.getId(), tenantId, tokens.refreshJti(), tokens.accessJti(),
-                httpRequest.getHeader("User-Agent"), sourceAddress, sessionExpiry);
+                httpRequest.getHeader("User-Agent"), sourceAddress, tokens.refreshExpiresAt());
 
         LoginResponse response = new LoginResponse(
                 tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
@@ -252,10 +251,9 @@ public class AuthController {
 
         String sessionId = UUID.randomUUID().toString();
         TokenPair tokens = tokenService.issueTokens(user.getId(), claims.tenantId(), user.getRole(), user.getSecurityEpoch(), sessionId);
-        Instant sessionExpiry = Instant.now().plusSeconds(identityProperties.refreshTokenSeconds());
         String userAgent = httpRequest.getHeader("User-Agent");
         sessionService.createSession(sessionId, user.getId(), claims.tenantId(), tokens.refreshJti(), tokens.accessJti(),
-                userAgent, sourceAddress, sessionExpiry);
+                userAgent, sourceAddress, tokens.refreshExpiresAt());
 
         String trustedDeviceToken = null;
         if (request.shouldTrustDevice()) {
@@ -309,12 +307,19 @@ public class AuthController {
         String newAccessJti = UUID.randomUUID().toString();
         String newRefreshJti = UUID.randomUUID().toString();
 
+        // Compute the new session expiry from the same base instant that
+        // token issuance will use later (AUTH-03 alignment).  The token's
+        // actual `exp` claim is derived from Instant.now() inside issueTokens
+        // — the session expiry must match the refresh token lifetime.
+        Instant newRefreshExpiresAt = Instant.now().plusSeconds(identityProperties.refreshTokenSeconds());
+
         // Rotate first — acquires pessimistic lock on the session row and
         // returns the authoritative session ID. Within this @Transactional
         // scope the lock persists until the method returns.
         Optional<String> sessionIdOpt = sessionService.rotateSessionTokens(
                 claims.jti(), newRefreshJti, newAccessJti,
-                claims.tenantId(), claims.subject(), claims.expiresAt());
+                claims.tenantId(), claims.subject(), claims.expiresAt(),
+                newRefreshExpiresAt);
         if (sessionIdOpt.isEmpty()) {
             log.debug("Refresh rejected: session not found or already rotated (jti={})", claims.jti());
             return unauthorized();

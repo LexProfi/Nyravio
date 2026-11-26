@@ -16,6 +16,7 @@
 import type { PromptTemplate, CreatePromptRequest, UpdatePromptRequest } from './types.ts';
 import * as promptApi from './api.ts';
 import { authService } from '#lib/auth/service.svelte.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 let prompts: PromptTemplate[] = $state([]);
 let categories: string[] = $state([]);
@@ -223,6 +224,8 @@ function clearOnLogout() {
 	categoryFilter = '';
 	pendingSystemComponent = null;
 }
+
+registerSessionStore(clearOnLogout);
 
 export const promptLibraryStore = {
 	get prompts(): PromptTemplate[] {

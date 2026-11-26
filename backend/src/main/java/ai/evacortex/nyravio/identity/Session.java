@@ -94,6 +94,7 @@ public class Session {
     public void setLastActiveAt(Instant lastActiveAt) { this.lastActiveAt = lastActiveAt; }
 
     public Instant getExpiresAt() { return expiresAt; }
+    public void setExpiresAt(Instant expiresAt) { this.expiresAt = expiresAt; }
 
     public void setRefreshTokenJti(String refreshTokenJti) { this.refreshTokenJti = refreshTokenJti; }
     public void setAccessTokenJti(String accessTokenJti) { this.accessTokenJti = accessTokenJti; }

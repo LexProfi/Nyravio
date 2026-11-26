@@ -13,7 +13,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { registerSessionStore } from '#lib/session/registry.ts';
+
 let pendingPrefill: string | null = $state(null);
+
+function clearOnLogout(): void {
+	pendingPrefill = null;
+}
+
+registerSessionStore(clearOnLogout);
 
 export const composerBridge = {
 	get pendingPrefill(): string | null {
@@ -30,7 +38,5 @@ export const composerBridge = {
 		return text;
 	},
 
-	clearOnLogout(): void {
-		pendingPrefill = null;
-	}
+	clearOnLogout
 };

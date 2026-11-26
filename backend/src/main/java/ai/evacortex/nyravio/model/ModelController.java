@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.identity.TokenClaims;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.List;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -27,6 +28,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -54,19 +56,34 @@ public class ModelController {
                 .body(ModelResponse.from(model));
     }
 
+    private static final int DEFAULT_PAGE_SIZE = 50;
+    private static final int MAX_PAGE_SIZE = 500;
+
     @GetMapping
     @PreAuthorize("@perm.has(authentication, 'READ_MODELS')")
-    public ResponseEntity<List<ModelResponse>> list(HttpServletRequest request) {
+    public ResponseEntity<List<ModelResponse>> list(
+            @RequestParam(required = false) String after,
+            @RequestParam(required = false) Integer size,
+            HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        List<ModelResponse> responses = modelService
-                .listModels(claims.tenantId(), claims.subject(), claims.role())
-                .stream()
+        int pageSize = (size != null)
+                ? Math.min(Math.max(1, size), MAX_PAGE_SIZE)
+                : MAX_PAGE_SIZE;
+        ModelPage page = modelService.listModelsPaginated(
+                claims.tenantId(), claims.subject(), claims.role(),
+                after, pageSize);
+        List<ModelResponse> responses = page.content().stream()
                 .map(ModelResponse::from)
                 .toList();
-        return ResponseEntity.ok(responses);
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Has-More", String.valueOf(page.hasMore()));
+        if (page.nextCursor() != null) {
+            headers.set("X-Next-Cursor", page.nextCursor());
+        }
+        return ResponseEntity.ok().headers(headers).body(responses);
     }
 
     @GetMapping("/{id}")

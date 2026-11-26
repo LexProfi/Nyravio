@@ -22,6 +22,7 @@ import {
 	type OnboardingStep,
 	type OnboardingProgress
 } from './types.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 const STORAGE_PREFIX = 'nyravio_onboarding';
 const COMPLETED_PREFIX = 'nyravio_onboarding_completed';
@@ -247,6 +248,8 @@ function clearOnLogout(): void {
 	isActive = false;
 	resetProgress();
 }
+
+registerSessionStore(clearOnLogout);
 
 export const onboardingStore = {
 	get isActive() {

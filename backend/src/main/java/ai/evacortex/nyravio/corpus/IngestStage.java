@@ -206,6 +206,11 @@ class IngestStage {
             documentChunkRepository.saveAll(entities);
             vectorIndex.afterChunksStored(entities);
 
+            // JOBS-01: Record checkpoint so recovery can skip already-persisted chunks.
+            String cursor = String.valueOf(entities.size());
+            ingestJobRepository.updateCheckpoint(
+                    job.getId(), gen, cursor, entities.size());
+
             boolean allEmbedded = embeddingAdapterConfigured
                     && embeddedCount[0] == totalChunks;
             FileIngestionStatus targetStatus = allEmbedded

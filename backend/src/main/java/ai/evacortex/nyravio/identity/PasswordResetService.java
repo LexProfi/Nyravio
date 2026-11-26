@@ -43,6 +43,7 @@ public class PasswordResetService {
     private final PasswordHistoryRepository passwordHistoryRepository;
     private final PasswordService passwordService;
     private final SessionService sessionService;
+    private final SecurityEpochCacheService epochCache;
     private final NotificationService notificationService;
     private final IdentityProperties properties;
     private final SecureRandom secureRandom = new SecureRandom();
@@ -53,6 +54,7 @@ public class PasswordResetService {
                                 PasswordHistoryRepository passwordHistoryRepository,
                                 PasswordService passwordService,
                                 SessionService sessionService,
+                                SecurityEpochCacheService epochCache,
                                 NotificationService notificationService,
                                 IdentityProperties properties) {
         this.userRepository = userRepository;
@@ -61,6 +63,7 @@ public class PasswordResetService {
         this.passwordHistoryRepository = passwordHistoryRepository;
         this.passwordService = passwordService;
         this.sessionService = sessionService;
+        this.epochCache = epochCache;
         this.notificationService = notificationService;
         this.properties = properties;
     }
@@ -134,6 +137,8 @@ public class PasswordResetService {
         resetTokenRepository.save(resetToken);
 
         sessionService.revokeAllForUser(user.getId(), tenantId);
+        userRepository.incrementSecurityEpoch(user.getId());
+        evictEpochCacheAfterCommit(user.getId());
 
         log.info("Password reset confirmed (userId={}, tenant={})", user.getId(), tenantId);
     }
@@ -175,5 +180,19 @@ public class PasswordResetService {
 
     private static Instant currentWindowStart() {
         return Instant.now().truncatedTo(ChronoUnit.HOURS);
+    }
+
+    private void evictEpochCacheAfterCommit(String userId) {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            epochCache.evict(userId);
+                        }
+                    });
+        } else {
+            epochCache.evict(userId);
+        }
     }
 }

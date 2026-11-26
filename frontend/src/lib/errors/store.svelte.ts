@@ -14,6 +14,7 @@
  */
 
 import type { ErrorBannerState } from './types.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 const BACK_ONLINE_DURATION = 3000;
 const FALLBACK_RATE_LIMIT_MS = 60000;
@@ -167,6 +168,8 @@ function clearOnLogout(): void {
 	maintenanceBanner = false;
 	backOnlineBanner = false;
 }
+
+registerSessionStore(clearOnLogout);
 
 export const errorStore = {
 	get activeBanner(): ErrorBannerState | null {

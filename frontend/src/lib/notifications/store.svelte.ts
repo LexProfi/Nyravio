@@ -15,6 +15,7 @@
 
 import { SvelteSet } from 'svelte/reactivity';
 import type { Notification } from './types.ts';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 const MAX_NOTIFICATIONS = 100;
 
@@ -79,6 +80,8 @@ function enforce(): void {
 		notifications = notifications.filter((_, i) => !toRemove.has(i));
 	}
 }
+
+registerSessionStore(clearOnLogout);
 
 export const notificationStore = {
 	get notifications(): Notification[] {

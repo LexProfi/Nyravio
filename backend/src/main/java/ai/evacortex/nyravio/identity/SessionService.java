@@ -42,24 +42,31 @@ public class SessionService {
     private final SessionRepository sessionRepository;
     private final TokenRevocationRepository revocationRepository;
     private final TokenRevocationCacheService revocationCache;
+    private final SessionExistenceCacheService sessionExistenceCache;
     private final ConnectionRegistry connectionRegistry;
+    private final SessionLockService sessionLock;
     private final IdentityProperties properties;
 
     public SessionService(SessionRepository sessionRepository,
                           TokenRevocationRepository revocationRepository,
                           TokenRevocationCacheService revocationCache,
+                          SessionExistenceCacheService sessionExistenceCache,
                           ConnectionRegistry connectionRegistry,
+                          SessionLockService sessionLock,
                           IdentityProperties properties) {
         this.sessionRepository = sessionRepository;
         this.revocationRepository = revocationRepository;
         this.revocationCache = revocationCache;
+        this.sessionExistenceCache = sessionExistenceCache;
         this.connectionRegistry = connectionRegistry;
+        this.sessionLock = sessionLock;
         this.properties = properties;
     }
 
     @Transactional
     public Session createSession(String sessionId, String userId, String tenantId, String refreshJti,
                                  String accessJti, String userAgent, String ipAddress, Instant expiresAt) {
+        sessionLock.acquireUserSessionLock(userId, tenantId);
         int maxSessions = resolveMaxSessions();
         if (maxSessions > 0) {
             evictOldestIfNeeded(userId, tenantId, maxSessions);
@@ -88,11 +95,13 @@ public class SessionService {
 
     @Transactional
     public void revokeSession(String sessionId, String userId, String tenantId) {
+        sessionLock.acquireUserSessionLock(userId, tenantId);
         sessionRepository.findById(sessionId)
                 .filter(s -> s.getUserId().equals(userId) && s.getTenantId().equals(tenantId))
                 .ifPresent(session -> {
                     revokeSessionTokens(session);
                     sessionRepository.delete(session);
+                    evictSessionExistenceCacheAfterCommit(sessionId);
                     disconnectBySessionAfterCommit(tenantId, sessionId);
                     log.info("Session revoked (sessionId={}, userId={})", sessionId, userId);
                 });
@@ -104,6 +113,7 @@ public class SessionService {
      */
     @Transactional
     public void revokeAllExcept(String userId, String tenantId, String currentSessionId) {
+        sessionLock.acquireUserSessionLock(userId, tenantId);
         sessionRepository.bulkRevokeTokensExcluding(userId, tenantId, currentSessionId);
         sessionRepository.deleteByUserIdAndTenantIdExcluding(userId, tenantId, currentSessionId);
         invalidateCacheAfterCommit();
@@ -117,6 +127,7 @@ public class SessionService {
      */
     @Transactional
     public void revokeAllForUser(String userId, String tenantId) {
+        sessionLock.acquireUserSessionLock(userId, tenantId);
         sessionRepository.bulkRevokeTokens(userId, tenantId);
         sessionRepository.deleteAllByUserIdAndTenantId(userId, tenantId);
         invalidateCacheAfterCommit();
@@ -167,7 +178,9 @@ public class SessionService {
     @Transactional
     public Optional<String> rotateSessionTokens(String oldRefreshJti, String newRefreshJti,
                                                 String newAccessJti, String tenantId,
-                                                String userId, Instant oldRefreshExpiresAt) {
+                                                String userId, Instant oldRefreshExpiresAt,
+                                                Instant newRefreshExpiresAt) {
+        sessionLock.acquireUserSessionLock(userId, tenantId);
         Instant now = Instant.now();
         Optional<Session> locked = sessionRepository
                 .findAndLockForRotation(oldRefreshJti, tenantId, now);
@@ -187,6 +200,7 @@ public class SessionService {
         session.setRefreshTokenJti(newRefreshJti);
         session.setAccessTokenJti(newAccessJti);
         session.setLastActiveAt(now);
+        session.setExpiresAt(newRefreshExpiresAt);
 
         // Revoke old refresh token
         revocationRepository.save(new TokenRevocation(
@@ -309,15 +323,31 @@ public class SessionService {
                         @Override
                         public void afterCommit() {
                             revocationCache.invalidate();
+                            sessionExistenceCache.invalidateAll();
                         }
                     });
         } else {
             revocationCache.invalidate();
+            sessionExistenceCache.invalidateAll();
         }
     }
 
     public void invalidateRevocationCacheAfterCommit() {
         invalidateCacheAfterCommit();
+    }
+
+    private void evictSessionExistenceCacheAfterCommit(String sessionId) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            sessionExistenceCache.evict(sessionId);
+                        }
+                    });
+        } else {
+            sessionExistenceCache.evict(sessionId);
+        }
     }
 
     /**
@@ -330,7 +360,7 @@ public class SessionService {
      * still provides instant same-instance revocation. This poller closes
      * the multi-instance gap with bounded latency.
      */
-    @Scheduled(fixedDelay = 5_000)
+    @Scheduled(fixedDelay = 60_000)
     void pollForRevokedSseSessions() {
         Map<String, Set<String>> activeByTenant = connectionRegistry.activeSessionsByTenant();
         Set<String> allSessionIds = activeByTenant.values().stream()

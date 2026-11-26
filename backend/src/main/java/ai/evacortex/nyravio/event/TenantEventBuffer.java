@@ -20,7 +20,6 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -31,6 +30,14 @@ import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+/**
+ * In-memory ring buffer of recent events for a single tenant, acting as a
+ * read-through cache over the durable {@code event_log} table. Sequence
+ * numbers are tenant-scoped and allocated by {@link EventLogSequenceService}.
+ *
+ * <p>For standalone/test usage, the buffer can generate local sequences
+ * via {@link #addWithId} when no external sequence service is available.
+ */
 public class TenantEventBuffer {
 
     private static final Logger log = LoggerFactory.getLogger(TenantEventBuffer.class);
@@ -42,8 +49,6 @@ public class TenantEventBuffer {
     private final ReadWriteLock lock = new ReentrantReadWriteLock();
     private long sequenceCounter;
 
-    private final String incarnation;
-
     private final ConcurrentLinkedQueue<DispatchEntry> dispatchQueue = new ConcurrentLinkedQueue<>();
     private final AtomicInteger dispatchQueueSize = new AtomicInteger(0);
     private final AtomicBoolean draining = new AtomicBoolean(false);
@@ -52,30 +57,23 @@ public class TenantEventBuffer {
     public TenantEventBuffer(int maxCapacity, Duration maxAge) {
         this.maxCapacity = maxCapacity;
         this.maxAge = maxAge;
-        this.incarnation = UUID.randomUUID().toString().replace("-", "");
-    }
-
-    TenantEventBuffer(int maxCapacity, Duration maxAge, String incarnation) {
-        this.maxCapacity = maxCapacity;
-        this.maxAge = maxAge;
-        this.incarnation = incarnation;
-    }
-
-    public String incarnation() {
-        return incarnation;
     }
 
     public long dispatchOverflowCount() {
         return dispatchOverflowCount.get();
     }
 
+    /**
+     * Add an event using an internally-generated sequence (for tests
+     * and standalone usage without a database sequence service).
+     */
     public RealtimeEvent addWithId(String type, Instant timestamp,
                                    Map<String, Object> payload,
                                    EventTarget target) {
         lock.writeLock().lock();
         try {
             long seq = ++sequenceCounter;
-            String sseId = incarnation + ":" + seq;
+            String sseId = String.valueOf(seq);
             RealtimeEvent event = new RealtimeEvent(seq, sseId, type, timestamp, payload, target);
             buffer.addLast(event);
             evict();
@@ -85,6 +83,10 @@ public class TenantEventBuffer {
         }
     }
 
+    /**
+     * Add an event using an internally-generated sequence and enqueue
+     * for async dispatch (for tests and standalone usage).
+     */
     public RealtimeEvent addAndDispatch(String type, Instant timestamp,
                                          Map<String, Object> payload,
                                          EventTarget target,
@@ -93,23 +95,32 @@ public class TenantEventBuffer {
         lock.writeLock().lock();
         try {
             long seq = ++sequenceCounter;
-            String sseId = incarnation + ":" + seq;
+            String sseId = String.valueOf(seq);
             event = new RealtimeEvent(seq, sseId, type, timestamp, payload, target);
             buffer.addLast(event);
             evict();
-            if (dispatchQueueSize.get() < MAX_DISPATCH_QUEUE_SIZE) {
-                dispatchQueue.add(new DispatchEntry(event, deliveryCallback));
-                dispatchQueueSize.incrementAndGet();
-            } else {
-                dispatchOverflowCount.incrementAndGet();
-                log.warn("Dispatch queue full ({}), skipping live delivery for sseId={} (total overflows: {})",
-                        MAX_DISPATCH_QUEUE_SIZE, event.sseId(), dispatchOverflowCount.get());
-            }
+            enqueueForDispatch(event, deliveryCallback);
         } finally {
             lock.writeLock().unlock();
         }
         drainDispatchQueue();
         return event;
+    }
+
+    /**
+     * Add a pre-built event (with externally-allocated sequence) and enqueue
+     * for async dispatch. Used by {@link EventPublisher} with DB-allocated sequences.
+     */
+    public void addAndDispatch(RealtimeEvent event, Consumer<RealtimeEvent> deliveryCallback) {
+        lock.writeLock().lock();
+        try {
+            buffer.addLast(event);
+            evict();
+            enqueueForDispatch(event, deliveryCallback);
+        } finally {
+            lock.writeLock().unlock();
+        }
+        drainDispatchQueue();
     }
 
     public void add(RealtimeEvent event) {
@@ -133,13 +144,9 @@ public class TenantEventBuffer {
         }
     }
 
-    public Optional<List<RealtimeEvent>> replayAfterChecked(
-            String clientIncarnation, long lastSequenceId) {
+    public Optional<List<RealtimeEvent>> replayAfterChecked(long lastSequenceId) {
         lock.readLock().lock();
         try {
-            if (!incarnation.equals(clientIncarnation)) {
-                return Optional.empty();
-            }
             if (buffer.isEmpty()) {
                 return Optional.empty();
             }
@@ -163,26 +170,6 @@ public class TenantEventBuffer {
             if (generation != currentGeneration) {
                 return Optional.empty();
             }
-            if (buffer.isEmpty()) {
-                return Optional.empty();
-            }
-            long firstSeq = buffer.getFirst().sequenceId();
-            long lastSeq = buffer.getLast().sequenceId();
-            if (lastSequenceId < firstSeq || lastSequenceId > lastSeq) {
-                return Optional.empty();
-            }
-            return Optional.of(buffer.stream()
-                    .filter(event -> event.sequenceId() > lastSequenceId)
-                    .toList());
-        } finally {
-            lock.readLock().unlock();
-        }
-    }
-
-    @Deprecated
-    public Optional<List<RealtimeEvent>> replayAfterChecked(long lastSequenceId) {
-        lock.readLock().lock();
-        try {
             if (buffer.isEmpty()) {
                 return Optional.empty();
             }
@@ -251,6 +238,17 @@ public class TenantEventBuffer {
         }
     }
 
+    private void enqueueForDispatch(RealtimeEvent event, Consumer<RealtimeEvent> deliveryCallback) {
+        if (dispatchQueueSize.get() < MAX_DISPATCH_QUEUE_SIZE) {
+            dispatchQueue.add(new DispatchEntry(event, deliveryCallback));
+            dispatchQueueSize.incrementAndGet();
+        } else {
+            dispatchOverflowCount.incrementAndGet();
+            log.warn("Dispatch queue full ({}), skipping live delivery for seq={} (total overflows: {})",
+                    MAX_DISPATCH_QUEUE_SIZE, event.sequenceId(), dispatchOverflowCount.get());
+        }
+    }
+
     private void drainDispatchQueue() {
         do {
             if (!draining.compareAndSet(false, true)) {
@@ -265,8 +263,6 @@ public class TenantEventBuffer {
             } finally {
                 draining.set(false);
             }
-            // Re-check: a producer may have added an entry between the last poll()
-            // returning null and draining.set(false). Loop instead of recursing.
         } while (!dispatchQueue.isEmpty());
     }
 

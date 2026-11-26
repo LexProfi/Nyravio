@@ -13,6 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { registerSessionStore } from '#lib/session/registry.ts';
+
 const STORAGE_KEY_PREFIX = 'nyravio_draft_';
 const MAX_DRAFT_LENGTH = 50_000;
 
@@ -74,3 +76,5 @@ export function clearAllDrafts(): void {
 		// ignore
 	}
 }
+
+registerSessionStore(clearAllDrafts);

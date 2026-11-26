@@ -16,9 +16,8 @@ package ai.evacortex.nyravio.config;
 
 import ai.evacortex.nyravio.identity.ApiKeyAuthenticationFilter;
 import ai.evacortex.nyravio.identity.ApiKeyService;
+import ai.evacortex.nyravio.identity.AuthenticationStateValidator;
 import ai.evacortex.nyravio.identity.JwtAuthenticationFilter;
-import ai.evacortex.nyravio.identity.SecurityEpochCacheService;
-import ai.evacortex.nyravio.identity.TokenRevocationCacheService;
 import ai.evacortex.nyravio.identity.TokenService;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
@@ -39,19 +38,16 @@ import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWrite
 public class SecurityConfig {
 
     private final TokenService tokenService;
-    private final TokenRevocationCacheService revocationCache;
-    private final SecurityEpochCacheService epochCache;
+    private final AuthenticationStateValidator authValidator;
     private final ApiKeyService apiKeyService;
     private final SecurityHeaderProperties headerProperties;
 
     public SecurityConfig(TokenService tokenService,
-                          TokenRevocationCacheService revocationCache,
-                          SecurityEpochCacheService epochCache,
+                          AuthenticationStateValidator authValidator,
                           ApiKeyService apiKeyService,
                           SecurityHeaderProperties headerProperties) {
         this.tokenService = tokenService;
-        this.revocationCache = revocationCache;
-        this.epochCache = epochCache;
+        this.authValidator = authValidator;
         this.apiKeyService = apiKeyService;
         this.headerProperties = headerProperties;
     }
@@ -88,7 +84,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/favicon.ico").permitAll()
                         .anyRequest().authenticated())
                 .addFilterBefore(
-                        new JwtAuthenticationFilter(tokenService, revocationCache, epochCache),
+                        new JwtAuthenticationFilter(tokenService, authValidator),
                         UsernamePasswordAuthenticationFilter.class)
                 .addFilterAfter(
                         new ApiKeyAuthenticationFilter(apiKeyService),

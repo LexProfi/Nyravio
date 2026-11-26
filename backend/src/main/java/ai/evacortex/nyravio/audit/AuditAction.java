@@ -105,5 +105,10 @@ public enum AuditAction {
     CORPUS_FILE_DELETED,
     CORPUS_BINDING_CREATED,
     CORPUS_BINDING_DELETED,
-    BRANCH_SWITCHED
+    BRANCH_SWITCHED,
+
+    /** MCP-03: Generic tool invocation lifecycle events. */
+    TOOL_INVOKED,
+    TOOL_DENIED,
+    TOOL_TIMED_OUT
 }

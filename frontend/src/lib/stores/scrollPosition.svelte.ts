@@ -14,6 +14,7 @@
  */
 
 import { SvelteMap } from 'svelte/reactivity';
+import { registerSessionStore } from '#lib/session/registry.ts';
 
 interface ScrollState {
 	scrollTop: number;
@@ -37,6 +38,8 @@ function clear(threadId: string): void {
 function clearAll(): void {
 	positions.clear();
 }
+
+registerSessionStore(clearAll);
 
 export const scrollPositionStore = {
 	save,
