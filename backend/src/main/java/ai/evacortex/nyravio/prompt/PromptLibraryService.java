@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.common.AdvisoryLockService;
 import ai.evacortex.nyravio.project.ProjectMemberRepository;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -52,15 +53,18 @@ public class PromptLibraryService {
     private final PromptTemplateRepository repository;
     private final ProjectMemberRepository memberRepository;
     private final AuditService auditService;
+    private final AdvisoryLockService advisoryLockService;
     private final ObjectMapper objectMapper;
 
     public PromptLibraryService(PromptTemplateRepository repository,
                                 ProjectMemberRepository memberRepository,
                                 AuditService auditService,
+                                AdvisoryLockService advisoryLockService,
                                 ObjectMapper objectMapper) {
         this.repository = repository;
         this.memberRepository = memberRepository;
         this.auditService = auditService;
+        this.advisoryLockService = advisoryLockService;
         this.objectMapper = objectMapper;
     }
 
@@ -273,6 +277,7 @@ public class PromptLibraryService {
         }
 
         if (featured && !prompt.isFeatured()) {
+            advisoryLockService.acquireLock("prompt_featured_quota", tenantId);
             long currentCount = repository.countByTenantIdAndFeaturedTrue(tenantId);
             if (currentCount >= MAX_FEATURED) {
                 throw new IllegalStateException("Maximum of " + MAX_FEATURED + " featured prompts reached");
@@ -419,6 +424,7 @@ public class PromptLibraryService {
                               PromptVisibility visibility, String projectId) {
         switch (visibility) {
             case PRIVATE -> {
+                advisoryLockService.acquireLock("prompt_quota", tenantId, userId);
                 long count = repository.countByTenantIdAndOwnerIdAndVisibility(
                         tenantId, userId, PromptVisibility.PRIVATE);
                 if (count >= MAX_PRIVATE_PROMPTS) {
@@ -428,6 +434,7 @@ public class PromptLibraryService {
             }
             case PROJECT -> {
                 if (projectId != null) {
+                    advisoryLockService.acquireLock("prompt_project_quota", tenantId, projectId);
                     long count = repository.countByTenantIdAndProjectIdAndVisibility(
                             tenantId, projectId, PromptVisibility.PROJECT);
                     if (count >= MAX_PROJECT_PROMPTS) {
@@ -437,6 +444,7 @@ public class PromptLibraryService {
                 }
             }
             case TENANT -> {
+                advisoryLockService.acquireLock("prompt_tenant_quota", tenantId);
                 long count = repository.countByTenantIdAndVisibility(
                         tenantId, PromptVisibility.TENANT);
                 if (count >= MAX_TENANT_PROMPTS) {

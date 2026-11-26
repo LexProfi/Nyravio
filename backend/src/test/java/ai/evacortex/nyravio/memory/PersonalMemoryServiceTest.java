@@ -28,6 +28,7 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.common.AdvisoryLockService;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,6 +47,7 @@ class PersonalMemoryServiceTest {
     private UserFactRepository repository;
     private FactCorrectionRepository correctionRepository;
     private AuditService auditService;
+    private AdvisoryLockService advisoryLockService;
     private PersonalMemoryService service;
 
     @BeforeEach
@@ -53,7 +55,8 @@ class PersonalMemoryServiceTest {
         repository = mock(UserFactRepository.class);
         correctionRepository = mock(FactCorrectionRepository.class);
         auditService = mock(AuditService.class);
-        service = new PersonalMemoryService(repository, correctionRepository, auditService);
+        advisoryLockService = mock(AdvisoryLockService.class);
+        service = new PersonalMemoryService(repository, correctionRepository, auditService, advisoryLockService);
     }
 
     @Test

@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.common.AdvisoryLockService;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -45,17 +46,20 @@ public class FolderService {
     private final FolderRepository folderRepository;
     private final FolderMemberRepository memberRepository;
     private final AuditService auditService;
+    private final AdvisoryLockService advisoryLockService;
     private final FolderProperties properties;
     private final ObjectMapper objectMapper;
 
     public FolderService(FolderRepository folderRepository,
                          FolderMemberRepository memberRepository,
                          AuditService auditService,
+                         AdvisoryLockService advisoryLockService,
                          FolderProperties properties,
                          ObjectMapper objectMapper) {
         this.folderRepository = folderRepository;
         this.memberRepository = memberRepository;
         this.auditService = auditService;
+        this.advisoryLockService = advisoryLockService;
         this.properties = properties;
         this.objectMapper = objectMapper;
     }
@@ -63,6 +67,7 @@ public class FolderService {
     @Transactional
     public Folder createFolder(String tenantId, String ownerId,
                                String name, String parentFolderId, Integer position) {
+        advisoryLockService.acquireLock("folder_quota", tenantId, ownerId);
         long count = folderRepository.countByTenantIdAndOwnerId(tenantId, ownerId);
         if (count >= properties.maxFoldersPerUser()) {
             throw new FolderLimitExceededException(
@@ -146,7 +151,7 @@ public class FolderService {
                 throw new FolderLimitExceededException(
                         "items per folder", properties.maxItemsPerFolder());
             }
-            syncFolderMembers(folder.getId(), tenantId, parsedItems);
+            syncFolderMembers(folder.getId(), tenantId, ownerId, parsedItems);
             folder.setItems(serializeMembersToItemsJson(folder.getId()));
         }
         if (data != null) {
@@ -192,8 +197,8 @@ public class FolderService {
     public Folder addItem(String folderId, String tenantId, String ownerId,
                           String itemType, String itemId) {
         Folder folder = requireFolder(folderId, tenantId, ownerId);
+        advisoryLockService.acquireLock("folder_items", folderId);
 
-        // Idempotent: item already in this folder
         if (memberRepository.findByFolderIdAndItemId(folderId, itemId).isPresent()) {
             folder.setItems(serializeMembersToItemsJson(folderId));
             return folder;
@@ -205,11 +210,9 @@ public class FolderService {
                     "items per folder", properties.maxItemsPerFolder());
         }
 
-        // Remove from any other folder — single-parent rule (FOLDER-02).
-        // DB UNIQUE(item_id, tenant_id) is the authoritative constraint.
-        memberRepository.deleteByItemIdAndTenantId(itemId, tenantId);
+        memberRepository.deleteByItemIdAndTenantIdAndOwnerId(itemId, tenantId, ownerId);
 
-        memberRepository.save(new FolderMember(folderId, itemId, itemType, tenantId));
+        memberRepository.save(new FolderMember(folderId, itemId, itemType, tenantId, ownerId));
         folder.setItems(serializeMembersToItemsJson(folderId));
 
         log.info("Item added to folder: folderId={}, itemType={}, itemId={}",
@@ -394,12 +397,12 @@ public class FolderService {
     }
 
     private void syncFolderMembers(String folderId, String tenantId,
-                                   List<FolderItem> desiredItems) {
+                                   String ownerId, List<FolderItem> desiredItems) {
         memberRepository.deleteAllByFolderId(folderId);
         for (FolderItem item : desiredItems) {
-            memberRepository.deleteByItemIdAndTenantId(item.id(), tenantId);
+            memberRepository.deleteByItemIdAndTenantIdAndOwnerId(item.id(), tenantId, ownerId);
             memberRepository.save(
-                    new FolderMember(folderId, item.id(), item.type(), tenantId));
+                    new FolderMember(folderId, item.id(), item.type(), tenantId, ownerId));
         }
     }
 

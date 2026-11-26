@@ -4,6 +4,7 @@ package ai.evacortex.nyravio.toolserver;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.common.AdvisoryLockService;
 import ai.evacortex.nyravio.llm.AuthStrategy;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,8 +22,8 @@ class PersonalToolServerCredentialLifecycleTest {
         return new PersonalToolServerService(
                 repository, mock(McpClientCache.class),
                 new ToolServerProperties(50, 15, 30, 10, 5, true),
-                mock(AuditService.class), settings, mock(ToolTrustService.class),
-                null, mock(McpOAuthService.class));
+                mock(AuditService.class), mock(AdvisoryLockService.class), settings,
+                mock(ToolTrustService.class), null, mock(McpOAuthService.class), null);
     }
 
     @Test

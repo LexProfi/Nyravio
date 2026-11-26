@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.common.AdvisoryLockService;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -61,13 +62,16 @@ public class PersonalMemoryService {
     private final UserFactRepository repository;
     private final FactCorrectionRepository correctionRepository;
     private final AuditService auditService;
+    private final AdvisoryLockService advisoryLockService;
 
     public PersonalMemoryService(UserFactRepository repository,
                                  FactCorrectionRepository correctionRepository,
-                                 AuditService auditService) {
+                                 AuditService auditService,
+                                 AdvisoryLockService advisoryLockService) {
         this.repository = repository;
         this.correctionRepository = correctionRepository;
         this.auditService = auditService;
+        this.advisoryLockService = advisoryLockService;
     }
 
     @Transactional
@@ -83,6 +87,7 @@ public class PersonalMemoryService {
 
         NormalizationResult norm = normalizeCategory(category);
 
+        advisoryLockService.acquireLock("fact_quota", tenantId, userId);
         long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
         if (activeCount >= MAX_FACTS_PER_USER) {
             return null;
@@ -342,9 +347,9 @@ public class PersonalMemoryService {
                     "These memories were exported from a different organization. Import is not permitted.");
         }
 
+        advisoryLockService.acquireLock("fact_quota", tenantId, userId);
         long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
 
-        // Pre-load existing content for O(n) duplicate check instead of O(n^2)
         Set<String> existingContent = repository
                 .findAllByTenantIdAndUserIdAndForgottenFalse(tenantId, userId, FACT_LIMIT)
                 .getContent().stream()

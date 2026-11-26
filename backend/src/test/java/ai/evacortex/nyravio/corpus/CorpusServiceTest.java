@@ -24,6 +24,7 @@ import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.common.AdvisoryLockService;
 import ai.evacortex.nyravio.error.ConflictException;
 import ai.evacortex.nyravio.error.EntityNotFoundException;
 import ai.evacortex.nyravio.error.ForbiddenOperationException;
@@ -61,6 +62,7 @@ class CorpusServiceTest {
     @Mock private ProjectMemberRepository projectMemberRepository;
     @Mock private ai.evacortex.nyravio.project.ProjectAccessPolicy projectAccessPolicy;
     @Mock private AuditService auditService;
+    @Mock private AdvisoryLockService advisoryLockService;
 
     private CorpusService service;
 
@@ -76,7 +78,7 @@ class CorpusServiceTest {
                 fileUploadRepository,
                 parseJobRepository, ingestJobRepository, documentChunkRepository,
                 vectorIndex, projectMemberRepository, projectAccessPolicy, auditService,
-                new CorpusProperties(0, 0));
+                advisoryLockService, new CorpusProperties(0, 0));
     }
 
     @Test
@@ -380,7 +382,8 @@ class CorpusServiceTest {
         CorpusService customService = new CorpusService(
                 corpusRepository, corpusBindingRepository, fileUploadRepository,
                 parseJobRepository, ingestJobRepository, documentChunkRepository,
-                vectorIndex, projectMemberRepository, projectAccessPolicy, auditService, customProps);
+                vectorIndex, projectMemberRepository, projectAccessPolicy, auditService,
+                advisoryLockService, customProps);
 
         when(corpusRepository.countByTenantIdAndOwnerIdAndScope(
                 TENANT_ID, USER_ID, CorpusScope.USER_PRIVATE)).thenReturn(5L);

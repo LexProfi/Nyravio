@@ -40,6 +40,13 @@ public interface FolderMemberRepository extends JpaRepository<FolderMember, Long
 
     @Modifying
     @Query("DELETE FROM FolderMember m WHERE m.itemId = :itemId "
+            + "AND m.tenantId = :tenantId AND m.ownerId = :ownerId")
+    int deleteByItemIdAndTenantIdAndOwnerId(@Param("itemId") String itemId,
+                                              @Param("tenantId") String tenantId,
+                                              @Param("ownerId") String ownerId);
+
+    @Modifying
+    @Query("DELETE FROM FolderMember m WHERE m.itemId = :itemId "
             + "AND m.tenantId = :tenantId")
     int deleteByItemIdAndTenantId(@Param("itemId") String itemId,
                                    @Param("tenantId") String tenantId);

@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.common.AdvisoryLockService;
 import ai.evacortex.nyravio.llm.AuthStrategy;
 import java.time.Duration;
 import java.time.Instant;
@@ -45,6 +46,7 @@ public class PersonalToolServerService {
     private final McpClientCache clientCache;
     private final ToolServerProperties properties;
     private final AuditService auditService;
+    private final AdvisoryLockService advisoryLockService;
     private final PersonalToolServerConfigService configService;
     private final ToolTrustService trustService;
     private final McpCredentialCipher credentialCipher;
@@ -57,6 +59,7 @@ public class PersonalToolServerService {
             McpClientCache clientCache,
             ToolServerProperties properties,
             AuditService auditService,
+            AdvisoryLockService advisoryLockService,
             PersonalToolServerConfigService configService,
             ToolTrustService trustService,
             McpCredentialCipher credentialCipher,
@@ -66,6 +69,7 @@ public class PersonalToolServerService {
         this.clientCache = clientCache;
         this.properties = properties;
         this.auditService = auditService;
+        this.advisoryLockService = advisoryLockService;
         this.configService = configService;
         this.trustService = trustService;
         this.credentialCipher = credentialCipher;
@@ -82,7 +86,7 @@ public class PersonalToolServerService {
             ToolTrustService trustService,
             McpCredentialCipher credentialCipher,
             McpOAuthService oauthService) {
-        this(repository, clientCache, properties, auditService,
+        this(repository, clientCache, properties, auditService, null,
                 configService, trustService, credentialCipher, oauthService, null);
     }
 
@@ -94,7 +98,7 @@ public class PersonalToolServerService {
             PersonalToolServerConfigService configService,
             ToolTrustService trustService,
             McpCredentialCipher credentialCipher) {
-        this(repository, clientCache, properties, auditService,
+        this(repository, clientCache, properties, auditService, null,
                 configService, trustService, credentialCipher, null, null);
     }
 
@@ -105,7 +109,7 @@ public class PersonalToolServerService {
             AuditService auditService,
             PersonalToolServerConfigService configService,
             ToolTrustService trustService) {
-        this(repository, clientCache, properties, auditService,
+        this(repository, clientCache, properties, auditService, null,
                 configService, trustService, null, null, null);
     }
 
@@ -115,7 +119,7 @@ public class PersonalToolServerService {
             ToolServerProperties properties,
             AuditService auditService,
             PersonalToolServerConfigService configService) {
-        this(repository, clientCache, properties, auditService,
+        this(repository, clientCache, properties, auditService, null,
                 configService, null, null, null, null);
     }
 
@@ -142,6 +146,7 @@ public class PersonalToolServerService {
             PersonalToolServerRequest request) {
 
         int maxServers = configService.getMaxServersPerUser();
+        advisoryLockService.acquireLock("tool_server_quota", tenantId, userId);
         long count = repository.countByTenantIdAndUserId(
                 tenantId, userId);
         if (count >= maxServers) {

@@ -22,6 +22,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.common.AdvisoryLockService;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -43,6 +44,7 @@ class FolderServiceTest {
     @Mock private FolderRepository folderRepository;
     @Mock private FolderMemberRepository memberRepository;
     @Mock private AuditService auditService;
+    @Mock private AdvisoryLockService advisoryLockService;
 
     private FolderService service;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -55,7 +57,8 @@ class FolderServiceTest {
     void setUp() {
         FolderProperties props = new FolderProperties(5, 200, 500);
         service = new FolderService(
-                folderRepository, memberRepository, auditService, props, objectMapper);
+                folderRepository, memberRepository, auditService,
+                advisoryLockService, props, objectMapper);
     }
 
     private Folder makeFolder(String name) {
@@ -395,7 +398,7 @@ class FolderServiceTest {
             when(memberRepository.save(any(FolderMember.class)))
                     .thenAnswer(inv -> inv.getArgument(0));
             FolderMember member = new FolderMember(
-                    folder.getId(), "c1", "conversation", TENANT);
+                    folder.getId(), "c1", "conversation", TENANT, OWNER);
             when(memberRepository.findAllByFolderIdOrderByAddedAtAsc(folder.getId()))
                     .thenReturn(List.of(member));
 
@@ -404,7 +407,7 @@ class FolderServiceTest {
                     null, null, false, null, null, items, null, null);
 
             verify(memberRepository).deleteAllByFolderId(folder.getId());
-            verify(memberRepository).deleteByItemIdAndTenantId("c1", TENANT);
+            verify(memberRepository).deleteByItemIdAndTenantIdAndOwnerId("c1", TENANT, OWNER);
             verify(memberRepository).save(any(FolderMember.class));
             assertThat(result.getItems()).contains("c1");
         }
@@ -534,14 +537,14 @@ class FolderServiceTest {
             when(memberRepository.save(any(FolderMember.class)))
                     .thenAnswer(inv -> inv.getArgument(0));
             FolderMember saved = new FolderMember(
-                    folder.getId(), "c1", "conversation", TENANT);
+                    folder.getId(), "c1", "conversation", TENANT, OWNER);
             when(memberRepository.findAllByFolderIdOrderByAddedAtAsc(folder.getId()))
                     .thenReturn(List.of(saved));
 
             Folder result = service.addItem(
                     folder.getId(), TENANT, OWNER, "conversation", "c1");
 
-            verify(memberRepository).deleteByItemIdAndTenantId("c1", TENANT);
+            verify(memberRepository).deleteByItemIdAndTenantIdAndOwnerId("c1", TENANT, OWNER);
             verify(memberRepository).save(any(FolderMember.class));
             assertThat(result.getItems()).contains("c1");
         }
@@ -553,7 +556,7 @@ class FolderServiceTest {
             when(memberRepository.findByFolderIdAndItemId(target.getId(), "c1"))
                     .thenReturn(Optional.empty());
             when(memberRepository.countByFolderId(target.getId())).thenReturn(0L);
-            when(memberRepository.deleteByItemIdAndTenantId("c1", TENANT)).thenReturn(1);
+            when(memberRepository.deleteByItemIdAndTenantIdAndOwnerId("c1", TENANT, OWNER)).thenReturn(1);
             when(memberRepository.save(any(FolderMember.class)))
                     .thenAnswer(inv -> inv.getArgument(0));
             when(memberRepository.findAllByFolderIdOrderByAddedAtAsc(target.getId()))
@@ -561,7 +564,7 @@ class FolderServiceTest {
 
             service.addItem(target.getId(), TENANT, OWNER, "conversation", "c1");
 
-            verify(memberRepository).deleteByItemIdAndTenantId("c1", TENANT);
+            verify(memberRepository).deleteByItemIdAndTenantIdAndOwnerId("c1", TENANT, OWNER);
             verify(memberRepository).save(any(FolderMember.class));
         }
 
@@ -570,7 +573,7 @@ class FolderServiceTest {
             Folder folder = makeFolder("Work");
             stubFolderLookup(folder);
             FolderMember existing = new FolderMember(
-                    folder.getId(), "c1", "conversation", TENANT);
+                    folder.getId(), "c1", "conversation", TENANT, OWNER);
             when(memberRepository.findByFolderIdAndItemId(folder.getId(), "c1"))
                     .thenReturn(Optional.of(existing));
             when(memberRepository.findAllByFolderIdOrderByAddedAtAsc(folder.getId()))
@@ -588,7 +591,7 @@ class FolderServiceTest {
             FolderProperties smallCap = new FolderProperties(5, 200, 2);
             FolderService smallService = new FolderService(
                     folderRepository, memberRepository, auditService,
-                    smallCap, objectMapper);
+                    advisoryLockService, smallCap, objectMapper);
 
             Folder folder = makeFolder("Work");
             stubFolderLookup(folder);
@@ -622,7 +625,7 @@ class FolderServiceTest {
             when(memberRepository.deleteByFolderIdAndItemIdAndItemType(
                     folder.getId(), "c1", "conversation")).thenReturn(1);
             FolderMember remaining = new FolderMember(
-                    folder.getId(), "f1", "file", TENANT);
+                    folder.getId(), "f1", "file", TENANT, OWNER);
             when(memberRepository.findAllByFolderIdOrderByAddedAtAsc(folder.getId()))
                     .thenReturn(List.of(remaining));
 

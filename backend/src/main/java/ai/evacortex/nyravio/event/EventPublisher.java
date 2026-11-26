@@ -27,6 +27,8 @@ import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.ObjectMapper;
 
 @Service
@@ -73,7 +75,18 @@ public class EventPublisher {
 
         RealtimeEvent event = new RealtimeEvent(seq, sseId, type, now, payload, target);
         TenantEventBuffer buffer = getBuffer(tenantId);
-        buffer.addAndDispatch(event, e -> router.route(tenantId, e));
+        buffer.add(event);
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    router.route(tenantId, event);
+                }
+            });
+        } else {
+            router.route(tenantId, event);
+        }
 
         log.debug("Event published: tenant={}, type={}, seq={}", tenantId, type, seq);
     }

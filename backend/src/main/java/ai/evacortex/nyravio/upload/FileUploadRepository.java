@@ -54,7 +54,7 @@ public interface FileUploadRepository extends JpaRepository<FileUpload, String> 
 
     long countByCorpusIdAndTenantId(String corpusId, String tenantId);
 
-    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT COUNT(f) FROM FileUpload f "
             + "WHERE f.corpusId = :corpusId AND f.tenantId = :tenantId")
     long countByCorpusIdAndTenantIdForUpdate(

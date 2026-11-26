@@ -49,16 +49,22 @@ public class FolderMember {
     private String tenantId;
 
     @NotNull
+    @Column(name = "owner_id", nullable = false, length = 255)
+    private String ownerId;
+
+    @NotNull
     @Column(name = "added_at", nullable = false)
     private Instant addedAt;
 
     protected FolderMember() {}
 
-    public FolderMember(String folderId, String itemId, String itemType, String tenantId) {
+    public FolderMember(String folderId, String itemId, String itemType,
+                        String tenantId, String ownerId) {
         this.folderId = folderId;
         this.itemId = itemId;
         this.itemType = itemType;
         this.tenantId = tenantId;
+        this.ownerId = ownerId;
     }
 
     @PrePersist
@@ -73,5 +79,6 @@ public class FolderMember {
     public String getItemId() { return itemId; }
     public String getItemType() { return itemType; }
     public String getTenantId() { return tenantId; }
+    public String getOwnerId() { return ownerId; }
     public Instant getAddedAt() { return addedAt; }
 }

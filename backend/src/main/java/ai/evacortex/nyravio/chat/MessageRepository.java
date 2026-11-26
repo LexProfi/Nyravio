@@ -135,11 +135,11 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
      * <p>Both PostgreSQL and H2 support {@code WITH RECURSIVE}.
      */
     @Query(value = """
-            WITH RECURSIVE ancestor_chain(id, depth) AS (
-                SELECT m.id, 0 FROM chat_messages m
+            WITH RECURSIVE ancestor_chain(id, parent_message_id, depth) AS (
+                SELECT m.id, m.parent_message_id, 0 FROM chat_messages m
                 WHERE m.id = :headId AND m.thread_id = :threadId
                 UNION ALL
-                SELECT p.id, ac.depth + 1
+                SELECT p.id, p.parent_message_id, ac.depth + 1
                 FROM chat_messages p
                 JOIN ancestor_chain ac ON p.id = ac.parent_message_id
                 WHERE p.thread_id = :threadId AND ac.depth < :maxDepth

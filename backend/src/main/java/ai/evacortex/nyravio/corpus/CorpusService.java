@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.common.AdvisoryLockService;
 import ai.evacortex.nyravio.error.ConflictException;
 import ai.evacortex.nyravio.error.EntityNotFoundException;
 import ai.evacortex.nyravio.error.ForbiddenOperationException;
@@ -56,6 +57,7 @@ public class CorpusService {
     private final ProjectMemberRepository projectMemberRepository;
     private final ProjectAccessPolicy projectAccessPolicy;
     private final AuditService auditService;
+    private final AdvisoryLockService advisoryLockService;
     private final CorpusProperties corpusProperties;
 
     public CorpusService(CorpusRepository corpusRepository,
@@ -68,6 +70,7 @@ public class CorpusService {
                          ProjectMemberRepository projectMemberRepository,
                          ProjectAccessPolicy projectAccessPolicy,
                          AuditService auditService,
+                         AdvisoryLockService advisoryLockService,
                          CorpusProperties corpusProperties) {
         this.corpusRepository = corpusRepository;
         this.corpusBindingRepository = corpusBindingRepository;
@@ -79,6 +82,7 @@ public class CorpusService {
         this.projectMemberRepository = projectMemberRepository;
         this.projectAccessPolicy = projectAccessPolicy;
         this.auditService = auditService;
+        this.advisoryLockService = advisoryLockService;
         this.corpusProperties = corpusProperties;
     }
 
@@ -88,6 +92,7 @@ public class CorpusService {
         validateScopeForCreation(tenantId, request.scope(), userId, role, request.projectId());
 
         if (request.scope() == CorpusScope.USER_PRIVATE) {
+            advisoryLockService.acquireLock("corpus_quota", tenantId, userId);
             long count = corpusRepository.countByTenantIdAndOwnerIdAndScope(
                     tenantId, userId, CorpusScope.USER_PRIVATE);
             if (count >= corpusProperties.maxUserCorpora()) {

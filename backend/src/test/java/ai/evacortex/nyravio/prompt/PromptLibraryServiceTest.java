@@ -23,6 +23,7 @@ import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.common.AdvisoryLockService;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.project.ProjectMemberRepository;
 import java.util.List;
@@ -51,6 +52,7 @@ class PromptLibraryServiceTest {
     @Mock private PromptTemplateRepository repository;
     @Mock private ProjectMemberRepository memberRepository;
     @Mock private AuditService auditService;
+    @Mock private AdvisoryLockService advisoryLockService;
 
     private ObjectMapper realMapper;
     private PromptLibraryService service;
@@ -58,7 +60,7 @@ class PromptLibraryServiceTest {
     @BeforeEach
     void setUp() {
         realMapper = JsonMapper.builder().build();
-        service = new PromptLibraryService(repository, memberRepository, auditService, realMapper);
+        service = new PromptLibraryService(repository, memberRepository, auditService, advisoryLockService, realMapper);
     }
 
     private PromptTemplate tenantPrompt(String id) {
