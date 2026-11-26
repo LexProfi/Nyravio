@@ -9,6 +9,8 @@ spring:
         dialect: org.hibernate.dialect.PostgreSQLDialect
   flyway:
     enabled: true
+    clean-disabled: false
+    clean-on-validation-error: true
 
 nyravio:
   identity:
