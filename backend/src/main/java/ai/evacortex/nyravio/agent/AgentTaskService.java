@@ -105,6 +105,10 @@ public class AgentTaskService {
     @Transactional
     public boolean transitionState(String taskId, TaskState expected, TaskState next,
                                    int expectedGeneration) {
+        if (expected.isTerminal()) {
+            throw new IllegalStateException(
+                    "Cannot transition from terminal state " + expected + " for task " + taskId);
+        }
         int rows = taskRepository.transitionState(taskId, expected, next, Instant.now(),
                 expectedGeneration);
         if (rows == 0) {
@@ -117,14 +121,22 @@ public class AgentTaskService {
     }
 
     @Transactional
-    public AgentTask startTask(AgentTask task) {
+    public AgentTask startTask(AgentTask task, String instanceId, Instant leaseExpiry) {
+        Instant now = Instant.now();
+        int rows = taskRepository.claimOwnership(task.getId(), instanceId, leaseExpiry, now,
+                task.getGeneration());
+        if (rows == 0) {
+            throw new AgentTaskCasFailedException(task.getId(),
+                    "startTask CAS failed: expected QUEUED state with no owner");
+        }
         task.setState(TaskState.RUNNING);
-        task.setStartedAt(Instant.now());
-        AgentTask saved = taskRepository.save(task);
+        task.setStartedAt(now);
+        task.setOwnerInstanceId(instanceId);
+        task.setLeaseExpiresAt(leaseExpiry);
 
-        publishTaskEvent(saved, "agent.task.started");
-        log.info("Agent task started (id={})", saved.getId());
-        return saved;
+        publishTaskEvent(task, "agent.task.started");
+        log.info("Agent task started (id={}, owner={})", task.getId(), instanceId);
+        return task;
     }
 
     @Transactional
@@ -172,8 +184,13 @@ public class AgentTaskService {
                 taskId, TaskState.RUNNING, TaskState.COMPLETED, now,
                 task.getGeneration());
         if (rows == 0) {
-            log.warn("completeTaskById CAS lost (id={})", taskId);
-            return false;
+            AgentTask current = taskRepository.findById(taskId).orElse(null);
+            if (current == null || current.getState().isTerminal()) {
+                log.debug("completeTaskById: task {} already terminal or removed", taskId);
+                return false;
+            }
+            throw new AgentTaskCasFailedException(taskId,
+                    "completeTaskById CAS failed on active task (generation mismatch)");
         }
         auditService.record(AuditEntry.builder(task.getTenantId(),
                         AuditAction.AGENT_TASK_COMPLETED, AuditResourceType.AGENT_TASK)
@@ -203,8 +220,13 @@ public class AgentTaskService {
                 taskId, TaskState.RUNNING, truncate(errorDetail, 2000), now,
                 task.getGeneration());
         if (rows == 0) {
-            log.warn("failTaskById CAS lost (id={})", taskId);
-            return false;
+            AgentTask current = taskRepository.findById(taskId).orElse(null);
+            if (current == null || current.getState().isTerminal()) {
+                log.debug("failTaskById: task {} already terminal or removed", taskId);
+                return false;
+            }
+            throw new AgentTaskCasFailedException(taskId,
+                    "failTaskById CAS failed on active task (generation mismatch)");
         }
         auditService.record(AuditEntry.builder(task.getTenantId(),
                         AuditAction.AGENT_TASK_FAILED, AuditResourceType.AGENT_TASK)

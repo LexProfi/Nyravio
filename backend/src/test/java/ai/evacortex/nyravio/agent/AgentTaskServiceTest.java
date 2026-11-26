@@ -93,15 +93,34 @@ class AgentTaskServiceTest {
     // ---- startTask ----
 
     @Test
-    void startTaskSetsRunningAndTimestamp() {
+    void startTaskClaimsOwnershipAndSetsRunning() {
         AgentTask task = newTask();
-        when(taskRepository.save(any(AgentTask.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(taskRepository.claimOwnership(eq(task.getId()), eq("instance-1"),
+                any(Instant.class), any(Instant.class), eq(0)))
+                .thenReturn(1);
 
-        AgentTask result = service.startTask(task);
+        AgentTask result = service.startTask(task, "instance-1",
+                Instant.now().plusSeconds(120));
 
         assertThat(result.getState()).isEqualTo(TaskState.RUNNING);
         assertThat(result.getStartedAt()).isNotNull();
-        verify(taskRepository).save(task);
+        assertThat(result.getOwnerInstanceId()).isEqualTo("instance-1");
+        assertThat(result.getLeaseExpiresAt()).isNotNull();
+        verify(taskRepository).claimOwnership(eq(task.getId()), eq("instance-1"),
+                any(Instant.class), any(Instant.class), eq(0));
+    }
+
+    @Test
+    void startTaskThrowsOnCasFailure() {
+        AgentTask task = newTask();
+        when(taskRepository.claimOwnership(eq(task.getId()), eq("instance-1"),
+                any(Instant.class), any(Instant.class), eq(0)))
+                .thenReturn(0);
+
+        assertThatThrownBy(() -> service.startTask(task, "instance-1",
+                Instant.now().plusSeconds(120)))
+                .isInstanceOf(AgentTaskCasFailedException.class)
+                .hasMessageContaining("startTask CAS failed");
     }
 
     // ---- completeTask ----
@@ -138,6 +157,76 @@ class AgentTaskServiceTest {
         assertThatThrownBy(() -> service.completeTask(task))
                 .isInstanceOf(AgentTaskCasFailedException.class)
                 .hasMessageContaining("completeTask CAS failed");
+    }
+
+    // ---- completeTaskById / failTaskById ----
+
+    @Test
+    void completeTaskByIdReturnsFalseWhenAlreadyTerminal() {
+        AgentTask task = newTask();
+        task.setState(TaskState.RUNNING);
+        when(taskRepository.findById(task.getId())).thenReturn(Optional.of(task));
+        when(taskRepository.completeOrFail(eq(task.getId()), eq(TaskState.RUNNING),
+                eq(TaskState.COMPLETED), any(Instant.class), eq(0))).thenReturn(0);
+        // On re-read, task is now terminal (concurrent cancel won the race)
+        AgentTask cancelled = newTask();
+        cancelled.setState(TaskState.CANCELLED);
+        when(taskRepository.findById(task.getId()))
+                .thenReturn(Optional.of(task))       // first read
+                .thenReturn(Optional.of(cancelled));  // re-read after CAS fail
+
+        boolean result = service.completeTaskById(task.getId());
+        assertThat(result).isFalse();
+    }
+
+    @Test
+    void completeTaskByIdThrowsOnActiveCasFail() {
+        AgentTask task = newTask();
+        task.setState(TaskState.RUNNING);
+        AgentTask stillRunning = newTask();
+        stillRunning.setState(TaskState.RUNNING);
+        when(taskRepository.findById(task.getId()))
+                .thenReturn(Optional.of(task))
+                .thenReturn(Optional.of(stillRunning));
+        when(taskRepository.completeOrFail(eq(task.getId()), eq(TaskState.RUNNING),
+                eq(TaskState.COMPLETED), any(Instant.class), eq(0))).thenReturn(0);
+
+        assertThatThrownBy(() -> service.completeTaskById(task.getId()))
+                .isInstanceOf(AgentTaskCasFailedException.class)
+                .hasMessageContaining("generation mismatch");
+    }
+
+    @Test
+    void failTaskByIdReturnsFalseWhenAlreadyTerminal() {
+        AgentTask task = newTask();
+        task.setState(TaskState.RUNNING);
+        AgentTask completed = newTask();
+        completed.setState(TaskState.COMPLETED);
+        when(taskRepository.findById(task.getId()))
+                .thenReturn(Optional.of(task))
+                .thenReturn(Optional.of(completed));
+        when(taskRepository.failWithError(eq(task.getId()), eq(TaskState.RUNNING),
+                eq("timeout"), any(Instant.class), eq(0))).thenReturn(0);
+
+        boolean result = service.failTaskById(task.getId(), "timeout");
+        assertThat(result).isFalse();
+    }
+
+    @Test
+    void failTaskByIdThrowsOnActiveCasFail() {
+        AgentTask task = newTask();
+        task.setState(TaskState.RUNNING);
+        AgentTask stillRunning = newTask();
+        stillRunning.setState(TaskState.RUNNING);
+        when(taskRepository.findById(task.getId()))
+                .thenReturn(Optional.of(task))
+                .thenReturn(Optional.of(stillRunning));
+        when(taskRepository.failWithError(eq(task.getId()), eq(TaskState.RUNNING),
+                eq("timeout"), any(Instant.class), eq(0))).thenReturn(0);
+
+        assertThatThrownBy(() -> service.failTaskById(task.getId(), "timeout"))
+                .isInstanceOf(AgentTaskCasFailedException.class)
+                .hasMessageContaining("generation mismatch");
     }
 
     // ---- failTask ----
@@ -271,6 +360,14 @@ class AgentTaskServiceTest {
 
         assertThat(service.transitionState("task-1", TaskState.QUEUED, TaskState.RUNNING, 0))
                 .isTrue();
+    }
+
+    @Test
+    void transitionStateRejectsTerminalExpectedState() {
+        assertThatThrownBy(() ->
+                service.transitionState("task-1", TaskState.COMPLETED, TaskState.RUNNING, 0))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("terminal state");
     }
 
     @Test

@@ -39,22 +39,28 @@ public class AgentTaskOrchestrator {
 
     private static final Logger log = LoggerFactory.getLogger(AgentTaskOrchestrator.class);
 
+    private static final long LEASE_DURATION_SECONDS = 120;
+    private static final long LEASE_RENEWAL_INTERVAL_SECONDS = 30;
+
     private final ToolLoopOrchestrator toolLoopOrchestrator;
     private final AgentTaskService taskService;
     private final AgentOrchestrationConfig config;
     private final ToolExecutionProperties toolProperties;
     private final MessageService messageService;
+    private final InstanceIdentity instanceIdentity;
 
     public AgentTaskOrchestrator(ToolLoopOrchestrator toolLoopOrchestrator,
                                  AgentTaskService taskService,
                                  AgentOrchestrationConfig config,
                                  ToolExecutionProperties toolProperties,
-                                 MessageService messageService) {
+                                 MessageService messageService,
+                                 InstanceIdentity instanceIdentity) {
         this.toolLoopOrchestrator = toolLoopOrchestrator;
         this.taskService = taskService;
         this.config = config;
         this.toolProperties = toolProperties;
         this.messageService = messageService;
+        this.instanceIdentity = instanceIdentity;
     }
 
     public Flux<StreamEvent> execute(ChatCompletionRequest request,
@@ -78,9 +84,13 @@ public class AgentTaskOrchestrator {
                 request.modelIdentifier(), TaskExecutionMode.INLINE,
                 maxIterations, wallClockSeconds, maxToolCalls);
 
-        taskService.startTask(task);
+        Instant leaseExpiry = Instant.now().plusSeconds(LEASE_DURATION_SECONDS);
+        taskService.startTask(task, instanceIdentity.getInstanceId(), leaseExpiry);
 
         AtomicInteger stepCounter = new AtomicInteger(0);
+        AtomicInteger transcriptSeq = new AtomicInteger(0);
+        java.util.concurrent.atomic.AtomicReference<Instant> lastLeaseRenewal =
+                new java.util.concurrent.atomic.AtomicReference<>(Instant.now());
         java.util.concurrent.atomic.AtomicReference<FinishReason> terminalFailure =
                 new java.util.concurrent.atomic.AtomicReference<>();
         Instant executionStart = Instant.now();
@@ -116,6 +126,8 @@ public class AgentTaskOrchestrator {
         Flux<StreamEvent> intercepted = innerStream
                 .doOnNext(event -> {
                     handleEvent(task, stepCounter, messageProducer, event);
+                    recordTranscript(task, transcriptSeq, event);
+                    maybeRenewLease(task, lastLeaseRenewal);
                     if (event instanceof StreamEvent.FinishEvent finish
                             && (finish.reason() == FinishReason.LIMIT_REACHED
                                 || finish.reason() == FinishReason.ERROR
@@ -382,6 +394,63 @@ public class AgentTaskOrchestrator {
             } catch (Exception e) {
                 log.warn("Failed to increment tool calls for task {}",
                             task.getId());
+            }
+        }
+    }
+
+    private void recordTranscript(AgentTask task, AtomicInteger transcriptSeq,
+                                   StreamEvent event) {
+        TranscriptEntryType type;
+        String payload;
+
+        switch (event) {
+            case StreamEvent.ToolCallDelta delta when delta.name() != null -> {
+                type = TranscriptEntryType.TOOL_CALL;
+                payload = delta.name() + ": "
+                        + (delta.argumentFragment() != null ? delta.argumentFragment() : "");
+            }
+            case StreamEvent.ToolResultEvent result -> {
+                type = TranscriptEntryType.TOOL_RESULT;
+                String content = result.content();
+                payload = content != null && content.length() > 4000
+                        ? content.substring(0, 4000) + "..." : content;
+            }
+            case StreamEvent.FinishEvent finish
+                    when finish.reason() == FinishReason.ERROR
+                      || finish.reason() == FinishReason.CONTENT_FILTER -> {
+                type = TranscriptEntryType.ERROR;
+                payload = finish.reason() + ": "
+                        + (finish.errorDetail() != null ? finish.errorDetail() : "unknown");
+            }
+            case StreamEvent.FinishEvent finish
+                    when finish.reason() == FinishReason.LIMIT_REACHED -> {
+                type = TranscriptEntryType.SYSTEM;
+                payload = "limit_reached: "
+                        + (finish.errorDetail() != null ? finish.errorDetail() : "");
+            }
+            default -> { return; }
+        }
+
+        try {
+            taskService.recordTranscript(task.getId(), task.getTenantId(),
+                    transcriptSeq.incrementAndGet(), type, payload);
+        } catch (Exception e) {
+            log.warn("Failed to record transcript for task {}: {}",
+                    task.getId(), e.getMessage());
+        }
+    }
+
+    private void maybeRenewLease(AgentTask task,
+                                  java.util.concurrent.atomic.AtomicReference<Instant> lastRenewal) {
+        Instant now = Instant.now();
+        if (now.isAfter(lastRenewal.get().plusSeconds(LEASE_RENEWAL_INTERVAL_SECONDS))) {
+            try {
+                Instant newExpiry = now.plusSeconds(LEASE_DURATION_SECONDS);
+                taskService.renewLease(task.getId(),
+                        instanceIdentity.getInstanceId(), newExpiry);
+                lastRenewal.set(now);
+            } catch (Exception e) {
+                log.warn("Failed to renew lease for task {}", task.getId());
             }
         }
     }

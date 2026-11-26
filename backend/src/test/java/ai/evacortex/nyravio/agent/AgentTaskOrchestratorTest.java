@@ -31,6 +31,7 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.chat.ChatMessage;
 import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.chat.MessageService;
+import java.time.Instant;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.FinishReason;
 import ai.evacortex.nyravio.llm.LlmAdapter;
@@ -65,6 +66,7 @@ class AgentTaskOrchestratorTest {
     @Mock private AgentTaskService taskService;
     @Mock private AgentOrchestrationConfig config;
     @Mock private MessageService messageService;
+    @Mock private InstanceIdentity instanceIdentity;
 
     private final ToolExecutionProperties toolProperties =
             new ToolExecutionProperties(64, 10, 30, 120);
@@ -78,9 +80,11 @@ class AgentTaskOrchestratorTest {
 
     @BeforeEach
     void setUp() {
+        when(instanceIdentity.getInstanceId()).thenReturn("test-instance-1");
+
         orchestrator = new AgentTaskOrchestrator(
                 toolLoopOrchestrator, taskService, config,
-                toolProperties, messageService);
+                toolProperties, messageService, instanceIdentity);
 
         context = new ToolDispatchContext(TENANT, USER, null, "corr-1", THREAD);
         request = new ChatCompletionRequest(
@@ -111,7 +115,7 @@ class AgentTaskOrchestratorTest {
                 any(), anyString(), any(TaskExecutionMode.class),
                 anyInt(), anyLong(), anyInt()))
                 .thenReturn(task);
-        when(taskService.startTask(any(AgentTask.class)))
+        when(taskService.startTask(any(AgentTask.class), anyString(), any(Instant.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         lenient().when(taskService.completeTask(any(AgentTask.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
@@ -161,7 +165,7 @@ class AgentTaskOrchestratorTest {
         verify(taskService).createTask(eq(TENANT), eq(USER), eq(THREAD),
                 any(), eq("gpt-4o"), eq(TaskExecutionMode.INLINE),
                 eq(25), eq(300L), eq(50));
-        verify(taskService).startTask(any());
+        verify(taskService).startTask(any(), eq("test-instance-1"), any(Instant.class));
         // Task completion is deferred to ChatCompletionHandler persistence gate
         verify(taskService, never()).completeTask(any());
     }
