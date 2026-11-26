@@ -577,6 +577,89 @@ class ManagedConversationHistoryServiceTest {
     }
 
     @Test
+    void failedBranchRestorationTruncatesDescendantsAfterOriginalHead() {
+        ChatMessage originalUser = new ChatMessage("thread", "tenant",
+                MessageRole.USER, "Original question", "text/plain");
+        originalUser.setTruncated(true);
+        ChatMessage originalAssistant = new ChatMessage("thread", "tenant",
+                MessageRole.ASSISTANT, "Original answer", "text/plain");
+        originalAssistant.setTruncated(true);
+        String requestId = UUID.randomUUID().toString();
+        ChatTurnRequest operation = new ChatTurnRequest(
+                requestId, "thread", "tenant", "user");
+        operation.rememberReplacedBranch(
+                List.of(originalUser.getId(), originalAssistant.getId()), null);
+        var fixture = managedFixture(List.of());
+        when(fixture.operations().findById(requestId)).thenReturn(Optional.of(operation));
+        when(fixture.operations().existsByIdAndTenantIdAndOwnerIdAndStatus(
+                requestId, "tenant", "user", "IN_PROGRESS")).thenReturn(true);
+        when(fixture.messages().findByIdAndThreadId(originalUser.getId(), "thread"))
+                .thenReturn(Optional.of(originalUser));
+        when(fixture.messages().findByIdAndThreadId(originalAssistant.getId(), "thread"))
+                .thenReturn(Optional.of(originalAssistant));
+
+        fixture.service().finishTurn(requestId, "tenant", "user", false);
+
+        assertThat(originalUser.isTruncated()).isFalse();
+        assertThat(originalAssistant.isTruncated()).isFalse();
+        // Descendant messages from the failed turn are truncated via bulk update.
+        verify(fixture.messages()).truncateMessagesAfter(
+                eq("thread"),
+                eq(originalAssistant.getCreatedAt()),
+                eq(originalAssistant.getId()));
+    }
+
+    @Test
+    void cancelTurnSetsHeadToOriginalFromReplacedMessageIds() {
+        String requestId = UUID.randomUUID().toString();
+        ChatTurnRequest operation = new ChatTurnRequest(
+                requestId, "thread", "tenant", "user");
+        ChatMessage originalHead = new ChatMessage("thread", "tenant",
+                MessageRole.ASSISTANT, "Original good answer", "text/plain");
+        originalHead.setTruncated(true);
+        operation.rememberReplacedBranch(List.of(originalHead.getId()), null);
+        var fixture = managedFixture(List.of());
+        ChatThread threadMock = mock(ChatThread.class);
+        when(fixture.threadRepo().lockOwned("thread", "tenant", "user"))
+                .thenReturn(Optional.of(threadMock));
+        when(fixture.operations().findById(requestId)).thenReturn(Optional.of(operation));
+        when(fixture.operations().existsByIdAndTenantIdAndOwnerIdAndStatus(
+                requestId, "tenant", "user", "IN_PROGRESS")).thenReturn(true);
+        when(fixture.messages().findByIdAndThreadId(originalHead.getId(), "thread"))
+                .thenReturn(Optional.of(originalHead));
+
+        assertThat(fixture.service().cancelTurn(requestId, "tenant", "user")).isTrue();
+        verify(threadMock).setActiveHeadMessageId(originalHead.getId());
+    }
+
+    @Test
+    void forNewUserMessageUsesAncestryChainWhenHeadIsAvailable() {
+        ThreadService threads = mock(ThreadService.class);
+        MessageRepository repository = mock(MessageRepository.class);
+        ChatThread thread = mock(ChatThread.class);
+        when(thread.getActiveHeadMessageId()).thenReturn("head-msg-id");
+        when(threads.getThread("thread", "tenant", "user")).thenReturn(thread);
+        ChatMessage ancestor = new ChatMessage(
+                "thread", "tenant", MessageRole.USER, "Earlier question", "text/plain");
+        ChatMessage head = new ChatMessage(
+                "thread", "tenant", MessageRole.ASSISTANT, "Answer", "text/plain");
+        when(repository.findAncestorChain("thread", "head-msg-id", 1000))
+                .thenReturn(List.of(ancestor, head));
+
+        var service = new ManagedConversationHistoryService(threads, repository);
+        var history = service.forNewUserMessage("thread", "tenant", "user", "New question");
+
+        assertThat(history).hasSize(3);
+        assertThat(history.get(0).content()).isEqualTo("Earlier question");
+        assertThat(history.get(1).content()).isEqualTo("Answer");
+        assertThat(history.get(2).content()).isEqualTo("New question");
+        verify(repository).findAncestorChain("thread", "head-msg-id", 1000);
+        verify(repository, never())
+                .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
+                        anyString(), any(Pageable.class));
+    }
+
+    @Test
     void managedUserAttachmentsAreLinkedDuringTurnReservation() {
         ThreadService threads = mock(ThreadService.class);
         ThreadRepository threadRepo = mock(ThreadRepository.class);

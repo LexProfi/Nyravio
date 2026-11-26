@@ -163,13 +163,12 @@ public class ManagedConversationHistoryService {
             }
             // A process crash may leave an interrupted branch active in the DB.
             // Restore its predecessor before admitting another request.
-            restoreFailedBranch(active.get());
+            String restoredHeadId = restoreFailedBranch(active.get());
             active.get().finish(false);
             operations.saveAndFlush(active.get());
-            // Re-derive the head after branch restoration so the
-            // concurrency check below uses the correct value.
-            messageRepository.findFirstByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
-                    threadId).ifPresent(head -> thread.setActiveHeadMessageId(head.getId()));
+            if (restoredHeadId != null) {
+                thread.setActiveHeadMessageId(restoredHeadId);
+            }
             // Force the unique active_thread_key to be cleared before
             // Hibernate inserts the next request in the same transaction.
         }
@@ -421,12 +420,10 @@ public class ManagedConversationHistoryService {
                 requestId, tenantId, ownerId, "IN_PROGRESS")) {
             return false; // Completed, or not yet durably admitted.
         }
-        restoreFailedBranch(operation);
-        // Re-derive the active-branch head after restoration.
-        ChatThread cancelThread = threadOpt.get();
-        messageRepository.findFirstByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
-                operation.getThreadId())
-                .ifPresent(head -> cancelThread.setActiveHeadMessageId(head.getId()));
+        String restoredHeadId = restoreFailedBranch(operation);
+        if (restoredHeadId != null) {
+            threadOpt.get().setActiveHeadMessageId(restoredHeadId);
+        }
         operation.finish(false);
         operations.save(operation);
         return true;
@@ -452,16 +449,9 @@ public class ManagedConversationHistoryService {
         if (!operations.existsByIdAndTenantIdAndOwnerIdAndStatus(
                 requestId, tenantId, ownerId, "IN_PROGRESS")) return;
         if (!succeeded) {
-            boolean hadReplacements = !operation.replacedMessageIds().isEmpty();
-            restoreFailedBranch(operation);
-            // Re-derive the active-branch head only if the branch was
-            // actually modified. Normal failed sends have no replaced
-            // messages and the head remains unchanged.
-            if (hadReplacements && finishThread != null) {
-                ChatThread ft = finishThread;
-                messageRepository.findFirstByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
-                        operation.getThreadId())
-                        .ifPresent(head -> ft.setActiveHeadMessageId(head.getId()));
+            String restoredHeadId = restoreFailedBranch(operation);
+            if (restoredHeadId != null && finishThread != null) {
+                finishThread.setActiveHeadMessageId(restoredHeadId);
             }
         }
         operation.finish(succeeded);
@@ -501,11 +491,15 @@ public class ManagedConversationHistoryService {
      * Compensate only the exact messages archived by this request. A failed
      * edit's replacement user turn is itself archived, not deleted.
      * Ordinary failed sends keep their user turn for a safe retry.
+     *
+     * @return the original active head message ID before the branch modification,
+     *         or {@code null} if no branch was replaced (normal failed send)
      */
-    private void restoreFailedBranch(ChatTurnRequest operation) {
-        if (messageRepository == null) return;
+    private String restoreFailedBranch(ChatTurnRequest operation) {
+        if (messageRepository == null) return null;
+        List<String> replacedIds = operation.replacedMessageIds();
         List<ChatMessage> restore = new ArrayList<>();
-        for (String id : operation.replacedMessageIds()) {
+        for (String id : replacedIds) {
             messageRepository.findByIdAndThreadId(id, operation.getThreadId())
                     .filter(message -> message.getTenantId().equals(operation.getTenantId()))
                     .ifPresent(message -> {
@@ -527,6 +521,18 @@ public class ManagedConversationHistoryService {
                         messageRepository.save(message);
                     });
         }
+        // Truncate any assistant/tool descendants of the failed turn that were
+        // persisted after the original head. This covers partial responses that
+        // committed before the cancellation/failure was observed.
+        if (!replacedIds.isEmpty()) {
+            String originalHeadId = replacedIds.getLast();
+            messageRepository.findByIdAndThreadId(originalHeadId, operation.getThreadId())
+                    .ifPresent(originalHead -> messageRepository.truncateMessagesAfter(
+                            operation.getThreadId(),
+                            originalHead.getCreatedAt(), originalHead.getId()));
+            return originalHeadId;
+        }
+        return null;
     }
 
     @Transactional(readOnly = true)
@@ -538,16 +544,25 @@ public class ManagedConversationHistoryService {
             throw new IllegalArgumentException("A new user message is required");
         }
         // Enforce tenant AND owner before accessing messages by thread ID.
-        threadService.getThread(threadId, tenantId, userId);
+        ChatThread thread = threadService.getThread(threadId, tenantId, userId);
 
-        var page = messageRepository
-                .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
-                        threadId, PageRequest.of(0, maxHistoryMessages));
-        List<ChatMessage> persisted = new ArrayList<>(page.getContent());
-        Collections.reverse(persisted);
+        String headId = thread.getActiveHeadMessageId();
+        List<ChatMessage> persisted;
+        boolean completeFromTurnStart;
+        if (headId != null) {
+            persisted = messageRepository.findAncestorChain(
+                    threadId, headId, maxHistoryMessages);
+            completeFromTurnStart = persisted.size() < maxHistoryMessages;
+        } else {
+            var page = messageRepository
+                    .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
+                            threadId, PageRequest.of(0, maxHistoryMessages));
+            persisted = new ArrayList<>(page.getContent());
+            Collections.reverse(persisted);
+            completeFromTurnStart = !page.hasNext();
+        }
 
         List<MessageEntry> history = new ArrayList<>(persisted.size() + 1);
-        boolean completeFromTurnStart = !page.hasNext();
         for (ChatMessage message : persisted) {
             if (message.isTruncated()
                     || message.getRole() == MessageRole.SYSTEM) {
@@ -596,12 +611,23 @@ public class ManagedConversationHistoryService {
                 || m.role() == LlmRole.DEVELOPER)) {
             throw new IllegalArgumentException("Privileged roles are not accepted in chat history");
         }
-        threadService.getThread(threadId, tenantId, userId);
-        var page = messageRepository
-                .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
-                        threadId, PageRequest.of(0, maxHistoryMessages));
-        List<ChatMessage> stored = new ArrayList<>(page.getContent());
-        Collections.reverse(stored);
+        ChatThread thread = threadService.getThread(threadId, tenantId, userId);
+
+        String headId = thread.getActiveHeadMessageId();
+        List<ChatMessage> stored;
+        boolean fullHistory;
+        if (headId != null) {
+            stored = new ArrayList<>(messageRepository.findAncestorChain(
+                    threadId, headId, maxHistoryMessages));
+            fullHistory = stored.size() < maxHistoryMessages;
+        } else {
+            var page = messageRepository
+                    .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
+                            threadId, PageRequest.of(0, maxHistoryMessages));
+            stored = new ArrayList<>(page.getContent());
+            Collections.reverse(stored);
+            fullHistory = !page.hasNext();
+        }
 
         // Legacy callers are not allowed to branch by replaying an arbitrary
         // substring of browser-provided text. Older turns require the explicit
@@ -650,7 +676,7 @@ public class ManagedConversationHistoryService {
         }
 
         List<MessageEntry> prefix = new ArrayList<>();
-        boolean started = !page.hasNext();
+        boolean started = fullHistory;
         for (ChatMessage message : stored.subList(0, end)) {
             if (message.isTruncated() || message.getRole() == MessageRole.SYSTEM) {
                 continue;

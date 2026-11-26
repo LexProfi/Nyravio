@@ -155,6 +155,24 @@ class ConversationExportServiceTest {
     }
 
     @Test
+    void usesAncestryChainWhenActiveHeadIsAvailable() {
+        ChatThread thread = makeThread("Branched Chat", "model-1");
+        ChatMessage user = makeMessage(thread.getId(), MessageRole.USER, "Branch Q", null);
+        ChatMessage assistant = makeMessage(thread.getId(), MessageRole.ASSISTANT,
+                "Branch A", "model-1");
+        thread.setActiveHeadMessageId(assistant.getId());
+        when(messageRepository.findAncestorChain(
+                eq(thread.getId()), eq(assistant.getId()), eq(10_000)))
+                .thenReturn(List.of(user, assistant));
+
+        String result = exportService.exportAsMarkdown(thread);
+
+        assertThat(result).contains("# Branched Chat");
+        assertThat(result).contains("Branch Q");
+        assertThat(result).contains("Branch A");
+    }
+
+    @Test
     void endsWithNewline() {
         ChatThread thread = makeThread("Chat", null);
         when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(

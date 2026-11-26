@@ -38,10 +38,17 @@ public class ConversationExportService {
     }
 
     public String exportAsMarkdown(ChatThread thread) {
-        List<ChatMessage> messages =
-                messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
-                        thread.getId(), PageRequest.of(0, maxExportMessages))
-                        .getContent();
+        String headId = thread.getActiveHeadMessageId();
+        List<ChatMessage> messages;
+        if (headId != null) {
+            messages = messageRepository.findAncestorChain(
+                    thread.getId(), headId, maxExportMessages);
+        } else {
+            messages = messageRepository
+                    .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
+                            thread.getId(), PageRequest.of(0, maxExportMessages))
+                    .getContent();
+        }
 
         StringBuilder sb = new StringBuilder();
 
