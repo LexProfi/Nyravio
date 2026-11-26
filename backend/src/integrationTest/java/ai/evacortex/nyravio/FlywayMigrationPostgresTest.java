@@ -128,7 +128,7 @@ class FlywayMigrationPostgresTest extends PostgresIntegrationTestBase {
     @Test
     void stageG_credentialVersionColumnExists() {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
-        assertColumnExists(jdbc, "personal_tool_server_configs", "credential_version");
+        assertColumnExists(jdbc, "personal_tool_servers", "credential_version");
     }
 
     @Test
@@ -167,7 +167,7 @@ class FlywayMigrationPostgresTest extends PostgresIntegrationTestBase {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
 
         // Insert test data to verify FK constraints and indexes work correctly
-        jdbc.update("INSERT INTO tenants (id, name, created_at) VALUES (?, ?, NOW())",
+        jdbc.update("INSERT INTO tenants (id, display_name, created_at) VALUES (?, ?, NOW())",
                 "integrity-test", "Integrity Test");
         jdbc.update("INSERT INTO users (id, tenant_id, email, display_name, password_hash, "
                         + "role, security_epoch, created_at, updated_at) "

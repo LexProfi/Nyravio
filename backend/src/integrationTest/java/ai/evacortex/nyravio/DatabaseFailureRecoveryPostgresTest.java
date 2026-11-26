@@ -21,6 +21,8 @@ import ai.evacortex.nyravio.agent.AgentTask;
 import ai.evacortex.nyravio.agent.AgentTaskRepository;
 import ai.evacortex.nyravio.agent.TaskExecutionMode;
 import ai.evacortex.nyravio.agent.TaskState;
+import ai.evacortex.nyravio.chat.ChatThread;
+import ai.evacortex.nyravio.chat.ThreadRepository;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.SessionService;
 import ai.evacortex.nyravio.identity.User;
@@ -47,6 +49,7 @@ class DatabaseFailureRecoveryPostgresTest extends PostgresIntegrationTestBase {
     @Autowired private UserRepository userRepository;
     @Autowired private SessionService sessionService;
     @Autowired private AgentTaskRepository agentTaskRepository;
+    @Autowired private ThreadRepository threadRepository;
     @Autowired private TransactionTemplate transactionTemplate;
     @Autowired private JdbcTemplate jdbcTemplate;
 
@@ -84,16 +87,20 @@ class DatabaseFailureRecoveryPostgresTest extends PostgresIntegrationTestBase {
     void agentTaskCasRejectsStaleGeneration() {
         String tenantId = "cas-" + UUID.randomUUID().toString().substring(0, 8);
 
-        // Set up tenant
-        transactionTemplate.execute(status -> {
+        // Set up tenant, user, and chat thread (FK requirement for agent_tasks.thread_id)
+        String threadId = transactionTemplate.execute(status -> {
             tenantRepository.save(new Tenant(tenantId, "CAS Test"));
-            return null;
+            User user = userRepository.save(new User(
+                    tenantId, "cas@test.com", "CASUser", "$2a$04$dummy", Role.USER));
+            ChatThread thread = threadRepository.save(
+                    new ChatThread(tenantId, user.getId(), "CAS Thread", null, null, null));
+            return thread.getId();
         });
 
         // Create an agent task and transition to RUNNING state
         String taskId = transactionTemplate.execute(status -> {
             AgentTask task = new AgentTask(
-                    tenantId, "test-user", "test-thread",
+                    tenantId, "test-user", threadId,
                     null, null, TaskExecutionMode.BACKGROUND,
                     10, 300, 50);
             task.setState(TaskState.RUNNING);
@@ -137,15 +144,20 @@ class DatabaseFailureRecoveryPostgresTest extends PostgresIntegrationTestBase {
     void agentTaskLeaseExpirationAllowsRecovery() {
         String tenantId = "lease-" + UUID.randomUUID().toString().substring(0, 8);
 
-        transactionTemplate.execute(status -> {
+        // Set up tenant, user, and chat thread (FK requirement for agent_tasks.thread_id)
+        String threadId = transactionTemplate.execute(status -> {
             tenantRepository.save(new Tenant(tenantId, "Lease Test"));
-            return null;
+            User user = userRepository.save(new User(
+                    tenantId, "lease@test.com", "LeaseUser", "$2a$04$dummy", Role.USER));
+            ChatThread thread = threadRepository.save(
+                    new ChatThread(tenantId, user.getId(), "Lease Thread", null, null, null));
+            return thread.getId();
         });
 
         // Create a task with an already-expired lease
         String taskId = transactionTemplate.execute(status -> {
             AgentTask task = new AgentTask(
-                    tenantId, "test-user", "test-thread",
+                    tenantId, "test-user", threadId,
                     null, null, TaskExecutionMode.BACKGROUND,
                     10, 300, 50);
             task.setState(TaskState.RUNNING);

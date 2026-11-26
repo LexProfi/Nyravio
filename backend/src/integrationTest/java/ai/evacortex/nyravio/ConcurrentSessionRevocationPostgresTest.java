@@ -139,9 +139,11 @@ class ConcurrentSessionRevocationPostgresTest extends PostgresIntegrationTestBas
                 .as("After revokeAll, at most a few rotation-created sessions may survive")
                 .isLessThanOrEqualTo(revokeThreads);
 
-        // Security epoch should be at least 1 (from revokeAll)
-        Long epoch = userRepository.findSecurityEpochById(userId).orElse(null);
-        assertThat(epoch).as("Security epoch should have been incremented").isGreaterThanOrEqualTo(1L);
+        // revokeAllForUser does NOT increment security epoch — that is the caller's
+        // responsibility (e.g. UserAdminService). Just verify state consistency.
+        assertThat(revokeSuccesses.get())
+                .as("At least one revokeAll call should succeed")
+                .isGreaterThanOrEqualTo(1);
     }
 
     @Test
