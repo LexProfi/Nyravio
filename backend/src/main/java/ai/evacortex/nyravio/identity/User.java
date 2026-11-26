@@ -70,6 +70,10 @@ public class User {
     private boolean mfaEnabled = false;
 
     @JsonIgnore
+    @Column(name = "last_used_totp_step")
+    private Long lastUsedTotpStep;
+
+    @JsonIgnore
     @Column(name = "failed_login_attempts", nullable = false)
     private int failedLoginAttempts = 0;
 
@@ -143,6 +147,9 @@ public class User {
 
     public boolean isMfaEnabled() { return mfaEnabled; }
     public void setMfaEnabled(boolean mfaEnabled) { this.mfaEnabled = mfaEnabled; }
+
+    public Long getLastUsedTotpStep() { return lastUsedTotpStep; }
+    public void setLastUsedTotpStep(Long lastUsedTotpStep) { this.lastUsedTotpStep = lastUsedTotpStep; }
 
     public int getFailedLoginAttempts() { return failedLoginAttempts; }
     public void setFailedLoginAttempts(int failedLoginAttempts) { this.failedLoginAttempts = failedLoginAttempts; }

@@ -29,6 +29,7 @@ export interface LoginResponse {
 	role: string;
 	avatarUrl?: string | null;
 	trustedDeviceToken?: string;
+	csrfToken?: string;
 }
 
 export interface MfaChallengeResponse {

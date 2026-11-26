@@ -68,6 +68,7 @@ class FolderIntegrationTest {
     void setUp() throws Exception {
         mockMvc = MockMvcBuilders.webAppContextSetup(context)
                 .apply(springSecurity())
+                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/").header("X-Requested-With", "Nyravio"))
                 .build();
 
         User owner = new User(TENANT, "folder-owner@example.com", "FolderOwner",

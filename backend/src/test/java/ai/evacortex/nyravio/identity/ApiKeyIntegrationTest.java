@@ -58,6 +58,7 @@ class ApiKeyIntegrationTest {
     void setUp() {
         mockMvc = MockMvcBuilders.webAppContextSetup(context)
                 .apply(springSecurity())
+                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/").header("X-Requested-With", "Nyravio"))
                 .build();
 
         User user = new User("test-tenant", "test@example.com", "Test User",
@@ -213,7 +214,7 @@ class ApiKeyIntegrationTest {
         String base32Secret = totpService.decrypt(mfaUser.getTotpSecret());
         String accessToken = loginMfaUserAndGetAccessToken(mfaUser, "mfa2@example.com", "password123A");
 
-        String totpCode = generateTotpCode(base32Secret);
+        String totpCode = generateTotpCode(base32Secret, 1);
 
         mockMvc.perform(post("/api/user/api-key")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
@@ -330,8 +331,12 @@ class ApiKeyIntegrationTest {
     }
 
     private String generateTotpCode(String base32Secret) {
+        return generateTotpCode(base32Secret, 0);
+    }
+
+    private String generateTotpCode(String base32Secret, int stepOffset) {
         byte[] secretBytes = TotpService.base32Decode(base32Secret);
-        long timeStep = java.time.Instant.now().getEpochSecond() / 30;
+        long timeStep = java.time.Instant.now().getEpochSecond() / 30 + stepOffset;
         byte[] timeBytes = java.nio.ByteBuffer.allocate(8).putLong(timeStep).array();
         try {
             javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA1");

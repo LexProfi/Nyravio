@@ -62,6 +62,7 @@ class UserAdminIntegrationTest {
     void setUp() throws Exception {
         mockMvc = MockMvcBuilders.webAppContextSetup(context)
                 .apply(springSecurity())
+                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/").header("X-Requested-With", "Nyravio"))
                 .build();
 
         admin = new User("test-tenant", "useradmin@example.com", "Admin User",

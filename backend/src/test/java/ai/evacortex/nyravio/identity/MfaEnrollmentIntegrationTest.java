@@ -46,6 +46,7 @@ class MfaEnrollmentIntegrationTest {
     @Autowired private UserRepository userRepository;
     @Autowired private PasswordService passwordService;
     @Autowired private TotpService totpService;
+    @Autowired private SessionRepository sessionRepository;
     @Autowired private MfaRecoveryCodeRepository recoveryCodeRepository;
     @Autowired private TokenRevocationRepository revocationRepository;
     @Autowired private ObjectMapper objectMapper;
@@ -58,6 +59,7 @@ class MfaEnrollmentIntegrationTest {
     void setUp() throws Exception {
         mockMvc = MockMvcBuilders.webAppContextSetup(context)
                 .apply(springSecurity())
+                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/").header("X-Requested-With", "Nyravio"))
                 .build();
 
         user = new User("test-tenant", "mfa@example.com", "MFA Test",
@@ -79,6 +81,7 @@ class MfaEnrollmentIntegrationTest {
     @AfterEach
     void tearDown() {
         recoveryCodeRepository.deleteAll();
+        sessionRepository.deleteAll();
         revocationRepository.deleteAll();
         userRepository.deleteAll();
     }
@@ -171,6 +174,10 @@ class MfaEnrollmentIntegrationTest {
 
         assertThat(recoveryCodeRepository.findAllByUserId(user.getId())).hasSize(8);
 
+        // After MFA enrollment, all sessions are revoked (AUTH-03).
+        // Re-login with MFA to get a fresh access token.
+        accessToken = loginWithMfa(secret);
+
         MvcResult regenResult = mockMvc.perform(post("/api/mfa/recovery-codes/regenerate")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
                 .andExpect(status().isOk())
@@ -188,9 +195,33 @@ class MfaEnrollmentIntegrationTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    private String loginWithMfa(String base32Secret) throws Exception {
+        MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"mfa@example.com\",\"password\":\"password123A\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode loginBody = objectMapper.readTree(loginResult.getResponse().getContentAsString());
+        String pendingToken = loginBody.get("mfaPendingToken").stringValue();
+
+        String totpCode = generateTotpCode(base32Secret, 1);
+        MvcResult mfaResult = mockMvc.perform(post("/api/auth/mfa/verify")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"mfaPendingToken\":\"" + pendingToken
+                                + "\",\"totpCode\":\"" + totpCode + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode mfaBody = objectMapper.readTree(mfaResult.getResponse().getContentAsString());
+        return mfaBody.get("accessToken").stringValue();
+    }
+
     private String generateTotpCode(String base32Secret) {
+        return generateTotpCode(base32Secret, 0);
+    }
+
+    private String generateTotpCode(String base32Secret, int stepOffset) {
         byte[] secretBytes = TotpService.base32Decode(base32Secret);
-        long timeStep = java.time.Instant.now().getEpochSecond() / 30;
+        long timeStep = java.time.Instant.now().getEpochSecond() / 30 + stepOffset;
         byte[] timeBytes = ByteBuffer.allocate(8).putLong(timeStep).array();
         try {
             Mac mac = Mac.getInstance("HmacSHA1");

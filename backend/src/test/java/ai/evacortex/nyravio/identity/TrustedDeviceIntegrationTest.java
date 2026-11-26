@@ -63,6 +63,7 @@ class TrustedDeviceIntegrationTest {
     void setUp() {
         mockMvc = MockMvcBuilders.webAppContextSetup(context)
                 .apply(springSecurity())
+                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/").header("X-Requested-With", "Nyravio"))
                 .build();
 
         mfaUser = new User("test-tenant", "mfa@example.com", "MFA User",
@@ -178,7 +179,7 @@ class TrustedDeviceIntegrationTest {
         String token1 = trustDeviceAndGetToken();
 
         String pendingToken2 = loginAndGetPendingToken();
-        String totpCode2 = generateTotpCode(base32Secret);
+        String totpCode2 = generateTotpCode(base32Secret, 1);
         MvcResult mfaResult2 = mockMvc.perform(post("/api/auth/mfa/verify")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"mfaPendingToken\":\"" + pendingToken2
@@ -305,8 +306,12 @@ class TrustedDeviceIntegrationTest {
     }
 
     private String generateTotpCode(String base32Secret) {
+        return generateTotpCode(base32Secret, 0);
+    }
+
+    private String generateTotpCode(String base32Secret, int stepOffset) {
         byte[] secretBytes = TotpService.base32Decode(base32Secret);
-        long timeStep = java.time.Instant.now().getEpochSecond() / 30;
+        long timeStep = java.time.Instant.now().getEpochSecond() / 30 + stepOffset;
         byte[] timeBytes = ByteBuffer.allocate(8).putLong(timeStep).array();
         try {
             Mac mac = Mac.getInstance("HmacSHA1");

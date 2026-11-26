@@ -62,6 +62,7 @@ public class AuthController {
     private final IdentityProperties identityProperties;
     private final AdminConfigRepository adminConfigRepository;
     private final AuthRateLimiter authRateLimiter;
+    private final CsrfTokenService csrfTokenService;
 
     public AuthController(UserRepository userRepository, PasswordService passwordService,
                           TokenService tokenService, TokenRevocationRepository revocationRepository,
@@ -71,7 +72,8 @@ public class AuthController {
                           TenantProperties tenantProperties, TenantRepository tenantRepository,
                           IdentityProperties identityProperties,
                           AdminConfigRepository adminConfigRepository,
-                          AuthRateLimiter authRateLimiter) {
+                          AuthRateLimiter authRateLimiter,
+                          CsrfTokenService csrfTokenService) {
         this.userRepository = userRepository;
         this.passwordService = passwordService;
         this.tokenService = tokenService;
@@ -87,6 +89,7 @@ public class AuthController {
         this.identityProperties = identityProperties;
         this.adminConfigRepository = adminConfigRepository;
         this.authRateLimiter = authRateLimiter;
+        this.csrfTokenService = csrfTokenService;
     }
 
     private static final String SSO_ONLY_KEY = "identity.federation.sso-only";
@@ -179,7 +182,7 @@ public class AuthController {
         LoginResponse response = new LoginResponse(
                 tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
                 user.getId(), user.getDisplayName(), user.getRole().name(),
-                avatarUrl(user));
+                avatarUrl(user), null, csrfTokenService.generate(sessionId));
 
         auditService.record(AuditEntry.builder(tenantId, AuditAction.LOGGED_IN, AuditResourceType.USER)
                 .actorId(user.getId())
@@ -270,7 +273,7 @@ public class AuthController {
         LoginResponse response = new LoginResponse(
                 tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
                 user.getId(), user.getDisplayName(), user.getRole().name(),
-                avatarUrl(user), trustedDeviceToken);
+                avatarUrl(user), trustedDeviceToken, csrfTokenService.generate(sessionId));
 
         auditService.record(AuditEntry.builder(claims.tenantId(),
                         isRecovery ? AuditAction.RECOVERY_CODE_USED : AuditAction.MFA_VERIFY_SUCCESS,
@@ -351,9 +354,19 @@ public class AuthController {
         LoginResponse response = new LoginResponse(
                 tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
                 user.getId(), user.getDisplayName(), user.getRole().name(),
-                avatarUrl(user));
+                avatarUrl(user), null, csrfTokenService.generate(sessionIdOpt.get()));
 
         return ResponseEntity.ok(response);
+    }
+
+    @org.springframework.web.bind.annotation.GetMapping("/csrf")
+    public ResponseEntity<java.util.Map<String, String>> csrfToken(HttpServletRequest request) {
+        TokenClaims claims = (TokenClaims) request.getAttribute("tokenClaims");
+        if (claims == null || claims.sessionId() == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        String token = csrfTokenService.generate(claims.sessionId());
+        return ResponseEntity.ok(java.util.Map.of("csrfToken", token));
     }
 
     @PostMapping("/logout")

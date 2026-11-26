@@ -51,6 +51,9 @@ public class SsoState {
     @Column(name = "redirect_uri", columnDefinition = "TEXT")
     private String redirectUri;
 
+    @Column(name = "authn_request_id", length = 255)
+    private String authnRequestId;
+
     @Column(name = "user_id", length = 255)
     private String userId;
 
@@ -86,6 +89,9 @@ public class SsoState {
     public String getCodeVerifier() { return codeVerifier; }
     public String getNonce() { return nonce; }
     public String getRedirectUri() { return redirectUri; }
+
+    public String getAuthnRequestId() { return authnRequestId; }
+    public void setAuthnRequestId(String authnRequestId) { this.authnRequestId = authnRequestId; }
 
     public String getUserId() { return userId; }
     public void setUserId(String userId) { this.userId = userId; }

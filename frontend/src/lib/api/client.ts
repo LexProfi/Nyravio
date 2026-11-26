@@ -19,10 +19,21 @@ import { isRetryableStatus, READ_RETRY_DELAYS, WRITE_RETRY_DELAYS } from '#lib/e
 import { IDEMPOTENCY_HEADER } from './operation.ts';
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';
-const CSRF_HEADER = 'X-Requested-With';
-const CSRF_VALUE = 'Nyravio';
+const CUSTOM_HEADER = 'X-Requested-With';
+const CUSTOM_VALUE = 'Nyravio';
+const CSRF_HEADER = 'X-CSRF-Token';
 const API_TIMEOUT_MS = 30_000;
 const DOWNLOAD_TIMEOUT_MS = 60_000;
+
+let csrfToken: string | null = null;
+
+export function setCsrfToken(token: string | null): void {
+	csrfToken = token;
+}
+
+export function getCsrfToken(): string | null {
+	return csrfToken;
+}
 
 let getAccessToken: () => string | null = () => null;
 let onRefreshNeeded: () => Promise<boolean> = async () => false;
@@ -70,7 +81,7 @@ async function executeRequest<T>(
 ): Promise<T> {
 	const url = `${BASE_URL}${path}`;
 	const headers: Record<string, string> = {
-		[CSRF_HEADER]: CSRF_VALUE,
+		[CUSTOM_HEADER]: CUSTOM_VALUE,
 		...(options.headers as Record<string, string>)
 	};
 
@@ -78,6 +89,9 @@ async function executeRequest<T>(
 		const token = getAccessToken();
 		if (token) {
 			headers['Authorization'] = `Bearer ${token}`;
+		}
+		if (csrfToken) {
+			headers[CSRF_HEADER] = csrfToken;
 		}
 	}
 
@@ -236,11 +250,14 @@ export function getApiBaseUrl(): string {
 export function getAuthHeaders(): Record<string, string> {
 	const headers: Record<string, string> = {
 		'Content-Type': 'application/json',
-		[CSRF_HEADER]: CSRF_VALUE
+		[CUSTOM_HEADER]: CUSTOM_VALUE
 	};
 	const token = getAccessToken();
 	if (token) {
 		headers['Authorization'] = `Bearer ${token}`;
+	}
+	if (csrfToken) {
+		headers[CSRF_HEADER] = csrfToken;
 	}
 	return headers;
 }
@@ -332,7 +349,10 @@ function doUploadFile(
 		};
 
 		xhr.open('POST', url);
-		xhr.setRequestHeader(CSRF_HEADER, CSRF_VALUE);
+		xhr.setRequestHeader(CUSTOM_HEADER, CUSTOM_VALUE);
+		if (csrfToken) {
+			xhr.setRequestHeader(CSRF_HEADER, csrfToken);
+		}
 		const token = getAccessToken();
 		if (token) {
 			xhr.setRequestHeader('Authorization', `Bearer ${token}`);
@@ -354,7 +374,7 @@ export async function downloadFile(fileId: string, filename: string): Promise<vo
 		}
 
 		const headers: Record<string, string> = {
-			[CSRF_HEADER]: CSRF_VALUE
+			[CUSTOM_HEADER]: CUSTOM_VALUE
 		};
 		const token = getAccessToken();
 		if (token) {
@@ -413,7 +433,7 @@ export async function fetchBlobUrl(path: string, errorLabel: string): Promise<st
 		}
 
 		const headers: Record<string, string> = {
-			[CSRF_HEADER]: CSRF_VALUE
+			[CUSTOM_HEADER]: CUSTOM_VALUE
 		};
 		const token = getAccessToken();
 		if (token) {
@@ -469,7 +489,7 @@ export async function fetchFileText(fileId: string): Promise<string> {
 		}
 
 		const headers: Record<string, string> = {
-			[CSRF_HEADER]: CSRF_VALUE
+			[CUSTOM_HEADER]: CUSTOM_VALUE
 		};
 		const token = getAccessToken();
 		if (token) {

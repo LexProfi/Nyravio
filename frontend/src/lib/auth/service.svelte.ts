@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { api, configureAuth, fetchBlobUrl } from '../api/client';
+import { api, configureAuth, fetchBlobUrl, setCsrfToken } from '../api/client';
 import { HttpError, type LoginResponse, type LoginResult, isMfaChallenge } from '../api/types';
 import { errorStore } from '#lib/errors/store.svelte.ts';
 import { clearAllStores } from '#lib/session/registry.ts';
@@ -144,6 +144,9 @@ function setSession(response: LoginResponse): void {
 	if (response.trustedDeviceToken) {
 		storeTrustedDeviceToken(response.trustedDeviceToken);
 	}
+	if (response.csrfToken) {
+		setCsrfToken(response.csrfToken);
+	}
 	scheduleProactiveRefresh();
 }
 
@@ -157,6 +160,7 @@ function clearSession(): void {
 	}
 	tokenExpiresAt = 0;
 	clearRefreshToken();
+	setCsrfToken(null);
 	if (refreshTimer) {
 		clearTimeout(refreshTimer);
 		refreshTimer = null;

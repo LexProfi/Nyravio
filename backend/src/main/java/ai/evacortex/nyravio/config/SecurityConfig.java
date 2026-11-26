@@ -17,6 +17,8 @@ package ai.evacortex.nyravio.config;
 import ai.evacortex.nyravio.identity.ApiKeyAuthenticationFilter;
 import ai.evacortex.nyravio.identity.ApiKeyService;
 import ai.evacortex.nyravio.identity.AuthenticationStateValidator;
+import ai.evacortex.nyravio.identity.CsrfTokenService;
+import ai.evacortex.nyravio.identity.CsrfValidationFilter;
 import ai.evacortex.nyravio.identity.JwtAuthenticationFilter;
 import ai.evacortex.nyravio.identity.TokenService;
 import jakarta.servlet.http.HttpServletResponse;
@@ -41,15 +43,18 @@ public class SecurityConfig {
     private final AuthenticationStateValidator authValidator;
     private final ApiKeyService apiKeyService;
     private final SecurityHeaderProperties headerProperties;
+    private final CsrfTokenService csrfTokenService;
 
     public SecurityConfig(TokenService tokenService,
                           AuthenticationStateValidator authValidator,
                           ApiKeyService apiKeyService,
-                          SecurityHeaderProperties headerProperties) {
+                          SecurityHeaderProperties headerProperties,
+                          CsrfTokenService csrfTokenService) {
         this.tokenService = tokenService;
         this.authValidator = authValidator;
         this.apiKeyService = apiKeyService;
         this.headerProperties = headerProperties;
+        this.csrfTokenService = csrfTokenService;
     }
 
     @Bean
@@ -88,7 +93,10 @@ public class SecurityConfig {
                         UsernamePasswordAuthenticationFilter.class)
                 .addFilterAfter(
                         new ApiKeyAuthenticationFilter(apiKeyService),
-                        JwtAuthenticationFilter.class);
+                        JwtAuthenticationFilter.class)
+                .addFilterAfter(
+                        new CsrfValidationFilter(csrfTokenService),
+                        ApiKeyAuthenticationFilter.class);
         return http.build();
     }
 }

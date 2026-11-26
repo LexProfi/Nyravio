@@ -90,24 +90,32 @@ public class TotpService {
     }
 
     public boolean verifyCode(String base32Secret, String code) {
+        return verifyCodeWithStep(base32Secret, code, null) >= 0;
+    }
+
+    public long verifyCodeWithStep(String base32Secret, String code, Long lastUsedStep) {
         if (code == null || code.length() != CODE_DIGITS) {
-            return false;
+            return -1;
         }
         int codeInt;
         try {
             codeInt = Integer.parseInt(code);
         } catch (NumberFormatException e) {
-            return false;
+            return -1;
         }
         byte[] secret = base32Decode(base32Secret);
         long currentStep = Instant.now().getEpochSecond() / TIME_STEP_SECONDS;
 
         for (int i = -TOLERANCE_STEPS; i <= TOLERANCE_STEPS; i++) {
-            if (generateCode(secret, currentStep + i) == codeInt) {
-                return true;
+            long candidateStep = currentStep + i;
+            if (generateCode(secret, candidateStep) == codeInt) {
+                if (lastUsedStep != null && candidateStep <= lastUsedStep) {
+                    return -1;
+                }
+                return candidateStep;
             }
         }
-        return false;
+        return -1;
     }
 
     public String encrypt(String base32Secret) {

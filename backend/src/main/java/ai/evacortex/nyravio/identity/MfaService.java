@@ -81,7 +81,14 @@ public class MfaService {
             return false;
         }
         String base32Secret = totpService.decrypt(user.getTotpSecret());
-        return totpService.verifyCode(base32Secret, totpCode);
+        long matchedStep = totpService.verifyCodeWithStep(
+                base32Secret, totpCode, user.getLastUsedTotpStep());
+        if (matchedStep < 0) {
+            return false;
+        }
+        user.setLastUsedTotpStep(matchedStep);
+        userRepository.save(user);
+        return true;
     }
 
     public boolean verifyRecoveryCode(User user, String recoveryCode) {

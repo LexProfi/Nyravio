@@ -26,6 +26,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -39,12 +41,17 @@ public class MfaController {
 
     private final MfaService mfaService;
     private final UserRepository userRepository;
+    private final SessionService sessionService;
+    private final SecurityEpochCacheService epochCache;
     private final AuditService auditService;
 
     public MfaController(MfaService mfaService, UserRepository userRepository,
+                         SessionService sessionService, SecurityEpochCacheService epochCache,
                          AuditService auditService) {
         this.mfaService = mfaService;
         this.userRepository = userRepository;
+        this.sessionService = sessionService;
+        this.epochCache = epochCache;
         this.auditService = auditService;
     }
 
@@ -89,6 +96,10 @@ public class MfaController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
+        userRepository.incrementSecurityEpoch(user.getId());
+        evictEpochCacheAfterCommit(user.getId());
+        sessionService.revokeAllForUser(user.getId(), claims.tenantId());
+
         auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.MFA_ENROLLED,
                         AuditResourceType.USER)
                 .actorId(user.getId())
@@ -127,6 +138,19 @@ public class MfaController {
 
         log.info("Recovery codes regenerated (userId={})", user.getId());
         return ResponseEntity.ok(new MfaRecoveryCodesResponse(codes));
+    }
+
+    private void evictEpochCacheAfterCommit(String userId) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    epochCache.evict(userId);
+                }
+            });
+        } else {
+            epochCache.evict(userId);
+        }
     }
 
     private static TokenClaims requireClaims(HttpServletRequest request) {

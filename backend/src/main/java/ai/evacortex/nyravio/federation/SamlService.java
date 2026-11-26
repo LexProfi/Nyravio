@@ -19,6 +19,7 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.identity.CsrfTokenService;
 import ai.evacortex.nyravio.identity.IdentityProperties;
 import ai.evacortex.nyravio.identity.LoginResponse;
 import ai.evacortex.nyravio.identity.SessionService;
@@ -44,8 +45,11 @@ import org.opensaml.saml.saml2.core.Assertion;
 import org.opensaml.saml.saml2.core.Attribute;
 import org.opensaml.saml.saml2.core.AttributeStatement;
 import org.opensaml.saml.saml2.core.AuthnStatement;
+import org.opensaml.saml.saml2.core.Conditions;
 import org.opensaml.saml.saml2.core.NameID;
 import org.opensaml.saml.saml2.core.Response;
+import org.opensaml.saml.saml2.core.SubjectConfirmation;
+import org.opensaml.saml.saml2.core.SubjectConfirmationData;
 import org.opensaml.security.credential.BasicCredential;
 import org.opensaml.xmlsec.signature.Signature;
 import org.opensaml.xmlsec.signature.support.SignatureValidator;
@@ -73,6 +77,7 @@ public class SamlService {
     private final IdentityProperties identityProperties;
     private final UserRepository userRepository;
     private final TenantProperties tenantProperties;
+    private final CsrfTokenService csrfTokenService;
 
     public SamlService(FederationProviderRepository providerRepository,
                        SsoStateRepository stateRepository,
@@ -84,7 +89,8 @@ public class SamlService {
                        FederationProperties federationProperties,
                        IdentityProperties identityProperties,
                        UserRepository userRepository,
-                       TenantProperties tenantProperties) {
+                       TenantProperties tenantProperties,
+                       CsrfTokenService csrfTokenService) {
         this.providerRepository = providerRepository;
         this.stateRepository = stateRepository;
         this.jitService = jitService;
@@ -96,6 +102,7 @@ public class SamlService {
         this.identityProperties = identityProperties;
         this.userRepository = userRepository;
         this.tenantProperties = tenantProperties;
+        this.csrfTokenService = csrfTokenService;
     }
 
     public void requireEnterprise(String tenantId) {
@@ -119,9 +126,11 @@ public class SamlService {
 
         Instant expiresAt = Instant.now().plusSeconds(federationProperties.ssoStateTtlSeconds());
         SsoState state = new SsoState(tenantId, providerId, FederationProtocol.SAML, expiresAt);
+        String authnRequestId = "_" + UUID.randomUUID();
+        state.setAuthnRequestId(authnRequestId);
         stateRepository.save(state);
 
-        String samlRequest = buildAuthnRequest(provider);
+        String samlRequest = buildAuthnRequest(provider, authnRequestId);
 
         String redirectUrl = provider.getIdpSsoUrl()
                 + "?SAMLRequest=" + java.net.URLEncoder.encode(samlRequest, StandardCharsets.UTF_8)
@@ -158,9 +167,18 @@ public class SamlService {
                 .orElseThrow(FederationProviderNotFoundException::new);
 
         Response samlResponse = parseSamlResponse(samlResponseBase64);
+
+        if (state.getAuthnRequestId() != null) {
+            String inResponseTo = samlResponse.getInResponseTo();
+            if (inResponseTo == null || !inResponseTo.equals(state.getAuthnRequestId())) {
+                throw new SsoAuthenticationException("SAML InResponseTo mismatch");
+            }
+        }
+
         validateSamlSignature(samlResponse, provider);
 
         Assertion assertion = extractAssertion(samlResponse);
+        validateAssertionTimeBounds(assertion);
         String email = extractEmail(assertion, provider);
         String displayName = extractAttribute(assertion, provider.getDisplayNameAttribute());
 
@@ -241,13 +259,13 @@ public class SamlService {
         String avatarUrl = user.getAvatarFileId() != null
                 ? "/api/files/" + user.getAvatarFileId() + "/content" : null;
         return new LoginResponse(tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
-                user.getId(), user.getDisplayName(), user.getRole().name(), avatarUrl);
+                user.getId(), user.getDisplayName(), user.getRole().name(), avatarUrl,
+                null, csrfTokenService.generate(sessionId));
     }
 
-    private String buildAuthnRequest(FederationProvider provider) {
+    private String buildAuthnRequest(FederationProvider provider, String requestId) {
         String spEntityId = provider.getSpEntityId() != null
                 ? provider.getSpEntityId() : "nyravio";
-        String requestId = "_" + java.util.UUID.randomUUID();
         String xml = "<samlp:AuthnRequest xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" "
                 + "xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" "
                 + "ID=\"" + requestId + "\" "
@@ -342,6 +360,26 @@ public class SamlService {
             throw new SsoAuthenticationException("No assertions in SAML response");
         }
         return assertions.getFirst();
+    }
+
+    private void validateAssertionTimeBounds(Assertion assertion) {
+        Conditions conditions = assertion.getConditions();
+        if (conditions != null) {
+            Instant notOnOrAfter = conditions.getNotOnOrAfter();
+            if (notOnOrAfter != null && Instant.now().isAfter(notOnOrAfter)) {
+                throw new SsoAuthenticationException("SAML assertion has expired (Conditions NotOnOrAfter)");
+            }
+        }
+        if (assertion.getSubject() != null) {
+            for (SubjectConfirmation sc : assertion.getSubject().getSubjectConfirmations()) {
+                SubjectConfirmationData scd = sc.getSubjectConfirmationData();
+                if (scd != null && scd.getNotOnOrAfter() != null
+                        && Instant.now().isAfter(scd.getNotOnOrAfter())) {
+                    throw new SsoAuthenticationException(
+                            "SAML subject confirmation has expired (SubjectConfirmationData NotOnOrAfter)");
+                }
+            }
+        }
     }
 
     private String extractEmail(Assertion assertion, FederationProvider provider) {

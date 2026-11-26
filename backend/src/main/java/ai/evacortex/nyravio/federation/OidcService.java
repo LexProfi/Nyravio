@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.identity.CsrfTokenService;
 import ai.evacortex.nyravio.identity.IdentityProperties;
 import ai.evacortex.nyravio.identity.LoginResponse;
 import ai.evacortex.nyravio.identity.SessionService;
@@ -78,6 +79,7 @@ public class OidcService {
     private final tools.jackson.databind.ObjectMapper objectMapper;
     private final TransactionTemplate tx;
     private final RestClient restClient;
+    private final CsrfTokenService csrfTokenService;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public OidcService(FederationProviderRepository providerRepository,
@@ -92,7 +94,8 @@ public class OidcService {
                        IdentityProperties identityProperties,
                        tools.jackson.databind.ObjectMapper objectMapper,
                        TransactionTemplate transactionTemplate,
-                       SsrfSafeTransport transport) {
+                       SsrfSafeTransport transport,
+                       CsrfTokenService csrfTokenService) {
         this.providerRepository = providerRepository;
         this.stateRepository = stateRepository;
         this.metadataCache = metadataCache;
@@ -106,6 +109,7 @@ public class OidcService {
         this.objectMapper = objectMapper;
         this.tx = transactionTemplate;
         this.restClient = transport.newRestClient();
+        this.csrfTokenService = csrfTokenService;
     }
 
     public OidcAuthorizeResponse authorize(String providerId, String tenantId, String redirectUri) {
@@ -242,7 +246,8 @@ public class OidcService {
             String avatarUrl = user.getAvatarFileId() != null
                     ? "/api/files/" + user.getAvatarFileId() + "/content" : null;
             return new LoginResponse(tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
-                    user.getId(), user.getDisplayName(), user.getRole().name(), avatarUrl);
+                    user.getId(), user.getDisplayName(), user.getRole().name(), avatarUrl,
+                    null, csrfTokenService.generate(sessionId));
         });
     }
 
