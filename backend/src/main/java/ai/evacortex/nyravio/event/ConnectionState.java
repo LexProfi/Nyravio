@@ -19,15 +19,26 @@ package ai.evacortex.nyravio.event;
  * {@link ConnectionEntry} under its lifecycle lock.
  *
  * <pre>
- * CONNECTING → REPLAYING → LIVE → CLOSING
+ * CONNECTING → REPLAYING → LIVE → TERMINATING → TERMINATED
  *                 ↓
- *              OVERFLOW → CLOSING
+ *              OVERFLOW → TERMINATING → TERMINATED
+ *
+ * LIVE → DESYNCHRONIZED → TERMINATING → TERMINATED
  * </pre>
+ *
+ * Terminal states ({@code TERMINATING}, {@code TERMINATED}) are irreversible.
+ * Once a connection enters a terminal state, no further events are delivered.
  */
 public enum ConnectionState {
     CONNECTING,
     REPLAYING,
     LIVE,
     OVERFLOW,
-    CLOSING
+    DESYNCHRONIZED,
+    TERMINATING,
+    TERMINATED;
+
+    public boolean isTerminal() {
+        return this == TERMINATING || this == TERMINATED;
+    }
 }

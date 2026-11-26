@@ -19,7 +19,7 @@ import type { RealtimeEvent } from '#lib/events/types.ts';
 
 function makeEvent(type: string, payload: Record<string, unknown> = {}): RealtimeEvent {
 	return {
-		id: 1,
+		id: '1',
 		type,
 		timestamp: '2026-06-15T12:00:00Z',
 		payload

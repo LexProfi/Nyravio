@@ -178,7 +178,7 @@ class EventPublisherTest {
 
             publisher.replay(TENANT, firstSseId, connection);
 
-            verify(router, times(2)).emitToSink(eq(connection), any());
+            verify(router, times(2)).deliverControl(eq(connection), any());
         }
 
         @Test
@@ -188,7 +188,7 @@ class EventPublisherTest {
 
             publisher.replay(TENANT, "999", connection);
 
-            verify(router).emitToSink(eq(connection), any());
+            verify(router).deliverControl(eq(connection), any());
             verify(router, never()).route(any(), any());
         }
 
@@ -207,7 +207,7 @@ class EventPublisherTest {
 
             publisher.replay(TENANT, "differentinc:1", connection);
 
-            verify(router).emitToSink(eq(connection), any());
+            verify(router).deliverControl(eq(connection), any());
         }
 
         @Test
@@ -217,7 +217,7 @@ class EventPublisherTest {
 
             publisher.replay(TENANT, "not-valid", connection);
 
-            verify(router).emitToSink(eq(connection), any());
+            verify(router).deliverControl(eq(connection), any());
             verify(router, never()).route(any(), any());
         }
 
@@ -243,7 +243,7 @@ class EventPublisherTest {
 
             publisher.replay(TENANT, thirdSseId, connection);
 
-            verify(router, times(2)).emitToSink(eq(connection), any());
+            verify(router, times(2)).deliverControl(eq(connection), any());
         }
     }
 
@@ -306,7 +306,7 @@ class EventPublisherTest {
 
             publisher.sendSystemConnected(connection);
 
-            verify(router).emitToSink(eq(connection), any());
+            verify(router).deliverControl(eq(connection), any());
         }
     }
 }

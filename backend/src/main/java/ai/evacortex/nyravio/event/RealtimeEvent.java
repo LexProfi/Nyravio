@@ -20,9 +20,10 @@ import java.util.Map;
 /**
  * An event in the realtime SSE stream.
  *
- * @param sequenceId per-buffer monotonic sequence number (used for ordering and replay)
- * @param sseId      composite SSE event ID in format {@code "incarnation:sequence"} that
- *                   survives JVM restarts and buffer eviction without collisions
+ * @param sequenceId per-tenant monotonic sequence number allocated by
+ *                   {@link EventLogSequenceService} (used for ordering and replay)
+ * @param sseId      string SSE event ID, currently the numeric sequence as a
+ *                   string — used as the Last-Event-ID cursor for reconnection
  */
 public record RealtimeEvent(
         long sequenceId,

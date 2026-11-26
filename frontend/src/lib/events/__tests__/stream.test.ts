@@ -277,7 +277,7 @@ describe('connectEventStream', () => {
 		expect(handlers.sessionRevocations).toBe(1);
 	});
 
-	it('recognizes heartbeat frames', async () => {
+	it('recognizes heartbeat comment frames', async () => {
 		const sseData = ': heartbeat\n\n';
 		fetchMock.mockResolvedValue(makeOkResponse([sseData]));
 
@@ -287,6 +287,33 @@ describe('connectEventStream', () => {
 		await connectEventStream(null, handlers, ac.signal);
 
 		expect(handlers.heartbeats).toBe(1);
+	});
+
+	it('dispatches system.heartbeat event as heartbeat', async () => {
+		const sseData =
+			'event: system.heartbeat\ndata: {"seq":1,"timestamp":"2026-01-01T00:00:00Z"}\n\n';
+		fetchMock.mockResolvedValue(makeOkResponse([sseData]));
+
+		const handlers = makeHandlers();
+		const ac = new AbortController();
+
+		await connectEventStream(null, handlers, ac.signal);
+
+		expect(handlers.heartbeats).toBe(1);
+		expect(handlers.events).toHaveLength(0);
+	});
+
+	it('dispatches system.overflow as gap', async () => {
+		const sseData = 'event: system.overflow\ndata: {"reason":"delivery_overflow"}\n\n';
+		fetchMock.mockResolvedValue(makeOkResponse([sseData]));
+
+		const handlers = makeHandlers();
+		const ac = new AbortController();
+
+		await connectEventStream(null, handlers, ac.signal);
+
+		expect(handlers.systemGaps).toBe(1);
+		expect(handlers.events).toHaveLength(0);
 	});
 
 	it('calls onDisconnected on network error', async () => {

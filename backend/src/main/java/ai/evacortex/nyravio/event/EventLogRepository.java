@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.event;
 
 import java.time.Instant;
 import java.util.List;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -29,7 +30,39 @@ public interface EventLogRepository extends JpaRepository<EventLogEntry, Long> {
     List<EventLogEntry> findAfterSequence(@Param("tenantId") String tenantId,
                                           @Param("afterSequence") long afterSequence);
 
+    @Query("SELECT e FROM EventLogEntry e WHERE e.tenantId = :tenantId "
+            + "AND e.sequenceNumber > :afterSequence "
+            + "ORDER BY e.sequenceNumber ASC")
+    List<EventLogEntry> findAfterSequencePaged(@Param("tenantId") String tenantId,
+                                               @Param("afterSequence") long afterSequence,
+                                               Pageable pageable);
+
+    default List<EventLogEntry> findAfterSequenceBounded(String tenantId, long afterSequence, int limit) {
+        return findAfterSequencePaged(tenantId, afterSequence,
+                org.springframework.data.domain.PageRequest.of(0, limit));
+    }
+
     @Modifying
     @Query("DELETE FROM EventLogEntry e WHERE e.createdAt < :cutoff")
     int deleteOlderThan(@Param("cutoff") Instant cutoff);
+
+    @Modifying
+    @Query(value = "DELETE FROM event_log WHERE id IN "
+            + "(SELECT id FROM event_log WHERE created_at < :cutoff LIMIT :batchSize)",
+            nativeQuery = true)
+    int deleteOlderThanBatchPostgres(@Param("cutoff") Instant cutoff, @Param("batchSize") int batchSize);
+
+    @Modifying
+    @Query(value = "DELETE FROM event_log WHERE id IN "
+            + "(SELECT id FROM event_log WHERE created_at < :cutoff FETCH FIRST :batchSize ROWS ONLY)",
+            nativeQuery = true)
+    int deleteOlderThanBatchH2(@Param("cutoff") Instant cutoff, @Param("batchSize") int batchSize);
+
+    default int deleteOlderThanBatch(Instant cutoff, int batchSize) {
+        try {
+            return deleteOlderThanBatchPostgres(cutoff, batchSize);
+        } catch (Exception e) {
+            return deleteOlderThanBatchH2(cutoff, batchSize);
+        }
+    }
 }

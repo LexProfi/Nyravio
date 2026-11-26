@@ -63,7 +63,7 @@ class EventRouterTest {
                 true, 30, 1000, 60, 100, 10, 100, 500, false);
         registry = new ConnectionRegistry(props);
         ObjectMapper mapper = JsonMapper.builder().build();
-        router = new EventRouter(registry, projectRepository, projectMemberRepository, mapper, props);
+        router = new EventRouter(registry, projectRepository, projectMemberRepository, mapper);
     }
 
     private RealtimeEvent event(long id, EventTarget target) {

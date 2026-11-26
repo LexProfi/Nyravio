@@ -32,7 +32,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import reactor.core.publisher.Sinks;
 
 @Service
 public class ConnectionRegistry {
@@ -67,7 +66,7 @@ public class ConnectionRegistry {
 
     public ConnectionEntry register(String tenantId, String userId, String connectionId,
                                     String sessionId,
-                                    Sinks.Many<ServerSentEvent<String>> sink) {
+                                    reactor.core.publisher.Sinks.Many<ServerSentEvent<String>> sink) {
         ReentrantLock lock = lockFor(tenantId);
         lock.lock();
         try {
@@ -124,7 +123,7 @@ public class ConnectionRegistry {
             lock.unlock();
         }
         if (removed != null) {
-            removed.sink().tryEmitComplete();
+            removed.terminate("unregistered");
             log.debug("Connection unregistered: tenant={}, user={}, id={}",
                     tenantId, removed.userId(), connectionId);
         }
@@ -165,10 +164,7 @@ public class ConnectionRegistry {
 
     /**
      * Disconnect all connections for a specific session using O(1) index lookup.
-     *
-     * <p>Note: revokedSessions is JVM-local. In a multi-instance deployment,
-     * cross-instance revocation requires a pub/sub or database-polling mechanism.
-     * Currently Nyravio targets single-instance self-hosted deployment.
+     * Sends a session_revoked notification before terminating each connection.
      */
     public void disconnectBySession(String tenantId, String sessionId) {
         if (sessionId == null) return;
@@ -211,13 +207,7 @@ public class ConnectionRegistry {
         }
 
         for (ConnectionEntry entry : toDisconnect) {
-            try {
-                entry.sink().tryEmitNext(revokedEvent);
-                entry.sink().tryEmitComplete();
-            } catch (Exception e) {
-                log.debug("Error sending session_revoked to {}: {}",
-                        entry.connectionId(), e.getMessage());
-            }
+            entry.notifyAndTerminate(revokedEvent, "session_revoked");
         }
 
         if (!toDisconnect.isEmpty()) {
@@ -247,10 +237,6 @@ public class ConnectionRegistry {
         return Collections.unmodifiableSet(tenants.keySet());
     }
 
-    /**
-     * Returns a snapshot of all session IDs with active SSE connections,
-     * grouped by tenant. Used by the cross-instance revocation poller.
-     */
     public Map<String, Set<String>> activeSessionsByTenant() {
         Map<String, Set<String>> result = new java.util.HashMap<>();
         for (var entry : sessionIndex.entrySet()) {
@@ -275,16 +261,14 @@ public class ConnectionRegistry {
                 .data("{\"reason\":\"server_restart\"}")
                 .build();
 
-        // Send shutdown event to all connections
+        // Collect all entries, then terminate outside lock
+        List<ConnectionEntry> allEntries = new ArrayList<>();
         tenants.values().forEach(connections ->
-                connections.values().forEach(entry -> {
-                    try {
-                        entry.markClosing();
-                        entry.sink().tryEmitNext(shutdownEvent);
-                    } catch (Exception e) {
-                        log.debug("Error during shutdown event delivery: {}", e.getMessage());
-                    }
-                }));
+                allEntries.addAll(connections.values()));
+
+        for (ConnectionEntry entry : allEntries) {
+            entry.notifyAndTerminate(shutdownEvent, "server_shutdown");
+        }
 
         // Brief drain window to allow clients to receive the shutdown event
         try {
@@ -293,22 +277,8 @@ public class ConnectionRegistry {
             Thread.currentThread().interrupt();
         }
 
-        // Force-close all connections
-        tenants.values().forEach(connections ->
-                connections.values().forEach(entry -> {
-                    try {
-                        entry.sink().tryEmitComplete();
-                    } catch (Exception e) {
-                        log.debug("Error during forced connection close: {}", e.getMessage());
-                    }
-                }));
         tenants.clear();
         sessionIndex.clear();
-    }
-
-    private void disconnectMatching(String tenantId, java.util.function.Predicate<ConnectionEntry> predicate,
-                                     String reason) {
-        disconnectMatching(tenantId, predicate, reason, false);
     }
 
     private void disconnectMatching(String tenantId, java.util.function.Predicate<ConnectionEntry> predicate,
@@ -347,13 +317,7 @@ public class ConnectionRegistry {
         }
 
         for (ConnectionEntry entry : toDisconnect) {
-            try {
-                entry.sink().tryEmitNext(revokedEvent);
-                entry.sink().tryEmitComplete();
-            } catch (Exception e) {
-                log.debug("Error sending {} to connection {}: {}",
-                        reason, entry.connectionId(), e.getMessage());
-            }
+            entry.notifyAndTerminate(revokedEvent, reason);
         }
 
         if (!toDisconnect.isEmpty()) {

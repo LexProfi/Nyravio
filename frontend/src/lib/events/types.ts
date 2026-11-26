@@ -14,7 +14,7 @@
  */
 
 export interface RealtimeEvent {
-	id: number;
+	id: string;
 	type: string;
 	timestamp: string;
 	payload: Record<string, unknown>;

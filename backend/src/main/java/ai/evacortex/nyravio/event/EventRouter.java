@@ -24,7 +24,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Service;
-import reactor.core.publisher.Sinks;
 import tools.jackson.databind.ObjectMapper;
 
 @Service
@@ -36,18 +35,15 @@ public class EventRouter {
     private final ProjectRepository projectRepository;
     private final ProjectMemberRepository projectMemberRepository;
     private final ObjectMapper objectMapper;
-    private final int maxDroppedBeforeDisconnect;
 
     public EventRouter(ConnectionRegistry registry,
                        ProjectRepository projectRepository,
                        ProjectMemberRepository projectMemberRepository,
-                       ObjectMapper objectMapper,
-                       RealtimeEventProperties properties) {
+                       ObjectMapper objectMapper) {
         this.registry = registry;
         this.projectRepository = projectRepository;
         this.projectMemberRepository = projectMemberRepository;
         this.objectMapper = objectMapper;
-        this.maxDroppedBeforeDisconnect = properties.maxDroppedEventsBeforeDisconnect();
     }
 
     public void route(String tenantId, RealtimeEvent event) {
@@ -58,12 +54,8 @@ public class EventRouter {
 
         ServerSentEvent<String> sse = toSse(event);
         for (ConnectionEntry entry : targets) {
-            deliver(entry, sse);
+            deliverToConnection(entry, sse);
         }
-    }
-
-    void deliverDirect(ConnectionEntry entry, ServerSentEvent<String> sse) {
-        deliver(entry, sse);
     }
 
     boolean matchesTarget(ConnectionEntry connection, EventTarget target) {
@@ -74,6 +66,42 @@ public class EventRouter {
                     resolveProjectMembers(connection.tenantId(), target.targetId())
                             .contains(connection.userId());
         };
+    }
+
+    /**
+     * Deliver an event to a specific connection via its centralized delivery.
+     * Handles desynchronization by sending overflow/gap and terminating.
+     */
+    void deliverToConnection(ConnectionEntry entry, ServerSentEvent<String> sse) {
+        ConnectionEntry.DeliveryResult result = entry.deliver(sse);
+        switch (result) {
+            case OK, QUEUED_FOR_REPLAY -> { /* success */ }
+            case TERMINATED -> registry.unregister(entry.tenantId(), entry.connectionId());
+            case DESYNCHRONIZED -> handleDesync(entry);
+        }
+    }
+
+    /**
+     * Deliver a control/system event directly (bypasses replay queuing).
+     */
+    void deliverControl(ConnectionEntry entry, ServerSentEvent<String> sse) {
+        ConnectionEntry.DeliveryResult result = entry.deliverControl(sse);
+        if (result == ConnectionEntry.DeliveryResult.TERMINATED) {
+            registry.unregister(entry.tenantId(), entry.connectionId());
+        } else if (result == ConnectionEntry.DeliveryResult.DESYNCHRONIZED) {
+            handleDesync(entry);
+        }
+    }
+
+    private void handleDesync(ConnectionEntry entry) {
+        ServerSentEvent<String> overflowEvent = ServerSentEvent.<String>builder()
+                .event("system.overflow")
+                .data("{\"reason\":\"delivery_overflow\"}")
+                .build();
+        entry.notifyAndTerminate(overflowEvent, "desynchronized");
+        registry.unregister(entry.tenantId(), entry.connectionId());
+        log.warn("Connection {} desynchronized — sent overflow and terminated",
+                entry.connectionId());
     }
 
     private Collection<ConnectionEntry> resolveTargets(String tenantId, EventTarget target) {
@@ -109,64 +137,6 @@ public class EventRouter {
             log.warn("Failed to resolve project members for project {}: {}", projectId, e.getMessage());
         }
         return userIds;
-    }
-
-    private void deliver(ConnectionEntry entry, ServerSentEvent<String> sse) {
-        ConnectionEntry.EnqueueResult result = entry.tryEnqueueWhileReplaying(sse);
-        switch (result) {
-            case ENQUEUED -> { /* queued for flush after replay completes */ }
-            case ALREADY_LIVE -> emitToSink(entry, sse);
-            case OVERFLOW -> {
-                // Send system.overflow and close — client will reconnect with Last-Event-ID
-                sendOverflowAndClose(entry);
-            }
-        }
-    }
-
-    private void sendOverflowAndClose(ConnectionEntry entry) {
-        try {
-            ServerSentEvent<String> overflowEvent = ServerSentEvent.<String>builder()
-                    .event("system.overflow")
-                    .data("{\"reason\":\"pending_queue_overflow\"}")
-                    .build();
-            entry.sink().tryEmitNext(overflowEvent);
-            entry.sink().tryEmitComplete();
-        } catch (Exception e) {
-            log.debug("Error sending overflow event to {}: {}", entry.connectionId(), e.getMessage());
-        }
-        registry.unregister(entry.tenantId(), entry.connectionId());
-        log.warn("Connection {} overflow during replay — sent system.overflow and disconnected",
-                entry.connectionId());
-    }
-
-    void emitToSink(ConnectionEntry entry, ServerSentEvent<String> sse) {
-        Sinks.EmitResult result = entry.sink().tryEmitNext(sse);
-        if (result == Sinks.EmitResult.OK) {
-            return;
-        }
-        if (result == Sinks.EmitResult.FAIL_NON_SERIALIZED) {
-            // Single retry for concurrent emission (e.g. system event vs live delivery)
-            result = entry.sink().tryEmitNext(sse);
-            if (result == Sinks.EmitResult.OK) {
-                return;
-            }
-        }
-        if (result == Sinks.EmitResult.FAIL_TERMINATED
-                || result == Sinks.EmitResult.FAIL_CANCELLED
-                || result == Sinks.EmitResult.FAIL_ZERO_SUBSCRIBER) {
-            registry.unregister(entry.tenantId(), entry.connectionId());
-        } else if (result == Sinks.EmitResult.FAIL_OVERFLOW
-                || result == Sinks.EmitResult.FAIL_NON_SERIALIZED) {
-            int dropped = entry.incrementDropped();
-            if (dropped >= maxDroppedBeforeDisconnect) {
-                log.warn("Disconnecting stale connection {} after {} dropped events",
-                        entry.connectionId(), dropped);
-                registry.unregister(entry.tenantId(), entry.connectionId());
-            } else if (dropped == 1 || dropped % 100 == 0) {
-                log.warn("Event dropped for connection {} (total dropped: {}, reason: {})",
-                        entry.connectionId(), dropped, result);
-            }
-        }
     }
 
     ServerSentEvent<String> toSse(RealtimeEvent event) {

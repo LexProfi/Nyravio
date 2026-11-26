@@ -36,6 +36,7 @@ public class EventPublisher {
 
     private static final Logger log = LoggerFactory.getLogger(EventPublisher.class);
     private static final int MAX_TENANTS = 1024;
+    static final int MAX_REPLAY_BATCH_SIZE = 500;
 
     private final EventRouter router;
     private final ConnectionRegistry connectionRegistry;
@@ -61,7 +62,7 @@ public class EventPublisher {
      * Persist an event to the durable event log and deliver to live SSE
      * connections. The event log write participates in the caller's
      * transaction (or creates one if none exists), ensuring atomicity
-     * with the business operation.
+     * with the business operation. Live delivery happens after commit.
      */
     @Transactional
     public void publish(String tenantId, String type, Map<String, Object> payload, EventTarget target) {
@@ -92,14 +93,26 @@ public class EventPublisher {
     }
 
     /**
+     * Returns the current latest committed sequence for a tenant.
+     * Used to capture the replay watermark at connection registration time.
+     */
+    public long latestSequence(String tenantId) {
+        TenantEventBuffer buffer = buffers.get(tenantId);
+        if (buffer != null) {
+            long bufferMax = buffer.latestSequence();
+            if (bufferMax > 0) return bufferMax;
+        }
+        return 0;
+    }
+
+    /**
      * Replay missed events for a reconnecting client. Tries the in-memory
      * buffer first; falls back to the durable event log if the buffer
-     * does not cover the requested range.
+     * does not cover the requested range. Uses bounded batch reads.
      */
     public void replay(String tenantId, String sseEventId, ConnectionEntry connection) {
         Long sequence = parseNumericSseId(sseEventId);
         if (sequence == null) {
-            // Legacy incarnation:sequence format or invalid — send gap
             sendGapEvent(connection);
             return;
         }
@@ -112,9 +125,10 @@ public class EventPublisher {
             return;
         }
 
-        // Fall back to durable event log
+        // Fall back to durable event log with bounded reads
         try {
-            List<EventLogEntry> logEntries = eventLogRepository.findAfterSequence(tenantId, sequence);
+            List<EventLogEntry> logEntries = eventLogRepository.findAfterSequenceBounded(
+                    tenantId, sequence, MAX_REPLAY_BATCH_SIZE);
             if (logEntries.isEmpty()) {
                 sendGapEvent(connection);
                 return;
@@ -132,25 +146,28 @@ public class EventPublisher {
     }
 
     private void replayEvents(List<RealtimeEvent> events, ConnectionEntry connection) {
+        long watermark = connection.replayWatermark();
         int delivered = 0;
         for (RealtimeEvent event : events) {
+            if (connection.isTerminated()) break;
+            // Stop at watermark boundary: events beyond the watermark will
+            // arrive via the pending live-event queue during transitionToLive,
+            // preventing duplicates.
+            if (watermark > 0 && event.sequenceId() > watermark) break;
             if (!router.matchesTarget(connection, event.target())) {
                 continue;
             }
             ServerSentEvent<String> sse = router.toSse(event);
-            router.emitToSink(connection, sse);
+            router.deliverControl(connection, sse);
+            if (connection.isTerminated()) break;
             delivered++;
         }
-        log.debug("Replayed {} events for connection {}", delivered, connection.connectionId());
+        log.debug("Replayed {} events for connection {} (watermark={})",
+                delivered, connection.connectionId(), watermark);
     }
 
-    /**
-     * Parse SSE event ID as a numeric sequence. Returns {@code null} for
-     * legacy incarnation:sequence format or invalid input.
-     */
     static Long parseNumericSseId(String sseId) {
         if (sseId == null || sseId.isEmpty()) return null;
-        // Legacy format contains ':' — reject
         if (sseId.indexOf(':') >= 0) return null;
         try {
             long seq = Long.parseLong(sseId);
@@ -182,7 +199,7 @@ public class EventPublisher {
                 .event("system.connected")
                 .data(data)
                 .build();
-        router.emitToSink(connection, sse);
+        router.deliverControl(connection, sse);
     }
 
     void sendGapEvent(ConnectionEntry connection) {
@@ -192,7 +209,7 @@ public class EventPublisher {
                 .event("system.gap")
                 .data(data)
                 .build();
-        router.emitToSink(connection, sse);
+        router.deliverControl(connection, sse);
         log.debug("Gap event sent to connection {}", connection.connectionId());
     }
 
@@ -200,9 +217,14 @@ public class EventPublisher {
     @Transactional
     void cleanupOldEventLogEntries() {
         Instant cutoff = Instant.now().minus(Duration.ofHours(24));
-        int deleted = eventLogRepository.deleteOlderThan(cutoff);
-        if (deleted > 0) {
-            log.info("Cleaned up {} event_log entries older than 24h", deleted);
+        int totalDeleted = 0;
+        int batch;
+        do {
+            batch = eventLogRepository.deleteOlderThanBatch(cutoff, 1000);
+            totalDeleted += batch;
+        } while (batch >= 1000);
+        if (totalDeleted > 0) {
+            log.info("Cleaned up {} event_log entries older than 24h", totalDeleted);
         }
     }
 
@@ -281,7 +303,7 @@ public class EventPublisher {
         return candidates.size();
     }
 
-    private TenantEventBuffer getBuffer(String tenantId) {
+    TenantEventBuffer getBuffer(String tenantId) {
         TenantEventBuffer existing = buffers.get(tenantId);
         if (existing != null) return existing;
         enforceCapacity();

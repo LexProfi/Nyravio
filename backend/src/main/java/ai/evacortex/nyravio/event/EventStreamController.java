@@ -89,32 +89,34 @@ public class EventStreamController {
 
         publisher.sendSystemConnected(entry);
 
+        // Capture replay watermark and perform replay
         String lastEventId = request.getHeader(LAST_EVENT_ID_HEADER);
         if (lastEventId != null && !lastEventId.isBlank()) {
-            entry.beginReplay();
+            long watermark = publisher.latestSequence(claims.tenantId());
+            entry.beginReplay(watermark);
             publisher.replay(claims.tenantId(), lastEventId.trim(), entry);
         }
 
-        boolean cleanTransition = entry.transitionToLive(sse -> router.emitToSink(entry, sse));
+        boolean cleanTransition = entry.transitionToLive(sse ->
+                router.deliverToConnection(entry, sse));
         if (!cleanTransition) {
             publisher.sendGapEvent(entry);
         }
 
-        Sinks.Empty<Void> termination = Sinks.empty();
-        Flux<ServerSentEvent<String>> sinkFlux = sink.asFlux()
-                .doOnComplete(() -> termination.tryEmitEmpty())
-                .doOnCancel(() -> termination.tryEmitEmpty());
-
-        // REALTIME-06: Heartbeat carries monotonic sequence + timestamp
+        // Heartbeat driven by the connection's independent terminal signal
         AtomicLong heartbeatSeq = new AtomicLong(0);
         Flux<ServerSentEvent<String>> heartbeat = Flux.interval(
                         Duration.ofSeconds(properties.heartbeatIntervalSeconds()),
                         Duration.ofSeconds(properties.heartbeatIntervalSeconds()))
                 .map(i -> buildHeartbeat(heartbeatSeq.incrementAndGet()))
-                .takeUntilOther(termination.asMono());
+                .takeUntilOther(entry.terminationMono());
+
+        Flux<ServerSentEvent<String>> sinkFlux = sink.asFlux();
 
         Flux<ServerSentEvent<String>> events = Flux.merge(sinkFlux, heartbeat)
                 .doFinally(signal -> {
+                    // Idempotent: terminate and unregister
+                    entry.terminate("stream_finalized:" + signal);
                     registry.unregister(claims.tenantId(), connectionId);
                     log.debug("Event stream finalized: tenant={}, user={}, signal={}",
                             claims.tenantId(), claims.subject(), signal);

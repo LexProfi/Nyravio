@@ -375,37 +375,36 @@ class TenantEventBufferTest {
     }
 
     /**
-     * T13: Verifies that addAndDispatch delivers events in the order they were added.
+     * T13: Verifies that addWithId produces events in monotonic order.
      */
     @Nested
-    class DispatchOrdering {
+    class Ordering {
 
         @Test
-        void addAndDispatchDeliversInOrder() {
+        void addWithIdProducesMonotonicSequences() {
             TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR);
-            java.util.List<Long> deliveredSequences = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+            java.util.List<Long> sequences = new java.util.ArrayList<>();
 
             for (int i = 0; i < 50; i++) {
-                buffer.addAndDispatch("test.event", Instant.now(), Map.of("i", i),
-                        EventTarget.broadcast(),
-                        evt -> deliveredSequences.add(evt.sequenceId()));
+                RealtimeEvent evt = buffer.addWithId("test.event", Instant.now(),
+                        Map.of("i", i), EventTarget.broadcast());
+                sequences.add(evt.sequenceId());
             }
 
-            assertThat(deliveredSequences).hasSize(50);
-            // Verify strict monotonic ordering
-            for (int i = 1; i < deliveredSequences.size(); i++) {
-                assertThat(deliveredSequences.get(i))
-                        .isGreaterThan(deliveredSequences.get(i - 1));
+            assertThat(sequences).hasSize(50);
+            for (int i = 1; i < sequences.size(); i++) {
+                assertThat(sequences.get(i))
+                        .isGreaterThan(sequences.get(i - 1));
             }
         }
 
         /**
-         * T12: Concurrent publishers produce monotonically increasing sequence IDs.
+         * T12: Concurrent publishers produce unique, monotonically increasing sequence IDs.
          */
         @Test
-        void concurrentPublishersProduceMonotonicSequence() throws Exception {
+        void concurrentPublishersProduceUniqueSequences() throws Exception {
             TenantEventBuffer buffer = new TenantEventBuffer(10_000, ONE_HOUR);
-            java.util.List<Long> deliveredSequences = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+            java.util.List<Long> sequences = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
             int threadsCount = 4;
             int eventsPerThread = 100;
             java.util.concurrent.CyclicBarrier barrier = new java.util.concurrent.CyclicBarrier(threadsCount);
@@ -416,9 +415,9 @@ class TenantEventBufferTest {
                     try {
                         barrier.await();
                         for (int i = 0; i < eventsPerThread; i++) {
-                            buffer.addAndDispatch("test", Instant.now(), Map.of(),
-                                    EventTarget.broadcast(),
-                                    evt -> deliveredSequences.add(evt.sequenceId()));
+                            RealtimeEvent evt = buffer.addWithId("test", Instant.now(),
+                                    Map.of(), EventTarget.broadcast());
+                            sequences.add(evt.sequenceId());
                         }
                     } catch (Exception ignored) {
                     } finally {
@@ -428,9 +427,8 @@ class TenantEventBufferTest {
             }
 
             done.await();
-            assertThat(deliveredSequences).hasSize(threadsCount * eventsPerThread);
-            // All sequence IDs must be unique
-            assertThat(new java.util.HashSet<>(deliveredSequences)).hasSize(deliveredSequences.size());
+            assertThat(sequences).hasSize(threadsCount * eventsPerThread);
+            assertThat(new java.util.HashSet<>(sequences)).hasSize(sequences.size());
         }
 
         /**
@@ -451,37 +449,30 @@ class TenantEventBufferTest {
     }
 
     @Nested
-    class DispatchOverflow {
+    class LatestSequence {
 
         @Test
-        void overflowCounterStartsAtZero() {
+        void returnsZeroForEmptyBuffer() {
             TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR);
-            assertThat(buffer.dispatchOverflowCount()).isZero();
+            assertThat(buffer.latestSequence()).isZero();
         }
 
         @Test
-        void overflowIncrementsCounterWhenQueueFull() throws Exception {
-            TenantEventBuffer buffer = new TenantEventBuffer(100_000, ONE_HOUR);
-            java.util.concurrent.CountDownLatch blockDrain = new java.util.concurrent.CountDownLatch(1);
-            java.util.concurrent.CountDownLatch drainStarted = new java.util.concurrent.CountDownLatch(1);
+        void returnsLatestSequence() {
+            TenantEventBuffer buffer = new TenantEventBuffer(100, ONE_HOUR);
+            buffer.add(event(5));
+            buffer.add(event(10));
+            buffer.add(event(15));
+            assertThat(buffer.latestSequence()).isEqualTo(15);
+        }
 
-            Thread drainer = Thread.ofVirtual().start(() -> {
-                buffer.addAndDispatch("t", Instant.now(), Map.of(), EventTarget.broadcast(), evt -> {
-                    drainStarted.countDown();
-                    try { blockDrain.await(); } catch (InterruptedException ignored) {}
-                });
-            });
-
-            drainStarted.await();
-
-            for (int i = 0; i < TenantEventBuffer.MAX_DISPATCH_QUEUE_SIZE + 5; i++) {
-                buffer.addAndDispatch("t", Instant.now(), Map.of(), EventTarget.broadcast(), evt -> {});
-            }
-
-            assertThat(buffer.dispatchOverflowCount()).isPositive();
-
-            blockDrain.countDown();
-            drainer.join(5_000);
+        @Test
+        void updatesAfterEviction() {
+            TenantEventBuffer buffer = new TenantEventBuffer(2, ONE_HOUR);
+            buffer.add(event(1));
+            buffer.add(event(2));
+            buffer.add(event(3));
+            assertThat(buffer.latestSequence()).isEqualTo(3);
         }
     }
 

@@ -128,14 +128,16 @@ function attemptConnect(attempt: number): void {
 			resetHeartbeatTimer();
 		},
 		onEvent(event: RealtimeEvent) {
-			lastEventId = String(event.id);
+			if (event.id) {
+				lastEventId = event.id;
+			}
 			resetHeartbeatTimer();
 			dispatch(event);
 		},
 		onSystemGap() {
 			resetHeartbeatTimer();
 			dispatch({
-				id: -1,
+				id: '',
 				type: 'system.gap',
 				timestamp: new Date().toISOString(),
 				payload: {}
@@ -159,7 +161,7 @@ function attemptConnect(attempt: number): void {
 				typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
 			errorStore.setSessionExpired(returnUrl);
 			dispatch({
-				id: -1,
+				id: '',
 				type: 'system.session_revoked',
 				timestamp: new Date().toISOString(),
 				payload: {}

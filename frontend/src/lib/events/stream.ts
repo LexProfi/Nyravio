@@ -210,6 +210,11 @@ function dispatchFrame(frame: SseFrame, handlers: StreamHandlers): void {
 		return;
 	}
 
+	if (eventType === 'system.overflow') {
+		handlers.onSystemGap();
+		return;
+	}
+
 	if (eventType === 'system.shutting_down') {
 		handlers.onShuttingDown();
 		return;
@@ -220,10 +225,18 @@ function dispatchFrame(frame: SseFrame, handlers: StreamHandlers): void {
 		return;
 	}
 
+	if (eventType === 'system.heartbeat') {
+		handlers.onHeartbeat();
+		return;
+	}
+
 	if (!frame.data) return;
 
 	try {
 		const envelope = JSON.parse(frame.data) as RealtimeEvent;
+		if (frame.id) {
+			envelope.id = frame.id;
+		}
 		handlers.onEvent(envelope);
 	} catch {
 		// ignore malformed event data

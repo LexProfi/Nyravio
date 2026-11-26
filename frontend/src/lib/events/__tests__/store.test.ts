@@ -52,7 +52,7 @@ async function importStore() {
 	return mod.eventStore;
 }
 
-function makeEvent(type: string, id = 1): RealtimeEvent {
+function makeEvent(type: string, id = '1'): RealtimeEvent {
 	return {
 		id,
 		type,
@@ -89,7 +89,7 @@ describe('eventStore.subscribe', () => {
 
 		connectMock.mockImplementation(
 			async (_lastId: unknown, handlers: { onEvent: (e: RealtimeEvent) => void }) => {
-				handlers.onEvent(makeEvent('test.event', 1));
+				handlers.onEvent(makeEvent('test.event', '1'));
 			}
 		);
 
@@ -101,7 +101,7 @@ describe('eventStore.subscribe', () => {
 
 		connectMock.mockImplementation(
 			async (_lastId: unknown, handlers: { onEvent: (e: RealtimeEvent) => void }) => {
-				handlers.onEvent(makeEvent('test.event', 2));
+				handlers.onEvent(makeEvent('test.event', '2'));
 			}
 		);
 
