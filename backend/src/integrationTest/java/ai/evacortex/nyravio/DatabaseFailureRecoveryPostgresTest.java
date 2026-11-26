@@ -30,6 +30,7 @@ import ai.evacortex.nyravio.identity.UserRepository;
 import ai.evacortex.nyravio.tenant.Tenant;
 import ai.evacortex.nyravio.tenant.TenantRepository;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -175,7 +176,7 @@ class DatabaseFailureRecoveryPostgresTest extends PostgresIntegrationTestBase {
 
         // Another instance should be able to reclaim the expired lease
         String newOwnerId = "recovery-instance-" + UUID.randomUUID();
-        Instant newLeaseExpiry = Instant.now().plusSeconds(60);
+        Instant newLeaseExpiry = Instant.now().plusSeconds(60).truncatedTo(ChronoUnit.MICROS);
 
         int rows = transactionTemplate.execute(status -> {
             return agentTaskRepository.reclaimExpiredLease(
