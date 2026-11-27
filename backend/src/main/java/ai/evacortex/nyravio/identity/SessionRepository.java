@@ -58,11 +58,13 @@ public interface SessionRepository extends JpaRepository<Session, String>, BulkR
 
     @Modifying
     @Transactional
-    void deleteAllByUserId(String userId);
+    @Query("DELETE FROM Session s WHERE s.userId = :userId")
+    void deleteAllByUserId(@Param("userId") String userId);
 
     @Modifying
     @Transactional
-    void deleteAllByUserIdAndTenantId(String userId, String tenantId);
+    @Query("DELETE FROM Session s WHERE s.userId = :userId AND s.tenantId = :tenantId")
+    void deleteAllByUserIdAndTenantId(@Param("userId") String userId, @Param("tenantId") String tenantId);
 
     @Modifying
     @Transactional
