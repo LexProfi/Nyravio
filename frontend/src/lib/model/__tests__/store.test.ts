@@ -18,10 +18,17 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('#lib/api/client.ts', () => ({
 	api: {
 		get: vi.fn(),
+		getWithHeaders: vi.fn(),
 		post: vi.fn(),
 		put: vi.fn(),
 		patch: vi.fn(),
 		delete: vi.fn()
+	}
+}));
+
+vi.mock('#lib/auth/service.svelte.ts', () => ({
+	authService: {
+		createSessionGuard: () => ({ isValid: () => true, signal: new AbortController().signal })
 	}
 }));
 
@@ -47,6 +54,10 @@ vi.mock('#lib/notifications/store.svelte.ts', () => ({
 const { api } = await import('#lib/api/client.ts');
 const { notificationStore } = await import('#lib/notifications/store.svelte.ts');
 const { modelStore } = await import('../store.svelte.ts');
+
+function pagedResponse(data: unknown[]) {
+	return { data, headers: new Headers() };
+}
 
 const mockModels = [
 	{
@@ -87,15 +98,15 @@ describe('modelStore', () => {
 
 	describe('loadModels', () => {
 		it('fetches models from API and stores them', async () => {
-			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(mockModels));
 			await modelStore.loadModels();
-			expect(api.get).toHaveBeenCalledWith('/api/models');
+			expect(api.getWithHeaders).toHaveBeenCalledWith('/api/models');
 			expect(modelStore.models).toHaveLength(2);
 			expect(modelStore.models[0].id).toBe('gpt-4o');
 		});
 
 		it('handles API failure gracefully', async () => {
-			vi.mocked(api.get).mockRejectedValueOnce(new Error('Network error'));
+			vi.mocked(api.getWithHeaders).mockRejectedValueOnce(new Error('Network error'));
 			await modelStore.loadModels();
 			expect(modelStore.models).toHaveLength(0);
 		});
@@ -103,20 +114,20 @@ describe('modelStore', () => {
 		it('guards against concurrent loadModels calls', async () => {
 			let resolveFirst: (v: unknown) => void;
 			const firstCall = new Promise((r) => (resolveFirst = r));
-			vi.mocked(api.get).mockReturnValueOnce(firstCall as Promise<unknown>);
+			vi.mocked(api.getWithHeaders).mockReturnValueOnce(firstCall as Promise<unknown>);
 
 			const p1 = modelStore.loadModels();
 			const p2 = modelStore.loadModels();
 
-			resolveFirst!(mockModels);
+			resolveFirst!(pagedResponse(mockModels));
 			await p1;
 			await p2;
 
-			expect(api.get).toHaveBeenCalledTimes(1);
+			expect(api.getWithHeaders).toHaveBeenCalledTimes(1);
 		});
 
 		it('maps response fields to ModelInfo', async () => {
-			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(mockModels));
 			await modelStore.loadModels();
 			const model = modelStore.models[0];
 			expect(model.displayName).toBe('GPT-4o');
@@ -126,7 +137,7 @@ describe('modelStore', () => {
 
 		it('coalesces null capabilities to empty string', async () => {
 			const modelsWithNullCaps = [{ ...mockModels[0], capabilities: null }];
-			vi.mocked(api.get).mockResolvedValueOnce(modelsWithNullCaps);
+			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(modelsWithNullCaps));
 			await modelStore.loadModels();
 			expect(modelStore.models[0].capabilities).toBe('');
 		});
@@ -134,28 +145,28 @@ describe('modelStore', () => {
 
 	describe('selectModel', () => {
 		it('sets selectedModelId for a valid model', async () => {
-			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(mockModels));
 			await modelStore.loadModels();
 			modelStore.selectModel('claude-sonnet');
 			expect(modelStore.selectedModelId).toBe('claude-sonnet');
 		});
 
 		it('ignores selection of unknown model id', async () => {
-			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(mockModels));
 			await modelStore.loadModels();
 			modelStore.selectModel('nonexistent-model');
 			expect(modelStore.selectedModelId).toBeNull();
 		});
 
 		it('selectedModel returns null for a stale selectedModelId after model reload', async () => {
-			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(mockModels));
 			await modelStore.loadModels();
 			modelStore.selectModel('gpt-4o');
 			expect(modelStore.selectedModel?.id).toBe('gpt-4o');
 
 			// Clear and reload with a set that excludes gpt-4o
 			modelStore.clearOnLogout();
-			vi.mocked(api.get).mockResolvedValueOnce([mockModels[1]]);
+			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse([mockModels[1]]));
 			await modelStore.loadModels();
 
 			// selectedModelId was reset by clearOnLogout, so selectedModel is null
@@ -165,7 +176,7 @@ describe('modelStore', () => {
 
 	describe('clearSelection', () => {
 		it('resets selectedModelId to null', async () => {
-			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(mockModels));
 			await modelStore.loadModels();
 			modelStore.selectModel('claude-sonnet');
 			modelStore.clearSelection();
@@ -175,7 +186,7 @@ describe('modelStore', () => {
 
 	describe('clearOnLogout', () => {
 		it('resets all state', async () => {
-			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(mockModels));
 			await modelStore.loadModels();
 			modelStore.selectModel('gpt-4o');
 			modelStore.clearOnLogout();
@@ -187,7 +198,7 @@ describe('modelStore', () => {
 
 	describe('derived getters', () => {
 		beforeEach(async () => {
-			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(mockModels));
 			await modelStore.loadModels();
 		});
 
@@ -245,7 +256,7 @@ describe('modelStore', () => {
 
 	describe('auto-routing', () => {
 		beforeEach(async () => {
-			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(mockModels));
 			await modelStore.loadModels();
 		});
 
@@ -294,7 +305,7 @@ describe('modelStore', () => {
 
 	describe('personal default model', () => {
 		beforeEach(async () => {
-			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(mockModels));
 			await modelStore.loadModels();
 		});
 
@@ -330,7 +341,7 @@ describe('modelStore', () => {
 
 	describe('resolveEffectiveModel', () => {
 		beforeEach(async () => {
-			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(mockModels));
 			await modelStore.loadModels();
 		});
 
@@ -358,7 +369,7 @@ describe('modelStore', () => {
 		it('falls back to first model when no defaults', async () => {
 			modelStore.clearOnLogout();
 			const noDefault = mockModels.map((m) => ({ ...m, defaultModel: false }));
-			vi.mocked(api.get).mockResolvedValueOnce(noDefault);
+			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(noDefault));
 			await modelStore.loadModels();
 			modelStore.setAutoRouting(false);
 			expect(modelStore.resolveEffectiveModel()).toBe('gpt-4o');
@@ -379,7 +390,7 @@ describe('modelStore', () => {
 
 	describe('syncFromPreferences', () => {
 		beforeEach(async () => {
-			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(mockModels));
 			await modelStore.loadModels();
 		});
 
@@ -464,7 +475,7 @@ describe('modelStore', () => {
 		it('fires notification for stale personal default', async () => {
 			modelStore.clearOnLogout();
 			modelStore.setPersonalDefault('removed-model');
-			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(mockModels));
 			await modelStore.loadModels();
 			expect(notificationStore.add).toHaveBeenCalledWith(
 				expect.objectContaining({
@@ -478,7 +489,7 @@ describe('modelStore', () => {
 			modelStore.clearOnLogout();
 			modelStore.setPersonalDefault('gpt-4o');
 			vi.mocked(notificationStore.add).mockClear();
-			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(mockModels));
 			await modelStore.loadModels();
 			expect(notificationStore.add).not.toHaveBeenCalled();
 		});
@@ -486,7 +497,7 @@ describe('modelStore', () => {
 		it('does not fire notification when no personal default set', async () => {
 			modelStore.clearOnLogout();
 			vi.mocked(notificationStore.add).mockClear();
-			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(mockModels));
 			await modelStore.loadModels();
 			expect(notificationStore.add).not.toHaveBeenCalled();
 		});
@@ -494,7 +505,7 @@ describe('modelStore', () => {
 
 	describe('clearOnLogout with model preferences', () => {
 		it('resets auto-routing state', async () => {
-			vi.mocked(api.get).mockResolvedValueOnce(mockModels);
+			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(mockModels));
 			await modelStore.loadModels();
 			modelStore.setAutoRouting(false);
 			modelStore.setPersonalDefault('gpt-4o');
