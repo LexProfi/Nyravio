@@ -19,12 +19,14 @@ import { authService } from '#lib/auth/service.svelte.ts';
 import { folderApi } from './api.ts';
 import { type Folder, type FolderTreeNode, parseFolderResponse, buildFolderTree } from './types.ts';
 import { registerSessionStore } from '#lib/session/registry.ts';
+import { beginOperation, type OperationContext } from '#lib/api/operation.ts';
 
 let folders: Folder[] = $state([]);
 let isLoading: boolean = $state(false);
 // Plain counter (not $state) — staleness guard for in-flight operations.
 // Incremented on every mutation; loads check it before applying responses.
 let generation = 0;
+let activeLoad: OperationContext | null = null;
 
 function getTree(): FolderTreeNode[] {
 	return buildFolderTree(folders);
@@ -43,18 +45,22 @@ const threadFolderIndex: Map<string, string> = $derived.by(() => {
 });
 
 async function loadFolders(): Promise<void> {
-	if (isLoading) return;
-	const guard = authService.createSessionGuard();
+	if (activeLoad) return;
+	const op = beginOperation(authService.createSessionGuard());
+	activeLoad = op;
 	const gen = generation;
 	isLoading = true;
 	try {
 		const raw = await folderApi.list();
-		if (!guard.isValid() || gen !== generation) return;
+		if (activeLoad !== op || gen !== generation) return;
 		folders = raw.map(parseFolderResponse);
 	} catch {
 		// Silently degrade — folders are optional UI enhancement
 	} finally {
-		isLoading = false;
+		if (activeLoad === op) {
+			activeLoad = null;
+			isLoading = false;
+		}
 	}
 }
 
@@ -230,6 +236,10 @@ async function removeThreadFromFolder(threadId: string, folderId: string): Promi
 }
 
 function clearOnLogout() {
+	if (activeLoad) {
+		activeLoad.abort();
+		activeLoad = null;
+	}
 	folders = [];
 	isLoading = false;
 	generation++;

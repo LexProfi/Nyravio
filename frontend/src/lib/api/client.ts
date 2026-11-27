@@ -41,6 +41,7 @@ let onAuthFailure: () => void = () => {};
 let getSessionSignal: () => AbortSignal = () => new AbortController().signal;
 
 let refreshPromise: Promise<boolean> | null = null;
+let refreshSessionSignal: AbortSignal | null = null;
 
 export function configureAuth(config: {
 	getAccessToken: () => string | null;
@@ -52,7 +53,8 @@ export function configureAuth(config: {
 	onRefreshNeeded = config.onRefreshNeeded;
 	onAuthFailure = config.onAuthFailure;
 	getSessionSignal = config.getSessionSignal;
-	refreshPromise = null; // discard stale in-flight refresh from prior session
+	refreshPromise = null;
+	refreshSessionSignal = null;
 }
 
 async function parseErrorBody(response: Response): Promise<ApiError> {
@@ -76,7 +78,6 @@ async function executeRequestCore(
 	path: string,
 	options: RequestInit,
 	skipAuth: boolean,
-	isRetry: boolean,
 	pinnedSessionSignal?: AbortSignal
 ): Promise<Response> {
 	const url = `${BASE_URL}${path}`;
@@ -113,20 +114,6 @@ async function executeRequestCore(
 		throw new NetworkError('Network request failed');
 	}
 
-	if (response.status === 401 && !skipAuth && !isRetry) {
-		if (sessionSignal?.aborted) {
-			throw new HttpError(401, { status: 401, message: 'Session expired' });
-		}
-		const refreshed = await attemptRefresh();
-		if (refreshed && !sessionSignal?.aborted) {
-			return executeRequestCore(path, options, false, true, pinnedSessionSignal);
-		}
-		if (!sessionSignal?.aborted) {
-			onAuthFailure();
-		}
-		throw new HttpError(401, { status: 401, message: 'Session expired' });
-	}
-
 	if (response.status === 429) {
 		const errorBody = await parseErrorBody(response);
 		const retryAfter = parseRetryAfter(response.headers.get('Retry-After'));
@@ -145,10 +132,9 @@ async function executeRequest<T>(
 	path: string,
 	options: RequestInit,
 	skipAuth = false,
-	isRetry = false,
 	pinnedSessionSignal?: AbortSignal
 ): Promise<T> {
-	const response = await executeRequestCore(path, options, skipAuth, isRetry, pinnedSessionSignal);
+	const response = await executeRequestCore(path, options, skipAuth, pinnedSessionSignal);
 	if (response.status === 204 || response.status === 202) {
 		return undefined as T;
 	}
@@ -164,10 +150,9 @@ async function executeRequestWithHeaders<T>(
 	path: string,
 	options: RequestInit,
 	skipAuth = false,
-	isRetry = false,
 	pinnedSessionSignal?: AbortSignal
 ): Promise<ResponseWithHeaders<T>> {
-	const response = await executeRequestCore(path, options, skipAuth, isRetry, pinnedSessionSignal);
+	const response = await executeRequestCore(path, options, skipAuth, pinnedSessionSignal);
 	if (response.status === 204 || response.status === 202) {
 		return { data: undefined as T, headers: response.headers };
 	}
@@ -205,27 +190,36 @@ async function executeWithRetry<T>(
 	const isRead = method === 'GET' || method === 'HEAD';
 	const delays = isRead ? READ_RETRY_DELAYS : WRITE_RETRY_DELAYS;
 	const pinnedSessionSignal = skipAuth ? undefined : getSessionSignal();
-	// Track auth retry separately from network retry attempt counter.
-	// This prevents a 401 on a network retry from being denied refresh
-	// just because it's not the first attempt.
-	let authRetried = false;
+	let authRetriesRemaining = skipAuth ? 0 : 1;
 
 	for (let attempt = 0; attempt <= delays.length; attempt++) {
 		try {
-			return await executeRequest<T>(path, options, skipAuth, authRetried, pinnedSessionSignal);
+			return await executeRequest<T>(path, options, skipAuth, pinnedSessionSignal);
 		} catch (err) {
 			if (pinnedSessionSignal?.aborted) throw err;
 			if (err instanceof RateLimitError) throw err;
+
 			if (err instanceof HttpError && err.status === 401) {
-				authRetried = true;
+				if (authRetriesRemaining > 0) {
+					authRetriesRemaining--;
+					const refreshed = await attemptRefresh();
+					if (refreshed && !pinnedSessionSignal?.aborted) {
+						attempt--;
+						continue;
+					}
+				}
+				if (!pinnedSessionSignal?.aborted) {
+					onAuthFailure();
+				}
+				throw err;
 			}
+
 			if (
 				isRead &&
 				err instanceof HttpError &&
 				isRetryableStatus(err.status) &&
 				attempt < delays.length
 			) {
-				// Add random jitter (0–500 ms) to avoid thundering herd
 				const jitter = Math.floor(Math.random() * 500);
 				await delay(delays[attempt] + jitter, pinnedSessionSignal);
 				continue;
@@ -237,14 +231,17 @@ async function executeWithRetry<T>(
 }
 
 export async function attemptRefresh(): Promise<boolean> {
-	if (refreshPromise) {
+	if (refreshPromise && refreshSessionSignal && !refreshSessionSignal.aborted) {
 		return refreshPromise;
 	}
+	refreshPromise = null;
+	refreshSessionSignal = getSessionSignal();
 	refreshPromise = onRefreshNeeded();
 	try {
 		return await refreshPromise;
 	} finally {
 		refreshPromise = null;
+		refreshSessionSignal = null;
 	}
 }
 
@@ -257,23 +254,30 @@ async function executeWithRetryHeaders<T>(
 	const isRead = method === 'GET' || method === 'HEAD';
 	const delays = isRead ? READ_RETRY_DELAYS : WRITE_RETRY_DELAYS;
 	const pinnedSessionSignal = skipAuth ? undefined : getSessionSignal();
-	let authRetried = false;
+	let authRetriesRemaining = skipAuth ? 0 : 1;
 
 	for (let attempt = 0; attempt <= delays.length; attempt++) {
 		try {
-			return await executeRequestWithHeaders<T>(
-				path,
-				options,
-				skipAuth,
-				authRetried,
-				pinnedSessionSignal
-			);
+			return await executeRequestWithHeaders<T>(path, options, skipAuth, pinnedSessionSignal);
 		} catch (err) {
 			if (pinnedSessionSignal?.aborted) throw err;
 			if (err instanceof RateLimitError) throw err;
+
 			if (err instanceof HttpError && err.status === 401) {
-				authRetried = true;
+				if (authRetriesRemaining > 0) {
+					authRetriesRemaining--;
+					const refreshed = await attemptRefresh();
+					if (refreshed && !pinnedSessionSignal?.aborted) {
+						attempt--;
+						continue;
+					}
+				}
+				if (!pinnedSessionSignal?.aborted) {
+					onAuthFailure();
+				}
+				throw err;
 			}
+
 			if (
 				isRead &&
 				err instanceof HttpError &&
@@ -367,6 +371,11 @@ function doUploadFile(
 		const onSessionAbort = () => xhr.abort();
 		sessionSig.addEventListener('abort', onSessionAbort, { once: true });
 
+		function cleanup() {
+			signal.removeEventListener('abort', onAbort);
+			sessionSig.removeEventListener('abort', onSessionAbort);
+		}
+
 		xhr.upload.onprogress = (event) => {
 			if (event.lengthComputable) {
 				onProgress(event.loaded, event.total);
@@ -374,8 +383,7 @@ function doUploadFile(
 		};
 
 		xhr.onload = () => {
-			signal.removeEventListener('abort', onAbort);
-			sessionSig.removeEventListener('abort', onSessionAbort);
+			cleanup();
 			if (xhr.status === 201) {
 				try {
 					resolve(JSON.parse(xhr.responseText) as FileUploadResponse);
@@ -409,29 +417,32 @@ function doUploadFile(
 		};
 
 		xhr.onerror = () => {
-			signal.removeEventListener('abort', onAbort);
-			sessionSig.removeEventListener('abort', onSessionAbort);
+			cleanup();
 			reject(new NetworkError('Upload failed'));
 		};
 		xhr.onabort = () => {
-			signal.removeEventListener('abort', onAbort);
-			sessionSig.removeEventListener('abort', onSessionAbort);
+			cleanup();
 			reject(new DOMException('Upload cancelled', 'AbortError'));
 		};
 
-		xhr.open('POST', url);
-		xhr.setRequestHeader(CUSTOM_HEADER, CUSTOM_VALUE);
-		if (csrfToken) {
-			xhr.setRequestHeader(CSRF_HEADER, csrfToken);
-		}
-		const token = getAccessToken();
-		if (token) {
-			xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-		}
+		try {
+			xhr.open('POST', url);
+			xhr.setRequestHeader(CUSTOM_HEADER, CUSTOM_VALUE);
+			if (csrfToken) {
+				xhr.setRequestHeader(CSRF_HEADER, csrfToken);
+			}
+			const token = getAccessToken();
+			if (token) {
+				xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+			}
 
-		const formData = new FormData();
-		formData.append('file', file);
-		xhr.send(formData);
+			const formData = new FormData();
+			formData.append('file', file);
+			xhr.send(formData);
+		} catch (err) {
+			cleanup();
+			reject(err instanceof Error ? err : new Error('Upload setup failed'));
+		}
 	});
 }
 

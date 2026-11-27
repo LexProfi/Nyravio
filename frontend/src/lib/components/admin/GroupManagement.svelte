@@ -205,23 +205,27 @@
 		if (!expandedGroupId) return;
 		const guard = authService.createSessionGuard();
 		const targetGroupId = expandedGroupId;
+		const gen = memberRequestGen;
 		addMemberLoading = true;
 		try {
 			const member = await groupApi.addMember(targetGroupId, { userId });
 			if (!guard.isValid()) return;
-			if (expandedGroupId === targetGroupId) {
-				members = [...members, member];
-			}
+			const selectionValid = expandedGroupId === targetGroupId && memberRequestGen === gen;
 			groups = groups.map((g) =>
 				g.id === targetGroupId ? { ...g, memberCount: g.memberCount + 1 } : g
 			);
-			addMemberOpen = false;
-			toast.success('Member added');
+			if (selectionValid) {
+				members = [...members, member];
+				addMemberOpen = false;
+				toast.success('Member added');
+			}
 		} catch (err) {
 			if (!guard.isValid()) return;
-			toast.error(err instanceof Error ? err.message : 'Failed to add member');
+			if (expandedGroupId === targetGroupId && memberRequestGen === gen) {
+				toast.error(err instanceof Error ? err.message : 'Failed to add member');
+			}
 		} finally {
-			if (guard.isValid() && expandedGroupId === targetGroupId) {
+			if (guard.isValid() && expandedGroupId === targetGroupId && memberRequestGen === gen) {
 				addMemberLoading = false;
 			}
 		}
@@ -231,19 +235,25 @@
 		if (!expandedGroupId) return;
 		const guard = authService.createSessionGuard();
 		const targetGroupId = expandedGroupId;
+		const gen = memberRequestGen;
 		try {
 			await groupApi.removeMember(targetGroupId, member.userId);
 			if (!guard.isValid()) return;
-			if (expandedGroupId === targetGroupId) {
+			const selectionValid = expandedGroupId === targetGroupId && memberRequestGen === gen;
+			if (selectionValid) {
 				members = members.filter((m) => m.id !== member.id);
 			}
 			groups = groups.map((g) =>
 				g.id === targetGroupId ? { ...g, memberCount: Math.max(0, g.memberCount - 1) } : g
 			);
-			toast.success('Member removed');
+			if (selectionValid) {
+				toast.success('Member removed');
+			}
 		} catch (err) {
 			if (!guard.isValid()) return;
-			toast.error(err instanceof Error ? err.message : 'Failed to remove member');
+			if (expandedGroupId === targetGroupId && memberRequestGen === gen) {
+				toast.error(err instanceof Error ? err.message : 'Failed to remove member');
+			}
 		}
 	}
 

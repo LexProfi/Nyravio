@@ -13,6 +13,47 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+export interface OperationContext {
+	readonly operationIdentity: string;
+	readonly resourceIdentity?: string;
+	readonly selectionGeneration?: number;
+	readonly sessionSignal: AbortSignal;
+	readonly signal: AbortSignal;
+	readonly deadline?: number;
+	isValid(): boolean;
+	abort(): void;
+}
+
+interface SessionRef {
+	isValid(): boolean;
+	readonly signal: AbortSignal;
+}
+
+export function beginOperation(
+	session: SessionRef,
+	opts?: {
+		resourceIdentity?: string;
+		selectionGeneration?: number;
+		callerSignal?: AbortSignal;
+		deadline?: number;
+	}
+): OperationContext {
+	const controller = new AbortController();
+	const signals: AbortSignal[] = [session.signal, controller.signal];
+	if (opts?.callerSignal) signals.push(opts.callerSignal);
+
+	return {
+		operationIdentity: crypto.randomUUID(),
+		resourceIdentity: opts?.resourceIdentity,
+		selectionGeneration: opts?.selectionGeneration,
+		sessionSignal: session.signal,
+		signal: AbortSignal.any(signals),
+		deadline: opts?.deadline,
+		isValid: () => session.isValid(),
+		abort: () => controller.abort()
+	};
+}
+
 /**
  * Generates a unique operation ID for idempotent mutation requests.
  * The ID is sent as {@code X-Idempotency-Key} so the backend can

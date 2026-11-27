@@ -248,10 +248,11 @@ export async function streamCompletion(
 
 	if (!response.ok) {
 		if (response.status === 401 && !_isRetry) {
-			const preRefreshSignal = authService.getSessionSignal();
-			const refreshed = await attemptRefresh();
-			if (refreshed && !preRefreshSignal.aborted) {
-				return streamCompletion(request, callbacks, signal, true);
+			if (!combinedSignal.aborted) {
+				const refreshed = await attemptRefresh();
+				if (refreshed && !combinedSignal.aborted) {
+					return streamCompletion(request, callbacks, signal, true);
+				}
 			}
 		}
 

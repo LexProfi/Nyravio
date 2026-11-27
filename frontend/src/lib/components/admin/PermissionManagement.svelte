@@ -97,7 +97,7 @@
 			grants = result;
 			grantsLoaded = true;
 			if (targetType === 'USER') {
-				await loadEffectivePermsFor(targetId);
+				await loadEffectivePermsFor(targetId, gen);
 			}
 		} catch (err) {
 			if (!guard.isValid()) return;
@@ -110,21 +110,21 @@
 		}
 	}
 
-	async function loadEffectivePermsFor(targetUserId: string) {
+	async function loadEffectivePermsFor(targetUserId: string, gen: number) {
 		const guard = authService.createSessionGuard();
 		effectiveLoading = true;
 		try {
 			const result = await groupApi.getEffectivePerms(targetUserId);
-			if (!guard.isValid()) return;
+			if (!guard.isValid() || grantRequestGen !== gen) return;
 			if (granteeId.trim() !== targetUserId || granteeType !== 'USER') return;
 			effectivePerms = result;
 		} catch {
-			if (!guard.isValid()) return;
+			if (!guard.isValid() || grantRequestGen !== gen) return;
 			if (granteeId.trim() === targetUserId && granteeType === 'USER') {
 				effectivePerms = null;
 			}
 		} finally {
-			if (guard.isValid() && granteeId.trim() === targetUserId) {
+			if (guard.isValid() && grantRequestGen === gen && granteeId.trim() === targetUserId) {
 				effectiveLoading = false;
 			}
 		}
@@ -137,6 +137,7 @@
 		const guard = authService.createSessionGuard();
 		const targetType = granteeType;
 		const targetId = granteeId.trim();
+		const gen = grantRequestGen;
 		granting = true;
 		try {
 			await groupApi.createGrant({
@@ -146,15 +147,19 @@
 				grantType: newGrantType
 			});
 			if (!guard.isValid()) return;
-			toast.success('Permission grant created');
-			if (granteeType === targetType && granteeId.trim() === targetId) {
+			const selectionValid =
+				granteeType === targetType && granteeId.trim() === targetId && grantRequestGen === gen;
+			if (selectionValid) {
+				toast.success('Permission grant created');
 				await loadGrants();
 			}
 		} catch (err) {
 			if (!guard.isValid()) return;
-			toast.error(err instanceof Error ? err.message : 'Failed to create grant');
+			if (granteeType === targetType && granteeId.trim() === targetId && grantRequestGen === gen) {
+				toast.error(err instanceof Error ? err.message : 'Failed to create grant');
+			}
 		} finally {
-			if (guard.isValid()) {
+			if (guard.isValid() && grantRequestGen === gen) {
 				granting = false;
 			}
 		}
@@ -173,18 +178,29 @@
 		const id = revokeTargetId;
 		const targetType = granteeType;
 		const targetUserId = granteeId.trim();
+		const gen = grantRequestGen;
 		revokeTargetId = null;
 		try {
 			await groupApi.revokeGrant(id);
 			if (!guard.isValid()) return;
-			grants = grants.filter((g) => g.id !== id);
-			toast.success('Grant revoked');
-			if (targetType === 'USER' && granteeType === 'USER' && granteeId.trim() === targetUserId) {
-				await loadEffectivePermsFor(targetUserId);
+			const selectionValid =
+				granteeType === targetType && granteeId.trim() === targetUserId && grantRequestGen === gen;
+			if (selectionValid) {
+				grants = grants.filter((g) => g.id !== id);
+				toast.success('Grant revoked');
+				if (targetType === 'USER') {
+					await loadEffectivePermsFor(targetUserId, gen);
+				}
 			}
 		} catch (err) {
 			if (!guard.isValid()) return;
-			toast.error(err instanceof Error ? err.message : 'Failed to revoke grant');
+			if (
+				granteeType === targetType &&
+				granteeId.trim() === targetUserId &&
+				grantRequestGen === gen
+			) {
+				toast.error(err instanceof Error ? err.message : 'Failed to revoke grant');
+			}
 		}
 	}
 

@@ -117,12 +117,12 @@ async function doConnect(
 	}
 
 	if (response.status === 401 && !isRetry) {
-		const preRefreshSignal = authService.getSessionSignal();
+		if (signal.aborted) return null;
 		const refreshed = await attemptRefresh();
-		if (refreshed && !preRefreshSignal.aborted) {
+		if (refreshed && !signal.aborted) {
 			return doConnect(lastEventId, handlers, signal, true);
 		}
-		if (!preRefreshSignal.aborted) {
+		if (!signal.aborted) {
 			handlers.onDisconnected('unauthorized');
 		}
 		return null;
