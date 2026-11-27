@@ -181,7 +181,6 @@ jobs:
           set -euo pipefail
           gitleaks detect \
             --source . \
-            --baseline-path .gitleaks-baseline.json \
             --no-banner \
             --exit-code 1
           echo "PASS: No new secrets detected"
