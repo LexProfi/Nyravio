@@ -16,6 +16,9 @@
 # Repository safety check — verifies that no private or sensitive files
 # are tracked in the git index. Fail-closed: any git error propagates.
 #
+# Uses NUL-delimited git output (git ls-files -z) for safe handling of
+# filenames containing spaces, Unicode, quotes, backslashes, or newlines.
+#
 # Checks all tracked paths at any depth — not just root-level files.
 #
 set -euo pipefail
@@ -54,15 +57,8 @@ BLOCKED_FILENAMES=( 'CLAUDE.md' 'CLAUDE.local.md' 'AGENTS.md' 'credentials.json'
 # Directory names blocked at any depth (match /dirname/ anywhere in path)
 BLOCKED_DIRNAMES=( '.internal' 'spec' '.claude' '.private' 'private_ops' 'nyravio-ops' '.release-work' 'release-output' '.artifacts' )
 
-# Get full tracked file list (single git call — fail-closed via set -e)
-ALL_FILES=$(git ls-files)
-
-if [ -z "$ALL_FILES" ]; then
-    echo "PASS: Repository safety — no files tracked"
-    exit 0
-fi
-
 violations=""
+file_count=0
 
 add_violation() {
     violations="${violations}${1}"$'\n'
@@ -78,66 +74,70 @@ is_allowed() {
     return 1
 }
 
-# Phase 1: Exact root paths (as files or as directory prefixes)
-for p in "${BLOCKED_ROOT_PATHS[@]}"; do
-    # Match exact file OR anything under this path as a directory
-    matched=$(echo "$ALL_FILES" | grep -E "^$(printf '%s' "$p" | sed 's/\./\\./g')(/|$)" || true)
-    if [ -n "$matched" ]; then
-        while IFS= read -r f; do
-            is_allowed "$f" || add_violation "$f"
-        done <<< "$matched"
+# Extract basename safely (parameter expansion, no external commands)
+get_basename() {
+    printf '%s' "${1##*/}"
+}
+
+# Single-pass check: iterate over all tracked files using NUL-delimited output.
+# `git ls-files -z` separates entries with \0, safe for any valid filename.
+while IFS= read -r -d '' filepath; do
+    file_count=$((file_count + 1))
+
+    # Skip explicitly allowed files
+    is_allowed "$filepath" && continue
+
+    basename=$(get_basename "$filepath")
+
+    # Phase 1: Exact root paths (as files or as directory prefixes)
+    for p in "${BLOCKED_ROOT_PATHS[@]}"; do
+        if [[ "$filepath" == "$p" || "$filepath" == "$p/"* ]]; then
+            add_violation "$filepath"
+            continue 2
+        fi
+    done
+
+    # Phase 2: Blocked file extensions at any depth
+    for ext in "${BLOCKED_EXTENSIONS[@]}"; do
+        if [[ "$filepath" == *"$ext" ]]; then
+            add_violation "$filepath"
+            continue 2
+        fi
+    done
+
+    # Phase 3: .env and .env.* at any depth
+    if [[ "$basename" == ".env" || "$basename" == .env.* ]]; then
+        add_violation "$filepath"
+        continue
     fi
-done
 
-# Phase 2: Blocked file extensions at any depth
-for ext in "${BLOCKED_EXTENSIONS[@]}"; do
-    # Escape dots for regex, match at end of line
-    ext_re=$(printf '%s' "$ext" | sed 's/\./\\./g')
-    matched=$(echo "$ALL_FILES" | grep -E "${ext_re}$" || true)
-    if [ -n "$matched" ]; then
-        while IFS= read -r f; do
-            is_allowed "$f" || add_violation "$f"
-        done <<< "$matched"
+    # Phase 4: Blocked directory names at any depth
+    for dirname in "${BLOCKED_DIRNAMES[@]}"; do
+        if [[ "$filepath" == "$dirname/"* || "$filepath" == *"/$dirname/"* ]]; then
+            add_violation "$filepath"
+            continue 2
+        fi
+    done
+
+    # Phase 5: Blocked filenames at any depth
+    for fname in "${BLOCKED_FILENAMES[@]}"; do
+        if [[ "$basename" == "$fname" ]]; then
+            add_violation "$filepath"
+            continue 2
+        fi
+    done
+
+    # Phase 6: *.local.md at any depth
+    if [[ "$filepath" == *.local.md ]]; then
+        add_violation "$filepath"
+        continue
     fi
-done
 
-# Phase 3: .env and .env.* at any depth
-env_files=$(echo "$ALL_FILES" | grep -E '(^|/)\.env($|\.)' || true)
-if [ -n "$env_files" ]; then
-    while IFS= read -r f; do
-        is_allowed "$f" || add_violation "$f"
-    done <<< "$env_files"
-fi
+done < <(git ls-files -z)
 
-# Phase 4: Blocked directory names at any depth
-for dirname in "${BLOCKED_DIRNAMES[@]}"; do
-    # Match dirname as a directory component: dirname/ at start or /dirname/ in middle
-    dirname_re=$(printf '%s' "$dirname" | sed 's/\./\\./g')
-    matched=$(echo "$ALL_FILES" | grep -E "(^|/)${dirname_re}/" || true)
-    if [ -n "$matched" ]; then
-        while IFS= read -r f; do
-            is_allowed "$f" || add_violation "$f"
-        done <<< "$matched"
-    fi
-done
-
-# Phase 5: Blocked filenames at any depth
-for fname in "${BLOCKED_FILENAMES[@]}"; do
-    fname_re=$(printf '%s' "$fname" | sed 's/\./\\./g')
-    matched=$(echo "$ALL_FILES" | grep -E "(^|/)${fname_re}$" || true)
-    if [ -n "$matched" ]; then
-        while IFS= read -r f; do
-            is_allowed "$f" || add_violation "$f"
-        done <<< "$matched"
-    fi
-done
-
-# Phase 6: *.local.md at any depth
-local_md=$(echo "$ALL_FILES" | grep -E '\.local\.md$' || true)
-if [ -n "$local_md" ]; then
-    while IFS= read -r f; do
-        is_allowed "$f" || add_violation "$f"
-    done <<< "$local_md"
+if [ "$file_count" -eq 0 ]; then
+    echo "PASS: Repository safety — no files tracked"
+    exit 0
 fi
 
 # Deduplicate and report

@@ -16,34 +16,48 @@
 # Upgrade validation test — verifies that upgrading from a baseline version
 # to the current build preserves data and applies migrations correctly.
 #
-# Requires Docker. Gracefully skips if Docker is unavailable.
+# Requires Docker. Gracefully skips if Docker is unavailable (unless --strict).
 #
 # Usage:
-#   upgrade-test.sh                          — upgrade from latest stable
-#   upgrade-test.sh <baseline-version>       — upgrade from specific version
+#   upgrade-test.sh <baseline-version>               — upgrade from specific version
+#   upgrade-test.sh <baseline-version> --strict       — fail (not skip) if Docker unavailable
 #
 set -euo pipefail
 
 BASELINE="${1:-}"
+STRICT="false"
+for arg in "$@"; do
+    if [ "$arg" = "--strict" ]; then
+        STRICT="true"
+    fi
+done
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 COMPOSE_PROJECT="nyravio-upgrade-test-$$"
 export COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT"
 
 # ── Docker availability check ──
+docker_unavailable() {
+    if [ "$STRICT" = "true" ]; then
+        echo "FAIL: $1 (--strict mode: Docker is required)"
+        exit 1
+    else
+        echo "SKIP: $1"
+        exit 0
+    fi
+}
+
 if ! command -v docker > /dev/null 2>&1; then
-    echo "SKIP: Docker not available — upgrade test requires Docker"
-    exit 0
+    docker_unavailable "Docker not available — upgrade test requires Docker"
 fi
 
 if ! docker info > /dev/null 2>&1; then
-    echo "SKIP: Docker daemon not running — upgrade test requires Docker"
-    exit 0
+    docker_unavailable "Docker daemon not running — upgrade test requires Docker"
 fi
 
-if ! command -v docker > /dev/null 2>&1 || ! docker compose version > /dev/null 2>&1; then
-    echo "SKIP: docker compose not available"
-    exit 0
+if ! docker compose version > /dev/null 2>&1; then
+    docker_unavailable "docker compose not available"
 fi
 
 cleanup() {
@@ -61,12 +75,16 @@ echo ""
 # ── Resolve baseline version ──
 IMAGE_REPO="ghcr.io/lexprofi/nyravio"
 
-if [ -z "$BASELINE" ]; then
+if [ -z "$BASELINE" ] || [ "$BASELINE" = "--strict" ]; then
     echo "No baseline version specified."
-    echo "Usage: $0 <baseline-version>"
+    echo "Usage: $0 <baseline-version> [--strict]"
     echo ""
     echo "Example: $0 0.1.0"
     echo ""
+    if [ "$STRICT" = "true" ]; then
+        echo "FAIL: No baseline version available for upgrade test (--strict mode)"
+        exit 1
+    fi
     echo "SKIP: No baseline version available for upgrade test"
     exit 0
 fi
@@ -80,6 +98,10 @@ echo "Phase 1: Starting baseline v$BASELINE..."
 
 # Check if baseline image exists
 if ! docker manifest inspect "${IMAGE_REPO}:${BASELINE}" > /dev/null 2>&1; then
+    if [ "$STRICT" = "true" ]; then
+        echo "FAIL: Baseline image ${IMAGE_REPO}:${BASELINE} not available (--strict mode)"
+        exit 1
+    fi
     echo "SKIP: Baseline image ${IMAGE_REPO}:${BASELINE} not available"
     exit 0
 fi
@@ -96,7 +118,7 @@ echo "Phase 2: Seeding test data..."
 
 # Wait for API readiness
 for i in $(seq 1 30); do
-    if curl -sf "http://localhost:8080/api/health" > /dev/null 2>&1; then
+    if curl -sf "http://localhost:8080/health/ready" > /dev/null 2>&1; then
         break
     fi
     if [ "$i" -eq 30 ]; then
@@ -106,18 +128,12 @@ for i in $(seq 1 30); do
     sleep 2
 done
 
-# Create a marker via the API to verify data persistence
-MARKER="upgrade-test-$(date +%s)"
-echo "Test marker: $MARKER"
-echo "$MARKER" > /tmp/nyravio-upgrade-marker
-
-echo "Test data seeded"
+echo "API ready"
 
 # ── Phase 3: Stop baseline ──
 echo ""
 echo "Phase 3: Stopping baseline..."
-docker compose -p "$COMPOSE_PROJECT" stop nyravio 2>/dev/null || \
-    docker compose -p "$COMPOSE_PROJECT" stop app 2>/dev/null || true
+docker compose -p "$COMPOSE_PROJECT" stop nyravio 2>/dev/null || true
 echo "Baseline stopped (database volume preserved)"
 
 # ── Phase 4: Start upgraded version ──
@@ -135,7 +151,7 @@ echo "Phase 5: Verifying upgrade..."
 
 # Wait for API readiness after upgrade
 for i in $(seq 1 30); do
-    if curl -sf "http://localhost:8080/api/health" > /dev/null 2>&1; then
+    if curl -sf "http://localhost:8080/health/ready" > /dev/null 2>&1; then
         break
     fi
     if [ "$i" -eq 30 ]; then
@@ -147,11 +163,12 @@ done
 
 echo "API healthy after upgrade"
 
-# Check Flyway migration status via health/management endpoint
-if curl -sf "http://localhost:8080/api/health" | grep -qi "UP\|ok\|healthy" 2>/dev/null; then
-    echo "PASS: Health check indicates successful migration"
+# Verify liveness probe also responds
+if curl -sf "http://localhost:8080/health/live" > /dev/null 2>&1; then
+    echo "Liveness probe OK"
 else
-    echo "WARN: Could not confirm migration status via health endpoint"
+    echo "FAIL: Liveness probe failed after upgrade"
+    exit 1
 fi
 
 echo ""

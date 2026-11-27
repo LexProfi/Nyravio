@@ -613,50 +613,6 @@ jobs:
             echo "Image digest: ${DIGEST}"
           fi
 
-      # ── Promote latest tag — LAST operation for stable releases ──
-      # This runs only after: image published, verified, attested,
-      # release assets checksummed, and GitHub Release created.
-      - name: Promote stable channel
-        if: needs.validate.outputs.is_prerelease == 'false'
-        env:
-          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
-          VERSION: ${{ needs.validate.outputs.version }}
-        run: |
-          set -euo pipefail
-          LATEST_REF="${REGISTRY}/${IMAGE_NAME}:latest"
-
-          # Downgrade guard: do not overwrite latest with an older version
-          # Fail-closed: distinguish auth/network errors from genuine 404
-          LATEST_EXIT=0
-          docker manifest inspect "$LATEST_REF" > /dev/null 2>/tmp/latest-err.txt || LATEST_EXIT=$?
-
-          if [ "$LATEST_EXIT" -eq 0 ]; then
-            docker pull "$LATEST_REF"
-            CURRENT_VER=$(docker inspect \
-              --format='{{index .Config.Labels "org.opencontainers.image.version"}}' \
-              "$LATEST_REF" 2>/dev/null || true)
-            if [ -n "$CURRENT_VER" ] && [ "$CURRENT_VER" != "dev" ]; then
-              HIGHER=$(printf '%s\n%s' "$CURRENT_VER" "$VERSION" | sort -V | tail -1)
-              if [ "$HIGHER" = "$CURRENT_VER" ] && [ "$VERSION" != "$CURRENT_VER" ]; then
-                echo "::warning::Skipping latest promotion: $VERSION < current latest $CURRENT_VER"
-                exit 0
-              fi
-            fi
-          else
-            LATEST_ERR=$(cat /tmp/latest-err.txt 2>/dev/null || true)
-            if echo "$LATEST_ERR" | grep -qiE 'unauthorized|denied|forbidden|401|403'; then
-              echo "::error::Auth error checking latest tag — cannot verify downgrade safety"
-              echo "::error::$LATEST_ERR"
-              exit 1
-            elif echo "$LATEST_ERR" | grep -qiE 'no such manifest|not found|manifest unknown|name unknown'; then
-              echo "No existing latest tag — first stable promotion"
-            else
-              echo "::error::Ambiguous error checking latest tag (fail-closed)"
-              echo "::error::$LATEST_ERR"
-              exit 1
-            fi
-          fi
-
-          docker tag nyravio:verify "$LATEST_REF"
-          docker push "$LATEST_REF"
-          echo "Updated latest tag to $VERSION"
+      # NOTE: Latest tag promotion is handled by promote-latest.yml,
+      # which triggers on release:published. This ensures latest is NOT
+      # updated while the GitHub Release is still a draft (DEF-03).

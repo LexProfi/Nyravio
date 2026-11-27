@@ -1,0 +1,80 @@
+name: Promote stable channel
+
+# Triggers when a GitHub Release is published (draft → published).
+# This ensures the `latest` tag is only updated after the release is
+# finalized, not while it is still a draft (DEF-03).
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  promote-latest:
+    name: Promote latest tag
+    if: "!github.event.release.prerelease"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Promote versioned image to latest
+        env:
+          TAG_NAME: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG_NAME#v}"
+          IMAGE_NAME=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          VERSIONED_REF="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
+          LATEST_REF="${REGISTRY}/${IMAGE_NAME}:latest"
+
+          echo "Promoting $VERSIONED_REF → $LATEST_REF"
+
+          # Pull the versioned image
+          docker pull "$VERSIONED_REF"
+
+          # Downgrade guard: do not overwrite latest with an older version
+          # Fail-closed: distinguish auth/network errors from genuine 404
+          LATEST_EXIT=0
+          docker manifest inspect "$LATEST_REF" > /dev/null 2>/tmp/latest-err.txt || LATEST_EXIT=$?
+
+          if [ "$LATEST_EXIT" -eq 0 ]; then
+            docker pull "$LATEST_REF"
+            CURRENT_VER=$(docker inspect \
+              --format='{{index .Config.Labels "org.opencontainers.image.version"}}' \
+              "$LATEST_REF" 2>/dev/null || true)
+            if [ -n "$CURRENT_VER" ] && [ "$CURRENT_VER" != "dev" ]; then
+              HIGHER=$(printf '%s\n%s' "$CURRENT_VER" "$VERSION" | sort -V | tail -1)
+              if [ "$HIGHER" = "$CURRENT_VER" ] && [ "$VERSION" != "$CURRENT_VER" ]; then
+                echo "::warning::Skipping latest promotion: $VERSION < current latest $CURRENT_VER"
+                exit 0
+              fi
+            fi
+          else
+            LATEST_ERR=$(cat /tmp/latest-err.txt 2>/dev/null || true)
+            if echo "$LATEST_ERR" | grep -qiE 'unauthorized|denied|forbidden|401|403'; then
+              echo "::error::Auth error checking latest tag — cannot verify downgrade safety"
+              echo "::error::$LATEST_ERR"
+              exit 1
+            elif echo "$LATEST_ERR" | grep -qiE 'no such manifest|not found|manifest unknown|name unknown'; then
+              echo "No existing latest tag — first stable promotion"
+            else
+              echo "::error::Ambiguous error checking latest tag (fail-closed)"
+              echo "::error::$LATEST_ERR"
+              exit 1
+            fi
+          fi
+
+          docker tag "$VERSIONED_REF" "$LATEST_REF"
+          docker push "$LATEST_REF"
+          echo "Updated latest tag to $VERSION"

@@ -16,12 +16,20 @@
 # Backup and recovery validation — verifies pg_dump/pg_restore cycle
 # preserves data integrity.
 #
-# Requires Docker. Gracefully skips if Docker is unavailable.
+# Requires Docker. Gracefully skips if Docker is unavailable (unless --strict).
 #
 # Usage:
-#   backup-test.sh
+#   backup-test.sh                — run backup/restore test
+#   backup-test.sh --strict       — fail (not skip) if Docker unavailable
 #
 set -euo pipefail
+
+STRICT="false"
+for arg in "$@"; do
+    if [ "$arg" = "--strict" ]; then
+        STRICT="true"
+    fi
+done
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -30,19 +38,26 @@ export COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT"
 BACKUP_FILE="/tmp/nyravio-backup-test-$$.sql"
 
 # ── Docker availability check ──
+docker_unavailable() {
+    if [ "$STRICT" = "true" ]; then
+        echo "FAIL: $1 (--strict mode: Docker is required)"
+        exit 1
+    else
+        echo "SKIP: $1"
+        exit 0
+    fi
+}
+
 if ! command -v docker > /dev/null 2>&1; then
-    echo "SKIP: Docker not available — backup test requires Docker"
-    exit 0
+    docker_unavailable "Docker not available — backup test requires Docker"
 fi
 
 if ! docker info > /dev/null 2>&1; then
-    echo "SKIP: Docker daemon not running — backup test requires Docker"
-    exit 0
+    docker_unavailable "Docker daemon not running — backup test requires Docker"
 fi
 
 if ! docker compose version > /dev/null 2>&1; then
-    echo "SKIP: docker compose not available"
-    exit 0
+    docker_unavailable "docker compose not available"
 fi
 
 cleanup() {
@@ -66,7 +81,7 @@ docker compose -p "$COMPOSE_PROJECT" up -d --build --wait --wait-timeout 240
 
 # Wait for API
 for i in $(seq 1 30); do
-    if curl -sf "http://localhost:8080/api/health" > /dev/null 2>&1; then
+    if curl -sf "http://localhost:8080/health/ready" > /dev/null 2>&1; then
         break
     fi
     if [ "$i" -eq 30 ]; then
@@ -137,9 +152,10 @@ echo "Database wiped (0 tables)"
 
 # ── Phase 5: Restore ──
 echo ""
-echo "Phase 5: Restoring from backup (pg_restore)..."
+echo "Phase 5: Restoring from backup..."
 
-docker exec -i "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" \
+# ON_ERROR_STOP=1 ensures psql fails on any SQL error during restore
+docker exec -i "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" \
     < "$BACKUP_FILE" > /dev/null 2>&1
 
 # Verify restoration
@@ -152,21 +168,21 @@ if [ "$TABLE_COUNT_RESTORED" -eq 0 ]; then
 fi
 
 if [ "$TABLE_COUNT_RESTORED" -ne "$TABLE_COUNT" ]; then
-    echo "WARN: Table count differs: before=$TABLE_COUNT restored=$TABLE_COUNT_RESTORED"
+    echo "FAIL: Table count differs: before=$TABLE_COUNT restored=$TABLE_COUNT_RESTORED"
+    exit 1
 fi
 
-echo "Database restored: $TABLE_COUNT_RESTORED tables"
+echo "Database restored: $TABLE_COUNT_RESTORED tables (matches pre-backup count)"
 
 # ── Phase 6: Verify application works ──
 echo ""
 echo "Phase 6: Verifying application after restore..."
 
 # Restart the app to pick up restored database
-docker compose -p "$COMPOSE_PROJECT" restart nyravio 2>/dev/null || \
-    docker compose -p "$COMPOSE_PROJECT" restart app 2>/dev/null || true
+docker compose -p "$COMPOSE_PROJECT" restart nyravio 2>/dev/null || true
 
 for i in $(seq 1 30); do
-    if curl -sf "http://localhost:8080/api/health" > /dev/null 2>&1; then
+    if curl -sf "http://localhost:8080/health/ready" > /dev/null 2>&1; then
         break
     fi
     if [ "$i" -eq 30 ]; then
@@ -177,6 +193,14 @@ for i in $(seq 1 30); do
 done
 
 echo "API healthy after restore"
+
+# Verify liveness probe
+if curl -sf "http://localhost:8080/health/live" > /dev/null 2>&1; then
+    echo "Liveness probe OK"
+else
+    echo "FAIL: Liveness probe failed after restore"
+    exit 1
+fi
 
 echo ""
 echo "═══════════════════════════════════════════════"

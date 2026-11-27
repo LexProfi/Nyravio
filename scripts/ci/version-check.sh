@@ -31,7 +31,6 @@ if [ -z "$VERSION" ]; then
 fi
 
 errors=0
-warn() { echo "  WARN: $1"; }
 fail() { errors=$((errors + 1)); echo "  FAIL: $1"; }
 pass() { echo "  PASS: $1"; }
 
@@ -99,7 +98,7 @@ if [ "$MODE" = "--release" ]; then
         if grep -qF "## [$VERSION]" CHANGELOG.md; then
             pass "CHANGELOG.md has entry for [$VERSION]"
         elif grep -qF "[Unreleased]" CHANGELOG.md; then
-            warn "CHANGELOG.md has [Unreleased] but no [$VERSION] entry"
+            fail "CHANGELOG.md has [Unreleased] but no [$VERSION] entry"
         else
             fail "CHANGELOG.md missing entry for version $VERSION"
         fi
@@ -124,38 +123,51 @@ if [ "$MODE" = "--release" ]; then
     echo ""
     echo "Cross-source consistency:"
 
+    FRONTEND_VER=""
+
     if [ -f "backend/build.gradle.kts" ]; then
         BACKEND_VER=$(grep -E '^\s*version\s*=' backend/build.gradle.kts \
             | head -1 | sed 's/.*"\(.*\)".*/\1/')
         if [ -n "$BACKEND_VER" ]; then
-            if [ "$BACKEND_VER" = "$VERSION" ] || [ "$BACKEND_VER" = "${VERSION}-SNAPSHOT" ]; then
+            # Accept exact match, SNAPSHOT→release conversion, or maintenance releases
+            # e.g., release 0.1.0 is consistent with backend 0.1.0-SNAPSHOT
+            BACKEND_BASE="${BACKEND_VER%-SNAPSHOT}"
+            if [ "$BACKEND_BASE" = "$VERSION" ]; then
                 pass "Backend version ($BACKEND_VER) consistent with release $VERSION"
             else
-                warn "Backend version ($BACKEND_VER) differs from release $VERSION"
+                fail "Backend version ($BACKEND_VER) differs from release $VERSION (expected $VERSION or ${VERSION}-SNAPSHOT)"
             fi
         fi
     fi
 
     if [ -f "frontend/package.json" ]; then
-        FRONTEND_VER=$(grep '"version"' frontend/package.json \
-            | head -1 | sed 's/.*: *"\(.*\)".*/\1/')
+        if command -v jq > /dev/null 2>&1; then
+            FRONTEND_VER=$(jq -r '.version // empty' frontend/package.json)
+        else
+            FRONTEND_VER=$(grep '"version"' frontend/package.json \
+                | head -1 | sed 's/.*: *"\(.*\)".*/\1/')
+        fi
         if [ -n "$FRONTEND_VER" ]; then
             if [ "$FRONTEND_VER" = "$VERSION" ]; then
                 pass "Frontend version ($FRONTEND_VER) consistent with release $VERSION"
             else
-                warn "Frontend version ($FRONTEND_VER) differs from release $VERSION"
+                fail "Frontend version ($FRONTEND_VER) differs from release $VERSION"
             fi
         fi
     fi
 
     if [ -f "frontend/package-lock.json" ]; then
-        LOCKFILE_VER=$(grep -m1 '"version"' frontend/package-lock.json \
-            | sed 's/.*: *"\(.*\)".*/\1/')
-        if [ -n "$LOCKFILE_VER" ] && [ -n "$FRONTEND_VER" ]; then
+        if command -v jq > /dev/null 2>&1; then
+            LOCKFILE_VER=$(jq -r '.version // empty' frontend/package-lock.json)
+        else
+            LOCKFILE_VER=$(grep -m1 '"version"' frontend/package-lock.json \
+                | sed 's/.*: *"\(.*\)".*/\1/')
+        fi
+        if [ -n "${LOCKFILE_VER:-}" ] && [ -n "${FRONTEND_VER:-}" ]; then
             if [ "$LOCKFILE_VER" = "$FRONTEND_VER" ]; then
                 pass "package-lock.json version ($LOCKFILE_VER) matches package.json"
             else
-                warn "package-lock.json version ($LOCKFILE_VER) differs from package.json ($FRONTEND_VER)"
+                fail "package-lock.json version ($LOCKFILE_VER) differs from package.json ($FRONTEND_VER)"
             fi
         fi
     fi

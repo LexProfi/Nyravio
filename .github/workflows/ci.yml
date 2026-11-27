@@ -190,6 +190,18 @@ jobs:
           gitleaks detect --source . --no-banner --redact --exit-code 1
           echo "PASS: No new secrets detected"
 
+  infrastructure:
+    name: Infrastructure regression tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Infrastructure tests
+        run: bash scripts/ci/test-infrastructure.sh --quick
+
   docker-smoke:
     name: Docker smoke test
     runs-on: ubuntu-latest
@@ -216,7 +228,7 @@ jobs:
   quality-gate:
     name: Quality Gate
     if: always()
-    needs: [backend, frontend, postgres-integration, sbom, safety, secret-scanning, docker-smoke]
+    needs: [backend, frontend, postgres-integration, sbom, safety, secret-scanning, infrastructure, docker-smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -230,7 +242,7 @@ jobs:
           echo ""
 
           # Explicit expected job names — catches renamed/removed/added jobs
-          EXPECTED_JOBS="backend frontend postgres-integration sbom safety secret-scanning docker-smoke"
+          EXPECTED_JOBS="backend frontend postgres-integration sbom safety secret-scanning infrastructure docker-smoke"
           for job in $EXPECTED_JOBS; do
             if ! echo "$JOB_RESULTS" | jq -e --arg j "$job" '.[$j]' > /dev/null 2>&1; then
               echo "FAIL: Expected job '$job' not found in results"
@@ -238,7 +250,7 @@ jobs:
             fi
           done
 
-          EXPECTED=7
+          EXPECTED=8
           ACTUAL=$(echo "$JOB_RESULTS" | jq 'length')
           if [ "$ACTUAL" -ne "$EXPECTED" ]; then
             echo "FAIL: Expected $EXPECTED jobs but found $ACTUAL"

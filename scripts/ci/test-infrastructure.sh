@@ -145,6 +145,39 @@ else
     fail "Clean repo should pass safety check"
 fi
 
+# 1i. Unicode filename with blocked extension (NEW-01)
+REPO=$(make_temp_repo)
+mkdir -p "$REPO/config"
+echo "key" > "$REPO/config/certificaté.pem"
+git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
+if (cd "$REPO" && bash "$SCRIPT_DIR/safety-check.sh") > /dev/null 2>&1; then
+    fail "Unicode .pem filename should be blocked"
+else
+    pass "Unicode .pem filename blocked (NEW-01)"
+fi
+
+# 1j. Filename with spaces (NEW-01)
+REPO=$(make_temp_repo)
+mkdir -p "$REPO/docs"
+echo "private" > "$REPO/docs/my secret.key"
+git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
+if (cd "$REPO" && bash "$SCRIPT_DIR/safety-check.sh") > /dev/null 2>&1; then
+    fail "Filename with spaces (.key) should be blocked"
+else
+    pass "Filename with spaces blocked (NEW-01)"
+fi
+
+# 1k. .local.md at any depth blocked
+REPO=$(make_temp_repo)
+mkdir -p "$REPO/deep/nested"
+echo "private" > "$REPO/deep/nested/CLAUDE.local.md"
+git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
+if (cd "$REPO" && bash "$SCRIPT_DIR/safety-check.sh") > /dev/null 2>&1; then
+    fail "Nested .local.md should be blocked"
+else
+    pass "Nested .local.md blocked"
+fi
+
 echo ""
 
 # ── 2. authorship-check.sh tests ──
@@ -203,6 +236,17 @@ else
     fail "Empty range should pass"
 fi
 
+# 2f. OpenAI co-author detected
+REPO=$(make_temp_repo)
+echo "code" > "$REPO/file.txt"
+git -C "$REPO" add -A
+git -C "$REPO" commit -qm "$(printf 'feat: test\n\nCo-authored-by: ChatGPT <noreply@openai.com>')"
+if (cd "$REPO" && bash "$SCRIPT_DIR/authorship-check.sh" --all) > /dev/null 2>&1; then
+    fail "OpenAI co-author should be detected"
+else
+    pass "OpenAI co-author detected"
+fi
+
 echo ""
 
 # ── 3. version-check.sh tests ──
@@ -243,6 +287,21 @@ else
     pass "Invalid format rejected: v1.0"
 fi
 
+# 3f. Valid: 0.0.1 (current project version)
+if bash "$SCRIPT_DIR/version-check.sh" "0.0.1" > /dev/null 2>&1; then
+    pass "Valid semver 0.0.1"
+else
+    fail "0.0.1 should be valid semver"
+fi
+
+# 3g. Release mode: cross-source consistency (uses actual repo)
+# version-check --release requires git repo context; test format-only here
+if bash "$SCRIPT_DIR/version-check.sh" "0.0.0-rc.1" > /dev/null 2>&1; then
+    pass "Valid prerelease 0.0.0-rc.1"
+else
+    fail "0.0.0-rc.1 should be valid"
+fi
+
 echo ""
 
 # ── 4. shellcheck ──
@@ -272,17 +331,25 @@ echo "── actionlint ──"
 if command -v actionlint > /dev/null 2>&1; then
     WORKFLOW_DIR="$REPO_ROOT/.github/workflows"
     if [ -d "$WORKFLOW_DIR" ]; then
-        AL_OUTPUT=$(actionlint "$WORKFLOW_DIR"/*.yml 2>&1 || true)
-        # Filter known false-positives: ports[5432] integer key access
-        # actionlint errors are multi-line blocks; count actual error lines (contain file:line:col:)
-        AL_ERRORS=$(echo "$AL_OUTPUT" | grep -cE '^\.' || true)
-        AL_FP=$(echo "$AL_OUTPUT" | grep -c 'ports\[5432\]' || true)
-        AL_REAL_COUNT=$((AL_ERRORS - AL_FP))
-        if [ "$AL_REAL_COUNT" -le 0 ]; then
-            pass "actionlint: all workflows clean (known false-positives excluded)"
+        # Capture actionlint output and exit code separately
+        AL_EXIT=0
+        AL_OUTPUT=$(actionlint "$WORKFLOW_DIR"/*.yml 2>&1) || AL_EXIT=$?
+
+        if [ "$AL_EXIT" -eq 0 ]; then
+            pass "actionlint: all workflows clean"
         else
-            fail "actionlint: $AL_REAL_COUNT issue(s) found"
-            echo "$AL_OUTPUT" | grep -v 'ports\[5432\]' | grep -v '^\s*|' | grep -v '^\s*$' | head -20
+            # Count total error headers (lines starting with file paths)
+            # Known FP: ports[5432] integer key → "property access of object must be type of string"
+            AL_TOTAL=$(echo "$AL_OUTPUT" | grep -cE '^\.' || true)
+            AL_FP=$(echo "$AL_OUTPUT" | grep -c 'property access of object must be type of string' || true)
+            AL_REAL=$((AL_TOTAL - AL_FP))
+            if [ "$AL_REAL" -le 0 ]; then
+                pass "actionlint: all workflows clean (known false-positives excluded)"
+            else
+                fail "actionlint: $AL_REAL issue(s) found"
+                echo "$AL_OUTPUT" | grep -v 'property access of object must be type of string' \
+                    | grep -vE '^\s*\||^\s*$|ports\[5432\]|\^~' | head -20
+            fi
         fi
     else
         skip "No .github/workflows directory"
