@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import ai.evacortex.nyravio.folder.Folder;
 import ai.evacortex.nyravio.folder.FolderLimitExceededException;
+import ai.evacortex.nyravio.folder.FolderMember;
 import ai.evacortex.nyravio.folder.FolderMemberRepository;
 import ai.evacortex.nyravio.folder.FolderRepository;
 import ai.evacortex.nyravio.folder.FolderService;
@@ -37,6 +38,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -138,7 +140,8 @@ class ConcurrentFolderPostgresTest extends PostgresIntegrationTestBase {
         String itemId = "thread-" + UUID.randomUUID().toString().substring(0, 8);
         int threadCount = folderIds.size();
         CyclicBarrier barrier = new CyclicBarrier(threadCount);
-        AtomicInteger successes = new AtomicInteger();
+        AtomicInteger moveSuccesses = new AtomicInteger();
+        AtomicInteger moveFailures = new AtomicInteger();
 
         try (ExecutorService executor = Executors.newFixedThreadPool(threadCount)) {
             List<Future<?>> futures = new ArrayList<>();
@@ -150,10 +153,10 @@ class ConcurrentFolderPostgresTest extends PostgresIntegrationTestBase {
                     try {
                         barrier.await(10, TimeUnit.SECONDS);
                         folderService.addItem(folderId, tenantId, ownerId, "thread", itemId);
-                        successes.incrementAndGet();
+                        moveSuccesses.incrementAndGet();
                     } catch (Exception e) {
-                        // Some may fail due to constraint violation — that's expected
-                        successes.incrementAndGet();
+                        // Constraint violations are expected for concurrent cross-folder adds
+                        moveFailures.incrementAndGet();
                     }
                 }));
             }
@@ -162,6 +165,14 @@ class ConcurrentFolderPostgresTest extends PostgresIntegrationTestBase {
                 f.get(30, TimeUnit.SECONDS);
             }
         }
+
+        // All threads should have completed
+        assertThat(moveSuccesses.get() + moveFailures.get()).isEqualTo(threadCount);
+
+        // At least one thread must succeed; the rest fail on constraint violation
+        assertThat(moveSuccesses.get())
+                .as("At least one concurrent move should succeed")
+                .isGreaterThanOrEqualTo(1);
 
         // The item should exist in exactly one folder (single-parent rule)
         long memberCount = 0;
@@ -177,6 +188,19 @@ class ConcurrentFolderPostgresTest extends PostgresIntegrationTestBase {
                 .as("Item should be in exactly one folder (single-parent UNIQUE constraint)")
                 .isEqualTo(1);
         assertThat(winnerFolderId).isNotNull();
+
+        // Verify the winning member has correct owner, resource type, and tenant
+        FolderMember winner = memberRepository.findByFolderIdAndItemId(winnerFolderId, itemId)
+                .orElseThrow();
+        assertThat(winner.getOwnerId())
+                .as("Winning member must have the correct owner")
+                .isEqualTo(ownerId);
+        assertThat(winner.getItemType())
+                .as("Winning member must have the correct resource type")
+                .isEqualTo("thread");
+        assertThat(winner.getTenantId())
+                .as("Winning member must have the correct tenant")
+                .isEqualTo(tenantId);
     }
 
     @Test
@@ -242,10 +266,41 @@ class ConcurrentFolderPostgresTest extends PostgresIntegrationTestBase {
 
         // The count should be internally consistent: DB member count matches actual members
         long dbCount = memberRepository.countByFolderId(folderId);
-        int actualMembers = memberRepository.findAllByFolderIdOrderByAddedAtAsc(folderId).size();
+        List<FolderMember> members = memberRepository.findAllByFolderIdOrderByPositionAscAddedAtAsc(folderId);
 
         assertThat(dbCount)
                 .as("Member count should match actual member list size")
-                .isEqualTo(actualMembers);
+                .isEqualTo(members.size());
+
+        // Verify correct owner, resource type, and tenant on every member
+        for (FolderMember m : members) {
+            assertThat(m.getOwnerId())
+                    .as("Member '%s' must have the correct owner", m.getItemId())
+                    .isEqualTo(ownerId);
+            assertThat(m.getItemType())
+                    .as("Member '%s' must have the correct resource type", m.getItemId())
+                    .isEqualTo("thread");
+            assertThat(m.getTenantId())
+                    .as("Member '%s' must have the correct tenant", m.getItemId())
+                    .isEqualTo(tenantId);
+        }
+
+        // No phantom items — all remaining items must be from the known set (0..14)
+        Set<String> knownItems = IntStream.range(0, 15)
+                .mapToObj(i -> "item-" + i)
+                .collect(Collectors.toSet());
+        Set<String> actualItemIds = members.stream()
+                .map(FolderMember::getItemId)
+                .collect(Collectors.toSet());
+        assertThat(actualItemIds)
+                .as("No phantom items should be present")
+                .isSubsetOf(knownItems);
+
+        // Items 5-9 were never touched by any concurrent thread and must still be present
+        for (int i = 5; i < 10; i++) {
+            assertThat(memberRepository.findByFolderIdAndItemId(folderId, "item-" + i))
+                    .as("Untouched item-%d should still be present", i)
+                    .isPresent();
+        }
     }
 }

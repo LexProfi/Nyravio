@@ -16,6 +16,7 @@ package ai.evacortex.nyravio;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.UUID;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationInfo;
@@ -192,6 +193,197 @@ class FlywayMigrationPostgresTest extends PostgresIntegrationTestBase {
         jdbc.update("DELETE FROM tenants WHERE id = ?", "integrity-test");
     }
 
+    /**
+     * TEST-04: Upgrade from V62 (pre event-log) to current version with
+     * populated legacy data. Verifies data preservation, new table creation,
+     * V71 owner backfill from JSON, and post-upgrade validation.
+     */
+    @Test
+    void upgradeFromV62PreservesExistingData() {
+        String schema = "upg_v62_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+
+        try {
+            jdbc.execute("CREATE SCHEMA " + schema);
+
+            // Phase 1: Migrate to V62 (pre event-log, pre folder-members-owner)
+            Flyway.configure()
+                    .dataSource(dataSource)
+                    .defaultSchema(schema)
+                    .schemas(schema)
+                    .locations("classpath:db/migration")
+                    .target("62")
+                    .cleanDisabled(true)
+                    .load()
+                    .migrate();
+
+            // Phase 2: Seed representative legacy data at V62 schema level
+            jdbc.update("INSERT INTO " + schema + ".tenants "
+                    + "(id, display_name, created_at) VALUES (?, ?, NOW())",
+                    "legacy-t", "Legacy Tenant");
+            jdbc.update("INSERT INTO " + schema + ".users "
+                    + "(id, tenant_id, email, display_name, password_hash, role, "
+                    + "security_epoch, created_at, updated_at) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, 0, NOW(), NOW())",
+                    "legacy-u", "legacy-t", "legacy@test.com",
+                    "LegacyUser", "$2a$04$dummy", "USER");
+            jdbc.update("INSERT INTO " + schema + ".sessions "
+                    + "(id, user_id, tenant_id, refresh_token_jti, access_token_jti, "
+                    + "user_agent, ip_address, created_at, last_active_at, expires_at) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), "
+                    + "NOW() + INTERVAL '1 hour')",
+                    "legacy-s", "legacy-u", "legacy-t",
+                    "r-leg", "a-leg", "test-agent", "127.0.0.1");
+
+            // Seed a folder with JSON items to test V71 backfill
+            jdbc.update("INSERT INTO " + schema + ".folders "
+                    + "(id, tenant_id, owner_id, name, items, created_at, updated_at) "
+                    + "VALUES (?, ?, ?, ?, ?::text, NOW(), NOW())",
+                    "legacy-f", "legacy-t", "legacy-u", "My Folder",
+                    "[{\"id\":\"thread-1\",\"type\":\"thread\"}]");
+
+            // Phase 3: Upgrade to current version (V64-V74 applied incrementally)
+            Flyway upgrader = Flyway.configure()
+                    .dataSource(dataSource)
+                    .defaultSchema(schema)
+                    .schemas(schema)
+                    .locations("classpath:db/migration")
+                    .cleanDisabled(true)
+                    .load();
+            upgrader.migrate();
+
+            // Phase 4: Verify legacy data survived the upgrade
+            assertThat(jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM " + schema + ".users WHERE id = ?",
+                    Integer.class, "legacy-u"))
+                    .as("Legacy user must survive upgrade").isEqualTo(1);
+
+            assertThat(jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM " + schema + ".sessions WHERE id = ?",
+                    Integer.class, "legacy-s"))
+                    .as("Legacy session must survive upgrade").isEqualTo(1);
+
+            assertThat(jdbc.queryForObject(
+                    "SELECT security_epoch FROM " + schema + ".users WHERE id = ?",
+                    Long.class, "legacy-u"))
+                    .as("Security epoch must be preserved").isEqualTo(0L);
+
+            // New tables created by V64-V74
+            for (String table : new String[]{
+                    "event_log", "event_log_sequences", "agent_task_transcripts",
+                    "folder_members"}) {
+                assertSchemaTableExists(jdbc, schema, table);
+            }
+
+            // New columns created by V65-V74
+            assertSchemaColumnExists(jdbc, schema, "agent_tasks", "generation");
+            assertSchemaColumnExists(jdbc, schema, "agent_tasks", "owner_instance_id");
+            assertSchemaColumnExists(jdbc, schema, "folder_members", "owner_id");
+            assertSchemaColumnExists(jdbc, schema, "folder_members", "position");
+
+            // V71 backfill: folder_members populated from folders.items JSON
+            assertThat(jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM " + schema + ".folder_members "
+                    + "WHERE folder_id = ? AND item_id = ?",
+                    Integer.class, "legacy-f", "thread-1"))
+                    .as("V71 must backfill folder_members from JSON").isEqualTo(1);
+
+            // V71 backfill: owner_id populated from folders.owner_id
+            assertThat(jdbc.queryForObject(
+                    "SELECT owner_id FROM " + schema + ".folder_members "
+                    + "WHERE folder_id = ? AND item_id = ?",
+                    String.class, "legacy-f", "thread-1"))
+                    .as("V71 must set owner_id from folder").isEqualTo("legacy-u");
+
+            // Phase 5: Repeated validation passes (idempotent)
+            upgrader.validate();
+            assertThat(upgrader.info().pending())
+                    .as("No pending migrations after upgrade").isEmpty();
+
+        } finally {
+            jdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+        }
+    }
+
+    /**
+     * TEST-04: Partially migrated state — upgrade from V68 (folder_members
+     * exists without owner_id) to current version. Verifies V71 handles
+     * pre-existing folder_members rows.
+     */
+    @Test
+    void upgradeFromV68ToCurrentCompletesCleanly() {
+        String schema = "upg_v68_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+
+        try {
+            jdbc.execute("CREATE SCHEMA " + schema);
+
+            // Migrate to V68 (folder_members exists, no owner_id yet)
+            Flyway.configure()
+                    .dataSource(dataSource)
+                    .defaultSchema(schema)
+                    .schemas(schema)
+                    .locations("classpath:db/migration")
+                    .target("68")
+                    .cleanDisabled(true)
+                    .load()
+                    .migrate();
+
+            // Seed folder and direct folder_members rows at V68 level
+            jdbc.update("INSERT INTO " + schema + ".tenants "
+                    + "(id, display_name, created_at) VALUES (?, ?, NOW())",
+                    "partial-t", "Partial Tenant");
+            jdbc.update("INSERT INTO " + schema + ".users "
+                    + "(id, tenant_id, email, display_name, password_hash, role, "
+                    + "security_epoch, created_at, updated_at) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, 0, NOW(), NOW())",
+                    "partial-u", "partial-t", "partial@test.com",
+                    "PartialUser", "$2a$04$dummy", "USER");
+            jdbc.update("INSERT INTO " + schema + ".folders "
+                    + "(id, tenant_id, owner_id, name, created_at, updated_at) "
+                    + "VALUES (?, ?, ?, ?, NOW(), NOW())",
+                    "partial-f", "partial-t", "partial-u", "Half Migrated");
+
+            // Insert a folder_member at V68 level (no owner_id column yet)
+            jdbc.update("INSERT INTO " + schema + ".folder_members "
+                    + "(folder_id, item_id, item_type, tenant_id, added_at) "
+                    + "VALUES (?, ?, ?, ?, NOW())",
+                    "partial-f", "thread-mid", "thread", "partial-t");
+
+            // Complete migration (V69-V74 including V71 backfill)
+            Flyway upgrader = Flyway.configure()
+                    .dataSource(dataSource)
+                    .defaultSchema(schema)
+                    .schemas(schema)
+                    .locations("classpath:db/migration")
+                    .cleanDisabled(true)
+                    .load();
+            upgrader.migrate();
+
+            // V71 must have backfilled owner_id from folder.owner_id
+            assertThat(jdbc.queryForObject(
+                    "SELECT owner_id FROM " + schema + ".folder_members "
+                    + "WHERE folder_id = ? AND item_id = ?",
+                    String.class, "partial-f", "thread-mid"))
+                    .as("V71 must backfill owner_id on pre-existing folder_members rows")
+                    .isEqualTo("partial-u");
+
+            // V74: position column should exist and be initialized
+            assertThat(jdbc.queryForObject(
+                    "SELECT position FROM " + schema + ".folder_members "
+                    + "WHERE folder_id = ? AND item_id = ?",
+                    Integer.class, "partial-f", "thread-mid"))
+                    .as("V74 must initialize position on existing rows")
+                    .isNotNull();
+
+            // No pending migrations
+            assertThat(upgrader.info().pending()).isEmpty();
+
+        } finally {
+            jdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+        }
+    }
+
     private void assertColumnExists(JdbcTemplate jdbc, String table, String column) {
         Integer count = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM information_schema.columns "
@@ -199,6 +391,27 @@ class FlywayMigrationPostgresTest extends PostgresIntegrationTestBase {
                 Integer.class, table, column);
         assertThat(count)
                 .as("Column '%s.%s' should exist", table, column)
+                .isEqualTo(1);
+    }
+
+    private void assertSchemaTableExists(JdbcTemplate jdbc, String schema, String table) {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM information_schema.tables "
+                        + "WHERE table_schema = ? AND table_name = ?",
+                Integer.class, schema, table);
+        assertThat(count)
+                .as("Table '%s.%s' should exist", schema, table)
+                .isEqualTo(1);
+    }
+
+    private void assertSchemaColumnExists(JdbcTemplate jdbc, String schema,
+                                           String table, String column) {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM information_schema.columns "
+                        + "WHERE table_schema = ? AND table_name = ? AND column_name = ?",
+                Integer.class, schema, table, column);
+        assertThat(count)
+                .as("Column '%s.%s.%s' should exist", schema, table, column)
                 .isEqualTo(1);
     }
 }

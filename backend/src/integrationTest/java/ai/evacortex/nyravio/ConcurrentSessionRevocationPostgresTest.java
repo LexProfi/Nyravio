@@ -37,6 +37,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -47,7 +49,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  * advisory lock in {@code SessionLockService} serializes concurrent operations
  * on the same (userId, tenantId) pair.
  */
+@TestPropertySource(properties = "nyravio.identity.max-sessions-per-user=5")
 class ConcurrentSessionRevocationPostgresTest extends PostgresIntegrationTestBase {
+
+    private static final int MAX_SESSIONS = 5;
 
     @Autowired private TenantRepository tenantRepository;
     @Autowired private UserRepository userRepository;
@@ -55,6 +60,7 @@ class ConcurrentSessionRevocationPostgresTest extends PostgresIntegrationTestBas
     @Autowired private SessionService sessionService;
     @Autowired private TokenRevocationRepository tokenRevocationRepository;
     @Autowired private TransactionTemplate transactionTemplate;
+    @Autowired private JdbcTemplate jdbcTemplate;
 
     @Test
     void concurrentRevokeAllAndRefreshProduceConsistentState() throws Exception {
@@ -126,24 +132,114 @@ class ConcurrentSessionRevocationPostgresTest extends PostgresIntegrationTestBas
             }
         }
 
-        // All revoke threads should have completed (advisory lock serializes them)
+        // All threads should have completed
         assertThat(revokeSuccesses.get() + revokeErrors.get()).isEqualTo(revokeThreads);
+        assertThat(refreshAttempts.get()).isEqualTo(threadCount - revokeThreads);
 
-        // After all concurrent operations, state should be consistent:
-        // all original sessions should have been revoked (deleted).
+        // All revokeAll calls should succeed (advisory lock serializes; multiple
+        // calls are idempotent — revoking an already-empty set is not an error)
+        assertThat(revokeSuccesses.get())
+                .as("All revokeAll calls should succeed (idempotent under advisory lock)")
+                .isEqualTo(revokeThreads);
+
+        // After all concurrent operations, all sessions must be gone.
+        // rotateSessionTokens updates an existing session in-place (no new session
+        // creation). Once any revokeAll deletes all sessions, subsequent rotations
+        // find no session and return empty. The advisory lock serializes all
+        // operations, so the final state is deterministically zero sessions.
         long remainingCount = sessionRepository.countByUserIdAndTenantIdAndExpiresAtAfter(
                 userId, tenantId, Instant.now());
-        // revokeAllForUser deletes all sessions; rotation may have re-created at most
-        // one (if the rotation raced before revocation), but typically all are gone.
         assertThat(remainingCount)
-                .as("After revokeAll, at most a few rotation-created sessions may survive")
-                .isLessThanOrEqualTo(revokeThreads);
+                .as("All sessions must be revoked — no session survives concurrent revokeAll + rotate")
+                .isZero();
 
-        // revokeAllForUser does NOT increment security epoch — that is the caller's
-        // responsibility (e.g. UserAdminService). Just verify state consistency.
-        assertThat(revokeSuccesses.get())
-                .as("At least one revokeAll call should succeed")
-                .isGreaterThanOrEqualTo(1);
+        // Verify all original session credentials were revoked through the production
+        // bulk upsert path (INSERT ... ON CONFLICT (jti) DO NOTHING)
+        for (int i = 0; i < 10; i++) {
+            assertThat(tokenRevocationRepository.existsByJti("access-" + i))
+                    .as("Original access token JTI 'access-%d' must be revoked", i)
+                    .isTrue();
+            assertThat(tokenRevocationRepository.existsByJti("refresh-" + i))
+                    .as("Original refresh token JTI 'refresh-%d' must be revoked", i)
+                    .isTrue();
+        }
+    }
+
+    /**
+     * TEST-01 concurrent duplicate insertion: multiple threads call revokeAllForUser
+     * simultaneously on a user with pre-seeded sessions. All threads execute the
+     * production bulk upsert (INSERT ... ON CONFLICT DO NOTHING) concurrently,
+     * forcing the conflict branch under real contention.
+     */
+    @Test
+    void concurrentBulkRevocationUpsertsHandleDuplicateJtis() throws Exception {
+        String tenantId = "cbu-" + UUID.randomUUID().toString().substring(0, 8);
+        String userId = transactionTemplate.execute(status -> {
+            Tenant tenant = tenantRepository.save(new Tenant(tenantId, "CBU Test"));
+            User user = userRepository.save(new User(
+                    tenant.getId(), "cbu@test.com", "CBUUser", "$2a$04$dummy", Role.USER));
+
+            Instant expires = Instant.now().plusSeconds(3600);
+            for (int i = 0; i < 5; i++) {
+                sessionRepository.save(new Session(
+                        user.getId(), tenant.getId(),
+                        "r-cbu-" + i, "a-cbu-" + i,
+                        "agent", "127.0.0.1", expires));
+            }
+            return user.getId();
+        });
+
+        int threadCount = 8;
+        CyclicBarrier barrier = new CyclicBarrier(threadCount);
+        AtomicInteger successes = new AtomicInteger();
+        AtomicInteger errors = new AtomicInteger();
+
+        try (ExecutorService executor = Executors.newFixedThreadPool(threadCount)) {
+            List<Future<?>> futures = new ArrayList<>();
+
+            for (int i = 0; i < threadCount; i++) {
+                futures.add(executor.submit(() -> {
+                    try {
+                        barrier.await(10, TimeUnit.SECONDS);
+                        sessionService.revokeAllForUser(userId, tenantId);
+                        successes.incrementAndGet();
+                    } catch (Exception e) {
+                        errors.incrementAndGet();
+                    }
+                }));
+            }
+
+            for (Future<?> f : futures) {
+                f.get(30, TimeUnit.SECONDS);
+            }
+        }
+
+        // All threads should succeed — revokeAllForUser is idempotent
+        assertThat(successes.get() + errors.get()).isEqualTo(threadCount);
+        assertThat(successes.get())
+                .as("All concurrent revokeAll calls should succeed (idempotent)")
+                .isEqualTo(threadCount);
+
+        // All sessions should be deleted
+        long remaining = sessionRepository.countByUserIdAndTenantIdAndExpiresAtAfter(
+                userId, tenantId, Instant.now());
+        assertThat(remaining).as("All sessions must be revoked").isZero();
+
+        // Every original JTI must have exactly one revocation entry (no duplicates)
+        for (int i = 0; i < 5; i++) {
+            assertThat(tokenRevocationRepository.existsByJti("a-cbu-" + i))
+                    .as("Access JTI 'a-cbu-%d' must be revoked", i).isTrue();
+            assertThat(tokenRevocationRepository.existsByJti("r-cbu-" + i))
+                    .as("Refresh JTI 'r-cbu-%d' must be revoked", i).isTrue();
+        }
+
+        // Verify no duplicate revocation entries were created
+        Long totalRevocations = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM token_revocations WHERE user_id = ? AND tenant_id = ?",
+                Long.class, userId, tenantId);
+        assertThat(totalRevocations)
+                .as("Exactly 10 revocation entries (5 access + 5 refresh), no duplicates")
+                .isEqualTo(10L);
     }
 
     @Test
@@ -187,14 +283,32 @@ class ConcurrentSessionRevocationPostgresTest extends PostgresIntegrationTestBas
             }
         }
 
-        // All threads should complete (advisory lock serializes session creation)
+        // All threads should complete — createSession uses FIFO eviction, not rejection
         assertThat(successes.get() + failures.get()).isEqualTo(threadCount);
+        assertThat(failures.get())
+                .as("All session creations should succeed (FIFO eviction, not rejection)")
+                .isZero();
+        assertThat(successes.get()).isEqualTo(threadCount);
 
-        // Session count should be consistent (not exceed max + evictions should be atomic)
+        // Final session count must equal the configured limit
         long sessionCount = sessionRepository.countByUserIdAndTenantIdAndExpiresAtAfter(
                 userId, tenantId, Instant.now());
         assertThat(sessionCount)
-                .as("Session count should be consistent after concurrent creation")
-                .isGreaterThan(0);
+                .as("Session count must equal configured max (%d) after %d concurrent creations",
+                        MAX_SESSIONS, threadCount)
+                .isEqualTo(MAX_SESSIONS);
+
+        // Evicted session credentials must be in token_revocations.
+        // With advisory lock serialization: first MAX_SESSIONS sessions are created
+        // without eviction; each subsequent creation evicts exactly one oldest session,
+        // revoking both its access and refresh tokens.
+        int expectedEvictions = threadCount - MAX_SESSIONS;
+        long revokedCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM token_revocations WHERE user_id = ? AND tenant_id = ?",
+                Long.class, userId, tenantId);
+        assertThat(revokedCount)
+                .as("Each of %d evicted sessions should have both access + refresh tokens revoked",
+                        expectedEvictions)
+                .isGreaterThanOrEqualTo(expectedEvictions * 2L);
     }
 }

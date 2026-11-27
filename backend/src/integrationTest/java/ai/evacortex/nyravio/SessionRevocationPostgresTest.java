@@ -26,9 +26,12 @@ import ai.evacortex.nyravio.identity.UserRepository;
 import ai.evacortex.nyravio.tenant.Tenant;
 import ai.evacortex.nyravio.tenant.TenantRepository;
 import java.time.Instant;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Verifies token revocation and security epoch operations against real
@@ -59,6 +62,12 @@ class SessionRevocationPostgresTest extends PostgresIntegrationTestBase {
 
     @Autowired
     private TokenRevocationRepository tokenRevocationRepository;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @Test
     @Transactional
@@ -116,5 +125,140 @@ class SessionRevocationPostgresTest extends PostgresIntegrationTestBase {
         userRepository.incrementSecurityEpoch(user.getId());
         epoch = userRepository.findSecurityEpochById(user.getId()).orElse(null);
         assertThat(epoch).isEqualTo(2L);
+    }
+
+    /**
+     * TEST-01 production upsert: exercises the actual
+     * {@code INSERT ... ON CONFLICT (jti) DO NOTHING} path by revoking
+     * sessions, re-creating them with the same JTIs, and revoking again.
+     * Verifies duplicate handling, ownership, and monotonic retention.
+     */
+    @Test
+    @Transactional
+    void productionUpsertHandlesDuplicateJtiWithOwnershipAndRetention() {
+        Tenant tenant = tenantRepository.save(new Tenant("upsert-dup", "Upsert Dup"));
+        User user = userRepository.save(new User(
+                tenant.getId(), "upsert@test.com", "UpsertUser", "$2a$04$dummy", Role.USER));
+
+        Instant expires = Instant.now().plusSeconds(3600);
+        sessionRepository.save(new Session(
+                user.getId(), tenant.getId(),
+                "r-upsert-1", "a-upsert-1", "agent", "127.0.0.1", expires));
+        sessionRepository.save(new Session(
+                user.getId(), tenant.getId(),
+                "r-upsert-2", "a-upsert-2", "agent", "127.0.0.1", expires));
+
+        // First bulk revocation through the production code path
+        sessionService.revokeAllForUser(user.getId(), tenant.getId());
+
+        // Verify all 4 JTIs are revoked
+        assertThat(tokenRevocationRepository.existsByJti("a-upsert-1")).isTrue();
+        assertThat(tokenRevocationRepository.existsByJti("r-upsert-1")).isTrue();
+        assertThat(tokenRevocationRepository.existsByJti("a-upsert-2")).isTrue();
+        assertThat(tokenRevocationRepository.existsByJti("r-upsert-2")).isTrue();
+
+        // Verify ownership on persisted revocation entries
+        Long userOwnedCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM token_revocations "
+                + "WHERE user_id = ? AND tenant_id = ? AND jti IN (?, ?, ?, ?)",
+                Long.class, user.getId(), tenant.getId(),
+                "a-upsert-1", "r-upsert-1", "a-upsert-2", "r-upsert-2");
+        assertThat(userOwnedCount)
+                .as("All 4 revocation entries must have correct user_id and tenant_id")
+                .isEqualTo(4);
+
+        // Record created_at of the first insertion for monotonic retention check
+        Instant originalCreatedAt = jdbcTemplate.queryForObject(
+                "SELECT created_at FROM token_revocations WHERE jti = ?",
+                Instant.class, "a-upsert-1");
+        assertThat(originalCreatedAt).isNotNull();
+
+        long countAfterFirst = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM token_revocations WHERE user_id = ?",
+                Long.class, user.getId());
+
+        // Re-create sessions with the SAME JTIs
+        sessionRepository.save(new Session(
+                user.getId(), tenant.getId(),
+                "r-upsert-1", "a-upsert-1", "agent", "127.0.0.1", expires));
+        sessionRepository.save(new Session(
+                user.getId(), tenant.getId(),
+                "r-upsert-2", "a-upsert-2", "agent", "127.0.0.1", expires));
+
+        // Second revocation — same JTIs go through ON CONFLICT (jti) DO NOTHING
+        sessionService.revokeAllForUser(user.getId(), tenant.getId());
+
+        // Entries still exist (not accidentally deleted or corrupted)
+        assertThat(tokenRevocationRepository.existsByJti("a-upsert-1")).isTrue();
+        assertThat(tokenRevocationRepository.existsByJti("r-upsert-2")).isTrue();
+
+        // Count unchanged — ON CONFLICT DO NOTHING did not create duplicate entries
+        long countAfterSecond = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM token_revocations WHERE user_id = ?",
+                Long.class, user.getId());
+        assertThat(countAfterSecond)
+                .as("Duplicate JTIs must be silently ignored — no new entries created")
+                .isEqualTo(countAfterFirst);
+
+        // Monotonic retention: original created_at timestamp is preserved
+        Instant retainedCreatedAt = jdbcTemplate.queryForObject(
+                "SELECT created_at FROM token_revocations WHERE jti = ?",
+                Instant.class, "a-upsert-1");
+        assertThat(retainedCreatedAt)
+                .as("Original created_at must be preserved (DO NOTHING, not DO UPDATE)")
+                .isEqualTo(originalCreatedAt);
+    }
+
+    /**
+     * TEST-01 rollback: verifies that if the transaction containing the
+     * production bulk revocation rolls back, no token_revocations entries
+     * are persisted.
+     */
+    @Test
+    void productionUpsertRollbackDoesNotPersist() {
+        String tenantId = "rb-" + UUID.randomUUID().toString().substring(0, 8);
+        String userId = transactionTemplate.execute(status -> {
+            Tenant tenant = tenantRepository.save(new Tenant(tenantId, "Rollback Test"));
+            User user = userRepository.save(new User(
+                    tenant.getId(), "rb@test.com", "RBUser", "$2a$04$dummy", Role.USER));
+
+            Instant expires = Instant.now().plusSeconds(3600);
+            sessionRepository.save(new Session(
+                    user.getId(), tenant.getId(),
+                    "r-rb-1", "a-rb-1", "agent", "127.0.0.1", expires));
+            sessionRepository.save(new Session(
+                    user.getId(), tenant.getId(),
+                    "r-rb-2", "a-rb-2", "agent", "127.0.0.1", expires));
+            return user.getId();
+        });
+
+        // Execute bulk revocation inside a transaction that is marked for rollback
+        transactionTemplate.execute(status -> {
+            // Call the production bulk upsert (INSERT ... ON CONFLICT DO NOTHING)
+            sessionRepository.bulkRevokeTokens(userId, tenantId);
+
+            // Within the transaction, the entries should be visible
+            assertThat(tokenRevocationRepository.existsByJti("a-rb-1"))
+                    .as("Revocation visible within the same transaction")
+                    .isTrue();
+
+            // Force rollback
+            status.setRollbackOnly();
+            return null;
+        });
+
+        // After rollback, no revocation entries should exist
+        assertThat(tokenRevocationRepository.existsByJti("a-rb-1"))
+                .as("Rollback must erase all revocation entries")
+                .isFalse();
+        assertThat(tokenRevocationRepository.existsByJti("r-rb-1"))
+                .as("Rollback must erase all revocation entries")
+                .isFalse();
+        assertThat(tokenRevocationRepository.existsByJti("a-rb-2"))
+                .as("Rollback must erase all revocation entries")
+                .isFalse();
+        assertThat(tokenRevocationRepository.existsByJti("r-rb-2"))
+                .as("Rollback must erase all revocation entries")
+                .isFalse();
     }
 }

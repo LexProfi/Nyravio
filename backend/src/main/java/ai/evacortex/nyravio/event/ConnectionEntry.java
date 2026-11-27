@@ -59,7 +59,7 @@ public class ConnectionEntry {
 
     private final ReentrantLock lifecycleLock = new ReentrantLock();
     private ConnectionState state = ConnectionState.CONNECTING;
-    private long replayWatermark = -1;
+    private volatile long replayWatermark = -1;
     private final Queue<ServerSentEvent<String>> pendingLiveEvents = new ArrayDeque<>();
 
     public ConnectionEntry(String connectionId, String tenantId, String userId,

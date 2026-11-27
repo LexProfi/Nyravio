@@ -250,6 +250,7 @@ public class FolderService {
     public Folder removeItem(String folderId, String tenantId, String ownerId,
                              String itemType, String itemId) {
         Folder folder = requireFolder(folderId, tenantId, ownerId);
+        advisoryLockService.acquireLock("folder_items", folderId);
 
         int deleted = memberRepository.deleteByFolderIdAndItemIdAndItemType(
                 folderId, itemId, itemType);

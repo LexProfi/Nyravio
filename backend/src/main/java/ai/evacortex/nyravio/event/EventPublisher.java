@@ -76,16 +76,17 @@ public class EventPublisher {
 
         RealtimeEvent event = new RealtimeEvent(seq, sseId, type, now, payload, target);
         TenantEventBuffer buffer = getBuffer(tenantId);
-        buffer.add(event);
 
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
+                    buffer.add(event);
                     router.route(tenantId, event);
                 }
             });
         } else {
+            buffer.add(event);
             router.route(tenantId, event);
         }
 
