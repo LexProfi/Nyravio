@@ -119,6 +119,34 @@ if [ "$MODE" = "--release" ]; then
             pass "Version $VERSION >= latest stable $LATEST_STABLE"
         fi
     fi
+
+    # Cross-source version consistency
+    echo ""
+    echo "Cross-source consistency:"
+
+    if [ -f "backend/build.gradle.kts" ]; then
+        BACKEND_VER=$(grep -E '^\s*version\s*=' backend/build.gradle.kts \
+            | head -1 | sed 's/.*"\(.*\)".*/\1/')
+        if [ -n "$BACKEND_VER" ]; then
+            if [ "$BACKEND_VER" = "$VERSION" ] || [ "$BACKEND_VER" = "${VERSION}-SNAPSHOT" ]; then
+                pass "Backend version ($BACKEND_VER) consistent with release $VERSION"
+            else
+                warn "Backend version ($BACKEND_VER) differs from release $VERSION"
+            fi
+        fi
+    fi
+
+    if [ -f "frontend/package.json" ]; then
+        FRONTEND_VER=$(grep '"version"' frontend/package.json \
+            | head -1 | sed 's/.*: *"\(.*\)".*/\1/')
+        if [ -n "$FRONTEND_VER" ]; then
+            if [ "$FRONTEND_VER" = "$VERSION" ]; then
+                pass "Frontend version ($FRONTEND_VER) consistent with release $VERSION"
+            else
+                warn "Frontend version ($FRONTEND_VER) differs from release $VERSION"
+            fi
+        fi
+    fi
 fi
 
 echo ""

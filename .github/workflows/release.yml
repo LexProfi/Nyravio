@@ -83,15 +83,24 @@ jobs:
             IS_PRERELEASE="true"
           fi
 
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          echo "version=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
-          echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
-          echo "image_name=$IMAGE_NAME" >> "$GITHUB_OUTPUT"
+          {
+            echo "sha=$SHA"
+            echo "version=$INPUT_VERSION"
+            echo "is_prerelease=$IS_PRERELEASE"
+            echo "image_name=$IMAGE_NAME"
+          } >> "$GITHUB_OUTPUT"
 
           echo "Release v$INPUT_VERSION from $SHA (prerelease=$IS_PRERELEASE)"
 
   # ═══════════════════════════════════════════════════════════════════
   # 2. Full Release Gate — at least as strong as CI
+  #
+  # NOTE: This job intentionally re-runs every CI check. The release
+  # pipeline must be self-contained — it cannot depend on prior CI runs
+  # because the source ref may have been validated by CI at a different
+  # commit. Every check here must be at least as strong as its CI
+  # counterpart. All jobs reference needs.validate.outputs.sha to
+  # ensure every step verifies the exact same revision (SEC-04).
   # ═══════════════════════════════════════════════════════════════════
   test:
     name: Release Gate tests
@@ -130,15 +139,23 @@ jobs:
       - name: Authorship check
         run: bash scripts/ci/authorship-check.sh --all
 
-      # ── Secret scanning ──
+      # ── Secret scanning (with integrity verification) ──
       - name: Secret scanning
         env:
           GITLEAKS_VERSION: "8.21.2"
         run: |
           set -euo pipefail
-          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-            | tar xz -C /usr/local/bin gitleaks
-          gitleaks detect --source . --no-banner --exit-code 1
+          GITLEAKS_URL="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          curl -sSfL "${GITLEAKS_URL}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
+          curl -sSfL "${GITLEAKS_URL}/gitleaks_${GITLEAKS_VERSION}_checksums.txt" -o /tmp/gitleaks-checksums.txt
+          EXPECTED=$(grep "linux_x64.tar.gz" /tmp/gitleaks-checksums.txt | awk '{print $1}')
+          ACTUAL=$(sha256sum /tmp/gitleaks.tar.gz | awk '{print $1}')
+          if [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "::error::Gitleaks checksum mismatch: expected=$EXPECTED actual=$ACTUAL"
+            exit 1
+          fi
+          tar xz -C /usr/local/bin gitleaks < /tmp/gitleaks.tar.gz
+          gitleaks detect --source . --no-banner --redact --exit-code 1
           echo "PASS: Secret scanning"
 
       # ── Backend build and unit tests ──
@@ -258,7 +275,7 @@ jobs:
         with:
           name: release-image
           path: /tmp/nyravio-image.tar.gz
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: error
 
       - name: Cleanup on failure
@@ -302,9 +319,9 @@ jobs:
         run: |
           set -euo pipefail
           npm ci
-          npx @cyclonedx/cyclonedx-npm --output-file ../frontend-sbom.cdx.json
+          npx @cyclonedx/cyclonedx-npm@6 --output-file ../frontend-sbom.cdx.json
 
-      # ── Container SBOM (scan the built image) ──
+      # ── Container SBOM (scan the built image, with integrity verification) ──
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-image
@@ -313,20 +330,57 @@ jobs:
       - name: Container SBOM
         env:
           SYFT_VERSION: "1.18.1"
+          EXPECTED_IMAGE_ID: ${{ needs.build.outputs.image_id }}
         run: |
           set -euo pipefail
-          curl -sSfL "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" \
-            | tar xz -C /usr/local/bin syft
+
+          # Download and verify syft binary integrity
+          SYFT_URL="https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}"
+          curl -sSfL "${SYFT_URL}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" -o /tmp/syft.tar.gz
+          curl -sSfL "${SYFT_URL}/syft_${SYFT_VERSION}_checksums.txt" -o /tmp/syft-checksums.txt
+          EXPECTED=$(grep "linux_amd64.tar.gz" /tmp/syft-checksums.txt | awk '{print $1}')
+          ACTUAL=$(sha256sum /tmp/syft.tar.gz | awk '{print $1}')
+          if [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "::error::Syft checksum mismatch: expected=$EXPECTED actual=$ACTUAL"
+            exit 1
+          fi
+          tar xz -C /usr/local/bin syft < /tmp/syft.tar.gz
+
+          # Load and verify image identity matches the tested artifact
           docker load < /tmp/nyravio-image.tar.gz
+          LOADED_ID=$(docker inspect --format='{{.Id}}' nyravio:verify)
+          if [ "$LOADED_ID" != "$EXPECTED_IMAGE_ID" ]; then
+            echo "::error::SBOM image identity mismatch: loaded=$LOADED_ID expected=$EXPECTED_IMAGE_ID"
+            exit 1
+          fi
+
           syft nyravio:verify -o cyclonedx-json=container-sbom.cdx.json
+
+      # ── Flatten and validate all SBOMs ──
+      - name: Flatten and validate SBOMs
+        run: |
+          set -euo pipefail
+          mkdir -p sbom-staging
+
+          cp backend/build/reports/backend-sbom.json sbom-staging/backend-sbom.cdx.json
+          cp frontend-sbom.cdx.json sbom-staging/frontend-sbom.cdx.json
+          cp container-sbom.cdx.json sbom-staging/container-sbom.cdx.json
+
+          # Validate each SBOM is parseable JSON with bomFormat field
+          for f in sbom-staging/*.cdx.json; do
+            if ! jq -e '.bomFormat' "$f" > /dev/null 2>&1; then
+              echo "::error::Invalid SBOM (missing bomFormat): $f"
+              exit 1
+            fi
+            echo "Validated: $(basename "$f") ($(jq -r '.bomFormat' "$f"))"
+          done
+
+          echo "All 3 SBOMs validated"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-sbom
-          path: |
-            backend/build/reports/backend-sbom.json
-            frontend-sbom.cdx.json
-            container-sbom.cdx.json
+          path: sbom-staging/
           if-no-files-found: error
 
   # ═══════════════════════════════════════════════════════════════════
@@ -338,13 +392,16 @@ jobs:
   #
   # Setup: Repository Settings → Environments → New → "release"
   #        → Required reviewers → add repository owner
+  #
+  # Step order enforces the invariant: latest promotion is the LAST
+  # significant operation of a stable release. All assets, checksums,
+  # and the GitHub Release are finalized before the stable channel
+  # is updated.
   # ═══════════════════════════════════════════════════════════════════
   publish:
     name: Publish release
     if: ${{ !inputs.dry_run }}
     needs: [validate, test, build, sbom]
-    # All gates must pass before this job runs. The 'release' environment
-    # adds a manual approval step — the owner must review before publication.
     environment: release
     permissions:
       contents: write
@@ -366,7 +423,6 @@ jobs:
           path: /tmp
 
       - name: Load and verify image
-        id: load
         env:
           EXPECTED_ID: ${{ needs.build.outputs.image_id }}
         run: |
@@ -379,7 +435,15 @@ jobs:
           fi
           echo "Image identity verified: $LOADED_ID"
 
-      # ── Check registry for existing version (immutability) ──
+      # ── Authenticate BEFORE registry check (DEF-02: fail-closed) ──
+      - name: Log in to GHCR
+        uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # ── Registry immutability check (fail-closed on any ambiguity) ──
       - name: Registry immutability check
         env:
           VERSION: ${{ needs.validate.outputs.version }}
@@ -389,37 +453,45 @@ jobs:
           set -euo pipefail
           FULL_REF="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
 
-          # Check if tag already exists in registry
-          if docker manifest inspect "$FULL_REF" > /tmp/existing-manifest.json 2>/dev/null; then
+          INSPECT_EXIT=0
+          docker manifest inspect "$FULL_REF" > /tmp/existing-manifest.json 2>/tmp/manifest-err.txt || INSPECT_EXIT=$?
+
+          if [ "$INSPECT_EXIT" -eq 0 ]; then
+            # Tag exists — verify content matches
             echo "Registry tag $FULL_REF already exists"
-            # Pull and compare: if same image, allow idempotent continuation
             docker pull "$FULL_REF"
             EXISTING_ID=$(docker inspect --format='{{.Id}}' "$FULL_REF")
             if [ "$EXISTING_ID" = "$EXPECTED_ID" ]; then
-              echo "Existing image matches verified image — safe to continue"
+              echo "Existing image matches verified image — idempotent continuation"
             else
               echo "::error::Registry tag $FULL_REF exists with different content"
               echo "::error::Existing: $EXISTING_ID, Expected: $EXPECTED_ID"
               exit 1
             fi
           else
-            echo "Registry tag available: $FULL_REF"
+            # Inspect failed — distinguish auth/network errors from genuine 404
+            ERR_MSG=$(cat /tmp/manifest-err.txt 2>/dev/null || true)
+            if echo "$ERR_MSG" | grep -qiE 'unauthorized|denied|forbidden|authentication|403|401'; then
+              echo "::error::Registry authentication/authorization failed during immutability check"
+              echo "::error::$ERR_MSG"
+              exit 1
+            elif echo "$ERR_MSG" | grep -qiE 'no such manifest|not found|manifest unknown|name unknown'; then
+              echo "Registry tag available: $FULL_REF"
+            else
+              # Ambiguous error — fail closed
+              echo "::error::Registry check returned ambiguous error (fail-closed)"
+              echo "::error::Exit code: $INSPECT_EXIT"
+              echo "::error::$ERR_MSG"
+              exit 1
+            fi
           fi
 
       # ── Push verified image ──
-      - name: Log in to GHCR
-        uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Push versioned image
         id: push
         env:
           VERSION: ${{ needs.validate.outputs.version }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
-          IS_PRERELEASE: ${{ needs.validate.outputs.is_prerelease }}
         run: |
           set -euo pipefail
           FULL_REF="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
@@ -443,7 +515,6 @@ jobs:
           set -euo pipefail
           FULL_REF="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
 
-          # Pull from registry and verify identity
           docker pull "$FULL_REF"
           PULLED_ID=$(docker inspect --format='{{.Id}}' "$FULL_REF")
           if [ "$PULLED_ID" != "$EXPECTED_ID" ]; then
@@ -462,29 +533,36 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
 
-      # ── Promote latest tag (stable only) ──
-      - name: Promote stable channel
-        if: needs.validate.outputs.is_prerelease == 'false'
-        env:
-          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
-        run: |
-          set -euo pipefail
-          LATEST_REF="${REGISTRY}/${IMAGE_NAME}:latest"
-          docker tag nyravio:verify "$LATEST_REF"
-          docker push "$LATEST_REF"
-          echo "Updated latest tag"
-
-      # ── Download SBOMs for release ──
+      # ── Download and verify release SBOMs ──
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-sbom
           path: release-artifacts
 
-      - name: Generate checksums
+      - name: Verify and checksum release artifacts
         working-directory: release-artifacts
-        run: sha256sum ./* > SHA256SUMS
+        run: |
+          set -euo pipefail
 
-      # ── Immutability: GitHub Release ──
+          # Verify all expected SBOMs present and valid
+          REQUIRED_FILES="backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json"
+          for f in $REQUIRED_FILES; do
+            if [ ! -f "$f" ]; then
+              echo "::error::Missing release artifact: $f"
+              exit 1
+            fi
+            if ! jq -e '.bomFormat' "$f" > /dev/null 2>&1; then
+              echo "::error::Invalid SBOM format: $f"
+              exit 1
+            fi
+          done
+
+          # Generate and verify checksums
+          sha256sum ./*.cdx.json > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          echo "All release artifacts verified"
+
+      # ── Create draft GitHub Release ──
       - name: Create draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -522,5 +600,34 @@ jobs:
           if [ -n "$DIGEST" ]; then
             echo "Image digest: ${DIGEST}"
           fi
-          echo ""
-          echo "Next: review the draft release notes and publish when ready"
+
+      # ── Promote latest tag — LAST operation for stable releases ──
+      # This runs only after: image published, verified, attested,
+      # release assets checksummed, and GitHub Release created.
+      - name: Promote stable channel
+        if: needs.validate.outputs.is_prerelease == 'false'
+        env:
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          LATEST_REF="${REGISTRY}/${IMAGE_NAME}:latest"
+
+          # Downgrade guard: do not overwrite latest with an older version
+          if docker manifest inspect "$LATEST_REF" > /dev/null 2>&1; then
+            docker pull "$LATEST_REF"
+            CURRENT_VER=$(docker inspect \
+              --format='{{index .Config.Labels "org.opencontainers.image.version"}}' \
+              "$LATEST_REF" 2>/dev/null || true)
+            if [ -n "$CURRENT_VER" ] && [ "$CURRENT_VER" != "dev" ]; then
+              HIGHER=$(printf '%s\n%s' "$CURRENT_VER" "$VERSION" | sort -V | tail -1)
+              if [ "$HIGHER" = "$CURRENT_VER" ] && [ "$VERSION" != "$CURRENT_VER" ]; then
+                echo "::warning::Skipping latest promotion: $VERSION < current latest $CURRENT_VER"
+                exit 0
+              fi
+            fi
+          fi
+
+          docker tag nyravio:verify "$LATEST_REF"
+          docker push "$LATEST_REF"
+          echo "Updated latest tag to $VERSION"
