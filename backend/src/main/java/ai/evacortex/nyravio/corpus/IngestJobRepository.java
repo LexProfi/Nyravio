@@ -55,6 +55,14 @@ public interface IngestJobRepository extends JpaRepository<IngestJob, String> {
 
     List<IngestJob> findByStatusAndStartedAtBefore(JobStatus status, Instant before, Pageable pageable);
 
+    @Query("SELECT i FROM IngestJob i WHERE i.status = :status "
+            + "AND i.startedAt < :before AND i.id > :afterId "
+            + "ORDER BY i.id ASC")
+    List<IngestJob> findStuckAfter(@Param("status") JobStatus status,
+                                    @Param("before") Instant before,
+                                    @Param("afterId") String afterId,
+                                    Pageable pageable);
+
     @Modifying
     @Query("DELETE FROM IngestJob i WHERE i.corpusId = :corpusId AND i.tenantId = :tenantId")
     int deleteAllByCorpusIdBulk(@Param("corpusId") String corpusId,
@@ -85,7 +93,8 @@ public interface IngestJobRepository extends JpaRepository<IngestJob, String> {
     @Modifying
     @Transactional
     @Query("UPDATE IngestJob i SET i.status = 'PENDING', i.startedAt = NULL, "
-            + "i.resetCount = i.resetCount + 1 "
+            + "i.resetCount = i.resetCount + 1, "
+            + "i.checkpointCursor = NULL, i.chunksProcessed = 0 "
             + "WHERE i.id = :id AND i.generation = :gen AND i.status = 'IN_PROGRESS'")
     int resetIfInProgress(@Param("id") String id, @Param("gen") int generation);
 
@@ -102,7 +111,8 @@ public interface IngestJobRepository extends JpaRepository<IngestJob, String> {
     @Modifying
     @Transactional
     @Query("UPDATE IngestJob i SET i.status = 'PENDING', i.startedAt = NULL, "
-            + "i.retryCount = i.retryCount + 1, i.nextRetryAt = :nextRetry "
+            + "i.retryCount = i.retryCount + 1, i.nextRetryAt = :nextRetry, "
+            + "i.checkpointCursor = NULL, i.chunksProcessed = 0 "
             + "WHERE i.id = :id AND i.generation = :gen AND i.status = 'IN_PROGRESS'")
     int retryIfInProgress(@Param("id") String id,
                           @Param("gen") int generation,

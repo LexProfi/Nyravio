@@ -126,20 +126,16 @@ class IngestionPipelineScheduler {
         }
     }
 
-    /**
-     * Drain loop: processed jobs change state away from IN_PROGRESS,
-     * so always querying page 0 progresses to completion. Progress guard
-     * breaks out if no job was updated in a batch (generation conflicts
-     * on every row would otherwise loop forever).
-     */
     private int failOverdueParseJobs(Instant cutoff) {
         int count = 0;
+        String lastId = "";
         List<ParseJob> batch;
         do {
-            batch = parseJobRepository
-                    .findByStatusAndStartedAtBefore(JobStatus.IN_PROGRESS, cutoff,
-                            PageRequest.of(0, MAX_RECOVERY_BATCH));
-            int batchProgress = 0;
+            batch = parseJobRepository.findStuckAfter(
+                    JobStatus.IN_PROGRESS, cutoff, lastId,
+                    PageRequest.of(0, MAX_RECOVERY_BATCH));
+            if (batch.isEmpty()) break;
+            lastId = batch.getLast().getId();
             for (ParseJob job : batch) {
                 String msg = "Document processing exceeded maximum time limit ("
                         + config.maxDocumentProcessingTimeMinutes() + " minutes)";
@@ -150,13 +146,7 @@ class IngestionPipelineScheduler {
                     log.warn("Failed overdue parse job: id={}, startedAt={}",
                             job.getId(), job.getStartedAt());
                     count++;
-                    batchProgress++;
                 }
-            }
-            if (!batch.isEmpty() && batchProgress == 0) {
-                log.warn("No progress in overdue parse job batch ({} candidates, 0 updated) — breaking",
-                        batch.size());
-                break;
             }
         } while (batch.size() == MAX_RECOVERY_BATCH);
         return count;
@@ -164,12 +154,14 @@ class IngestionPipelineScheduler {
 
     private int failOverdueIngestJobs(Instant cutoff) {
         int count = 0;
+        String lastId = "";
         List<IngestJob> batch;
         do {
-            batch = ingestJobRepository
-                    .findByStatusAndStartedAtBefore(JobStatus.IN_PROGRESS, cutoff,
-                            PageRequest.of(0, MAX_RECOVERY_BATCH));
-            int batchProgress = 0;
+            batch = ingestJobRepository.findStuckAfter(
+                    JobStatus.IN_PROGRESS, cutoff, lastId,
+                    PageRequest.of(0, MAX_RECOVERY_BATCH));
+            if (batch.isEmpty()) break;
+            lastId = batch.getLast().getId();
             for (IngestJob job : batch) {
                 String msg = "Document processing exceeded maximum time limit ("
                         + config.maxDocumentProcessingTimeMinutes() + " minutes)";
@@ -180,13 +172,7 @@ class IngestionPipelineScheduler {
                     log.warn("Failed overdue ingest job: id={}, startedAt={}",
                             job.getId(), job.getStartedAt());
                     count++;
-                    batchProgress++;
                 }
-            }
-            if (!batch.isEmpty() && batchProgress == 0) {
-                log.warn("No progress in overdue ingest job batch ({} candidates, 0 updated) — breaking",
-                        batch.size());
-                break;
             }
         } while (batch.size() == MAX_RECOVERY_BATCH);
         return count;
@@ -194,12 +180,14 @@ class IngestionPipelineScheduler {
 
     private int recoverStuckParseJobs(Instant cutoff) {
         int count = 0;
+        String lastId = "";
         List<ParseJob> batch;
         do {
-            batch = parseJobRepository
-                    .findByStatusAndStartedAtBefore(JobStatus.IN_PROGRESS, cutoff,
-                            PageRequest.of(0, MAX_RECOVERY_BATCH));
-            int batchProgress = 0;
+            batch = parseJobRepository.findStuckAfter(
+                    JobStatus.IN_PROGRESS, cutoff, lastId,
+                    PageRequest.of(0, MAX_RECOVERY_BATCH));
+            if (batch.isEmpty()) break;
+            lastId = batch.getLast().getId();
             for (ParseJob job : batch) {
                 if (job.getResetCount() < config.stuckJobMaxResets()) {
                     int updated = parseJobRepository.resetIfInProgress(
@@ -208,7 +196,6 @@ class IngestionPipelineScheduler {
                         log.info("Reset stuck parse job: id={}, resetCount={}",
                                 job.getId(), job.getResetCount() + 1);
                         count++;
-                        batchProgress++;
                     }
                 } else {
                     String msg = "Stuck job exceeded retry limit after "
@@ -219,14 +206,8 @@ class IngestionPipelineScheduler {
                         markFileIngestionFailed(job.getFileId(), job.getTenantId());
                         log.warn("Failed stuck parse job (max resets): id={}", job.getId());
                         count++;
-                        batchProgress++;
                     }
                 }
-            }
-            if (!batch.isEmpty() && batchProgress == 0) {
-                log.warn("No progress in stuck parse job batch ({} candidates, 0 updated) — breaking",
-                        batch.size());
-                break;
             }
         } while (batch.size() == MAX_RECOVERY_BATCH);
         return count;
@@ -234,12 +215,14 @@ class IngestionPipelineScheduler {
 
     private int recoverStuckIngestJobs(Instant cutoff) {
         int count = 0;
+        String lastId = "";
         List<IngestJob> batch;
         do {
-            batch = ingestJobRepository
-                    .findByStatusAndStartedAtBefore(JobStatus.IN_PROGRESS, cutoff,
-                            PageRequest.of(0, MAX_RECOVERY_BATCH));
-            int batchProgress = 0;
+            batch = ingestJobRepository.findStuckAfter(
+                    JobStatus.IN_PROGRESS, cutoff, lastId,
+                    PageRequest.of(0, MAX_RECOVERY_BATCH));
+            if (batch.isEmpty()) break;
+            lastId = batch.getLast().getId();
             for (IngestJob job : batch) {
                 if (job.getResetCount() < config.stuckJobMaxResets()) {
                     int updated = ingestJobRepository.resetIfInProgress(
@@ -248,7 +231,6 @@ class IngestionPipelineScheduler {
                         log.info("Reset stuck ingest job: id={}, resetCount={}",
                                 job.getId(), job.getResetCount() + 1);
                         count++;
-                        batchProgress++;
                     }
                 } else {
                     String msg = "Stuck job exceeded retry limit after "
@@ -259,14 +241,8 @@ class IngestionPipelineScheduler {
                         markFileIngestionFailed(job.getFileId(), job.getTenantId());
                         log.warn("Failed stuck ingest job (max resets): id={}", job.getId());
                         count++;
-                        batchProgress++;
                     }
                 }
-            }
-            if (!batch.isEmpty() && batchProgress == 0) {
-                log.warn("No progress in stuck ingest job batch ({} candidates, 0 updated) — breaking",
-                        batch.size());
-                break;
             }
         } while (batch.size() == MAX_RECOVERY_BATCH);
         return count;

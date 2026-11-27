@@ -123,7 +123,8 @@ public class ToolServerCatalogueService {
                 connection.description(), connection.writeActionDefault(),
                 connection.accessGroups(), connection.createdAt(),
                 connection.updatedAt(), connection.lastModifiedBy(),
-                connection.healthStatus(), connection.lastHealthCheck());
+                connection.healthStatus(), connection.lastHealthCheck(),
+                connection.credentialVersion());
     }
 
     @Transactional(readOnly = true)

@@ -84,6 +84,11 @@ public class ExecuteCodeToolHandler implements BuiltInToolHandler {
     }
 
     @Override
+    public boolean isAvailable() {
+        return false;
+    }
+
+    @Override
     public CompletableFuture<ToolCallResult> execute(
             AccumulatedToolCall call,
             ToolDispatchContext context) {

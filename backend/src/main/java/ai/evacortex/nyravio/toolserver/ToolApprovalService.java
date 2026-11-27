@@ -116,11 +116,6 @@ public class ToolApprovalService {
                 : 10_000;
     }
 
-    /**
-     * MCP-01: On startup, rebuild the in-memory pending map from the
-     * durable store. Auto-cancel approvals whose agent task (identified
-     * by conversationId → threadId) is already in a terminal state.
-     */
     @EventListener(ApplicationReadyEvent.class)
     void rebuildFromDurableStore() {
         if (durable == null) {
@@ -133,7 +128,6 @@ public class ToolApprovalService {
                 return;
             }
 
-            // Collect conversation IDs to cross-reference terminal agent tasks
             Set<String> conversationIds = rows.stream()
                     .map(DurableToolApprovals.Row::conversation)
                     .filter(c -> c != null && !c.isBlank())
@@ -150,7 +144,6 @@ public class ToolApprovalService {
             int rebuilt = 0;
             int cancelled = 0;
             for (DurableToolApprovals.Row row : rows) {
-                // Auto-cancel approvals for terminal agent tasks
                 if (row.conversation() != null
                         && terminalConversations.contains(row.conversation())) {
                     durable.cancel(row.id());
@@ -158,27 +151,28 @@ public class ToolApprovalService {
                     continue;
                 }
 
-                // Rebuild in-memory entry
                 CompletableFuture<ApprovalDecision> future = new CompletableFuture<>();
+                ApprovalRequest request = new ApprovalRequest(
+                        row.id(), row.conversation(), row.tenant(),
+                        row.user(), row.tool(), null, null, null,
+                        row.personal(), row.connectionFingerprint());
+                PendingApproval entry = new PendingApproval(
+                        future, request, Instant.now());
+
+                pending.put(row.id(), entry);
+                pendingCount.incrementAndGet();
+
                 future.orTimeout(
                         Math.max(1, java.time.Duration.between(
                                 Instant.now(), row.expires()).getSeconds()),
                         TimeUnit.SECONDS)
                         .whenComplete((decision, ex) -> {
                             if (ex != null) {
-                                if (pending.remove(row.id()) != null) {
+                                if (pending.remove(row.id(), entry)) {
                                     pendingCount.decrementAndGet();
                                 }
                             }
                         });
-
-                ApprovalRequest request = new ApprovalRequest(
-                        row.id(), row.conversation(), row.tenant(),
-                        row.user(), row.tool(), null, null, null,
-                        row.personal(), row.connectionFingerprint());
-                pending.put(row.id(), new PendingApproval(
-                        future, request, Instant.now()));
-                pendingCount.incrementAndGet();
                 rebuilt++;
             }
 
@@ -215,17 +209,6 @@ public class ToolApprovalService {
         CompletableFuture<ApprovalDecision> future =
                 new CompletableFuture<>();
 
-        if (durable == null) {
-            future.orTimeout(timeoutSeconds(), TimeUnit.SECONDS)
-                    .whenComplete((decision, ex) -> {
-                        if (ex != null) {
-                            if (pending.remove(approvalId) != null) {
-                                pendingCount.decrementAndGet();
-                            }
-                        }
-                    });
-        }
-
         ApprovalRequest enriched = new ApprovalRequest(
                 approvalId,
                 request.conversationId(),
@@ -237,31 +220,29 @@ public class ToolApprovalService {
                 request.serverDisplayName(),
                 request.personal(), request.connectionFingerprint());
 
+        PendingApproval entry = new PendingApproval(
+                future, enriched, Instant.now());
+
         if (durable != null) {
             try {
                 durable.create(approvalId, enriched,
                         Instant.now().plusSeconds(timeoutSeconds()));
             } catch (Exception e) {
-                pending.remove(approvalId);
                 pendingCount.decrementAndGet();
                 throw e;
             }
-            // Belt-and-suspenders: if the durable layer silently drops the
-            // row (purge, partition, etc.) and synchronizeDecisions() never
-            // sees a resolved state, the in-memory slot would leak forever.
-            // The orTimeout here ensures the future still completes and the
-            // whenComplete handler reclaims the slot.
-            future.orTimeout(timeoutSeconds(), TimeUnit.SECONDS)
-                    .whenComplete((decision, ex) -> {
-                        if (ex != null) {
-                            if (pending.remove(approvalId) != null) {
-                                pendingCount.decrementAndGet();
-                            }
-                        }
-                    });
         }
-        pending.put(approvalId, new PendingApproval(
-                future, enriched, Instant.now()));
+
+        pending.put(approvalId, entry);
+
+        future.orTimeout(timeoutSeconds(), TimeUnit.SECONDS)
+                .whenComplete((decision, ex) -> {
+                    if (ex != null) {
+                        if (pending.remove(approvalId, entry)) {
+                            pendingCount.decrementAndGet();
+                        }
+                    }
+                });
 
         log.info("Approval requested: approvalId={}, tool={}, "
                 + "user={}", approvalId,
@@ -339,7 +320,7 @@ public class ToolApprovalService {
                     row.id(), row.conversation(), row.tenant(), row.user(),
                     row.tool(), null, null, null, row.personal(),
                     row.connectionFingerprint());
-            if (pending.remove(approvalId) != null) {
+            if (approval != null && pending.remove(approvalId, approval)) {
                 pendingCount.decrementAndGet();
             }
         } else {
@@ -419,11 +400,10 @@ public class ToolApprovalService {
                 decision.trustLevelGrant());
     }
 
-    /** Cancels an approval when the execution owning it terminates. */
     public void cancelApproval(String approvalId) {
         if (durable != null) durable.cancel(approvalId);
-        PendingApproval approval = pending.remove(approvalId);
-        if (approval != null) {
+        PendingApproval approval = pending.get(approvalId);
+        if (approval != null && pending.remove(approvalId, approval)) {
             pendingCount.decrementAndGet();
             approval.future().complete(ApprovalDecision.CANCELLED);
         }
@@ -439,17 +419,15 @@ public class ToolApprovalService {
                 cancelApproval(id);
             }
         }
-        pending.entrySet().removeIf(entry -> {
-            PendingApproval approval = entry.getValue();
-            if (conversationId.equals(
-                    approval.request().conversationId())) {
-                pendingCount.decrementAndGet();
-                approval.future().complete(
-                        ApprovalDecision.CANCELLED);
-                return true;
+        for (var mapEntry : List.copyOf(pending.entrySet())) {
+            PendingApproval approval = mapEntry.getValue();
+            if (conversationId.equals(approval.request().conversationId())) {
+                if (pending.remove(mapEntry.getKey(), approval)) {
+                    pendingCount.decrementAndGet();
+                    approval.future().complete(ApprovalDecision.CANCELLED);
+                }
             }
-            return false;
-        });
+        }
     }
 
     /**
@@ -482,41 +460,34 @@ public class ToolApprovalService {
     void cleanupExpired() {
         if (durable != null) {
             synchronizeDecisions();
-            // Belt-and-suspenders: sweep any in-memory entries whose
-            // creation time has passed APPROVAL_TIMEOUT_SECONDS + 60 s.
-            // This reclaims slots whose orTimeout fired but whose
-            // whenComplete callback lost the race, or entries that were
-            // inserted just before a future durable.create() exception
-            // handler could remove them.
             Instant durableCutoff = Instant.now().minusSeconds(
                     timeoutSeconds() + 60);
-            pending.entrySet().removeIf(entry -> {
-                PendingApproval approval = entry.getValue();
+            for (var mapEntry : List.copyOf(pending.entrySet())) {
+                PendingApproval approval = mapEntry.getValue();
                 if (approval.createdAt().isBefore(durableCutoff)) {
-                    pendingCount.decrementAndGet();
-                    approval.future().complete(ApprovalDecision.REJECTED);
-                    log.info("Stale durable approval cleaned up: "
-                            + "approvalId={}", entry.getKey());
-                    return true;
+                    if (pending.remove(mapEntry.getKey(), approval)) {
+                        pendingCount.decrementAndGet();
+                        approval.future().complete(ApprovalDecision.REJECTED);
+                        log.info("Stale durable approval cleaned up: "
+                                + "approvalId={}", mapEntry.getKey());
+                    }
                 }
-                return false;
-            });
+            }
             return;
         }
         Instant cutoff = Instant.now().minusSeconds(
                 timeoutSeconds() + 30);
-        pending.entrySet().removeIf(entry -> {
-            PendingApproval approval = entry.getValue();
+        for (var mapEntry : List.copyOf(pending.entrySet())) {
+            PendingApproval approval = mapEntry.getValue();
             if (approval.createdAt().isBefore(cutoff)) {
-                pendingCount.decrementAndGet();
-                approval.future().complete(
-                        ApprovalDecision.REJECTED);
-                log.info("Expired approval cleaned up: "
-                        + "approvalId={}", entry.getKey());
-                return true;
+                if (pending.remove(mapEntry.getKey(), approval)) {
+                    pendingCount.decrementAndGet();
+                    approval.future().complete(ApprovalDecision.REJECTED);
+                    log.info("Expired approval cleaned up: "
+                            + "approvalId={}", mapEntry.getKey());
+                }
             }
-            return false;
-        });
+        }
     }
 
     public record PendingApproval(

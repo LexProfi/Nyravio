@@ -45,6 +45,14 @@ public interface ParseJobRepository extends JpaRepository<ParseJob, String> {
     List<ParseJob> findByStatusAndStartedAtBefore(JobStatus status, Instant before, Pageable pageable);
 
     @Query("SELECT p FROM ParseJob p WHERE p.status = :status "
+            + "AND p.startedAt < :before AND p.id > :afterId "
+            + "ORDER BY p.id ASC")
+    List<ParseJob> findStuckAfter(@Param("status") JobStatus status,
+                                   @Param("before") Instant before,
+                                   @Param("afterId") String afterId,
+                                   Pageable pageable);
+
+    @Query("SELECT p FROM ParseJob p WHERE p.status = :status "
             + "AND NOT EXISTS (SELECT i FROM IngestJob i WHERE i.fileId = p.fileId) "
             + "AND EXISTS (SELECT f FROM FileUpload f WHERE f.id = p.fileId AND f.corpusId IS NOT NULL) "
             + "ORDER BY p.createdAt ASC")
@@ -82,14 +90,11 @@ public interface ParseJobRepository extends JpaRepository<ParseJob, String> {
     @Modifying
     @Transactional
     @Query("UPDATE ParseJob p SET p.status = 'PENDING', p.startedAt = NULL, "
-            + "p.resetCount = p.resetCount + 1 "
+            + "p.resetCount = p.resetCount + 1, "
+            + "p.checkpointCursor = NULL, p.chunksProcessed = 0 "
             + "WHERE p.id = :id AND p.generation = :gen AND p.status = 'IN_PROGRESS'")
     int resetIfInProgress(@Param("id") String id, @Param("gen") int generation);
 
-    /**
-     * Atomically fail an IN_PROGRESS job (overdue) if its generation has not
-     * changed and it is still IN_PROGRESS.
-     */
     @Modifying
     @Transactional
     @Query("UPDATE ParseJob p SET p.status = 'FAILED', "
@@ -103,7 +108,8 @@ public interface ParseJobRepository extends JpaRepository<ParseJob, String> {
     @Modifying
     @Transactional
     @Query("UPDATE ParseJob p SET p.status = 'PENDING', p.startedAt = NULL, "
-            + "p.retryCount = p.retryCount + 1, p.nextRetryAt = :nextRetry "
+            + "p.retryCount = p.retryCount + 1, p.nextRetryAt = :nextRetry, "
+            + "p.checkpointCursor = NULL, p.chunksProcessed = 0 "
             + "WHERE p.id = :id AND p.generation = :gen AND p.status = 'IN_PROGRESS'")
     int retryIfInProgress(@Param("id") String id,
                           @Param("gen") int generation,

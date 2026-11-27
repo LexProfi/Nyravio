@@ -184,7 +184,7 @@ public class PersonalToolRegistry {
                     + "\u0000" + server.getEndpoint()
                     + "\u0000" + server.getAuthStrategy()
                     + "\u0000" + server.getAuthHeaderName()
-                    + "\u0000" + server.getUpdatedAt();
+                    + "\u0000" + server.getCredentialVersion();
             return java.util.HexFormat.of().formatHex(
                     sha.digest(material.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         } catch (java.security.NoSuchAlgorithmException e) {

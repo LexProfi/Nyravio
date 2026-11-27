@@ -125,6 +125,8 @@ public class ParseJob {
         this.status = JobStatus.PENDING;
         this.startedAt = null;
         this.resetCount++;
+        this.checkpointCursor = null;
+        this.chunksProcessed = 0;
     }
 
     public void incrementRetryCount() {
@@ -133,6 +135,8 @@ public class ParseJob {
         this.retryCount++;
         this.status = JobStatus.PENDING;
         this.startedAt = null;
+        this.checkpointCursor = null;
+        this.chunksProcessed = 0;
     }
 
     public void resetForReingestion() {
@@ -144,6 +148,8 @@ public class ParseJob {
         this.nextRetryAt = null;
         this.startedAt = null;
         this.completedAt = null;
+        this.checkpointCursor = null;
+        this.chunksProcessed = 0;
     }
 
     private static String boundErrorMessage(String msg) {

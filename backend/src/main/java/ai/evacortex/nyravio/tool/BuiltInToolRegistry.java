@@ -41,6 +41,7 @@ public class BuiltInToolRegistry {
         }
         this.handlers = Collections.unmodifiableMap(map);
         this.definitions = handlers.values().stream()
+                .filter(BuiltInToolHandler::isAvailable)
                 .map(BuiltInToolHandler::toolDefinition)
                 .toList();
     }

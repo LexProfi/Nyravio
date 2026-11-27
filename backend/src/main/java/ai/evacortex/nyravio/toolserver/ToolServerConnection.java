@@ -31,8 +31,22 @@ public record ToolServerConnection(
         Instant updatedAt,
         String lastModifiedBy,
         HealthStatus healthStatus,
-        Instant lastHealthCheck
+        Instant lastHealthCheck,
+        int credentialVersion
 ) {
+
+    public ToolServerConnection(
+            String id, String displayName, ToolServerProtocol protocol,
+            String endpoint, ToolServerAuth auth, boolean enabled,
+            String description, WriteActionDefault writeActionDefault,
+            List<String> accessGroups, Instant createdAt, Instant updatedAt,
+            String lastModifiedBy, HealthStatus healthStatus,
+            Instant lastHealthCheck) {
+        this(id, displayName, protocol, endpoint, auth, enabled,
+                description, writeActionDefault, accessGroups,
+                createdAt, updatedAt, lastModifiedBy,
+                healthStatus, lastHealthCheck, 0);
+    }
 
     public ToolServerConnection {
         if (writeActionDefault == null) {

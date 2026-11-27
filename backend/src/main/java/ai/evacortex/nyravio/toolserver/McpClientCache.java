@@ -96,12 +96,12 @@ public class McpClientCache {
                     connection.writeActionDefault(), connection.accessGroups(),
                     connection.createdAt(), connection.updatedAt(),
                     connection.lastModifiedBy(), connection.healthStatus(),
-                    connection.lastHealthCheck());
+                    connection.lastHealthCheck(),
+                    connection.credentialVersion());
         }
         return getOrCreateScoped(tenantId, "PERSONAL", userId, connection);
     }
 
-    /** One-off verification client; never closes an active cached session. */
     public McpClient createPersonalClient(String tenantId, String userId,
                                           ToolServerConnection connection) {
         if (connection.auth() != null
@@ -119,7 +119,8 @@ public class McpClientCache {
                     connection.writeActionDefault(), connection.accessGroups(),
                     connection.createdAt(), connection.updatedAt(),
                     connection.lastModifiedBy(), connection.healthStatus(),
-                    connection.lastHealthCheck());
+                    connection.lastHealthCheck(),
+                    connection.credentialVersion());
         }
         return createClient(connection);
     }
@@ -306,8 +307,7 @@ public class McpClientCache {
                 connection.endpoint());
         String credentialHash = hashCredential(connection.auth());
         return new CacheKey(tenantId, ownerType, ownerId, connection.id(),
-                connection.updatedAt() != null
-                        ? connection.updatedAt().toEpochMilli() : 0L,
+                connection.credentialVersion(),
                 normalizedEndpoint, credentialHash,
                 connection.auth() == null ? "NONE" : String.valueOf(connection.auth().strategy()),
                 connection.auth() == null ? "" : String.valueOf(connection.auth().headerName()));
@@ -357,7 +357,7 @@ public class McpClientCache {
     }
 
     record CacheKey(String tenantId, String ownerType, String ownerId,
-                    String connectionId, long configurationVersion,
+                    String connectionId, int credentialVersion,
                     String normalizedEndpoint, String credentialHash,
                     String authStrategy, String authHeaderName) {}
 }

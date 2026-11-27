@@ -125,9 +125,10 @@ public class IngestJob {
         this.status = JobStatus.PENDING;
         this.startedAt = null;
         this.resetCount++;
+        this.checkpointCursor = null;
+        this.chunksProcessed = 0;
     }
 
-    /** Revert to PENDING without incrementing resetCount (used for deferral, not stuck recovery). */
     public void deferToPending() {
         this.status = JobStatus.PENDING;
         this.startedAt = null;
@@ -139,6 +140,8 @@ public class IngestJob {
         this.retryCount++;
         this.status = JobStatus.PENDING;
         this.startedAt = null;
+        this.checkpointCursor = null;
+        this.chunksProcessed = 0;
     }
 
     private static String boundErrorMessage(String msg) {

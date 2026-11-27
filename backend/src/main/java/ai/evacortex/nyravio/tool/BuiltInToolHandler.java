@@ -28,6 +28,8 @@ public interface BuiltInToolHandler {
 
     ToolExecutionType executionType();
 
+    default boolean isAvailable() { return true; }
+
     CompletableFuture<ToolCallResult> execute(
             AccumulatedToolCall call,
             ToolDispatchContext context);

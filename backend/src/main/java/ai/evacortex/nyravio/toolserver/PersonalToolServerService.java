@@ -455,7 +455,8 @@ public class PersonalToolServerService {
                 server.getCreatedAt(),
                 server.getUpdatedAt(),
                 server.getUserId(),
-                HealthStatus.UNKNOWN, null);
+                HealthStatus.UNKNOWN, null,
+                server.getCredentialVersion());
     }
 
     private String protectCredential(String secret, String tenant,
