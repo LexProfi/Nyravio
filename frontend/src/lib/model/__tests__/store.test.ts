@@ -113,8 +113,10 @@ describe('modelStore', () => {
 
 		it('guards against concurrent loadModels calls', async () => {
 			let resolveFirst: (v: unknown) => void;
-			const firstCall = new Promise((r) => (resolveFirst = r));
-			vi.mocked(api.getWithHeaders).mockReturnValueOnce(firstCall as Promise<unknown>);
+			const firstCall = new Promise<{ data: unknown; headers: Headers }>(
+				(r) => (resolveFirst = r as (v: unknown) => void)
+			);
+			vi.mocked(api.getWithHeaders).mockReturnValueOnce(firstCall);
 
 			const p1 = modelStore.loadModels();
 			const p2 = modelStore.loadModels();
