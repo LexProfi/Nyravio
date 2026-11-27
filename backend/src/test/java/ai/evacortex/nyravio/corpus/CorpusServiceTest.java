@@ -74,10 +74,13 @@ class CorpusServiceTest {
                 org.mockito.ArgumentMatchers.anyString()))
                 .thenAnswer(inv -> projectMemberRepository.existsByProjectIdAndUserId(
                         inv.getArgument(2), inv.getArgument(1)));
+        CorpusAccessPolicy corpusAccessPolicy =
+                new CorpusAccessPolicy(projectAccessPolicy);
         service = new CorpusService(corpusRepository, corpusBindingRepository,
                 fileUploadRepository,
                 parseJobRepository, ingestJobRepository, documentChunkRepository,
-                vectorIndex, projectMemberRepository, projectAccessPolicy, auditService,
+                vectorIndex, projectMemberRepository, projectAccessPolicy,
+                corpusAccessPolicy, auditService,
                 advisoryLockService, new CorpusProperties(0, 0));
     }
 
@@ -276,7 +279,8 @@ class CorpusServiceTest {
 
         when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
                 .thenReturn(Optional.of(corpus));
-        when(fileUploadRepository.findById("file-1")).thenReturn(Optional.of(file));
+        when(fileUploadRepository.findByIdAndTenantId("file-1", TENANT_ID))
+                .thenReturn(Optional.of(file));
         when(parseJobRepository.findByFileId("file-1"))
                 .thenReturn(Optional.of(parseJob));
         when(ingestJobRepository.findByFileId("file-1"))
@@ -332,7 +336,8 @@ class CorpusServiceTest {
 
         when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
                 .thenReturn(Optional.of(corpus));
-        when(fileUploadRepository.findById("file-1")).thenReturn(Optional.of(file));
+        when(fileUploadRepository.findByIdAndTenantId("file-1", TENANT_ID))
+                .thenReturn(Optional.of(file));
         when(parseJobRepository.findByFileId("file-1"))
                 .thenReturn(Optional.of(parseJob));
         when(ingestJobRepository.findByFileId("file-1"))
@@ -382,7 +387,8 @@ class CorpusServiceTest {
         CorpusService customService = new CorpusService(
                 corpusRepository, corpusBindingRepository, fileUploadRepository,
                 parseJobRepository, ingestJobRepository, documentChunkRepository,
-                vectorIndex, projectMemberRepository, projectAccessPolicy, auditService,
+                vectorIndex, projectMemberRepository, projectAccessPolicy,
+                new CorpusAccessPolicy(projectAccessPolicy), auditService,
                 advisoryLockService, customProps);
 
         when(corpusRepository.countByTenantIdAndOwnerIdAndScope(

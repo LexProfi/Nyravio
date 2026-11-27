@@ -35,7 +35,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.domain.PageImpl;
 
 @ExtendWith(MockitoExtension.class)
 class VectorSearchServiceTest {
@@ -48,6 +47,7 @@ class VectorSearchServiceTest {
     @Mock private CorpusRepository corpusRepository;
     @Mock private CorpusBindingRepository corpusBindingRepository;
     @Mock private ai.evacortex.nyravio.project.ProjectAccessPolicy projectAccessPolicy;
+    @Mock private CorpusAccessPolicy corpusAccessPolicy;
     @Mock private FileUploadRepository fileUploadRepository;
     @Mock private EmbeddingAdapter embeddingAdapter;
 
@@ -59,12 +59,17 @@ class VectorSearchServiceTest {
                 org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+        org.mockito.Mockito.lenient().when(corpusAccessPolicy.canSearchInScope(
+                any(Corpus.class),
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(true);
         org.mockito.Mockito.lenient().when(embeddingAdapter.dimensions()).thenReturn(3);
         KnowledgeRetrievalProperties retrievalProps = new KnowledgeRetrievalProperties(
                 null, 0, -1.0, 0, 0, null, 0);
         service = new VectorSearchService(
                 embeddingAdapterResolver, vectorIndex, corpusRepository,
-                corpusBindingRepository, projectAccessPolicy, fileUploadRepository, retrievalProps);
+                corpusBindingRepository, projectAccessPolicy, corpusAccessPolicy,
+                fileUploadRepository, retrievalProps);
     }
 
     @Test
@@ -100,12 +105,12 @@ class VectorSearchServiceTest {
 
         Corpus shared = new Corpus(TENANT_ID, null, null,
                 "Shared", null, CorpusScope.TENANT_SHARED);
-        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                eq(TENANT_ID), eq(CorpusScope.TENANT_SHARED), any()))
-                .thenReturn(new PageImpl<>(List.of(shared)));
-        when(corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                eq(TENANT_ID), eq(USER_ID), eq(CorpusScope.USER_PRIVATE), any()))
-                .thenReturn(new PageImpl<>(List.of()));
+        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrue(
+                TENANT_ID, CorpusScope.TENANT_SHARED))
+                .thenReturn(List.of(shared));
+        when(corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrue(
+                TENANT_ID, USER_ID, CorpusScope.USER_PRIVATE))
+                .thenReturn(List.of());
 
         List<VectorSearchResult> results = service.search(
                 TENANT_ID, USER_ID, "test query", null, 10);
@@ -116,12 +121,12 @@ class VectorSearchServiceTest {
     void search_returnsEmpty_whenNoAccessibleCorpora() {
         when(embeddingAdapterResolver.resolve(TENANT_ID))
                 .thenReturn(Optional.of(embeddingAdapter));
-        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                eq(TENANT_ID), eq(CorpusScope.TENANT_SHARED), any()))
-                .thenReturn(new PageImpl<>(List.of()));
-        when(corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                eq(TENANT_ID), eq(USER_ID), eq(CorpusScope.USER_PRIVATE), any()))
-                .thenReturn(new PageImpl<>(List.of()));
+        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrue(
+                TENANT_ID, CorpusScope.TENANT_SHARED))
+                .thenReturn(List.of());
+        when(corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrue(
+                TENANT_ID, USER_ID, CorpusScope.USER_PRIVATE))
+                .thenReturn(List.of());
 
         List<VectorSearchResult> results = service.search(
                 TENANT_ID, USER_ID, "test query", null, 10);
@@ -214,7 +219,7 @@ class VectorSearchServiceTest {
                 eq(TENANT_ID), eq(List.of("corpus-1")), eq(queryVec), eq(51));
     }
 
-    // --- Project scope ---
+    // --- Scope resolution ---
 
     @Test
     void resolveAccessibleCorpusIds_globalScope_tenantSharedPlusUserPrivate() {
@@ -223,12 +228,12 @@ class VectorSearchServiceTest {
         Corpus userPrivate = new Corpus(TENANT_ID, USER_ID, null,
                 "Private", null, CorpusScope.USER_PRIVATE);
 
-        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                eq(TENANT_ID), eq(CorpusScope.TENANT_SHARED), any()))
-                .thenReturn(new PageImpl<>(List.of(shared)));
-        when(corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                eq(TENANT_ID), eq(USER_ID), eq(CorpusScope.USER_PRIVATE), any()))
-                .thenReturn(new PageImpl<>(List.of(userPrivate)));
+        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrue(
+                TENANT_ID, CorpusScope.TENANT_SHARED))
+                .thenReturn(List.of(shared));
+        when(corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrue(
+                TENANT_ID, USER_ID, CorpusScope.USER_PRIVATE))
+                .thenReturn(List.of(userPrivate));
 
         List<String> ids = service.resolveAccessibleCorpusIds(
                 TENANT_ID, USER_ID, null);
@@ -253,12 +258,12 @@ class VectorSearchServiceTest {
         Corpus projectPrivate = new Corpus(TENANT_ID, null, projectId,
                 "Project Docs", null, CorpusScope.PROJECT_PRIVATE);
 
-        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                eq(TENANT_ID), eq(CorpusScope.TENANT_SHARED), any()))
-                .thenReturn(new PageImpl<>(List.of(shared)));
-        when(corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                eq(TENANT_ID), eq(projectId), eq(CorpusScope.PROJECT_PRIVATE), any()))
-                .thenReturn(new PageImpl<>(List.of(projectPrivate)));
+        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrue(
+                TENANT_ID, CorpusScope.TENANT_SHARED))
+                .thenReturn(List.of(shared));
+        when(corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrue(
+                TENANT_ID, projectId, CorpusScope.PROJECT_PRIVATE))
+                .thenReturn(List.of(projectPrivate));
         when(corpusBindingRepository.findAllByProjectIdAndTenantId(projectId, TENANT_ID))
                 .thenReturn(List.of());
 
@@ -274,12 +279,12 @@ class VectorSearchServiceTest {
         Corpus shared = new Corpus(TENANT_ID, null, null,
                 "Shared", null, CorpusScope.TENANT_SHARED);
 
-        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                eq(TENANT_ID), eq(CorpusScope.TENANT_SHARED), any()))
-                .thenReturn(new PageImpl<>(List.of(shared)));
-        when(corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                eq(TENANT_ID), eq(projectId), eq(CorpusScope.PROJECT_PRIVATE), any()))
-                .thenReturn(new PageImpl<>(List.of()));
+        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrue(
+                TENANT_ID, CorpusScope.TENANT_SHARED))
+                .thenReturn(List.of(shared));
+        when(corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrue(
+                TENANT_ID, projectId, CorpusScope.PROJECT_PRIVATE))
+                .thenReturn(List.of());
         when(corpusBindingRepository.findAllByProjectIdAndTenantId(projectId, TENANT_ID))
                 .thenReturn(List.of());
 
@@ -289,8 +294,8 @@ class VectorSearchServiceTest {
         // Only tenant-shared; user-private MUST NOT be included in project scope
         assertThat(ids).containsExactly(shared.getId());
         verify(corpusRepository, never())
-                .findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                        any(), any(), eq(CorpusScope.USER_PRIVATE), any());
+                .findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrue(
+                        any(), any(), eq(CorpusScope.USER_PRIVATE));
     }
 
     @Test
@@ -299,12 +304,12 @@ class VectorSearchServiceTest {
         Corpus shared = new Corpus(TENANT_ID, null, null,
                 "Shared", null, CorpusScope.TENANT_SHARED);
 
-        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                eq(TENANT_ID), eq(CorpusScope.TENANT_SHARED), any()))
-                .thenReturn(new PageImpl<>(List.of(shared, shared)));
-        when(corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                eq(TENANT_ID), eq(USER_ID), eq(CorpusScope.USER_PRIVATE), any()))
-                .thenReturn(new PageImpl<>(List.of()));
+        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrue(
+                TENANT_ID, CorpusScope.TENANT_SHARED))
+                .thenReturn(List.of(shared, shared));
+        when(corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrue(
+                TENANT_ID, USER_ID, CorpusScope.USER_PRIVATE))
+                .thenReturn(List.of());
 
         List<String> ids = service.resolveAccessibleCorpusIds(
                 TENANT_ID, USER_ID, null);
@@ -319,12 +324,12 @@ class VectorSearchServiceTest {
         Corpus userPrivate = new Corpus(TENANT_ID, USER_ID, null,
                 "My Notes", null, CorpusScope.USER_PRIVATE);
 
-        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                eq(TENANT_ID), eq(CorpusScope.TENANT_SHARED), any()))
-                .thenReturn(new PageImpl<>(List.of(shared)));
-        when(corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                eq(TENANT_ID), eq(USER_ID), eq(CorpusScope.USER_PRIVATE), any()))
-                .thenReturn(new PageImpl<>(List.of(userPrivate)));
+        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrue(
+                TENANT_ID, CorpusScope.TENANT_SHARED))
+                .thenReturn(List.of(shared));
+        when(corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrue(
+                TENANT_ID, USER_ID, CorpusScope.USER_PRIVATE))
+                .thenReturn(List.of(userPrivate));
 
         List<Corpus> corpora = service.resolveAccessibleCorpora(
                 TENANT_ID, USER_ID, null);
@@ -343,6 +348,8 @@ class VectorSearchServiceTest {
                 "Other User Private", null, CorpusScope.USER_PRIVATE);
         when(corpusRepository.findByIdAndTenantId(otherUserCorpus.getId(), TENANT_ID))
                 .thenReturn(Optional.of(otherUserCorpus));
+        when(corpusAccessPolicy.canSearchInScope(otherUserCorpus, USER_ID, null))
+                .thenReturn(false);
 
         List<VectorSearchResult> results = service.search(
                 TENANT_ID, USER_ID, null, "query",
@@ -361,6 +368,8 @@ class VectorSearchServiceTest {
                 "Project Docs", null, CorpusScope.PROJECT_PRIVATE);
         when(corpusRepository.findByIdAndTenantId(projectCorpus.getId(), TENANT_ID))
                 .thenReturn(Optional.of(projectCorpus));
+        when(corpusAccessPolicy.canSearchInScope(projectCorpus, USER_ID, "proj-B"))
+                .thenReturn(false);
 
         List<VectorSearchResult> results = service.search(
                 TENANT_ID, USER_ID, "proj-B", "query",
@@ -411,12 +420,12 @@ class VectorSearchServiceTest {
         Corpus boundCorpus = new Corpus(TENANT_ID, USER_ID, null,
                 "Bound External", null, CorpusScope.USER_PRIVATE);
 
-        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                eq(TENANT_ID), eq(CorpusScope.TENANT_SHARED), any()))
-                .thenReturn(new PageImpl<>(List.of(shared)));
-        when(corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                eq(TENANT_ID), eq(projectId), eq(CorpusScope.PROJECT_PRIVATE), any()))
-                .thenReturn(new PageImpl<>(List.of()));
+        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrue(
+                TENANT_ID, CorpusScope.TENANT_SHARED))
+                .thenReturn(List.of(shared));
+        when(corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrue(
+                TENANT_ID, projectId, CorpusScope.PROJECT_PRIVATE))
+                .thenReturn(List.of());
 
         CorpusBinding binding = new CorpusBinding(
                 TENANT_ID, projectId, boundCorpus.getId(), USER_ID);
@@ -437,12 +446,12 @@ class VectorSearchServiceTest {
         Corpus shared = new Corpus(TENANT_ID, null, null,
                 "Shared", null, CorpusScope.TENANT_SHARED);
 
-        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                eq(TENANT_ID), eq(CorpusScope.TENANT_SHARED), any()))
-                .thenReturn(new PageImpl<>(List.of(shared)));
-        when(corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                eq(TENANT_ID), eq(projectId), eq(CorpusScope.PROJECT_PRIVATE), any()))
-                .thenReturn(new PageImpl<>(List.of()));
+        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrue(
+                TENANT_ID, CorpusScope.TENANT_SHARED))
+                .thenReturn(List.of(shared));
+        when(corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrue(
+                TENANT_ID, projectId, CorpusScope.PROJECT_PRIVATE))
+                .thenReturn(List.of());
 
         // Binding points to an already-included shared corpus
         CorpusBinding binding = new CorpusBinding(
@@ -461,12 +470,12 @@ class VectorSearchServiceTest {
     void resolveAccessibleCorpusIds_projectScope_skipsDisabledBoundCorpus() {
         String projectId = "proj-1";
 
-        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                eq(TENANT_ID), eq(CorpusScope.TENANT_SHARED), any()))
-                .thenReturn(new PageImpl<>(List.of()));
-        when(corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                eq(TENANT_ID), eq(projectId), eq(CorpusScope.PROJECT_PRIVATE), any()))
-                .thenReturn(new PageImpl<>(List.of()));
+        when(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrue(
+                TENANT_ID, CorpusScope.TENANT_SHARED))
+                .thenReturn(List.of());
+        when(corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrue(
+                TENANT_ID, projectId, CorpusScope.PROJECT_PRIVATE))
+                .thenReturn(List.of());
 
         Corpus disabledCorpus = new Corpus(TENANT_ID, USER_ID, null,
                 "Disabled", null, CorpusScope.USER_PRIVATE);
@@ -483,6 +492,49 @@ class VectorSearchServiceTest {
                 TENANT_ID, USER_ID, projectId);
 
         assertThat(ids).isEmpty();
+    }
+
+    @Test
+    void searchWithMeta_returnsScopeComplete() {
+        float[] queryVec = {0.1f, 0.2f, 0.3f};
+        when(embeddingAdapterResolver.resolve(TENANT_ID))
+                .thenReturn(Optional.of(embeddingAdapter));
+        when(embeddingAdapter.encode("test query")).thenReturn(queryVec);
+
+        Corpus corpus = createCorpus();
+        when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
+                .thenReturn(Optional.of(corpus));
+        when(vectorIndex.findSimilar(any(), anyList(), any(), anyInt()))
+                .thenReturn(List.of(new VectorSearchResult(
+                        "c1", "f1", corpus.getId(), 0, "text", 0.9)));
+
+        VectorSearchResponse response = service.searchWithMeta(
+                TENANT_ID, USER_ID, null, "test query",
+                corpus.getId(), 10);
+
+        assertThat(response.scopeComplete()).isTrue();
+        assertThat(response.truncated()).isFalse();
+    }
+
+    @Test
+    void searchWithCorpusIds_skipsAuthorizationResolution() {
+        when(embeddingAdapterResolver.resolve(TENANT_ID))
+                .thenReturn(Optional.of(embeddingAdapter));
+        when(embeddingAdapter.encode("test query"))
+                .thenReturn(new float[]{0.1f, 0.2f, 0.3f});
+        when(embeddingAdapter.dimensions()).thenReturn(3);
+        when(vectorIndex.findSimilar(any(), anyList(), any(), anyInt()))
+                .thenReturn(List.of(new VectorSearchResult(
+                        "c1", "f1", "corpus-1", 0, "text", 0.9)));
+
+        VectorSearchResponse response = service.searchWithCorpusIds(
+                TENANT_ID, List.of("corpus-1"), "test query", 10);
+
+        assertThat(response.results()).hasSize(1);
+        assertThat(response.scopeComplete()).isTrue();
+        // No corpus resolution queries should have been made
+        verify(corpusRepository, never())
+                .findAllByTenantIdAndScopeAndEnabledTrue(any(), any());
     }
 
     private Corpus createCorpus() {

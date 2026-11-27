@@ -125,10 +125,12 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
             corpusNames.put(c.getId(), c.getName() != null ? c.getName() : c.getId());
         }
 
-        // Execute search across all in-scope corpora
-        List<VectorSearchResult> results = vectorSearchService.search(
-                context.tenantId(), context.userId(), context.projectId(),
-                query, null, properties.topCount());
+        // Execute search using already-resolved corpus IDs (avoids
+        // redundant authorization universe resolution)
+        List<String> corpusIds = corpora.stream().map(Corpus::getId).toList();
+        VectorSearchResponse searchResponse = vectorSearchService.searchWithCorpusIds(
+                context.tenantId(), corpusIds, query, properties.topCount());
+        List<VectorSearchResult> results = searchResponse.results();
 
         List<MessageEntry> messages = new ArrayList<>();
 

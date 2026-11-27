@@ -72,13 +72,13 @@ async function parseErrorBody(response: Response): Promise<ApiError> {
 	}
 }
 
-async function executeRequest<T>(
+async function executeRequestCore(
 	path: string,
 	options: RequestInit,
-	skipAuth = false,
-	isRetry = false,
+	skipAuth: boolean,
+	isRetry: boolean,
 	pinnedSessionSignal?: AbortSignal
-): Promise<T> {
+): Promise<Response> {
 	const url = `${BASE_URL}${path}`;
 	const headers: Record<string, string> = {
 		[CUSTOM_HEADER]: CUSTOM_VALUE,
@@ -119,7 +119,7 @@ async function executeRequest<T>(
 		}
 		const refreshed = await attemptRefresh();
 		if (refreshed && !sessionSignal?.aborted) {
-			return executeRequest<T>(path, options, false, true, pinnedSessionSignal);
+			return executeRequestCore(path, options, false, true, pinnedSessionSignal);
 		}
 		if (!sessionSignal?.aborted) {
 			onAuthFailure();
@@ -138,11 +138,40 @@ async function executeRequest<T>(
 		throw new HttpError(response.status, errorBody);
 	}
 
+	return response;
+}
+
+async function executeRequest<T>(
+	path: string,
+	options: RequestInit,
+	skipAuth = false,
+	isRetry = false,
+	pinnedSessionSignal?: AbortSignal
+): Promise<T> {
+	const response = await executeRequestCore(path, options, skipAuth, isRetry, pinnedSessionSignal);
 	if (response.status === 204 || response.status === 202) {
 		return undefined as T;
 	}
-
 	return response.json();
+}
+
+export interface ResponseWithHeaders<T> {
+	data: T;
+	headers: Headers;
+}
+
+async function executeRequestWithHeaders<T>(
+	path: string,
+	options: RequestInit,
+	skipAuth = false,
+	isRetry = false,
+	pinnedSessionSignal?: AbortSignal
+): Promise<ResponseWithHeaders<T>> {
+	const response = await executeRequestCore(path, options, skipAuth, isRetry, pinnedSessionSignal);
+	if (response.status === 204 || response.status === 202) {
+		return { data: undefined as T, headers: response.headers };
+	}
+	return { data: await response.json(), headers: response.headers };
 }
 
 function parseRetryAfter(value: string | null): number | null {
@@ -217,6 +246,48 @@ export async function attemptRefresh(): Promise<boolean> {
 	} finally {
 		refreshPromise = null;
 	}
+}
+
+async function executeWithRetryHeaders<T>(
+	path: string,
+	options: RequestInit,
+	skipAuth = false
+): Promise<ResponseWithHeaders<T>> {
+	const method = (options.method ?? 'GET').toUpperCase();
+	const isRead = method === 'GET' || method === 'HEAD';
+	const delays = isRead ? READ_RETRY_DELAYS : WRITE_RETRY_DELAYS;
+	const pinnedSessionSignal = skipAuth ? undefined : getSessionSignal();
+	let authRetried = false;
+
+	for (let attempt = 0; attempt <= delays.length; attempt++) {
+		try {
+			return await executeRequestWithHeaders<T>(
+				path,
+				options,
+				skipAuth,
+				authRetried,
+				pinnedSessionSignal
+			);
+		} catch (err) {
+			if (pinnedSessionSignal?.aborted) throw err;
+			if (err instanceof RateLimitError) throw err;
+			if (err instanceof HttpError && err.status === 401) {
+				authRetried = true;
+			}
+			if (
+				isRead &&
+				err instanceof HttpError &&
+				isRetryableStatus(err.status) &&
+				attempt < delays.length
+			) {
+				const jitter = Math.floor(Math.random() * 500);
+				await delay(delays[attempt] + jitter, pinnedSessionSignal);
+				continue;
+			}
+			throw err;
+		}
+	}
+	throw new Error('Unreachable');
 }
 
 function request<T>(
@@ -537,6 +608,9 @@ export async function fetchImageUrl(imageId: string): Promise<string> {
 export const api = {
 	get<T>(path: string, skipAuth = false): Promise<T> {
 		return executeWithRetry<T>(path, { method: 'GET' }, skipAuth);
+	},
+	getWithHeaders<T>(path: string, skipAuth = false): Promise<ResponseWithHeaders<T>> {
+		return executeWithRetryHeaders<T>(path, { method: 'GET' }, skipAuth);
 	},
 	post<T>(
 		path: string,

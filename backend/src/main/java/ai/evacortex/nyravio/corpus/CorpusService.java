@@ -56,6 +56,7 @@ public class CorpusService {
     private final VectorIndex vectorIndex;
     private final ProjectMemberRepository projectMemberRepository;
     private final ProjectAccessPolicy projectAccessPolicy;
+    private final CorpusAccessPolicy corpusAccessPolicy;
     private final AuditService auditService;
     private final AdvisoryLockService advisoryLockService;
     private final CorpusProperties corpusProperties;
@@ -69,6 +70,7 @@ public class CorpusService {
                          VectorIndex vectorIndex,
                          ProjectMemberRepository projectMemberRepository,
                          ProjectAccessPolicy projectAccessPolicy,
+                         CorpusAccessPolicy corpusAccessPolicy,
                          AuditService auditService,
                          AdvisoryLockService advisoryLockService,
                          CorpusProperties corpusProperties) {
@@ -81,6 +83,7 @@ public class CorpusService {
         this.vectorIndex = vectorIndex;
         this.projectMemberRepository = projectMemberRepository;
         this.projectAccessPolicy = projectAccessPolicy;
+        this.corpusAccessPolicy = corpusAccessPolicy;
         this.auditService = auditService;
         this.advisoryLockService = advisoryLockService;
         this.corpusProperties = corpusProperties;
@@ -331,7 +334,8 @@ public class CorpusService {
             throw new ConflictException(
                     "File is already assigned to another collection");
         }
-        long docCount = fileUploadRepository.countByCorpusIdAndTenantIdForUpdate(corpusId, tenantId);
+        advisoryLockService.acquireLock("corpus_doc", corpusId);
+        long docCount = fileUploadRepository.countByCorpusIdAndTenantId(corpusId, tenantId);
         if (docCount >= corpusProperties.maxDocumentsPerCorpus()) {
             throw new ConflictException(
                     "Document limit reached (" + corpusProperties.maxDocumentsPerCorpus()
@@ -442,9 +446,9 @@ public class CorpusService {
             throw new ForbiddenOperationException("Access denied to this collection");
         }
 
-        FileUpload file = fileUploadRepository.findById(fileId).orElse(null);
-        if (file == null || !tenantId.equals(file.getTenantId())
-                || !corpusId.equals(file.getCorpusId())) {
+        FileUpload file = fileUploadRepository.findByIdAndTenantId(fileId, tenantId)
+                .orElse(null);
+        if (file == null || !corpusId.equals(file.getCorpusId())) {
             throw new EntityNotFoundException("File", fileId);
         }
 
@@ -485,9 +489,16 @@ public class CorpusService {
             throw new ForbiddenOperationException("Access denied to this collection");
         }
 
-        FileUpload file = fileUploadRepository.findById(fileId).orElse(null);
-        if (file == null || !tenantId.equals(file.getTenantId())
-                || !corpusId.equals(file.getCorpusId())) {
+        FileUpload file = fileUploadRepository.findByIdAndTenantId(fileId, tenantId)
+                .orElse(null);
+        if (file == null) {
+            throw new EntityNotFoundException("File", fileId);
+        }
+        // Idempotent: already deleted — treat as success
+        if (file.getStatus() == FileUploadStatus.DELETED) {
+            return;
+        }
+        if (!corpusId.equals(file.getCorpusId())) {
             throw new EntityNotFoundException("File", fileId);
         }
 
@@ -641,24 +652,11 @@ public class CorpusService {
     }
 
     private boolean hasReadAccess(Corpus corpus, String userId, Role role) {
-        return switch (corpus.getScope()) {
-            case TENANT_SHARED -> true;
-            case USER_PRIVATE -> userId.equals(corpus.getOwnerId());
-            case PROJECT_PRIVATE -> {
-                boolean isAdmin = role == Role.ADMIN || role == Role.SYSTEM_ADMIN;
-                yield isAdmin || projectAccessPolicy.canAccess(
-                        corpus.getTenantId(), userId, corpus.getProjectId());
-            }
-        };
+        return corpusAccessPolicy.canRead(corpus, userId, role);
     }
 
     private boolean hasWriteAccess(Corpus corpus, String userId, Role role) {
-        return switch (corpus.getScope()) {
-            case TENANT_SHARED -> role == Role.ADMIN || role == Role.SYSTEM_ADMIN;
-            case USER_PRIVATE -> userId.equals(corpus.getOwnerId());
-            case PROJECT_PRIVATE -> projectAccessPolicy.canAccess(
-                    corpus.getTenantId(), userId, corpus.getProjectId());
-        };
+        return corpusAccessPolicy.canWrite(corpus, userId, role);
     }
 
     private static String sanitizeForLog(String value) {

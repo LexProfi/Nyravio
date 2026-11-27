@@ -110,7 +110,7 @@ class SearchKnowledgeToolHandlerTest {
                 eq("deployment process"), any(), anyInt()))
                 .thenReturn(new VectorSearchResponse(List.of(new VectorSearchResult(
                         "chunk-1", "file-1", "corpus-1", 0,
-                        "Deployment is done via CI/CD pipeline.", 0.85)), false, 5));
+                        "Deployment is done via CI/CD pipeline.", 0.85)), false, true, 5));
 
         var call = new AccumulatedToolCall(
                 0, "c1", "search_knowledge",
@@ -131,7 +131,7 @@ class SearchKnowledgeToolHandlerTest {
         when(vectorSearchService.searchWithMeta(
                 eq("tenant"), eq("user"), isNull(),
                 eq("obscure topic"), any(), anyInt()))
-                .thenReturn(new VectorSearchResponse(List.of(), false, 5));
+                .thenReturn(new VectorSearchResponse(List.of(), false, true, 5));
 
         var call = new AccumulatedToolCall(
                 0, "c1", "search_knowledge",
@@ -167,7 +167,7 @@ class SearchKnowledgeToolHandlerTest {
                 eq("tenant"), eq("user"), isNull(),
                 eq("test"), eq("corpus-42"), anyInt()))
                 .thenReturn(new VectorSearchResponse(List.of(new VectorSearchResult(
-                        "c1", "f1", "corpus-42", 0, "Result text", 0.9)), false, 5));
+                        "c1", "f1", "corpus-42", 0, "Result text", 0.9)), false, true, 5));
 
         var call = new AccumulatedToolCall(
                 0, "c1", "search_knowledge",
@@ -204,7 +204,7 @@ class SearchKnowledgeToolHandlerTest {
                 eq("tenant"), eq("user"), eq("proj-1"),
                 eq("test query"), isNull(), anyInt()))
                 .thenReturn(new VectorSearchResponse(List.of(new VectorSearchResult(
-                        "c1", "f1", "corpus-1", 0, "Content", 0.9)), false, 5));
+                        "c1", "f1", "corpus-1", 0, "Content", 0.9)), false, true, 5));
 
         var call = new AccumulatedToolCall(
                 0, "c1", "search_knowledge",
@@ -225,7 +225,7 @@ class SearchKnowledgeToolHandlerTest {
         when(vectorSearchService.searchWithMeta(
                 eq("tenant"), eq("user"), isNull(),
                 eq("test"), isNull(), anyInt()))
-                .thenReturn(new VectorSearchResponse(List.of(), false, 5));
+                .thenReturn(new VectorSearchResponse(List.of(), false, true, 5));
 
         var call = new AccumulatedToolCall(
                 0, "c1", "search_knowledge",
@@ -267,7 +267,7 @@ class SearchKnowledgeToolHandlerTest {
         when(vectorSearchService.searchWithMeta(
                 eq("tenant"), eq("user"), isNull(),
                 eq("test"), isNull(), anyInt()))
-                .thenReturn(new VectorSearchResponse(List.of(), false, 5));
+                .thenReturn(new VectorSearchResponse(List.of(), false, true, 5));
 
         var call = new AccumulatedToolCall(
                 0, "c1", "search_knowledge",
@@ -287,7 +287,7 @@ class SearchKnowledgeToolHandlerTest {
                 eq("test"), isNull(), anyInt()))
                 .thenReturn(new VectorSearchResponse(List.of(new VectorSearchResult(
                         "c1", "f1", "corpus-1", 0, "Answer text", 0.9,
-                        "Company KB", "guide.pdf")), false, 5));
+                        "Company KB", "guide.pdf")), false, true, 5));
 
         var call = new AccumulatedToolCall(
                 0, "c1", "search_knowledge",

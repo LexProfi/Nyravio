@@ -208,7 +208,7 @@ class ExtractStage {
                 return;
             }
 
-            fileUploadRepository.markIngestionFailedIfNotDone(job.getFileId());
+            fileUploadRepository.markIngestionFailedIfNotDone(job.getFileId(), job.getTenantId());
         });
 
         log.warn("Parse job failed: jobId={}, fileId={}, reason={}",

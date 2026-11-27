@@ -397,16 +397,18 @@ class FolderServiceTest {
             when(folderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
             when(memberRepository.save(any(FolderMember.class)))
                     .thenAnswer(inv -> inv.getArgument(0));
+            // First call returns empty (no existing members) during sync.
+            // Second call returns the saved member during serialization.
             FolderMember member = new FolderMember(
                     folder.getId(), "c1", "conversation", TENANT, OWNER);
-            when(memberRepository.findAllByFolderIdOrderByAddedAtAsc(folder.getId()))
+            when(memberRepository.findAllByFolderIdOrderByPositionAscAddedAtAsc(folder.getId()))
+                    .thenReturn(List.of())
                     .thenReturn(List.of(member));
 
             String items = "[{\"type\":\"conversation\",\"id\":\"c1\"}]";
             Folder result = service.updateFolder(folder.getId(), TENANT, OWNER,
                     null, null, false, null, null, items, null, null);
 
-            verify(memberRepository).deleteAllByFolderId(folder.getId());
             verify(memberRepository).deleteByItemIdAndTenantIdAndOwnerId("c1", TENANT, OWNER);
             verify(memberRepository).save(any(FolderMember.class));
             assertThat(result.getItems()).contains("c1");
@@ -538,7 +540,7 @@ class FolderServiceTest {
                     .thenAnswer(inv -> inv.getArgument(0));
             FolderMember saved = new FolderMember(
                     folder.getId(), "c1", "conversation", TENANT, OWNER);
-            when(memberRepository.findAllByFolderIdOrderByAddedAtAsc(folder.getId()))
+            when(memberRepository.findAllByFolderIdOrderByPositionAscAddedAtAsc(folder.getId()))
                     .thenReturn(List.of(saved));
 
             Folder result = service.addItem(
@@ -559,7 +561,7 @@ class FolderServiceTest {
             when(memberRepository.deleteByItemIdAndTenantIdAndOwnerId("c1", TENANT, OWNER)).thenReturn(1);
             when(memberRepository.save(any(FolderMember.class)))
                     .thenAnswer(inv -> inv.getArgument(0));
-            when(memberRepository.findAllByFolderIdOrderByAddedAtAsc(target.getId()))
+            when(memberRepository.findAllByFolderIdOrderByPositionAscAddedAtAsc(target.getId()))
                     .thenReturn(List.of());
 
             service.addItem(target.getId(), TENANT, OWNER, "conversation", "c1");
@@ -576,7 +578,7 @@ class FolderServiceTest {
                     folder.getId(), "c1", "conversation", TENANT, OWNER);
             when(memberRepository.findByFolderIdAndItemId(folder.getId(), "c1"))
                     .thenReturn(Optional.of(existing));
-            when(memberRepository.findAllByFolderIdOrderByAddedAtAsc(folder.getId()))
+            when(memberRepository.findAllByFolderIdOrderByPositionAscAddedAtAsc(folder.getId()))
                     .thenReturn(List.of(existing));
 
             Folder result = service.addItem(
@@ -626,7 +628,7 @@ class FolderServiceTest {
                     folder.getId(), "c1", "conversation")).thenReturn(1);
             FolderMember remaining = new FolderMember(
                     folder.getId(), "f1", "file", TENANT, OWNER);
-            when(memberRepository.findAllByFolderIdOrderByAddedAtAsc(folder.getId()))
+            when(memberRepository.findAllByFolderIdOrderByPositionAscAddedAtAsc(folder.getId()))
                     .thenReturn(List.of(remaining));
 
             service.removeItem(folder.getId(), TENANT, OWNER, "conversation", "c1");
@@ -790,8 +792,27 @@ class FolderServiceTest {
         }
 
         @Test
-        void parseInvalidJsonReturnsEmpty() {
-            assertThat(service.parseItems("{invalid")).isEmpty();
+        void parseInvalidJsonThrows() {
+            assertThatThrownBy(() -> service.parseItems("{invalid"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Invalid folder items JSON");
+        }
+
+        @Test
+        void parseItemWithEmptyIdThrows() {
+            assertThatThrownBy(() ->
+                    service.parseItems("[{\"type\":\"conversation\",\"id\":\"\"}]"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("ID must not be empty");
+        }
+
+        @Test
+        void parseItemWithDuplicateIdThrows() {
+            String json = "[{\"type\":\"conversation\",\"id\":\"c1\"},"
+                    + "{\"type\":\"conversation\",\"id\":\"c1\"}]";
+            assertThatThrownBy(() -> service.parseItems(json))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Duplicate");
         }
 
         @Test

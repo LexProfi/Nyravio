@@ -29,6 +29,8 @@ import org.springframework.data.repository.query.Param;
 
 public interface FileUploadRepository extends JpaRepository<FileUpload, String> {
 
+    Optional<FileUpload> findByIdAndTenantId(String id, String tenantId);
+
     Optional<FileUpload> findByIdAndTenantIdAndOwnerIdAndStatus(
             String id, String tenantId, String ownerId, FileUploadStatus status);
 
@@ -94,13 +96,17 @@ public interface FileUploadRepository extends JpaRepository<FileUpload, String> 
 
     /**
      * Atomically mark a file as ingestion-failed. Guards against overwriting
-     * an INDEXED status that was set concurrently by a successful pipeline.
+     * an INDEXED status that was set concurrently by a successful pipeline,
+     * and against mutating logically-deleted files.
      */
     @Modifying
     @Query("UPDATE FileUpload f SET f.ingestionStatus = 'FAILED' "
-            + "WHERE f.id = :id AND f.ingestionStatus NOT IN "
+            + "WHERE f.id = :id AND f.tenantId = :tenantId "
+            + "AND f.status <> ai.evacortex.nyravio.upload.FileUploadStatus.DELETED "
+            + "AND f.ingestionStatus NOT IN "
             + "('INDEXED', 'FAILED')")
-    int markIngestionFailedIfNotDone(@Param("id") String id);
+    int markIngestionFailedIfNotDone(@Param("id") String id,
+                                      @Param("tenantId") String tenantId);
 
     @Modifying
     @Query("UPDATE FileUpload f SET f.ingestionStatus = 'UPLOADED' "

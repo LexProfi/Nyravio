@@ -27,6 +27,21 @@ import org.springframework.data.repository.query.Param;
 
 public interface ModelRepository extends JpaRepository<RegisteredModel, String> {
 
+    /**
+     * DB-side visibility predicate for non-admin users. Excludes OPERATOR_ONLY,
+     * restricts PRIVATE to owner, and restricts GROUP_RESTRICTED to owner or
+     * users whose group membership intersects the model's access_group_ids JSON array.
+     */
+    String VISIBLE = "m.visibility <> ai.evacortex.nyravio.model.ModelVisibility.OPERATOR_ONLY "
+            + "AND (m.visibility <> ai.evacortex.nyravio.model.ModelVisibility.PRIVATE "
+            + "OR m.ownerId = :userId) "
+            + "AND (m.visibility <> ai.evacortex.nyravio.model.ModelVisibility.GROUP_RESTRICTED "
+            + "OR m.ownerId = :userId "
+            + "OR EXISTS (SELECT gm FROM GroupMember gm "
+            + "JOIN Group g ON g.id = gm.groupId "
+            + "WHERE gm.userId = :userId AND g.tenantId = :tenantId "
+            + "AND m.accessGroupIds LIKE CONCAT('%\"', gm.groupId, '\"%')))";
+
     Optional<RegisteredModel> findByIdAndTenantId(String id, String tenantId);
 
     List<RegisteredModel> findAllByTenantIdAndDeletedFalse(String tenantId, Pageable pageable);
@@ -51,13 +66,41 @@ public interface ModelRepository extends JpaRepository<RegisteredModel, String> 
             @Param("afterId") String afterId,
             Pageable pageable);
 
+    @Query("SELECT m FROM RegisteredModel m "
+            + "WHERE m.tenantId = :tenantId AND m.deleted = false AND " + VISIBLE + " "
+            + "ORDER BY m.createdAt ASC, m.id ASC")
+    List<RegisteredModel> findVisiblePage(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            Pageable pageable);
+
+    @Query("SELECT m FROM RegisteredModel m "
+            + "WHERE m.tenantId = :tenantId AND m.deleted = false "
+            + "AND (m.createdAt > :afterCreatedAt "
+            + "OR (m.createdAt = :afterCreatedAt AND m.id > :afterId)) "
+            + "AND " + VISIBLE + " "
+            + "ORDER BY m.createdAt ASC, m.id ASC")
+    List<RegisteredModel> findVisiblePageAfterCursor(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("afterCreatedAt") Instant afterCreatedAt,
+            @Param("afterId") String afterId,
+            Pageable pageable);
+
+    @Query("SELECT m FROM RegisteredModel m "
+            + "WHERE m.tenantId = :tenantId AND m.baseModelId = :baseModelId "
+            + "AND m.deleted = false AND " + VISIBLE + " "
+            + "ORDER BY m.createdAt ASC, m.id ASC")
+    List<RegisteredModel> findVisibleByBaseModelId(
+            @Param("tenantId") String tenantId,
+            @Param("baseModelId") String baseModelId,
+            @Param("userId") String userId,
+            Pageable pageable);
+
     boolean existsByTenantIdAndDisplayNameAndDeletedFalse(String tenantId, String displayName);
 
     Optional<RegisteredModel> findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
             String tenantId, String baseModelId);
-
-    List<RegisteredModel> findAllByTenantIdAndBaseModelIdAndDeletedFalse(
-            String tenantId, String baseModelId, Pageable pageable);
 
     @Modifying(clearAutomatically = true)
     @Query("UPDATE RegisteredModel m SET m.defaultModel = false "

@@ -19,11 +19,22 @@ import java.util.List;
 /**
  * Wraps vector search results with metadata about result completeness.
  *
- * @param results    the search results (ranked by similarity)
- * @param truncated  true if more results were available but excluded by the cap
- * @param requestedMax the effective result cap that was applied
+ * <p>Distinguishes two independent completeness dimensions:
+ * <ul>
+ *   <li>{@code truncated} — the vector search itself had more candidates
+ *       than the requested cap (retrieval candidate budget).</li>
+ *   <li>{@code scopeComplete} — the full authorization universe was
+ *       searched. When false, some authorized corpora were excluded
+ *       (e.g., due to an operational budget or safety cap).</li>
+ * </ul>
+ *
+ * @param results       the search results (ranked by similarity)
+ * @param truncated     true if more results were available but excluded by the cap
+ * @param scopeComplete true if all authorized corpora were included in the search
+ * @param requestedMax  the effective result cap that was applied
  */
 public record VectorSearchResponse(
         List<VectorSearchResult> results,
         boolean truncated,
+        boolean scopeComplete,
         int requestedMax) {}

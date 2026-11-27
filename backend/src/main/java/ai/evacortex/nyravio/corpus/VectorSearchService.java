@@ -34,7 +34,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -45,6 +44,9 @@ import org.springframework.transaction.annotation.Transactional;
  * set of accessible corpus IDs based on scope rules, and delegates
  * similarity search to the active {@link VectorIndex} implementation
  * (pgvector on PostgreSQL, JVector in embedded mode).
+ *
+ * <p>Authorization universe resolution uses unpaginated queries to
+ * guarantee completeness — no authorized corpus is silently excluded.
  */
 @Service
 public class VectorSearchService {
@@ -67,6 +69,7 @@ public class VectorSearchService {
     private final CorpusRepository corpusRepository;
     private final CorpusBindingRepository corpusBindingRepository;
     private final ProjectAccessPolicy projectAccessPolicy;
+    private final CorpusAccessPolicy corpusAccessPolicy;
     private final FileUploadRepository fileUploadRepository;
     private final KnowledgeRetrievalProperties retrievalProperties;
 
@@ -75,6 +78,7 @@ public class VectorSearchService {
                                CorpusRepository corpusRepository,
                                CorpusBindingRepository corpusBindingRepository,
                                ProjectAccessPolicy projectAccessPolicy,
+                               CorpusAccessPolicy corpusAccessPolicy,
                                FileUploadRepository fileUploadRepository,
                                KnowledgeRetrievalProperties retrievalProperties) {
         this.embeddingAdapterResolver = embeddingAdapterResolver;
@@ -82,6 +86,7 @@ public class VectorSearchService {
         this.corpusRepository = corpusRepository;
         this.corpusBindingRepository = corpusBindingRepository;
         this.projectAccessPolicy = projectAccessPolicy;
+        this.corpusAccessPolicy = corpusAccessPolicy;
         this.fileUploadRepository = fileUploadRepository;
         this.retrievalProperties = retrievalProperties;
     }
@@ -95,13 +100,6 @@ public class VectorSearchService {
 
     /**
      * Search for chunks similar to the query text (global scope).
-     *
-     * @param tenantId    the tenant
-     * @param userId      the requesting user (for scope filtering)
-     * @param query       the natural language query
-     * @param corpusId    optional — restrict to a single corpus
-     * @param maxResults  maximum number of results (capped at 50)
-     * @return ranked search results, or empty if embedding is not configured
      */
     public List<VectorSearchResult> search(String tenantId, String userId,
                                            String query, String corpusId,
@@ -111,19 +109,6 @@ public class VectorSearchService {
 
     /**
      * Search for chunks similar to the query text with scope awareness.
-     *
-     * <p>When {@code projectId} is non-null, project scope rules apply:
-     * tenant-shared + project-private, user-private excluded.
-     * When {@code projectId} is null, global scope:
-     * tenant-shared + user-private.
-     *
-     * @param tenantId    the tenant
-     * @param userId      the requesting user (for scope filtering)
-     * @param projectId   optional project context (changes scope rules)
-     * @param query       the natural language query
-     * @param corpusId    optional — restrict to a single corpus
-     * @param maxResults  maximum number of results (capped at 50)
-     * @return ranked search results, or empty if embedding is not configured
      */
     public List<VectorSearchResult> search(String tenantId, String userId,
                                            String projectId, String query,
@@ -135,7 +120,8 @@ public class VectorSearchService {
     public VectorSearchResponse searchWithMeta(String tenantId, String userId,
                                                 String projectId, String query,
                                                 String corpusId, int maxResults) {
-        VectorSearchResponse empty = new VectorSearchResponse(List.of(), false, 0);
+        VectorSearchResponse empty = new VectorSearchResponse(
+                List.of(), false, true, 0);
         if (projectId != null && !projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
             return empty;
         }
@@ -150,7 +136,7 @@ public class VectorSearchService {
             Corpus corpus = corpusRepository.findByIdAndTenantId(corpusId, tenantId)
                     .orElse(null);
             if (corpus == null || !corpus.isEnabled()
-                    || !hasSearchAccess(corpus, userId, projectId)) {
+                    || !corpusAccessPolicy.canSearchInScope(corpus, userId, projectId)) {
                 return empty;
             }
             corpusIds = List.of(corpusId);
@@ -161,6 +147,35 @@ public class VectorSearchService {
         if (corpusIds.isEmpty()) {
             return empty;
         }
+
+        return executeVectorSearch(tenantId, corpusIds, query, maxResults, adapterOpt.get());
+    }
+
+    /**
+     * Search with pre-resolved corpus IDs — avoids redundant authorization
+     * resolution when the caller has already determined the corpus universe.
+     */
+    public VectorSearchResponse searchWithCorpusIds(String tenantId,
+                                                     List<String> corpusIds,
+                                                     String query, int maxResults) {
+        VectorSearchResponse empty = new VectorSearchResponse(
+                List.of(), false, true, 0);
+        if (corpusIds.isEmpty()) {
+            return empty;
+        }
+        Optional<EmbeddingAdapter> adapterOpt = embeddingAdapterResolver.resolve(tenantId);
+        if (adapterOpt.isEmpty()) {
+            return empty;
+        }
+        return executeVectorSearch(tenantId, corpusIds, query, maxResults, adapterOpt.get());
+    }
+
+    private VectorSearchResponse executeVectorSearch(String tenantId,
+                                                      List<String> corpusIds,
+                                                      String query, int maxResults,
+                                                      EmbeddingAdapter adapter) {
+        VectorSearchResponse empty = new VectorSearchResponse(
+                List.of(), false, true, 0);
 
         int effectiveMax = Math.min(Math.max(1, maxResults), MAX_RESULTS_CAP);
         double minRelevance = retrievalProperties.minRelevance();
@@ -175,7 +190,6 @@ public class VectorSearchService {
                 return List.of();
             }
             try {
-                EmbeddingAdapter adapter = adapterOpt.get();
                 float[] queryVector = adapter.encode(query);
                 int expected = adapter.dimensions();
                 if (queryVector.length != expected) {
@@ -198,7 +212,7 @@ public class VectorSearchService {
                     .toList();
 
             return new VectorSearchResponse(
-                    enrichWithNames(filtered), truncated, effectiveMax);
+                    enrichWithNames(filtered), truncated, true, effectiveMax);
         } catch (TimeoutException e) {
             pending.cancel(true);
             log.warn("Vector search timed out after {}s for tenant={}",
@@ -213,15 +227,6 @@ public class VectorSearchService {
             log.warn("Vector search failed: {}", e.getMessage());
             return empty;
         }
-    }
-
-    private boolean hasSearchAccess(Corpus corpus, String userId, String projectId) {
-        return switch (corpus.getScope()) {
-            case TENANT_SHARED -> true;
-            case USER_PRIVATE -> userId != null && userId.equals(corpus.getOwnerId());
-            case PROJECT_PRIVATE -> projectId != null
-                    && projectId.equals(corpus.getProjectId());
-        };
     }
 
     private List<VectorSearchResult> enrichWithNames(List<VectorSearchResult> results) {
@@ -251,9 +256,9 @@ public class VectorSearchService {
     }
 
     /**
-     * Resolve the corpora accessible to the user in the given scope.
-     * Returns full Corpus entities (needed for attribution and
-     * knowledge-sources instruction).
+     * Resolve the complete authorization universe — all corpora the user
+     * is authorized to search in the given scope. Uses unpaginated queries
+     * to guarantee no authorized corpus is silently excluded.
      *
      * <p>Global scope (projectId=null):
      * tenant-shared (enabled) + user-private (enabled).
@@ -273,17 +278,17 @@ public class VectorSearchService {
         List<Corpus> corpora = new ArrayList<>();
 
         // Tenant-shared corpora (enabled) — always included
-        addCorporaWithTruncationWarning(
-                corpusRepository.findAllByTenantIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                        tenantId, CorpusScope.TENANT_SHARED, PageRequest.of(0, retrievalProperties.maxAccessibleCorpora())),
-                ids, corpora, tenantId, "TENANT_SHARED");
+        for (Corpus c : corpusRepository.findAllByTenantIdAndScopeAndEnabledTrue(
+                tenantId, CorpusScope.TENANT_SHARED)) {
+            if (ids.add(c.getId())) corpora.add(c);
+        }
 
         if (projectId != null) {
             // Project scope: project-private, EXCLUDE user-private
-            addCorporaWithTruncationWarning(
-                    corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                            tenantId, projectId, CorpusScope.PROJECT_PRIVATE, PageRequest.of(0, retrievalProperties.maxAccessibleCorpora())),
-                    ids, corpora, tenantId, "PROJECT_PRIVATE");
+            for (Corpus c : corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrue(
+                    tenantId, projectId, CorpusScope.PROJECT_PRIVATE)) {
+                if (ids.add(c.getId())) corpora.add(c);
+            }
 
             // Cross-scope bindings: batch-load to avoid N+1
             List<CorpusBinding> bindings = corpusBindingRepository.findAllByProjectIdAndTenantId(
@@ -298,7 +303,6 @@ public class VectorSearchService {
                         .findAllById(bindingCorpusIds).stream()
                         .filter(c -> c.getTenantId().equals(tenantId))
                         .collect(Collectors.toMap(Corpus::getId, c -> c, (a, b) -> a));
-                // Build binding-creator lookup for access policy checks
                 Map<String, String> creatorByCorpusId = bindings.stream()
                         .collect(Collectors.toMap(CorpusBinding::getCorpusId,
                                 CorpusBinding::getCreatedBy, (a, b) -> a));
@@ -319,25 +323,13 @@ public class VectorSearchService {
             }
         } else if (userId != null) {
             // Global scope: user-private
-            addCorporaWithTruncationWarning(
-                    corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrueOrderByCreatedAtDesc(
-                            tenantId, userId, CorpusScope.USER_PRIVATE, PageRequest.of(0, retrievalProperties.maxAccessibleCorpora())),
-                    ids, corpora, tenantId, "USER_PRIVATE");
+            for (Corpus c : corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrue(
+                    tenantId, userId, CorpusScope.USER_PRIVATE)) {
+                if (ids.add(c.getId())) corpora.add(c);
+            }
         }
 
         return corpora;
-    }
-
-    private void addCorporaWithTruncationWarning(org.springframework.data.domain.Page<Corpus> page,
-                                                   Set<String> ids,
-                                                   List<Corpus> corpora,
-                                                   String tenantId,
-                                                   String scope) {
-        page.forEach(c -> { if (ids.add(c.getId())) corpora.add(c); });
-        if (page.getNumberOfElements() >= retrievalProperties.maxAccessibleCorpora()) {
-            log.warn("Corpus limit reached ({}) for tenant={} scope={}; some corpora excluded from search",
-                    retrievalProperties.maxAccessibleCorpora(), tenantId, scope);
-        }
     }
 
     List<String> resolveAccessibleCorpusIds(String tenantId, String userId,

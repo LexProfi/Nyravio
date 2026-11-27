@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.folder;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -23,7 +24,11 @@ import org.springframework.data.repository.query.Param;
 
 public interface FolderMemberRepository extends JpaRepository<FolderMember, Long> {
 
-    List<FolderMember> findAllByFolderIdOrderByAddedAtAsc(String folderId);
+    List<FolderMember> findAllByFolderIdOrderByPositionAscAddedAtAsc(String folderId);
+
+    /** Batch fetch for all folders in one query — eliminates N+1. */
+    List<FolderMember> findAllByFolderIdInOrderByFolderIdAscPositionAscAddedAtAsc(
+            Collection<String> folderIds);
 
     Optional<FolderMember> findByFolderIdAndItemId(String folderId, String itemId);
 

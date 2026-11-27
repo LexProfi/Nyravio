@@ -39,24 +39,25 @@ public class ModelService {
     private final ModelRepository modelRepository;
     private final GroupMemberRepository groupMemberRepository;
     private final AuditService auditService;
+    private final int maxModelsPerTenant;
 
     public ModelService(ModelRepository modelRepository,
                         GroupMemberRepository groupMemberRepository,
-                        AuditService auditService) {
+                        AuditService auditService,
+                        ModelProperties modelProperties) {
         this.modelRepository = modelRepository;
         this.groupMemberRepository = groupMemberRepository;
         this.auditService = auditService;
+        this.maxModelsPerTenant = modelProperties.maxModelsPerTenant();
     }
-
-    private static final int MAX_MODELS_PER_TENANT = 500;
 
     @Transactional
     public RegisteredModel createModel(String tenantId, String ownerId,
                                        CreateModelRequest request) {
         long count = modelRepository.countForUpdateByTenantId(tenantId);
-        if (count >= MAX_MODELS_PER_TENANT) {
+        if (count >= maxModelsPerTenant) {
             throw new ConflictException(
-                    "Model limit reached (" + MAX_MODELS_PER_TENANT + " per tenant)");
+                    "Model limit reached (" + maxModelsPerTenant + " per tenant)");
         }
 
         if (modelRepository.existsByTenantIdAndDisplayNameAndDeletedFalse(
@@ -100,9 +101,11 @@ public class ModelService {
         return saved;
     }
 
+    private static final int MAX_LIST_PAGE_SIZE = 500;
+
     @Transactional(readOnly = true)
     public List<RegisteredModel> listModels(String tenantId, String userId, Role role) {
-        return listModelsPaginated(tenantId, userId, role, null, MAX_MODELS_PER_TENANT)
+        return listModelsPaginated(tenantId, userId, role, null, MAX_LIST_PAGE_SIZE)
                 .content();
     }
 
@@ -110,36 +113,36 @@ public class ModelService {
     public ModelPage listModelsPaginated(String tenantId, String userId, Role role,
                                           String afterCursor, int pageSize) {
         int querySize = pageSize + 1;
+        boolean isAdmin = role == Role.ADMIN || role == Role.SYSTEM_ADMIN;
 
         List<RegisteredModel> raw;
         if (afterCursor != null) {
             RegisteredModel cursor = modelRepository.findByIdAndTenantId(afterCursor, tenantId)
                     .orElseThrow(ModelNotFoundException::new);
-            raw = modelRepository.findPageAfterCursor(
-                    tenantId, cursor.getCreatedAt(), cursor.getId(),
-                    PageRequest.of(0, querySize));
+            if (isAdmin) {
+                raw = modelRepository.findPageAfterCursor(
+                        tenantId, cursor.getCreatedAt(), cursor.getId(),
+                        PageRequest.of(0, querySize));
+            } else {
+                raw = modelRepository.findVisiblePageAfterCursor(
+                        tenantId, userId, cursor.getCreatedAt(), cursor.getId(),
+                        PageRequest.of(0, querySize));
+            }
         } else {
-            raw = modelRepository.findAllByTenantIdAndDeletedFalse(
-                    tenantId, PageRequest.of(0, querySize,
-                            Sort.by("createdAt", "id")));
+            if (isAdmin) {
+                raw = modelRepository.findAllByTenantIdAndDeletedFalse(
+                        tenantId, PageRequest.of(0, querySize,
+                                Sort.by("createdAt", "id")));
+            } else {
+                raw = modelRepository.findVisiblePage(
+                        tenantId, userId, PageRequest.of(0, querySize));
+            }
         }
 
         boolean hasMore = raw.size() > pageSize;
         List<RegisteredModel> page = hasMore ? raw.subList(0, pageSize) : raw;
-
-        List<RegisteredModel> visible;
-        if (role == Role.ADMIN || role == Role.SYSTEM_ADMIN) {
-            visible = page;
-        } else {
-            List<String> userGroupIds = groupMemberRepository
-                    .findGroupIdsByUserIdAndTenantId(userId, tenantId);
-            visible = page.stream()
-                    .filter(m -> isVisible(m, userId, userGroupIds))
-                    .toList();
-        }
-
         String nextCursorId = hasMore ? page.getLast().getId() : null;
-        return new ModelPage(visible, nextCursorId, hasMore);
+        return new ModelPage(page, nextCursorId, hasMore);
     }
 
     @Transactional(readOnly = true)
@@ -298,6 +301,12 @@ public class ModelService {
             throw new ModelNotFoundException();
         }
 
+        long count = modelRepository.countForUpdateByTenantId(tenantId);
+        if (count >= maxModelsPerTenant) {
+            throw new ConflictException(
+                    "Model limit reached (" + maxModelsPerTenant + " per tenant)");
+        }
+
         if (modelRepository.existsByTenantIdAndDisplayNameAndDeletedFalse(
                 tenantId, model.getDisplayName())) {
             throw new ConflictException(
@@ -349,27 +358,24 @@ public class ModelService {
     }
 
     /**
-     * Finds a visible model by its {@code baseModelId}. Only loads the
-     * (small) set of registrations sharing that base, not the full catalogue.
+     * Finds a visible model by its {@code baseModelId} using DB-side eligibility
+     * predicates with deterministic ranking (createdAt ASC, id ASC), LIMIT 1.
      */
     @Transactional(readOnly = true)
     public RegisteredModel getModelByBaseModelId(String tenantId, String baseModelId,
                                                   String userId, Role role) {
-        List<RegisteredModel> candidates = modelRepository
-                .findAllByTenantIdAndBaseModelIdAndDeletedFalse(
-                        tenantId, baseModelId, PageRequest.of(0, 50));
-        if (candidates.isEmpty()) {
+        if (role == Role.ADMIN || role == Role.SYSTEM_ADMIN) {
+            return modelRepository
+                    .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
+                            tenantId, baseModelId)
+                    .orElseThrow(ModelNotFoundException::new);
+        }
+        List<RegisteredModel> visible = modelRepository.findVisibleByBaseModelId(
+                tenantId, baseModelId, userId, PageRequest.of(0, 1));
+        if (visible.isEmpty()) {
             throw new ModelNotFoundException();
         }
-        if (role == Role.ADMIN || role == Role.SYSTEM_ADMIN) {
-            return candidates.getFirst();
-        }
-        List<String> userGroupIds = groupMemberRepository
-                .findGroupIdsByUserIdAndTenantId(userId, tenantId);
-        return candidates.stream()
-                .filter(m -> isVisible(m, userId, userGroupIds))
-                .findFirst()
-                .orElseThrow(ModelNotFoundException::new);
+        return visible.getFirst();
     }
 
     private boolean isVisible(RegisteredModel model, String userId,

@@ -122,7 +122,7 @@ class ExtractStageTest {
                 .thenAnswer(inv -> inv.getArgument(0));
         when(parseJobRepository.failIfGeneration(any(), anyInt(), any(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.markIngestionFailedIfNotDone(any()))
+        when(fileUploadRepository.markIngestionFailedIfNotDone(any(), any()))
                 .thenReturn(1);
 
         stage.processBatch();
@@ -148,7 +148,7 @@ class ExtractStageTest {
                 .thenAnswer(inv -> inv.getArgument(0));
         when(parseJobRepository.failIfGeneration(any(), anyInt(), any(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.markIngestionFailedIfNotDone(any()))
+        when(fileUploadRepository.markIngestionFailedIfNotDone(any(), any()))
                 .thenReturn(1);
 
         stage.processBatch();
@@ -175,7 +175,7 @@ class ExtractStageTest {
                 .thenAnswer(inv -> inv.getArgument(0));
         when(parseJobRepository.failIfGeneration(any(), anyInt(), any(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.markIngestionFailedIfNotDone(any()))
+        when(fileUploadRepository.markIngestionFailedIfNotDone(any(), any()))
                 .thenReturn(1);
 
         stage.processBatch();
@@ -237,7 +237,7 @@ class ExtractStageTest {
                 .thenAnswer(inv -> inv.getArgument(0));
         when(parseJobRepository.failIfGeneration(any(), anyInt(), any(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.markIngestionFailedIfNotDone(any()))
+        when(fileUploadRepository.markIngestionFailedIfNotDone(any(), any()))
                 .thenReturn(1);
 
         stage.processBatch();

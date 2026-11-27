@@ -52,6 +52,9 @@ public class FolderMember {
     @Column(name = "owner_id", nullable = false, length = 255)
     private String ownerId;
 
+    @Column(nullable = false)
+    private int position;
+
     @NotNull
     @Column(name = "added_at", nullable = false)
     private Instant addedAt;
@@ -80,5 +83,7 @@ public class FolderMember {
     public String getItemType() { return itemType; }
     public String getTenantId() { return tenantId; }
     public String getOwnerId() { return ownerId; }
+    public int getPosition() { return position; }
+    public void setPosition(int position) { this.position = position; }
     public Instant getAddedAt() { return addedAt; }
 }

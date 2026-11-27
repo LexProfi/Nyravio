@@ -19,7 +19,9 @@ import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
 import ai.evacortex.nyravio.embedding.EmbeddingProperties;
 import ai.evacortex.nyravio.embedding.VectorSerializer;
+import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
+import ai.evacortex.nyravio.upload.FileUploadStatus;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -179,6 +181,18 @@ class IngestStage {
                 return;
             }
 
+            // Late execution fence: verify the file is still alive and bound
+            // to the same corpus/tenant before writing chunks.
+            FileUpload liveFile = fileUploadRepository.findById(job.getFileId()).orElse(null);
+            if (liveFile == null
+                    || liveFile.getStatus() == FileUploadStatus.DELETED
+                    || !job.getCorpusId().equals(liveFile.getCorpusId())
+                    || !job.getTenantId().equals(liveFile.getTenantId())) {
+                log.warn("Ingest aborted — file deleted or reassigned: fileId={}, corpusId={}",
+                        job.getFileId(), job.getCorpusId());
+                return;
+            }
+
             vectorIndex.afterFileChunksDeleted(job.getFileId());
             documentChunkRepository.deleteAllByFileId(job.getFileId(), job.getTenantId());
 
@@ -310,7 +324,7 @@ class IngestStage {
                 return;
             }
 
-            fileUploadRepository.markIngestionFailedIfNotDone(job.getFileId());
+            fileUploadRepository.markIngestionFailedIfNotDone(job.getFileId(), job.getTenantId());
         });
 
         log.warn("Ingest job failed: jobId={}, fileId={}, reason={}",

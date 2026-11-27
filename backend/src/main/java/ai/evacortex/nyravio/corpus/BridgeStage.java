@@ -65,7 +65,8 @@ class BridgeStage {
     }
 
     private boolean bridgeJob(ParseJob parseJob) {
-        Optional<FileUpload> fileOpt = fileUploadRepository.findById(parseJob.getFileId());
+        Optional<FileUpload> fileOpt = fileUploadRepository
+                .findByIdAndTenantId(parseJob.getFileId(), parseJob.getTenantId());
         if (fileOpt.isEmpty()) {
             log.warn("Bridge: file record not found for parseJob={}", parseJob.getId());
             return false;

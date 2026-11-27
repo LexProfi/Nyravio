@@ -146,7 +146,7 @@ class IngestionPipelineScheduler {
                 int updated = parseJobRepository.failIfInProgress(
                         job.getId(), job.getGeneration(), msg, Instant.now());
                 if (updated > 0) {
-                    markFileIngestionFailed(job.getFileId());
+                    markFileIngestionFailed(job.getFileId(), job.getTenantId());
                     log.warn("Failed overdue parse job: id={}, startedAt={}",
                             job.getId(), job.getStartedAt());
                     count++;
@@ -176,7 +176,7 @@ class IngestionPipelineScheduler {
                 int updated = ingestJobRepository.failIfInProgress(
                         job.getId(), job.getGeneration(), msg, Instant.now());
                 if (updated > 0) {
-                    markFileIngestionFailed(job.getFileId());
+                    markFileIngestionFailed(job.getFileId(), job.getTenantId());
                     log.warn("Failed overdue ingest job: id={}, startedAt={}",
                             job.getId(), job.getStartedAt());
                     count++;
@@ -216,7 +216,7 @@ class IngestionPipelineScheduler {
                     int updated = parseJobRepository.failIfInProgress(
                             job.getId(), job.getGeneration(), msg, Instant.now());
                     if (updated > 0) {
-                        markFileIngestionFailed(job.getFileId());
+                        markFileIngestionFailed(job.getFileId(), job.getTenantId());
                         log.warn("Failed stuck parse job (max resets): id={}", job.getId());
                         count++;
                         batchProgress++;
@@ -256,7 +256,7 @@ class IngestionPipelineScheduler {
                     int updated = ingestJobRepository.failIfInProgress(
                             job.getId(), job.getGeneration(), msg, Instant.now());
                     if (updated > 0) {
-                        markFileIngestionFailed(job.getFileId());
+                        markFileIngestionFailed(job.getFileId(), job.getTenantId());
                         log.warn("Failed stuck ingest job (max resets): id={}", job.getId());
                         count++;
                         batchProgress++;
@@ -272,7 +272,7 @@ class IngestionPipelineScheduler {
         return count;
     }
 
-    private void markFileIngestionFailed(String fileId) {
-        fileUploadRepository.markIngestionFailedIfNotDone(fileId);
+    private void markFileIngestionFailed(String fileId, String tenantId) {
+        fileUploadRepository.markIngestionFailedIfNotDone(fileId, tenantId);
     }
 }

@@ -139,7 +139,8 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
                                 "No relevant knowledge found for the query."));
             }
 
-            String formatted = formatResults(results, searchResponse.truncated());
+            String formatted = formatResults(results,
+                    searchResponse.truncated(), searchResponse.scopeComplete());
             return CompletableFuture.completedFuture(
                     new ToolCallResult.Success(
                             call.toolCallId(), call.name(), formatted));
@@ -153,11 +154,15 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
         }
     }
 
-    private String formatResults(List<VectorSearchResult> results, boolean truncated) {
+    private String formatResults(List<VectorSearchResult> results,
+                                boolean truncated, boolean scopeComplete) {
         StringBuilder sb = new StringBuilder();
         sb.append("Found ").append(results.size()).append(" relevant knowledge chunk(s)");
         if (truncated) {
             sb.append(" (results truncated — more may be available)");
+        }
+        if (!scopeComplete) {
+            sb.append(" (partial scope — not all authorized collections were searched)");
         }
         sb.append(":\n\n");
 

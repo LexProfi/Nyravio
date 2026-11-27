@@ -27,6 +27,7 @@ import ai.evacortex.nyravio.corpus.ChunkingConfigResolver.ResolvedChunkingConfig
 import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
 import ai.evacortex.nyravio.embedding.EmbeddingProperties;
+import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import java.time.Instant;
 import java.util.List;
@@ -69,6 +70,14 @@ class IngestStageTest {
                     inv.getArgument(0)).accept(null);
             return null;
         }).when(tx).executeWithoutResult(any());
+
+        // Mock a live file for the liveness check in the write transaction
+        FileUpload liveFile = new FileUpload(FILE_ID, TENANT_ID, "owner-1",
+                "test.txt", "/storage/test.txt", 100L, "text/plain");
+        liveFile.assignToCorpus(CORPUS_ID);
+        org.mockito.Mockito.lenient()
+                .when(fileUploadRepository.findById(FILE_ID))
+                .thenReturn(Optional.of(liveFile));
 
         IngestionProperties config = new IngestionProperties(
                 5000, 10000, 12000, 15000, 10, 30, 3, 3, 2000,
@@ -203,7 +212,7 @@ class IngestStageTest {
                 .thenAnswer(inv -> inv.getArgument(0));
         when(ingestJobRepository.failIfGeneration(any(), anyInt(), any(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.markIngestionFailedIfNotDone(any()))
+        when(fileUploadRepository.markIngestionFailedIfNotDone(any(), any()))
                 .thenReturn(1);
 
         stage.processBatch();
@@ -228,7 +237,7 @@ class IngestStageTest {
                 .thenAnswer(inv -> inv.getArgument(0));
         when(ingestJobRepository.failIfGeneration(any(), anyInt(), any(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.markIngestionFailedIfNotDone(any()))
+        when(fileUploadRepository.markIngestionFailedIfNotDone(any(), any()))
                 .thenReturn(1);
 
         stage.processBatch();
@@ -316,7 +325,7 @@ class IngestStageTest {
                 .thenAnswer(inv -> inv.getArgument(0));
         when(ingestJobRepository.failIfGeneration(any(), anyInt(), any(), any(Instant.class)))
                 .thenReturn(1);
-        when(fileUploadRepository.markIngestionFailedIfNotDone(any()))
+        when(fileUploadRepository.markIngestionFailedIfNotDone(any(), any()))
                 .thenReturn(1);
 
         stage.processBatch();

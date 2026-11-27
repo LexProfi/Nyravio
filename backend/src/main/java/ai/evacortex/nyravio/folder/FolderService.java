@@ -22,10 +22,13 @@ import ai.evacortex.nyravio.common.AdvisoryLockService;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Queue;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -114,8 +117,21 @@ public class FolderService {
     @Transactional(readOnly = true)
     public List<Folder> listFolders(String tenantId, String ownerId) {
         List<Folder> folders = folderRepository.findAllByTenantIdAndOwnerId(tenantId, ownerId);
+        if (folders.isEmpty()) return folders;
+        List<String> folderIds = folders.stream().map(Folder::getId).toList();
+        List<FolderMember> allMembers = memberRepository
+                .findAllByFolderIdInOrderByFolderIdAscPositionAscAddedAtAsc(folderIds);
+        Map<String, List<FolderMember>> membersByFolder = new HashMap<>();
+        for (FolderMember m : allMembers) {
+            membersByFolder.computeIfAbsent(m.getFolderId(), k -> new ArrayList<>()).add(m);
+        }
         for (Folder folder : folders) {
-            folder.setItems(serializeMembersToItemsJson(folder.getId()));
+            List<FolderMember> members = membersByFolder.getOrDefault(
+                    folder.getId(), List.of());
+            List<FolderItem> items = members.stream()
+                    .map(m -> new FolderItem(m.getItemType(), m.getItemId()))
+                    .toList();
+            folder.setItems(serializeItems(items));
         }
         return folders;
     }
@@ -212,7 +228,9 @@ public class FolderService {
 
         memberRepository.deleteByItemIdAndTenantIdAndOwnerId(itemId, tenantId, ownerId);
 
-        memberRepository.save(new FolderMember(folderId, itemId, itemType, tenantId, ownerId));
+        FolderMember newMember = new FolderMember(folderId, itemId, itemType, tenantId, ownerId);
+        newMember.setPosition((int) count);
+        memberRepository.save(newMember);
         folder.setItems(serializeMembersToItemsJson(folderId));
 
         log.info("Item added to folder: folderId={}, itemType={}, itemId={}",
@@ -389,7 +407,7 @@ public class FolderService {
 
     private String serializeMembersToItemsJson(String folderId) {
         List<FolderMember> members =
-                memberRepository.findAllByFolderIdOrderByAddedAtAsc(folderId);
+                memberRepository.findAllByFolderIdOrderByPositionAscAddedAtAsc(folderId);
         List<FolderItem> items = members.stream()
                 .map(m -> new FolderItem(m.getItemType(), m.getItemId()))
                 .toList();
@@ -398,11 +416,41 @@ public class FolderService {
 
     private void syncFolderMembers(String folderId, String tenantId,
                                    String ownerId, List<FolderItem> desiredItems) {
-        memberRepository.deleteAllByFolderId(folderId);
+        advisoryLockService.acquireLock("folder_items", folderId);
+        List<FolderMember> existing = memberRepository
+                .findAllByFolderIdOrderByPositionAscAddedAtAsc(folderId);
+        Map<String, FolderMember> currentById = new LinkedHashMap<>();
+        for (FolderMember m : existing) {
+            currentById.put(m.getItemId(), m);
+        }
+        Set<String> desiredIds = new HashSet<>();
         for (FolderItem item : desiredItems) {
-            memberRepository.deleteByItemIdAndTenantIdAndOwnerId(item.id(), tenantId, ownerId);
-            memberRepository.save(
-                    new FolderMember(folderId, item.id(), item.type(), tenantId, ownerId));
+            desiredIds.add(item.id());
+        }
+        // Remove items no longer desired.
+        for (FolderMember m : existing) {
+            if (!desiredIds.contains(m.getItemId())) {
+                memberRepository.delete(m);
+            }
+        }
+        // Add new items and update positions for existing ones.
+        int position = 0;
+        for (FolderItem item : desiredItems) {
+            FolderMember current = currentById.get(item.id());
+            if (current != null) {
+                if (current.getPosition() != position) {
+                    current.setPosition(position);
+                    memberRepository.save(current);
+                }
+            } else {
+                memberRepository.deleteByItemIdAndTenantIdAndOwnerId(
+                        item.id(), tenantId, ownerId);
+                FolderMember newMember = new FolderMember(
+                        folderId, item.id(), item.type(), tenantId, ownerId);
+                newMember.setPosition(position);
+                memberRepository.save(newMember);
+            }
+            position++;
         }
     }
 
@@ -410,21 +458,41 @@ public class FolderService {
         if (itemsJson == null || itemsJson.isBlank()) {
             return new ArrayList<>();
         }
+        List<FolderItem> items;
         try {
-            return new ArrayList<>(objectMapper.readValue(itemsJson, ITEM_LIST_TYPE));
+            items = new ArrayList<>(objectMapper.readValue(itemsJson, ITEM_LIST_TYPE));
         } catch (Exception e) {
-            log.warn("Failed to parse folder items JSON, returning empty list: {}",
-                    e.getMessage());
-            return new ArrayList<>();
+            throw new IllegalArgumentException(
+                    "Invalid folder items JSON: " + e.getMessage());
         }
+        Set<String> seen = new HashSet<>();
+        for (FolderItem item : items) {
+            if (item.id() == null || item.id().isBlank()) {
+                throw new IllegalArgumentException("Folder item ID must not be empty");
+            }
+            if (item.type() == null || item.type().isBlank()) {
+                throw new IllegalArgumentException("Folder item type must not be empty");
+            }
+            if (item.id().length() > 255) {
+                throw new IllegalArgumentException("Folder item ID exceeds maximum length");
+            }
+            if (item.type().length() > 50) {
+                throw new IllegalArgumentException("Folder item type exceeds maximum length");
+            }
+            if (!seen.add(item.id())) {
+                throw new IllegalArgumentException(
+                        "Duplicate folder item ID: " + item.id());
+            }
+        }
+        return items;
     }
 
     String serializeItems(List<FolderItem> items) {
         try {
             return objectMapper.writeValueAsString(items);
         } catch (Exception e) {
-            log.warn("Failed to serialize folder items: {}", e.getMessage());
-            return "[]";
+            throw new IllegalStateException(
+                    "Failed to serialize folder items: " + e.getMessage());
         }
     }
 

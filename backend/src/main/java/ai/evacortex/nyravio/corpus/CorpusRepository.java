@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.corpus;
 
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -68,6 +69,16 @@ public interface CorpusRepository extends JpaRepository<Corpus, String> {
 
     Page<Corpus> findAllByTenantIdAndScopeOrderByCreatedAtDesc(
             String tenantId, CorpusScope scope, Pageable pageable);
+
+    // Unpaginated queries for complete authorization universe resolution
+    List<Corpus> findAllByTenantIdAndScopeAndEnabledTrue(
+            String tenantId, CorpusScope scope);
+
+    List<Corpus> findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrue(
+            String tenantId, String ownerId, CorpusScope scope);
+
+    List<Corpus> findAllByTenantIdAndProjectIdAndScopeAndEnabledTrue(
+            String tenantId, String projectId, CorpusScope scope);
 
     @Modifying
     @Query("UPDATE Corpus c SET c.scope = 'USER_PRIVATE', c.projectId = null "

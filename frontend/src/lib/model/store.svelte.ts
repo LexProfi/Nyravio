@@ -114,9 +114,28 @@ async function loadModels(): Promise<void> {
 	const gen = generation;
 	isLoading = true;
 	try {
-		const response = await api.get<ModelResponse[]>('/api/models');
-		if (!guard.isValid() || gen !== generation) return;
-		models = response.map(toModelInfo);
+		const allModels: ModelInfo[] = [];
+		let cursor: string | null = null;
+		let hasMore = true;
+		const MAX_PAGES = 20;
+		let pageCount = 0;
+
+		while (hasMore && pageCount < MAX_PAGES) {
+			pageCount++;
+			const path: string = cursor
+				? `/api/models?after=${encodeURIComponent(cursor)}`
+				: '/api/models';
+			const page: { data: ModelResponse[]; headers: Headers } =
+				await api.getWithHeaders<ModelResponse[]>(path);
+			if (!guard.isValid() || gen !== generation) return;
+
+			allModels.push(...page.data.map(toModelInfo));
+			hasMore = page.headers.get('X-Has-More') === 'true';
+			cursor = page.headers.get('X-Next-Cursor');
+		}
+
+		models = allModels;
+
 		// Clean stale pins that reference models no longer in the list
 		const validIds = new Set(models.map((m) => m.id));
 		let changed = false;
@@ -139,7 +158,8 @@ async function loadModels(): Promise<void> {
 					id: `stale-default-${Date.now()}`,
 					severity: 'warning',
 					title: 'Default model unavailable',
-					description: `Your personal default model is no longer available. Auto-routing will be used instead.`,
+					description:
+						'Your personal default model is no longer available. Auto-routing will be used instead.',
 					read: false,
 					dismissed: false,
 					createdAt: new Date().toISOString()
