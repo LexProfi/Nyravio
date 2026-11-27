@@ -381,6 +381,7 @@ jobs:
         with:
           name: release-sbom
           path: sbom-staging/
+          retention-days: 7
           if-no-files-found: error
 
   # ═══════════════════════════════════════════════════════════════════
@@ -574,28 +575,39 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Immutability: check release does not already exist
+          # Idempotent release creation: allow re-run if draft exists
           if gh release view "v${VERSION}" >/dev/null 2>&1; then
-            echo "::error::GitHub Release v${VERSION} already exists"
-            exit 1
+            EXISTING_DRAFT=$(gh release view "v${VERSION}" --json isDraft -q '.isDraft')
+            if [ "$EXISTING_DRAFT" = "true" ]; then
+              echo "Draft release v${VERSION} already exists — idempotent continuation"
+            else
+              echo "::error::Published (non-draft) GitHub Release v${VERSION} already exists"
+              exit 1
+            fi
+          else
+            PRERELEASE_FLAG=""
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              PRERELEASE_FLAG="--prerelease"
+            fi
+
+            PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || true)
+            NOTES_FLAG=""
+            if [ -n "$PREV_TAG" ]; then
+              NOTES_FLAG="--notes-start-tag $PREV_TAG"
+            fi
+
+            # shellcheck disable=SC2086
+            gh release create "v${VERSION}" \
+              --target "$SHA" \
+              --title "Nyravio v${VERSION}" \
+              --draft \
+              --generate-notes \
+              $NOTES_FLAG \
+              $PRERELEASE_FLAG \
+              release-artifacts/*
+
+            echo "Draft release v${VERSION} created"
           fi
-
-          PRERELEASE_FLAG=""
-          if [ "$IS_PRERELEASE" = "true" ]; then
-            PRERELEASE_FLAG="--prerelease"
-          fi
-
-          # Create as DRAFT — owner reviews and publishes manually
-          gh release create "v${VERSION}" \
-            --target "$SHA" \
-            --title "Nyravio v${VERSION}" \
-            --draft \
-            --generate-notes \
-            --notes-start-tag "$(git describe --tags --abbrev=0 2>/dev/null || echo '')" \
-            $PRERELEASE_FLAG \
-            release-artifacts/*
-
-          echo "Draft release v${VERSION} created"
           echo "Docker image: ${REGISTRY}/${IMAGE_NAME}:${VERSION}"
           if [ -n "$DIGEST" ]; then
             echo "Image digest: ${DIGEST}"
@@ -614,7 +626,11 @@ jobs:
           LATEST_REF="${REGISTRY}/${IMAGE_NAME}:latest"
 
           # Downgrade guard: do not overwrite latest with an older version
-          if docker manifest inspect "$LATEST_REF" > /dev/null 2>&1; then
+          # Fail-closed: distinguish auth/network errors from genuine 404
+          LATEST_EXIT=0
+          docker manifest inspect "$LATEST_REF" > /dev/null 2>/tmp/latest-err.txt || LATEST_EXIT=$?
+
+          if [ "$LATEST_EXIT" -eq 0 ]; then
             docker pull "$LATEST_REF"
             CURRENT_VER=$(docker inspect \
               --format='{{index .Config.Labels "org.opencontainers.image.version"}}' \
@@ -625,6 +641,19 @@ jobs:
                 echo "::warning::Skipping latest promotion: $VERSION < current latest $CURRENT_VER"
                 exit 0
               fi
+            fi
+          else
+            LATEST_ERR=$(cat /tmp/latest-err.txt 2>/dev/null || true)
+            if echo "$LATEST_ERR" | grep -qiE 'unauthorized|denied|forbidden|401|403'; then
+              echo "::error::Auth error checking latest tag — cannot verify downgrade safety"
+              echo "::error::$LATEST_ERR"
+              exit 1
+            elif echo "$LATEST_ERR" | grep -qiE 'no such manifest|not found|manifest unknown|name unknown'; then
+              echo "No existing latest tag — first stable promotion"
+            else
+              echo "::error::Ambiguous error checking latest tag (fail-closed)"
+              echo "::error::$LATEST_ERR"
+              exit 1
             fi
           fi
 

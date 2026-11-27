@@ -20,11 +20,14 @@ The application will be available at `http://localhost:3000`.
 
 ## Versioned Docker Images
 
+> **Note**: No stable releases have been published yet. The examples below
+> show the intended workflow once versioned images are available in GHCR.
+
 ### Pull a specific version
 
 ```bash
-# Pull a specific release
-docker pull ghcr.io/lexprofi/nyravio:0.1.0
+# Pull a specific release (example version)
+docker pull ghcr.io/lexprofi/nyravio:<version>
 
 # Pull the latest stable release
 docker pull ghcr.io/lexprofi/nyravio:latest
@@ -34,7 +37,7 @@ docker pull ghcr.io/lexprofi/nyravio:latest
 
 ```bash
 # Get the digest for a specific version
-docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/lexprofi/nyravio:0.1.0
+docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/lexprofi/nyravio:<version>
 
 # Pin to exact digest
 docker pull ghcr.io/lexprofi/nyravio@sha256:<digest>

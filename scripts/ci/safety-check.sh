@@ -52,7 +52,7 @@ BLOCKED_EXTENSIONS=( '.pem' '.key' '.p12' '.jks' )
 BLOCKED_FILENAMES=( 'CLAUDE.md' 'CLAUDE.local.md' 'AGENTS.md' 'credentials.json' 'secrets.yaml' )
 
 # Directory names blocked at any depth (match /dirname/ anywhere in path)
-BLOCKED_DIRNAMES=( '.internal' 'spec' '.claude' '.private' 'private_ops' 'nyravio-ops' )
+BLOCKED_DIRNAMES=( '.internal' 'spec' '.claude' '.private' 'private_ops' 'nyravio-ops' '.release-work' 'release-output' '.artifacts' )
 
 # Get full tracked file list (single git call — fail-closed via set -e)
 ALL_FILES=$(git ls-files)
@@ -78,9 +78,10 @@ is_allowed() {
     return 1
 }
 
-# Phase 1: Exact root paths
+# Phase 1: Exact root paths (as files or as directory prefixes)
 for p in "${BLOCKED_ROOT_PATHS[@]}"; do
-    matched=$(echo "$ALL_FILES" | grep -xF "$p" || true)
+    # Match exact file OR anything under this path as a directory
+    matched=$(echo "$ALL_FILES" | grep -E "^$(printf '%s' "$p" | sed 's/\./\\./g')(/|$)" || true)
     if [ -n "$matched" ]; then
         while IFS= read -r f; do
             is_allowed "$f" || add_violation "$f"
@@ -111,7 +112,8 @@ fi
 # Phase 4: Blocked directory names at any depth
 for dirname in "${BLOCKED_DIRNAMES[@]}"; do
     # Match dirname as a directory component: dirname/ at start or /dirname/ in middle
-    matched=$(echo "$ALL_FILES" | grep -E "(^|/)${dirname}/" || true)
+    dirname_re=$(printf '%s' "$dirname" | sed 's/\./\\./g')
+    matched=$(echo "$ALL_FILES" | grep -E "(^|/)${dirname_re}/" || true)
     if [ -n "$matched" ]; then
         while IFS= read -r f; do
             is_allowed "$f" || add_violation "$f"
@@ -121,7 +123,8 @@ done
 
 # Phase 5: Blocked filenames at any depth
 for fname in "${BLOCKED_FILENAMES[@]}"; do
-    matched=$(echo "$ALL_FILES" | grep -E "(^|/)${fname}$" || true)
+    fname_re=$(printf '%s' "$fname" | sed 's/\./\\./g')
+    matched=$(echo "$ALL_FILES" | grep -E "(^|/)${fname_re}$" || true)
     if [ -n "$matched" ]; then
         while IFS= read -r f; do
             is_allowed "$f" || add_violation "$f"

@@ -124,7 +124,18 @@ else
     pass "Nested CLAUDE.md blocked"
 fi
 
-# 1g. Clean repo passes
+# 1g. Root-level 'tools/' directory blocked (Phase 1 directory match)
+REPO=$(make_temp_repo)
+mkdir -p "$REPO/tools"
+echo "script" > "$REPO/tools/helper.sh"
+git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
+if (cd "$REPO" && bash "$SCRIPT_DIR/safety-check.sh") > /dev/null 2>&1; then
+    fail "Root tools/ directory should be blocked"
+else
+    pass "Root tools/ directory blocked (Phase 1 fix)"
+fi
+
+# 1h. Clean repo passes
 REPO=$(make_temp_repo)
 echo "hello" > "$REPO/README.md"
 git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"

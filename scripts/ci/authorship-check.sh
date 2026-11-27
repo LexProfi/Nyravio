@@ -60,21 +60,27 @@ AUTHORIZED_BOTS=(
 
 # ── Collect commits to check (fail-closed) ──
 if [ "$RANGE" = "--all" ]; then
-    if ! COMMITS=$(git log --format='%H' 2>&1); then
+    GIT_ERR=$(mktemp)
+    if ! COMMITS=$(git log --format='%H' 2>"$GIT_ERR"); then
         echo "FAIL: git log failed:"
-        echo "  $COMMITS"
+        echo "  $(cat "$GIT_ERR")"
+        rm -f "$GIT_ERR"
         exit 1
     fi
+    rm -f "$GIT_ERR"
     if [ -z "$COMMITS" ]; then
         echo "FAIL: --all produced zero commits (unexpected for non-empty repository)"
         exit 1
     fi
 else
-    if ! COMMITS=$(git log --format='%H' "$RANGE" 2>&1); then
+    GIT_ERR=$(mktemp)
+    if ! COMMITS=$(git log --format='%H' "$RANGE" 2>"$GIT_ERR"); then
         echo "FAIL: git log failed for range: $RANGE"
-        echo "  $COMMITS"
+        echo "  $(cat "$GIT_ERR")"
+        rm -f "$GIT_ERR"
         exit 1
     fi
+    rm -f "$GIT_ERR"
     if [ -z "$COMMITS" ]; then
         echo "No commits to check in range: $RANGE"
         exit 0

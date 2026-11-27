@@ -147,6 +147,18 @@ if [ "$MODE" = "--release" ]; then
             fi
         fi
     fi
+
+    if [ -f "frontend/package-lock.json" ]; then
+        LOCKFILE_VER=$(grep -m1 '"version"' frontend/package-lock.json \
+            | sed 's/.*: *"\(.*\)".*/\1/')
+        if [ -n "$LOCKFILE_VER" ] && [ -n "$FRONTEND_VER" ]; then
+            if [ "$LOCKFILE_VER" = "$FRONTEND_VER" ]; then
+                pass "package-lock.json version ($LOCKFILE_VER) matches package.json"
+            else
+                warn "package-lock.json version ($LOCKFILE_VER) differs from package.json ($FRONTEND_VER)"
+            fi
+        fi
+    fi
 fi
 
 echo ""
