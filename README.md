@@ -150,6 +150,8 @@ Bug fixes, performance improvements, integrations, accessibility improvements, t
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for our development workflow and contribution guidelines. Contributors accept the [Contributor License Agreement](CLA.md) through an automated pull request check.
 
+See [ROADMAP.md](ROADMAP.md) for the project's development direction.
+
 For responsible vulnerability reporting, see [SECURITY.md](SECURITY.md).
 
 ## License
