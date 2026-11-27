@@ -38,8 +38,6 @@ echo "Validating version: $VERSION"
 echo ""
 
 # ── SemVer format validation ──
-# Full SemVer 2.0 regex: MAJOR.MINOR.PATCH[-prerelease]
-# No leading zeros on numeric identifiers per SemVer spec
 SEMVER_REGEX='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?$'
 
 if [[ "$VERSION" =~ $SEMVER_REGEX ]]; then
@@ -47,7 +45,6 @@ if [[ "$VERSION" =~ $SEMVER_REGEX ]]; then
 else
     fail "Invalid SemVer format: $VERSION"
     echo "       Expected: MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-prerelease"
-    echo "       No leading zeros on numeric identifiers (01.0.0 is invalid)"
 fi
 
 # Leading zero check for prerelease numeric identifiers
@@ -55,29 +52,26 @@ if [[ "$VERSION" == *-* ]]; then
     PRERELEASE="${VERSION#*-}"
     IFS='.' read -ra PARTS <<< "$PRERELEASE"
     for part in "${PARTS[@]}"; do
-        # If purely numeric, must not have leading zero
         if [[ "$part" =~ ^[0-9]+$ ]] && [[ "$part" =~ ^0[0-9] ]]; then
             fail "Leading zero in numeric prerelease identifier: $part"
         fi
     done
 fi
 
-# Build metadata (+) is not supported in release versions (Docker tags can't contain +)
+# Build metadata (+) is not supported (Docker tags can't contain +)
 if [[ "$VERSION" == *+* ]]; then
     fail "Build metadata (+) not supported in release versions"
 fi
 
-# Docker tag compatibility: max 128 chars, alphanumeric + dots + hyphens
+# Docker tag length
 if [ "${#VERSION}" -gt 128 ]; then
     fail "Version exceeds Docker tag length limit (128 chars): ${#VERSION}"
 else
     pass "Docker tag length (${#VERSION}/128)"
 fi
 
-# ── Prerelease detection ──
-IS_PRERELEASE="false"
+# Prerelease detection (informational)
 if [[ "$VERSION" == *-* ]]; then
-    IS_PRERELEASE="true"
     echo "  INFO: Prerelease version detected"
 fi
 
@@ -86,6 +80,14 @@ if [ "$MODE" = "--release" ]; then
     echo ""
     echo "Release consistency checks:"
 
+    # jq is mandatory for structured JSON parsing
+    if ! command -v jq > /dev/null 2>&1; then
+        fail "jq is required for release validation but not found"
+        echo ""
+        echo "Version validation FAILED with $errors error(s)"
+        exit 1
+    fi
+
     # Git tag must not exist
     if git rev-parse "v$VERSION" >/dev/null 2>&1; then
         fail "Git tag v$VERSION already exists"
@@ -93,7 +95,7 @@ if [ "$MODE" = "--release" ]; then
         pass "Git tag v$VERSION available"
     fi
 
-    # CHANGELOG must mention this version (or [Unreleased] for first release)
+    # CHANGELOG must mention this version
     if [ -f "CHANGELOG.md" ]; then
         if grep -qF "## [$VERSION]" CHANGELOG.md; then
             pass "CHANGELOG.md has entry for [$VERSION]"
@@ -106,31 +108,23 @@ if [ "$MODE" = "--release" ]; then
         fail "CHANGELOG.md not found"
     fi
 
-    # Latest stable tag check: prevent downgrade
-    LATEST_STABLE=$(git tag -l 'v[0-9]*' --sort=-v:refname \
-        | grep -v '-' | head -1 | sed 's/^v//' || true)
-    if [ -n "$LATEST_STABLE" ] && [ "$IS_PRERELEASE" = "false" ]; then
-        # Compare versions using sort -V
-        HIGHER=$(printf '%s\n%s' "$LATEST_STABLE" "$VERSION" | sort -V | tail -1)
-        if [ "$HIGHER" = "$LATEST_STABLE" ] && [ "$VERSION" != "$LATEST_STABLE" ]; then
-            fail "Version $VERSION would downgrade from current stable $LATEST_STABLE"
-        else
-            pass "Version $VERSION >= latest stable $LATEST_STABLE"
-        fi
-    fi
+    # NOTE: Downgrade prevention is enforced by promote-latest.yml
+    # (which guards the latest tag), not here. A maintenance release
+    # for an older supported line is a valid operation.
 
-    # Cross-source version consistency
+    # Cross-source version consistency — all sources mandatory
     echo ""
     echo "Cross-source consistency:"
 
-    FRONTEND_VER=""
-
-    if [ -f "backend/build.gradle.kts" ]; then
+    # Backend version
+    if [ ! -f "backend/build.gradle.kts" ]; then
+        fail "backend/build.gradle.kts not found (mandatory version source)"
+    else
         BACKEND_VER=$(grep -E '^\s*version\s*=' backend/build.gradle.kts \
             | head -1 | sed 's/.*"\(.*\)".*/\1/')
-        if [ -n "$BACKEND_VER" ]; then
-            # Accept exact match, SNAPSHOT→release conversion, or maintenance releases
-            # e.g., release 0.1.0 is consistent with backend 0.1.0-SNAPSHOT
+        if [ -z "$BACKEND_VER" ]; then
+            fail "No version field found in backend/build.gradle.kts"
+        else
             BACKEND_BASE="${BACKEND_VER%-SNAPSHOT}"
             if [ "$BACKEND_BASE" = "$VERSION" ]; then
                 pass "Backend version ($BACKEND_VER) consistent with release $VERSION"
@@ -140,35 +134,35 @@ if [ "$MODE" = "--release" ]; then
         fi
     fi
 
-    if [ -f "frontend/package.json" ]; then
-        if command -v jq > /dev/null 2>&1; then
-            FRONTEND_VER=$(jq -r '.version // empty' frontend/package.json)
+    # Frontend version (jq for structured parsing)
+    if [ ! -f "frontend/package.json" ]; then
+        fail "frontend/package.json not found (mandatory version source)"
+    else
+        FRONTEND_VER=$(jq -r '.version // empty' frontend/package.json)
+        if [ -z "$FRONTEND_VER" ]; then
+            fail "No version field in frontend/package.json"
+        elif [ "$FRONTEND_VER" = "$VERSION" ]; then
+            pass "Frontend version ($FRONTEND_VER) consistent with release $VERSION"
         else
-            FRONTEND_VER=$(grep '"version"' frontend/package.json \
-                | head -1 | sed 's/.*: *"\(.*\)".*/\1/')
-        fi
-        if [ -n "$FRONTEND_VER" ]; then
-            if [ "$FRONTEND_VER" = "$VERSION" ]; then
-                pass "Frontend version ($FRONTEND_VER) consistent with release $VERSION"
-            else
-                fail "Frontend version ($FRONTEND_VER) differs from release $VERSION"
-            fi
+            fail "Frontend version ($FRONTEND_VER) differs from release $VERSION"
         fi
     fi
 
-    if [ -f "frontend/package-lock.json" ]; then
-        if command -v jq > /dev/null 2>&1; then
-            LOCKFILE_VER=$(jq -r '.version // empty' frontend/package-lock.json)
+    # Lockfile version consistency
+    if [ ! -f "frontend/package-lock.json" ]; then
+        fail "frontend/package-lock.json not found (mandatory version source)"
+    else
+        LOCKFILE_VER=$(jq -r '.version // empty' frontend/package-lock.json)
+        LOCKFILE_PKG_VER=$(jq -r '.packages[""].version // empty' frontend/package-lock.json)
+        if [ -z "$LOCKFILE_VER" ]; then
+            fail "No root version in frontend/package-lock.json"
+        elif [ -n "${FRONTEND_VER:-}" ] && [ "$LOCKFILE_VER" != "$FRONTEND_VER" ]; then
+            fail "package-lock.json root version ($LOCKFILE_VER) differs from package.json ($FRONTEND_VER)"
         else
-            LOCKFILE_VER=$(grep -m1 '"version"' frontend/package-lock.json \
-                | sed 's/.*: *"\(.*\)".*/\1/')
+            pass "package-lock.json root version ($LOCKFILE_VER) matches package.json"
         fi
-        if [ -n "${LOCKFILE_VER:-}" ] && [ -n "${FRONTEND_VER:-}" ]; then
-            if [ "$LOCKFILE_VER" = "$FRONTEND_VER" ]; then
-                pass "package-lock.json version ($LOCKFILE_VER) matches package.json"
-            else
-                fail "package-lock.json version ($LOCKFILE_VER) differs from package.json ($FRONTEND_VER)"
-            fi
+        if [ -n "$LOCKFILE_PKG_VER" ] && [ -n "${FRONTEND_VER:-}" ] && [ "$LOCKFILE_PKG_VER" != "$FRONTEND_VER" ]; then
+            fail "package-lock.json packages[\"\"].version ($LOCKFILE_PKG_VER) differs from package.json ($FRONTEND_VER)"
         fi
     fi
 fi

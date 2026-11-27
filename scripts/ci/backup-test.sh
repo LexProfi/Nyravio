@@ -13,58 +13,71 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# Backup and recovery validation — verifies pg_dump/pg_restore cycle
-# preserves data integrity.
+# Backup and recovery validation — verifies that pg_dump/pg_restore cycle
+# preserves data integrity. Creates real data via API, backs up, restores
+# to a SEPARATE environment, and verifies content matches.
 #
-# Requires Docker. Gracefully skips if Docker is unavailable (unless --strict).
+# Requires Docker and jq. Gracefully skips if unavailable (unless --strict).
 #
 # Usage:
 #   backup-test.sh                — run backup/restore test
-#   backup-test.sh --strict       — fail (not skip) if Docker unavailable
+#   backup-test.sh --strict       — fail if prerequisites missing
 #
 set -euo pipefail
 
 STRICT="false"
 for arg in "$@"; do
-    if [ "$arg" = "--strict" ]; then
-        STRICT="true"
-    fi
+    [ "$arg" = "--strict" ] && STRICT="true"
 done
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-COMPOSE_PROJECT="nyravio-backup-test-$$"
-export COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT"
-BACKUP_FILE="/tmp/nyravio-backup-test-$$.sql"
 
-# ── Docker availability check ──
+# shellcheck source=lib-test-helpers.sh
+source "$SCRIPT_DIR/lib-test-helpers.sh"
+
+# Isolated environments: source and restore are separate compose projects
+SOURCE_PROJECT="nyravio-backup-src-$$"
+RESTORE_PROJECT="nyravio-backup-dst-$$"
+SOURCE_PORT=$((19000 + ($$ % 1000)))
+RESTORE_PORT=$((20000 + ($$ % 1000)))
+TEST_ENV_DIR=$(mktemp -d)
+BACKUP_FILE="$TEST_ENV_DIR/backup.sql"
+
+TEST_EMAIL="backup-admin@nyravio.test"
+TEST_PASSWORD="BackupTest!42x"
+TEST_DISPLAY="Backup Admin"
+THREAD_TITLE="Backup-Recovery-$(date +%s)"
+
+# ── Prerequisite checks ──
 docker_unavailable() {
     if [ "$STRICT" = "true" ]; then
-        echo "FAIL: $1 (--strict mode: Docker is required)"
+        echo "FAIL: $1 (--strict mode)"
         exit 1
-    else
-        echo "SKIP: $1"
-        exit 0
     fi
+    echo "SKIP: $1"
+    exit 0
 }
 
 if ! command -v docker > /dev/null 2>&1; then
-    docker_unavailable "Docker not available — backup test requires Docker"
+    docker_unavailable "Docker not available"
 fi
-
 if ! docker info > /dev/null 2>&1; then
-    docker_unavailable "Docker daemon not running — backup test requires Docker"
+    docker_unavailable "Docker daemon not running"
 fi
-
 if ! docker compose version > /dev/null 2>&1; then
     docker_unavailable "docker compose not available"
 fi
+if ! command -v jq > /dev/null 2>&1; then
+    docker_unavailable "jq not available"
+fi
 
 cleanup() {
-    echo "Cleaning up backup test environment..."
+    echo "Cleaning up backup test environments..."
     cd "$REPO_ROOT"
-    docker compose -p "$COMPOSE_PROJECT" down --volumes --remove-orphans --timeout 30 2>/dev/null || true
-    rm -f "$BACKUP_FILE"
+    docker compose -p "$SOURCE_PROJECT" down --volumes --remove-orphans --timeout 30 2>/dev/null || true
+    docker compose -p "$RESTORE_PROJECT" down --volumes --remove-orphans --timeout 30 2>/dev/null || true
+    rm -rf "$TEST_ENV_DIR"
 }
 trap cleanup EXIT
 
@@ -73,58 +86,76 @@ echo " Nyravio Backup & Recovery Test"
 echo "═══════════════════════════════════════════════"
 echo ""
 
-# ── Phase 1: Start fresh instance ──
-echo "Phase 1: Starting fresh instance..."
+# ── Generate isolated .env for source ──
+SETUP_TOKEN=$(openssl rand -base64 24 2>/dev/null || head -c 32 /dev/urandom | base64)
+SIGNING_SECRET=$(openssl rand -base64 48 2>/dev/null || head -c 48 /dev/urandom | base64)
+ENCRYPTION_KEY=$(openssl rand -base64 32 2>/dev/null || head -c 32 /dev/urandom | base64)
+DB_PASSWORD=$(openssl rand -base64 24 2>/dev/null || head -c 24 /dev/urandom | base64)
+
+cat > "$TEST_ENV_DIR/source.env" <<ENVEOF
+NYRAVIO_SIGNING_SECRET=$SIGNING_SECRET
+NYRAVIO_ADMIN_ENCRYPTION_KEY=$ENCRYPTION_KEY
+POSTGRES_PASSWORD=$DB_PASSWORD
+NYRAVIO_SETUP_TOKEN=$SETUP_TOKEN
+NYRAVIO_PORT=$SOURCE_PORT
+ENVEOF
+
+# Restore env uses same secrets (required for token/encryption compatibility)
+cat > "$TEST_ENV_DIR/restore.env" <<ENVEOF
+NYRAVIO_SIGNING_SECRET=$SIGNING_SECRET
+NYRAVIO_ADMIN_ENCRYPTION_KEY=$ENCRYPTION_KEY
+POSTGRES_PASSWORD=$DB_PASSWORD
+NYRAVIO_SETUP_TOKEN=$SETUP_TOKEN
+NYRAVIO_PORT=$RESTORE_PORT
+ENVEOF
+
+SOURCE_URL="http://127.0.0.1:${SOURCE_PORT}"
+RESTORE_URL="http://127.0.0.1:${RESTORE_PORT}"
+
+# ── Phase 1: Start source instance ──
+echo "Phase 1: Starting source instance (port $SOURCE_PORT)..."
 cd "$REPO_ROOT"
-bash setup.sh 2>/dev/null || true
-docker compose -p "$COMPOSE_PROJECT" up -d --build --wait --wait-timeout 240
+docker compose -p "$SOURCE_PROJECT" --env-file "$TEST_ENV_DIR/source.env" \
+    up -d --build --wait --wait-timeout 240
 
-# Wait for API
-for i in $(seq 1 30); do
-    if curl -sf "http://localhost:8080/health/ready" > /dev/null 2>&1; then
-        break
-    fi
-    if [ "$i" -eq 30 ]; then
-        echo "FAIL: API did not become ready"
-        exit 1
-    fi
-    sleep 2
-done
-echo "Instance ready"
+wait_for_ready "$SOURCE_URL" 120
+echo "Source instance ready"
 
-# ── Phase 2: Get database container and seed data ──
+# ── Phase 2: Create data via API ──
 echo ""
-echo "Phase 2: Identifying database..."
+echo "Phase 2: Creating data via API..."
 
-# Find the postgres container
-DB_CONTAINER=$(docker compose -p "$COMPOSE_PROJECT" ps -q db 2>/dev/null || \
-    docker compose -p "$COMPOSE_PROJECT" ps -q postgres 2>/dev/null || true)
+run_setup "$SOURCE_URL" "$SETUP_TOKEN" "$TEST_EMAIL" "$TEST_PASSWORD" "$TEST_DISPLAY"
+api_login "$SOURCE_URL" "$TEST_EMAIL" "$TEST_PASSWORD"
+create_thread "$SOURCE_URL" "$ACCESS_TOKEN" "$CSRF_TOKEN" "$THREAD_TITLE"
 
-if [ -z "$DB_CONTAINER" ]; then
-    echo "FAIL: Could not find database container"
-    exit 1
-fi
+SAVED_THREAD_ID="$CREATED_THREAD_ID"
+echo "Created thread: $SAVED_THREAD_ID (title: $THREAD_TITLE)"
 
-# Get database credentials from compose environment
-DB_NAME="nyravio"
-DB_USER="nyravio"
-
-# Verify database has tables (Flyway migrations ran)
-TABLE_COUNT=$(docker exec "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -tAc \
-    "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';" 2>/dev/null || echo "0")
-
-if [ "$TABLE_COUNT" -eq 0 ]; then
-    echo "FAIL: No tables found — Flyway migrations may not have run"
-    exit 1
-fi
-echo "Database has $TABLE_COUNT tables"
+verify_thread "$SOURCE_URL" "$ACCESS_TOKEN" "$SAVED_THREAD_ID" "$THREAD_TITLE"
+echo "Data verified on source"
 
 # ── Phase 3: Backup ──
 echo ""
-echo "Phase 3: Creating backup (pg_dump)..."
+echo "Phase 3: Creating backup..."
+
+DB_CONTAINER=$(docker compose -p "$SOURCE_PROJECT" --env-file "$TEST_ENV_DIR/source.env" \
+    ps -q db 2>/dev/null || true)
+if [ -z "$DB_CONTAINER" ]; then
+    echo "FAIL: Could not find source database container"
+    exit 1
+fi
+
+DB_NAME="nyravio"
+DB_USER="nyravio"
+
+# Record pre-backup state
+TABLE_COUNT=$(docker exec "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -tAc \
+    "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")
+echo "Source database: $TABLE_COUNT tables"
 
 docker exec "$DB_CONTAINER" pg_dump -U "$DB_USER" -d "$DB_NAME" --clean --if-exists \
-    > "$BACKUP_FILE" 2>/dev/null
+    > "$BACKUP_FILE"
 
 BACKUP_SIZE=$(wc -c < "$BACKUP_FILE")
 if [ "$BACKUP_SIZE" -lt 100 ]; then
@@ -133,78 +164,77 @@ if [ "$BACKUP_SIZE" -lt 100 ]; then
 fi
 echo "Backup created: $BACKUP_SIZE bytes"
 
-# ── Phase 4: Destroy database ──
+# ── Phase 4: Start separate restore environment ──
 echo ""
-echo "Phase 4: Destroying database contents..."
+echo "Phase 4: Starting restore environment (port $RESTORE_PORT)..."
 
-docker exec "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -c \
-    "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" > /dev/null 2>&1
+docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
+    up -d --build --wait --wait-timeout 240
 
-# Verify tables are gone
-TABLE_COUNT_AFTER=$(docker exec "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -tAc \
-    "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';" 2>/dev/null || echo "0")
+wait_for_ready "$RESTORE_URL" 120
 
-if [ "$TABLE_COUNT_AFTER" -ne 0 ]; then
-    echo "FAIL: Tables still exist after drop ($TABLE_COUNT_AFTER)"
+# Stop application before restore (keep db running)
+docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
+    stop nyravio
+
+RESTORE_DB=$(docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
+    ps -q db 2>/dev/null || true)
+if [ -z "$RESTORE_DB" ]; then
+    echo "FAIL: Could not find restore database container"
     exit 1
 fi
-echo "Database wiped (0 tables)"
 
-# ── Phase 5: Restore ──
+# Drop existing data in restore db
+docker exec "$RESTORE_DB" psql -U "$DB_USER" -d "$DB_NAME" -c \
+    "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" > /dev/null 2>&1
+
+# ── Phase 5: Restore with ON_ERROR_STOP ──
 echo ""
-echo "Phase 5: Restoring from backup..."
+echo "Phase 5: Restoring backup to separate environment..."
 
-# ON_ERROR_STOP=1 ensures psql fails on any SQL error during restore
-docker exec -i "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" \
+docker exec -i "$RESTORE_DB" psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" \
     < "$BACKUP_FILE" > /dev/null 2>&1
 
-# Verify restoration
-TABLE_COUNT_RESTORED=$(docker exec "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -tAc \
-    "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';" 2>/dev/null || echo "0")
+RESTORED_TABLE_COUNT=$(docker exec "$RESTORE_DB" psql -U "$DB_USER" -d "$DB_NAME" -tAc \
+    "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")
 
-if [ "$TABLE_COUNT_RESTORED" -eq 0 ]; then
+if [ "$RESTORED_TABLE_COUNT" -eq 0 ]; then
     echo "FAIL: No tables after restore"
     exit 1
 fi
-
-if [ "$TABLE_COUNT_RESTORED" -ne "$TABLE_COUNT" ]; then
-    echo "FAIL: Table count differs: before=$TABLE_COUNT restored=$TABLE_COUNT_RESTORED"
+if [ "$RESTORED_TABLE_COUNT" -ne "$TABLE_COUNT" ]; then
+    echo "FAIL: Table count mismatch: source=$TABLE_COUNT restored=$RESTORED_TABLE_COUNT"
     exit 1
 fi
+echo "Database restored: $RESTORED_TABLE_COUNT tables (matches source)"
 
-echo "Database restored: $TABLE_COUNT_RESTORED tables (matches pre-backup count)"
-
-# ── Phase 6: Verify application works ──
+# ── Phase 6: Verify application on restored data ──
 echo ""
-echo "Phase 6: Verifying application after restore..."
+echo "Phase 6: Verifying application on restored data..."
 
-# Restart the app to pick up restored database
-docker compose -p "$COMPOSE_PROJECT" restart nyravio 2>/dev/null || true
+docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
+    start nyravio
 
-for i in $(seq 1 30); do
-    if curl -sf "http://localhost:8080/health/ready" > /dev/null 2>&1; then
-        break
-    fi
-    if [ "$i" -eq 30 ]; then
-        echo "FAIL: API did not recover after restore"
-        exit 1
-    fi
-    sleep 2
-done
+wait_for_ready "$RESTORE_URL" 120
 
-echo "API healthy after restore"
+# Re-authenticate against restored instance
+api_login "$RESTORE_URL" "$TEST_EMAIL" "$TEST_PASSWORD"
 
-# Verify liveness probe
-if curl -sf "http://localhost:8080/health/live" > /dev/null 2>&1; then
-    echo "Liveness probe OK"
-else
-    echo "FAIL: Liveness probe failed after restore"
+# Verify thread content survived backup/restore
+verify_thread "$RESTORE_URL" "$ACCESS_TOKEN" "$SAVED_THREAD_ID" "$THREAD_TITLE"
+echo "Data verified after restore: thread $SAVED_THREAD_ID intact"
+
+# Verify liveness
+if ! curl -sf "${RESTORE_URL}/health/live" > /dev/null 2>&1; then
+    echo "FAIL: Liveness probe failed on restored instance"
     exit 1
 fi
 
 echo ""
 echo "═══════════════════════════════════════════════"
 echo " Backup & Recovery test: PASSED"
-echo " Tables: $TABLE_COUNT → 0 → $TABLE_COUNT_RESTORED"
+echo " Tables: $TABLE_COUNT → 0 → $RESTORED_TABLE_COUNT"
+echo " Data: thread $SAVED_THREAD_ID preserved"
 echo " Backup size: $BACKUP_SIZE bytes"
+echo " Restore target: separate environment (port $RESTORE_PORT)"
 echo "═══════════════════════════════════════════════"

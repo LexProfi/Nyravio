@@ -34,30 +34,28 @@ pass() { PASS=$((PASS + 1)); echo "  PASS: $1"; }
 fail() { FAIL=$((FAIL + 1)); echo "  FAIL: $1"; }
 skip() { SKIP=$((SKIP + 1)); echo "  SKIP: $1"; }
 
-cleanup_dirs=()
+# Single base temp directory — avoids the subshell array propagation bug.
+# All temp repos are created inside TEST_BASE and cleaned up together.
+TEST_BASE=$(mktemp -d)
+trap 'rm -rf "$TEST_BASE"' EXIT
+
 make_temp_repo() {
     local d
-    d=$(mktemp -d)
-    cleanup_dirs+=("$d")
+    d=$(mktemp -d "$TEST_BASE/repo-XXXXXX")
     git -C "$d" init -q
     git -C "$d" config user.name "Test"
     git -C "$d" config user.email "test@example.com"
     echo "$d"
 }
 
-cleanup() {
-    for d in "${cleanup_dirs[@]}"; do
-        rm -rf "$d"
-    done
-}
-trap cleanup EXIT
-
 echo "═══════════════════════════════════════════════"
 echo " Nyravio Infrastructure Test Suite"
 echo "═══════════════════════════════════════════════"
 echo ""
 
-# ── 1. safety-check.sh tests ──
+# ══════════════════════════════════════════════════
+# 1. safety-check.sh tests
+# ══════════════════════════════════════════════════
 echo "── safety-check.sh ──"
 
 # 1a. Allowed file passes
@@ -80,7 +78,7 @@ else
     pass "Root .env blocked"
 fi
 
-# 1c. Nested .env blocked (DEF-05 regression test)
+# 1c. Nested .env blocked (DEF-05)
 REPO=$(make_temp_repo)
 mkdir -p "$REPO/subdir"
 echo "secret" > "$REPO/subdir/.env.local"
@@ -91,7 +89,7 @@ else
     pass "Nested .env.local blocked (DEF-05)"
 fi
 
-# 1d. Nested .internal/ blocked (DEF-05 regression test)
+# 1d. Nested .internal/ blocked (DEF-05)
 REPO=$(make_temp_repo)
 mkdir -p "$REPO/sub/.internal"
 echo "private" > "$REPO/sub/.internal/data"
@@ -124,7 +122,7 @@ else
     pass "Nested CLAUDE.md blocked"
 fi
 
-# 1g. Root-level 'tools/' directory blocked (Phase 1 directory match)
+# 1g. Root-level 'tools/' directory blocked
 REPO=$(make_temp_repo)
 mkdir -p "$REPO/tools"
 echo "script" > "$REPO/tools/helper.sh"
@@ -132,7 +130,7 @@ git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
 if (cd "$REPO" && bash "$SCRIPT_DIR/safety-check.sh") > /dev/null 2>&1; then
     fail "Root tools/ directory should be blocked"
 else
-    pass "Root tools/ directory blocked (Phase 1 fix)"
+    pass "Root tools/ directory blocked"
 fi
 
 # 1h. Clean repo passes
@@ -178,9 +176,19 @@ else
     pass "Nested .local.md blocked"
 fi
 
+# 1l. REG-01: safety-check must fail outside git repo
+NON_GIT_DIR=$(mktemp -d "$TEST_BASE/non-git-XXXXXX")
+if (cd "$NON_GIT_DIR" && bash "$SCRIPT_DIR/safety-check.sh") > /dev/null 2>&1; then
+    fail "safety-check.sh should fail outside git repo (REG-01)"
+else
+    pass "safety-check.sh fails outside git repo (REG-01)"
+fi
+
 echo ""
 
-# ── 2. authorship-check.sh tests ──
+# ══════════════════════════════════════════════════
+# 2. authorship-check.sh tests
+# ══════════════════════════════════════════════════
 echo "── authorship-check.sh ──"
 
 # 2a. Clean commits pass
@@ -247,75 +255,205 @@ else
     pass "OpenAI co-author detected"
 fi
 
+# 2g. Legitimate human co-author passes
+REPO=$(make_temp_repo)
+echo "code" > "$REPO/file.txt"
+git -C "$REPO" add -A
+git -C "$REPO" commit -qm "$(printf 'feat: pair programming\n\nCo-authored-by: Jane Doe <jane@example.com>')"
+if (cd "$REPO" && bash "$SCRIPT_DIR/authorship-check.sh" --all) > /dev/null 2>&1; then
+    pass "Legitimate human co-author passes"
+else
+    fail "Legitimate human co-author should pass"
+fi
+
 echo ""
 
-# ── 3. version-check.sh tests ──
+# ══════════════════════════════════════════════════
+# 3. version-check.sh tests
+# ══════════════════════════════════════════════════
 echo "── version-check.sh ──"
 
-# 3a. Valid semver
+# 3a–3e: Format-only tests
 if bash "$SCRIPT_DIR/version-check.sh" "1.2.3" > /dev/null 2>&1; then
     pass "Valid semver 1.2.3"
 else
     fail "1.2.3 should be valid semver"
 fi
 
-# 3b. Valid prerelease
 if bash "$SCRIPT_DIR/version-check.sh" "1.0.0-beta.1" > /dev/null 2>&1; then
     pass "Valid prerelease 1.0.0-beta.1"
 else
     fail "1.0.0-beta.1 should be valid"
 fi
 
-# 3c. Invalid: leading zero
 if bash "$SCRIPT_DIR/version-check.sh" "01.0.0" > /dev/null 2>&1; then
     fail "01.0.0 should be invalid"
 else
     pass "Invalid semver rejected: 01.0.0"
 fi
 
-# 3d. Invalid: build metadata
 if bash "$SCRIPT_DIR/version-check.sh" "1.0.0+build" > /dev/null 2>&1; then
     fail "Build metadata should be rejected"
 else
     pass "Build metadata rejected: 1.0.0+build"
 fi
 
-# 3e. Invalid: not semver
 if bash "$SCRIPT_DIR/version-check.sh" "v1.0" > /dev/null 2>&1; then
     fail "v1.0 should be invalid"
 else
     pass "Invalid format rejected: v1.0"
 fi
 
-# 3f. Valid: 0.0.1 (current project version)
 if bash "$SCRIPT_DIR/version-check.sh" "0.0.1" > /dev/null 2>&1; then
     pass "Valid semver 0.0.1"
 else
     fail "0.0.1 should be valid semver"
 fi
 
-# 3g. Release mode: cross-source consistency (uses actual repo)
-# version-check --release requires git repo context; test format-only here
-if bash "$SCRIPT_DIR/version-check.sh" "0.0.0-rc.1" > /dev/null 2>&1; then
-    pass "Valid prerelease 0.0.0-rc.1"
+# 3f–3n: Release consistency tests (--release mode)
+if command -v jq > /dev/null 2>&1; then
+
+    # 3f. Matching versions pass release check
+    REPO=$(make_temp_repo)
+    mkdir -p "$REPO/backend" "$REPO/frontend"
+    echo 'version = "1.0.0"' > "$REPO/backend/build.gradle.kts"
+    echo '{"version":"1.0.0"}' > "$REPO/frontend/package.json"
+    echo '{"version":"1.0.0","packages":{"":{"version":"1.0.0"}}}' > "$REPO/frontend/package-lock.json"
+    printf '## [1.0.0]\n\nInitial release\n' > "$REPO/CHANGELOG.md"
+    git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
+    if (cd "$REPO" && bash "$SCRIPT_DIR/version-check.sh" "1.0.0" --release) > /dev/null 2>&1; then
+        pass "Matching versions pass release check"
+    else
+        fail "Matching versions should pass release check"
+    fi
+
+    # 3g. Backend SNAPSHOT matches release
+    REPO=$(make_temp_repo)
+    mkdir -p "$REPO/backend" "$REPO/frontend"
+    echo 'version = "1.0.0-SNAPSHOT"' > "$REPO/backend/build.gradle.kts"
+    echo '{"version":"1.0.0"}' > "$REPO/frontend/package.json"
+    echo '{"version":"1.0.0","packages":{"":{"version":"1.0.0"}}}' > "$REPO/frontend/package-lock.json"
+    printf '## [1.0.0]\n\nRelease\n' > "$REPO/CHANGELOG.md"
+    git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
+    if (cd "$REPO" && bash "$SCRIPT_DIR/version-check.sh" "1.0.0" --release) > /dev/null 2>&1; then
+        pass "Backend SNAPSHOT matches release version"
+    else
+        fail "Backend SNAPSHOT should match release version"
+    fi
+
+    # 3h. Backend version mismatch fails
+    REPO=$(make_temp_repo)
+    mkdir -p "$REPO/backend" "$REPO/frontend"
+    echo 'version = "0.9.0"' > "$REPO/backend/build.gradle.kts"
+    echo '{"version":"1.0.0"}' > "$REPO/frontend/package.json"
+    echo '{"version":"1.0.0","packages":{"":{"version":"1.0.0"}}}' > "$REPO/frontend/package-lock.json"
+    printf '## [1.0.0]\n\nRelease\n' > "$REPO/CHANGELOG.md"
+    git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
+    if (cd "$REPO" && bash "$SCRIPT_DIR/version-check.sh" "1.0.0" --release) > /dev/null 2>&1; then
+        fail "Backend version mismatch should fail"
+    else
+        pass "Backend version mismatch fails"
+    fi
+
+    # 3i. Frontend version mismatch fails
+    REPO=$(make_temp_repo)
+    mkdir -p "$REPO/backend" "$REPO/frontend"
+    echo 'version = "1.0.0"' > "$REPO/backend/build.gradle.kts"
+    echo '{"version":"0.9.0"}' > "$REPO/frontend/package.json"
+    echo '{"version":"0.9.0","packages":{"":{"version":"0.9.0"}}}' > "$REPO/frontend/package-lock.json"
+    printf '## [1.0.0]\n\nRelease\n' > "$REPO/CHANGELOG.md"
+    git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
+    if (cd "$REPO" && bash "$SCRIPT_DIR/version-check.sh" "1.0.0" --release) > /dev/null 2>&1; then
+        fail "Frontend version mismatch should fail"
+    else
+        pass "Frontend version mismatch fails"
+    fi
+
+    # 3j. Lockfile mismatch fails
+    REPO=$(make_temp_repo)
+    mkdir -p "$REPO/backend" "$REPO/frontend"
+    echo 'version = "1.0.0"' > "$REPO/backend/build.gradle.kts"
+    echo '{"version":"1.0.0"}' > "$REPO/frontend/package.json"
+    echo '{"version":"0.9.0","packages":{"":{"version":"0.9.0"}}}' > "$REPO/frontend/package-lock.json"
+    printf '## [1.0.0]\n\nRelease\n' > "$REPO/CHANGELOG.md"
+    git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
+    if (cd "$REPO" && bash "$SCRIPT_DIR/version-check.sh" "1.0.0" --release) > /dev/null 2>&1; then
+        fail "Lockfile version mismatch should fail"
+    else
+        pass "Lockfile version mismatch fails"
+    fi
+
+    # 3k. Missing backend/build.gradle.kts fails
+    REPO=$(make_temp_repo)
+    mkdir -p "$REPO/frontend"
+    echo '{"version":"1.0.0"}' > "$REPO/frontend/package.json"
+    echo '{"version":"1.0.0","packages":{"":{"version":"1.0.0"}}}' > "$REPO/frontend/package-lock.json"
+    printf '## [1.0.0]\n\nRelease\n' > "$REPO/CHANGELOG.md"
+    git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
+    if (cd "$REPO" && bash "$SCRIPT_DIR/version-check.sh" "1.0.0" --release) > /dev/null 2>&1; then
+        fail "Missing backend should fail"
+    else
+        pass "Missing backend/build.gradle.kts fails"
+    fi
+
+    # 3l. Missing frontend/package.json fails
+    REPO=$(make_temp_repo)
+    mkdir -p "$REPO/backend"
+    echo 'version = "1.0.0"' > "$REPO/backend/build.gradle.kts"
+    printf '## [1.0.0]\n\nRelease\n' > "$REPO/CHANGELOG.md"
+    git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
+    if (cd "$REPO" && bash "$SCRIPT_DIR/version-check.sh" "1.0.0" --release) > /dev/null 2>&1; then
+        fail "Missing frontend should fail"
+    else
+        pass "Missing frontend/package.json fails"
+    fi
+
+    # 3m. Missing CHANGELOG.md fails
+    REPO=$(make_temp_repo)
+    mkdir -p "$REPO/backend" "$REPO/frontend"
+    echo 'version = "1.0.0"' > "$REPO/backend/build.gradle.kts"
+    echo '{"version":"1.0.0"}' > "$REPO/frontend/package.json"
+    echo '{"version":"1.0.0","packages":{"":{"version":"1.0.0"}}}' > "$REPO/frontend/package-lock.json"
+    git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
+    if (cd "$REPO" && bash "$SCRIPT_DIR/version-check.sh" "1.0.0" --release) > /dev/null 2>&1; then
+        fail "Missing CHANGELOG should fail"
+    else
+        pass "Missing CHANGELOG.md fails"
+    fi
+
+    # 3n. Missing version field in JSON fails
+    REPO=$(make_temp_repo)
+    mkdir -p "$REPO/backend" "$REPO/frontend"
+    echo 'version = "1.0.0"' > "$REPO/backend/build.gradle.kts"
+    echo '{"name":"nyravio"}' > "$REPO/frontend/package.json"
+    echo '{"name":"nyravio"}' > "$REPO/frontend/package-lock.json"
+    printf '## [1.0.0]\n\nRelease\n' > "$REPO/CHANGELOG.md"
+    git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
+    if (cd "$REPO" && bash "$SCRIPT_DIR/version-check.sh" "1.0.0" --release) > /dev/null 2>&1; then
+        fail "Missing JSON version field should fail"
+    else
+        pass "Missing JSON version field fails"
+    fi
+
 else
-    fail "0.0.0-rc.1 should be valid"
+    skip "jq not installed — release consistency tests skipped"
 fi
 
 echo ""
 
-# ── 4. shellcheck ──
+# ══════════════════════════════════════════════════
+# 4. shellcheck
+# ══════════════════════════════════════════════════
 echo "── shellcheck ──"
 
 if command -v shellcheck > /dev/null 2>&1; then
-    SHELL_SCRIPTS=$(find "$SCRIPT_DIR" -name '*.sh' -type f)
     SC_FAIL=0
     while IFS= read -r script; do
         if ! shellcheck -S warning "$script" > /dev/null 2>&1; then
             fail "shellcheck: $(basename "$script")"
             SC_FAIL=1
         fi
-    done <<< "$SHELL_SCRIPTS"
+    done < <(find "$SCRIPT_DIR" -name '*.sh' -type f)
     if [ "$SC_FAIL" -eq 0 ]; then
         pass "shellcheck: all CI scripts clean"
     fi
@@ -325,31 +463,27 @@ fi
 
 echo ""
 
-# ── 5. actionlint ──
+# ══════════════════════════════════════════════════
+# 5. actionlint
+# ══════════════════════════════════════════════════
 echo "── actionlint ──"
 
 if command -v actionlint > /dev/null 2>&1; then
     WORKFLOW_DIR="$REPO_ROOT/.github/workflows"
     if [ -d "$WORKFLOW_DIR" ]; then
-        # Capture actionlint output and exit code separately
+        # Use -ignore to suppress the confirmed actionlint false-positive:
+        # ports[5432] integer key is valid GitHub Actions syntax but
+        # actionlint reports "property access of object must be type of string".
         AL_EXIT=0
-        AL_OUTPUT=$(actionlint "$WORKFLOW_DIR"/*.yml 2>&1) || AL_EXIT=$?
+        AL_OUTPUT=$(actionlint \
+            -ignore 'property access of object must be type of string but got "number"' \
+            "$WORKFLOW_DIR"/*.yml 2>&1) || AL_EXIT=$?
 
         if [ "$AL_EXIT" -eq 0 ]; then
             pass "actionlint: all workflows clean"
         else
-            # Count total error headers (lines starting with file paths)
-            # Known FP: ports[5432] integer key → "property access of object must be type of string"
-            AL_TOTAL=$(echo "$AL_OUTPUT" | grep -cE '^\.' || true)
-            AL_FP=$(echo "$AL_OUTPUT" | grep -c 'property access of object must be type of string' || true)
-            AL_REAL=$((AL_TOTAL - AL_FP))
-            if [ "$AL_REAL" -le 0 ]; then
-                pass "actionlint: all workflows clean (known false-positives excluded)"
-            else
-                fail "actionlint: $AL_REAL issue(s) found"
-                echo "$AL_OUTPUT" | grep -v 'property access of object must be type of string' \
-                    | grep -vE '^\s*\||^\s*$|ports\[5432\]|\^~' | head -20
-            fi
+            fail "actionlint: issues found (exit code $AL_EXIT)"
+            echo "$AL_OUTPUT" | head -30
         fi
     else
         skip "No .github/workflows directory"
@@ -360,7 +494,9 @@ fi
 
 echo ""
 
-# ── 6. gitleaks full scan ──
+# ══════════════════════════════════════════════════
+# 6. gitleaks full scan
+# ══════════════════════════════════════════════════
 echo "── gitleaks ──"
 
 if [ "$QUICK" = "--quick" ]; then
@@ -377,7 +513,9 @@ fi
 
 echo ""
 
-# ── Summary ──
+# ══════════════════════════════════════════════════
+# Summary
+# ══════════════════════════════════════════════════
 echo "═══════════════════════════════════════════════"
 echo " Results: $PASS passed, $FAIL failed, $SKIP skipped"
 echo "═══════════════════════════════════════════════"

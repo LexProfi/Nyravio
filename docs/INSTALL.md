@@ -7,30 +7,37 @@
 - **Ports**: 8080 (application — serves both API and frontend)
 - **Storage**: 2 GB for images + database storage
 
-## Quick Start
+## Quick Start (source build)
+
+Build from source when you want the latest development state or need to modify the code:
 
 ```bash
 git clone https://github.com/LexProfi/nyravio.git
 cd nyravio
 bash setup.sh
-docker compose up -d
+docker compose up -d --build
 ```
 
 The application will be available at `http://localhost:8080`.
 
-## Versioned Docker Images
+## Prebuilt Docker Images
 
 > **Note**: No stable releases have been published yet. The examples below
 > show the intended workflow once versioned images are available in GHCR.
 
-### Pull a specific version
+### Run a specific version
 
 ```bash
-# Pull a specific release (example version)
-docker pull ghcr.io/lexprofi/nyravio:<version>
+# Download compose.yaml and setup script
+curl -sSfLO https://raw.githubusercontent.com/LexProfi/nyravio/main/compose.yaml
+curl -sSfLO https://raw.githubusercontent.com/LexProfi/nyravio/main/setup.sh
+bash setup.sh
 
-# Pull the latest stable release
-docker pull ghcr.io/lexprofi/nyravio:latest
+# Start with a specific published version
+NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:<version> docker compose up -d
+
+# Or use the latest stable release
+NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:latest docker compose up -d
 ```
 
 ### Pin by digest (recommended for production)
@@ -39,8 +46,8 @@ docker pull ghcr.io/lexprofi/nyravio:latest
 # Get the digest for a specific version
 docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/lexprofi/nyravio:<version>
 
-# Pin to exact digest
-docker pull ghcr.io/lexprofi/nyravio@sha256:<digest>
+# Pin to exact digest in compose.yaml or via environment
+NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio@sha256:<digest> docker compose up -d
 ```
 
 ### Stable vs prerelease channels
@@ -86,29 +93,25 @@ Nyravio uses PostgreSQL 16 with the pgvector extension. The default Docker Compo
 
 ## Upgrade
 
-### Standard upgrade
+### Upgrade from source
 
 ```bash
 cd nyravio
 git pull
-docker compose pull     # for published images
 docker compose up -d --build
 ```
 
-Flyway database migrations run automatically on application startup. The application will not start if migrations fail.
-
-### Upgrade from a specific version
+### Upgrade prebuilt images
 
 ```bash
 # Stop the current instance (preserves data volumes)
 docker compose stop
 
-# Pull the new version
-docker compose pull
-
-# Start with new version
-docker compose up -d
+# Start with the new version
+NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:<new-version> docker compose up -d
 ```
+
+Flyway database migrations run automatically on application startup. The application will not start if migrations fail.
 
 ### Pre-upgrade checklist
 
@@ -180,8 +183,11 @@ curl http://localhost:8080/health/live
 
 # Readiness probe (includes database connectivity)
 curl http://localhost:8080/health/ready
+```
 
-# Run smoke tests
+If running from a source checkout, you can also run the full smoke test suite:
+
+```bash
 bash scripts/ci/smoke-test.sh
 ```
 

@@ -19,7 +19,8 @@
 # Uses NUL-delimited git output (git ls-files -z) for safe handling of
 # filenames containing spaces, Unicode, quotes, backslashes, or newlines.
 #
-# Checks all tracked paths at any depth — not just root-level files.
+# Git exit code is preserved via temp file (not process substitution)
+# to prevent silent failure when git ls-files errors (REG-01).
 #
 set -euo pipefail
 
@@ -57,8 +58,21 @@ BLOCKED_FILENAMES=( 'CLAUDE.md' 'CLAUDE.local.md' 'AGENTS.md' 'credentials.json'
 # Directory names blocked at any depth (match /dirname/ anywhere in path)
 BLOCKED_DIRNAMES=( '.internal' 'spec' '.claude' '.private' 'private_ops' 'nyravio-ops' '.release-work' 'release-output' '.artifacts' )
 
+# ── Obtain tracked file list with guaranteed exit code (REG-01) ──
+# Process substitution <(cmd) loses the producer's exit code.
+# Using a temp file preserves set -e behavior: if git ls-files fails,
+# the script exits immediately before reading any partial output.
+TMPFILE=$(mktemp)
+trap 'rm -f "$TMPFILE"' EXIT
+
+git ls-files -z > "$TMPFILE"
+
+if [ ! -s "$TMPFILE" ]; then
+    echo "PASS: Repository safety — no files tracked"
+    exit 0
+fi
+
 violations=""
-file_count=0
 
 add_violation() {
     violations="${violations}${1}"$'\n'
@@ -74,20 +88,12 @@ is_allowed() {
     return 1
 }
 
-# Extract basename safely (parameter expansion, no external commands)
-get_basename() {
-    printf '%s' "${1##*/}"
-}
-
-# Single-pass check: iterate over all tracked files using NUL-delimited output.
-# `git ls-files -z` separates entries with \0, safe for any valid filename.
+# Single-pass check: iterate over all tracked files using NUL-delimited input.
 while IFS= read -r -d '' filepath; do
-    file_count=$((file_count + 1))
-
     # Skip explicitly allowed files
     is_allowed "$filepath" && continue
 
-    basename=$(get_basename "$filepath")
+    basename="${filepath##*/}"
 
     # Phase 1: Exact root paths (as files or as directory prefixes)
     for p in "${BLOCKED_ROOT_PATHS[@]}"; do
@@ -133,12 +139,7 @@ while IFS= read -r -d '' filepath; do
         continue
     fi
 
-done < <(git ls-files -z)
-
-if [ "$file_count" -eq 0 ]; then
-    echo "PASS: Repository safety — no files tracked"
-    exit 0
-fi
+done < "$TMPFILE"
 
 # Deduplicate and report
 if [ -n "$violations" ]; then

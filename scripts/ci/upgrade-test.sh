@@ -16,54 +16,68 @@
 # Upgrade validation test — verifies that upgrading from a baseline version
 # to the current build preserves data and applies migrations correctly.
 #
-# Requires Docker. Gracefully skips if Docker is unavailable (unless --strict).
+# Creates real data via the application API, upgrades the image, and verifies
+# that all created objects survive the upgrade with correct content.
+#
+# Requires Docker and jq. Gracefully skips if unavailable (unless --strict).
 #
 # Usage:
-#   upgrade-test.sh <baseline-version>               — upgrade from specific version
-#   upgrade-test.sh <baseline-version> --strict       — fail (not skip) if Docker unavailable
+#   upgrade-test.sh <baseline-image>                  — upgrade from specific image
+#   upgrade-test.sh <baseline-image> --strict         — fail if prerequisites missing
 #
 set -euo pipefail
 
 BASELINE="${1:-}"
 STRICT="false"
 for arg in "$@"; do
-    if [ "$arg" = "--strict" ]; then
-        STRICT="true"
-    fi
+    [ "$arg" = "--strict" ] && STRICT="true"
 done
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-COMPOSE_PROJECT="nyravio-upgrade-test-$$"
+
+# shellcheck source=lib-test-helpers.sh
+source "$SCRIPT_DIR/lib-test-helpers.sh"
+
+# Isolated environment: unique project, unique port, dedicated .env
+COMPOSE_PROJECT="nyravio-upgrade-$$"
+HOST_PORT=$((19000 + ($$ % 1000)))
+TEST_ENV_DIR=$(mktemp -d)
 export COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT"
 
-# ── Docker availability check ──
+TEST_EMAIL="upgrade-admin@nyravio.test"
+TEST_PASSWORD="UpgradeTest!42x"
+TEST_DISPLAY="Upgrade Admin"
+THREAD_TITLE="Upgrade-Persistence-$(date +%s)"
+
+# ── Prerequisite checks ──
 docker_unavailable() {
     if [ "$STRICT" = "true" ]; then
-        echo "FAIL: $1 (--strict mode: Docker is required)"
+        echo "FAIL: $1 (--strict mode)"
         exit 1
-    else
-        echo "SKIP: $1"
-        exit 0
     fi
+    echo "SKIP: $1"
+    exit 0
 }
 
 if ! command -v docker > /dev/null 2>&1; then
-    docker_unavailable "Docker not available — upgrade test requires Docker"
+    docker_unavailable "Docker not available"
 fi
-
 if ! docker info > /dev/null 2>&1; then
-    docker_unavailable "Docker daemon not running — upgrade test requires Docker"
+    docker_unavailable "Docker daemon not running"
 fi
-
 if ! docker compose version > /dev/null 2>&1; then
     docker_unavailable "docker compose not available"
+fi
+if ! command -v jq > /dev/null 2>&1; then
+    docker_unavailable "jq not available"
 fi
 
 cleanup() {
     echo "Cleaning up upgrade test environment..."
     cd "$REPO_ROOT"
     docker compose -p "$COMPOSE_PROJECT" down --volumes --remove-orphans --timeout 30 2>/dev/null || true
+    rm -rf "$TEST_ENV_DIR"
 }
 trap cleanup EXIT
 
@@ -72,101 +86,106 @@ echo " Nyravio Upgrade Test"
 echo "═══════════════════════════════════════════════"
 echo ""
 
-# ── Resolve baseline version ──
-IMAGE_REPO="ghcr.io/lexprofi/nyravio"
-
+# ── Resolve baseline ──
 if [ -z "$BASELINE" ] || [ "$BASELINE" = "--strict" ]; then
-    echo "No baseline version specified."
-    echo "Usage: $0 <baseline-version> [--strict]"
+    echo "No baseline image specified."
+    echo "Usage: $0 <baseline-image> [--strict]"
     echo ""
-    echo "Example: $0 0.1.0"
-    echo ""
+    echo "Example: $0 ghcr.io/lexprofi/nyravio:0.1.0"
+    echo "Example: $0 nyravio:baseline  (locally built)"
     if [ "$STRICT" = "true" ]; then
-        echo "FAIL: No baseline version available for upgrade test (--strict mode)"
+        echo "FAIL: No baseline image (--strict mode)"
         exit 1
     fi
-    echo "SKIP: No baseline version available for upgrade test"
+    echo "SKIP: No baseline image available"
     exit 0
 fi
 
-echo "Baseline: $BASELINE"
-echo "Target:   current build"
+echo "Baseline image: $BASELINE"
+echo "Target image:   nyravio:verify (current build)"
+echo "Host port:      $HOST_PORT"
 echo ""
 
-# ── Phase 1: Start baseline version ──
-echo "Phase 1: Starting baseline v$BASELINE..."
+# ── Generate isolated .env ──
+SETUP_TOKEN=$(openssl rand -base64 24 2>/dev/null || head -c 32 /dev/urandom | base64)
+SIGNING_SECRET=$(openssl rand -base64 48 2>/dev/null || head -c 48 /dev/urandom | base64)
+ENCRYPTION_KEY=$(openssl rand -base64 32 2>/dev/null || head -c 32 /dev/urandom | base64)
+DB_PASSWORD=$(openssl rand -base64 24 2>/dev/null || head -c 24 /dev/urandom | base64)
 
-# Check if baseline image exists
-if ! docker manifest inspect "${IMAGE_REPO}:${BASELINE}" > /dev/null 2>&1; then
-    if [ "$STRICT" = "true" ]; then
-        echo "FAIL: Baseline image ${IMAGE_REPO}:${BASELINE} not available (--strict mode)"
-        exit 1
-    fi
-    echo "SKIP: Baseline image ${IMAGE_REPO}:${BASELINE} not available"
-    exit 0
-fi
+cat > "$TEST_ENV_DIR/.env" <<ENVEOF
+NYRAVIO_SIGNING_SECRET=$SIGNING_SECRET
+NYRAVIO_ADMIN_ENCRYPTION_KEY=$ENCRYPTION_KEY
+POSTGRES_PASSWORD=$DB_PASSWORD
+NYRAVIO_SETUP_TOKEN=$SETUP_TOKEN
+NYRAVIO_PORT=$HOST_PORT
+ENVEOF
 
-# Start baseline with docker compose, overriding image
-NYRAVIO_IMAGE="${IMAGE_REPO}:${BASELINE}" \
-    docker compose -p "$COMPOSE_PROJECT" up -d --wait --wait-timeout 120
+BASE_URL="http://127.0.0.1:${HOST_PORT}"
 
-echo "Baseline v$BASELINE started"
+# ── Phase 1: Start baseline ──
+echo "Phase 1: Starting baseline..."
+cd "$REPO_ROOT"
+NYRAVIO_IMAGE="$BASELINE" docker compose -p "$COMPOSE_PROJECT" \
+    --env-file "$TEST_ENV_DIR/.env" \
+    up -d --no-build --wait --wait-timeout 180
 
-# ── Phase 2: Seed test data ──
+wait_for_ready "$BASE_URL" 120
+
+echo "Baseline started"
+
+# ── Phase 2: Create data on baseline ──
 echo ""
-echo "Phase 2: Seeding test data..."
+echo "Phase 2: Creating data on baseline..."
 
-# Wait for API readiness
-for i in $(seq 1 30); do
-    if curl -sf "http://localhost:8080/health/ready" > /dev/null 2>&1; then
-        break
-    fi
-    if [ "$i" -eq 30 ]; then
-        echo "FAIL: Baseline API did not become ready"
-        exit 1
-    fi
-    sleep 2
-done
+run_setup "$BASE_URL" "$SETUP_TOKEN" "$TEST_EMAIL" "$TEST_PASSWORD" "$TEST_DISPLAY"
+api_login "$BASE_URL" "$TEST_EMAIL" "$TEST_PASSWORD"
+create_thread "$BASE_URL" "$ACCESS_TOKEN" "$CSRF_TOKEN" "$THREAD_TITLE"
 
-echo "API ready"
+SAVED_THREAD_ID="$CREATED_THREAD_ID"
+echo "Created thread: $SAVED_THREAD_ID (title: $THREAD_TITLE)"
 
-# ── Phase 3: Stop baseline ──
+# Verify data exists on baseline
+verify_thread "$BASE_URL" "$ACCESS_TOKEN" "$SAVED_THREAD_ID" "$THREAD_TITLE"
+echo "Data verified on baseline"
+
+# ── Phase 3: Stop baseline application ──
 echo ""
-echo "Phase 3: Stopping baseline..."
-docker compose -p "$COMPOSE_PROJECT" stop nyravio 2>/dev/null || true
+echo "Phase 3: Stopping baseline application..."
+docker compose -p "$COMPOSE_PROJECT" --env-file "$TEST_ENV_DIR/.env" \
+    stop nyravio
 echo "Baseline stopped (database volume preserved)"
 
 # ── Phase 4: Start upgraded version ──
 echo ""
 echo "Phase 4: Starting upgraded version..."
+NYRAVIO_IMAGE="nyravio:verify" docker compose -p "$COMPOSE_PROJECT" \
+    --env-file "$TEST_ENV_DIR/.env" \
+    up -d --no-build --wait --wait-timeout 180
 
-cd "$REPO_ROOT"
-docker compose -p "$COMPOSE_PROJECT" up -d --build --wait --wait-timeout 180
+wait_for_ready "$BASE_URL" 120
+
+# Verify the running container uses the target image
+RUNNING_IMAGE=$(docker compose -p "$COMPOSE_PROJECT" \
+    --env-file "$TEST_ENV_DIR/.env" \
+    ps --format json 2>/dev/null \
+    | jq -r 'select(.Service == "nyravio") | .Image' 2>/dev/null || true)
+echo "Running image: ${RUNNING_IMAGE:-unknown}"
 
 echo "Upgraded version started"
 
-# ── Phase 5: Verify ──
+# ── Phase 5: Verify data persistence ──
 echo ""
-echo "Phase 5: Verifying upgrade..."
+echo "Phase 5: Verifying data persistence after upgrade..."
 
-# Wait for API readiness after upgrade
-for i in $(seq 1 30); do
-    if curl -sf "http://localhost:8080/health/ready" > /dev/null 2>&1; then
-        break
-    fi
-    if [ "$i" -eq 30 ]; then
-        echo "FAIL: Upgraded API did not become ready — migrations may have failed"
-        exit 1
-    fi
-    sleep 2
-done
+# Re-authenticate on upgraded instance
+api_login "$BASE_URL" "$TEST_EMAIL" "$TEST_PASSWORD"
 
-echo "API healthy after upgrade"
+# Verify thread content survived upgrade
+verify_thread "$BASE_URL" "$ACCESS_TOKEN" "$SAVED_THREAD_ID" "$THREAD_TITLE"
+echo "Data persistence verified: thread $SAVED_THREAD_ID intact"
 
-# Verify liveness probe also responds
-if curl -sf "http://localhost:8080/health/live" > /dev/null 2>&1; then
-    echo "Liveness probe OK"
-else
+# Verify liveness
+if ! curl -sf "${BASE_URL}/health/live" > /dev/null 2>&1; then
     echo "FAIL: Liveness probe failed after upgrade"
     exit 1
 fi
@@ -174,5 +193,6 @@ fi
 echo ""
 echo "═══════════════════════════════════════════════"
 echo " Upgrade test: PASSED"
-echo " Baseline: v$BASELINE → Current build"
+echo " Baseline: $BASELINE → nyravio:verify"
+echo " Data: thread $SAVED_THREAD_ID preserved"
 echo "═══════════════════════════════════════════════"

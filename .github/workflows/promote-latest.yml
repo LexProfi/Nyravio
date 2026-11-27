@@ -11,6 +11,11 @@ on:
 permissions:
   packages: write
 
+# REG-02: Serialized promotion — prevent concurrent latest tag updates
+concurrency:
+  group: stable-promotion
+  cancel-in-progress: false
+
 env:
   REGISTRY: ghcr.io
 
@@ -52,8 +57,13 @@ jobs:
             docker pull "$LATEST_REF"
             CURRENT_VER=$(docker inspect \
               --format='{{index .Config.Labels "org.opencontainers.image.version"}}' \
-              "$LATEST_REF" 2>/dev/null || true)
-            if [ -n "$CURRENT_VER" ] && [ "$CURRENT_VER" != "dev" ]; then
+              "$LATEST_REF")
+            # REG-03: Fail-closed — unknown version must block promotion
+            if [ -z "$CURRENT_VER" ] || [ "$CURRENT_VER" = "<no value>" ]; then
+              echo "::error::Latest image exists but has no version label — cannot verify downgrade safety (fail-closed)"
+              exit 1
+            fi
+            if [ "$CURRENT_VER" != "dev" ]; then
               HIGHER=$(printf '%s\n%s' "$CURRENT_VER" "$VERSION" | sort -V | tail -1)
               if [ "$HIGHER" = "$CURRENT_VER" ] && [ "$VERSION" != "$CURRENT_VER" ]; then
                 echo "::warning::Skipping latest promotion: $VERSION < current latest $CURRENT_VER"

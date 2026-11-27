@@ -319,7 +319,7 @@ jobs:
         run: |
           set -euo pipefail
           npm ci
-          npx @cyclonedx/cyclonedx-npm@6 --output-file ../frontend-sbom.cdx.json
+          npx @cyclonedx/cyclonedx-npm@6.0.1 --output-file ../frontend-sbom.cdx.json
 
       # ── Container SBOM (scan the built image, with integrity verification) ──
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -375,7 +375,11 @@ jobs:
             echo "Validated: $(basename "$f") ($(jq -r '.bomFormat' "$f"))"
           done
 
-          echo "All 3 SBOMs validated"
+          # Generate checksums alongside SBOMs (DEF-01: before publication)
+          cd sbom-staging
+          sha256sum ./*.cdx.json > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          echo "All 3 SBOMs validated with checksums"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -389,15 +393,13 @@ jobs:
   #
   # This job uses the 'release' environment which should be configured
   # with required reviewers to gate publication behind owner approval.
-  # Until the environment is created, dry_run=true prevents publication.
   #
   # Setup: Repository Settings → Environments → New → "release"
   #        → Required reviewers → add repository owner
+  #        → Set repository variable NYRAVIO_RELEASE_ENABLED=true
   #
-  # Step order enforces the invariant: latest promotion is the LAST
-  # significant operation of a stable release. All assets, checksums,
-  # and the GitHub Release are finalized before the stable channel
-  # is updated.
+  # Latest tag promotion is handled by promote-latest.yml on
+  # release:published (DEF-03), not in this job.
   # ═══════════════════════════════════════════════════════════════════
   publish:
     name: Publish release
@@ -416,6 +418,21 @@ jobs:
         with:
           ref: ${{ needs.validate.outputs.sha }}
           persist-credentials: false
+
+      # ── Fail-closed publication activation guard ──
+      # Blocks real publication until the owner explicitly enables it
+      # by setting repository variable NYRAVIO_RELEASE_ENABLED=true.
+      # This is independent of the 'release' environment approval.
+      - name: Verify release activation
+        env:
+          RELEASE_ENABLED: ${{ vars.NYRAVIO_RELEASE_ENABLED }}
+        run: |
+          if [ "$RELEASE_ENABLED" != "true" ]; then
+            echo "::error::Release publication is disabled."
+            echo "::error::Set repository variable NYRAVIO_RELEASE_ENABLED=true to enable."
+            echo "::error::Settings → Secrets and variables → Actions → Variables → New"
+            exit 1
+          fi
 
       # ── Load the verified image ──
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -540,28 +557,31 @@ jobs:
           name: release-sbom
           path: release-artifacts
 
-      - name: Verify and checksum release artifacts
+      - name: Verify release artifacts integrity
         working-directory: release-artifacts
         run: |
           set -euo pipefail
 
-          # Verify all expected SBOMs present and valid
-          REQUIRED_FILES="backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json"
+          # Verify all expected files present (SBOMs + checksums from sbom job)
+          REQUIRED_FILES="backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json SHA256SUMS"
           for f in $REQUIRED_FILES; do
             if [ ! -f "$f" ]; then
               echo "::error::Missing release artifact: $f"
               exit 1
             fi
+          done
+
+          # Verify SBOM format
+          for f in ./*.cdx.json; do
             if ! jq -e '.bomFormat' "$f" > /dev/null 2>&1; then
               echo "::error::Invalid SBOM format: $f"
               exit 1
             fi
           done
 
-          # Generate and verify checksums
-          sha256sum ./*.cdx.json > SHA256SUMS
+          # Verify checksums created by sbom job (not recreated here — DEF-01)
           sha256sum -c SHA256SUMS
-          echo "All release artifacts verified"
+          echo "All release artifacts verified against pre-publication checksums"
 
       # ── Create draft GitHub Release ──
       - name: Create draft release
