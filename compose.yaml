@@ -15,6 +15,7 @@
 
 services:
   nyravio:
+    image: ${NYRAVIO_IMAGE:-nyravio:local}
     build: .
     ports:
       - "${NYRAVIO_PORT:-8080}:8080"

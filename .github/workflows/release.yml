@@ -1,0 +1,280 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 0.1.0)"
+        required: true
+        type: string
+      dry_run:
+        description: "Dry run — validate without publishing"
+        required: false
+        type: boolean
+        default: true
+      ref:
+        description: "Git ref to release (default: main HEAD)"
+        required: false
+        type: string
+        default: main
+
+permissions:
+  contents: write
+  packages: write
+  id-token: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  validate:
+    name: Validate release inputs
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      version: ${{ steps.resolve.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Resolve and validate
+        id: resolve
+        run: |
+          set -euo pipefail
+
+          VERSION="${{ inputs.version }}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]]; then
+            echo "::error::Invalid version format: $VERSION (expected SemVer)"
+            exit 1
+          fi
+
+          SHA=$(git rev-parse HEAD)
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+          # Verify ref is on main (or is main)
+          if ! git merge-base --is-ancestor "$SHA" origin/main 2>/dev/null; then
+            echo "::error::Ref ${{ inputs.ref }} ($SHA) is not an ancestor of main"
+            exit 1
+          fi
+
+          # Verify tag does not already exist
+          if git rev-parse "v$VERSION" >/dev/null 2>&1; then
+            echo "::error::Tag v$VERSION already exists"
+            exit 1
+          fi
+
+          echo "Release v$VERSION from $SHA"
+
+  test:
+    name: Release tests
+    permissions:
+      contents: read
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: nyravio_ci_test
+          POSTGRES_USER: nyravio_test
+          POSTGRES_PASSWORD: ci-test-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U nyravio_test -d nyravio_ci_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      NYRAVIO_TEST_DB_USERNAME: nyravio_test
+      NYRAVIO_TEST_DB_PASSWORD: ci-test-only
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      - name: Backend build and unit tests
+        working-directory: backend
+        run: ./gradlew clean build --no-daemon
+
+      - name: Initialize pgvector
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U nyravio_test -d nyravio_ci_test < backend/src/integrationTest/resources/init-pgvector.sql
+
+      - name: PostgreSQL integration tests
+        working-directory: backend
+        env:
+          NYRAVIO_TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/nyravio_ci_test
+        run: ./gradlew postgresIntegrationTest --no-daemon
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Frontend checks
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run check
+          npm run lint
+          npm run format:check
+          npm run test:unit
+          npm run build
+
+  build-image:
+    name: Build and verify Docker image
+    permissions:
+      contents: read
+      packages: write
+    needs: [validate, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3
+
+      - name: Log in to GHCR
+        if: ${{ !inputs.dry_run }}
+        uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build image
+        id: build
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198e19c816612b # v6
+        with:
+          context: .
+          push: ${{ !inputs.dry_run }}
+          load: ${{ inputs.dry_run }}
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.validate.outputs.version }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+          labels: |
+            org.opencontainers.image.title=Nyravio
+            org.opencontainers.image.version=${{ needs.validate.outputs.version }}
+            org.opencontainers.image.revision=${{ needs.validate.outputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.licenses=Apache-2.0
+          platforms: linux/amd64
+
+      - name: Smoke test built image
+        run: |
+          set -euo pipefail
+          bash setup.sh
+
+          # Override compose to use the just-built image instead of building again
+          VERSION="${{ needs.validate.outputs.version }}"
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            IMAGE_REF="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${VERSION}"
+          else
+            IMAGE_REF="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}"
+          fi
+
+          NYRAVIO_IMAGE="$IMAGE_REF" docker compose up -d --wait --wait-timeout 240
+          curl --fail --silent --show-error --retry 10 --retry-connrefused http://127.0.0.1:8080/health/live
+          curl --fail --silent --show-error http://127.0.0.1:8080/health/ready
+          docker compose down --volumes --remove-orphans
+
+  sbom:
+    name: Generate SBOM
+    permissions:
+      contents: read
+    needs: [validate, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      - name: Backend SBOM
+        working-directory: backend
+        run: ./gradlew cyclonedxBom --no-daemon
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-sbom
+          path: backend/build/reports/backend-sbom.json
+          if-no-files-found: error
+
+  publish:
+    name: Create GitHub Release
+    if: ${{ !inputs.dry_run }}
+    needs: [validate, test, build-image, sbom]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-sbom
+          path: release-artifacts
+
+      - name: Generate checksums
+        working-directory: release-artifacts
+        run: sha256sum * > SHA256SUMS
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.validate.outputs.version }}"
+          SHA="${{ needs.validate.outputs.sha }}"
+          DIGEST="${{ needs.build-image.outputs.digest }}"
+          PRERELEASE_FLAG=""
+          if [[ "$VERSION" == *-* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+
+          gh release create "v${VERSION}" \
+            --target "$SHA" \
+            --title "Nyravio v${VERSION}" \
+            --generate-notes \
+            $PRERELEASE_FLAG \
+            release-artifacts/*

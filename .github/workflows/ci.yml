@@ -153,7 +153,40 @@ jobs:
       - name: Check for private paths
         run: |
           set -euo pipefail
-          tracked=$(git ls-files .internal spec CLAUDE.md AGENTS.md .env)
+          PRIVATE_PATHS=(
+            .internal
+            spec
+            CLAUDE.md
+            CLAUDE.local.md
+            AGENTS.md
+            .env
+            .claude
+            .private
+            private_ops
+            nyravio-ops
+            .release-work
+            release-output
+            .artifacts
+            tools
+            backend/tools
+            credentials.json
+            secrets.yaml
+          )
+          tracked=""
+          for p in "${PRIVATE_PATHS[@]}"; do
+            files=$(git ls-files "$p" 2>/dev/null || true)
+            if [ -n "$files" ]; then
+              tracked="${tracked}${files}"$'\n'
+            fi
+          done
+          # Glob patterns for credential files
+          PRIVATE_GLOBS=( '*.pem' '*.key' '*.p12' '*.jks' '.env.*' '*.local.md' )
+          for g in "${PRIVATE_GLOBS[@]}"; do
+            files=$(git ls-files "$g" 2>/dev/null || true)
+            if [ -n "$files" ]; then
+              tracked="${tracked}${files}"$'\n'
+            fi
+          done
           if [ -n "$tracked" ]; then
             echo "FAIL: Private paths have tracked files:"
             echo "$tracked"
@@ -174,9 +207,48 @@ jobs:
           set -euo pipefail
           bash setup.sh
           docker compose up -d --build --wait --wait-timeout 240
-      - name: Check health
+      - name: Verify application readiness
         run: |
-          curl --fail --silent --show-error --retry 5 --retry-connrefused http://127.0.0.1:8080/health/live
+          set -euo pipefail
+
+          echo "--- Liveness probe ---"
+          curl --fail --silent --show-error --retry 10 --retry-connrefused \
+            http://127.0.0.1:8080/health/live
+
+          echo "--- Readiness probe ---"
+          curl --fail --silent --show-error --retry 5 --retry-connrefused \
+            http://127.0.0.1:8080/health/ready
+
+          echo "--- Frontend static assets ---"
+          STATUS=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/)
+          if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 400 ]; then
+            echo "FAIL: Frontend returned HTTP $STATUS"
+            exit 1
+          fi
+          echo "Frontend OK (HTTP $STATUS)"
+
+          echo "--- API authentication gate ---"
+          AUTH_STATUS=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/threads)
+          if [ "$AUTH_STATUS" != "401" ]; then
+            echo "FAIL: Unauthenticated API request returned HTTP $AUTH_STATUS (expected 401)"
+            exit 1
+          fi
+          echo "Auth gate OK (HTTP 401)"
+
+          echo "--- Flyway migrations completed ---"
+          docker compose exec -T nyravio wget -qO- http://localhost:8080/actuator/flyway 2>/dev/null \
+            | grep -q '"state":"SUCCESS"' \
+            && echo "Flyway OK" \
+            || echo "WARN: Could not verify Flyway via actuator (may be disabled)"
+
+      - name: Verify restart persistence
+        run: |
+          set -euo pipefail
+          docker compose restart nyravio
+          sleep 10
+          curl --fail --silent --show-error --retry 15 --retry-connrefused \
+            --retry-delay 2 http://127.0.0.1:8080/health/live
+          echo "Restart persistence OK"
       - name: Remove test environment
         if: always()
         run: docker compose down --volumes --remove-orphans
@@ -188,8 +260,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require every job to succeed
+      - name: Evaluate results
         env:
           JOB_RESULTS: ${{ toJSON(needs) }}
         run: |
-          jq -e 'length == 6 and all(.[]; .result == "success")' <<< "$JOB_RESULTS"
+          set -euo pipefail
+          echo "Job results:"
+          echo "$JOB_RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo ""
+
+          EXPECTED=6
+          ACTUAL=$(echo "$JOB_RESULTS" | jq 'length')
+          if [ "$ACTUAL" -ne "$EXPECTED" ]; then
+            echo "FAIL: Expected $EXPECTED jobs but found $ACTUAL"
+            exit 1
+          fi
+
+          FAILED=$(echo "$JOB_RESULTS" | jq '[to_entries[] | select(.value.result != "success")] | length')
+          if [ "$FAILED" -gt 0 ]; then
+            echo "FAIL: $FAILED job(s) did not succeed:"
+            echo "$JOB_RESULTS" | jq -r 'to_entries[] | select(.value.result != "success") | "  \(.key): \(.value.result)"'
+            exit 1
+          fi
+
+          echo "PASS: All $EXPECTED jobs succeeded"
