@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.agent.AgentTaskCasFailedException;
 import ai.evacortex.nyravio.agent.AgentTaskService;
 import ai.evacortex.nyravio.artifact.ArtifactDetectionOperator;
 import ai.evacortex.nyravio.artifact.ArtifactService;
@@ -231,9 +232,9 @@ public class ChatCompletionHandler {
                                         || accumulator.hasArtifacts();
                                 if (hasContent) {
                                     if (!agentTaskService.completeTaskById(agentTaskId)) {
-                                        log.warn("Agent task {} completion CAS lost — "
-                                                + "task was likely cancelled concurrently",
-                                                agentTaskId);
+                                        throw new AgentTaskCasFailedException(agentTaskId,
+                                                "Agent task completion CAS lost — "
+                                                + "rolling back message persistence");
                                     }
                                 } else {
                                     log.warn("Agent task {} produced no final assistant "

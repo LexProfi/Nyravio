@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
@@ -44,18 +45,21 @@ public class EventPublisher {
     private final EventLogRepository eventLogRepository;
     private final RealtimeEventProperties properties;
     private final ObjectMapper objectMapper;
+    private final Optional<PostgresEventNotifier> crossInstanceNotifier;
     private final ConcurrentHashMap<String, TenantEventBuffer> buffers = new ConcurrentHashMap<>();
 
     public EventPublisher(EventRouter router, ConnectionRegistry connectionRegistry,
                           EventLogSequenceService sequenceService,
                           EventLogRepository eventLogRepository,
-                          RealtimeEventProperties properties, ObjectMapper objectMapper) {
+                          RealtimeEventProperties properties, ObjectMapper objectMapper,
+                          Optional<PostgresEventNotifier> crossInstanceNotifier) {
         this.router = router;
         this.connectionRegistry = connectionRegistry;
         this.sequenceService = sequenceService;
         this.eventLogRepository = eventLogRepository;
         this.properties = properties;
         this.objectMapper = objectMapper;
+        this.crossInstanceNotifier = crossInstanceNotifier;
     }
 
     /**
@@ -83,11 +87,13 @@ public class EventPublisher {
                 public void afterCommit() {
                     buffer.add(event);
                     router.route(tenantId, event);
+                    crossInstanceNotifier.ifPresent(n -> n.notifyAfterCommit(tenantId, seq));
                 }
             });
         } else {
             buffer.add(event);
             router.route(tenantId, event);
+            crossInstanceNotifier.ifPresent(n -> n.notifyAfterCommit(tenantId, seq));
         }
 
         log.debug("Event published: tenant={}, type={}, seq={}", tenantId, type, seq);
@@ -103,7 +109,8 @@ public class EventPublisher {
             long bufferMax = buffer.latestSequence();
             if (bufferMax > 0) return bufferMax;
         }
-        return 0;
+        // Buffer miss: query the authoritative sequence from the DB.
+        return sequenceService.currentSequence(tenantId);
     }
 
     /**
@@ -126,20 +133,40 @@ public class EventPublisher {
             return;
         }
 
-        // Fall back to durable event log with bounded reads
+        // Fall back to durable event log with bounded multi-batch reads
         try {
-            List<EventLogEntry> logEntries = eventLogRepository.findAfterSequenceBounded(
-                    tenantId, sequence, MAX_REPLAY_BATCH_SIZE);
-            if (logEntries.isEmpty()) {
+            // Check if the requested sequence precedes the retained range
+            var minSeq = eventLogRepository.findMinSequence(tenantId);
+            if (minSeq.isPresent() && sequence < minSeq.get() - 1) {
                 sendGapEvent(connection);
                 return;
             }
-            List<RealtimeEvent> events = logEntries.stream()
-                    .map(this::toRealtimeEvent)
-                    .toList();
-            replayEvents(events, connection);
+
+            long cursor = sequence;
+            int totalReplayed = 0;
+            boolean complete = false;
+            while (!complete && !connection.isTerminated()) {
+                List<EventLogEntry> batch = eventLogRepository.findAfterSequenceBounded(
+                        tenantId, cursor, MAX_REPLAY_BATCH_SIZE);
+                if (batch.isEmpty()) {
+                    if (totalReplayed == 0) {
+                        sendGapEvent(connection);
+                        return;
+                    }
+                    break;
+                }
+                List<RealtimeEvent> events = batch.stream()
+                        .map(this::toRealtimeEvent)
+                        .toList();
+                replayEvents(events, connection);
+                totalReplayed += events.size();
+                cursor = batch.getLast().getSequenceNumber();
+                if (batch.size() < MAX_REPLAY_BATCH_SIZE) {
+                    complete = true;
+                }
+            }
             log.debug("Replayed {} events from event_log for connection {} after seq {}",
-                    events.size(), connection.connectionId(), sequence);
+                    totalReplayed, connection.connectionId(), sequence);
         } catch (Exception e) {
             log.warn("Failed to replay from event_log: {}", e.getMessage());
             sendGapEvent(connection);

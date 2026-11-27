@@ -228,24 +228,20 @@ public class SessionService {
         if (activeCount < maxSessions) {
             return;
         }
-        // Fetch only the sessions that need eviction (oldest first), plus one
-        // extra in case a concurrent eviction races with us.
         int toEvict = (int) (activeCount - maxSessions + 1);
         List<Session> candidates = sessionRepository
                 .findByUserIdAndTenantIdAndExpiresAtAfterOrderByCreatedAtAsc(
                         userId, tenantId, now, PageRequest.of(0, toEvict));
-
-        for (Session oldest : candidates) {
-            if (sessionRepository.countByUserIdAndTenantIdAndExpiresAtAfter(userId, tenantId, now) < maxSessions) {
-                break;
+        if (candidates.isEmpty()) {
+            return;
+        }
+        List<String> ids = candidates.stream().map(Session::getId).toList();
+        int deleted = sessionRepository.evictByIds(ids);
+        if (deleted > 0) {
+            for (Session evicted : candidates) {
+                revokeSessionTokens(evicted);
             }
-            // Atomic delete guards against concurrent eviction of the same
-            // session from a parallel login. Only the winner revokes tokens.
-            int deleted = sessionRepository.evictById(oldest.getId());
-            if (deleted > 0) {
-                revokeSessionTokens(oldest);
-                log.info("Session evicted (FIFO, sessionId={}, userId={})", oldest.getId(), userId);
-            }
+            log.info("Evicted {} sessions (FIFO, userId={})", deleted, userId);
         }
     }
 

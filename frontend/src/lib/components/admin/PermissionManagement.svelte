@@ -97,7 +97,7 @@
 			grants = result;
 			grantsLoaded = true;
 			if (targetType === 'USER') {
-				await loadEffectivePermsFor(targetId, gen);
+				await loadEffectivePermsFor(targetId, gen, guard);
 			}
 		} catch (err) {
 			if (!guard.isValid()) return;
@@ -110,8 +110,11 @@
 		}
 	}
 
-	async function loadEffectivePermsFor(targetUserId: string, gen: number) {
-		const guard = authService.createSessionGuard();
+	async function loadEffectivePermsFor(
+		targetUserId: string,
+		gen: number,
+		guard: ReturnType<typeof authService.createSessionGuard>
+	) {
 		effectiveLoading = true;
 		try {
 			const result = await groupApi.getEffectivePerms(targetUserId);
@@ -189,7 +192,7 @@
 				grants = grants.filter((g) => g.id !== id);
 				toast.success('Grant revoked');
 				if (targetType === 'USER') {
-					await loadEffectivePermsFor(targetUserId, gen);
+					await loadEffectivePermsFor(targetUserId, gen, guard);
 				}
 			}
 		} catch (err) {

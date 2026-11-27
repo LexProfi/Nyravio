@@ -32,9 +32,27 @@ import java.util.List;
  * @param truncated     true if more results were available but excluded by the cap
  * @param scopeComplete true if all authorized corpora were included in the search
  * @param requestedMax  the effective result cap that was applied
+ * @param status        the operational status of the search
  */
 public record VectorSearchResponse(
         List<VectorSearchResult> results,
         boolean truncated,
         boolean scopeComplete,
-        int requestedMax) {}
+        int requestedMax,
+        SearchStatus status) {
+
+    public enum SearchStatus {
+        SUCCESS,
+        TIMEOUT,
+        ERROR,
+        CAPACITY_EXHAUSTED
+    }
+
+    /**
+     * Backwards-compatible constructor for callers that don't specify status.
+     */
+    public VectorSearchResponse(List<VectorSearchResult> results,
+                                boolean truncated, boolean scopeComplete, int requestedMax) {
+        this(results, truncated, scopeComplete, requestedMax, SearchStatus.SUCCESS);
+    }
+}

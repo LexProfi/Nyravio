@@ -18,6 +18,7 @@ import jakarta.annotation.PreDestroy;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -50,12 +51,24 @@ public class PostgresEventNotifier {
     private static final long RECONNECT_DELAY_MS = 5_000;
 
     private final DataSource dataSource;
+    private final EventRouter router;
+    private final EventLogRepository eventLogRepository;
+    private final ConnectionRegistry connectionRegistry;
+    private final tools.jackson.databind.ObjectMapper objectMapper;
     private final AtomicBoolean running = new AtomicBoolean(true);
     private final ScheduledExecutorService executor;
     private volatile Connection listenConnection;
 
-    public PostgresEventNotifier(DataSource dataSource) {
+    public PostgresEventNotifier(DataSource dataSource,
+                                 EventRouter router,
+                                 EventLogRepository eventLogRepository,
+                                 ConnectionRegistry connectionRegistry,
+                                 tools.jackson.databind.ObjectMapper objectMapper) {
         this.dataSource = dataSource;
+        this.router = router;
+        this.eventLogRepository = eventLogRepository;
+        this.connectionRegistry = connectionRegistry;
+        this.objectMapper = objectMapper;
         this.executor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = Thread.ofPlatform().name("pg-event-listener").unstarted(r);
             t.setDaemon(true);
@@ -126,11 +139,66 @@ public class PostgresEventNotifier {
     }
 
     private void handleNotification(String payload) {
-        // Currently logs the notification. Full cross-instance event delivery
-        // (reading from event_log and routing to local connections) is
-        // implemented in Stage C when the replay/live watermark protocol
-        // provides the necessary infrastructure.
-        log.debug("Received NOTIFY on '{}': {}", CHANNEL, payload);
+        if (payload == null || payload.isEmpty()) return;
+        int colonIdx = payload.indexOf(':');
+        if (colonIdx < 0) {
+            log.debug("Invalid NOTIFY payload (no colon): {}", payload);
+            return;
+        }
+        String tenantId = payload.substring(0, colonIdx);
+        long sequenceNumber;
+        try {
+            sequenceNumber = Long.parseLong(payload.substring(colonIdx + 1));
+        } catch (NumberFormatException e) {
+            log.debug("Invalid NOTIFY payload (bad sequence): {}", payload);
+            return;
+        }
+
+        // Skip if no local connections for this tenant
+        if (!connectionRegistry.hasTenant(tenantId)) {
+            return;
+        }
+
+        try {
+            List<EventLogEntry> entries = eventLogRepository.findAfterSequenceBounded(
+                    tenantId, sequenceNumber - 1, 1);
+            if (entries.isEmpty()) {
+                log.debug("NOTIFY event not found in log: tenant={}, seq={}", tenantId, sequenceNumber);
+                return;
+            }
+            RealtimeEvent event = toRealtimeEvent(entries.getFirst());
+            router.route(tenantId, event);
+            log.debug("Cross-instance event delivered: tenant={}, seq={}", tenantId, sequenceNumber);
+        } catch (Exception e) {
+            log.warn("Failed to deliver cross-instance event: tenant={}, seq={}, error={}",
+                    tenantId, sequenceNumber, e.getMessage());
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private RealtimeEvent toRealtimeEvent(EventLogEntry entry) {
+        java.util.Map<String, Object> payload;
+        String json = entry.getPayload();
+        if (json == null || json.isBlank()) {
+            payload = java.util.Map.of();
+        } else {
+            try {
+                payload = objectMapper.readValue(json, java.util.Map.class);
+            } catch (Exception e) {
+                log.warn("Failed to deserialize cross-instance event payload: {}", e.getMessage());
+                payload = java.util.Map.of();
+            }
+        }
+        EventTarget target = entry.getTargetId() != null
+                ? new EventTarget(entry.getTargetScope(), entry.getTargetId())
+                : new EventTarget(entry.getTargetScope(), null);
+        return new RealtimeEvent(
+                entry.getSequenceNumber(),
+                String.valueOf(entry.getSequenceNumber()),
+                entry.getEventType(),
+                entry.getCreatedAt(),
+                payload,
+                target);
     }
 
     private void ensureListenConnection() throws SQLException {

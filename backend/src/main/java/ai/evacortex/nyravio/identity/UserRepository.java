@@ -20,6 +20,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
 public interface UserRepository extends JpaRepository<User, String> {
@@ -43,4 +44,10 @@ public interface UserRepository extends JpaRepository<User, String> {
     @Transactional
     @Query("UPDATE User u SET u.securityEpoch = u.securityEpoch + 1 WHERE u.id = :userId")
     int incrementSecurityEpoch(String userId);
+
+    @Modifying
+    @Transactional
+    @Query("UPDATE User u SET u.lastUsedTotpStep = :newStep "
+            + "WHERE u.id = :userId AND (u.lastUsedTotpStep IS NULL OR u.lastUsedTotpStep < :newStep)")
+    int compareAndSetTotpStep(@Param("userId") String userId, @Param("newStep") long newStep);
 }

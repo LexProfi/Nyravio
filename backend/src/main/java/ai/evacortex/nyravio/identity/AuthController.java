@@ -340,6 +340,12 @@ public class AuthController {
 
         User user = userOpt.get();
 
+        if (claims.securityEpoch() != user.getSecurityEpoch()) {
+            log.debug("Refresh rejected: stale security epoch (token={}, db={})",
+                    claims.securityEpoch(), user.getSecurityEpoch());
+            throw new RefreshRejectedException("stale security epoch");
+        }
+
         if (!claims.tenantId().equals(user.getTenantId())) {
             log.debug("Refresh rejected: tenant mismatch (token={}, user={})",
                     claims.tenantId(), user.getTenantId());

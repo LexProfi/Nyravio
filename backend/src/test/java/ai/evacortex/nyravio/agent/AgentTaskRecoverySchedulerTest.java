@@ -44,14 +44,16 @@ class AgentTaskRecoverySchedulerTest {
     }
 
     @Test
-    void recoverOnStartupUsesUnconditionalFailOrphanedTasks() {
-        when(taskService.failOrphanedTasks(
+    void recoverOnStartupUsesInstanceScopedRecovery() {
+        when(taskService.failOrphanedTasksForInstance(
+                eq("test-instance-1"),
                 eq("Server restarted while task was in-flight")))
                 .thenReturn(2);
 
         scheduler.recoverOnStartup();
 
-        verify(taskService).failOrphanedTasks(
+        verify(taskService).failOrphanedTasksForInstance(
+                "test-instance-1",
                 "Server restarted while task was in-flight");
     }
 
@@ -71,14 +73,16 @@ class AgentTaskRecoverySchedulerTest {
 
     @Test
     void recoverOnStartupHandlesException() {
-        when(taskService.failOrphanedTasks(
+        when(taskService.failOrphanedTasksForInstance(
+                eq("test-instance-1"),
                 eq("Server restarted while task was in-flight")))
                 .thenThrow(new RuntimeException("DB unavailable"));
 
         // Should not propagate
         scheduler.recoverOnStartup();
 
-        verify(taskService).failOrphanedTasks(
+        verify(taskService).failOrphanedTasksForInstance(
+                "test-instance-1",
                 "Server restarted while task was in-flight");
     }
 

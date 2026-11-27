@@ -213,7 +213,21 @@ public class FolderService {
     public Folder addItem(String folderId, String tenantId, String ownerId,
                           String itemType, String itemId) {
         Folder folder = requireFolder(folderId, tenantId, ownerId);
-        advisoryLockService.acquireLock("folder_items", folderId);
+
+        // Deterministic two-folder lock: if the item is currently in a
+        // different folder, lock both source and target in lexicographic
+        // order to prevent deadlocks during concurrent moves.
+        var existingMember = memberRepository.findByItemIdAndTenantIdAndOwnerId(
+                itemId, tenantId, ownerId);
+        String sourceFolderId = existingMember.map(FolderMember::getFolderId).orElse(null);
+        if (sourceFolderId != null && !sourceFolderId.equals(folderId)) {
+            String first = folderId.compareTo(sourceFolderId) < 0 ? folderId : sourceFolderId;
+            String second = first.equals(folderId) ? sourceFolderId : folderId;
+            advisoryLockService.acquireLock("folder_items", first);
+            advisoryLockService.acquireLock("folder_items", second);
+        } else {
+            advisoryLockService.acquireLock("folder_items", folderId);
+        }
 
         if (memberRepository.findByFolderIdAndItemId(folderId, itemId).isPresent()) {
             folder.setItems(serializeMembersToItemsJson(folderId));
@@ -226,7 +240,8 @@ public class FolderService {
                     "items per folder", properties.maxItemsPerFolder());
         }
 
-        memberRepository.deleteByItemIdAndTenantIdAndOwnerId(itemId, tenantId, ownerId);
+        memberRepository.deleteByItemIdAndTenantIdAndOwnerIdAndItemType(
+                itemId, tenantId, ownerId, itemType);
 
         FolderMember newMember = new FolderMember(folderId, itemId, itemType, tenantId, ownerId);
         newMember.setPosition((int) count);
@@ -444,8 +459,8 @@ public class FolderService {
                     memberRepository.save(current);
                 }
             } else {
-                memberRepository.deleteByItemIdAndTenantIdAndOwnerId(
-                        item.id(), tenantId, ownerId);
+                memberRepository.deleteByItemIdAndTenantIdAndOwnerIdAndItemType(
+                        item.id(), tenantId, ownerId, item.type());
                 FolderMember newMember = new FolderMember(
                         folderId, item.id(), item.type(), tenantId, ownerId);
                 newMember.setPosition(position);

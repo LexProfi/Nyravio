@@ -62,6 +62,24 @@ public class EventLogSequenceService {
         return nextSequenceH2(tenantId);
     }
 
+    /**
+     * Returns the current latest committed sequence for a tenant (read-only).
+     * Returns 0 if no events have been published for this tenant.
+     */
+    @Transactional(readOnly = true)
+    @SuppressWarnings("unchecked")
+    public long currentSequence(String tenantId) {
+        var result = em.createNativeQuery(
+                        "SELECT next_sequence - 1 FROM event_log_sequences "
+                                + "WHERE tenant_id = :tenantId")
+                .setParameter("tenantId", tenantId)
+                .getResultList();
+        if (result.isEmpty()) {
+            return 0;
+        }
+        return ((Number) result.getFirst()).longValue();
+    }
+
     private long nextSequencePostgres(String tenantId) {
         Object result = em.createNativeQuery(
                         "INSERT INTO event_log_sequences (tenant_id, next_sequence) "

@@ -86,9 +86,9 @@ public class MfaService {
         if (matchedStep < 0) {
             return false;
         }
-        user.setLastUsedTotpStep(matchedStep);
-        userRepository.save(user);
-        return true;
+        // Atomic conditional update — returns 0 if step was already consumed
+        // by a concurrent request, preventing TOTP replay.
+        return userRepository.compareAndSetTotpStep(user.getId(), matchedStep) > 0;
     }
 
     public boolean verifyRecoveryCode(User user, String recoveryCode) {

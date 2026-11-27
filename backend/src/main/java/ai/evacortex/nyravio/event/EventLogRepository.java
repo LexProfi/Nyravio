@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.event;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
@@ -41,6 +42,9 @@ public interface EventLogRepository extends JpaRepository<EventLogEntry, Long> {
         return findAfterSequencePaged(tenantId, afterSequence,
                 org.springframework.data.domain.PageRequest.of(0, limit));
     }
+
+    @Query("SELECT MIN(e.sequenceNumber) FROM EventLogEntry e WHERE e.tenantId = :tenantId")
+    Optional<Long> findMinSequence(@Param("tenantId") String tenantId);
 
     @Modifying
     @Query("DELETE FROM EventLogEntry e WHERE e.createdAt < :cutoff")

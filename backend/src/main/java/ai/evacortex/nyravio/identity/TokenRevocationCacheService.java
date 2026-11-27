@@ -90,6 +90,16 @@ public class TokenRevocationCacheService {
     }
 
     /**
+     * Positive-only fast-reject: returns true only if the JTI is known-revoked
+     * in the local cache. Never falls back to DB. Used as an optimization in
+     * the authoritative authentication flow to short-circuit before the DB query.
+     */
+    public boolean isRevokedPositiveOnly(String jti) {
+        CacheSnapshot current = snapshot;
+        return current.jtis.contains(jti);
+    }
+
+    /**
      * Force the cache to refresh on the next check AND mark it exhausted
      * so that all negative results fall through to DB until refresh completes.
      *

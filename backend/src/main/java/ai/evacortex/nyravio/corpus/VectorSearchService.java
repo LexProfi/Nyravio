@@ -187,7 +187,7 @@ public class VectorSearchService {
         Future<List<VectorSearchResult>> pending = SEARCH_EXECUTOR.submit(() -> {
             if (!SEARCH_PERMITS.tryAcquire()) {
                 log.warn("Vector retrieval capacity exhausted (tenant={})", tenantId);
-                return List.of();
+                throw new CapacityExhaustedException();
             }
             try {
                 float[] queryVector = adapter.encode(query);
@@ -212,21 +212,39 @@ public class VectorSearchService {
                     .toList();
 
             return new VectorSearchResponse(
-                    enrichWithNames(filtered), truncated, true, effectiveMax);
+                    enrichWithNames(filtered), truncated, true, effectiveMax,
+                    VectorSearchResponse.SearchStatus.SUCCESS);
         } catch (TimeoutException e) {
             pending.cancel(true);
             log.warn("Vector search timed out after {}s for tenant={}",
                     timeoutSeconds, tenantId);
-            return empty;
+            return new VectorSearchResponse(
+                    List.of(), false, true, 0, VectorSearchResponse.SearchStatus.TIMEOUT);
         } catch (InterruptedException e) {
             pending.cancel(true);
             Thread.currentThread().interrupt();
-            return empty;
+            return new VectorSearchResponse(
+                    List.of(), false, true, 0, VectorSearchResponse.SearchStatus.ERROR);
+        } catch (java.util.concurrent.ExecutionException e) {
+            pending.cancel(true);
+            if (e.getCause() instanceof CapacityExhaustedException) {
+                return new VectorSearchResponse(
+                        List.of(), false, true, 0,
+                        VectorSearchResponse.SearchStatus.CAPACITY_EXHAUSTED);
+            }
+            log.warn("Vector search failed: {}", e.getMessage());
+            return new VectorSearchResponse(
+                    List.of(), false, true, 0, VectorSearchResponse.SearchStatus.ERROR);
         } catch (Exception e) {
             pending.cancel(true);
             log.warn("Vector search failed: {}", e.getMessage());
-            return empty;
+            return new VectorSearchResponse(
+                    List.of(), false, true, 0, VectorSearchResponse.SearchStatus.ERROR);
         }
+    }
+
+    private static final class CapacityExhaustedException extends RuntimeException {
+        CapacityExhaustedException() { super("Search capacity exhausted"); }
     }
 
     private List<VectorSearchResult> enrichWithNames(List<VectorSearchResult> results) {

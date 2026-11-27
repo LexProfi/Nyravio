@@ -24,10 +24,15 @@ import ai.evacortex.nyravio.llm.ToolDispatchContext;
 import ai.evacortex.nyravio.llm.ToolExecutionProperties;
 import ai.evacortex.nyravio.llm.ToolLoopLimits;
 import ai.evacortex.nyravio.llm.ToolLoopOrchestrator;
+import jakarta.annotation.PreDestroy;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,6 +53,12 @@ public class AgentTaskOrchestrator {
     private final ToolExecutionProperties toolProperties;
     private final MessageService messageService;
     private final InstanceIdentity instanceIdentity;
+    private final ScheduledExecutorService leaseScheduler =
+            Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = Thread.ofPlatform().name("agent-lease-heartbeat")
+                        .daemon(true).unstarted(r);
+                return t;
+            });
 
     public AgentTaskOrchestrator(ToolLoopOrchestrator toolLoopOrchestrator,
                                  AgentTaskService taskService,
@@ -61,6 +72,11 @@ public class AgentTaskOrchestrator {
         this.toolProperties = toolProperties;
         this.messageService = messageService;
         this.instanceIdentity = instanceIdentity;
+    }
+
+    @PreDestroy
+    void shutdownLeaseScheduler() {
+        leaseScheduler.shutdownNow();
     }
 
     public Flux<StreamEvent> execute(ChatCompletionRequest request,
@@ -86,6 +102,18 @@ public class AgentTaskOrchestrator {
 
         Instant leaseExpiry = Instant.now().plusSeconds(LEASE_DURATION_SECONDS);
         taskService.startTask(task, instanceIdentity.getInstanceId(), leaseExpiry);
+
+        // Independent lease heartbeat: fires regardless of stream event flow,
+        // ensuring the lease stays alive during long tool executions.
+        ScheduledFuture<?> heartbeatFuture = leaseScheduler.scheduleAtFixedRate(() -> {
+            try {
+                Instant newExpiry = Instant.now().plusSeconds(LEASE_DURATION_SECONDS);
+                taskService.renewLease(task.getId(),
+                        instanceIdentity.getInstanceId(), newExpiry);
+            } catch (Exception e) {
+                log.warn("Independent lease heartbeat failed for task {}", task.getId());
+            }
+        }, LEASE_RENEWAL_INTERVAL_SECONDS, LEASE_RENEWAL_INTERVAL_SECONDS, TimeUnit.SECONDS);
 
         AtomicInteger stepCounter = new AtomicInteger(0);
         AtomicInteger transcriptSeq = new AtomicInteger(0);
@@ -136,6 +164,7 @@ public class AgentTaskOrchestrator {
                     }
                 })
                 .concatWith(Flux.defer(() -> {
+                    heartbeatFuture.cancel(false);
                     flushRemainingMessages(messageProducer);
                     // Publish the last parent ID so the final assistant message
                     // chains to it without a racy DB query.
@@ -197,6 +226,7 @@ public class AgentTaskOrchestrator {
                                     stepCounter.get(), totalDuration));
                 }))
                 .doOnCancel(() -> {
+                    heartbeatFuture.cancel(false);
                     flushRemainingMessages(messageProducer);
                     if (!task.getState().isTerminal()) {
                         try {
@@ -216,6 +246,7 @@ public class AgentTaskOrchestrator {
                     }
                 })
                 .onErrorResume(error -> {
+                    heartbeatFuture.cancel(false);
                     // Exception messages can contain untrusted MCP/provider
                     // responses. Neither persist them nor expose them in SSE.
                     String safeFailure = "Agent execution failed; inspect server-side diagnostics";

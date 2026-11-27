@@ -235,13 +235,19 @@ export async function attemptRefresh(): Promise<boolean> {
 		return refreshPromise;
 	}
 	refreshPromise = null;
-	refreshSessionSignal = getSessionSignal();
-	refreshPromise = onRefreshNeeded();
+	const mySessionSignal = getSessionSignal();
+	refreshSessionSignal = mySessionSignal;
+	const myPromise = onRefreshNeeded();
+	refreshPromise = myPromise;
 	try {
-		return await refreshPromise;
+		return await myPromise;
 	} finally {
-		refreshPromise = null;
-		refreshSessionSignal = null;
+		// Only clear if we are still the active refresh operation.
+		// A session change may have started a new refresh concurrently.
+		if (refreshPromise === myPromise && refreshSessionSignal === mySessionSignal) {
+			refreshPromise = null;
+			refreshSessionSignal = null;
+		}
 	}
 }
 

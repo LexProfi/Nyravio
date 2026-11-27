@@ -421,6 +421,30 @@ public class AgentTaskService {
     }
 
     /**
+     * Fails orphaned tasks scoped to a specific instance. Only fails tasks
+     * owned by the given instance (which just restarted) or unowned tasks.
+     * Safe for multi-instance deployments: does not touch tasks owned by
+     * other live instances.
+     */
+    @Transactional
+    public int failOrphanedTasksForInstance(String instanceId, String reason) {
+        int total = 0;
+        List<AgentTask> batch;
+        do {
+            batch = taskRepository.findOrphanedForInstance(
+                    RECOVERY_STATES, instanceId, PageRequest.of(0, MAX_RECOVERY_BATCH));
+            int recovered = failTasks(batch, reason);
+            total += recovered;
+            if (recovered == 0 && !batch.isEmpty()) {
+                log.warn("failOrphanedTasksForInstance: batch of {} tasks yielded no "
+                        + "transitions, aborting to avoid infinite loop", batch.size());
+                break;
+            }
+        } while (batch.size() == MAX_RECOVERY_BATCH);
+        return total;
+    }
+
+    /**
      * Fails non-terminal tasks that have exceeded their wall-clock budget
      * plus a grace period. Safe to call periodically without killing
      * legitimately running tasks.

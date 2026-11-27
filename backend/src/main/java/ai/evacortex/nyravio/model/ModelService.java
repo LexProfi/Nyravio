@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.common.AdvisoryLockService;
 import ai.evacortex.nyravio.error.ConflictException;
 import ai.evacortex.nyravio.group.GroupMemberRepository;
 import ai.evacortex.nyravio.identity.Role;
@@ -39,22 +40,26 @@ public class ModelService {
     private final ModelRepository modelRepository;
     private final GroupMemberRepository groupMemberRepository;
     private final AuditService auditService;
+    private final AdvisoryLockService advisoryLockService;
     private final int maxModelsPerTenant;
 
     public ModelService(ModelRepository modelRepository,
                         GroupMemberRepository groupMemberRepository,
                         AuditService auditService,
+                        AdvisoryLockService advisoryLockService,
                         ModelProperties modelProperties) {
         this.modelRepository = modelRepository;
         this.groupMemberRepository = groupMemberRepository;
         this.auditService = auditService;
+        this.advisoryLockService = advisoryLockService;
         this.maxModelsPerTenant = modelProperties.maxModelsPerTenant();
     }
 
     @Transactional
     public RegisteredModel createModel(String tenantId, String ownerId,
                                        CreateModelRequest request) {
-        long count = modelRepository.countForUpdateByTenantId(tenantId);
+        advisoryLockService.acquireLock("model_quota", tenantId);
+        long count = modelRepository.countByTenantIdAndDeletedFalse(tenantId);
         if (count >= maxModelsPerTenant) {
             throw new ConflictException(
                     "Model limit reached (" + maxModelsPerTenant + " per tenant)");
@@ -301,7 +306,8 @@ public class ModelService {
             throw new ModelNotFoundException();
         }
 
-        long count = modelRepository.countForUpdateByTenantId(tenantId);
+        advisoryLockService.acquireLock("model_quota", tenantId);
+        long count = modelRepository.countByTenantIdAndDeletedFalse(tenantId);
         if (count >= maxModelsPerTenant) {
             throw new ConflictException(
                     "Model limit reached (" + maxModelsPerTenant + " per tenant)");

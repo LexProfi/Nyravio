@@ -789,6 +789,7 @@ class ChatCompletionHandlerTest {
     void agentTaskCompletedWhenFinalAssistantMessagePersisted() {
         AgentTaskService agentTaskService =
                 org.mockito.Mockito.mock(AgentTaskService.class);
+        when(agentTaskService.completeTaskById("task-100")).thenReturn(true);
         handler.configureAgentTaskService(agentTaskService);
         stubAssistantMessageCreationWithMetadata();
 

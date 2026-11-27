@@ -139,7 +139,14 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
 
         String corpusListing = buildCorpusListing(corpora);
         String retrievedSection;
-        if (!results.isEmpty()) {
+        if (searchResponse.status() != VectorSearchResponse.SearchStatus.SUCCESS) {
+            retrievedSection = RETRIEVAL_BOUNDARY_PREFIX + "\n"
+                    + RETRIEVAL_BEGIN + "\n"
+                    + corpusListing + "\n"
+                    + "[Knowledge retrieval " + searchResponse.status().name().toLowerCase()
+                    + " — results may be incomplete]\n"
+                    + RETRIEVAL_END;
+        } else if (!results.isEmpty()) {
             String formattedChunks = formatChunksWithAttribution(
                     results, corpusNames);
             retrievedSection = RETRIEVAL_BOUNDARY_PREFIX + "\n"

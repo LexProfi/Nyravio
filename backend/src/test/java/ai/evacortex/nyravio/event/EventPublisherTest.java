@@ -75,7 +75,7 @@ class EventPublisherTest {
         });
 
         publisher = new EventPublisher(router, connectionRegistry, sequenceService,
-                eventLogRepository, props, objectMapper);
+                eventLogRepository, props, objectMapper, java.util.Optional.empty());
     }
 
     @Nested

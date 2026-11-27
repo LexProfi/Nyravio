@@ -59,6 +59,18 @@ public interface AgentTaskRepository extends JpaRepository<AgentTask, String> {
     List<AgentTask> findByStateIn(Collection<TaskState> states, Pageable pageable);
 
     /**
+     * Finds orphaned tasks for a specific instance: tasks owned by the given
+     * instance (which just restarted), plus unowned tasks (QUEUED with no owner).
+     * Used by instance-scoped startup recovery.
+     */
+    @Query("SELECT t FROM AgentTask t WHERE t.state IN :states "
+            + "AND (t.ownerInstanceId = :instanceId OR t.ownerInstanceId IS NULL)")
+    List<AgentTask> findOrphanedForInstance(
+            @Param("states") Collection<TaskState> states,
+            @Param("instanceId") String instanceId,
+            Pageable pageable);
+
+    /**
      * Finds stale tasks directly in the database. A task is stale if its
      * reference time (startedAt, or createdAt if not started) plus
      * maxWallClockSeconds plus graceSeconds is before the cutoff instant.

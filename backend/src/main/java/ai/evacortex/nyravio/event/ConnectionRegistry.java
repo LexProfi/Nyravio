@@ -237,6 +237,10 @@ public class ConnectionRegistry {
         return Collections.unmodifiableSet(tenants.keySet());
     }
 
+    public boolean hasTenant(String tenantId) {
+        return tenants.containsKey(tenantId);
+    }
+
     public Map<String, Set<String>> activeSessionsByTenant() {
         Map<String, Set<String>> result = new java.util.HashMap<>();
         for (var entry : sessionIndex.entrySet()) {

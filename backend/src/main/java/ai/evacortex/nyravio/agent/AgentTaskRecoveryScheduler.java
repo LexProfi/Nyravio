@@ -58,7 +58,8 @@ class AgentTaskRecoveryScheduler {
     @EventListener(ApplicationReadyEvent.class)
     void recoverOnStartup() {
         try {
-            int count = taskService.failOrphanedTasks(STARTUP_REASON);
+            int count = taskService.failOrphanedTasksForInstance(
+                    instanceIdentity.getInstanceId(), STARTUP_REASON);
             if (count > 0) {
                 log.info("Startup recovery: failed {} orphaned task(s)",
                         count);

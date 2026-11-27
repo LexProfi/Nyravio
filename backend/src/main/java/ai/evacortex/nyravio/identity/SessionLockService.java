@@ -16,6 +16,10 @@ package ai.evacortex.nyravio.identity;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.SQLException;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
@@ -74,6 +78,15 @@ public class SessionLockService {
      * namespace.
      */
     static long computeLockKey(String userId, String tenantId) {
-        return ((long) userId.hashCode()) << 32 | (tenantId.hashCode() & 0xFFFFFFFFL);
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            md.update(userId.getBytes(StandardCharsets.UTF_8));
+            md.update((byte) 0); // separator prevents concatenation collisions
+            md.update(tenantId.getBytes(StandardCharsets.UTF_8));
+            byte[] hash = md.digest();
+            return ByteBuffer.wrap(hash, 0, 8).getLong();
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 not available", e);
+        }
     }
 }

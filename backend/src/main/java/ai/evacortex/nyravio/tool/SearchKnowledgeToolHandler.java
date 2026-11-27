@@ -131,6 +131,17 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
                     context.projectId(),
                     query, collectionId, retrievalProperties.topCount());
 
+            if (searchResponse.status() != VectorSearchResponse.SearchStatus.SUCCESS) {
+                String failMsg = switch (searchResponse.status()) {
+                    case TIMEOUT -> "Knowledge search timed out. Please try again.";
+                    case CAPACITY_EXHAUSTED -> "Knowledge search capacity exhausted. Please try again later.";
+                    default -> "Knowledge search encountered an error. Please try again.";
+                };
+                return CompletableFuture.completedFuture(
+                        new ToolCallResult.Success(
+                                call.toolCallId(), call.name(), failMsg));
+            }
+
             List<VectorSearchResult> results = searchResponse.results();
             if (results.isEmpty()) {
                 return CompletableFuture.completedFuture(

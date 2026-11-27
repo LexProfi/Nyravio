@@ -96,6 +96,24 @@ public interface SessionRepository extends JpaRepository<Session, String>, BulkR
     @Query("DELETE FROM Session s WHERE s.id = :id")
     int evictById(@Param("id") String id);
 
+    @Modifying
+    @Transactional
+    @Query("DELETE FROM Session s WHERE s.id IN :ids")
+    int evictByIds(@Param("ids") Collection<String> ids);
+
     boolean existsByIdAndExpiresAtAfter(String id, Instant now);
+
+    @Query(value = "SELECT s.id AS sessionId, u.security_epoch AS epoch, u.enabled AS enabled "
+            + "FROM sessions s JOIN users u ON s.user_id = u.id "
+            + "WHERE s.id = :sessionId AND s.expires_at > NOW() "
+            + "AND u.id = :userId AND u.tenant_id = :tenantId "
+            + "AND NOT EXISTS (SELECT 1 FROM token_revocations r "
+            + "WHERE r.jti = :jti AND r.expires_at > NOW())",
+            nativeQuery = true)
+    Optional<AuthoritativeSessionCheck> findAuthoritativeState(
+            @Param("sessionId") String sessionId,
+            @Param("userId") String userId,
+            @Param("tenantId") String tenantId,
+            @Param("jti") String jti);
 
 }

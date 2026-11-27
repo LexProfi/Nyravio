@@ -409,7 +409,8 @@ class FolderServiceTest {
             Folder result = service.updateFolder(folder.getId(), TENANT, OWNER,
                     null, null, false, null, null, items, null, null);
 
-            verify(memberRepository).deleteByItemIdAndTenantIdAndOwnerId("c1", TENANT, OWNER);
+            verify(memberRepository).deleteByItemIdAndTenantIdAndOwnerIdAndItemType(
+                    "c1", TENANT, OWNER, "conversation");
             verify(memberRepository).save(any(FolderMember.class));
             assertThat(result.getItems()).contains("c1");
         }
@@ -533,6 +534,8 @@ class FolderServiceTest {
         void addsItemToFolder() {
             Folder folder = makeFolder("Work");
             stubFolderLookup(folder);
+            when(memberRepository.findByItemIdAndTenantIdAndOwnerId("c1", TENANT, OWNER))
+                    .thenReturn(Optional.empty());
             when(memberRepository.findByFolderIdAndItemId(folder.getId(), "c1"))
                     .thenReturn(Optional.empty());
             when(memberRepository.countByFolderId(folder.getId())).thenReturn(0L);
@@ -546,7 +549,8 @@ class FolderServiceTest {
             Folder result = service.addItem(
                     folder.getId(), TENANT, OWNER, "conversation", "c1");
 
-            verify(memberRepository).deleteByItemIdAndTenantIdAndOwnerId("c1", TENANT, OWNER);
+            verify(memberRepository).deleteByItemIdAndTenantIdAndOwnerIdAndItemType(
+                    "c1", TENANT, OWNER, "conversation");
             verify(memberRepository).save(any(FolderMember.class));
             assertThat(result.getItems()).contains("c1");
         }
@@ -555,10 +559,15 @@ class FolderServiceTest {
         void silentlyMovesFromOtherFolder() {
             Folder target = makeFolder("Target");
             stubFolderLookup(target);
+            FolderMember existingInOther = new FolderMember(
+                    "other-folder-id", "c1", "conversation", TENANT, OWNER);
+            when(memberRepository.findByItemIdAndTenantIdAndOwnerId("c1", TENANT, OWNER))
+                    .thenReturn(Optional.of(existingInOther));
             when(memberRepository.findByFolderIdAndItemId(target.getId(), "c1"))
                     .thenReturn(Optional.empty());
             when(memberRepository.countByFolderId(target.getId())).thenReturn(0L);
-            when(memberRepository.deleteByItemIdAndTenantIdAndOwnerId("c1", TENANT, OWNER)).thenReturn(1);
+            when(memberRepository.deleteByItemIdAndTenantIdAndOwnerIdAndItemType(
+                    "c1", TENANT, OWNER, "conversation")).thenReturn(1);
             when(memberRepository.save(any(FolderMember.class)))
                     .thenAnswer(inv -> inv.getArgument(0));
             when(memberRepository.findAllByFolderIdOrderByPositionAscAddedAtAsc(target.getId()))
@@ -566,7 +575,8 @@ class FolderServiceTest {
 
             service.addItem(target.getId(), TENANT, OWNER, "conversation", "c1");
 
-            verify(memberRepository).deleteByItemIdAndTenantIdAndOwnerId("c1", TENANT, OWNER);
+            verify(memberRepository).deleteByItemIdAndTenantIdAndOwnerIdAndItemType(
+                    "c1", TENANT, OWNER, "conversation");
             verify(memberRepository).save(any(FolderMember.class));
         }
 

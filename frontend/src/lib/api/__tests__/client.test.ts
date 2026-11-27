@@ -268,7 +268,7 @@ describe('401 handling and token refresh', () => {
 			getSessionSignal: () => new AbortController().signal
 		});
 
-		fetchMock.mockResolvedValue(mockResponse(401, {}, false));
+		fetchMock.mockResolvedValue(mockResponse(401, { message: 'Session expired' }, false));
 
 		try {
 			await api.get('/secure');
