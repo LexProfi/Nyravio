@@ -1,8 +1,11 @@
 Nyravio
+
 Copyright 2026 Aleksandr Listopad
 
 Developed under the EvaCortex Lab name.
 
-This product is distributed under the Apache License, Version 2.0.
-Additional legally required third-party notices for distributed artifacts are
-provided separately in their corresponding THIRD_PARTY_NOTICES files.
+Licensed under the Apache License, Version 2.0.
+
+Contributions may contain additional copyright notices belonging to their respective rights holders.
+
+Nyravio includes third-party software distributed under its respective licenses. Applicable third-party notices and license texts are provided in THIRD_PARTY_NOTICES.md and licenses/third-party/.

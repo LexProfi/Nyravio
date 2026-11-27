@@ -1,9 +1,36 @@
-# Security policy
+# Security Policy
 
-Please do not disclose exploitable vulnerabilities in public issues or discussions.
+Security is an important part of Nyravio's design and development.
 
-Use GitHub's private vulnerability reporting feature for this repository once it is enabled. If that feature is unavailable, the repository must publish a verified private security contact before public release. Do not send secrets, live customer data, or credentials in reports.
+## Reporting a vulnerability
 
-Useful reports include affected version or commit, impact, reproduction steps, and the smallest safe test case. We acknowledge and triage reports according to severity and release a fix and advisory when appropriate.
+Please report security vulnerabilities privately rather than through public issues or discussions.
 
-Our security baseline covers tenant isolation, authentication and authorization, untrusted content rendering, file ingestion, outbound provider requests, MCP/tool execution, secret handling, dependency supply chains, and release provenance. There is no implied guaranteed response-time SLA.
+Use [GitHub Private Vulnerability Reporting](https://github.com/LexProfi/Nyravio/security/advisories/new), or contact hello@evacortex.ai if private reporting is unavailable.
+
+Include, where applicable:
+
+- The affected version or commit.
+- A description of the vulnerability and its potential impact.
+- Reproduction steps or a minimal proof of concept.
+- Relevant configuration and environment details.
+
+Do not include live credentials, personal information, or confidential production data.
+
+## Coordinated disclosure
+
+We review vulnerability reports, assess their impact, and work toward appropriate remediation.
+
+Please allow a reasonable opportunity to investigate and address a vulnerability before publicly disclosing technical details that could enable exploitation.
+
+We welcome responsible security research conducted with appropriate authorization and care for users and their data.
+
+## Supported versions
+
+Security fixes are generally prioritized for the latest stable release. Fixes for earlier release lines may be provided depending on severity, compatibility, and maintenance requirements.
+
+Users are encouraged to keep their installations up to date.
+
+## Security scope
+
+Our security priorities include authentication, authorization, data isolation, secret handling, file ingestion, untrusted content rendering, model provider integrations, tool execution, and software supply chain integrity.

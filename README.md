@@ -18,7 +18,7 @@ Nyravio brings everything around your AI work into one place. Choose your models
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg?logo=docker&logoColor=white)](https://www.docker.com/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/LexProfi/Nyravio/blob/main/CONTRIBUTING.md)
 
-**[Get started](#get-started) · [Explore features](#what-you-can-do) · [Architecture](#architecture) · [Contribute](#contributing)**
+**[Website](https://nyravio.com/) · [Get started](#get-started) · [Explore features](#what-you-can-do) · [Architecture](#architecture) · [Contribute](#contributing)**
 
 </div>
 
@@ -146,15 +146,17 @@ See [.env.example](.env.example) for all available options. Knowledge retrieval 
 
 ## Contributing
 
-Nyravio is built in the open. Bug reports, focused pull requests, tests, documentation, accessibility improvements, and new integrations are welcome.
+Bug fixes, performance improvements, integrations, accessibility improvements, tests, and documentation are welcome.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines, [SECURITY.md](SECURITY.md) for responsible vulnerability reporting, and [CHANGELOG.md](CHANGELOG.md) for development updates.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for our development workflow and contribution guidelines. Contributors accept the [Contributor License Agreement](CLA.md) through an automated pull request check.
+
+For responsible vulnerability reporting, see [SECURITY.md](SECURITY.md).
 
 ## License
 
 Nyravio is licensed under the **[Apache License, Version 2.0](LICENSE)**.
 
-See [NOTICE](NOTICE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and [TRADEMARKS.md](TRADEMARKS.md) for attribution, third-party licenses, and brand usage.
+See [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for copyright and third-party attribution, and [TRADEMARKS.md](TRADEMARKS.md) for guidelines on the use of the Nyravio brand.
 
 ---
 

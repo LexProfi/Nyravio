@@ -1,23 +1,27 @@
-## What changed and why
+## Summary
 
-## Linked issue / specification
+Describe the problem and what this pull request changes.
 
-## Behavior and compatibility impact
+## Related issue
+
+Link the relevant issue or discussion, if applicable.
 
 ## Validation
-- [ ] Unit tests
-- [ ] Integration tests where applicable
-- [ ] E2E tests where applicable
-- [ ] Security and tenant-boundary review
-- [ ] Performance evidence for hot-path changes
-- [ ] Public docs/changelog updated if user-visible
 
-## Compliance
-- [ ] All commits signed off (DCO): `git commit -s`
-- [ ] No new dependencies with incompatible licenses
-- [ ] `THIRD_PARTY_NOTICES.md` updated if dependencies changed
-- [ ] No private/internal materials included
+Describe the tests and checks performed, including any limitations.
 
-## Test evidence / environments
+## Compatibility and operational impact
 
-## Risks and rollback strategy
+Describe relevant changes to public contracts, configuration, migrations, security boundaries, or performance.
+
+## Checklist
+
+- [ ] The changes are focused and follow the project's engineering standards.
+- [ ] Relevant tests and documentation have been updated.
+- [ ] Third-party licensing and attribution requirements have been addressed, where applicable.
+
+## Contributor License Agreement
+
+By contributing to Nyravio, contributors must accept the [Contributor License Agreement](https://github.com/LexProfi/Nyravio/blob/main/CLA.md).
+
+The automated CLA check will guide you through acceptance if required.
