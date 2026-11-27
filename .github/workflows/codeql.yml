@@ -1,0 +1,63 @@
+# CodeQL Security Analysis
+#
+# Prerequisites:
+#   - GitHub Advanced Security must be enabled (available on public repos
+#     or GitHub Enterprise with GHAS license).
+#   - Pin codeql-action SHAs to specific commits before activating.
+#     Current @v3 tags are mutable — replace with full 40-char SHA
+#     from https://github.com/github/codeql-action/releases after
+#     verifying the release.
+#
+# This workflow will fail silently on private repos without GHAS.
+# It is provided as the activation mechanism for post-public-release.
+
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 6 * * 1'
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  analyze:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [java-kotlin, javascript-typescript]
+        include:
+          - language: java-kotlin
+            build-mode: manual
+          - language: javascript-typescript
+            build-mode: none
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # TODO(pre-public): Replace @v3 with SHA-pinned reference
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+
+      - name: Build Java
+        if: matrix.language == 'java-kotlin'
+        working-directory: backend
+        run: ./gradlew clean classes --no-daemon
+
+      # TODO(pre-public): Replace @v3 with SHA-pinned reference
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"

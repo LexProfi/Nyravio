@@ -54,6 +54,9 @@ RUN ./gradlew bootJar --no-daemon -x test
 # ---------------------------------------------------------------------------
 FROM eclipse-temurin:21-jre-alpine AS runtime
 
+ARG NYRAVIO_VERSION=dev
+LABEL org.opencontainers.image.version="${NYRAVIO_VERSION}"
+
 RUN addgroup -S nyravio && adduser -S nyravio -G nyravio
 
 RUN mkdir -p /app/data/uploads /app/frontend/static \

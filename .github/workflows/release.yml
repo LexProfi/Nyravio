@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 0.1.0)"
+        description: "Release version (e.g. 0.1.0, 0.2.0-rc.1)"
         required: true
         type: string
       dry_run:
-        description: "Dry run — validate without publishing"
+        description: "Dry run — validate and build without publishing"
         required: false
         type: boolean
         default: true
@@ -18,10 +18,9 @@ on:
         type: string
         default: main
 
+# Top-level: read-only. Write permissions granted only on jobs that need them.
 permissions:
-  contents: write
-  packages: write
-  id-token: write
+  contents: read
 
 concurrency:
   group: release
@@ -29,18 +28,20 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  # ═══════════════════════════════════════════════════════════════════
+  # 1. Validate inputs, resolve commit, check immutability
+  # ═══════════════════════════════════════════════════════════════════
   validate:
     name: Validate release inputs
-    permissions:
-      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}
       version: ${{ steps.resolve.outputs.version }}
+      is_prerelease: ${{ steps.resolve.outputs.is_prerelease }}
+      image_name: ${{ steps.resolve.outputs.image_name }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -50,40 +51,72 @@ jobs:
 
       - name: Resolve and validate
         id: resolve
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_REF: ${{ inputs.ref }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
 
-          VERSION="${{ inputs.version }}"
-          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]]; then
-            echo "::error::Invalid version format: $VERSION (expected SemVer)"
+          # ── SemVer validation ──
+          # MAJOR.MINOR.PATCH with optional prerelease identifiers
+          if ! [[ "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9]+(\.[a-zA-Z0-9]+)*)?$ ]]; then
+            echo "::error::Invalid SemVer format: $INPUT_VERSION"
+            echo "::error::Expected: MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-prerelease"
             exit 1
           fi
 
+          # Docker tag compatibility (alphanumeric, dots, hyphens, max 128 chars)
+          if [ "${#INPUT_VERSION}" -gt 128 ]; then
+            echo "::error::Version exceeds Docker tag length limit (128 chars)"
+            exit 1
+          fi
+
+          # Build metadata (+build) is NOT supported — Docker tags cannot contain '+'
+          if [[ "$INPUT_VERSION" == *+* ]]; then
+            echo "::error::Build metadata (+) is not supported in release versions"
+            exit 1
+          fi
+
+          # ── Image name (OCI requires lowercase) ──
+          IMAGE_NAME=$(echo "$GH_REPO" | tr '[:upper:]' '[:lower:]')
+
+          # ── Resolve commit SHA ──
           SHA=$(git rev-parse HEAD)
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-          # Verify ref is on main (or is main)
+          # ── Branch authorization ──
           if ! git merge-base --is-ancestor "$SHA" origin/main 2>/dev/null; then
-            echo "::error::Ref ${{ inputs.ref }} ($SHA) is not an ancestor of main"
+            echo "::error::Ref $INPUT_REF ($SHA) is not an ancestor of main"
             exit 1
           fi
 
-          # Verify tag does not already exist
-          if git rev-parse "v$VERSION" >/dev/null 2>&1; then
-            echo "::error::Tag v$VERSION already exists"
+          # ── Immutability: Git tag must not exist ──
+          if git rev-parse "v$INPUT_VERSION" >/dev/null 2>&1; then
+            echo "::error::Git tag v$INPUT_VERSION already exists — cannot overwrite"
             exit 1
           fi
 
-          echo "Release v$VERSION from $SHA"
+          # ── Prerelease detection ──
+          IS_PRERELEASE="false"
+          if [[ "$INPUT_VERSION" == *-* ]]; then
+            IS_PRERELEASE="true"
+          fi
 
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "version=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "image_name=$IMAGE_NAME" >> "$GITHUB_OUTPUT"
+
+          echo "Release v$INPUT_VERSION from $SHA (prerelease=$IS_PRERELEASE)"
+
+  # ═══════════════════════════════════════════════════════════════════
+  # 2. Full Release Gate — at least as strong as CI
+  # ═══════════════════════════════════════════════════════════════════
   test:
-    name: Release tests
-    permissions:
-      contents: read
+    name: Release Gate tests
     needs: validate
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -107,17 +140,85 @@ jobs:
           ref: ${{ needs.validate.outputs.sha }}
           persist-credentials: false
 
+      # ── Repository safety (same as CI safety job) ──
+      - name: Repository safety
+        run: |
+          set -euo pipefail
+          ALLOWED_FILES=".env.example"
+          BLOCKED_PATHS=(
+            .internal spec CLAUDE.md CLAUDE.local.md AGENTS.md
+            .env .claude .private private_ops nyravio-ops
+            .release-work release-output .artifacts
+            tools backend/tools credentials.json secrets.yaml
+          )
+          violations=""
+          for p in "${BLOCKED_PATHS[@]}"; do
+            files=$(git ls-files -- "$p")
+            if [ -n "$files" ]; then violations="${violations}${files}"$'\n'; fi
+          done
+          for g in '*.pem' '*.key' '*.p12' '*.jks' '*.local.md'; do
+            files=$(git ls-files -- "$g")
+            if [ -n "$files" ]; then violations="${violations}${files}"$'\n'; fi
+          done
+          env_files=$(git ls-files -- '.env.*')
+          if [ -n "$env_files" ]; then
+            while IFS= read -r f; do
+              is_allowed=false
+              for allowed in $ALLOWED_FILES; do
+                if [ "$f" = "$allowed" ]; then is_allowed=true; break; fi
+              done
+              if [ "$is_allowed" = false ]; then violations="${violations}${f}"$'\n'; fi
+            done <<< "$env_files"
+          fi
+          for d in .internal/ spec/ .claude/ .private/ private_ops/ nyravio-ops/; do
+            files=$(git ls-files -- "$d")
+            if [ -n "$files" ]; then violations="${violations}${files}"$'\n'; fi
+          done
+          if [ -n "$violations" ]; then
+            echo "FAIL: Private paths tracked:"; echo "$violations" | sort -u; exit 1
+          fi
+          echo "PASS: Repository safety"
+
+      # ── Authorship check ──
+      - name: Check commit authorship
+        run: |
+          set -euo pipefail
+          FORBIDDEN_PATTERN='Co-[Aa]uthored-[Bb]y:.*(Claude|GPT|Copilot|Anthropic|OpenAI|GitHub Copilot|AI Assistant|noreply@anthropic\.com|noreply@openai\.com)'
+          ALL_COMMITS=$(git log --format='%H')
+          found=false
+          while IFS= read -r sha; do
+            body=$(git log -1 --format='%b' "$sha")
+            if echo "$body" | grep -qEi "$FORBIDDEN_PATTERN"; then
+              echo "FAIL: Commit $sha contains forbidden AI co-authorship trailer"
+              found=true
+            fi
+          done <<< "$ALL_COMMITS"
+          if [ "$found" = true ]; then exit 1; fi
+          echo "PASS: No AI co-authorship trailers"
+
+      # ── Secret scanning ──
+      - name: Secret scanning
+        env:
+          GITLEAKS_VERSION: "8.21.2"
+        run: |
+          set -euo pipefail
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar xz -C /usr/local/bin gitleaks
+          gitleaks detect --source . --baseline-path .gitleaks-baseline.json --no-banner --exit-code 1
+          echo "PASS: Secret scanning"
+
+      # ── Backend build and unit tests ──
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: '21'
-
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
       - name: Backend build and unit tests
         working-directory: backend
         run: ./gradlew clean build --no-daemon
 
+      # ── PostgreSQL integration tests ──
       - name: Initialize pgvector
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
@@ -129,6 +230,7 @@ jobs:
           NYRAVIO_TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/nyravio_ci_test
         run: ./gradlew postgresIntegrationTest --no-daemon
 
+      # ── Frontend full check suite ──
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
@@ -138,23 +240,41 @@ jobs:
       - name: Frontend checks
         working-directory: frontend
         run: |
+          set -euo pipefail
           npm ci
           npm run check
+          npm run check:design
           npm run lint
           npm run format:check
           npm run test:unit
           npm run build
 
-  build-image:
-    name: Build and verify Docker image
+      - name: Install Playwright browsers
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: E2E tests
+        working-directory: frontend
+        run: npx playwright test
+        timeout-minutes: 10
+
+  # ═══════════════════════════════════════════════════════════════════
+  # 3. Build locally, smoke test, then push only the verified image
+  # ═══════════════════════════════════════════════════════════════════
+  build-and-verify:
+    name: Build, verify, and publish image
+    needs: [validate, test]
     permissions:
       contents: read
       packages: write
-    needs: [validate, test]
+      attestations: write
+      id-token: write
     runs-on: ubuntu-latest
     timeout-minutes: 35
     outputs:
-      digest: ${{ steps.build.outputs.digest }}
+      digest: ${{ steps.push.outputs.digest }}
+    env:
+      COMPOSE_PROJECT_NAME: nyravio-release-${{ github.run_id }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -164,24 +284,15 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3
 
-      - name: Log in to GHCR
-        if: ${{ !inputs.dry_run }}
-        uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build image
-        id: build
+      - name: Build image locally (no push)
         uses: docker/build-push-action@263435318d21b8e681c14492fe198e19c816612b # v6
         with:
           context: .
-          push: ${{ !inputs.dry_run }}
-          load: ${{ inputs.dry_run }}
-          tags: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.validate.outputs.version }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+          push: false
+          load: true
+          tags: nyravio:verify
+          build-args: |
+            NYRAVIO_VERSION=${{ needs.validate.outputs.version }}
           labels: |
             org.opencontainers.image.title=Nyravio
             org.opencontainers.image.version=${{ needs.validate.outputs.version }}
@@ -190,28 +301,159 @@ jobs:
             org.opencontainers.image.licenses=Apache-2.0
           platforms: linux/amd64
 
-      - name: Smoke test built image
+      - name: Smoke test verified image
         run: |
           set -euo pipefail
           bash setup.sh
+          SETUP_TOKEN=$(grep '^NYRAVIO_SETUP_TOKEN=' .env | cut -d= -f2-)
+          echo "::add-mask::$SETUP_TOKEN"
 
-          # Override compose to use the just-built image instead of building again
-          VERSION="${{ needs.validate.outputs.version }}"
-          if [ "${{ inputs.dry_run }}" = "true" ]; then
-            IMAGE_REF="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${VERSION}"
+          # Start using the locally-built image, explicitly prevent rebuild
+          NYRAVIO_IMAGE=nyravio:verify docker compose up -d --no-build --wait --wait-timeout 240
+
+          BASE_URL="http://127.0.0.1:8080"
+
+          # Health
+          curl --fail -sS --retry 10 --retry-connrefused "$BASE_URL/health/live"
+          curl --fail -sS --retry 5 --retry-connrefused "$BASE_URL/health/ready"
+
+          # Flyway
+          docker compose logs nyravio 2>&1 \
+            | grep -qE "Successfully applied|Successfully validated|No migration necessary" || {
+            echo "FAIL: Flyway not confirmed"; exit 1
+          }
+
+          # Auth gate
+          AUTH_STATUS=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE_URL/api/threads")
+          [ "$AUTH_STATUS" = "401" ] || { echo "FAIL: Expected 401, got $AUTH_STATUS"; exit 1; }
+
+          # Setup wizard
+          SETUP_RESP=$(curl -sS -w '\n%{http_code}' \
+            -H "Content-Type: application/json" \
+            -H "X-Setup-Token: $SETUP_TOKEN" \
+            -d '{"email":"release-admin@nyravio.test","displayName":"Release Admin","password":"RelTest!Pass42x"}' \
+            "$BASE_URL/api/setup")
+          SETUP_HTTP=$(echo "$SETUP_RESP" | tail -1)
+          SETUP_BODY=$(echo "$SETUP_RESP" | sed '$d')
+          for key in accessToken refreshToken csrfToken; do
+            val=$(echo "$SETUP_BODY" | jq -r ".$key // empty" 2>/dev/null)
+            if [ -n "$val" ]; then echo "::add-mask::$val"; fi
+          done
+          [ "$SETUP_HTTP" = "201" ] || { echo "FAIL: Setup HTTP $SETUP_HTTP"; exit 1; }
+
+          # Login
+          LOGIN_RESP=$(curl -sS -w '\n%{http_code}' \
+            -H "Content-Type: application/json" \
+            -d '{"email":"release-admin@nyravio.test","password":"RelTest!Pass42x"}' \
+            "$BASE_URL/api/auth/login")
+          LOGIN_HTTP=$(echo "$LOGIN_RESP" | tail -1)
+          TOKEN=$(echo "$LOGIN_RESP" | sed '$d' | jq -r '.accessToken')
+          echo "::add-mask::$TOKEN"
+          [ "$LOGIN_HTTP" = "200" ] || { echo "FAIL: Login HTTP $LOGIN_HTTP"; exit 1; }
+
+          # Create and verify data
+          THREAD_RESP=$(curl -sS -w '\n%{http_code}' \
+            -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" \
+            -d '{"title":"Release Smoke Test"}' "$BASE_URL/api/threads")
+          THREAD_HTTP=$(echo "$THREAD_RESP" | tail -1)
+          THREAD_ID=$(echo "$THREAD_RESP" | sed '$d' | jq -r '.id')
+          [ "$THREAD_HTTP" = "201" ] || { echo "FAIL: Thread create HTTP $THREAD_HTTP"; exit 1; }
+
+          # Restart and verify persistence
+          docker compose restart nyravio
+          curl --fail -sS --retry 20 --retry-connrefused --retry-delay 2 "$BASE_URL/health/ready" > /dev/null
+
+          LOGIN2_RESP=$(curl -sS -w '\n%{http_code}' \
+            -H "Content-Type: application/json" \
+            -d '{"email":"release-admin@nyravio.test","password":"RelTest!Pass42x"}' \
+            "$BASE_URL/api/auth/login")
+          TOKEN2=$(echo "$LOGIN2_RESP" | sed '$d' | jq -r '.accessToken')
+          echo "::add-mask::$TOKEN2"
+
+          curl --fail -sS -H "Authorization: Bearer $TOKEN2" "$BASE_URL/api/threads" \
+            | jq -e ".content[] | select(.id == \"$THREAD_ID\")" > /dev/null || {
+            echo "FAIL: Thread not found after restart"; exit 1
+          }
+          echo "Release smoke test passed"
+
+          docker compose down --volumes --remove-orphans --timeout 30
+
+      - name: Verify image identity
+        id: verify
+        run: |
+          set -euo pipefail
+          LOCAL_ID=$(docker inspect --format='{{.Id}}' nyravio:verify)
+          echo "Verified local image: $LOCAL_ID"
+          echo "local_id=$LOCAL_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        if: ${{ !inputs.dry_run }}
+        uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push verified image
+        if: ${{ !inputs.dry_run }}
+        id: push
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          IS_PRERELEASE: ${{ needs.validate.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          FULL_REF="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
+
+          # Tag the verified local image for the registry
+          docker tag nyravio:verify "$FULL_REF"
+
+          # Push version-tagged image
+          docker push "$FULL_REF"
+
+          # Capture digest of the pushed image
+          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$FULL_REF" | cut -d@ -f2)
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "Published ${FULL_REF} (${DIGEST})"
+
+          # Verify: the pushed image is the same as the verified one
+          PUSHED_ID=$(docker inspect --format='{{.Id}}' "$FULL_REF")
+          LOCAL_ID=$(docker inspect --format='{{.Id}}' nyravio:verify)
+          if [ "$PUSHED_ID" != "$LOCAL_ID" ]; then
+            echo "::error::Image identity mismatch: pushed=$PUSHED_ID verified=$LOCAL_ID"
+            exit 1
+          fi
+          echo "Image identity verified"
+
+          # Latest tag: only for stable (non-prerelease) releases
+          if [ "$IS_PRERELEASE" = "false" ]; then
+            LATEST_REF="${REGISTRY}/${IMAGE_NAME}:latest"
+            docker tag nyravio:verify "$LATEST_REF"
+            docker push "$LATEST_REF"
+            echo "Updated latest tag"
           else
-            IMAGE_REF="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}"
+            echo "Skipping latest tag (prerelease version)"
           fi
 
-          NYRAVIO_IMAGE="$IMAGE_REF" docker compose up -d --wait --wait-timeout 240
-          curl --fail --silent --show-error --retry 10 --retry-connrefused http://127.0.0.1:8080/health/live
-          curl --fail --silent --show-error http://127.0.0.1:8080/health/ready
-          docker compose down --volumes --remove-orphans
+      # TODO(pre-public): Replace @v2 with SHA-pinned reference after verifying
+      # the latest release at https://github.com/actions/attest-build-provenance/releases
+      - name: Attest build provenance
+        if: ${{ !inputs.dry_run && steps.push.outputs.digest != '' }}
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ needs.validate.outputs.image_name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
 
+      - name: Cleanup on failure
+        if: failure()
+        run: docker compose down --volumes --remove-orphans --timeout 30 2>/dev/null || true
+
+  # ═══════════════════════════════════════════════════════════════════
+  # 4. Generate SBOMs
+  # ═══════════════════════════════════════════════════════════════════
   sbom:
     name: Generate SBOM
-    permissions:
-      contents: read
     needs: [validate, test]
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -232,16 +474,36 @@ jobs:
         working-directory: backend
         run: ./gradlew cyclonedxBom --no-daemon
 
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Frontend SBOM
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          npm ci
+          npx @cyclonedx/cyclonedx-npm --output-file ../frontend-sbom.cdx.json
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-sbom
-          path: backend/build/reports/backend-sbom.json
+          path: |
+            backend/build/reports/backend-sbom.json
+            frontend-sbom.cdx.json
           if-no-files-found: error
 
+  # ═══════════════════════════════════════════════════════════════════
+  # 5. Create GitHub Release (draft — requires owner to publish)
+  # ═══════════════════════════════════════════════════════════════════
   publish:
     name: Create GitHub Release
     if: ${{ !inputs.dry_run }}
-    needs: [validate, test, build-image, sbom]
+    needs: [validate, test, build-and-verify, sbom]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -259,22 +521,42 @@ jobs:
         working-directory: release-artifacts
         run: sha256sum * > SHA256SUMS
 
-      - name: Create release
+      - name: Create draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          SHA: ${{ needs.validate.outputs.sha }}
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          DIGEST: ${{ needs.build-and-verify.outputs.digest }}
+          IS_PRERELEASE: ${{ needs.validate.outputs.is_prerelease }}
         run: |
           set -euo pipefail
-          VERSION="${{ needs.validate.outputs.version }}"
-          SHA="${{ needs.validate.outputs.sha }}"
-          DIGEST="${{ needs.build-image.outputs.digest }}"
+
+          # Immutability: check release does not already exist
+          if gh release view "v${VERSION}" >/dev/null 2>&1; then
+            echo "::error::GitHub Release v${VERSION} already exists"
+            exit 1
+          fi
+
           PRERELEASE_FLAG=""
-          if [[ "$VERSION" == *-* ]]; then
+          if [ "$IS_PRERELEASE" = "true" ]; then
             PRERELEASE_FLAG="--prerelease"
           fi
 
+          # Create as DRAFT — owner reviews and publishes manually
           gh release create "v${VERSION}" \
             --target "$SHA" \
             --title "Nyravio v${VERSION}" \
+            --draft \
             --generate-notes \
+            --notes-start-tag "$(git describe --tags --abbrev=0 2>/dev/null || echo '')" \
             $PRERELEASE_FLAG \
             release-artifacts/*
+
+          echo "Draft release v${VERSION} created"
+          echo "Docker image: ${REGISTRY}/${IMAGE_NAME}:${VERSION}"
+          if [ -n "$DIGEST" ]; then
+            echo "Image digest: ${DIGEST}"
+          fi
+          echo ""
+          echo "Next: review the draft release notes and publish when ready"

@@ -29,6 +29,11 @@ spec
 
 # Private root maintainer instructions
 CLAUDE.md
+AGENTS.md
+
+# Private tools
+tools
+backend/tools
 
 # Build artifacts and caches
 backend/.gradle

@@ -1,0 +1,34 @@
+# Dependency Review
+#
+# Prerequisites:
+#   - Dependency graph must be enabled (available on public repos
+#     or GitHub Enterprise with dependency graph enabled).
+#   - Pin dependency-review-action SHA before activating.
+#     Current SHA was verified against v4 at time of writing.
+#
+# This workflow runs on pull requests and blocks PRs that introduce
+# dependencies with high-severity vulnerabilities or prohibited licenses.
+
+name: Dependency Review
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    name: Dependency review
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # TODO(pre-public): Verify SHA against latest v4 release
+      - uses: actions/dependency-review-action@3b139cfc5fae8b618d3eae3571e89be4c5c15012 # v4
+        with:
+          fail-on-severity: high
+          deny-licenses: GPL-2.0-only, GPL-3.0-only, AGPL-3.0-only, SSPL-1.0

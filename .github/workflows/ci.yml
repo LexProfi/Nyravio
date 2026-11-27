@@ -150,10 +150,16 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Check for private paths
+      - name: Check for private and sensitive paths
         run: |
           set -euo pipefail
-          PRIVATE_PATHS=(
+
+          # Fail-closed: if git ls-files itself errors, the pipeline fails.
+          # Legitimate tracked files that match glob patterns:
+          ALLOWED_FILES=".env.example"
+
+          # Phase 1: Exact directory and file paths that must never be tracked
+          BLOCKED_PATHS=(
             .internal
             spec
             CLAUDE.md
@@ -172,32 +178,120 @@ jobs:
             credentials.json
             secrets.yaml
           )
-          tracked=""
-          for p in "${PRIVATE_PATHS[@]}"; do
-            files=$(git ls-files "$p" 2>/dev/null || true)
+
+          violations=""
+          for p in "${BLOCKED_PATHS[@]}"; do
+            files=$(git ls-files -- "$p")
             if [ -n "$files" ]; then
-              tracked="${tracked}${files}"$'\n'
+              violations="${violations}${files}"$'\n'
             fi
           done
-          # Glob patterns for credential files
-          PRIVATE_GLOBS=( '*.pem' '*.key' '*.p12' '*.jks' '.env.*' '*.local.md' )
-          for g in "${PRIVATE_GLOBS[@]}"; do
-            files=$(git ls-files "$g" 2>/dev/null || true)
+
+          # Phase 2: Glob patterns with explicit exceptions
+          BLOCKED_GLOBS=( '*.pem' '*.key' '*.p12' '*.jks' '*.local.md' )
+          for g in "${BLOCKED_GLOBS[@]}"; do
+            files=$(git ls-files -- "$g")
             if [ -n "$files" ]; then
-              tracked="${tracked}${files}"$'\n'
+              violations="${violations}${files}"$'\n'
             fi
           done
-          if [ -n "$tracked" ]; then
-            echo "FAIL: Private paths have tracked files:"
-            echo "$tracked"
+
+          # .env.* — must exclude the legitimate .env.example
+          env_files=$(git ls-files -- '.env.*')
+          if [ -n "$env_files" ]; then
+            while IFS= read -r f; do
+              is_allowed=false
+              for allowed in $ALLOWED_FILES; do
+                if [ "$f" = "$allowed" ]; then
+                  is_allowed=true
+                  break
+                fi
+              done
+              if [ "$is_allowed" = false ]; then
+                violations="${violations}${f}"$'\n'
+              fi
+            done <<< "$env_files"
+          fi
+
+          # Phase 3: Check nested private content in tracked directories
+          # Ensure no files under blocked directories are tracked even if
+          # the directory itself does not appear as a git path prefix
+          BLOCKED_DIRS=( .internal/ spec/ .claude/ .private/ private_ops/ nyravio-ops/ )
+          for d in "${BLOCKED_DIRS[@]}"; do
+            files=$(git ls-files -- "$d")
+            if [ -n "$files" ]; then
+              violations="${violations}${files}"$'\n'
+            fi
+          done
+
+          if [ -n "$violations" ]; then
+            echo "FAIL: Private or sensitive paths are tracked in git:"
+            echo "$violations" | sort -u
             exit 1
           fi
+
           echo "PASS: No private paths in git index"
+
+      - name: Check commit authorship
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          # SEC-03: Verify no AI co-authorship trailers in PR commits
+          FORBIDDEN_PATTERN='Co-[Aa]uthored-[Bb]y:.*(Claude|GPT|Copilot|Anthropic|OpenAI|GitHub Copilot|AI Assistant|noreply@anthropic\.com|noreply@openai\.com)'
+          COMMITS=$(git log --format='%H' "origin/${BASE_REF}..HEAD")
+          if [ -z "$COMMITS" ]; then
+            echo "No commits to check"
+            exit 0
+          fi
+          found=false
+          while IFS= read -r sha; do
+            body=$(git log -1 --format='%b' "$sha")
+            if echo "$body" | grep -qEi "$FORBIDDEN_PATTERN"; then
+              echo "FAIL: Commit $sha contains forbidden AI co-authorship trailer"
+              echo "$body" | grep -Ei "$FORBIDDEN_PATTERN" || true
+              found=true
+            fi
+          done <<< "$COMMITS"
+          if [ "$found" = true ]; then
+            exit 1
+          fi
+          echo "PASS: No AI co-authorship trailers"
+
+  secret-scanning:
+    name: Secret scanning
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install gitleaks
+        env:
+          GITLEAKS_VERSION: "8.21.2"
+        run: |
+          set -euo pipefail
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar xz -C /usr/local/bin gitleaks
+          gitleaks version
+      - name: Scan git history
+        run: |
+          set -euo pipefail
+          gitleaks detect \
+            --source . \
+            --baseline-path .gitleaks-baseline.json \
+            --no-banner \
+            --exit-code 1
+          echo "PASS: No new secrets detected"
 
   docker-smoke:
     name: Docker smoke test
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    env:
+      COMPOSE_PROJECT_NAME: nyravio-ci-${{ github.run_id }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -207,56 +301,160 @@ jobs:
           set -euo pipefail
           bash setup.sh
           docker compose up -d --build --wait --wait-timeout 240
-      - name: Verify application readiness
+      - name: Verify fresh install and persistence
         run: |
           set -euo pipefail
+          BASE_URL="http://127.0.0.1:8080"
 
+          # ── Phase 1: Infrastructure readiness ──
           echo "--- Liveness probe ---"
-          curl --fail --silent --show-error --retry 10 --retry-connrefused \
-            http://127.0.0.1:8080/health/live
+          curl --fail -sS --retry 10 --retry-connrefused "$BASE_URL/health/live"
 
+          echo ""
           echo "--- Readiness probe ---"
-          curl --fail --silent --show-error --retry 5 --retry-connrefused \
-            http://127.0.0.1:8080/health/ready
+          curl --fail -sS --retry 5 --retry-connrefused "$BASE_URL/health/ready"
 
+          echo ""
           echo "--- Frontend static assets ---"
-          STATUS=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/)
+          STATUS=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE_URL/")
           if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 400 ]; then
             echo "FAIL: Frontend returned HTTP $STATUS"
             exit 1
           fi
           echo "Frontend OK (HTTP $STATUS)"
 
-          echo "--- API authentication gate ---"
-          AUTH_STATUS=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/threads)
+          echo "--- Flyway migrations ---"
+          docker compose logs nyravio 2>&1 \
+            | grep -qE "Successfully applied|Successfully validated|No migration necessary" || {
+            echo "FAIL: Flyway migration completion not confirmed in application logs"
+            docker compose logs nyravio 2>&1 | grep -i flyway
+            exit 1
+          }
+          echo "Flyway OK"
+
+          echo "--- Auth gate (unauthenticated) ---"
+          AUTH_STATUS=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE_URL/api/threads")
           if [ "$AUTH_STATUS" != "401" ]; then
-            echo "FAIL: Unauthenticated API request returned HTTP $AUTH_STATUS (expected 401)"
+            echo "FAIL: Unauthenticated API returned HTTP $AUTH_STATUS (expected 401)"
             exit 1
           fi
           echo "Auth gate OK (HTTP 401)"
 
-          echo "--- Flyway migrations completed ---"
-          docker compose exec -T nyravio wget -qO- http://localhost:8080/actuator/flyway 2>/dev/null \
-            | grep -q '"state":"SUCCESS"' \
-            && echo "Flyway OK" \
-            || echo "WARN: Could not verify Flyway via actuator (may be disabled)"
+          # ── Phase 2: Setup wizard and authentication ──
+          echo "--- Setup wizard ---"
+          SETUP_TOKEN=$(grep '^NYRAVIO_SETUP_TOKEN=' .env | cut -d= -f2-)
+          echo "::add-mask::$SETUP_TOKEN"
 
-      - name: Verify restart persistence
-        run: |
-          set -euo pipefail
+          SETUP_RESP=$(curl -sS -w '\n%{http_code}' \
+            -H "Content-Type: application/json" \
+            -H "X-Setup-Token: $SETUP_TOKEN" \
+            -d '{"email":"ci-admin@nyravio.test","displayName":"CI Admin","password":"CiTest!Pass42x"}' \
+            "$BASE_URL/api/setup")
+          SETUP_HTTP=$(echo "$SETUP_RESP" | tail -1)
+          SETUP_BODY=$(echo "$SETUP_RESP" | sed '$d')
+
+          # Mask tokens from response
+          for key in accessToken refreshToken csrfToken; do
+            val=$(echo "$SETUP_BODY" | jq -r ".$key // empty" 2>/dev/null)
+            if [ -n "$val" ]; then echo "::add-mask::$val"; fi
+          done
+
+          if [ "$SETUP_HTTP" != "201" ]; then
+            echo "FAIL: Setup returned HTTP $SETUP_HTTP"
+            exit 1
+          fi
+          echo "Setup OK"
+
+          echo "--- Login ---"
+          LOGIN_RESP=$(curl -sS -w '\n%{http_code}' \
+            -H "Content-Type: application/json" \
+            -d '{"email":"ci-admin@nyravio.test","password":"CiTest!Pass42x"}' \
+            "$BASE_URL/api/auth/login")
+          LOGIN_HTTP=$(echo "$LOGIN_RESP" | tail -1)
+          LOGIN_BODY=$(echo "$LOGIN_RESP" | sed '$d')
+          TOKEN=$(echo "$LOGIN_BODY" | jq -r '.accessToken')
+          echo "::add-mask::$TOKEN"
+
+          if [ "$LOGIN_HTTP" != "200" ]; then
+            echo "FAIL: Login returned HTTP $LOGIN_HTTP"
+            exit 1
+          fi
+          if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then
+            echo "FAIL: No access token in login response"
+            exit 1
+          fi
+          echo "Login OK"
+
+          # ── Phase 3: Create test data ──
+          echo "--- Create thread ---"
+          THREAD_RESP=$(curl -sS -w '\n%{http_code}' \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer $TOKEN" \
+            -d '{"title":"CI Persistence Test"}' \
+            "$BASE_URL/api/threads")
+          THREAD_HTTP=$(echo "$THREAD_RESP" | tail -1)
+          THREAD_BODY=$(echo "$THREAD_RESP" | sed '$d')
+          THREAD_ID=$(echo "$THREAD_BODY" | jq -r '.id')
+
+          if [ "$THREAD_HTTP" != "201" ]; then
+            echo "FAIL: Thread creation returned HTTP $THREAD_HTTP"
+            exit 1
+          fi
+          if [ -z "$THREAD_ID" ] || [ "$THREAD_ID" = "null" ]; then
+            echo "FAIL: No thread ID returned"
+            exit 1
+          fi
+          echo "Thread created: $THREAD_ID"
+
+          echo "--- Verify thread exists ---"
+          THREADS_BODY=$(curl --fail -sS \
+            -H "Authorization: Bearer $TOKEN" \
+            "$BASE_URL/api/threads")
+          echo "$THREADS_BODY" | jq -e ".content[] | select(.id == \"$THREAD_ID\")" > /dev/null || {
+            echo "FAIL: Created thread $THREAD_ID not found in listing"
+            exit 1
+          }
+          echo "Thread verified"
+
+          # ── Phase 4: Restart and verify persistence ──
+          echo "--- Restart ---"
           docker compose restart nyravio
-          sleep 10
-          curl --fail --silent --show-error --retry 15 --retry-connrefused \
-            --retry-delay 2 http://127.0.0.1:8080/health/live
-          echo "Restart persistence OK"
+          echo "Waiting for readiness after restart..."
+          curl --fail -sS --retry 20 --retry-connrefused --retry-delay 2 "$BASE_URL/health/ready" > /dev/null
+
+          echo "--- Re-authenticate ---"
+          LOGIN2_RESP=$(curl -sS -w '\n%{http_code}' \
+            -H "Content-Type: application/json" \
+            -d '{"email":"ci-admin@nyravio.test","password":"CiTest!Pass42x"}' \
+            "$BASE_URL/api/auth/login")
+          LOGIN2_HTTP=$(echo "$LOGIN2_RESP" | tail -1)
+          TOKEN2=$(echo "$LOGIN2_RESP" | sed '$d' | jq -r '.accessToken')
+          echo "::add-mask::$TOKEN2"
+
+          if [ "$LOGIN2_HTTP" != "200" ]; then
+            echo "FAIL: Post-restart login returned HTTP $LOGIN2_HTTP"
+            exit 1
+          fi
+          echo "Post-restart login OK"
+
+          echo "--- Verify data persistence ---"
+          PERSIST_BODY=$(curl --fail -sS \
+            -H "Authorization: Bearer $TOKEN2" \
+            "$BASE_URL/api/threads")
+          echo "$PERSIST_BODY" \
+            | jq -e ".content[] | select(.id == \"$THREAD_ID\" and .title == \"CI Persistence Test\")" > /dev/null || {
+            echo "FAIL: Thread $THREAD_ID with title 'CI Persistence Test' not found after restart"
+            exit 1
+          }
+          echo "Persistence verified — data survived restart"
       - name: Remove test environment
         if: always()
-        run: docker compose down --volumes --remove-orphans
+        run: docker compose down --volumes --remove-orphans --timeout 30
 
   quality-gate:
     name: Quality Gate
     if: always()
-    needs: [backend, frontend, postgres-integration, sbom, safety, docker-smoke]
+    needs: [backend, frontend, postgres-integration, sbom, safety, secret-scanning, docker-smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -269,7 +467,7 @@ jobs:
           echo "$JOB_RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo ""
 
-          EXPECTED=6
+          EXPECTED=7
           ACTUAL=$(echo "$JOB_RESULTS" | jq 'length')
           if [ "$ACTUAL" -ne "$EXPECTED" ]; then
             echo "FAIL: Expected $EXPECTED jobs but found $ACTUAL"
