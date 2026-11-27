@@ -5,76 +5,72 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-jobs:
-  # --- Push-only jobs: run on self-hosted runners (trusted code) ---
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+jobs:
   backend:
     name: Backend
-    if: github.event_name == 'push'
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: '21'
-
-      - uses: gradle/actions/setup-gradle@v4
-
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          cache-read-only: true
       - name: Build and test
         working-directory: backend
         run: ./gradlew clean build --no-daemon
 
   frontend:
     name: Frontend
-    if: github.event_name == 'push'
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-
       - name: Install dependencies
         working-directory: frontend
         run: npm ci
-
       - name: Type check
         working-directory: frontend
         run: npm run check
-
       - name: Design system audit
         working-directory: frontend
         run: npm run check:design
-
       - name: Lint
         working-directory: frontend
         run: npm run lint
-
       - name: Format check
         working-directory: frontend
         run: npm run format:check
-
       - name: Unit tests
         working-directory: frontend
         run: npm run test:unit
-
       - name: Build
         working-directory: frontend
         run: npm run build
-
       - name: Install Playwright browsers
         working-directory: frontend
-        run: npx playwright install chromium
-
+        run: npx playwright install --with-deps chromium
       - name: E2E tests
         working-directory: frontend
         run: npx playwright test
@@ -82,64 +78,82 @@ jobs:
 
   postgres-integration:
     name: PostgreSQL Integration Tests
-    if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
-
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: nyravio_ci_test
+          POSTGRES_USER: nyravio_test
+          POSTGRES_PASSWORD: ci-test-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U nyravio_test -d nyravio_ci_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     env:
-      NYRAVIO_TEST_DB_URL: jdbc:postgresql://10.0.2.2:55432/nyravio_ci_test
       NYRAVIO_TEST_DB_USERNAME: nyravio_test
-      NYRAVIO_TEST_DB_PASSWORD: ${{ secrets.NYRAVIO_CI_DB_PASSWORD }}
-
+      NYRAVIO_TEST_DB_PASSWORD: ci-test-only
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: '21'
-
-      - uses: gradle/actions/setup-gradle@v4
-
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          cache-read-only: true
+      - name: Initialize pgvector
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U nyravio_test -d nyravio_ci_test < backend/src/integrationTest/resources/init-pgvector.sql
       - name: PostgreSQL integration tests
         working-directory: backend
+        env:
+          NYRAVIO_TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/nyravio_ci_test
         run: ./gradlew clean postgresIntegrationTest --no-daemon
 
   sbom:
     name: SBOM Generation
-    if: github.event_name == 'push'
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: '21'
-
-      - uses: gradle/actions/setup-gradle@v4
-
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          cache-read-only: true
       - name: Generate backend SBOM
         working-directory: backend
         run: ./gradlew cyclonedxBom --no-daemon
-
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: backend-sbom
           path: backend/build/reports/backend-sbom.json
+          if-no-files-found: error
 
   safety:
     name: Repository safety
-    if: github.event_name == 'push'
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Check for private paths
         run: |
-          tracked=$(git ls-files .internal spec CLAUDE.md)
+          set -euo pipefail
+          tracked=$(git ls-files .internal spec CLAUDE.md AGENTS.md .env)
           if [ -n "$tracked" ]; then
             echo "FAIL: Private paths have tracked files:"
             echo "$tracked"
@@ -147,72 +161,35 @@ jobs:
           fi
           echo "PASS: No private paths in git index"
 
-  # --- PR jobs: run on GitHub-hosted runners (untrusted fork code) ---
-
-  pr-backend:
-    name: PR Backend
-    if: github.event_name == 'pull_request'
+  docker-smoke:
+    name: Docker smoke test
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          distribution: temurin
-          java-version: '21'
+          persist-credentials: false
+      - name: Build and start
+        run: |
+          set -euo pipefail
+          bash setup.sh
+          docker compose up -d --build --wait --wait-timeout 240
+      - name: Check health
+        run: |
+          curl --fail --silent --show-error --retry 5 --retry-connrefused http://127.0.0.1:8080/health/live
+      - name: Remove test environment
+        if: always()
+        run: docker compose down --volumes --remove-orphans
 
-      - uses: gradle/actions/setup-gradle@v4
-
-      - name: Build and test
-        working-directory: backend
-        run: ./gradlew clean build --no-daemon
-
-  pr-frontend:
-    name: PR Frontend
-    if: github.event_name == 'pull_request'
+  quality-gate:
+    name: Quality Gate
+    if: always()
+    needs: [backend, frontend, postgres-integration, sbom, safety, docker-smoke]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Install dependencies
-        working-directory: frontend
-        run: npm ci
-
-      - name: Type check
-        working-directory: frontend
-        run: npm run check
-
-      - name: Design system audit
-        working-directory: frontend
-        run: npm run check:design
-
-      - name: Lint
-        working-directory: frontend
-        run: npm run lint
-
-      - name: Format check
-        working-directory: frontend
-        run: npm run format:check
-
-      - name: Unit tests
-        working-directory: frontend
-        run: npm run test:unit
-
-      - name: Build
-        working-directory: frontend
-        run: npm run build
-
-      - name: Install Playwright browsers
-        working-directory: frontend
-        run: npx playwright install chromium
-
-      - name: E2E tests
-        working-directory: frontend
-        run: npx playwright test
-        timeout-minutes: 10
+      - name: Require every job to succeed
+        env:
+          JOB_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -e 'length == 6 and all(.[]; .result == "success")' <<< "$JOB_RESULTS"
