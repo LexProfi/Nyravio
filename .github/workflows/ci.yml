@@ -95,7 +95,6 @@ jobs:
           --health-timeout 5s
           --health-retries 12
     env:
-      NYRAVIO_TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/nyravio_ci_test
       NYRAVIO_TEST_DB_USERNAME: nyravio_test
       NYRAVIO_TEST_DB_PASSWORD: ci-test-only
     steps:
@@ -115,6 +114,8 @@ jobs:
         run: docker exec -i "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U nyravio_test -d nyravio_ci_test < backend/src/integrationTest/resources/init-pgvector.sql
       - name: PostgreSQL integration tests
         working-directory: backend
+        env:
+          NYRAVIO_TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/nyravio_ci_test
         run: ./gradlew clean postgresIntegrationTest --no-daemon
 
   sbom:
