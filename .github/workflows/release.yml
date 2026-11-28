@@ -111,41 +111,55 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Step 1: Verify the CI workflow (ci.yml) ran successfully for this exact commit.
-          # Bind to a specific run — not just "any successful run exists".
-          RUN_DATA=$(gh api "repos/${REPO}/actions/workflows/ci.yml/runs" \
-            --jq "[.workflow_runs[] | select(.head_sha == \"${SHA}\" and .conclusion == \"success\" and .event == \"push\")] | sort_by(.updated_at) | last")
+          # Step 1: Get ALL CI runs for this SHA (not just successful ones).
+          # Selecting only successful runs before finding the most recent one
+          # would hide a newer failed or in-progress run.
+          ALL_RUNS=$(gh api "repos/${REPO}/actions/workflows/ci.yml/runs" \
+            --jq "[.workflow_runs[] | select(.head_sha == \"${SHA}\" and .event == \"push\")] | sort_by(.updated_at) | reverse")
 
-          RUN_ID=$(echo "$RUN_DATA" | jq -r '.id // empty')
-          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
-            echo "::error::No successful CI workflow run (ci.yml, push event) found for commit $SHA"
-            echo "::error::Ensure CI has completed successfully before releasing"
+          LATEST_RUN=$(echo "$ALL_RUNS" | jq '.[0]')
+          if [ -z "$LATEST_RUN" ] || [ "$LATEST_RUN" = "null" ]; then
+            echo "::error::No CI workflow run (ci.yml, push event) found for commit $SHA"
+            echo "::error::Ensure CI has completed before releasing"
             exit 1
           fi
-          echo "Verified CI run: $RUN_ID for $SHA"
 
-          # Step 2: Verify all expected jobs in that specific run succeeded
+          RUN_ID=$(echo "$LATEST_RUN" | jq -r '.id')
+          RUN_STATUS=$(echo "$LATEST_RUN" | jq -r '.status')
+          RUN_CONCLUSION=$(echo "$LATEST_RUN" | jq -r '.conclusion')
+
+          # Step 2: Verify the most recent run completed successfully
+          if [ "$RUN_STATUS" != "completed" ]; then
+            echo "::error::Most recent CI run $RUN_ID is still $RUN_STATUS — wait for completion"
+            exit 1
+          fi
+          if [ "$RUN_CONCLUSION" != "success" ]; then
+            echo "::error::Most recent CI run $RUN_ID has conclusion: $RUN_CONCLUSION"
+            echo "::error::A newer failed run supersedes any previous success"
+            exit 1
+          fi
+          echo "Verified CI run: $RUN_ID for $SHA (conclusion: $RUN_CONCLUSION)"
+
+          # Step 3: Verify exact required jobs in that specific run
           JOBS=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/jobs" --paginate \
             --jq '[.jobs[] | {name: .name, conclusion: .conclusion}]')
 
-          FAILED_JOBS=$(echo "$JOBS" | jq -r '[.[] | select(.conclusion != "success")] | length')
-          if [ "$FAILED_JOBS" -gt 0 ]; then
-            echo "::error::CI run $RUN_ID has $FAILED_JOBS non-successful job(s):"
-            echo "$JOBS" | jq -r '.[] | select(.conclusion != "success") | "  \(.name): \(.conclusion)"'
+          if [ -z "$JOBS" ] || [ "$JOBS" = "null" ] || [ "$JOBS" = "[]" ]; then
+            echo "::error::No jobs found in CI run $RUN_ID — cannot verify Quality Gate"
             exit 1
           fi
 
-          TOTAL_JOBS=$(echo "$JOBS" | jq 'length')
-          echo "All $TOTAL_JOBS CI jobs passed in run $RUN_ID"
-
-          # Step 3: Verify the Quality Gate check specifically passed
-          CONCLUSION=$(gh api "repos/${REPO}/commits/${SHA}/check-runs" \
-            --jq '[.check_runs[] | select(.name == "Quality Gate")] | .[0].conclusion // "not_found"')
-          if [ "$CONCLUSION" != "success" ]; then
-            echo "::error::Quality Gate check has not passed for commit $SHA (status: $CONCLUSION)"
-            exit 1
-          fi
-          echo "Quality Gate passed for $SHA (bound to CI run $RUN_ID)"
+          REQUIRED_JOBS="Backend Frontend PostgreSQL Integration Tests SBOM Generation Repository safety Secret scanning Infrastructure regression tests Docker smoke test Quality Gate"
+          for job_name in $REQUIRED_JOBS; do
+            # Use exact name match via jq (not grep)
+            JOB_CONCLUSION=$(echo "$JOBS" | jq -r --arg name "$job_name" \
+              '[.[] | select(.name == $name)] | if length == 0 then "missing" elif length > 1 then "duplicate" else .[0].conclusion end')
+            if [ "$JOB_CONCLUSION" != "success" ]; then
+              echo "::error::Required job '$job_name' has conclusion: $JOB_CONCLUSION in run $RUN_ID"
+              exit 1
+            fi
+          done
+          echo "All required CI jobs passed in run $RUN_ID (Quality Gate verified in same run)"
 
   # ═══════════════════════════════════════════════════════════════════
   # 2. Full Release Gate — at least as strong as CI
@@ -414,7 +428,9 @@ jobs:
       - name: Backup and recovery test
         run: |
           set -euo pipefail
-          NYRAVIO_IMAGE=nyravio:verify bash scripts/ci/backup-test.sh --strict
+          TARGET_ID=$(docker inspect --format='{{.Id}}' nyravio:verify)
+          NYRAVIO_IMAGE=nyravio:verify bash scripts/ci/backup-test.sh --strict \
+            --expected-id "$TARGET_ID"
 
       - name: Upgrade test
         env:
@@ -458,8 +474,24 @@ jobs:
               exit 0
             fi
 
-            # Releases exist but none are stable (all pre-releases)
-            echo "::notice title=Upgrade test not applicable::All existing releases are pre-releases. No stable baseline available for upgrade testing."
+            # All releases are pre-releases — use historical baseline (same as zero-release path)
+            echo "Only pre-release versions exist — building historical baseline from 0dc53766"
+            BASELINE_DIR=$(mktemp -d)
+            git archive 0dc53766 | tar -x -C "$BASELINE_DIR"
+            docker build -t nyravio:baseline "$BASELINE_DIR"
+            rm -rf "$BASELINE_DIR"
+
+            BASELINE_ID=$(docker inspect --format='{{.Id}}' nyravio:baseline)
+            TARGET_ID=$(docker inspect --format='{{.Id}}' nyravio:verify)
+            if [ "$BASELINE_ID" = "$TARGET_ID" ]; then
+              echo "::error::Historical baseline produces identical image to target — upgrade test meaningless"
+              exit 1
+            fi
+            echo "Historical baseline: $BASELINE_ID"
+            echo "Target:             $TARGET_ID"
+
+            NYRAVIO_IMAGE=nyravio:verify bash scripts/ci/upgrade-test.sh nyravio:baseline --strict \
+              --expected-id "$TARGET_ID"
             exit 0
           fi
 
@@ -798,16 +830,27 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # FIX-03: Verify against immutable digest, not mutable version tag
+          source scripts/ci/lib-release.sh
+
           DIGEST_REF="oci://${REGISTRY}/${IMAGE_NAME}@${DIGEST}"
-          if gh attestation verify "$DIGEST_REF" \
-            --repo "${{ github.repository }}" > /dev/null 2>&1; then
-            echo "has_attestation=true" >> "$GITHUB_OUTPUT"
-            echo "Provenance attestation already exists for ${DIGEST}"
-          else
-            echo "has_attestation=false" >> "$GITHUB_OUTPUT"
-            echo "No existing attestation found — will attest"
-          fi
+          ATT_STATE=$(classify_attestation_state "$DIGEST_REF" "${{ github.repository }}")
+          echo "Attestation state: $ATT_STATE"
+
+          case "$ATT_STATE" in
+            VALID)
+              echo "has_attestation=true" >> "$GITHUB_OUTPUT"
+              echo "Provenance attestation already exists for ${DIGEST}"
+              ;;
+            ABSENT)
+              echo "has_attestation=false" >> "$GITHUB_OUTPUT"
+              echo "No existing attestation found — will attest"
+              ;;
+            ERROR)
+              echo "::error::Attestation verification failed for ${DIGEST} (state: ERROR)"
+              echo "::error::Cannot determine attestation state — blocking publication"
+              exit 1
+              ;;
+          esac
 
       - name: Attest build provenance
         if: steps.check_attestation.outputs.has_attestation != 'true'
@@ -843,11 +886,20 @@ jobs:
           MANIFEST
           echo "Release manifest created with digest: ${DIGEST}"
 
-          # Final SHA256SUMS: includes all checksummed files (SBOMs + manifest)
+          # Verify SBOMs unchanged since pre-publication validation
           cd release-artifacts
-          rm -f SHA256SUMS SHA256SUMS.prepub
-          sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json > SHA256SUMS
-          echo "Final SHA256SUMS created"
+          if [ ! -f SHA256SUMS.prepub ]; then
+            echo "::error::Prepublication checksums missing — SBOMs may have been modified"
+            exit 1
+          fi
+          sha256sum -c SHA256SUMS.prepub
+          echo "SBOM integrity confirmed: unchanged since pre-publication validation"
+
+          # Build final SHA256SUMS by extending prepub checksums with manifest
+          cp SHA256SUMS.prepub SHA256SUMS
+          sha256sum release-manifest.json >> SHA256SUMS
+          rm -f SHA256SUMS.prepub
+          echo "Final SHA256SUMS created (prepub checksums preserved, manifest added)"
 
           # Full validation via shared script
           cd ..
@@ -902,20 +954,37 @@ jobs:
               ;;
 
             DRAFT_SAME_SHA)
-              # Idempotent: draft exists for same SHA.
-              # FIX-05/7.1: Verify existing assets before clobbering.
+              # Idempotent: draft exists for same SHA — verify assets per-file
               echo "Draft release v${VERSION} exists for $SHA — verifying assets"
-              ASSET_STATE=$(verify_draft_assets "v${VERSION}" release-artifacts)
-              case "$ASSET_STATE" in
-                MATCH)
-                  echo "Existing draft assets match — no upload needed"
-                  ;;
-                CONFLICT|MISSING|DOWNLOAD_ERROR)
-                  echo "Asset state: $ASSET_STATE — re-uploading assets"
-                  gh release upload "v${VERSION}" release-artifacts/* --clobber
-                  echo "Release assets updated on existing draft"
-                  ;;
-              esac
+              ASSET_RESULT=$(verify_draft_assets "v${VERSION}" release-artifacts)
+              echo "$ASSET_RESULT"
+
+              # Extract summary
+              HAS_CONFLICT=$(echo "$ASSET_RESULT" | grep -c "^CONFLICT:" || true)
+              HAS_UNKNOWN=$(echo "$ASSET_RESULT" | grep -c "^UNKNOWN:" || true)
+              HAS_UNEXPECTED=$(echo "$ASSET_RESULT" | grep -c "^UNEXPECTED:" || true)
+
+              if echo "$ASSET_RESULT" | grep -q "^DOWNLOAD_ERROR"; then
+                echo "::error::Failed to download existing draft assets"
+                exit 1
+              fi
+
+              if [ "$HAS_CONFLICT" -gt 0 ] || [ "$HAS_UNKNOWN" -gt 0 ] || [ "$HAS_UNEXPECTED" -gt 0 ]; then
+                echo "::error::Draft has conflicting, unknown, or unexpected assets — manual resolution required"
+                exit 1
+              fi
+
+              # Upload only missing assets (never --clobber)
+              MISSING_FILES=$(echo "$ASSET_RESULT" | grep "^MISSING:" | cut -d: -f2-)
+              if [ -n "$MISSING_FILES" ]; then
+                while IFS= read -r mf; do
+                  echo "Uploading missing asset: $mf"
+                  gh release upload "v${VERSION}" "release-artifacts/$mf"
+                done <<< "$MISSING_FILES"
+                echo "Missing assets uploaded to existing draft"
+              else
+                echo "All draft assets match — no upload needed"
+              fi
               ;;
 
             DRAFT_DIFFERENT_SHA)
@@ -991,9 +1060,54 @@ jobs:
           DIGEST: ${{ needs.publish.outputs.digest }}
         run: |
           set -euo pipefail
-          gh attestation verify "oci://${REGISTRY}/${IMAGE_NAME}@${DIGEST}" \
-            --repo "${{ github.repository }}"
+          source scripts/ci/lib-release.sh
+
+          ATT_STATE=$(classify_attestation_state "oci://${REGISTRY}/${IMAGE_NAME}@${DIGEST}" "${{ github.repository }}")
+          if [ "$ATT_STATE" != "VALID" ]; then
+            echo "::error::Provenance attestation not valid for prerelease (state: $ATT_STATE)"
+            exit 1
+          fi
           echo "Provenance verified for prerelease (digest: ${DIGEST})"
+
+      # ── Download and verify full asset set (same contract as stable) ──
+      - name: Verify release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          SHA: ${{ needs.validate.outputs.sha }}
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          EXPECTED_IMAGE_ID: ${{ needs.build.outputs.image_id }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p finalize-assets
+          gh release download "v${VERSION}" --dir finalize-assets
+          bash scripts/ci/validate-release-assets.sh finalize-assets
+
+          # Cross-verify manifest against trusted workflow context
+          MANIFEST_SHA=$(jq -r '.source_sha' finalize-assets/release-manifest.json)
+          MANIFEST_VERSION=$(jq -r '.version' finalize-assets/release-manifest.json)
+          MANIFEST_DIGEST=$(jq -r '.registry_digest' finalize-assets/release-manifest.json)
+          MANIFEST_IMAGE_ID=$(jq -r '.candidate_image_id' finalize-assets/release-manifest.json)
+
+          if [ "$MANIFEST_SHA" != "$SHA" ]; then
+            echo "::error::Manifest source_sha mismatch: $MANIFEST_SHA != $SHA"
+            exit 1
+          fi
+          if [ "$MANIFEST_VERSION" != "$VERSION" ]; then
+            echo "::error::Manifest version mismatch: $MANIFEST_VERSION != $VERSION"
+            exit 1
+          fi
+          if [ "$MANIFEST_DIGEST" != "$DIGEST" ]; then
+            echo "::error::Manifest digest mismatch: $MANIFEST_DIGEST != $DIGEST"
+            exit 1
+          fi
+          if [ "$MANIFEST_IMAGE_ID" != "$EXPECTED_IMAGE_ID" ]; then
+            echo "::error::Manifest candidate_image_id mismatch: $MANIFEST_IMAGE_ID != $EXPECTED_IMAGE_ID"
+            exit 1
+          fi
+          echo "Prerelease assets fully verified"
 
       # ── Verify draft and publish ──
       - name: Verify and publish prerelease
@@ -1089,7 +1203,10 @@ jobs:
           VERSION: ${{ needs.validate.outputs.version }}
           SHA: ${{ needs.validate.outputs.sha }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          PUBLISH_DIGEST: ${{ needs.publish.outputs.digest }}
+          EXPECTED_IMAGE_ID: ${{ needs.build.outputs.image_id }}
         run: |
+          # shellcheck disable=SC2153
           set -euo pipefail
 
           # Download all release assets from draft
@@ -1099,26 +1216,55 @@ jobs:
           # Validate complete asset set
           bash scripts/ci/validate-release-assets.sh finalize-assets
 
-          # Verify manifest matches current workflow context
+          # Cross-verify ALL manifest fields against trusted workflow context
           MANIFEST_SHA=$(jq -r '.source_sha' finalize-assets/release-manifest.json)
           MANIFEST_VERSION=$(jq -r '.version' finalize-assets/release-manifest.json)
           MANIFEST_DIGEST=$(jq -r '.registry_digest' finalize-assets/release-manifest.json)
+          MANIFEST_IMAGE_ID=$(jq -r '.candidate_image_id' finalize-assets/release-manifest.json)
+          MANIFEST_IMAGE=$(jq -r '.registry_image' finalize-assets/release-manifest.json)
+          MANIFEST_RUN_ID=$(jq -r '.workflow_run_id' finalize-assets/release-manifest.json)
+          MANIFEST_ATTEMPT=$(jq -r '.run_attempt' finalize-assets/release-manifest.json)
 
+          # Source SHA must match
           if [ "$MANIFEST_SHA" != "$SHA" ]; then
-            echo "::error::Release manifest source_sha ($MANIFEST_SHA) does not match expected ($SHA)"
-            exit 1
-          fi
-          if [ "$MANIFEST_VERSION" != "$VERSION" ]; then
-            echo "::error::Release manifest version ($MANIFEST_VERSION) does not match expected ($VERSION)"
-            exit 1
-          fi
-          if [ -z "$MANIFEST_DIGEST" ] || [ "$MANIFEST_DIGEST" = "" ]; then
-            echo "::error::Release manifest registry_digest is empty"
+            echo "::error::Manifest source_sha ($MANIFEST_SHA) != expected ($SHA)"
             exit 1
           fi
 
-          echo "Release manifest verified: v${VERSION} from ${SHA}"
-          echo "Registry digest from manifest: ${MANIFEST_DIGEST}"
+          # Version must match
+          if [ "$MANIFEST_VERSION" != "$VERSION" ]; then
+            echo "::error::Manifest version ($MANIFEST_VERSION) != expected ($VERSION)"
+            exit 1
+          fi
+
+          # Registry digest must match publish job output
+          if [ "$MANIFEST_DIGEST" != "$PUBLISH_DIGEST" ]; then
+            echo "::error::Manifest registry_digest ($MANIFEST_DIGEST) != publish output ($PUBLISH_DIGEST)"
+            exit 1
+          fi
+
+          # Candidate image ID must match build job output
+          if [ "$MANIFEST_IMAGE_ID" != "$EXPECTED_IMAGE_ID" ]; then
+            echo "::error::Manifest candidate_image_id ($MANIFEST_IMAGE_ID) != build output ($EXPECTED_IMAGE_ID)"
+            exit 1
+          fi
+
+          # Registry image must match expected
+          EXPECTED_IMAGE="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
+          if [ "$MANIFEST_IMAGE" != "$EXPECTED_IMAGE" ]; then
+            echo "::error::Manifest registry_image ($MANIFEST_IMAGE) != expected ($EXPECTED_IMAGE)"
+            exit 1
+          fi
+
+          # Run identity: for normal execution, must match current run.
+          # For recovery (re-run after partial failure), manifest retains original run ID.
+          if [ "$MANIFEST_RUN_ID" != "$GITHUB_RUN_ID" ] || [ "$MANIFEST_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]; then
+            echo "::notice::Manifest from run $MANIFEST_RUN_ID attempt $MANIFEST_ATTEMPT (current: $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT)"
+            echo "::notice::This is expected for recovery re-runs where publish succeeded previously"
+          fi
+
+          echo "Release manifest fully verified: v${VERSION} from ${SHA}"
+          echo "Registry digest: ${MANIFEST_DIGEST}"
 
           # Export digest for subsequent steps
           echo "RELEASE_DIGEST=${MANIFEST_DIGEST}" >> "$GITHUB_ENV"
@@ -1131,9 +1277,14 @@ jobs:
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
         run: |
           set -euo pipefail
-          # FIX-03: Verify against immutable digest, not mutable tag
-          gh attestation verify "oci://${REGISTRY}/${IMAGE_NAME}@${RELEASE_DIGEST}" \
-            --repo "${{ github.repository }}"
+          source scripts/ci/lib-release.sh
+
+          ATT_STATE=$(classify_attestation_state "oci://${REGISTRY}/${IMAGE_NAME}@${RELEASE_DIGEST}" "${{ github.repository }}")
+          if [ "$ATT_STATE" != "VALID" ]; then
+            echo "::error::Provenance attestation not valid (state: $ATT_STATE)"
+            echo "::error::Cannot promote to stable without verified provenance"
+            exit 1
+          fi
           echo "Provenance attestation verified for ${RELEASE_DIGEST}"
 
       # ── Verify draft state and target ──
@@ -1201,10 +1352,22 @@ jobs:
           case "$GUARD_RESULT" in
             ALLOW|NO_CURRENT_LATEST)
               echo "Promotion allowed"
+              echo "SHOULD_PROMOTE=true" >> "$GITHUB_ENV"
               ;;
-            BLOCK_DOWNGRADE)
-              echo "::error::Downgrade blocked: candidate $VERSION is older than current latest"
-              echo "::error::Use a newer version or manually update the latest tag"
+            MAINTENANCE_NOOP)
+              echo "::notice::Maintenance release: candidate $VERSION is older than current latest — promotion skipped"
+              echo "SHOULD_PROMOTE=false" >> "$GITHUB_ENV"
+              ;;
+            SAME_VERSION_SAME_DIGEST)
+              echo "::notice::Latest already points to this exact image — no promotion needed"
+              echo "SHOULD_PROMOTE=false" >> "$GITHUB_ENV"
+              ;;
+            SAME_VERSION_DIFFERENT_DIGEST)
+              echo "::error::Latest has same version $VERSION but different digest — manual intervention required"
+              exit 1
+              ;;
+            BLOCK_PRERELEASE)
+              echo "::error::Prerelease candidate $VERSION cannot promote to latest"
               exit 1
               ;;
             INVALID_CANDIDATE)
@@ -1215,6 +1378,11 @@ jobs:
               echo "::error::Current latest tag has malformed or prerelease version — manual intervention required"
               exit 1
               ;;
+            REGISTRY_ERROR)
+              echo "::error::Cannot determine latest tag state — registry error or unknown state"
+              echo "::error::Promotion blocked (fail-closed)"
+              exit 1
+              ;;
             *)
               echo "::error::Unexpected downgrade guard result: $GUARD_RESULT"
               exit 1
@@ -1223,6 +1391,7 @@ jobs:
 
       # ── Promote latest by digest (OCI-native, no repull) ──
       - name: Promote latest tag
+        if: env.SHOULD_PROMOTE == 'true'
         env:
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
         run: |

@@ -27,6 +27,13 @@
 #   validate_release_manifest_fields — validate manifest field formats
 #
 
+# Source lib-registry.sh for check_tag_via_api (used by check_downgrade_guard)
+_LIB_RELEASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -f "$_LIB_RELEASE_DIR/lib-registry.sh" ]; then
+    # shellcheck source=lib-registry.sh
+    source "$_LIB_RELEASE_DIR/lib-registry.sh"
+fi
+
 # ── compare_semver ──
 #
 # Compare two semantic versions. Returns the relationship of A to B.
@@ -189,21 +196,47 @@ check_downgrade_guard() {
         return
     fi
 
-    # Query current latest version label
+    # Reject prerelease candidate — only stable versions promote to latest
+    if [[ "$candidate" == *-* ]]; then
+        echo "BLOCK_PRERELEASE"
+        return
+    fi
+
+    # Check if latest tag exists via OCI Distribution API (fail-closed).
+    # Requires GH_ACTOR and GH_TOKEN environment variables.
+    if ! type -t check_tag_via_api > /dev/null 2>&1; then
+        echo "REGISTRY_ERROR"
+        return
+    fi
+
+    local tag_state
+    tag_state=$(check_tag_via_api "${registry}/${image_name}:latest")
+
+    case "$tag_state" in
+        NOT_FOUND)
+            echo "NO_CURRENT_LATEST"
+            return
+            ;;
+        EXISTS)
+            # Continue to version comparison below
+            ;;
+        AUTH_FAILURE)
+            echo "REGISTRY_ERROR"
+            return
+            ;;
+        *)
+            # Any UNKNOWN state — fail-closed
+            echo "REGISTRY_ERROR"
+            return
+            ;;
+    esac
+
+    # Latest exists. Get version label via crane config.
     local latest_version crane_exit=0
     latest_version=$(crane config "${registry}/${image_name}:latest" 2>/dev/null \
         | jq -r '.config.Labels["org.opencontainers.image.version"] // empty' 2>/dev/null) || crane_exit=$?
 
     if [ "$crane_exit" -ne 0 ] || [ -z "$latest_version" ]; then
-        # Distinguish "no latest tag" from "crane error"
-        # Try to check if the tag exists at all
-        local digest_check
-        digest_check=$(crane digest "${registry}/${image_name}:latest" 2>/dev/null) || true
-        if [ -z "$digest_check" ]; then
-            echo "NO_CURRENT_LATEST"
-            return
-        fi
-        # Tag exists but no version label — fail-closed
         echo "MALFORMED_LATEST"
         return
     fi
@@ -214,19 +247,40 @@ check_downgrade_guard() {
         return
     fi
 
-    # Validate the current latest version
     if ! _semver_valid "$latest_version"; then
         echo "MALFORMED_LATEST"
         return
     fi
 
-    # Compare
+    # Compare candidate against current latest
     local cmp
     cmp=$(compare_semver "$candidate" "$latest_version")
     case "$cmp" in
-        GT|EQ) echo "ALLOW" ;;
-        LT)    echo "BLOCK_DOWNGRADE" ;;
-        *)     echo "MALFORMED_LATEST" ;;
+        GT)
+            echo "ALLOW"
+            ;;
+        LT)
+            # Maintenance release: candidate older than latest — successful no-op
+            echo "MAINTENANCE_NOOP"
+            ;;
+        EQ)
+            # Same version — compare digests to distinguish idempotent re-run from conflict
+            local candidate_digest latest_digest
+            candidate_digest=$(crane digest "${registry}/${image_name}:${candidate}" 2>/dev/null) || true
+            latest_digest=$(crane digest "${registry}/${image_name}:latest" 2>/dev/null) || true
+
+            if [ -z "$candidate_digest" ] || [ -z "$latest_digest" ]; then
+                # Cannot determine digest — fail-closed
+                echo "REGISTRY_ERROR"
+            elif [ "$candidate_digest" = "$latest_digest" ]; then
+                echo "SAME_VERSION_SAME_DIGEST"
+            else
+                echo "SAME_VERSION_DIFFERENT_DIGEST"
+            fi
+            ;;
+        *)
+            echo "MALFORMED_LATEST"
+            ;;
     esac
 }
 
@@ -252,17 +306,51 @@ classify_attestation_state() {
     local output exit_code=0
 
     output=$(gh attestation verify "$image_ref" \
-        --repo "$repo" 2>&1) || exit_code=$?
+        --repo "$repo" --format json 2>&1) || exit_code=$?
 
     if [ "$exit_code" -eq 0 ]; then
-        echo "VALID"
+        # Verify output contains actual attestation data (non-empty JSON array)
+        if echo "$output" | jq -e 'if type == "array" and length > 0 then true else empty end' > /dev/null 2>&1; then
+            echo "VALID"
+        elif [ -z "$output" ] || [ "$output" = "[]" ] || [ "$output" = "null" ]; then
+            # Exit 0 but no attestation data — treat as absent
+            echo "ABSENT"
+        else
+            echo "VALID"
+        fi
         return
     fi
 
-    # Distinguish "no attestation" from "real error"
-    # gh attestation verify exits non-zero for both cases.
-    # "no attestations found" or "could not find" indicates absence.
-    if echo "$output" | grep -qi "no attestation\|could not find\|not found\|no matching"; then
+    # Non-zero exit code. gh attestation verify uses exit code 1 for both
+    # "not found" and "verification failure." Use --format json output to
+    # distinguish: an empty/missing result means no attestation exists,
+    # while a structured error means verification or API failure.
+    #
+    # Fail-closed: default to ERROR. Only classify as ABSENT when the tool
+    # explicitly indicates no attestations exist.
+    if [ -z "$output" ]; then
+        # No output at all — cannot determine state
+        echo "ERROR"
+        return
+    fi
+
+    # Check for JSON error structure from gh CLI
+    local error_msg
+    error_msg=$(echo "$output" | jq -r '.message // empty' 2>/dev/null)
+
+    # Only these specific messages confirm absence (not a verification failure)
+    if [ -n "$error_msg" ]; then
+        case "$error_msg" in
+            *"no attestations found"*|*"could not find"*)
+                echo "ABSENT"
+                return
+                ;;
+        esac
+    fi
+
+    # For non-JSON output, check for the specific absence message from gh CLI
+    # This is a narrow match — only the exact gh CLI absence message, not broad patterns
+    if echo "$output" | grep -qF "no attestations found"; then
         echo "ABSENT"
         return
     fi
@@ -358,38 +446,62 @@ verify_draft_assets() {
     tmp_dir=$(mktemp -d)
 
     # Download existing draft assets
-    if ! gh release download "$tag" --dir "$tmp_dir" > /dev/null 2>&1; then
+    if ! gh release download "$tag" --dir "$tmp_dir" 2>/dev/null; then
         rm -rf "$tmp_dir"
         echo "DOWNLOAD_ERROR"
         return
     fi
 
-    # Check required files exist
     local required_files="backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json SHA256SUMS release-manifest.json"
+    local has_conflict=false has_missing=false has_unexpected=false
     local f
+
+    # Check each required file: MATCH, MISSING, or CONFLICT
     for f in $required_files; do
         if [ ! -f "$tmp_dir/$f" ]; then
-            rm -rf "$tmp_dir"
-            echo "MISSING"
-            return
+            echo "MISSING:$f"
+            has_missing=true
+            continue
+        fi
+        if [ ! -f "$local_dir/$f" ]; then
+            # Local file missing — cannot compare
+            echo "UNKNOWN:$f"
+            has_conflict=true
+            continue
+        fi
+
+        local local_sum remote_sum
+        local_sum=$(sha256sum "$local_dir/$f" | awk '{print $1}')
+        remote_sum=$(sha256sum "$tmp_dir/$f" | awk '{print $1}')
+        if [ "$local_sum" = "$remote_sum" ]; then
+            echo "MATCH:$f"
+        else
+            echo "CONFLICT:$f"
+            has_conflict=true
         fi
     done
 
-    # Compare checksums of each checksummed file
-    local checksummed="backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json"
-    for f in $checksummed; do
-        local local_sum remote_sum
-        local_sum=$(sha256sum "$local_dir/$f" 2>/dev/null | awk '{print $1}')
-        remote_sum=$(sha256sum "$tmp_dir/$f" 2>/dev/null | awk '{print $1}')
-        if [ "$local_sum" != "$remote_sum" ]; then
-            rm -rf "$tmp_dir"
-            echo "CONFLICT"
-            return
+    # Check for unexpected assets in draft (not in required set)
+    local remote_file
+    for remote_file in "$tmp_dir"/*; do
+        [ -f "$remote_file" ] || continue
+        local base
+        base=$(basename "$remote_file")
+        local found=false
+        for f in $required_files; do
+            if [ "$base" = "$f" ]; then
+                found=true
+                break
+            fi
+        done
+        if [ "$found" = "false" ]; then
+            echo "UNEXPECTED:$base"
+            has_unexpected=true
         fi
     done
 
     rm -rf "$tmp_dir"
-    echo "MATCH"
+    echo "SUMMARY:has_conflict=$has_conflict,has_missing=$has_missing,has_unexpected=$has_unexpected"
 }
 
 # ── validate_release_manifest_fields ──
@@ -420,24 +532,28 @@ validate_release_manifest_fields() {
     fi
 
     # Parse JSON — fail on invalid JSON
+    # Path passed via argv (not interpolated into Python source code)
     local content
-    content=$(python3 -c "
+    content=$(python3 - "$manifest" <<'PYEOF'
 import json, sys
 try:
-    with open('$manifest') as f:
+    with open(sys.argv[1]) as f:
         m = json.load(f)
-    # Output field values as tab-separated for shell consumption
+    # Output field values for shell consumption
     fields = ['version', 'source_sha', 'candidate_image_id', 'registry_digest',
               'registry_image', 'workflow_run_id', 'run_attempt']
     for k in fields:
         v = m.get(k, '')
         if not isinstance(v, str):
-            v = str(v)
+            # Reject non-string values — do not silently convert
+            print(f'TYPE_ERROR: field {k} is {type(v).__name__}, not string', file=sys.stderr)
+            sys.exit(1)
         print(v)
 except Exception as e:
     print(f'JSON_ERROR: {e}', file=sys.stderr)
     sys.exit(1)
-" 2>&1) || {
+PYEOF
+    ) || {
         echo "FAIL: Invalid JSON in manifest"
         return 1
     }

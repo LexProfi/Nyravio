@@ -1107,6 +1107,549 @@ fi
 echo ""
 
 # ══════════════════════════════════════════════════
+# 9. Registry, attestation, downgrade guard, draft assets, and validation tests
+# ══════════════════════════════════════════════════
+echo "── Registry and release function tests (PATH-override mocks) ──"
+
+MOCK_BIN=$(mktemp -d "$TEST_BASE/mock-bin-XXXXXX")
+
+# Source lib-registry.sh and lib-release.sh for function access
+source "$REPO_ROOT/scripts/ci/lib-registry.sh"
+source "$REPO_ROOT/scripts/ci/lib-release.sh"
+
+# ── check_tag_via_api tests ──
+
+# Helper: create a mock curl that serves controlled responses
+# Usage: setup_curl_mock <token_http_code> <token_body> <manifest_http_code> <manifest_body> <manifest_headers> [curl_exit_code]
+setup_curl_mock() {
+    local token_http="$1" token_body="$2" manifest_http="$3" manifest_body="$4" manifest_headers="$5" curl_exit="${6:-0}"
+    cat > "$MOCK_BIN/curl" <<CURLMOCK
+#!/bin/bash
+# Track call number via temp file
+CALL_FILE="$MOCK_BIN/.curl_call_count"
+if [ ! -f "\$CALL_FILE" ]; then echo "0" > "\$CALL_FILE"; fi
+CALL=\$(cat "\$CALL_FILE")
+CALL=\$((CALL + 1))
+echo "\$CALL" > "\$CALL_FILE"
+
+# Parse -o and -D and -w flags
+OUTPUT_FILE=""
+HEADERS_FILE=""
+WRITE_OUT=""
+for i in "\$@"; do
+    case "\$prev" in
+        -o) OUTPUT_FILE="\$i" ;;
+        -D) HEADERS_FILE="\$i" ;;
+    esac
+    if [ "\$i" = "-w" ]; then prev="-w-next"; continue; fi
+    if [ "\$prev" = "-w-next" ]; then WRITE_OUT="\$i"; prev=""; continue; fi
+    prev="\$i"
+done
+
+if [ "\$CALL" -eq 1 ]; then
+    # Token exchange call
+    [ -n "\$OUTPUT_FILE" ] && echo '$token_body' > "\$OUTPUT_FILE"
+    [ "\$WRITE_OUT" = "%{http_code}" ] && printf '%s' '$token_http'
+    exit $curl_exit
+else
+    # Manifest call
+    [ -n "\$OUTPUT_FILE" ] && echo '$manifest_body' > "\$OUTPUT_FILE"
+    [ -n "\$HEADERS_FILE" ] && printf '%s' '$manifest_headers' > "\$HEADERS_FILE"
+    [ "\$WRITE_OUT" = "%{http_code}" ] && printf '%s' '$manifest_http'
+    exit 0
+fi
+CURLMOCK
+    chmod +x "$MOCK_BIN/curl"
+    rm -f "$MOCK_BIN/.curl_call_count"
+}
+
+# 9a. HTTP 200 with valid OCI manifest → EXISTS
+setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
+    '{"mediaType":"application/vnd.oci.image.manifest.v1+json","schemaVersion":2}' \
+    "Docker-Content-Digest: sha256:abc123"
+export GH_ACTOR="test" GH_TOKEN="test-token"
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "EXISTS" ]; then
+    pass "check_tag_via_api: valid OCI manifest → EXISTS"
+else
+    fail "check_tag_via_api: valid OCI manifest should return EXISTS (got: $RESULT)"
+fi
+
+# 9b. HTTP 200 with arbitrary JSON (no mediaType, no schemaVersion) → UNKNOWN
+setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
+    '{"foo":"bar"}' \
+    "Docker-Content-Digest: sha256:abc123"
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [[ "$RESULT" == UNKNOWN:* ]]; then
+    pass "check_tag_via_api: arbitrary JSON → UNKNOWN"
+else
+    fail "check_tag_via_api: arbitrary JSON should return UNKNOWN (got: $RESULT)"
+fi
+
+# 9c. HTTP 200 without digest header → UNKNOWN
+setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
+    '{"mediaType":"application/vnd.oci.image.manifest.v1+json","schemaVersion":2}' \
+    "Content-Type: application/json"
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [[ "$RESULT" == UNKNOWN:* ]]; then
+    pass "check_tag_via_api: missing digest header → UNKNOWN"
+else
+    fail "check_tag_via_api: missing digest header should return UNKNOWN (got: $RESULT)"
+fi
+
+# 9d. HTTP 404 with MANIFEST_UNKNOWN → NOT_FOUND
+setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
+    '{"errors":[{"code":"MANIFEST_UNKNOWN","message":"manifest unknown"}]}' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "NOT_FOUND" ]; then
+    pass "check_tag_via_api: 404 MANIFEST_UNKNOWN → NOT_FOUND"
+else
+    fail "check_tag_via_api: 404 MANIFEST_UNKNOWN should return NOT_FOUND (got: $RESULT)"
+fi
+
+# 9e. HTTP 404 with empty errors array → UNKNOWN (fail-closed)
+setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
+    '{"errors":[]}' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [[ "$RESULT" == UNKNOWN:* ]]; then
+    pass "check_tag_via_api: 404 empty errors → UNKNOWN"
+else
+    fail "check_tag_via_api: 404 empty errors should return UNKNOWN (got: $RESULT)"
+fi
+
+# 9f. HTTP 404 with DENIED code → AUTH_FAILURE
+setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
+    '{"errors":[{"code":"DENIED","message":"access denied"}]}' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "AUTH_FAILURE" ]; then
+    pass "check_tag_via_api: 404 DENIED → AUTH_FAILURE"
+else
+    fail "check_tag_via_api: 404 DENIED should return AUTH_FAILURE (got: $RESULT)"
+fi
+
+# 9g. HTTP 404 with HTML body → UNKNOWN
+setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
+    '<html>Not Found</html>' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [[ "$RESULT" == UNKNOWN:* ]]; then
+    pass "check_tag_via_api: 404 HTML body → UNKNOWN"
+else
+    fail "check_tag_via_api: 404 HTML body should return UNKNOWN (got: $RESULT)"
+fi
+
+# 9h. HTTP 401 → AUTH_FAILURE
+setup_curl_mock "200" '{"token":"test-token-value"}' "401" \
+    '{"errors":[{"code":"UNAUTHORIZED"}]}' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "AUTH_FAILURE" ]; then
+    pass "check_tag_via_api: HTTP 401 → AUTH_FAILURE"
+else
+    fail "check_tag_via_api: HTTP 401 should return AUTH_FAILURE (got: $RESULT)"
+fi
+
+# 9i. HTTP 429 → UNKNOWN:http_429
+setup_curl_mock "200" '{"token":"test-token-value"}' "429" \
+    '{"errors":[]}' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "UNKNOWN:http_429" ]; then
+    pass "check_tag_via_api: HTTP 429 → UNKNOWN:http_429"
+else
+    fail "check_tag_via_api: HTTP 429 should return UNKNOWN:http_429 (got: $RESULT)"
+fi
+
+# 9j. HTTP 500 → UNKNOWN:http_500
+setup_curl_mock "200" '{"token":"test-token-value"}' "500" \
+    'Internal Server Error' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "UNKNOWN:http_500" ]; then
+    pass "check_tag_via_api: HTTP 500 → UNKNOWN:http_500"
+else
+    fail "check_tag_via_api: HTTP 500 should return UNKNOWN:http_500 (got: $RESULT)"
+fi
+
+# 9k. Curl connection failure on manifest → UNKNOWN
+cat > "$MOCK_BIN/curl" <<'CURLMOCK'
+#!/bin/bash
+CALL_FILE="$(dirname "$0")/.curl_call_count"
+if [ ! -f "$CALL_FILE" ]; then echo "0" > "$CALL_FILE"; fi
+CALL=$(cat "$CALL_FILE")
+CALL=$((CALL + 1))
+echo "$CALL" > "$CALL_FILE"
+OUTPUT_FILE=""
+for i in "$@"; do
+    [ "$prev" = "-o" ] && OUTPUT_FILE="$i"
+    prev="$i"
+done
+if [ "$CALL" -eq 1 ]; then
+    [ -n "$OUTPUT_FILE" ] && echo '{"token":"test-token-value"}' > "$OUTPUT_FILE"
+    printf '200'
+    exit 0
+else
+    exit 7
+fi
+CURLMOCK
+chmod +x "$MOCK_BIN/curl"
+rm -f "$MOCK_BIN/.curl_call_count"
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [[ "$RESULT" == UNKNOWN:manifest_curl_exit_* ]]; then
+    pass "check_tag_via_api: curl manifest failure → UNKNOWN:manifest_curl_exit_*"
+else
+    fail "check_tag_via_api: curl manifest failure should return UNKNOWN:manifest_curl_exit_* (got: $RESULT)"
+fi
+
+# 9l. Token exchange curl failure → UNKNOWN
+cat > "$MOCK_BIN/curl" <<'CURLMOCK'
+#!/bin/bash
+exit 6
+CURLMOCK
+chmod +x "$MOCK_BIN/curl"
+rm -f "$MOCK_BIN/.curl_call_count"
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [[ "$RESULT" == UNKNOWN:token_exchange_curl_exit_* ]]; then
+    pass "check_tag_via_api: token exchange failure → UNKNOWN:token_exchange_curl_exit_*"
+else
+    fail "check_tag_via_api: token exchange failure should return UNKNOWN (got: $RESULT)"
+fi
+
+# 9m. Invalid token JSON → AUTH_FAILURE
+setup_curl_mock "200" '{"token":12345}' "200" '' ''
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "AUTH_FAILURE" ]; then
+    pass "check_tag_via_api: non-string token → AUTH_FAILURE"
+else
+    fail "check_tag_via_api: non-string token should return AUTH_FAILURE (got: $RESULT)"
+fi
+
+# 9n. HTTP 200 with Docker v2 manifest (no mediaType, schemaVersion=2) → EXISTS
+setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
+    '{"schemaVersion":2}' \
+    "Docker-Content-Digest: sha256:abc123"
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "EXISTS" ]; then
+    pass "check_tag_via_api: schemaVersion=2 without mediaType → EXISTS"
+else
+    fail "check_tag_via_api: schemaVersion=2 without mediaType should return EXISTS (got: $RESULT)"
+fi
+
+# ── classify_attestation_state tests ──
+echo ""
+echo "── classify_attestation_state tests ──"
+
+# 9o. gh exits 0 → VALID
+cat > "$MOCK_BIN/gh" <<'GHMOCK'
+#!/bin/bash
+echo '{"verificationResult":{"statement":{"predicateType":"https://slsa.dev/provenance/v1"}}}'
+exit 0
+GHMOCK
+chmod +x "$MOCK_BIN/gh"
+RESULT=$(PATH="$MOCK_BIN:$PATH" classify_attestation_state "oci://ghcr.io/test/repo@sha256:abc" "test/repo")
+if [ "$RESULT" = "VALID" ]; then
+    pass "classify_attestation_state: gh exit 0 → VALID"
+else
+    fail "classify_attestation_state: gh exit 0 should return VALID (got: $RESULT)"
+fi
+
+# 9p. gh exits 1 with "no attestations found" → ABSENT
+cat > "$MOCK_BIN/gh" <<'GHMOCK'
+#!/bin/bash
+echo "no attestations found" >&2
+exit 1
+GHMOCK
+chmod +x "$MOCK_BIN/gh"
+RESULT=$(PATH="$MOCK_BIN:$PATH" classify_attestation_state "oci://ghcr.io/test/repo@sha256:abc" "test/repo")
+if [ "$RESULT" = "ABSENT" ]; then
+    pass "classify_attestation_state: no attestations → ABSENT"
+else
+    fail "classify_attestation_state: no attestations should return ABSENT (got: $RESULT)"
+fi
+
+# 9q. gh exits 1 with error message → ERROR
+cat > "$MOCK_BIN/gh" <<'GHMOCK'
+#!/bin/bash
+echo "verification failed: signature mismatch" >&2
+exit 1
+GHMOCK
+chmod +x "$MOCK_BIN/gh"
+RESULT=$(PATH="$MOCK_BIN:$PATH" classify_attestation_state "oci://ghcr.io/test/repo@sha256:abc" "test/repo")
+if [ "$RESULT" = "ERROR" ]; then
+    pass "classify_attestation_state: verification failure → ERROR"
+else
+    fail "classify_attestation_state: verification failure should return ERROR (got: $RESULT)"
+fi
+
+# 9r. gh exits 2 → ERROR
+cat > "$MOCK_BIN/gh" <<'GHMOCK'
+#!/bin/bash
+echo "unknown error" >&2
+exit 2
+GHMOCK
+chmod +x "$MOCK_BIN/gh"
+RESULT=$(PATH="$MOCK_BIN:$PATH" classify_attestation_state "oci://ghcr.io/test/repo@sha256:abc" "test/repo")
+if [ "$RESULT" = "ERROR" ]; then
+    pass "classify_attestation_state: gh exit 2 → ERROR"
+else
+    fail "classify_attestation_state: gh exit 2 should return ERROR (got: $RESULT)"
+fi
+
+# ── validate-sbom.sh tests ──
+echo ""
+echo "── validate-sbom.sh strict mode tests ──"
+
+SBOM_TEST_DIR=$(mktemp -d "$TEST_BASE/sbom-XXXXXX")
+
+# Create a minimal valid SBOM fixture
+cat > "$SBOM_TEST_DIR/valid.cdx.json" <<'SBOMEOF'
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "metadata": {
+    "component": {
+      "name": "test-component",
+      "version": "1.0.0",
+      "type": "application"
+    }
+  },
+  "components": [
+    {"type": "library", "name": "test-lib", "version": "1.0.0"}
+  ]
+}
+SBOMEOF
+
+# 9s. Non-strict mode passes without check-jsonschema
+RESULT=$(PATH="/usr/bin:/bin" bash "$SCRIPT_DIR/validate-sbom.sh" "$SBOM_TEST_DIR/valid.cdx.json" 2>&1) || true
+if echo "$RESULT" | grep -q "PASS:"; then
+    pass "validate-sbom.sh: non-strict passes structural validation"
+else
+    fail "validate-sbom.sh: non-strict should pass structural validation"
+fi
+
+# 9t. --strict with missing check-jsonschema → failure
+if PATH="/usr/bin:/bin" bash "$SCRIPT_DIR/validate-sbom.sh" --strict "$SBOM_TEST_DIR/valid.cdx.json" > /dev/null 2>&1; then
+    fail "validate-sbom.sh: --strict should fail without check-jsonschema"
+else
+    pass "validate-sbom.sh: --strict fails without check-jsonschema"
+fi
+
+# 9u. Invalid SBOM structure rejected
+cat > "$SBOM_TEST_DIR/invalid.cdx.json" <<'SBOMEOF'
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "metadata": {
+    "component": {
+      "name": "test",
+      "type": "application"
+    }
+  },
+  "components": "not-an-array"
+}
+SBOMEOF
+if bash "$SCRIPT_DIR/validate-sbom.sh" "$SBOM_TEST_DIR/invalid.cdx.json" > /dev/null 2>&1; then
+    fail "validate-sbom.sh: string components should fail"
+else
+    pass "validate-sbom.sh: string components rejected"
+fi
+
+# ── validate-release-assets.sh tests ──
+echo ""
+echo "── validate-release-assets.sh tests ──"
+
+ASSETS_TEST_DIR=$(mktemp -d "$TEST_BASE/assets-XXXXXX")
+
+# Create valid fixture set
+for f in backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json; do
+    cat > "$ASSETS_TEST_DIR/$f" <<'SBOMEOF'
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "metadata": {"component": {"name": "test", "version": "1.0.0", "type": "application"}},
+  "components": [{"type": "library", "name": "dep", "version": "1.0.0"}]
+}
+SBOMEOF
+done
+
+# Create a valid release manifest
+cat > "$ASSETS_TEST_DIR/release-manifest.json" <<'MANIFEST'
+{
+  "version": "1.0.0",
+  "source_sha": "abc123def456abc123def456abc123def456abcd",
+  "candidate_image_id": "sha256:abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
+  "registry_digest": "sha256:abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
+  "registry_image": "ghcr.io/test/nyravio:1.0.0",
+  "workflow_run_id": "12345",
+  "run_attempt": "1"
+}
+MANIFEST
+
+# Create SHA256SUMS
+cd "$ASSETS_TEST_DIR"
+sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json > SHA256SUMS
+cd "$REPO_ROOT"
+
+# 9v. Valid asset set passes
+if bash "$SCRIPT_DIR/validate-release-assets.sh" "$ASSETS_TEST_DIR" > /dev/null 2>&1; then
+    pass "validate-release-assets.sh: valid asset set passes"
+else
+    fail "validate-release-assets.sh: valid asset set should pass"
+fi
+
+# 9w. Missing file detected
+MISSING_DIR=$(mktemp -d "$TEST_BASE/assets-missing-XXXXXX")
+cp "$ASSETS_TEST_DIR"/{backend-sbom.cdx.json,frontend-sbom.cdx.json,SHA256SUMS,release-manifest.json} "$MISSING_DIR/"
+if bash "$SCRIPT_DIR/validate-release-assets.sh" "$MISSING_DIR" > /dev/null 2>&1; then
+    fail "validate-release-assets.sh: missing file should fail"
+else
+    pass "validate-release-assets.sh: missing file detected"
+fi
+
+# 9x. Extra file detected
+EXTRA_DIR=$(mktemp -d "$TEST_BASE/assets-extra-XXXXXX")
+cp "$ASSETS_TEST_DIR"/* "$EXTRA_DIR/"
+echo "unexpected" > "$EXTRA_DIR/extra-file.txt"
+if bash "$SCRIPT_DIR/validate-release-assets.sh" "$EXTRA_DIR" > /dev/null 2>&1; then
+    fail "validate-release-assets.sh: extra file should fail"
+else
+    pass "validate-release-assets.sh: extra file detected"
+fi
+
+# 9y. Filename with regex metacharacters in SHA256SUMS handled correctly
+REGEX_DIR=$(mktemp -d "$TEST_BASE/assets-regex-XXXXXX")
+cp "$ASSETS_TEST_DIR"/* "$REGEX_DIR/"
+# Add a line with regex metacharacters to SHA256SUMS — should not match real files
+echo "0000000000000000000000000000000000000000000000000000000000000000  file.+json" >> "$REGEX_DIR/SHA256SUMS"
+# This should fail (unexpected entry count), proving the parser doesn't treat filenames as regex
+if bash "$SCRIPT_DIR/validate-release-assets.sh" "$REGEX_DIR" > /dev/null 2>&1; then
+    fail "validate-release-assets.sh: regex metachar filename should fail (extra entry)"
+else
+    pass "validate-release-assets.sh: regex metachar filename correctly rejected"
+fi
+
+# 9z. SHA256SUMS with path traversal rejected
+TRAVERSAL_DIR=$(mktemp -d "$TEST_BASE/assets-traversal-XXXXXX")
+for f in backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json; do
+    cp "$ASSETS_TEST_DIR/$f" "$TRAVERSAL_DIR/$f"
+done
+# Create a SHA256SUMS with traversal path
+cd "$TRAVERSAL_DIR"
+sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json > SHA256SUMS
+echo "0000000000000000000000000000000000000000000000000000000000000000  ../etc/passwd" >> SHA256SUMS
+cd "$REPO_ROOT"
+if bash "$SCRIPT_DIR/validate-release-assets.sh" "$TRAVERSAL_DIR" > /dev/null 2>&1; then
+    fail "validate-release-assets.sh: path traversal should fail"
+else
+    pass "validate-release-assets.sh: path traversal rejected"
+fi
+
+# ── verify_draft_assets tests ──
+echo ""
+echo "── verify_draft_assets tests ──"
+
+# 9aa. All assets match → all MATCH status
+DRAFT_DIR=$(mktemp -d "$TEST_BASE/draft-match-XXXXXX")
+cp "$ASSETS_TEST_DIR"/* "$DRAFT_DIR/"
+# Mock gh to return matching assets
+cat > "$MOCK_BIN/gh" <<GHMOCK
+#!/bin/bash
+if [[ "\$*" == *"download"* ]]; then
+    # Simulate download — files already exist in target dir
+    for arg in "\$@"; do
+        if [ -d "\$arg" ] 2>/dev/null; then
+            TARGET_DIR="\$arg"
+        fi
+    done
+    # Find --dir argument
+    NEXT_IS_DIR=false
+    for arg in "\$@"; do
+        if [ "\$NEXT_IS_DIR" = "true" ]; then
+            TARGET_DIR="\$arg"
+            break
+        fi
+        [ "\$arg" = "--dir" ] && NEXT_IS_DIR=true
+    done
+    if [ -n "\$TARGET_DIR" ]; then
+        cp "$DRAFT_DIR"/* "\$TARGET_DIR/" 2>/dev/null || true
+    fi
+    exit 0
+fi
+echo '[]'
+exit 0
+GHMOCK
+chmod +x "$MOCK_BIN/gh"
+RESULT_DIR=$(mktemp -d "$TEST_BASE/draft-result-XXXXXX")
+cp "$ASSETS_TEST_DIR"/* "$RESULT_DIR/"
+RESULT=$(PATH="$MOCK_BIN:$PATH" verify_draft_assets "v1.0.0" "$RESULT_DIR" 2>&1) || true
+MATCH_COUNT=$(echo "$RESULT" | grep -c "^MATCH:" || true)
+if [ "$MATCH_COUNT" -gt 0 ]; then
+    pass "verify_draft_assets: matching assets report MATCH status"
+else
+    fail "verify_draft_assets: should report MATCH for matching assets (output: $RESULT)"
+fi
+
+# ── require_container_stopped tests ──
+echo ""
+echo "── require_container_stopped tests ──"
+
+source "$SCRIPT_DIR/lib-test-helpers.sh"
+
+# 9ab. Empty container ID → failure
+if require_container_stopped "" "test-label" > /dev/null 2>&1; then
+    fail "require_container_stopped: empty ID should fail"
+else
+    pass "require_container_stopped: empty ID rejected"
+fi
+
+# 9ac. Mock docker for non-exited state → failure
+cat > "$MOCK_BIN/docker" <<'DOCKERMOCK'
+#!/bin/bash
+echo "running"
+exit 0
+DOCKERMOCK
+chmod +x "$MOCK_BIN/docker"
+if PATH="$MOCK_BIN:$PATH" require_container_stopped "fake-id" "test-container" > /dev/null 2>&1; then
+    fail "require_container_stopped: running state should fail"
+else
+    pass "require_container_stopped: running state rejected"
+fi
+
+# 9ad. Mock docker for exited state → success
+cat > "$MOCK_BIN/docker" <<'DOCKERMOCK'
+#!/bin/bash
+echo "exited"
+exit 0
+DOCKERMOCK
+chmod +x "$MOCK_BIN/docker"
+if PATH="$MOCK_BIN:$PATH" require_container_stopped "fake-id" "test-container" > /dev/null 2>&1; then
+    pass "require_container_stopped: exited state accepted"
+else
+    fail "require_container_stopped: exited state should pass"
+fi
+
+# 9ae. Mock docker inspect failure → failure
+cat > "$MOCK_BIN/docker" <<'DOCKERMOCK'
+#!/bin/bash
+echo "Error: No such container" >&2
+exit 1
+DOCKERMOCK
+chmod +x "$MOCK_BIN/docker"
+if PATH="$MOCK_BIN:$PATH" require_container_stopped "fake-id" "test-container" > /dev/null 2>&1; then
+    fail "require_container_stopped: docker failure should fail"
+else
+    pass "require_container_stopped: docker inspect failure rejected"
+fi
+
+# Clean up mock docker to avoid interfering with subsequent tests
+rm -f "$MOCK_BIN/docker"
+
+echo ""
+
+# ══════════════════════════════════════════════════
 # Summary
 # ══════════════════════════════════════════════════
 echo "═══════════════════════════════════════════════"

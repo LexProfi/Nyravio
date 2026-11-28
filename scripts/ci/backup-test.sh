@@ -20,14 +20,20 @@
 # Requires Docker and jq. Gracefully skips if unavailable (unless --strict).
 #
 # Usage:
-#   backup-test.sh                — run backup/restore test
-#   backup-test.sh --strict       — fail if prerequisites missing
+#   backup-test.sh                                    — run backup/restore test
+#   backup-test.sh --strict                           — fail if prerequisites missing
+#   backup-test.sh --strict --expected-id ID          — verify target image identity
 #
 set -euo pipefail
 
 STRICT="false"
-for arg in "$@"; do
-    [ "$arg" = "--strict" ] && STRICT="true"
+EXPECTED_IMAGE_ID=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --strict)       STRICT="true"; shift ;;
+        --expected-id)  EXPECTED_IMAGE_ID="${2:-}"; shift 2 ;;
+        *)              shift ;;
+    esac
 done
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -131,8 +137,15 @@ NYRAVIO_IMAGE="${NYRAVIO_IMAGE:-nyravio:verify}" docker compose -p "$SOURCE_PROJ
 
 wait_for_ready "$SOURCE_URL" 120
 
-# Verify source container uses expected image
-EXPECTED_IMAGE_ID=$(docker inspect --format='{{.Id}}' "${NYRAVIO_IMAGE:-nyravio:verify}")
+# --expected-id is mandatory in strict mode — no fallback to mutable tag
+if [ -z "$EXPECTED_IMAGE_ID" ]; then
+    if [ "$STRICT" = "true" ]; then
+        echo "FAIL: --expected-id is required in --strict mode (no mutable tag fallback)"
+        exit 1
+    fi
+    EXPECTED_IMAGE_ID=$(docker inspect --format='{{.Id}}' "${NYRAVIO_IMAGE:-nyravio:verify}")
+    echo "WARN: Using mutable tag for identity — pass --expected-id for deterministic verification"
+fi
 verify_container_image "$EXPECTED_IMAGE_ID" "$SOURCE_PROJECT" "$TEST_ENV_DIR/source.env" "nyravio"
 echo "Source instance ready (image verified)"
 
@@ -157,6 +170,29 @@ TEST_FILE_SHA=$(sha256sum "$TEST_FILE" | awk '{print $1}')
 upload_file "$SOURCE_URL" "$ACCESS_TOKEN" "$CSRF_TOKEN" "$TEST_FILE"
 SAVED_FILE_ID="$UPLOADED_FILE_ID"
 echo "Uploaded file: $SAVED_FILE_ID (sha256: ${TEST_FILE_SHA:0:16}...)"
+
+# Create encrypted admin config entry for backup/recovery verification
+echo "Creating encrypted admin config entry..."
+CONFIG_RESP_CODE=$(curl -sS -w '%{http_code}' -o /dev/null \
+    -X PUT "${SOURCE_URL}/api/admin/config/web_search" \
+    -H "Authorization: Bearer $ACCESS_TOKEN" \
+    -H "X-CSRF-Token: $CSRF_TOKEN" \
+    -H "Content-Type: application/json" \
+    -d '{"value":{"credential":"test-backup-api-key-12345","provider":"tavily"}}')
+if [ "$CONFIG_RESP_CODE" != "200" ]; then
+    echo "FAIL: Admin config write returned HTTP $CONFIG_RESP_CODE"
+    exit 1
+fi
+
+# Verify the credential is stored (GET returns masked sentinel for encrypted fields)
+VERIFY_CONFIG=$(curl -sS -H "Authorization: Bearer $ACCESS_TOKEN" \
+    "${SOURCE_URL}/api/admin/config/web_search")
+HAS_SECRET=$(echo "$VERIFY_CONFIG" | jq -r '.value.credential // empty')
+if [ -z "$HAS_SECRET" ]; then
+    echo "FAIL: Encrypted credential not stored in admin config"
+    exit 1
+fi
+echo "Encrypted admin config entry created and verified"
 
 # ── Phase 3: Backup (application stopped for consistent snapshot) ──
 echo ""
@@ -198,13 +234,9 @@ echo "Stopping source application for consistent backup..."
 docker compose -p "$SOURCE_PROJECT" --env-file "$TEST_ENV_DIR/source.env" \
     stop nyravio
 
-# Verify app is stopped via docker inspect on the actual container
-SOURCE_STATE=$(docker inspect "$SOURCE_APP" --format '{{.State.Status}}' 2>/dev/null || echo "unknown")
-if [ "$SOURCE_STATE" = "running" ]; then
-    echo "FAIL: Source application still running after stop (state: $SOURCE_STATE)"
-    exit 1
-fi
-echo "Source application stopped (state: $SOURCE_STATE)"
+# Verify app is in "exited" state (fail-closed — rejects "unknown", "dead", etc.)
+require_container_stopped "$SOURCE_APP" "source application"
+echo "Source application stopped (confirmed exited)"
 
 docker exec "$DB_CONTAINER" pg_dump -U "$DB_USER" -d "$DB_NAME" --clean --if-exists \
     > "$BACKUP_FILE"
@@ -338,6 +370,21 @@ echo "Data verified after restore: thread $SAVED_THREAD_ID intact"
 verify_file_content "$RESTORE_URL" "$ACCESS_TOKEN" "$SAVED_FILE_ID" "$TEST_FILE_SHA"
 echo "File verified after restore: $SAVED_FILE_ID content intact"
 
+# Verify encrypted admin config survives backup/restore
+RESTORED_CONFIG=$(curl -sS -H "Authorization: Bearer $ACCESS_TOKEN" \
+    "${RESTORE_URL}/api/admin/config/web_search")
+RESTORED_SECRET=$(echo "$RESTORED_CONFIG" | jq -r '.value.credential // empty')
+if [ -z "$RESTORED_SECRET" ]; then
+    echo "FAIL: Encrypted credential lost after restore"
+    exit 1
+fi
+RESTORED_PROVIDER=$(echo "$RESTORED_CONFIG" | jq -r '.value.provider // empty')
+if [ "$RESTORED_PROVIDER" != "tavily" ]; then
+    echo "FAIL: Admin config provider field lost after restore (got: $RESTORED_PROVIDER)"
+    exit 1
+fi
+echo "Encrypted admin config verified after restore"
+
 # Verify liveness
 if ! curl -sf "${RESTORE_URL}/health/live" > /dev/null 2>&1; then
     echo "FAIL: Liveness probe failed on restored instance"
@@ -351,6 +398,7 @@ echo " Tables: $TABLE_COUNT → 0 → $RESTORED_TABLE_COUNT"
 echo " Migrations: $SOURCE_MIGRATION_COUNT preserved"
 echo " Data: thread $SAVED_THREAD_ID preserved"
 echo " File: $SAVED_FILE_ID content verified"
+echo " Encrypted config: web_search credential preserved"
 echo " Backup size: $BACKUP_SIZE bytes"
 echo " Restore target: separate environment (port $RESTORE_PORT)"
 echo "═══════════════════════════════════════════════"

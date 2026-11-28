@@ -75,8 +75,10 @@ check_tag_via_api() {
     fi
 
     # Extract and validate token from JSON response
+    # Verify .token is a non-empty string (not number, bool, null, or absent)
     local token
-    token=$(jq -r '.token // empty' < "$token_tmpfile" 2>/dev/null)
+    token=$(jq -re 'if (.token | type) == "string" and (.token | length) > 0
+                     then .token else empty end' < "$token_tmpfile" 2>/dev/null) || true
     rm -f "$token_tmpfile"
 
     if [ -z "$token" ]; then
@@ -85,11 +87,13 @@ check_tag_via_api() {
     fi
 
     # Query manifest via OCI Distribution API
-    # Capture response body for validation (not discarded).
-    local body_tmpfile http_code
+    # Capture response body AND headers for validation.
+    local body_tmpfile headers_tmpfile http_code
     body_tmpfile=$(mktemp)
+    headers_tmpfile=$(mktemp)
     curl_exit=0
     http_code=$(curl -sS -w '%{http_code}' -o "$body_tmpfile" \
+        -D "$headers_tmpfile" \
         --connect-timeout "$_REGISTRY_CONNECT_TIMEOUT" \
         --max-time "$_REGISTRY_MAX_TIME" \
         -H "Authorization: Bearer $token" \
@@ -97,40 +101,85 @@ check_tag_via_api() {
         "https://${host}/v2/${image_path}/manifests/${tag}" 2>/dev/null) || curl_exit=$?
 
     if [ "$curl_exit" -ne 0 ]; then
-        rm -f "$body_tmpfile"
+        rm -f "$body_tmpfile" "$headers_tmpfile"
         echo "UNKNOWN:manifest_curl_exit_${curl_exit}"
         return
     fi
 
     case "$http_code" in
         200)
-            # Validate response body is valid manifest JSON (has mediaType or schemaVersion)
-            if jq -e '.mediaType // .schemaVersion // empty' < "$body_tmpfile" > /dev/null 2>&1; then
-                rm -f "$body_tmpfile"
+            # Validate manifest body has a recognized OCI/Docker media type
+            local media_type schema_ver
+            media_type=$(jq -r '.mediaType // empty' < "$body_tmpfile" 2>/dev/null)
+            schema_ver=$(jq -r '.schemaVersion // empty' < "$body_tmpfile" 2>/dev/null)
+
+            local valid_body=false
+            case "$media_type" in
+                application/vnd.oci.image.manifest.v1+json|\
+                application/vnd.oci.image.index.v1+json|\
+                application/vnd.docker.distribution.manifest.v2+json|\
+                application/vnd.docker.distribution.manifest.list.v2+json)
+                    valid_body=true
+                    ;;
+                "")
+                    # No mediaType — accept only if schemaVersion is exactly 2
+                    if [ "$schema_ver" = "2" ]; then
+                        valid_body=true
+                    fi
+                    ;;
+            esac
+
+            # Verify Docker-Content-Digest header is present
+            local has_digest=false
+            if grep -qi "^Docker-Content-Digest:" "$headers_tmpfile" 2>/dev/null; then
+                has_digest=true
+            fi
+
+            rm -f "$body_tmpfile" "$headers_tmpfile"
+            if [ "$valid_body" = "true" ] && [ "$has_digest" = "true" ]; then
                 echo "EXISTS"
+            elif [ "$valid_body" = "true" ]; then
+                echo "UNKNOWN:missing_digest_header"
             else
-                rm -f "$body_tmpfile"
                 echo "UNKNOWN:invalid_manifest_body"
             fi
             ;;
         401|403)
-            rm -f "$body_tmpfile"
+            rm -f "$body_tmpfile" "$headers_tmpfile"
             echo "AUTH_FAILURE"
             ;;
         404)
-            # Validate 404 is a genuine OCI errors response (not a proxy/CDN page)
-            local is_oci_error
-            is_oci_error=$(jq -e '.errors // empty' < "$body_tmpfile" 2>/dev/null) || true
-            rm -f "$body_tmpfile"
-            if [ -n "$is_oci_error" ]; then
-                echo "NOT_FOUND"
-            else
-                # 404 without OCI error body — could be wrong endpoint
-                echo "UNKNOWN:non_oci_404"
-            fi
+            # Validate 404 is a genuine OCI errors response with specific error codes.
+            # Only MANIFEST_UNKNOWN and NAME_UNKNOWN confirm resource absence.
+            local error_code
+            error_code=$(jq -re '
+                if (.errors | type) == "array" and (.errors | length) > 0
+                then .errors[0].code
+                else empty end' < "$body_tmpfile" 2>/dev/null) || true
+            rm -f "$body_tmpfile" "$headers_tmpfile"
+
+            case "$error_code" in
+                MANIFEST_UNKNOWN|NAME_UNKNOWN)
+                    echo "NOT_FOUND"
+                    ;;
+                DENIED|UNAUTHORIZED)
+                    echo "AUTH_FAILURE"
+                    ;;
+                "")
+                    # No valid OCI error code — cannot confirm absence
+                    echo "UNKNOWN:non_oci_404"
+                    ;;
+                *)
+                    echo "UNKNOWN:oci_error_${error_code}"
+                    ;;
+            esac
+            ;;
+        429)
+            rm -f "$body_tmpfile" "$headers_tmpfile"
+            echo "UNKNOWN:http_429"
             ;;
         *)
-            rm -f "$body_tmpfile"
+            rm -f "$body_tmpfile" "$headers_tmpfile"
             echo "UNKNOWN:http_${http_code}"
             ;;
     esac

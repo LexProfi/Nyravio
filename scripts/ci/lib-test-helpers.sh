@@ -19,7 +19,7 @@
 # Provides reusable functions for API operations:
 #   wait_for_ready, run_setup, api_login, create_thread, verify_thread,
 #   upload_file, verify_file_content, check_migration_count,
-#   check_migration_state, verify_container_image
+#   check_migration_state, require_container_stopped, verify_container_image
 #
 # Conventions:
 #   - All functions return 0 on success, 1 on failure.
@@ -277,6 +277,30 @@ check_migration_state() {
         echo "$MIGRATION_STATE" | jq -r '.[] | select(.success == false) | "    \(.version) \(.script)"'
         return 1
     fi
+    return 0
+}
+
+# Require container is in "exited" state. Failure on any other state or error.
+# Usage: require_container_stopped CONTAINER_ID LABEL
+require_container_stopped() {
+    local container_id="$1" label="${2:-container}"
+
+    if [ -z "$container_id" ]; then
+        echo "FAIL: No container ID provided for $label"
+        return 1
+    fi
+
+    local state
+    state=$(docker inspect "$container_id" --format '{{.State.Status}}') || {
+        echo "FAIL: docker inspect failed for $label (container: $container_id)"
+        return 1
+    }
+
+    if [ "$state" != "exited" ]; then
+        echo "FAIL: Expected $label state 'exited', got '$state'"
+        return 1
+    fi
+
     return 0
 }
 

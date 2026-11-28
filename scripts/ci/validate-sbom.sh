@@ -26,7 +26,12 @@
 #   https://raw.githubusercontent.com/CycloneDX/specification/master/schema/bom-1.5.schema.json
 #
 # Usage:
-#   validate-sbom.sh <sbom-file> [<sbom-file> ...]
+#   validate-sbom.sh [--strict] <sbom-file> [<sbom-file> ...]
+#
+# In --strict mode (CI/release gate):
+#   - check-jsonschema must be available
+#   - CycloneDX schemas must exist in scripts/ci/schemas/
+#   - Missing tool or schema is a hard failure
 #
 # Exit codes:
 #   0 — all SBOMs valid
@@ -34,10 +39,21 @@
 #
 set -euo pipefail
 
-if [ $# -eq 0 ]; then
-    echo "Usage: $0 <sbom-file> [<sbom-file> ...]"
+STRICT="false"
+SBOM_FILES=()
+for arg in "$@"; do
+    case "$arg" in
+        --strict) STRICT="true" ;;
+        *) SBOM_FILES+=("$arg") ;;
+    esac
+done
+
+if [ ${#SBOM_FILES[@]} -eq 0 ]; then
+    echo "Usage: $0 [--strict] <sbom-file> [<sbom-file> ...]"
     exit 1
 fi
+# Reset positional parameters to SBOM files only
+set -- "${SBOM_FILES[@]}"
 
 if ! command -v python3 > /dev/null 2>&1; then
     echo "FAIL: python3 is required for SBOM validation"
@@ -145,17 +161,32 @@ if errors:
     sys.exit(1)
 PYEOF
 
-# ── Layer 2: Official CycloneDX JSON Schema validation (optional) ──
-# Runs only if check-jsonschema is available AND schemas are stored locally.
-# In CI, schemas are pre-downloaded. Locally, this layer is a bonus.
+# ── Layer 2: Official CycloneDX JSON Schema validation ──
+# In --strict mode: validator and schemas are mandatory (failure if absent).
+# In non-strict mode: validation is best-effort (skipped if unavailable).
 
-if command -v check-jsonschema > /dev/null 2>&1 && [ -d "$SCHEMA_DIR" ]; then
+HAS_VALIDATOR=false
+if command -v check-jsonschema > /dev/null 2>&1; then
+    HAS_VALIDATOR=true
+fi
+
+HAS_SCHEMAS=false
+if [ -d "$SCHEMA_DIR" ]; then
+    HAS_SCHEMAS=true
+fi
+
+if [ "$HAS_VALIDATOR" = "true" ] && [ "$HAS_SCHEMAS" = "true" ]; then
     SCHEMA_ERRORS=0
     for f in "$@"; do
         SPEC_VER=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('specVersion',''))" "$f" 2>/dev/null)
         SCHEMA="$SCHEMA_DIR/bom-${SPEC_VER}.schema.json"
         if [ ! -f "$SCHEMA" ]; then
-            echo "WARN: No local schema for specVersion $SPEC_VER — schema validation skipped for $(basename "$f")"
+            if [ "$STRICT" = "true" ]; then
+                echo "FAIL: No schema for specVersion $SPEC_VER (required in --strict mode)"
+                SCHEMA_ERRORS=$((SCHEMA_ERRORS + 1))
+            else
+                echo "WARN: No local schema for specVersion $SPEC_VER — schema validation skipped for $(basename "$f")"
+            fi
             continue
         fi
         if check-jsonschema --schemafile "$SCHEMA" "$f" > /dev/null 2>&1; then
@@ -168,6 +199,16 @@ if command -v check-jsonschema > /dev/null 2>&1 && [ -d "$SCHEMA_DIR" ]; then
     done
     if [ "$SCHEMA_ERRORS" -gt 0 ]; then
         echo "FAIL: $SCHEMA_ERRORS SBOM(s) failed official schema validation"
+        exit 1
+    fi
+elif [ "$STRICT" = "true" ]; then
+    if [ "$HAS_VALIDATOR" = "false" ]; then
+        echo "FAIL: check-jsonschema not installed (required in --strict mode)"
+        echo "FAIL: Install with: pip install check-jsonschema"
+        exit 1
+    fi
+    if [ "$HAS_SCHEMAS" = "false" ]; then
+        echo "FAIL: Schema directory $SCHEMA_DIR not found (required in --strict mode)"
         exit 1
     fi
 else

@@ -147,31 +147,32 @@ if [ "$FORMAT_ERRORS" -gt 0 ]; then
 fi
 pass_msg "SHA256SUMS format valid ($LINE_NUM entries)"
 
-# Check: every required checksummed file has exactly one entry
+# Single-pass completeness check using associative array (exact string matching).
+# Filenames are NOT interpreted as regex — no grep -cE on user-controlled names.
+declare -A SEEN_FILES
+while IFS= read -r line; do
+    # Extract filename using the same format as the validation loop above
+    local_file="${line#*  }"
+    if [[ -v "SEEN_FILES[$local_file]" ]]; then
+        fail "Duplicate filename in SHA256SUMS: $local_file"
+    fi
+    SEEN_FILES["$local_file"]=1
+done < "$SUMS_FILE"
+
+# Verify every required checksummed file has an entry (exact string match)
 for f in $CHECKSUMMED_FILES; do
-    # Match with or without ./ prefix
-    COUNT=$(grep -cE "  ${f}$|  \./${f}$" "$SUMS_FILE" || true)
-    if [ "$COUNT" -eq 0 ]; then
+    if [[ ! -v "SEEN_FILES[$f]" ]]; then
         fail "No checksum entry for: $f"
-    elif [ "$COUNT" -gt 1 ]; then
-        fail "Duplicate checksum entry for: $f ($COUNT entries)"
     fi
 done
 
-# Check: no unrecognized entries
-ENTRY_COUNT=$(wc -l < "$SUMS_FILE")
+# Verify no unexpected entries
 CHECKSUMMED_COUNT=0
 for _ in $CHECKSUMMED_FILES; do
     CHECKSUMMED_COUNT=$((CHECKSUMMED_COUNT + 1))
 done
-if [ "$ENTRY_COUNT" -ne "$CHECKSUMMED_COUNT" ]; then
-    fail "SHA256SUMS has $ENTRY_COUNT entries but expected $CHECKSUMMED_COUNT"
-fi
-
-# Check: no duplicate filenames (using same extraction as format check)
-UNIQUE_FILES=$(grep -oP '(?<=  ).+$' "$SUMS_FILE" | sort -u | wc -l)
-if [ "$ENTRY_COUNT" -ne "$UNIQUE_FILES" ]; then
-    fail "Duplicate filenames in SHA256SUMS ($ENTRY_COUNT entries, $UNIQUE_FILES unique)"
+if [ "${#SEEN_FILES[@]}" -ne "$CHECKSUMMED_COUNT" ]; then
+    fail "SHA256SUMS has ${#SEEN_FILES[@]} entries but expected $CHECKSUMMED_COUNT"
 fi
 
 # Stop before sha256sum if completeness errors found
@@ -207,56 +208,20 @@ fi
 echo ""
 echo "Validating release manifest..."
 
-# Source lib-release.sh for validate_release_manifest_fields if available
-if [ -f "$SCRIPT_DIR/lib-release.sh" ]; then
-    # shellcheck source=lib-release.sh
-    source "$SCRIPT_DIR/lib-release.sh"
-    if validate_release_manifest_fields release-manifest.json; then
-        pass_msg "Release manifest field formats valid"
-    else
-        fail "Release manifest field format validation failed"
-    fi
+# Require lib-release.sh for validate_release_manifest_fields (no fallback)
+if [ ! -f "$SCRIPT_DIR/lib-release.sh" ]; then
+    fail "Required library lib-release.sh not found in $SCRIPT_DIR"
+    echo ""
+    echo "Asset validation FAILED with $errors error(s)"
+    exit 1
+fi
+
+# shellcheck source=lib-release.sh
+source "$SCRIPT_DIR/lib-release.sh"
+if validate_release_manifest_fields release-manifest.json; then
+    pass_msg "Release manifest field formats valid"
 else
-    # Fallback: basic presence check with strict field format validation
-    if ! python3 -c "
-import json, sys, re
-
-with open('release-manifest.json') as f:
-    m = json.load(f)
-
-errors = []
-
-# Required fields must be non-empty strings
-required = ['version', 'source_sha', 'registry_digest', 'registry_image', 'workflow_run_id']
-for k in required:
-    if not isinstance(m.get(k), str) or not m[k]:
-        errors.append(f'missing or empty field: {k}')
-
-# Strict format validation
-sha = m.get('source_sha', '')
-if not re.fullmatch(r'[0-9a-f]{40}', sha):
-    errors.append(f'source_sha must be 40 hex chars, got: {sha!r}')
-
-digest = m.get('registry_digest', '')
-if not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):
-    errors.append(f'registry_digest must match sha256:<64 hex>, got: {digest!r}')
-
-image_id = m.get('candidate_image_id', '')
-if image_id and not re.fullmatch(r'sha256:[0-9a-f]{64}', image_id):
-    errors.append(f'candidate_image_id must match sha256:<64 hex>, got: {image_id!r}')
-
-run_id = m.get('workflow_run_id', '')
-if not re.fullmatch(r'[0-9]+', run_id):
-    errors.append(f'workflow_run_id must be numeric, got: {run_id!r}')
-
-if errors:
-    for e in errors:
-        print(f'FAIL: release-manifest.json: {e}', file=sys.stderr)
-    sys.exit(1)
-print(f'PASS: release-manifest.json (version={m[\"version\"]}, sha={m[\"source_sha\"][:12]}...)')
-"; then
-        fail "Release manifest validation failed"
-    fi
+    fail "Release manifest field format validation failed"
 fi
 
 echo ""

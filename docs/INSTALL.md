@@ -143,6 +143,11 @@ docker compose cp nyravio:/app/data/uploads ./uploads-backup/
 docker compose start nyravio
 ```
 
+> **Important**: Back up your `.env` file (which contains
+> `NYRAVIO_ADMIN_ENCRYPTION_KEY`) alongside the database dump. Without the
+> original encryption key, encrypted credentials stored in the database
+> (LLM provider keys, tool server credentials) cannot be decrypted after restore.
+
 ### Restore from backup
 
 ```bash
@@ -159,7 +164,12 @@ DB_CONTAINER=$(docker compose ps -q db)
 docker exec -i "$DB_CONTAINER" psql --single-transaction -v ON_ERROR_STOP=1 -U nyravio -d nyravio < backup.sql
 
 # Restore uploads volume (docker cp works on stopped containers)
-APP_CONTAINER=$(docker compose ps -q nyravio)
+# Use -a flag to include stopped containers in the listing
+APP_CONTAINER=$(docker compose ps -q -a nyravio)
+if [ -z "$APP_CONTAINER" ]; then
+  echo "Error: nyravio container not found"
+  exit 1
+fi
 docker cp ./uploads-backup/. "$APP_CONTAINER:/app/data/uploads/"
 
 # Restart the application
@@ -191,9 +201,10 @@ docker compose up -d --build
 
 ### Limitations
 
-- **Database rollback is not automatic.** Flyway migrations are forward-only. Rolling back to a version with fewer migrations requires restoring a database backup taken before the upgrade.
-- **Always back up before upgrading** — this is the only reliable rollback mechanism for database changes.
-- If a migration has already run, downgrading the application version without restoring the database may cause startup failures.
+- **Database rollback is not automatic.** Flyway migrations are forward-only. Rolling back to a version with fewer migrations requires restoring a database backup taken **before** the upgrade.
+- **Always back up before upgrading** — a pre-upgrade database dump is the only reliable rollback mechanism for schema changes.
+- If a migration has already run, downgrading the application version without restoring the database will cause startup failures (Flyway detects the version mismatch).
+- **Encrypted credentials** (LLM provider keys, tool server credentials) require the original `NYRAVIO_ADMIN_ENCRYPTION_KEY` from `.env` — without it, they cannot be decrypted even if the database is restored correctly.
 
 ## Verification
 
@@ -213,10 +224,11 @@ If running from a source checkout, you can also run the full smoke test suite:
 bash scripts/ci/smoke-test.sh
 ```
 
-> **Note**: `smoke-test.sh` creates an isolated disposable deployment for
-> testing — do not run it against production. It requires `docker compose`
-> and is designed for source checkouts only. For production deployments
-> without a source checkout, use the health endpoints above.
+> **Warning**: `smoke-test.sh` operates on the **running deployment** — it
+> creates a test admin account, writes test data, and restarts the application
+> container. Do not run it against a production or user-facing deployment.
+> It is designed for CI use against ephemeral Docker Compose environments only.
+> For production verification, use the health endpoints above.
 
 ## Troubleshooting
 
