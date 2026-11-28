@@ -1165,7 +1165,7 @@ CURLMOCK
 
 # 9a. HTTP 200 with valid OCI manifest → EXISTS
 setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
-    '{"mediaType":"application/vnd.oci.image.manifest.v1+json","schemaVersion":2}' \
+    '{"mediaType":"application/vnd.oci.image.manifest.v1+json","schemaVersion":2,"config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:aaa"},"layers":[{"mediaType":"application/vnd.oci.image.rootfs.diff.tar.gzip","digest":"sha256:bbb"}]}' \
     "Docker-Content-Digest: sha256:abc123"
 export GH_ACTOR="test" GH_TOKEN="test-token"
 RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
@@ -1327,25 +1327,97 @@ else
     fail "check_tag_via_api: non-string token should return AUTH_FAILURE (got: $RESULT)"
 fi
 
-# 9n. HTTP 200 with Docker v2 manifest (no mediaType, schemaVersion=2) → EXISTS
+# 9n. HTTP 200 with Docker v2 manifest (no mediaType, schemaVersion=2 with config+layers) → EXISTS
+setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
+    '{"schemaVersion":2,"config":{"mediaType":"application/vnd.docker.container.image.v1+json","digest":"sha256:aaa"},"layers":[{"mediaType":"application/vnd.docker.image.rootfs.diff.tar.gzip","digest":"sha256:bbb"}]}' \
+    "Docker-Content-Digest: sha256:abc123"
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "EXISTS" ]; then
+    pass "check_tag_via_api: schemaVersion=2 with config+layers → EXISTS"
+else
+    fail "check_tag_via_api: schemaVersion=2 with config+layers should return EXISTS (got: $RESULT)"
+fi
+
+# 9n2. HTTP 200 with bare schemaVersion=2 (no config descriptor) → UNKNOWN
 setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
     '{"schemaVersion":2}' \
     "Docker-Content-Digest: sha256:abc123"
 RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
-if [ "$RESULT" = "EXISTS" ]; then
-    pass "check_tag_via_api: schemaVersion=2 without mediaType → EXISTS"
+if [ "$RESULT" = "UNKNOWN:invalid_manifest_body" ]; then
+    pass "check_tag_via_api: bare schemaVersion=2 → UNKNOWN:invalid_manifest_body"
 else
-    fail "check_tag_via_api: schemaVersion=2 without mediaType should return EXISTS (got: $RESULT)"
+    fail "check_tag_via_api: bare schemaVersion=2 should return UNKNOWN:invalid_manifest_body (got: $RESULT)"
+fi
+
+# 9n3. HTTP 404 with DENIED in errors array → AUTH_FAILURE
+setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
+    '{"errors":[{"code":"DENIED","message":"access denied"}]}' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "AUTH_FAILURE" ]; then
+    pass "check_tag_via_api: 404 with DENIED → AUTH_FAILURE"
+else
+    fail "check_tag_via_api: 404 with DENIED should return AUTH_FAILURE (got: $RESULT)"
+fi
+
+# 9n4. HTTP 404 with mixed errors (MANIFEST_UNKNOWN + DENIED) → AUTH_FAILURE (auth takes priority)
+setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
+    '{"errors":[{"code":"MANIFEST_UNKNOWN","message":"manifest unknown"},{"code":"DENIED","message":"denied"}]}' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "AUTH_FAILURE" ]; then
+    pass "check_tag_via_api: 404 with mixed codes (absence+auth) → AUTH_FAILURE"
+else
+    fail "check_tag_via_api: 404 with mixed codes should return AUTH_FAILURE (got: $RESULT)"
+fi
+
+# 9n5. HTTP 404 with unknown error code → UNKNOWN
+setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
+    '{"errors":[{"code":"BLOB_UNKNOWN","message":"blob unknown"}]}' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "UNKNOWN:oci_error_mixed" ]; then
+    pass "check_tag_via_api: 404 with unknown code → UNKNOWN:oci_error_mixed"
+else
+    fail "check_tag_via_api: 404 with unknown code should return UNKNOWN:oci_error_mixed (got: $RESULT)"
+fi
+
+# 9n6. gh exit 0 with unexpected non-array output → ERROR (FIX-D1)
+cat > "$MOCK_BIN/gh" <<'GHMOCK'
+#!/bin/bash
+echo '{"unexpected":"format"}'
+exit 0
+GHMOCK
+chmod +x "$MOCK_BIN/gh"
+RESULT=$(PATH="$MOCK_BIN:$PATH" classify_attestation_state "oci://ghcr.io/test/repo@sha256:abc" "test/repo")
+if [ "$RESULT" = "ERROR" ]; then
+    pass "classify_attestation_state: exit 0 with unexpected output → ERROR"
+else
+    fail "classify_attestation_state: exit 0 with unexpected output should return ERROR (got: $RESULT)"
+fi
+
+# 9n7. gh exit 1 with "could not find" (but NOT "no attestations found") → ERROR (FIX-D2)
+cat > "$MOCK_BIN/gh" <<'GHMOCK'
+#!/bin/bash
+echo '{"message":"could not find repository"}' >&2
+exit 1
+GHMOCK
+chmod +x "$MOCK_BIN/gh"
+RESULT=$(PATH="$MOCK_BIN:$PATH" classify_attestation_state "oci://ghcr.io/test/repo@sha256:abc" "test/repo")
+if [ "$RESULT" = "ERROR" ]; then
+    pass "classify_attestation_state: 'could not find' without 'no attestations found' → ERROR"
+else
+    fail "classify_attestation_state: 'could not find' should not map to ABSENT (got: $RESULT)"
 fi
 
 # ── classify_attestation_state tests ──
 echo ""
 echo "── classify_attestation_state tests ──"
 
-# 9o. gh exits 0 → VALID
+# 9o. gh exits 0 with valid attestation array → VALID
 cat > "$MOCK_BIN/gh" <<'GHMOCK'
 #!/bin/bash
-echo '{"verificationResult":{"statement":{"predicateType":"https://slsa.dev/provenance/v1"}}}'
+echo '[{"verificationResult":{"statement":{"predicateType":"https://slsa.dev/provenance/v1"}}}]'
 exit 0
 GHMOCK
 chmod +x "$MOCK_BIN/gh"

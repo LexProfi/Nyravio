@@ -23,7 +23,10 @@
 #   - Release manifest field format validation (strict digest/SHA patterns)
 #
 # Usage:
-#   validate-release-assets.sh <assets-directory>
+#   validate-release-assets.sh [--strict] <assets-directory>
+#
+# Flags:
+#   --strict  — require CycloneDX JSON Schema validation (check-jsonschema must be installed)
 #
 # Exit codes:
 #   0 — all assets valid
@@ -31,8 +34,14 @@
 #
 set -euo pipefail
 
+STRICT=false
+if [ "${1:-}" = "--strict" ]; then
+    STRICT=true
+    shift
+fi
+
 if [ $# -eq 0 ]; then
-    echo "Usage: $0 <assets-directory>"
+    echo "Usage: $0 [--strict] <assets-directory>"
     exit 1
 fi
 
@@ -112,7 +121,7 @@ SUMS_FILE="$DIR/SHA256SUMS"
 FORMAT_ERRORS=0
 
 LINE_NUM=0
-while IFS= read -r line; do
+while IFS= read -r line || [[ -n "$line" ]]; do
     LINE_NUM=$((LINE_NUM + 1))
 
     # Single canonical parser: validate format and extract filename in one pass.
@@ -150,7 +159,7 @@ pass_msg "SHA256SUMS format valid ($LINE_NUM entries)"
 # Single-pass completeness check using associative array (exact string matching).
 # Filenames are NOT interpreted as regex — no grep -cE on user-controlled names.
 declare -A SEEN_FILES
-while IFS= read -r line; do
+while IFS= read -r line || [[ -n "$line" ]]; do
     # Extract filename using the same format as the validation loop above
     local_file="${line#*  }"
     if [[ -v "SEEN_FILES[$local_file]" ]]; then
@@ -197,9 +206,14 @@ fi
 # ── Validate SBOMs ──
 echo ""
 echo "Validating SBOMs..."
-if bash "$SCRIPT_DIR/validate-sbom.sh" \
+SBOM_FLAG=""
+if [ "$STRICT" = "true" ]; then
+    SBOM_FLAG="--strict"
+fi
+# shellcheck disable=SC2086
+if bash "$SCRIPT_DIR/validate-sbom.sh" $SBOM_FLAG \
     backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json; then
-    pass_msg "All SBOMs structurally valid"
+    pass_msg "All SBOMs structurally valid${STRICT:+ (strict schema validation)}"
 else
     fail "SBOM validation failed"
 fi

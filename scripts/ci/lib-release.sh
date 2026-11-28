@@ -177,8 +177,10 @@ _semver_compare_pre() {
 # Determine whether promoting a candidate version to 'latest' would be a
 # downgrade. Queries the registry for the current latest version label.
 #
-# Usage: check_downgrade_guard CANDIDATE_VERSION REGISTRY IMAGE_NAME
-# Requires: crane in PATH, authenticated to registry
+# Usage: check_downgrade_guard CANDIDATE_VERSION REGISTRY IMAGE_NAME [VERIFIED_DIGEST]
+# Requires: crane in PATH, authenticated to registry, GH_ACTOR/GH_TOKEN env vars
+#
+# VERIFIED_DIGEST: if provided, used for EQ comparison instead of re-querying registry.
 #
 # Output (stdout): ALLOW, BLOCK_DOWNGRADE, NO_CURRENT_LATEST, INVALID_CANDIDATE,
 #                  MALFORMED_LATEST, REGISTRY_ERROR
@@ -188,7 +190,7 @@ _semver_compare_pre() {
 # malformed version, MALFORMED_LATEST is returned (fail-closed).
 #
 check_downgrade_guard() {
-    local candidate="$1" registry="$2" image_name="$3"
+    local candidate="$1" registry="$2" image_name="$3" verified_digest="${4:-}"
 
     # Validate candidate version
     if ! _semver_valid "$candidate"; then
@@ -205,6 +207,12 @@ check_downgrade_guard() {
     # Check if latest tag exists via OCI Distribution API (fail-closed).
     # Requires GH_ACTOR and GH_TOKEN environment variables.
     if ! type -t check_tag_via_api > /dev/null 2>&1; then
+        echo "REGISTRY_ERROR"
+        return
+    fi
+
+    # Validate required credentials are present
+    if [ -z "${GH_ACTOR:-}" ] || [ -z "${GH_TOKEN:-}" ]; then
         echo "REGISTRY_ERROR"
         return
     fi
@@ -264,9 +272,14 @@ check_downgrade_guard() {
             echo "MAINTENANCE_NOOP"
             ;;
         EQ)
-            # Same version — compare digests to distinguish idempotent re-run from conflict
+            # Same version — compare digests to distinguish idempotent re-run from conflict.
+            # Use verified_digest if provided (avoids re-querying mutable tag).
             local candidate_digest latest_digest
-            candidate_digest=$(crane digest "${registry}/${image_name}:${candidate}" 2>/dev/null) || true
+            if [ -n "$verified_digest" ]; then
+                candidate_digest="$verified_digest"
+            else
+                candidate_digest=$(crane digest "${registry}/${image_name}:${candidate}" 2>/dev/null) || true
+            fi
             latest_digest=$(crane digest "${registry}/${image_name}:latest" 2>/dev/null) || true
 
             if [ -z "$candidate_digest" ] || [ -z "$latest_digest" ]; then
@@ -309,14 +322,16 @@ classify_attestation_state() {
         --repo "$repo" --format json 2>&1) || exit_code=$?
 
     if [ "$exit_code" -eq 0 ]; then
-        # Verify output contains actual attestation data (non-empty JSON array)
+        # Verify output contains actual attestation data (non-empty JSON array).
+        # Exit 0 without valid attestation structure is suspicious — fail-closed.
         if echo "$output" | jq -e 'if type == "array" and length > 0 then true else empty end' > /dev/null 2>&1; then
             echo "VALID"
         elif [ -z "$output" ] || [ "$output" = "[]" ] || [ "$output" = "null" ]; then
             # Exit 0 but no attestation data — treat as absent
             echo "ABSENT"
         else
-            echo "VALID"
+            # Exit 0 with unexpected output format — fail-closed
+            echo "ERROR"
         fi
         return
     fi
@@ -338,10 +353,11 @@ classify_attestation_state() {
     local error_msg
     error_msg=$(echo "$output" | jq -r '.message // empty' 2>/dev/null)
 
-    # Only these specific messages confirm absence (not a verification failure)
+    # Only the exact "no attestations found" message confirms absence.
+    # Do NOT match broad patterns like "could not find" which may mask real errors.
     if [ -n "$error_msg" ]; then
         case "$error_msg" in
-            *"no attestations found"*|*"could not find"*)
+            *"no attestations found"*)
                 echo "ABSENT"
                 return
                 ;;
@@ -349,7 +365,7 @@ classify_attestation_state() {
     fi
 
     # For non-JSON output, check for the specific absence message from gh CLI
-    # This is a narrow match — only the exact gh CLI absence message, not broad patterns
+    # This is a narrow match — only the exact gh CLI absence message
     if echo "$output" | grep -qF "no attestations found"; then
         echo "ABSENT"
         return
@@ -388,12 +404,16 @@ classify_github_release_state() {
 
     if [ "$api_ok" = "false" ]; then
         # Determine if this is a 404 or a real API error.
-        # gh api returns non-zero for HTTP 4xx/5xx. Use --include to get status.
-        local status_response
-        status_response=$(gh api "repos/${repo}/releases/tags/${tag}" \
+        # gh api exits non-zero for HTTP 4xx/5xx. Re-query with --include
+        # to capture the HTTP status line, then parse the numeric code.
+        local status_line http_code
+        status_line=$(gh api "repos/${repo}/releases/tags/${tag}" \
             --include 2>&1 | head -1) || true
 
-        if echo "$status_response" | grep -q "404\|Not Found"; then
+        # Extract numeric HTTP status code from the status line
+        http_code=$(echo "$status_line" | grep -oE 'HTTP/[0-9.]+ ([0-9]+)' | grep -oE '[0-9]+$') || true
+
+        if [ "$http_code" = "404" ]; then
             echo "NOT_FOUND"
             return
         fi

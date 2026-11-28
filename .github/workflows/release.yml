@@ -140,17 +140,31 @@ jobs:
           fi
           echo "Verified CI run: $RUN_ID for $SHA (conclusion: $RUN_CONCLUSION)"
 
-          # Step 3: Verify exact required jobs in that specific run
+          # Step 3: Verify exact required jobs in that specific run.
+          # --paginate with --jq emits one JSON array per page; merge via jq -s 'add'.
           JOBS=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/jobs" --paginate \
-            --jq '[.jobs[] | {name: .name, conclusion: .conclusion}]')
+            --jq '[.jobs[] | {name: .name, conclusion: .conclusion}]' | jq -s 'add')
 
           if [ -z "$JOBS" ] || [ "$JOBS" = "null" ] || [ "$JOBS" = "[]" ]; then
             echo "::error::No jobs found in CI run $RUN_ID — cannot verify Quality Gate"
             exit 1
           fi
 
-          REQUIRED_JOBS="Backend Frontend PostgreSQL Integration Tests SBOM Generation Repository safety Secret scanning Infrastructure regression tests Docker smoke test Quality Gate"
-          for job_name in $REQUIRED_JOBS; do
+          # Bash array — required because job names contain spaces.
+          # Canonical list of required CI jobs (must match ci.yml exactly).
+          REQUIRED_JOBS=(
+            "Backend"
+            "Frontend"
+            "PostgreSQL Integration Tests"
+            "SBOM Generation"
+            "Repository safety"
+            "Secret scanning"
+            "Infrastructure regression tests"
+            "Docker smoke test"
+            "Quality Gate"
+          )
+
+          for job_name in "${REQUIRED_JOBS[@]}"; do
             # Use exact name match via jq (not grep)
             JOB_CONCLUSION=$(echo "$JOBS" | jq -r --arg name "$job_name" \
               '[.[] | select(.name == $name)] | if length == 0 then "missing" elif length > 1 then "duplicate" else .[0].conclusion end')
@@ -159,7 +173,7 @@ jobs:
               exit 1
             fi
           done
-          echo "All required CI jobs passed in run $RUN_ID (Quality Gate verified in same run)"
+          echo "All ${#REQUIRED_JOBS[@]} required CI jobs passed in run $RUN_ID"
 
   # ═══════════════════════════════════════════════════════════════════
   # 2. Full Release Gate — at least as strong as CI
@@ -247,7 +261,7 @@ jobs:
       - name: PostgreSQL integration tests
         working-directory: backend
         env:
-          NYRAVIO_TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/nyravio_ci_test
+          NYRAVIO_TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports['5432'] }}/nyravio_ci_test
         run: ./gradlew postgresIntegrationTest --no-daemon
 
       # ── Frontend full check suite ──
@@ -677,6 +691,10 @@ jobs:
           fi
           echo "Image identity verified: $LOADED_ID"
 
+      # ── Install SBOM schema validator (required for --strict mode) ──
+      - name: Install check-jsonschema
+        run: pip install --quiet check-jsonschema
+
       # ── Download and verify release SBOMs (DEF-01: before publication) ──
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -690,7 +708,7 @@ jobs:
       - name: Pre-publication SBOM validation
         run: |
           set -euo pipefail
-          bash scripts/ci/validate-sbom.sh \
+          bash scripts/ci/validate-sbom.sh --strict \
             release-artifacts/backend-sbom.cdx.json \
             release-artifacts/frontend-sbom.cdx.json \
             release-artifacts/container-sbom.cdx.json
@@ -903,8 +921,8 @@ jobs:
 
           # Full validation via shared script
           cd ..
-          bash scripts/ci/validate-release-assets.sh release-artifacts
-          echo "All release assets validated"
+          bash scripts/ci/validate-release-assets.sh --strict release-artifacts
+          echo "All release assets validated (strict)"
 
       # ── Create or update draft GitHub Release ──
       # FIX-05: State machine uses gh api with proper HTTP status classification
@@ -951,6 +969,7 @@ jobs:
                 release-artifacts/*
 
               echo "Draft release v${VERSION} created"
+              echo "::notice::Draft release created with auto-generated notes. Review and edit notes at the GitHub Release page before approving the finalize step."
               ;;
 
             DRAFT_SAME_SHA)
@@ -975,7 +994,8 @@ jobs:
               fi
 
               # Upload only missing assets (never --clobber)
-              MISSING_FILES=$(echo "$ASSET_RESULT" | grep "^MISSING:" | cut -d: -f2-)
+              # Use || true to prevent pipefail exit when no MISSING lines exist
+              MISSING_FILES=$(echo "$ASSET_RESULT" | grep "^MISSING:" | cut -d: -f2- || true)
               if [ -n "$MISSING_FILES" ]; then
                 while IFS= read -r mf; do
                   echo "Uploading missing asset: $mf"
@@ -1043,6 +1063,9 @@ jobs:
           ref: ${{ needs.validate.outputs.sha }}
           persist-credentials: false
 
+      - name: Install check-jsonschema
+        run: pip install --quiet check-jsonschema
+
       - name: Verify release activation
         env:
           RELEASE_ENABLED: ${{ vars.NYRAVIO_RELEASE_ENABLED }}
@@ -1083,7 +1106,7 @@ jobs:
 
           mkdir -p finalize-assets
           gh release download "v${VERSION}" --dir finalize-assets
-          bash scripts/ci/validate-release-assets.sh finalize-assets
+          bash scripts/ci/validate-release-assets.sh --strict finalize-assets
 
           # Cross-verify manifest against trusted workflow context
           MANIFEST_SHA=$(jq -r '.source_sha' finalize-assets/release-manifest.json)
@@ -1172,6 +1195,10 @@ jobs:
             exit 1
           fi
 
+      # ── Install SBOM schema validator (required for --strict asset validation) ──
+      - name: Install check-jsonschema
+        run: pip install --quiet check-jsonschema
+
       # ── Install crane for OCI-native tag promotion ──
       - name: Install crane
         env:
@@ -1213,8 +1240,8 @@ jobs:
           mkdir -p finalize-assets
           gh release download "v${VERSION}" --dir finalize-assets
 
-          # Validate complete asset set
-          bash scripts/ci/validate-release-assets.sh finalize-assets
+          # Validate complete asset set (strict schema validation)
+          bash scripts/ci/validate-release-assets.sh --strict finalize-assets
 
           # Cross-verify ALL manifest fields against trusted workflow context
           MANIFEST_SHA=$(jq -r '.source_sha' finalize-assets/release-manifest.json)
@@ -1325,6 +1352,21 @@ jobs:
               ;;
           esac
 
+      # ── Verify release notes are present before publishing ──
+      - name: Verify release notes
+        if: env.NEEDS_PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          BODY=$(gh release view "v${VERSION}" --json body --jq '.body')
+          if [ -z "$BODY" ] || [ ${#BODY} -lt 10 ]; then
+            echo "::error::Release notes are empty or too short. Edit the draft at the GitHub Release page before approving finalize."
+            exit 1
+          fi
+          echo "Release notes present (${#BODY} chars)"
+
       # ── Publish the draft release ──
       - name: Publish release
         if: env.NEEDS_PUBLISH == 'true'
@@ -1341,12 +1383,15 @@ jobs:
         env:
           VERSION: ${{ needs.validate.outputs.version }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_DIGEST: ${{ needs.publish.outputs.digest }}
         run: |
           # shellcheck disable=SC2153
           set -euo pipefail
           source scripts/ci/lib-release.sh
 
-          GUARD_RESULT=$(check_downgrade_guard "$VERSION" "$REGISTRY" "$IMAGE_NAME")
+          GUARD_RESULT=$(check_downgrade_guard "$VERSION" "$REGISTRY" "$IMAGE_NAME" "$RELEASE_DIGEST")
           echo "Downgrade guard: $GUARD_RESULT"
 
           case "$GUARD_RESULT" in

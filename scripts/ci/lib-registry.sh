@@ -43,6 +43,13 @@ _REGISTRY_MAX_TIME=30
 # as UNKNOWN states rather than being silently suppressed.
 check_tag_via_api() {
     local image_ref="$1"
+
+    # Validate required credentials before any network call
+    if [ -z "${GH_ACTOR:-}" ] || [ -z "${GH_TOKEN:-}" ]; then
+        echo "UNKNOWN:missing_credentials"
+        return
+    fi
+
     local host="${image_ref%%/*}"
     local image_path="${image_ref#*/}"
     local tag="${image_path##*:}"
@@ -116,15 +123,28 @@ check_tag_via_api() {
             local valid_body=false
             case "$media_type" in
                 application/vnd.oci.image.manifest.v1+json|\
+                application/vnd.docker.distribution.manifest.v2+json)
+                    # Single-platform manifest: require config descriptor
+                    if jq -e '.config.mediaType and (.layers | type == "array")' \
+                        < "$body_tmpfile" > /dev/null 2>&1; then
+                        valid_body=true
+                    fi
+                    ;;
                 application/vnd.oci.image.index.v1+json|\
-                application/vnd.docker.distribution.manifest.v2+json|\
                 application/vnd.docker.distribution.manifest.list.v2+json)
-                    valid_body=true
+                    # Multi-platform index: require manifests array
+                    if jq -e '(.manifests | type == "array") and (.manifests | length > 0)' \
+                        < "$body_tmpfile" > /dev/null 2>&1; then
+                        valid_body=true
+                    fi
                     ;;
                 "")
-                    # No mediaType — accept only if schemaVersion is exactly 2
+                    # No mediaType — accept if schemaVersion is 2 AND has config descriptor
                     if [ "$schema_ver" = "2" ]; then
-                        valid_body=true
+                        if jq -e '.config.mediaType and (.layers | type == "array")' \
+                            < "$body_tmpfile" > /dev/null 2>&1; then
+                            valid_body=true
+                        fi
                     fi
                     ;;
             esac
@@ -149,30 +169,52 @@ check_tag_via_api() {
             echo "AUTH_FAILURE"
             ;;
         404)
-            # Validate 404 is a genuine OCI errors response with specific error codes.
+            # Validate 404 is a genuine OCI errors response.
+            # Scan ALL error codes in the errors array (not just the first).
             # Only MANIFEST_UNKNOWN and NAME_UNKNOWN confirm resource absence.
-            local error_code
-            error_code=$(jq -re '
+            # Any auth-related code anywhere in the array → AUTH_FAILURE.
+            # Mixed or unknown codes → UNKNOWN (fail-closed).
+            local all_codes
+            all_codes=$(jq -re '
                 if (.errors | type) == "array" and (.errors | length) > 0
-                then .errors[0].code
+                then [.errors[].code] | join(",")
                 else empty end' < "$body_tmpfile" 2>/dev/null) || true
             rm -f "$body_tmpfile" "$headers_tmpfile"
 
-            case "$error_code" in
-                MANIFEST_UNKNOWN|NAME_UNKNOWN)
-                    echo "NOT_FOUND"
-                    ;;
-                DENIED|UNAUTHORIZED)
-                    echo "AUTH_FAILURE"
-                    ;;
-                "")
-                    # No valid OCI error code — cannot confirm absence
-                    echo "UNKNOWN:non_oci_404"
-                    ;;
-                *)
-                    echo "UNKNOWN:oci_error_${error_code}"
-                    ;;
-            esac
+            if [ -z "$all_codes" ]; then
+                # No valid OCI error codes — cannot confirm absence
+                echo "UNKNOWN:non_oci_404"
+                return
+            fi
+
+            # Check for auth-related codes anywhere in the array (takes priority)
+            local has_auth=false has_absence=false has_unknown=false
+            IFS=',' read -ra CODE_ARRAY <<< "$all_codes"
+            for code in "${CODE_ARRAY[@]}"; do
+                case "$code" in
+                    DENIED|UNAUTHORIZED)
+                        has_auth=true
+                        ;;
+                    MANIFEST_UNKNOWN|NAME_UNKNOWN)
+                        has_absence=true
+                        ;;
+                    *)
+                        has_unknown=true
+                        ;;
+                esac
+            done
+
+            # Auth failure takes priority over everything
+            if [ "$has_auth" = "true" ]; then
+                echo "AUTH_FAILURE"
+            elif [ "$has_unknown" = "true" ]; then
+                # Unknown codes present — cannot confirm absence
+                echo "UNKNOWN:oci_error_mixed"
+            elif [ "$has_absence" = "true" ]; then
+                echo "NOT_FOUND"
+            else
+                echo "UNKNOWN:non_oci_404"
+            fi
             ;;
         429)
             rm -f "$body_tmpfile" "$headers_tmpfile"
