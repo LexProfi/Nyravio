@@ -651,10 +651,28 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      # AUD-06: Two separate checkouts establish trust domain separation.
+      # 1. Product checkout — the code being released (at validated SHA).
+      # 2. Orchestration checkout — the CI/release scripts that control
+      #    the publication process (at the ref GitHub Actions actually
+      #    executed, which is github.sha for workflow_dispatch).
+      #
+      # This prevents a compromised product branch from modifying the
+      # release scripts that govern publication, signing, and promotion.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.validate.outputs.sha }}
           persist-credentials: false
+          path: product
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: orchestration
+          sparse-checkout: |
+            scripts/ci
+            .github/workflows
 
       # ── Fail-closed publication activation guard ──
       # Blocks real publication until the owner explicitly enables it
@@ -707,7 +725,8 @@ jobs:
       - name: Pre-publication SBOM validation
         run: |
           set -euo pipefail
-          bash scripts/ci/validate-sbom.sh --strict \
+          # Use orchestration checkout for release scripts (AUD-06 trust domain)
+          bash orchestration/scripts/ci/validate-sbom.sh --strict \
             release-artifacts/backend-sbom.cdx.json \
             release-artifacts/frontend-sbom.cdx.json \
             release-artifacts/container-sbom.cdx.json
@@ -717,6 +736,46 @@ jobs:
           cd release-artifacts
           sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json > SHA256SUMS.prepub
           echo "Prepublication checksums created"
+
+      # ── AUD-07: Immutable candidate identity record (BEFORE publication) ──
+      # Records all pre-known identity fields BEFORE any registry interaction.
+      # After push, the digest is verified against this record and added.
+      # This creates an auditable proof of what was intended to be published.
+      - name: Create candidate identity record
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          SHA: ${{ needs.validate.outputs.sha }}
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          EXPECTED_ID: ${{ needs.build.outputs.image_id }}
+        run: |
+          set -euo pipefail
+          WORKFLOW_SHA=$(git -C orchestration hash-object .github/workflows/release.yml)
+          cat > release-artifacts/candidate-record.json <<CANDIDATE
+          {
+            "schema_version": "1",
+            "version": "${VERSION}",
+            "source_sha": "${SHA}",
+            "workflow_sha": "${WORKFLOW_SHA}",
+            "workflow_run_id": "${GITHUB_RUN_ID}",
+            "run_attempt": "${GITHUB_RUN_ATTEMPT}",
+            "candidate_image_id": "${EXPECTED_ID}",
+            "registry_image": "${REGISTRY}/${IMAGE_NAME}:${VERSION}",
+            "registry_digest": "PENDING",
+            "workflow_url": "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}",
+            "created_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          }
+          CANDIDATE
+          echo "Candidate identity record created (digest PENDING — pre-publication)"
+
+          # Verify record is well-formed JSON with required fields
+          for field in version source_sha candidate_image_id registry_image; do
+            val=$(jq -r --arg f "$field" '.[$f] // empty' release-artifacts/candidate-record.json)
+            if [ -z "$val" ]; then
+              echo "::error::Candidate record missing required field: $field"
+              exit 1
+            fi
+          done
+          echo "Candidate record validated: v${VERSION} from ${SHA}, image ${EXPECTED_ID}"
 
       # ── Authenticate BEFORE registry check (DEF-02: fail-closed) ──
       - name: Log in to GHCR
@@ -740,8 +799,8 @@ jobs:
           set -euo pipefail
           FULL_REF="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
 
-          # Source shared registry operations (deduplicated from lib-registry.sh)
-          source scripts/ci/lib-registry.sh
+          # Source shared registry operations from orchestration checkout (AUD-06)
+          source orchestration/scripts/ci/lib-registry.sh
 
           TAG_STATUS=$(check_tag_via_api "$FULL_REF")
 
@@ -750,8 +809,9 @@ jobs:
               # FR-10: check_tag_via_api returns EXISTS:<verified-digest>
               VERIFIED_DIGEST="${TAG_STATUS#EXISTS:}"
               echo "Registry tag $FULL_REF already exists (digest: $VERIFIED_DIGEST)"
-              docker pull "$FULL_REF"
-              EXISTING_ID=$(docker inspect --format='{{.Id}}' "$FULL_REF")
+              # AUD-08: Pull by verified digest, not mutable tag (TOCTOU prevention)
+              docker pull "${REGISTRY}/${IMAGE_NAME}@${VERIFIED_DIGEST}"
+              EXISTING_ID=$(docker inspect --format='{{.Id}}' "${REGISTRY}/${IMAGE_NAME}@${VERIFIED_DIGEST}")
               if [ "$EXISTING_ID" = "$EXPECTED_ID" ]; then
                 echo "Existing image matches verified image — idempotent continuation"
                 echo "already_published=true" >> "$GITHUB_OUTPUT"
@@ -820,16 +880,18 @@ jobs:
       - name: Verify published artifact
         if: steps.immutability.outputs.already_published != 'true'
         env:
-          VERSION: ${{ needs.validate.outputs.version }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
           EXPECTED_ID: ${{ needs.build.outputs.image_id }}
           DIGEST: ${{ steps.resolve_digest.outputs.digest }}
         run: |
           set -euo pipefail
-          FULL_REF="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
+          # AUD-08: Pull by immutable digest, not mutable tag (TOCTOU prevention).
+          # The digest was captured from docker push output — verify the content
+          # at that exact digest matches the build output image ID.
+          DIGEST_REF="${REGISTRY}/${IMAGE_NAME}@${DIGEST}"
 
-          docker pull "$FULL_REF"
-          PULLED_ID=$(docker inspect --format='{{.Id}}' "$FULL_REF")
+          docker pull "$DIGEST_REF"
+          PULLED_ID=$(docker inspect --format='{{.Id}}' "$DIGEST_REF")
           if [ "$PULLED_ID" != "$EXPECTED_ID" ]; then
             echo "::error::Published image verification FAILED"
             echo "::error::Pulled: $PULLED_ID, Expected: $EXPECTED_ID"
@@ -847,7 +909,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          source scripts/ci/lib-release.sh
+          source orchestration/scripts/ci/lib-release.sh
 
           DIGEST_REF="oci://${REGISTRY}/${IMAGE_NAME}@${DIGEST}"
           SIGNER_WORKFLOW="${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml@refs/heads/main"
@@ -878,8 +940,10 @@ jobs:
           subject-digest: ${{ steps.resolve_digest.outputs.digest }}
           push-to-registry: true
 
-      # ── FIX-04: Create release manifest with actual digest and final checksums ──
-      - name: Create release manifest and checksums
+      # ── AUD-07: Promote candidate record to release manifest ──
+      # Verifies pre-publication candidate record fields match post-publication
+      # state, then promotes it to the final manifest by filling the digest.
+      - name: Promote candidate to release manifest
         env:
           VERSION: ${{ needs.validate.outputs.version }}
           SHA: ${{ needs.validate.outputs.sha }}
@@ -889,31 +953,49 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Create manifest with final digest (not a placeholder)
-          #
-          # FR-06: WORKFLOW_SHA trust domain — GitHub Actions loads the workflow
-          # YAML from the default branch (main) for workflow_dispatch, NOT from
-          # the product checkout ref. GITHUB_SHA points to the tip of the default
-          # branch at dispatch time, which is the commit whose workflow YAML
-          # GitHub actually executes. We record the hash of the workflow file from
-          # the product checkout for consistency verification; true workflow identity
-          # is established by GitHub's attestation signer-workflow binding.
-          WORKFLOW_SHA=$(git hash-object .github/workflows/release.yml)
-          cat > release-artifacts/release-manifest.json <<MANIFEST
-          {
-            "schema_version": "1",
-            "version": "${VERSION}",
-            "source_sha": "${SHA}",
-            "workflow_sha": "${WORKFLOW_SHA}",
-            "workflow_run_id": "${GITHUB_RUN_ID}",
-            "run_attempt": "${GITHUB_RUN_ATTEMPT}",
-            "candidate_image_id": "${EXPECTED_ID}",
-            "registry_image": "${REGISTRY}/${IMAGE_NAME}:${VERSION}",
-            "registry_digest": "${DIGEST}",
-            "workflow_url": "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          }
-          MANIFEST
-          echo "Release manifest created with digest: ${DIGEST}"
+          # Verify candidate record exists and was not tampered with
+          CANDIDATE="release-artifacts/candidate-record.json"
+          if [ ! -f "$CANDIDATE" ]; then
+            echo "::error::Candidate identity record missing — pre-publication step did not run"
+            exit 1
+          fi
+
+          # Cross-verify candidate fields against trusted workflow context
+          CAND_VERSION=$(jq -r '.version' "$CANDIDATE")
+          CAND_SHA=$(jq -r '.source_sha' "$CANDIDATE")
+          CAND_IMAGE_ID=$(jq -r '.candidate_image_id' "$CANDIDATE")
+          CAND_DIGEST=$(jq -r '.registry_digest' "$CANDIDATE")
+          CAND_IMAGE=$(jq -r '.registry_image' "$CANDIDATE")
+
+          if [ "$CAND_VERSION" != "$VERSION" ]; then
+            echo "::error::Candidate version ($CAND_VERSION) != expected ($VERSION)"
+            exit 1
+          fi
+          if [ "$CAND_SHA" != "$SHA" ]; then
+            echo "::error::Candidate source_sha ($CAND_SHA) != expected ($SHA)"
+            exit 1
+          fi
+          if [ "$CAND_IMAGE_ID" != "$EXPECTED_ID" ]; then
+            echo "::error::Candidate image_id ($CAND_IMAGE_ID) != expected ($EXPECTED_ID)"
+            exit 1
+          fi
+          if [ "$CAND_DIGEST" != "PENDING" ]; then
+            echo "::error::Candidate record already has digest ($CAND_DIGEST) — unexpected state"
+            exit 1
+          fi
+          EXPECTED_IMAGE="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
+          if [ "$CAND_IMAGE" != "$EXPECTED_IMAGE" ]; then
+            echo "::error::Candidate registry_image ($CAND_IMAGE) != expected ($EXPECTED_IMAGE)"
+            exit 1
+          fi
+          echo "Candidate record verified: all pre-publication fields match"
+
+          # Promote: fill digest and create release manifest
+          jq --arg digest "$DIGEST" \
+             --arg published_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+             '.registry_digest = $digest | .published_at = $published_at' \
+             "$CANDIDATE" > release-artifacts/release-manifest.json
+          echo "Release manifest created: candidate promoted with digest ${DIGEST}"
 
           # Verify SBOMs unchanged since pre-publication validation
           cd release-artifacts
@@ -932,7 +1014,7 @@ jobs:
 
           # Full validation via shared script
           cd ..
-          bash scripts/ci/validate-release-assets.sh --strict release-artifacts
+          bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
           echo "All release assets validated (strict)"
 
       # ── Create or update draft GitHub Release ──
@@ -949,7 +1031,7 @@ jobs:
         run: |
           # shellcheck disable=SC2153
           set -euo pipefail
-          source scripts/ci/lib-release.sh
+          source orchestration/scripts/ci/lib-release.sh
 
           # Classify existing release state via proper API (not grep)
           RELEASE_STATE=$(classify_github_release_state "$GITHUB_REPOSITORY" "v${VERSION}" "$SHA")
@@ -1069,10 +1151,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # AUD-06: Dual checkout — product code at validated SHA, orchestration
+      # scripts at the ref GitHub Actions executed (github.sha).
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.validate.outputs.sha }}
           persist-credentials: false
+          path: product
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: orchestration
+          sparse-checkout: |
+            scripts/ci
+            .github/workflows
 
       - name: Install check-jsonschema
         run: pip install --quiet 'check-jsonschema==0.40.0'
@@ -1094,7 +1188,7 @@ jobs:
           DIGEST: ${{ needs.publish.outputs.digest }}
         run: |
           set -euo pipefail
-          source scripts/ci/lib-release.sh
+          source orchestration/scripts/ci/lib-release.sh
 
           SIGNER_WORKFLOW="${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml@refs/heads/main"
           ATT_STATE=$(classify_attestation_state "oci://${REGISTRY}/${IMAGE_NAME}@${DIGEST}" "${{ github.repository }}" "$SIGNER_WORKFLOW")
@@ -1118,7 +1212,7 @@ jobs:
 
           mkdir -p finalize-assets
           gh release download "v${VERSION}" --dir finalize-assets
-          bash scripts/ci/validate-release-assets.sh --strict finalize-assets
+          bash orchestration/scripts/ci/validate-release-assets.sh --strict finalize-assets
 
           # Cross-verify manifest against trusted workflow context
           MANIFEST_SHA=$(jq -r '.source_sha' finalize-assets/release-manifest.json)
@@ -1192,10 +1286,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      # AUD-06: Dual checkout — product code at validated SHA, orchestration
+      # scripts at the ref GitHub Actions executed (github.sha).
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.validate.outputs.sha }}
           persist-credentials: false
+          path: product
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: orchestration
+          sparse-checkout: |
+            scripts/ci
+            .github/workflows
 
       # ── Activation guard ──
       - name: Verify release activation
@@ -1253,7 +1359,7 @@ jobs:
           gh release download "v${VERSION}" --dir finalize-assets
 
           # Validate complete asset set (strict schema validation)
-          bash scripts/ci/validate-release-assets.sh --strict finalize-assets
+          bash orchestration/scripts/ci/validate-release-assets.sh --strict finalize-assets
 
           # Cross-verify ALL manifest fields against trusted workflow context
           MANIFEST_SHA=$(jq -r '.source_sha' finalize-assets/release-manifest.json)
@@ -1316,7 +1422,7 @@ jobs:
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
         run: |
           set -euo pipefail
-          source scripts/ci/lib-release.sh
+          source orchestration/scripts/ci/lib-release.sh
 
           SIGNER_WORKFLOW="${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml@refs/heads/main"
           ATT_STATE=$(classify_attestation_state "oci://${REGISTRY}/${IMAGE_NAME}@${RELEASE_DIGEST}" "${{ github.repository }}" "$SIGNER_WORKFLOW")
@@ -1336,7 +1442,7 @@ jobs:
         run: |
           # shellcheck disable=SC2153
           set -euo pipefail
-          source scripts/ci/lib-release.sh
+          source orchestration/scripts/ci/lib-release.sh
 
           RELEASE_STATE=$(classify_github_release_state "$GITHUB_REPOSITORY" "v${VERSION}" "$SHA")
           echo "Release state: $RELEASE_STATE"
@@ -1407,7 +1513,7 @@ jobs:
         run: |
           # shellcheck disable=SC2153
           set -euo pipefail
-          source scripts/ci/lib-release.sh
+          source orchestration/scripts/ci/lib-release.sh
 
           if [ -z "${RELEASE_DIGEST:-}" ]; then
             echo "::error::RELEASE_DIGEST not set — manifest verification step must run first"

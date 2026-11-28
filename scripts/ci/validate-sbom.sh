@@ -234,11 +234,15 @@ if [ "$HAS_VALIDATOR" = "true" ] && [ "$HAS_SCHEMAS" = "true" ]; then
             fi
             continue
         fi
-        if check-jsonschema --schemafile "$SCHEMA" "$f" > /dev/null 2>&1; then
+        # AUD-01: --base-uri forces local resolution of $ref dependencies
+        # (spdx.schema.json, jsf-0.82.schema.json) from SCHEMA_DIR instead
+        # of fetching via the $id HTTP URL. This ensures offline validation
+        # using the integrity-verified local schema files.
+        if check-jsonschema --schemafile "$SCHEMA" --base-uri "file://${SCHEMA_DIR}/" "$f" > /dev/null 2>&1; then
             echo "SCHEMA: $(basename "$f") validates against CycloneDX $SPEC_VER schema"
         else
             echo "FAIL: $(basename "$f") does not validate against CycloneDX $SPEC_VER schema"
-            check-jsonschema --schemafile "$SCHEMA" "$f" 2>&1 | head -20
+            check-jsonschema --schemafile "$SCHEMA" --base-uri "file://${SCHEMA_DIR}/" "$f" 2>&1 | head -20
             SCHEMA_ERRORS=$((SCHEMA_ERRORS + 1))
         fi
     done

@@ -422,14 +422,18 @@ fi
 # 3f–3n: Release consistency tests (--release mode)
 if command -v jq > /dev/null 2>&1; then
 
-    # Helper: create mock gradlew that outputs the passed -PreleaseVersion=
+    # Helper: create mock gradlew that handles both override and default version.
+    # Usage: make_mock_gradlew <dir> [default_version]
+    # With -PreleaseVersion=X: returns X. Without: returns default_version.
     make_mock_gradlew() {
-        local dir="$1"
-        cat > "$dir/gradlew" <<'GWEOF'
+        local dir="$1" default_ver="${2:-0.0.1-SNAPSHOT}"
+        cat > "$dir/gradlew" <<GWEOF
 #!/bin/bash
-for arg in "$@"; do
-    case "$arg" in -PreleaseVersion=*) echo "${arg#-PreleaseVersion=}";; esac
+HAS_OVERRIDE=false
+for arg in "\$@"; do
+    case "\$arg" in -PreleaseVersion=*) echo "\${arg#-PreleaseVersion=}"; HAS_OVERRIDE=true;; esac
 done
+if [ "\$HAS_OVERRIDE" = "false" ]; then echo "$default_ver"; fi
 GWEOF
         chmod +x "$dir/gradlew"
     }
@@ -469,7 +473,7 @@ GWEOF
     REPO=$(make_temp_repo)
     mkdir -p "$REPO/backend" "$REPO/frontend"
     echo 'version = "0.9.0"' > "$REPO/backend/build.gradle.kts"
-    # Mock gradlew returns "0.9.0" (the wrong version) to trigger mismatch
+    # Mock gradlew always returns "0.9.0" regardless of override — triggers mismatch
     cat > "$REPO/backend/gradlew" <<'GWEOF'
 #!/bin/bash
 echo "0.9.0"
@@ -622,14 +626,7 @@ GWEOF
     cat > "$REPO/backend/build.gradle.kts" <<'GRADLEOF'
 version = findProperty("releaseVersion")?.toString() ?: "0.0.1-SNAPSHOT"
 GRADLEOF
-    # Mock gradlew that outputs the release version passed via -PreleaseVersion=
-    cat > "$REPO/backend/gradlew" <<'GWEOF'
-#!/bin/bash
-for arg in "$@"; do
-    case "$arg" in -PreleaseVersion=*) echo "${arg#-PreleaseVersion=}";; esac
-done
-GWEOF
-    chmod +x "$REPO/backend/gradlew"
+    make_mock_gradlew "$REPO/backend" "0.0.1-SNAPSHOT"
     echo '{"version":"0.0.1"}' > "$REPO/frontend/package.json"
     echo '{"version":"0.0.1","packages":{"":{"version":"0.0.1"}}}' > "$REPO/frontend/package-lock.json"
     printf '## [0.0.1]\n\nRelease\n' > "$REPO/CHANGELOG.md"
@@ -1750,11 +1747,12 @@ cat > "$SBOM_TEST_DIR/valid.cdx.json" <<'SBOMEOF'
 SBOMEOF
 
 # 9s. Non-strict mode passes without check-jsonschema
-RESULT=$(PATH="/usr/bin:/bin" bash "$SCRIPT_DIR/validate-sbom.sh" "$SBOM_TEST_DIR/valid.cdx.json" 2>&1) || true
-if echo "$RESULT" | grep -q "PASS:"; then
+SBOM_EXIT=0
+RESULT=$(PATH="/usr/bin:/bin" bash "$SCRIPT_DIR/validate-sbom.sh" "$SBOM_TEST_DIR/valid.cdx.json" 2>&1) || SBOM_EXIT=$?
+if [ "$SBOM_EXIT" -eq 0 ] && echo "$RESULT" | grep -q "PASS:"; then
     pass "validate-sbom.sh: non-strict passes structural validation"
 else
-    fail "validate-sbom.sh: non-strict should pass structural validation"
+    fail "validate-sbom.sh: non-strict should pass structural validation (exit=$SBOM_EXIT)"
 fi
 
 # 9t. --strict with missing check-jsonschema → failure

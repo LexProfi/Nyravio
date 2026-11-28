@@ -227,7 +227,7 @@ check_downgrade_guard() {
             ;;
         EXISTS:*)
             # FR-10: check_tag_via_api returns EXISTS:<verified-digest>
-            # Continue to version comparison below
+            # AUD-09: Extract and use verified digest for all subsequent queries
             ;;
         AUTH_FAILURE)
             echo "REGISTRY_ERROR"
@@ -240,9 +240,16 @@ check_downgrade_guard() {
             ;;
     esac
 
-    # Latest exists. Get version label via crane config.
+    # AUD-09: Use verified digest from API check, not mutable :latest tag
+    local latest_verified_digest="${tag_state#EXISTS:}"
+    if [ -z "$latest_verified_digest" ]; then
+        echo "REGISTRY_ERROR"
+        return
+    fi
+
+    # Latest exists. Get version label via crane config using verified digest.
     local latest_version crane_exit=0
-    latest_version=$(crane config "${registry}/${image_name}:latest" 2>/dev/null \
+    latest_version=$(crane config "${registry}/${image_name}@${latest_verified_digest}" 2>/dev/null \
         | jq -r '.config.Labels["org.opencontainers.image.version"] // empty' 2>/dev/null) || crane_exit=$?
 
     if [ "$crane_exit" -ne 0 ] || [ -z "$latest_version" ]; then
@@ -288,12 +295,9 @@ check_downgrade_guard() {
                 fi
             fi
 
-            crane_exit=0
-            latest_digest=$(crane digest "${registry}/${image_name}:latest" 2>/dev/null) || crane_exit=$?
-            if [ "$crane_exit" -ne 0 ] || [ -z "$latest_digest" ]; then
-                echo "REGISTRY_ERROR"
-                return
-            fi
+            # AUD-09: Use verified digest from API check (already known),
+            # no need to re-query the mutable :latest tag.
+            latest_digest="$latest_verified_digest"
 
             if [ "$candidate_digest" = "$latest_digest" ]; then
                 echo "SAME_VERSION_SAME_DIGEST"
