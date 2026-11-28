@@ -13,16 +13,17 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# CycloneDX SBOM validation — type-safe structural validation using Python.
+# CycloneDX SBOM validation — type-safe structural validation using Python,
+# with optional official JSON Schema validation via check-jsonschema.
 #
-# Validates each SBOM against CycloneDX structural requirements with strict
-# type checking. This catches bypasses that jq spot-checks miss:
-#   - "components": "not-an-array" (jq length works on strings)
-#   - "name": true (jq coerces booleans)
-#   - Missing required nested objects
+# Two validation layers:
+#   1. Structural type checks (always runs) — catches jq bypasses:
+#      "components": "not-an-array", "name": true, missing type field
+#   2. Official CycloneDX JSON Schema (runs if check-jsonschema + schemas available)
 #
-# For full official CycloneDX JSON Schema validation, install
-# check-jsonschema and store schemas in scripts/ci/schemas/.
+# Schemas stored in scripts/ci/schemas/bom-{1.4,1.5,1.6}.schema.json.
+# Download official schemas from:
+#   https://raw.githubusercontent.com/CycloneDX/specification/master/schema/bom-1.5.schema.json
 #
 # Usage:
 #   validate-sbom.sh <sbom-file> [<sbom-file> ...]
@@ -43,12 +44,21 @@ if ! command -v python3 > /dev/null 2>&1; then
     exit 1
 fi
 
-# Type-safe CycloneDX structural validation.
-# Uses only Python stdlib (json module) — no pip dependencies.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SCHEMA_DIR="$SCRIPT_DIR/schemas"
+
+# ── Layer 1: Type-safe structural validation (always runs) ──
 python3 - "$@" <<'PYEOF'
 import json
 import sys
 import os
+
+# Valid CycloneDX component types (spec 1.4-1.6)
+VALID_COMPONENT_TYPES = frozenset({
+    "application", "framework", "library", "container",
+    "platform", "device", "firmware", "file",
+    "operating-system", "device-driver", "machine-learning-model", "data",
+})
 
 def validate_sbom(path):
     """Validate a CycloneDX SBOM with strict type checking."""
@@ -79,7 +89,7 @@ def validate_sbom(path):
     if spec_ver not in ("1.4", "1.5", "1.6"):
         return f"{basename}: specVersion must be 1.4, 1.5, or 1.6, got {spec_ver!r}"
 
-    # components — must be non-empty array of objects
+    # components — must be non-empty array of objects with valid type field
     components = data.get("components")
     if not isinstance(components, list):
         return f"{basename}: components must be array, got {type(components).__name__}"
@@ -88,6 +98,12 @@ def validate_sbom(path):
     for i, comp in enumerate(components):
         if not isinstance(comp, dict):
             return f"{basename}: components[{i}] must be object, got {type(comp).__name__}"
+        # type field — required in CycloneDX
+        comp_type = comp.get("type")
+        if not isinstance(comp_type, str):
+            return f"{basename}: components[{i}].type must be string, got {type(comp_type).__name__}"
+        if comp_type not in VALID_COMPONENT_TYPES:
+            return f"{basename}: components[{i}].type must be a valid CycloneDX type, got {comp_type!r}"
 
     # metadata — must be object with component.name as non-empty string
     metadata = data.get("metadata")
@@ -128,3 +144,32 @@ for path in sys.argv[1:]:
 if errors:
     sys.exit(1)
 PYEOF
+
+# ── Layer 2: Official CycloneDX JSON Schema validation (optional) ──
+# Runs only if check-jsonschema is available AND schemas are stored locally.
+# In CI, schemas are pre-downloaded. Locally, this layer is a bonus.
+
+if command -v check-jsonschema > /dev/null 2>&1 && [ -d "$SCHEMA_DIR" ]; then
+    SCHEMA_ERRORS=0
+    for f in "$@"; do
+        SPEC_VER=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('specVersion',''))" "$f" 2>/dev/null)
+        SCHEMA="$SCHEMA_DIR/bom-${SPEC_VER}.schema.json"
+        if [ ! -f "$SCHEMA" ]; then
+            echo "WARN: No local schema for specVersion $SPEC_VER — schema validation skipped for $(basename "$f")"
+            continue
+        fi
+        if check-jsonschema --schemafile "$SCHEMA" "$f" > /dev/null 2>&1; then
+            echo "SCHEMA: $(basename "$f") validates against CycloneDX $SPEC_VER schema"
+        else
+            echo "FAIL: $(basename "$f") does not validate against CycloneDX $SPEC_VER schema"
+            check-jsonschema --schemafile "$SCHEMA" "$f" 2>&1 | head -20
+            SCHEMA_ERRORS=$((SCHEMA_ERRORS + 1))
+        fi
+    done
+    if [ "$SCHEMA_ERRORS" -gt 0 ]; then
+        echo "FAIL: $SCHEMA_ERRORS SBOM(s) failed official schema validation"
+        exit 1
+    fi
+else
+    echo "NOTE: check-jsonschema or local schemas not available — Layer 2 (official schema) validation skipped"
+fi

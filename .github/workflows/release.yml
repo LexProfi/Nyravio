@@ -588,14 +588,16 @@ jobs:
   #        → Required reviewers → add repository owner
   #        → Set repository variable NYRAVIO_RELEASE_ENABLED=true
   #
-  # Latest tag promotion is handled by promote-latest.yml on
-  # release:published (DEF-03), not in this job.
+  # Latest tag promotion is handled by the finalize-stable job below.
+  # Prerelease finalization uses the finalize-prerelease job.
   # ═══════════════════════════════════════════════════════════════════
   publish:
     name: Publish release
     if: ${{ !inputs.dry_run }}
     needs: [validate, test, build, release-integration, sbom]
     environment: release
+    outputs:
+      digest: ${{ steps.resolve_digest.outputs.digest }}
     permissions:
       contents: write
       packages: write
@@ -649,38 +651,23 @@ jobs:
           name: release-sbom
           path: release-artifacts
 
-      - name: Create release manifest
-        env:
-          VERSION: ${{ needs.validate.outputs.version }}
-          SHA: ${{ needs.validate.outputs.sha }}
-          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
-          EXPECTED_ID: ${{ needs.build.outputs.image_id }}
+      # ── FIX-04: Pre-publication SBOM validation and checksums ──
+      # SBOMs are validated BEFORE any publication action. A prepublication
+      # SHA256SUMS covers SBOMs. The final manifest (with registry digest)
+      # and updated SHA256SUMS are created AFTER the push.
+      - name: Pre-publication SBOM validation
         run: |
           set -euo pipefail
-          # Release manifest is created as a placeholder — digest is populated after push
-          cat > release-artifacts/release-manifest.json <<MANIFEST
-          {
-            "version": "${VERSION}",
-            "source_sha": "${SHA}",
-            "workflow_run_id": "${GITHUB_RUN_ID}",
-            "run_attempt": "${GITHUB_RUN_ATTEMPT}",
-            "candidate_image_id": "${EXPECTED_ID}",
-            "registry_image": "${REGISTRY}/${IMAGE_NAME}:${VERSION}",
-            "registry_digest": "",
-            "workflow_url": "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          }
-          MANIFEST
-          echo "Release manifest created (digest pending image push)"
-
-      - name: Verify release artifacts integrity
-        run: |
-          set -euo pipefail
-          # Validate SBOMs via type-safe validator
           bash scripts/ci/validate-sbom.sh \
             release-artifacts/backend-sbom.cdx.json \
             release-artifacts/frontend-sbom.cdx.json \
             release-artifacts/container-sbom.cdx.json
-          echo "All release SBOMs verified"
+          echo "All release SBOMs verified before publication"
+
+          # Create prepublication checksums (SBOMs only — manifest added after push)
+          cd release-artifacts
+          sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json > SHA256SUMS.prepub
+          echo "Prepublication checksums created"
 
       # ── Authenticate BEFORE registry check (DEF-02: fail-closed) ──
       - name: Log in to GHCR
@@ -759,13 +746,26 @@ jobs:
           echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
           echo "Published ${FULL_REF} (${DIGEST})"
 
-      # ── Record existing digest when already published (DEF-02) ──
-      - name: Record existing digest
-        id: existing
-        if: steps.immutability.outputs.already_published == 'true'
+      # ── Resolve digest from push or existing image (single source of truth) ──
+      - name: Resolve digest
+        id: resolve_digest
+        env:
+          PUSH_DIGEST: ${{ steps.push.outputs.digest }}
+          EXISTING_DIGEST: ${{ steps.immutability.outputs.existing_digest }}
+          ALREADY_PUBLISHED: ${{ steps.immutability.outputs.already_published }}
         run: |
-          echo "digest=${{ steps.immutability.outputs.existing_digest }}" >> "$GITHUB_OUTPUT"
-          echo "Using existing digest: ${{ steps.immutability.outputs.existing_digest }}"
+          set -euo pipefail
+          if [ "$ALREADY_PUBLISHED" = "true" ]; then
+            DIGEST="$EXISTING_DIGEST"
+          else
+            DIGEST="$PUSH_DIGEST"
+          fi
+          if [ -z "$DIGEST" ]; then
+            echo "::error::No digest available from push or existing image"
+            exit 1
+          fi
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "Resolved digest: ${DIGEST}"
 
       # ── Verify published digest independently ──
       - name: Verify published artifact
@@ -774,7 +774,7 @@ jobs:
           VERSION: ${{ needs.validate.outputs.version }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
           EXPECTED_ID: ${{ needs.build.outputs.image_id }}
-          DIGEST: ${{ steps.push.outputs.digest }}
+          DIGEST: ${{ steps.resolve_digest.outputs.digest }}
         run: |
           set -euo pipefail
           FULL_REF="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
@@ -789,20 +789,21 @@ jobs:
           echo "Published artifact verified: digest=$DIGEST, id=$PULLED_ID"
 
       # ── Provenance attestation ──
-      # ── Check existing attestation (FIX-03: idempotent — attest if not already attested) ──
+      # FIX-03: Check/attest using immutable digest reference, NOT mutable tag.
       - name: Check existing attestation
         id: check_attestation
         env:
-          VERSION: ${{ needs.validate.outputs.version }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          DIGEST: ${{ steps.resolve_digest.outputs.digest }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          FULL_REF="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
-          if gh attestation verify "oci://${FULL_REF}" \
+          # FIX-03: Verify against immutable digest, not mutable version tag
+          DIGEST_REF="oci://${REGISTRY}/${IMAGE_NAME}@${DIGEST}"
+          if gh attestation verify "$DIGEST_REF" \
             --repo "${{ github.repository }}" > /dev/null 2>&1; then
             echo "has_attestation=true" >> "$GITHUB_OUTPUT"
-            echo "Provenance attestation already exists"
+            echo "Provenance attestation already exists for ${DIGEST}"
           else
             echo "has_attestation=false" >> "$GITHUB_OUTPUT"
             echo "No existing attestation found — will attest"
@@ -813,21 +814,21 @@ jobs:
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-name: ${{ env.REGISTRY }}/${{ needs.validate.outputs.image_name }}
-          subject-digest: ${{ steps.push.outputs.digest || steps.existing.outputs.digest }}
+          subject-digest: ${{ steps.resolve_digest.outputs.digest }}
           push-to-registry: true
 
-      # ── Finalize release manifest with actual digest and regenerate checksums ──
-      - name: Finalize release manifest and checksums
+      # ── FIX-04: Create release manifest with actual digest and final checksums ──
+      - name: Create release manifest and checksums
         env:
           VERSION: ${{ needs.validate.outputs.version }}
           SHA: ${{ needs.validate.outputs.sha }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
           EXPECTED_ID: ${{ needs.build.outputs.image_id }}
-          DIGEST: ${{ steps.push.outputs.digest || steps.existing.outputs.digest }}
+          DIGEST: ${{ steps.resolve_digest.outputs.digest }}
         run: |
           set -euo pipefail
 
-          # Update manifest with final digest
+          # Create manifest with final digest (not a placeholder)
           cat > release-artifacts/release-manifest.json <<MANIFEST
           {
             "version": "${VERSION}",
@@ -840,55 +841,42 @@ jobs:
             "workflow_url": "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           }
           MANIFEST
-          echo "Release manifest finalized with digest: ${DIGEST}"
+          echo "Release manifest created with digest: ${DIGEST}"
 
-          # Regenerate SHA256SUMS including manifest (all checksummed files)
+          # Final SHA256SUMS: includes all checksummed files (SBOMs + manifest)
           cd release-artifacts
+          rm -f SHA256SUMS SHA256SUMS.prepub
           sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json > SHA256SUMS
-          echo "SHA256SUMS regenerated with release manifest"
+          echo "Final SHA256SUMS created"
 
           # Full validation via shared script
           cd ..
           bash scripts/ci/validate-release-assets.sh release-artifacts
           echo "All release assets validated"
 
-      # ── Create draft GitHub Release ──
+      # ── Create or update draft GitHub Release ──
+      # FIX-05: State machine uses gh api with proper HTTP status classification
+      # (no grep on stderr text). Handles draft re-run, published re-run, 404.
       - name: Create draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.validate.outputs.version }}
           SHA: ${{ needs.validate.outputs.sha }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
-          DIGEST: ${{ steps.push.outputs.digest || steps.existing.outputs.digest }}
+          DIGEST: ${{ steps.resolve_digest.outputs.digest }}
           IS_PRERELEASE: ${{ needs.validate.outputs.is_prerelease }}
         run: |
+          # shellcheck disable=SC2153
           set -euo pipefail
+          source scripts/ci/lib-release.sh
 
-          # State machine for existing release (B1: fail-closed on API errors)
-          HTTP_RESPONSE=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v${VERSION}" 2>&1) && API_OK=true || API_OK=false
+          # Classify existing release state via proper API (not grep)
+          RELEASE_STATE=$(classify_github_release_state "$GITHUB_REPOSITORY" "v${VERSION}" "$SHA")
+          echo "Release state: $RELEASE_STATE"
 
-          if [ "$API_OK" = "true" ]; then
-            # Release exists — classify state
-            IS_DRAFT=$(echo "$HTTP_RESPONSE" | jq -r '.draft')
-            TARGET_SHA=$(echo "$HTTP_RESPONSE" | jq -r '.target_commitish')
-
-            if [ "$IS_DRAFT" = "true" ]; then
-              if [ "$TARGET_SHA" != "$SHA" ]; then
-                echo "::error::Draft release v${VERSION} targets different commit: $TARGET_SHA (expected $SHA)"
-                exit 1
-              fi
-              echo "Draft release v${VERSION} already exists for $SHA — idempotent continuation"
-              # Re-upload assets to ensure they match current build
-              gh release upload "v${VERSION}" release-artifacts/* --clobber
-              echo "Release assets updated on existing draft"
-            else
-              echo "::error::Published (non-draft) GitHub Release v${VERSION} already exists"
-              exit 1
-            fi
-          else
-            # Check if it's a genuine 404 (not found) vs API error
-            if echo "$HTTP_RESPONSE" | grep -q "Not Found"; then
-              # Release does not exist — create it
+          case "$RELEASE_STATE" in
+            NOT_FOUND)
+              # Create new draft release
               PRERELEASE_FLAG=""
               if [ "$IS_PRERELEASE" = "true" ]; then
                 PRERELEASE_FLAG="--prerelease"
@@ -911,29 +899,139 @@ jobs:
                 release-artifacts/*
 
               echo "Draft release v${VERSION} created"
-            else
-              echo "::error::GitHub Releases API returned unexpected error (fail-closed, not treated as 404):"
-              echo "$HTTP_RESPONSE"
+              ;;
+
+            DRAFT_SAME_SHA)
+              # Idempotent: draft exists for same SHA.
+              # FIX-05/7.1: Verify existing assets before clobbering.
+              echo "Draft release v${VERSION} exists for $SHA — verifying assets"
+              ASSET_STATE=$(verify_draft_assets "v${VERSION}" release-artifacts)
+              case "$ASSET_STATE" in
+                MATCH)
+                  echo "Existing draft assets match — no upload needed"
+                  ;;
+                CONFLICT|MISSING|DOWNLOAD_ERROR)
+                  echo "Asset state: $ASSET_STATE — re-uploading assets"
+                  gh release upload "v${VERSION}" release-artifacts/* --clobber
+                  echo "Release assets updated on existing draft"
+                  ;;
+              esac
+              ;;
+
+            DRAFT_DIFFERENT_SHA)
+              echo "::error::Draft release v${VERSION} targets different commit (expected $SHA)"
               exit 1
-            fi
-          fi
+              ;;
+
+            PUBLISHED_SAME_SHA)
+              # FIX-05/7.2/7.7: Published release for same SHA — safe for re-run.
+              # This can happen when publish succeeded but finalize failed.
+              # Allow continuation so finalize can proceed.
+              echo "::notice::Published release v${VERSION} already exists for $SHA"
+              echo "::notice::Continuing — finalize job can still promote latest if needed"
+              ;;
+
+            PUBLISHED_DIFFERENT_SHA)
+              echo "::error::Published release v${VERSION} exists for different commit"
+              exit 1
+              ;;
+
+            API_ERROR)
+              echo "::error::GitHub Releases API error (fail-closed, not treated as 404)"
+              exit 1
+              ;;
+
+            *)
+              echo "::error::Unexpected release state: $RELEASE_STATE"
+              exit 1
+              ;;
+          esac
           echo "Docker image: ${REGISTRY}/${IMAGE_NAME}:${VERSION}"
           echo "Image digest: ${DIGEST}"
 
-      # NOTE: Stable promotion (latest tag) is handled by the finalize job below.
-      # Latest is NOT updated while the GitHub Release is still a draft.
+      # NOTE: Finalization is handled by finalize-prerelease or finalize-stable below.
 
   # ═══════════════════════════════════════════════════════════════════
-  # 6. Finalize — publish draft, promote latest (stable releases only)
+  # 6a. Finalize prerelease — publish draft (prerelease only)
   #
-  # Runs only for non-prerelease, non-dry-run releases. Requires
-  # separate 'stable-promotion' environment approval so the owner
-  # can review the draft before publication.
+  # FIX-02: Prereleases were never finalized because the original finalize
+  # job had `if: is_prerelease != 'true'`. This job publishes the draft
+  # for prereleases without promoting latest.
+  # ═══════════════════════════════════════════════════════════════════
+  finalize-prerelease:
+    name: Finalize prerelease
+    if: ${{ !inputs.dry_run && needs.validate.outputs.is_prerelease == 'true' }}
+    needs: [validate, build, publish]
+    environment: release
+    permissions:
+      contents: write
+      attestations: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+
+      - name: Verify release activation
+        env:
+          RELEASE_ENABLED: ${{ vars.NYRAVIO_RELEASE_ENABLED }}
+        run: |
+          if [ "$RELEASE_ENABLED" != "true" ]; then
+            echo "::error::Release publication is disabled (NYRAVIO_RELEASE_ENABLED != true)"
+            exit 1
+          fi
+
+      # ── Verify provenance by digest before publishing (FIX-03) ──
+      - name: Verify provenance attestation
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          gh attestation verify "oci://${REGISTRY}/${IMAGE_NAME}@${DIGEST}" \
+            --repo "${{ github.repository }}"
+          echo "Provenance verified for prerelease (digest: ${DIGEST})"
+
+      # ── Verify draft and publish ──
+      - name: Verify and publish prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          SHA: ${{ needs.validate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          RELEASE_DATA=$(gh release view "v${VERSION}" --json isDraft,targetCommitish)
+          IS_DRAFT=$(echo "$RELEASE_DATA" | jq -r '.isDraft')
+          TARGET=$(echo "$RELEASE_DATA" | jq -r '.targetCommitish')
+
+          if [ "$IS_DRAFT" = "true" ]; then
+            if [ "$TARGET" != "$SHA" ]; then
+              echo "::error::Draft targets $TARGET but expected $SHA"
+              exit 1
+            fi
+            gh release edit "v${VERSION}" --draft=false
+            echo "Prerelease v${VERSION} published (draft → published)"
+          else
+            # Already published (re-run scenario)
+            echo "::notice::Prerelease v${VERSION} already published"
+          fi
+
+  # ═══════════════════════════════════════════════════════════════════
+  # 6b. Finalize stable — publish draft and promote latest
+  #
+  # Runs only for stable (non-prerelease) releases. Requires separate
+  # 'stable-promotion' environment approval so the owner can review
+  # the draft before publication.
+  #
+  # FIX-01: Includes downgrade guard before promoting latest.
   #
   # Setup: Repository Settings → Environments → New → "stable-promotion"
   #        → Required reviewers → add repository owner
   # ═══════════════════════════════════════════════════════════════════
-  finalize:
+  finalize-stable:
     name: Finalize release and promote stable
     if: ${{ !inputs.dry_run && needs.validate.outputs.is_prerelease != 'true' }}
     needs: [validate, build, publish]
@@ -941,6 +1039,7 @@ jobs:
     permissions:
       contents: write
       packages: write
+      attestations: read
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -1025,15 +1124,17 @@ jobs:
           echo "RELEASE_DIGEST=${MANIFEST_DIGEST}" >> "$GITHUB_ENV"
           echo "RELEASE_IMAGE=${REGISTRY}/${IMAGE_NAME}:${VERSION}" >> "$GITHUB_ENV"
 
-      # ── Mandatory provenance verification (no warn-only, no exceptions) ──
+      # ── Mandatory provenance verification by digest (FIX-03) ──
       - name: Verify provenance attestation
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
         run: |
           set -euo pipefail
-          gh attestation verify "oci://${RELEASE_IMAGE}" \
+          # FIX-03: Verify against immutable digest, not mutable tag
+          gh attestation verify "oci://${REGISTRY}/${IMAGE_NAME}@${RELEASE_DIGEST}" \
             --repo "${{ github.repository }}"
-          echo "Provenance attestation verified for ${RELEASE_IMAGE}"
+          echo "Provenance attestation verified for ${RELEASE_DIGEST}"
 
       # ── Verify draft state and target ──
       - name: Verify draft integrity
@@ -1042,23 +1143,40 @@ jobs:
           VERSION: ${{ needs.validate.outputs.version }}
           SHA: ${{ needs.validate.outputs.sha }}
         run: |
+          # shellcheck disable=SC2153
           set -euo pipefail
-          RELEASE_DATA=$(gh release view "v${VERSION}" --json isDraft,targetCommitish)
-          IS_DRAFT=$(echo "$RELEASE_DATA" | jq -r '.isDraft')
-          TARGET=$(echo "$RELEASE_DATA" | jq -r '.targetCommitish')
+          source scripts/ci/lib-release.sh
 
-          if [ "$IS_DRAFT" != "true" ]; then
-            echo "::error::Release v${VERSION} is not a draft — cannot finalize"
-            exit 1
-          fi
-          if [ "$TARGET" != "$SHA" ]; then
-            echo "::error::Draft targets $TARGET but expected $SHA"
-            exit 1
-          fi
-          echo "Draft integrity verified: v${VERSION} targeting $SHA"
+          RELEASE_STATE=$(classify_github_release_state "$GITHUB_REPOSITORY" "v${VERSION}" "$SHA")
+          echo "Release state: $RELEASE_STATE"
+
+          case "$RELEASE_STATE" in
+            DRAFT_SAME_SHA)
+              echo "Draft integrity verified: v${VERSION} targeting $SHA"
+              echo "NEEDS_PUBLISH=true" >> "$GITHUB_ENV"
+              ;;
+            PUBLISHED_SAME_SHA)
+              # Already published (re-run after publish succeeded but promotion failed)
+              echo "::notice::Release v${VERSION} already published — skipping to promotion"
+              echo "NEEDS_PUBLISH=false" >> "$GITHUB_ENV"
+              ;;
+            DRAFT_DIFFERENT_SHA)
+              echo "::error::Draft targets different commit (expected $SHA)"
+              exit 1
+              ;;
+            PUBLISHED_DIFFERENT_SHA)
+              echo "::error::Published release for different commit"
+              exit 1
+              ;;
+            *)
+              echo "::error::Unexpected release state: $RELEASE_STATE"
+              exit 1
+              ;;
+          esac
 
       # ── Publish the draft release ──
       - name: Publish release
+        if: env.NEEDS_PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.validate.outputs.version }}
@@ -1066,6 +1184,42 @@ jobs:
           set -euo pipefail
           gh release edit "v${VERSION}" --draft=false
           echo "Release v${VERSION} published"
+
+      # ── FIX-01: Downgrade guard before promoting latest ──
+      - name: Downgrade guard
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+        run: |
+          # shellcheck disable=SC2153
+          set -euo pipefail
+          source scripts/ci/lib-release.sh
+
+          GUARD_RESULT=$(check_downgrade_guard "$VERSION" "$REGISTRY" "$IMAGE_NAME")
+          echo "Downgrade guard: $GUARD_RESULT"
+
+          case "$GUARD_RESULT" in
+            ALLOW|NO_CURRENT_LATEST)
+              echo "Promotion allowed"
+              ;;
+            BLOCK_DOWNGRADE)
+              echo "::error::Downgrade blocked: candidate $VERSION is older than current latest"
+              echo "::error::Use a newer version or manually update the latest tag"
+              exit 1
+              ;;
+            INVALID_CANDIDATE)
+              echo "::error::Candidate version is not valid semver: $VERSION"
+              exit 1
+              ;;
+            MALFORMED_LATEST)
+              echo "::error::Current latest tag has malformed or prerelease version — manual intervention required"
+              exit 1
+              ;;
+            *)
+              echo "::error::Unexpected downgrade guard result: $GUARD_RESULT"
+              exit 1
+              ;;
+          esac
 
       # ── Promote latest by digest (OCI-native, no repull) ──
       - name: Promote latest tag

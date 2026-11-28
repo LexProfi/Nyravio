@@ -142,7 +142,10 @@ NYRAVIO_IMAGE="$BASELINE" docker compose -p "$COMPOSE_PROJECT" \
 
 wait_for_ready "$BASE_URL" 120
 
-echo "Baseline started"
+# Verify baseline container identity
+BASELINE_IMAGE_ID=$(docker inspect --format='{{.Id}}' "$BASELINE")
+verify_container_image "$BASELINE_IMAGE_ID" "$COMPOSE_PROJECT" "$TEST_ENV_DIR/.env" "nyravio"
+echo "Baseline started (image verified: ${BASELINE_IMAGE_ID:0:24}...)"
 
 # ── Phase 2: Create data on baseline ──
 echo ""
@@ -166,6 +169,10 @@ TEST_FILE_SHA=$(sha256sum "$TEST_FILE" | awk '{print $1}')
 upload_file "$BASE_URL" "$ACCESS_TOKEN" "$CSRF_TOKEN" "$TEST_FILE"
 SAVED_FILE_ID="$UPLOADED_FILE_ID"
 echo "Uploaded file: $SAVED_FILE_ID (sha256: ${TEST_FILE_SHA:0:16}...)"
+
+# Verify file content on baseline (pre-upgrade reference)
+verify_file_content "$BASE_URL" "$ACCESS_TOKEN" "$SAVED_FILE_ID" "$TEST_FILE_SHA"
+echo "File verified on baseline: $SAVED_FILE_ID content intact"
 
 # Record pre-upgrade migration count
 DB_CONTAINER=$(docker compose -p "$COMPOSE_PROJECT" --env-file "$TEST_ENV_DIR/.env" \
@@ -198,9 +205,14 @@ NYRAVIO_IMAGE="nyravio:verify" docker compose -p "$COMPOSE_PROJECT" \
 wait_for_ready "$BASE_URL" 120
 
 # Verify image identity matches expected target (fail-closed)
-# Use --expected-id if provided, otherwise resolve from nyravio:verify tag
+# --expected-id is mandatory in strict mode — no fallback to mutable tag
 if [ -z "$EXPECTED_IMAGE_ID" ]; then
-    EXPECTED_IMAGE_ID=$(docker image inspect nyravio:verify --format '{{.ID}}')
+    if [ "$STRICT" = "true" ]; then
+        echo "FAIL: --expected-id is required in --strict mode (no mutable tag fallback)"
+        exit 1
+    fi
+    EXPECTED_IMAGE_ID=$(docker inspect --format='{{.Id}}' nyravio:verify)
+    echo "WARN: Using mutable tag nyravio:verify for identity — pass --expected-id for deterministic verification"
 fi
 
 verify_container_image "$EXPECTED_IMAGE_ID" "$COMPOSE_PROJECT" "$TEST_ENV_DIR/.env" "nyravio"

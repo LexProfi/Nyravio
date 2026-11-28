@@ -155,8 +155,8 @@ docker compose stop nyravio
 # Find the database container (fresh ID after potential restart)
 DB_CONTAINER=$(docker compose ps -q db)
 
-# Restore database (fail on errors)
-docker exec -i "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U nyravio -d nyravio < backup.sql
+# Restore database (atomic transaction, fail on errors)
+docker exec -i "$DB_CONTAINER" psql --single-transaction -v ON_ERROR_STOP=1 -U nyravio -d nyravio < backup.sql
 
 # Restore uploads volume (docker cp works on stopped containers)
 APP_CONTAINER=$(docker compose ps -q nyravio)

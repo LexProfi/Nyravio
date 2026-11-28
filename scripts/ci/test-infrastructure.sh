@@ -630,12 +630,17 @@ echo "── actionlint ──"
 if command -v actionlint > /dev/null 2>&1; then
     WORKFLOW_DIR="$REPO_ROOT/.github/workflows"
     if [ -d "$WORKFLOW_DIR" ]; then
-        # Use -ignore to suppress the confirmed actionlint false-positive:
-        # ports[5432] integer key is valid GitHub Actions syntax but
-        # actionlint reports "property access of object must be type of string".
+        # Use -ignore to suppress confirmed actionlint false-positives:
+        # 1. ports[5432] integer key is valid GitHub Actions syntax but
+        #    actionlint reports "property access of object must be type of string".
+        # 2. SC2153 (info-level): shellcheck flags GHA env: vars as "possible
+        #    misspelling" because it cannot see the YAML env: block. These are
+        #    not warnings/errors — just informational messages that actionlint
+        #    surfaces from its embedded shellcheck.
         AL_EXIT=0
         AL_OUTPUT=$(actionlint \
             -ignore 'property access of object must be type of string but got "number"' \
+            -ignore 'SC2153' \
             "$WORKFLOW_DIR"/*.yml 2>&1) || AL_EXIT=$?
 
         if [ "$AL_EXIT" -eq 0 ]; then
@@ -665,6 +670,7 @@ ENDWF
         AL_RC=0
         actionlint \
             -ignore 'property access of object must be type of string but got "number"' \
+            -ignore 'SC2153' \
             "$BROKEN_WF" > /dev/null 2>&1 || AL_RC=$?
         if [ "$AL_RC" -ne 0 ]; then
             pass "actionlint: suppressed FP does not hide real errors (NEW-02)"
@@ -801,10 +807,12 @@ SBOM
     cat > "$dir/release-manifest.json" <<MANIFEST
 {
   "version": "1.0.0",
-  "source_sha": "abc123def456",
-  "registry_digest": "sha256:deadbeef",
+  "source_sha": "abc123def456abc123def456abc123def456abcd",
+  "candidate_image_id": "sha256:abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
+  "registry_digest": "sha256:abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
   "registry_image": "ghcr.io/test/nyravio:1.0.0",
-  "workflow_run_id": "12345"
+  "workflow_run_id": "12345",
+  "run_attempt": "1"
 }
 MANIFEST
     cd "$dir"
@@ -876,8 +884,225 @@ else
     fail "lib-registry.sh: should source without error"
 fi
 
+# 7l. validate-sbom.sh: missing component type field fails
+cat > "$SBOM_TEST_DIR/no-type.cdx.json" <<'SBOM'
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "metadata": {"component": {"name": "test-app"}},
+  "components": [{"name": "dep-a", "version": "2.0"}]
+}
+SBOM
+
+if ! bash "$REPO_ROOT/scripts/ci/validate-sbom.sh" "$SBOM_TEST_DIR/no-type.cdx.json" > /dev/null 2>&1; then
+    pass "validate-sbom.sh: missing component type rejected"
+else
+    fail "validate-sbom.sh: missing component type should be rejected"
+fi
+
+# 7m. validate-release-assets.sh: invalid manifest digest format rejected
+create_valid_assets "$ASSETS_TEST_DIR"
+# Replace manifest with one containing invalid digest (too short)
+cat > "$ASSETS_TEST_DIR/release-manifest.json" <<MANIFEST
+{
+  "version": "1.0.0",
+  "source_sha": "abc123def456abc123def456abc123def456abcd",
+  "candidate_image_id": "sha256:deadbeef",
+  "registry_digest": "sha256:deadbeef",
+  "registry_image": "ghcr.io/test/nyravio:1.0.0",
+  "workflow_run_id": "12345",
+  "run_attempt": "1"
+}
+MANIFEST
+cd "$ASSETS_TEST_DIR"
+sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json > SHA256SUMS
+cd - > /dev/null
+if ! bash "$REPO_ROOT/scripts/ci/validate-release-assets.sh" "$ASSETS_TEST_DIR" > /dev/null 2>&1; then
+    pass "validate-release-assets.sh: invalid manifest digest rejected"
+else
+    fail "validate-release-assets.sh: invalid manifest digest should be rejected"
+fi
+
+# 7n. validate-release-assets.sh: directory in assets rejected
+create_valid_assets "$ASSETS_TEST_DIR"
+mkdir -p "$ASSETS_TEST_DIR/subdir"
+if ! bash "$REPO_ROOT/scripts/ci/validate-release-assets.sh" "$ASSETS_TEST_DIR" > /dev/null 2>&1; then
+    pass "validate-release-assets.sh: subdirectory in assets rejected"
+else
+    fail "validate-release-assets.sh: subdirectory should be rejected"
+fi
+rmdir "$ASSETS_TEST_DIR/subdir" 2>/dev/null || true
+
 # Cleanup test dirs
 rm -rf "$SBOM_TEST_DIR" "$ASSETS_TEST_DIR"
+
+echo ""
+
+# ══════════════════════════════════════════════════
+# 8. lib-release.sh tests
+# ══════════════════════════════════════════════════
+echo "── lib-release.sh ──"
+
+# Source the library for testing
+# shellcheck source=lib-release.sh
+source "$SCRIPT_DIR/lib-release.sh"
+
+# 8a. compare_semver: GT
+if [ "$(compare_semver 2.0.0 1.0.0)" = "GT" ]; then
+    pass "compare_semver: 2.0.0 > 1.0.0"
+else
+    fail "compare_semver: 2.0.0 should be GT 1.0.0"
+fi
+
+# 8b. compare_semver: LT
+if [ "$(compare_semver 1.0.0 2.0.0)" = "LT" ]; then
+    pass "compare_semver: 1.0.0 < 2.0.0"
+else
+    fail "compare_semver: 1.0.0 should be LT 2.0.0"
+fi
+
+# 8c. compare_semver: EQ
+if [ "$(compare_semver 1.0.0 1.0.0)" = "EQ" ]; then
+    pass "compare_semver: 1.0.0 = 1.0.0"
+else
+    fail "compare_semver: 1.0.0 should be EQ 1.0.0"
+fi
+
+# 8d. compare_semver: release > prerelease
+if [ "$(compare_semver 1.0.0 1.0.0-rc.1)" = "GT" ]; then
+    pass "compare_semver: 1.0.0 > 1.0.0-rc.1"
+else
+    fail "compare_semver: 1.0.0 should be GT 1.0.0-rc.1"
+fi
+
+# 8e. compare_semver: prerelease ordering
+if [ "$(compare_semver 1.0.0-rc.2 1.0.0-rc.1)" = "GT" ]; then
+    pass "compare_semver: 1.0.0-rc.2 > 1.0.0-rc.1"
+else
+    fail "compare_semver: 1.0.0-rc.2 should be GT 1.0.0-rc.1"
+fi
+
+# 8f. compare_semver: invalid version → INVALID
+if [ "$(compare_semver v1.0.0 1.0.0)" = "INVALID" ]; then
+    pass "compare_semver: v-prefixed version → INVALID"
+else
+    fail "compare_semver: v-prefixed should be INVALID"
+fi
+
+# 8g. compare_semver: leading zero → INVALID
+if [ "$(compare_semver 01.0.0 1.0.0)" = "INVALID" ]; then
+    pass "compare_semver: leading zero → INVALID"
+else
+    fail "compare_semver: leading zero should be INVALID"
+fi
+
+# 8h. compare_semver: build metadata → INVALID
+if [ "$(compare_semver 1.0.0+build 1.0.0)" = "INVALID" ]; then
+    pass "compare_semver: build metadata → INVALID"
+else
+    fail "compare_semver: build metadata should be INVALID"
+fi
+
+# 8i. compare_semver: empty version → INVALID
+if [ "$(compare_semver "" 1.0.0)" = "INVALID" ]; then
+    pass "compare_semver: empty → INVALID"
+else
+    fail "compare_semver: empty should be INVALID"
+fi
+
+# 8j. compare_semver: downgrade scenario (spec example)
+if [ "$(compare_semver 2.0.5 2.1.0)" = "LT" ]; then
+    pass "compare_semver: 2.0.5 < 2.1.0 (downgrade blocked)"
+else
+    fail "compare_semver: 2.0.5 should be LT 2.1.0"
+fi
+
+# 8k. compare_semver: prerelease leading zero in numeric identifier → INVALID
+if [ "$(compare_semver 1.0.0-beta.01 1.0.0)" = "INVALID" ]; then
+    pass "compare_semver: prerelease leading zero → INVALID"
+else
+    fail "compare_semver: prerelease leading zero should be INVALID"
+fi
+
+# 8l. validate_release_manifest_fields: valid manifest passes
+MANIFEST_TEST_DIR=$(mktemp -d "$TEST_BASE/manifest-XXXXXX")
+cat > "$MANIFEST_TEST_DIR/valid.json" <<MANIFEST
+{
+  "version": "1.0.0",
+  "source_sha": "abc123def456abc123def456abc123def456abcd",
+  "candidate_image_id": "sha256:abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
+  "registry_digest": "sha256:abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
+  "registry_image": "ghcr.io/test/nyravio:1.0.0",
+  "workflow_run_id": "12345",
+  "run_attempt": "1"
+}
+MANIFEST
+if validate_release_manifest_fields "$MANIFEST_TEST_DIR/valid.json" > /dev/null 2>&1; then
+    pass "validate_release_manifest_fields: valid manifest passes"
+else
+    fail "validate_release_manifest_fields: valid manifest should pass"
+fi
+
+# 8m. validate_release_manifest_fields: short digest rejected
+cat > "$MANIFEST_TEST_DIR/bad-digest.json" <<MANIFEST
+{
+  "version": "1.0.0",
+  "source_sha": "abc123def456abc123def456abc123def456abcd",
+  "candidate_image_id": "sha256:deadbeef",
+  "registry_digest": "sha256:abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
+  "registry_image": "ghcr.io/test/nyravio:1.0.0",
+  "workflow_run_id": "12345",
+  "run_attempt": "1"
+}
+MANIFEST
+if ! validate_release_manifest_fields "$MANIFEST_TEST_DIR/bad-digest.json" > /dev/null 2>&1; then
+    pass "validate_release_manifest_fields: short digest rejected"
+else
+    fail "validate_release_manifest_fields: short digest should be rejected"
+fi
+
+# 8n. validate_release_manifest_fields: short source_sha rejected
+cat > "$MANIFEST_TEST_DIR/bad-sha.json" <<MANIFEST
+{
+  "version": "1.0.0",
+  "source_sha": "abc123",
+  "candidate_image_id": "sha256:abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
+  "registry_digest": "sha256:abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
+  "registry_image": "ghcr.io/test/nyravio:1.0.0",
+  "workflow_run_id": "12345",
+  "run_attempt": "1"
+}
+MANIFEST
+if ! validate_release_manifest_fields "$MANIFEST_TEST_DIR/bad-sha.json" > /dev/null 2>&1; then
+    pass "validate_release_manifest_fields: short source_sha rejected"
+else
+    fail "validate_release_manifest_fields: short source_sha should be rejected"
+fi
+
+# 8o. validate_release_manifest_fields: empty registry_digest rejected
+cat > "$MANIFEST_TEST_DIR/empty-digest.json" <<MANIFEST
+{
+  "version": "1.0.0",
+  "source_sha": "abc123def456abc123def456abc123def456abcd",
+  "candidate_image_id": "sha256:abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
+  "registry_digest": "",
+  "registry_image": "ghcr.io/test/nyravio:1.0.0",
+  "workflow_run_id": "12345",
+  "run_attempt": "1"
+}
+MANIFEST
+if ! validate_release_manifest_fields "$MANIFEST_TEST_DIR/empty-digest.json" > /dev/null 2>&1; then
+    pass "validate_release_manifest_fields: empty digest rejected"
+else
+    fail "validate_release_manifest_fields: empty digest should be rejected"
+fi
+
+# 8p. lib-release.sh: sources without error
+if bash -c "source '$REPO_ROOT/scripts/ci/lib-release.sh' && type compare_semver > /dev/null 2>&1"; then
+    pass "lib-release.sh: sources and exports compare_semver"
+else
+    fail "lib-release.sh: should source without error"
+fi
 
 echo ""
 

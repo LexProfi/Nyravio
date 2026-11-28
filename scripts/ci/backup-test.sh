@@ -130,7 +130,11 @@ NYRAVIO_IMAGE="${NYRAVIO_IMAGE:-nyravio:verify}" docker compose -p "$SOURCE_PROJ
     up -d --no-build --wait --wait-timeout 240
 
 wait_for_ready "$SOURCE_URL" 120
-echo "Source instance ready"
+
+# Verify source container uses expected image
+EXPECTED_IMAGE_ID=$(docker inspect --format='{{.Id}}' "${NYRAVIO_IMAGE:-nyravio:verify}")
+verify_container_image "$EXPECTED_IMAGE_ID" "$SOURCE_PROJECT" "$TEST_ENV_DIR/source.env" "nyravio"
+echo "Source instance ready (image verified)"
 
 # ── Phase 2: Create data via API ──
 echo ""
@@ -194,13 +198,13 @@ echo "Stopping source application for consistent backup..."
 docker compose -p "$SOURCE_PROJECT" --env-file "$TEST_ENV_DIR/source.env" \
     stop nyravio
 
-# Verify app is stopped
-if docker compose -p "$SOURCE_PROJECT" --env-file "$TEST_ENV_DIR/source.env" \
-    ps --format json 2>/dev/null | jq -e 'select(.Service == "nyravio" and .State == "running")' > /dev/null 2>&1; then
-    echo "FAIL: Source application still running after stop"
+# Verify app is stopped via docker inspect on the actual container
+SOURCE_STATE=$(docker inspect "$SOURCE_APP" --format '{{.State.Status}}' 2>/dev/null || echo "unknown")
+if [ "$SOURCE_STATE" = "running" ]; then
+    echo "FAIL: Source application still running after stop (state: $SOURCE_STATE)"
     exit 1
 fi
-echo "Source application stopped"
+echo "Source application stopped (state: $SOURCE_STATE)"
 
 docker exec "$DB_CONTAINER" pg_dump -U "$DB_USER" -d "$DB_NAME" --clean --if-exists \
     > "$BACKUP_FILE"
@@ -249,16 +253,20 @@ if [ -z "$RESTORE_DB" ]; then
     exit 1
 fi
 
-# Drop existing data in restore db
+# The backup was created with --clean --if-exists, which includes DROP
+# statements. Dropping the schema explicitly first ensures a clean slate
+# even if the restore target has different tables than the source.
 docker exec "$RESTORE_DB" psql -U "$DB_USER" -d "$DB_NAME" -c \
     "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" > /dev/null 2>&1
 
-# ── Phase 5: Restore with ON_ERROR_STOP ──
+# ── Phase 5: Restore with ON_ERROR_STOP and single transaction ──
 echo ""
 echo "Phase 5: Restoring backup to separate environment..."
 
-docker exec -i "$RESTORE_DB" psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" \
-    < "$BACKUP_FILE" > /dev/null 2>&1
+# --single-transaction ensures the restore is atomic — partial restore is
+# worse than no restore. ON_ERROR_STOP halts on the first SQL error.
+docker exec -i "$RESTORE_DB" psql --single-transaction -v ON_ERROR_STOP=1 \
+    -U "$DB_USER" -d "$DB_NAME" < "$BACKUP_FILE" > /dev/null 2>&1
 
 RESTORED_TABLE_COUNT=$(docker exec "$RESTORE_DB" psql -U "$DB_USER" -d "$DB_NAME" -tAc \
     "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")
@@ -314,6 +322,10 @@ docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
     start nyravio
 
 wait_for_ready "$RESTORE_URL" 120
+
+# Verify restore container uses expected image
+verify_container_image "$EXPECTED_IMAGE_ID" "$RESTORE_PROJECT" "$TEST_ENV_DIR/restore.env" "nyravio"
+echo "Restore instance image verified"
 
 # Re-authenticate against restored instance
 api_login "$RESTORE_URL" "$TEST_EMAIL" "$TEST_PASSWORD"
