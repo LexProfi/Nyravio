@@ -21,6 +21,7 @@ on:
 # Top-level: read-only. Write permissions granted only on jobs that need them.
 permissions:
   contents: read
+  checks: read
 
 concurrency:
   group: release
@@ -91,6 +92,22 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
           echo "Release v$INPUT_VERSION from $SHA (prerelease=$IS_PRERELEASE)"
+
+      # ── SEC-04: Verify CI quality gate passed for target commit ──
+      - name: Verify CI passed for target commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ steps.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+          CONCLUSION=$(gh api "repos/${{ github.repository }}/commits/${SHA}/check-runs" \
+            --jq '[.check_runs[] | select(.name == "Quality Gate")] | .[0].conclusion // "not_found"')
+          if [ "$CONCLUSION" != "success" ]; then
+            echo "::error::Quality Gate check has not passed for commit $SHA (status: $CONCLUSION)"
+            echo "::error::Ensure CI has completed successfully before releasing"
+            exit 1
+          fi
+          echo "Quality Gate passed for $SHA"
 
   # ═══════════════════════════════════════════════════════════════════
   # 2. Full Release Gate — at least as strong as CI
@@ -283,11 +300,80 @@ jobs:
         run: docker compose down --volumes --remove-orphans --timeout 30 2>/dev/null || true
 
   # ═══════════════════════════════════════════════════════════════════
+  # 3b. Release integration tests (backup, upgrade, infrastructure)
+  #
+  # Runs against the candidate image to verify operational safety:
+  # backup/restore cycle, upgrade from previous stable, infra scripts.
+  # ═══════════════════════════════════════════════════════════════════
+  release-integration:
+    name: Release integration tests
+    needs: [validate, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-image
+          path: /tmp
+
+      - name: Load and verify candidate image
+        env:
+          EXPECTED_ID: ${{ needs.build.outputs.image_id }}
+        run: |
+          set -euo pipefail
+          docker load < /tmp/nyravio-image.tar.gz
+          LOADED_ID=$(docker inspect --format='{{.Id}}' nyravio:verify)
+          if [ "$LOADED_ID" != "$EXPECTED_ID" ]; then
+            echo "::error::Image identity mismatch: loaded=$LOADED_ID expected=$EXPECTED_ID"
+            exit 1
+          fi
+          echo "Candidate image verified: $LOADED_ID"
+
+      - name: Infrastructure regression tests
+        run: bash scripts/ci/test-infrastructure.sh --quick
+
+      - name: Backup and recovery test
+        run: |
+          set -euo pipefail
+          NYRAVIO_IMAGE=nyravio:verify bash scripts/ci/backup-test.sh --strict
+
+      - name: Upgrade test (conditional)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Find the latest published stable release to use as baseline
+          BASELINE_TAG=$(gh release list --exclude-drafts --exclude-pre-releases \
+            --limit 1 --json tagName -q '.[0].tagName // empty' 2>/dev/null || true)
+
+          if [ -z "$BASELINE_TAG" ]; then
+            echo "SKIP: No previous stable release found — upgrade test not applicable"
+            exit 0
+          fi
+
+          BASELINE_IMAGE="${{ env.REGISTRY }}/${{ needs.validate.outputs.image_name }}:${BASELINE_TAG#v}"
+          echo "Upgrade baseline: $BASELINE_IMAGE"
+
+          # Pull baseline image (may fail if GHCR not accessible)
+          if ! docker pull "$BASELINE_IMAGE" 2>/dev/null; then
+            echo "SKIP: Could not pull baseline image $BASELINE_IMAGE"
+            exit 0
+          fi
+
+          NYRAVIO_IMAGE=nyravio:verify bash scripts/ci/upgrade-test.sh "$BASELINE_IMAGE" --strict
+
+  # ═══════════════════════════════════════════════════════════════════
   # 4. Generate SBOMs (backend + frontend + container)
   # ═══════════════════════════════════════════════════════════════════
   sbom:
     name: Generate SBOMs
-    needs: [validate, test, build]
+    needs: [validate, test, build, release-integration]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -404,7 +490,7 @@ jobs:
   publish:
     name: Publish release
     if: ${{ !inputs.dry_run }}
-    needs: [validate, test, build, sbom]
+    needs: [validate, test, build, release-integration, sbom]
     environment: release
     permissions:
       contents: write
@@ -453,6 +539,51 @@ jobs:
           fi
           echo "Image identity verified: $LOADED_ID"
 
+      # ── Download and verify release SBOMs (DEF-01: before publication) ──
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-sbom
+          path: release-artifacts
+
+      - name: Verify release artifacts integrity
+        working-directory: release-artifacts
+        run: |
+          set -euo pipefail
+
+          # Verify all expected files present
+          REQUIRED_FILES="backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json SHA256SUMS"
+          for f in $REQUIRED_FILES; do
+            if [ ! -f "$f" ]; then
+              echo "::error::Missing release artifact: $f"
+              exit 1
+            fi
+          done
+
+          # Validate SBOM structure: bomFormat, specVersion, components, metadata.component
+          for f in ./*.cdx.json; do
+            if ! jq -e '.bomFormat' "$f" > /dev/null 2>&1; then
+              echo "::error::Invalid SBOM (missing bomFormat): $f"
+              exit 1
+            fi
+            if ! jq -e '.specVersion' "$f" > /dev/null 2>&1; then
+              echo "::error::Invalid SBOM (missing specVersion): $f"
+              exit 1
+            fi
+            if ! jq -e '.components' "$f" > /dev/null 2>&1; then
+              echo "::error::Invalid SBOM (missing components): $f"
+              exit 1
+            fi
+            if ! jq -e '.metadata.component' "$f" > /dev/null 2>&1; then
+              echo "::error::Invalid SBOM (missing metadata.component): $f"
+              exit 1
+            fi
+            echo "Validated: $(basename "$f") ($(jq -r '.bomFormat' "$f") $(jq -r '.specVersion' "$f"))"
+          done
+
+          # Verify checksums created by sbom job
+          sha256sum -c SHA256SUMS
+          echo "All release artifacts verified against pre-publication checksums"
+
       # ── Authenticate BEFORE registry check (DEF-02: fail-closed) ──
       - name: Log in to GHCR
         uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3
@@ -463,6 +594,7 @@ jobs:
 
       # ── Registry immutability check (fail-closed on any ambiguity) ──
       - name: Registry immutability check
+        id: immutability
         env:
           VERSION: ${{ needs.validate.outputs.version }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
@@ -481,6 +613,9 @@ jobs:
             EXISTING_ID=$(docker inspect --format='{{.Id}}' "$FULL_REF")
             if [ "$EXISTING_ID" = "$EXPECTED_ID" ]; then
               echo "Existing image matches verified image — idempotent continuation"
+              echo "already_published=true" >> "$GITHUB_OUTPUT"
+              EXISTING_DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$FULL_REF" | cut -d@ -f2)
+              echo "existing_digest=${EXISTING_DIGEST}" >> "$GITHUB_OUTPUT"
             else
               echo "::error::Registry tag $FULL_REF exists with different content"
               echo "::error::Existing: $EXISTING_ID, Expected: $EXPECTED_ID"
@@ -495,6 +630,7 @@ jobs:
               exit 1
             elif echo "$ERR_MSG" | grep -qiE 'no such manifest|not found|manifest unknown|name unknown'; then
               echo "Registry tag available: $FULL_REF"
+              echo "already_published=false" >> "$GITHUB_OUTPUT"
             else
               # Ambiguous error — fail closed
               echo "::error::Registry check returned ambiguous error (fail-closed)"
@@ -504,9 +640,10 @@ jobs:
             fi
           fi
 
-      # ── Push verified image ──
+      # ── Push verified image (skip if identical image already published) ──
       - name: Push versioned image
         id: push
+        if: steps.immutability.outputs.already_published != 'true'
         env:
           VERSION: ${{ needs.validate.outputs.version }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
@@ -522,8 +659,17 @@ jobs:
           echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
           echo "Published ${FULL_REF} (${DIGEST})"
 
+      # ── Record existing digest when already published (DEF-02) ──
+      - name: Record existing digest
+        id: existing
+        if: steps.immutability.outputs.already_published == 'true'
+        run: |
+          echo "digest=${{ steps.immutability.outputs.existing_digest }}" >> "$GITHUB_OUTPUT"
+          echo "Using existing digest: ${{ steps.immutability.outputs.existing_digest }}"
+
       # ── Verify published digest independently ──
       - name: Verify published artifact
+        if: steps.immutability.outputs.already_published != 'true'
         env:
           VERSION: ${{ needs.validate.outputs.version }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
@@ -544,44 +690,12 @@ jobs:
 
       # ── Provenance attestation ──
       - name: Attest build provenance
-        if: steps.push.outputs.digest != ''
+        if: steps.push.outputs.digest != '' && steps.immutability.outputs.already_published != 'true'
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-name: ${{ env.REGISTRY }}/${{ needs.validate.outputs.image_name }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
-
-      # ── Download and verify release SBOMs ──
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: release-sbom
-          path: release-artifacts
-
-      - name: Verify release artifacts integrity
-        working-directory: release-artifacts
-        run: |
-          set -euo pipefail
-
-          # Verify all expected files present (SBOMs + checksums from sbom job)
-          REQUIRED_FILES="backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json SHA256SUMS"
-          for f in $REQUIRED_FILES; do
-            if [ ! -f "$f" ]; then
-              echo "::error::Missing release artifact: $f"
-              exit 1
-            fi
-          done
-
-          # Verify SBOM format
-          for f in ./*.cdx.json; do
-            if ! jq -e '.bomFormat' "$f" > /dev/null 2>&1; then
-              echo "::error::Invalid SBOM format: $f"
-              exit 1
-            fi
-          done
-
-          # Verify checksums created by sbom job (not recreated here — DEF-01)
-          sha256sum -c SHA256SUMS
-          echo "All release artifacts verified against pre-publication checksums"
 
       # ── Create draft GitHub Release ──
       - name: Create draft release
@@ -590,7 +704,7 @@ jobs:
           VERSION: ${{ needs.validate.outputs.version }}
           SHA: ${{ needs.validate.outputs.sha }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
-          DIGEST: ${{ steps.push.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest || steps.existing.outputs.digest }}
           IS_PRERELEASE: ${{ needs.validate.outputs.is_prerelease }}
         run: |
           set -euo pipefail
@@ -599,6 +713,11 @@ jobs:
           if gh release view "v${VERSION}" >/dev/null 2>&1; then
             EXISTING_DRAFT=$(gh release view "v${VERSION}" --json isDraft -q '.isDraft')
             if [ "$EXISTING_DRAFT" = "true" ]; then
+              EXISTING_SHA=$(gh release view "v${VERSION}" --json targetCommitish -q '.targetCommitish')
+              if [ "$EXISTING_SHA" != "$SHA" ]; then
+                echo "::error::Draft release v${VERSION} targets different commit: $EXISTING_SHA (expected $SHA)"
+                exit 1
+              fi
               echo "Draft release v${VERSION} already exists — idempotent continuation"
             else
               echo "::error::Published (non-draft) GitHub Release v${VERSION} already exists"

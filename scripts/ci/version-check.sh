@@ -161,8 +161,12 @@ if [ "$MODE" = "--release" ]; then
         else
             pass "package-lock.json root version ($LOCKFILE_VER) matches package.json"
         fi
-        if [ -n "$LOCKFILE_PKG_VER" ] && [ -n "${FRONTEND_VER:-}" ] && [ "$LOCKFILE_PKG_VER" != "$FRONTEND_VER" ]; then
+        if [ -z "$LOCKFILE_PKG_VER" ]; then
+            fail "Missing packages[\"\"].version in frontend/package-lock.json (mandatory version source)"
+        elif [ -n "${FRONTEND_VER:-}" ] && [ "$LOCKFILE_PKG_VER" != "$FRONTEND_VER" ]; then
             fail "package-lock.json packages[\"\"].version ($LOCKFILE_PKG_VER) differs from package.json ($FRONTEND_VER)"
+        else
+            pass "package-lock.json packages[\"\"].version ($LOCKFILE_PKG_VER) consistent"
         fi
     fi
 fi

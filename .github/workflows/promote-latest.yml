@@ -9,6 +9,7 @@ on:
     types: [published]
 
 permissions:
+  contents: read
   packages: write
 
 # REG-02: Serialized promotion — prevent concurrent latest tag updates
@@ -33,6 +34,47 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # ── Activation guard (independent of release environment) ──
+      - name: Verify release activation
+        env:
+          RELEASE_ENABLED: ${{ vars.NYRAVIO_RELEASE_ENABLED }}
+        run: |
+          if [ "$RELEASE_ENABLED" != "true" ]; then
+            echo "::error::Release promotion is disabled."
+            echo "::error::Set repository variable NYRAVIO_RELEASE_ENABLED=true to enable."
+            exit 1
+          fi
+
+      # ── Verify release assets before promotion (DEF-03) ──
+      - name: Verify release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.event.release.tag_name }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          # Download release assets to verify completeness and integrity
+          WORK_DIR=$(mktemp -d)
+          gh release download "$TAG_NAME" --dir "$WORK_DIR" \
+            --pattern "*.cdx.json" --pattern "SHA256SUMS"
+
+          # Verify expected files
+          REQUIRED_FILES="backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json SHA256SUMS"
+          for f in $REQUIRED_FILES; do
+            if [ ! -f "$WORK_DIR/$f" ]; then
+              echo "::error::Release $TAG_NAME missing expected asset: $f"
+              rm -rf "$WORK_DIR"
+              exit 1
+            fi
+          done
+
+          # Verify checksums
+          cd "$WORK_DIR"
+          sha256sum -c SHA256SUMS
+          echo "Release assets verified: all SBOMs present with valid checksums"
+          rm -rf "$WORK_DIR"
+
       - name: Promote versioned image to latest
         env:
           TAG_NAME: ${{ github.event.release.tag_name }}
@@ -45,8 +87,17 @@ jobs:
 
           echo "Promoting $VERSIONED_REF → $LATEST_REF"
 
-          # Pull the versioned image
+          # Pull the versioned image and verify OCI version label
           docker pull "$VERSIONED_REF"
+
+          IMAGE_VER=$(docker inspect \
+            --format='{{index .Config.Labels "org.opencontainers.image.version"}}' \
+            "$VERSIONED_REF")
+          if [ "$IMAGE_VER" != "$VERSION" ]; then
+            echo "::error::Image version label ($IMAGE_VER) does not match release version ($VERSION)"
+            exit 1
+          fi
+          echo "Image version label verified: $IMAGE_VER"
 
           # Downgrade guard: do not overwrite latest with an older version
           # Fail-closed: distinguish auth/network errors from genuine 404
@@ -63,12 +114,16 @@ jobs:
               echo "::error::Latest image exists but has no version label — cannot verify downgrade safety (fail-closed)"
               exit 1
             fi
-            if [ "$CURRENT_VER" != "dev" ]; then
-              HIGHER=$(printf '%s\n%s' "$CURRENT_VER" "$VERSION" | sort -V | tail -1)
-              if [ "$HIGHER" = "$CURRENT_VER" ] && [ "$VERSION" != "$CURRENT_VER" ]; then
-                echo "::warning::Skipping latest promotion: $VERSION < current latest $CURRENT_VER"
-                exit 0
-              fi
+            # Validate current version is valid semver (reject dev, malformed — fail-closed)
+            SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
+            if ! [[ "$CURRENT_VER" =~ $SEMVER_RE ]]; then
+              echo "::error::Current latest version ($CURRENT_VER) is not valid semver — cannot verify downgrade safety (fail-closed)"
+              exit 1
+            fi
+            HIGHER=$(printf '%s\n%s' "$CURRENT_VER" "$VERSION" | sort -V | tail -1)
+            if [ "$HIGHER" = "$CURRENT_VER" ] && [ "$VERSION" != "$CURRENT_VER" ]; then
+              echo "::warning::Skipping latest promotion: $VERSION < current latest $CURRENT_VER"
+              exit 0
             fi
           else
             LATEST_ERR=$(cat /tmp/latest-err.txt 2>/dev/null || true)

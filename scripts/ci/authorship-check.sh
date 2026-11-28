@@ -51,7 +51,9 @@ FORBIDDEN_PATTERNS=(
     'gpt-4 <'
 )
 
-# Authorized infrastructure bots (exempt from checks)
+# Authorized infrastructure bots (documented reference — not used for bypass;
+# bots pass naturally because their identities don't match forbidden patterns)
+# shellcheck disable=SC2034
 AUTHORIZED_BOTS=(
     'dependabot[bot]'
     'github-actions[bot]'
@@ -97,14 +99,8 @@ check_value() {
     local value_lower
     value_lower=$(echo "$value" | tr '[:upper:]' '[:lower:]')
 
-    # Check authorized bots first
-    for bot in "${AUTHORIZED_BOTS[@]}"; do
-        if [[ "$value_lower" == *"$bot"* ]]; then
-            return 0
-        fi
-    done
-
-    # Check forbidden patterns (case-insensitive)
+    # Check forbidden patterns FIRST — no bypass possible.
+    # A bot name in the same value does not exempt it from forbidden checks.
     for pattern in "${FORBIDDEN_PATTERNS[@]}"; do
         if [[ "$value_lower" == *"$pattern"* ]]; then
             echo "FAIL: Commit $sha has forbidden $field:"
@@ -112,6 +108,9 @@ check_value() {
             return 1
         fi
     done
+
+    # No forbidden match — value passes (authorized bots pass naturally
+    # because their identities don't match any forbidden pattern)
     return 0
 }
 

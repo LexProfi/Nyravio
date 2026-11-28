@@ -75,8 +75,18 @@ fi
 cleanup() {
     echo "Cleaning up backup test environments..."
     cd "$REPO_ROOT"
-    docker compose -p "$SOURCE_PROJECT" down --volumes --remove-orphans --timeout 30 2>/dev/null || true
-    docker compose -p "$RESTORE_PROJECT" down --volumes --remove-orphans --timeout 30 2>/dev/null || true
+    if [ -f "$TEST_ENV_DIR/source.env" ]; then
+        docker compose -p "$SOURCE_PROJECT" --env-file "$TEST_ENV_DIR/source.env" \
+            down --volumes --remove-orphans --timeout 30 2>/dev/null || true
+    else
+        docker compose -p "$SOURCE_PROJECT" down --volumes --remove-orphans --timeout 30 2>/dev/null || true
+    fi
+    if [ -f "$TEST_ENV_DIR/restore.env" ]; then
+        docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
+            down --volumes --remove-orphans --timeout 30 2>/dev/null || true
+    else
+        docker compose -p "$RESTORE_PROJECT" down --volumes --remove-orphans --timeout 30 2>/dev/null || true
+    fi
     rm -rf "$TEST_ENV_DIR"
 }
 trap cleanup EXIT
@@ -115,8 +125,9 @@ RESTORE_URL="http://127.0.0.1:${RESTORE_PORT}"
 # ── Phase 1: Start source instance ──
 echo "Phase 1: Starting source instance (port $SOURCE_PORT)..."
 cd "$REPO_ROOT"
-docker compose -p "$SOURCE_PROJECT" --env-file "$TEST_ENV_DIR/source.env" \
-    up -d --build --wait --wait-timeout 240
+NYRAVIO_IMAGE="${NYRAVIO_IMAGE:-nyravio:verify}" docker compose -p "$SOURCE_PROJECT" \
+    --env-file "$TEST_ENV_DIR/source.env" \
+    up -d --no-build --wait --wait-timeout 240
 
 wait_for_ready "$SOURCE_URL" 120
 echo "Source instance ready"
@@ -134,6 +145,14 @@ echo "Created thread: $SAVED_THREAD_ID (title: $THREAD_TITLE)"
 
 verify_thread "$SOURCE_URL" "$ACCESS_TOKEN" "$SAVED_THREAD_ID" "$THREAD_TITLE"
 echo "Data verified on source"
+
+# Upload test file for file-level backup verification
+TEST_FILE="$TEST_ENV_DIR/test-upload.txt"
+echo "backup-test-content-$(date +%s)" > "$TEST_FILE"
+TEST_FILE_SHA=$(sha256sum "$TEST_FILE" | awk '{print $1}')
+upload_file "$SOURCE_URL" "$ACCESS_TOKEN" "$CSRF_TOKEN" "$TEST_FILE"
+SAVED_FILE_ID="$UPLOADED_FILE_ID"
+echo "Uploaded file: $SAVED_FILE_ID (sha256: ${TEST_FILE_SHA:0:16}...)"
 
 # ── Phase 3: Backup ──
 echo ""
@@ -154,6 +173,10 @@ TABLE_COUNT=$(docker exec "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -tAc 
     "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")
 echo "Source database: $TABLE_COUNT tables"
 
+check_migration_count "$DB_CONTAINER" "$DB_USER" "$DB_NAME"
+SOURCE_MIGRATION_COUNT="$MIGRATION_COUNT"
+echo "Source migrations: $SOURCE_MIGRATION_COUNT"
+
 docker exec "$DB_CONTAINER" pg_dump -U "$DB_USER" -d "$DB_NAME" --clean --if-exists \
     > "$BACKUP_FILE"
 
@@ -164,14 +187,27 @@ if [ "$BACKUP_SIZE" -lt 100 ]; then
 fi
 echo "Backup created: $BACKUP_SIZE bytes"
 
+# Backup uploads volume for file-level verification
+SOURCE_APP=$(docker compose -p "$SOURCE_PROJECT" --env-file "$TEST_ENV_DIR/source.env" \
+    ps -q nyravio 2>/dev/null || true)
+if [ -n "$SOURCE_APP" ]; then
+    docker cp "$SOURCE_APP:/app/data/uploads" "$TEST_ENV_DIR/uploads-backup" 2>/dev/null || true
+    echo "Uploads volume backed up"
+fi
+
 # ── Phase 4: Start separate restore environment ──
 echo ""
 echo "Phase 4: Starting restore environment (port $RESTORE_PORT)..."
 
-docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
-    up -d --build --wait --wait-timeout 240
+NYRAVIO_IMAGE="${NYRAVIO_IMAGE:-nyravio:verify}" docker compose -p "$RESTORE_PROJECT" \
+    --env-file "$TEST_ENV_DIR/restore.env" \
+    up -d --no-build --wait --wait-timeout 240
 
 wait_for_ready "$RESTORE_URL" 120
+
+# Capture restore app container ID before stopping (docker cp needs it)
+RESTORE_APP=$(docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
+    ps -q nyravio 2>/dev/null || true)
 
 # Stop application before restore (keep db running)
 docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
@@ -208,6 +244,21 @@ if [ "$RESTORED_TABLE_COUNT" -ne "$TABLE_COUNT" ]; then
 fi
 echo "Database restored: $RESTORED_TABLE_COUNT tables (matches source)"
 
+# Verify migration count matches source
+check_migration_count "$RESTORE_DB" "$DB_USER" "$DB_NAME"
+RESTORE_MIGRATION_COUNT="$MIGRATION_COUNT"
+if [ "$RESTORE_MIGRATION_COUNT" != "$SOURCE_MIGRATION_COUNT" ]; then
+    echo "FAIL: Migration count mismatch: source=$SOURCE_MIGRATION_COUNT restored=$RESTORE_MIGRATION_COUNT"
+    exit 1
+fi
+echo "Migrations preserved: $RESTORE_MIGRATION_COUNT (matches source)"
+
+# Restore uploads volume (docker cp works on stopped containers)
+if [ -n "${RESTORE_APP:-}" ] && [ -d "$TEST_ENV_DIR/uploads-backup" ]; then
+    docker cp "$TEST_ENV_DIR/uploads-backup/." "$RESTORE_APP:/app/data/uploads/" 2>/dev/null || true
+    echo "Uploads volume restored"
+fi
+
 # ── Phase 6: Verify application on restored data ──
 echo ""
 echo "Phase 6: Verifying application on restored data..."
@@ -224,6 +275,10 @@ api_login "$RESTORE_URL" "$TEST_EMAIL" "$TEST_PASSWORD"
 verify_thread "$RESTORE_URL" "$ACCESS_TOKEN" "$SAVED_THREAD_ID" "$THREAD_TITLE"
 echo "Data verified after restore: thread $SAVED_THREAD_ID intact"
 
+# Verify uploaded file content survived backup/restore
+verify_file_content "$RESTORE_URL" "$ACCESS_TOKEN" "$SAVED_FILE_ID" "$TEST_FILE_SHA"
+echo "File verified after restore: $SAVED_FILE_ID content intact"
+
 # Verify liveness
 if ! curl -sf "${RESTORE_URL}/health/live" > /dev/null 2>&1; then
     echo "FAIL: Liveness probe failed on restored instance"
@@ -234,7 +289,9 @@ echo ""
 echo "═══════════════════════════════════════════════"
 echo " Backup & Recovery test: PASSED"
 echo " Tables: $TABLE_COUNT → 0 → $RESTORED_TABLE_COUNT"
+echo " Migrations: $SOURCE_MIGRATION_COUNT preserved"
 echo " Data: thread $SAVED_THREAD_ID preserved"
+echo " File: $SAVED_FILE_ID content verified"
 echo " Backup size: $BACKUP_SIZE bytes"
 echo " Restore target: separate environment (port $RESTORE_PORT)"
 echo "═══════════════════════════════════════════════"

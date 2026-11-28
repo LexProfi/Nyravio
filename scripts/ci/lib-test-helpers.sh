@@ -17,7 +17,8 @@
 # Source this file from upgrade-test.sh, backup-test.sh, and smoke-test.sh.
 #
 # Provides reusable functions for API operations:
-#   wait_for_ready, run_setup, api_login, create_thread, verify_thread
+#   wait_for_ready, run_setup, api_login, create_thread, verify_thread,
+#   upload_file, verify_file_content, check_migration_count
 #
 # Conventions:
 #   - All functions return 0 on success, 1 on failure.
@@ -157,4 +158,86 @@ verify_thread() {
         echo "FAIL: Thread $thread_id with title '$expected_title' not found in listing"
         return 1
     fi
+}
+
+# Upload a file via API.
+# Usage: upload_file BASE_URL ACCESS_TOKEN CSRF_TOKEN FILE_PATH
+# Sets: UPLOADED_FILE_ID
+# shellcheck disable=SC2034
+UPLOADED_FILE_ID=""
+upload_file() {
+    local base_url="$1" token="$2" csrf="$3" filepath="$4"
+
+    local resp http_code body
+    resp=$(curl -sS -w '\n%{http_code}' \
+        -H "Authorization: Bearer $token" \
+        -H "X-CSRF-Token: $csrf" \
+        -F "file=@$filepath" \
+        "${base_url}/api/files")
+    http_code=$(echo "$resp" | tail -1)
+    body=$(echo "$resp" | sed '$d')
+
+    if [ "$http_code" != "201" ]; then
+        echo "FAIL: File upload returned HTTP $http_code"
+        echo "  Response: $body"
+        return 1
+    fi
+
+    # shellcheck disable=SC2034
+    UPLOADED_FILE_ID=$(echo "$body" | jq -r '.id')
+    if [ -z "$UPLOADED_FILE_ID" ] || [ "$UPLOADED_FILE_ID" = "null" ]; then
+        echo "FAIL: No file ID in upload response"
+        return 1
+    fi
+    return 0
+}
+
+# Verify file content matches expected SHA-256 checksum.
+# Usage: verify_file_content BASE_URL ACCESS_TOKEN FILE_ID EXPECTED_SHA256
+verify_file_content() {
+    local base_url="$1" token="$2" file_id="$3" expected_sha="$4"
+    local tmpfile
+    tmpfile=$(mktemp)
+
+    local http_code
+    http_code=$(curl -sS -w '%{http_code}' -o "$tmpfile" \
+        -H "Authorization: Bearer $token" \
+        "${base_url}/api/files/${file_id}/content")
+
+    if [ "$http_code" != "200" ]; then
+        echo "FAIL: File download returned HTTP $http_code"
+        rm -f "$tmpfile"
+        return 1
+    fi
+
+    local actual_sha
+    actual_sha=$(sha256sum "$tmpfile" | awk '{print $1}')
+    rm -f "$tmpfile"
+
+    if [ "$actual_sha" != "$expected_sha" ]; then
+        echo "FAIL: File $file_id content checksum mismatch"
+        echo "  Expected: $expected_sha"
+        echo "  Actual:   $actual_sha"
+        return 1
+    fi
+    return 0
+}
+
+# Check Flyway migration count.
+# Usage: check_migration_count DB_CONTAINER DB_USER DB_NAME
+# Sets: MIGRATION_COUNT
+# shellcheck disable=SC2034
+MIGRATION_COUNT=""
+check_migration_count() {
+    local container="$1" user="$2" db="$3"
+
+    # shellcheck disable=SC2034
+    MIGRATION_COUNT=$(docker exec "$container" psql -U "$user" -d "$db" -tAc \
+        "SELECT count(*) FROM flyway_schema_history WHERE success = true;" 2>/dev/null)
+
+    if [ -z "$MIGRATION_COUNT" ] || [ "$MIGRATION_COUNT" = "0" ]; then
+        echo "FAIL: No successful Flyway migrations found"
+        return 1
+    fi
+    return 0
 }

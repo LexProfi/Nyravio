@@ -47,7 +47,15 @@ RUN ./gradlew dependencies --no-daemon 2>&1 || \
 
 COPY backend/src/ src/
 
-RUN ./gradlew bootJar --no-daemon -x test
+# Pass release version to Gradle when building a versioned release image.
+# In dev mode (NYRAVIO_VERSION=dev), Gradle uses build.gradle.kts default (0.0.1-SNAPSHOT).
+# CLI -Pversion overrides the project version natively — no build.gradle.kts change needed.
+ARG NYRAVIO_VERSION=dev
+RUN if [ "$NYRAVIO_VERSION" != "dev" ]; then \
+      ./gradlew bootJar --no-daemon -x test -Pversion="$NYRAVIO_VERSION"; \
+    else \
+      ./gradlew bootJar --no-daemon -x test; \
+    fi
 
 # ---------------------------------------------------------------------------
 # Stage 3: Production runtime

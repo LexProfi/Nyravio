@@ -76,7 +76,12 @@ fi
 cleanup() {
     echo "Cleaning up upgrade test environment..."
     cd "$REPO_ROOT"
-    docker compose -p "$COMPOSE_PROJECT" down --volumes --remove-orphans --timeout 30 2>/dev/null || true
+    if [ -f "$TEST_ENV_DIR/.env" ]; then
+        docker compose -p "$COMPOSE_PROJECT" --env-file "$TEST_ENV_DIR/.env" \
+            down --volumes --remove-orphans --timeout 30 2>/dev/null || true
+    else
+        docker compose -p "$COMPOSE_PROJECT" down --volumes --remove-orphans --timeout 30 2>/dev/null || true
+    fi
     rm -rf "$TEST_ENV_DIR"
 }
 trap cleanup EXIT
@@ -148,6 +153,25 @@ echo "Created thread: $SAVED_THREAD_ID (title: $THREAD_TITLE)"
 verify_thread "$BASE_URL" "$ACCESS_TOKEN" "$SAVED_THREAD_ID" "$THREAD_TITLE"
 echo "Data verified on baseline"
 
+# Upload test file for file-level upgrade verification
+TEST_FILE="$TEST_ENV_DIR/test-upload.txt"
+echo "upgrade-test-content-$(date +%s)" > "$TEST_FILE"
+TEST_FILE_SHA=$(sha256sum "$TEST_FILE" | awk '{print $1}')
+upload_file "$BASE_URL" "$ACCESS_TOKEN" "$CSRF_TOKEN" "$TEST_FILE"
+SAVED_FILE_ID="$UPLOADED_FILE_ID"
+echo "Uploaded file: $SAVED_FILE_ID (sha256: ${TEST_FILE_SHA:0:16}...)"
+
+# Record pre-upgrade migration count
+DB_CONTAINER=$(docker compose -p "$COMPOSE_PROJECT" --env-file "$TEST_ENV_DIR/.env" \
+    ps -q db 2>/dev/null || true)
+if [ -z "$DB_CONTAINER" ]; then
+    echo "FAIL: Could not find database container"
+    exit 1
+fi
+check_migration_count "$DB_CONTAINER" "nyravio" "nyravio"
+PRE_UPGRADE_MIGRATIONS="$MIGRATION_COUNT"
+echo "Pre-upgrade migrations: $PRE_UPGRADE_MIGRATIONS"
+
 # ── Phase 3: Stop baseline application ──
 echo ""
 echo "Phase 3: Stopping baseline application..."
@@ -171,6 +195,23 @@ RUNNING_IMAGE=$(docker compose -p "$COMPOSE_PROJECT" \
     | jq -r 'select(.Service == "nyravio") | .Image' 2>/dev/null || true)
 echo "Running image: ${RUNNING_IMAGE:-unknown}"
 
+# Verify image identity matches expected target
+EXPECTED_IMAGE_ID=$(docker image inspect nyravio:verify --format '{{.ID}}' 2>/dev/null || true)
+if [ -n "$EXPECTED_IMAGE_ID" ]; then
+    RUNNING_CONTAINER=$(docker compose -p "$COMPOSE_PROJECT" --env-file "$TEST_ENV_DIR/.env" \
+        ps -q nyravio 2>/dev/null || true)
+    if [ -n "$RUNNING_CONTAINER" ]; then
+        ACTUAL_IMAGE_ID=$(docker inspect "$RUNNING_CONTAINER" --format '{{.Image}}' 2>/dev/null || true)
+        if [ "$ACTUAL_IMAGE_ID" != "$EXPECTED_IMAGE_ID" ]; then
+            echo "FAIL: Upgraded container image ID mismatch"
+            echo "  Expected: $EXPECTED_IMAGE_ID"
+            echo "  Actual:   $ACTUAL_IMAGE_ID"
+            exit 1
+        fi
+        echo "Image identity verified: ${EXPECTED_IMAGE_ID:0:24}..."
+    fi
+fi
+
 echo "Upgraded version started"
 
 # ── Phase 5: Verify data persistence ──
@@ -184,6 +225,23 @@ api_login "$BASE_URL" "$TEST_EMAIL" "$TEST_PASSWORD"
 verify_thread "$BASE_URL" "$ACCESS_TOKEN" "$SAVED_THREAD_ID" "$THREAD_TITLE"
 echo "Data persistence verified: thread $SAVED_THREAD_ID intact"
 
+# Verify uploaded file content survived upgrade
+verify_file_content "$BASE_URL" "$ACCESS_TOKEN" "$SAVED_FILE_ID" "$TEST_FILE_SHA"
+echo "File verified after upgrade: $SAVED_FILE_ID content intact"
+
+# Verify migration count (should be >= pre-upgrade; new migrations may apply)
+DB_CONTAINER=$(docker compose -p "$COMPOSE_PROJECT" --env-file "$TEST_ENV_DIR/.env" \
+    ps -q db 2>/dev/null || true)
+if [ -n "$DB_CONTAINER" ]; then
+    check_migration_count "$DB_CONTAINER" "nyravio" "nyravio"
+    POST_UPGRADE_MIGRATIONS="$MIGRATION_COUNT"
+    if [ "$POST_UPGRADE_MIGRATIONS" -lt "$PRE_UPGRADE_MIGRATIONS" ]; then
+        echo "FAIL: Migration count decreased: pre=$PRE_UPGRADE_MIGRATIONS post=$POST_UPGRADE_MIGRATIONS"
+        exit 1
+    fi
+    echo "Post-upgrade migrations: $POST_UPGRADE_MIGRATIONS (pre: $PRE_UPGRADE_MIGRATIONS)"
+fi
+
 # Verify liveness
 if ! curl -sf "${BASE_URL}/health/live" > /dev/null 2>&1; then
     echo "FAIL: Liveness probe failed after upgrade"
@@ -195,4 +253,6 @@ echo "════════════════════════�
 echo " Upgrade test: PASSED"
 echo " Baseline: $BASELINE → nyravio:verify"
 echo " Data: thread $SAVED_THREAD_ID preserved"
+echo " File: $SAVED_FILE_ID content verified"
+echo " Migrations: ${PRE_UPGRADE_MIGRATIONS:-?} → ${POST_UPGRADE_MIGRATIONS:-?}"
 echo "═══════════════════════════════════════════════"

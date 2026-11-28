@@ -34,10 +34,10 @@ curl -sSfLO https://raw.githubusercontent.com/LexProfi/nyravio/main/setup.sh
 bash setup.sh
 
 # Start with a specific published version
-NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:<version> docker compose up -d
+NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:<version> docker compose up -d --no-build
 
 # Or use the latest stable release
-NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:latest docker compose up -d
+NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:latest docker compose up -d --no-build
 ```
 
 ### Pin by digest (recommended for production)
@@ -47,13 +47,13 @@ NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:latest docker compose up -d
 docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/lexprofi/nyravio:<version>
 
 # Pin to exact digest in compose.yaml or via environment
-NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio@sha256:<digest> docker compose up -d
+NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio@sha256:<digest> docker compose up -d --no-build
 ```
 
 ### Stable vs prerelease channels
 
 - **`latest`** — points to the most recent stable release (no prerelease suffix)
-- **`X.Y.Z`** — specific version tag (immutable once published)
+- **`X.Y.Z`** — specific version tag (should not be overwritten once published)
 - **`X.Y.Z-beta.N`** — prerelease versions (not promoted to `latest`)
 
 ## Configuration
@@ -108,7 +108,7 @@ docker compose up -d --build
 docker compose stop
 
 # Start with the new version
-NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:<new-version> docker compose up -d
+NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:<new-version> docker compose up -d --no-build
 ```
 
 Flyway database migrations run automatically on application startup. The application will not start if migrations fail.
@@ -124,21 +124,33 @@ Flyway database migrations run automatically on application startup. The applica
 ### Create a backup
 
 ```bash
+# Save your .env file
+cp .env .env.backup
+
 # Find the database container
 DB_CONTAINER=$(docker compose ps -q db)
 
 # Full database dump
 docker exec "$DB_CONTAINER" pg_dump -U nyravio -d nyravio --clean --if-exists > backup.sql
+
+# Backup uploads volume
+docker compose cp nyravio:/app/data/uploads ./uploads-backup/
 ```
 
 ### Restore from backup
 
 ```bash
+# Restore your .env file if needed
+cp .env.backup .env
+
 # Stop the application (keep database running)
 docker compose stop nyravio
 
-# Restore (fail on errors)
+# Restore database (fail on errors)
 docker exec -i "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U nyravio -d nyravio < backup.sql
+
+# Restore uploads volume
+docker compose cp ./uploads-backup/. nyravio:/app/data/uploads/
 
 # Restart the application
 docker compose up -d

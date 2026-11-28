@@ -266,6 +266,17 @@ else
     fail "Legitimate human co-author should pass"
 fi
 
+# 2h. Bot + AI combo: authorized bot with forbidden AI co-author → FAIL (GAP-09)
+REPO=$(make_temp_repo)
+echo "code" > "$REPO/file.txt"
+git -C "$REPO" add -A
+git -C "$REPO" commit -qm "$(printf 'chore: bump deps\n\nCo-authored-by: dependabot[bot] <dependabot@github.com>\nCo-authored-by: Claude <noreply@anthropic.com>')"
+if (cd "$REPO" && bash "$SCRIPT_DIR/authorship-check.sh" --all) > /dev/null 2>&1; then
+    fail "Bot+AI combo should be detected as forbidden"
+else
+    pass "Bot+AI combo co-author detected (GAP-09)"
+fi
+
 echo ""
 
 # ══════════════════════════════════════════════════
@@ -435,6 +446,34 @@ if command -v jq > /dev/null 2>&1; then
         pass "Missing JSON version field fails"
     fi
 
+    # 3o. Missing packages[""].version fails (GAP-01)
+    REPO=$(make_temp_repo)
+    mkdir -p "$REPO/backend" "$REPO/frontend"
+    echo 'version = "1.0.0"' > "$REPO/backend/build.gradle.kts"
+    echo '{"version":"1.0.0"}' > "$REPO/frontend/package.json"
+    echo '{"version":"1.0.0","packages":{}}' > "$REPO/frontend/package-lock.json"
+    printf '## [1.0.0]\n\nRelease\n' > "$REPO/CHANGELOG.md"
+    git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
+    if (cd "$REPO" && bash "$SCRIPT_DIR/version-check.sh" "1.0.0" --release) > /dev/null 2>&1; then
+        fail "Missing packages[\"\"].version should fail"
+    else
+        pass "Missing packages[\"\"].version fails (GAP-01)"
+    fi
+
+    # 3p. Empty lockfile root version fails
+    REPO=$(make_temp_repo)
+    mkdir -p "$REPO/backend" "$REPO/frontend"
+    echo 'version = "1.0.0"' > "$REPO/backend/build.gradle.kts"
+    echo '{"version":"1.0.0"}' > "$REPO/frontend/package.json"
+    echo '{"packages":{"":{"version":"1.0.0"}}}' > "$REPO/frontend/package-lock.json"
+    printf '## [1.0.0]\n\nRelease\n' > "$REPO/CHANGELOG.md"
+    git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
+    if (cd "$REPO" && bash "$SCRIPT_DIR/version-check.sh" "1.0.0" --release) > /dev/null 2>&1; then
+        fail "Missing lockfile root version should fail"
+    else
+        pass "Missing lockfile root version fails"
+    fi
+
 else
     skip "jq not installed — release consistency tests skipped"
 fi
@@ -485,6 +524,33 @@ if command -v actionlint > /dev/null 2>&1; then
             fail "actionlint: issues found (exit code $AL_EXIT)"
             echo "$AL_OUTPUT" | head -30
         fi
+
+        # 5b. Verify suppressed FP does not hide real errors (NEW-02)
+        BROKEN_WF="$TEST_BASE/broken-workflow.yml"
+        cat > "$BROKEN_WF" <<'ENDWF'
+name: test
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres
+        ports:
+          - 5432/tcp
+    steps:
+      - run: echo ${{ env.OK == }}
+      - run: echo ${{ job.services.db.ports[5432] }}
+ENDWF
+        AL_RC=0
+        actionlint \
+            -ignore 'property access of object must be type of string but got "number"' \
+            "$BROKEN_WF" > /dev/null 2>&1 || AL_RC=$?
+        if [ "$AL_RC" -ne 0 ]; then
+            pass "actionlint: suppressed FP does not hide real errors (NEW-02)"
+        else
+            fail "actionlint: real error should still be caught with FP suppressed"
+        fi
     else
         skip "No .github/workflows directory"
     fi
@@ -500,7 +566,7 @@ echo ""
 echo "── gitleaks ──"
 
 if [ "$QUICK" = "--quick" ]; then
-    skip "gitleaks full scan (--quick mode)"
+    skip "gitleaks full scan (covered by separate CI job)"
 elif command -v gitleaks > /dev/null 2>&1; then
     if gitleaks detect --source "$REPO_ROOT" --no-banner --redact --exit-code 1 > /dev/null 2>&1; then
         pass "gitleaks: no secrets in full history"
