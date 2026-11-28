@@ -422,10 +422,23 @@ fi
 # 3f–3n: Release consistency tests (--release mode)
 if command -v jq > /dev/null 2>&1; then
 
+    # Helper: create mock gradlew that outputs the passed -PreleaseVersion=
+    make_mock_gradlew() {
+        local dir="$1"
+        cat > "$dir/gradlew" <<'GWEOF'
+#!/bin/bash
+for arg in "$@"; do
+    case "$arg" in -PreleaseVersion=*) echo "${arg#-PreleaseVersion=}";; esac
+done
+GWEOF
+        chmod +x "$dir/gradlew"
+    }
+
     # 3f. Matching versions pass release check
     REPO=$(make_temp_repo)
     mkdir -p "$REPO/backend" "$REPO/frontend"
     echo 'version = "1.0.0"' > "$REPO/backend/build.gradle.kts"
+    make_mock_gradlew "$REPO/backend"
     echo '{"version":"1.0.0"}' > "$REPO/frontend/package.json"
     echo '{"version":"1.0.0","packages":{"":{"version":"1.0.0"}}}' > "$REPO/frontend/package-lock.json"
     printf '## [1.0.0]\n\nInitial release\n' > "$REPO/CHANGELOG.md"
@@ -440,6 +453,8 @@ if command -v jq > /dev/null 2>&1; then
     REPO=$(make_temp_repo)
     mkdir -p "$REPO/backend" "$REPO/frontend"
     echo 'version = "1.0.0-SNAPSHOT"' > "$REPO/backend/build.gradle.kts"
+    # Mock gradlew returns the release version (like real Gradle with -PreleaseVersion)
+    make_mock_gradlew "$REPO/backend"
     echo '{"version":"1.0.0"}' > "$REPO/frontend/package.json"
     echo '{"version":"1.0.0","packages":{"":{"version":"1.0.0"}}}' > "$REPO/frontend/package-lock.json"
     printf '## [1.0.0]\n\nRelease\n' > "$REPO/CHANGELOG.md"
@@ -454,6 +469,12 @@ if command -v jq > /dev/null 2>&1; then
     REPO=$(make_temp_repo)
     mkdir -p "$REPO/backend" "$REPO/frontend"
     echo 'version = "0.9.0"' > "$REPO/backend/build.gradle.kts"
+    # Mock gradlew returns "0.9.0" (the wrong version) to trigger mismatch
+    cat > "$REPO/backend/gradlew" <<'GWEOF'
+#!/bin/bash
+echo "0.9.0"
+GWEOF
+    chmod +x "$REPO/backend/gradlew"
     echo '{"version":"1.0.0"}' > "$REPO/frontend/package.json"
     echo '{"version":"1.0.0","packages":{"":{"version":"1.0.0"}}}' > "$REPO/frontend/package-lock.json"
     printf '## [1.0.0]\n\nRelease\n' > "$REPO/CHANGELOG.md"
@@ -468,6 +489,7 @@ if command -v jq > /dev/null 2>&1; then
     REPO=$(make_temp_repo)
     mkdir -p "$REPO/backend" "$REPO/frontend"
     echo 'version = "1.0.0"' > "$REPO/backend/build.gradle.kts"
+    make_mock_gradlew "$REPO/backend"
     echo '{"version":"0.9.0"}' > "$REPO/frontend/package.json"
     echo '{"version":"0.9.0","packages":{"":{"version":"0.9.0"}}}' > "$REPO/frontend/package-lock.json"
     printf '## [1.0.0]\n\nRelease\n' > "$REPO/CHANGELOG.md"
@@ -482,6 +504,7 @@ if command -v jq > /dev/null 2>&1; then
     REPO=$(make_temp_repo)
     mkdir -p "$REPO/backend" "$REPO/frontend"
     echo 'version = "1.0.0"' > "$REPO/backend/build.gradle.kts"
+    make_mock_gradlew "$REPO/backend"
     echo '{"version":"1.0.0"}' > "$REPO/frontend/package.json"
     echo '{"version":"0.9.0","packages":{"":{"version":"0.9.0"}}}' > "$REPO/frontend/package-lock.json"
     printf '## [1.0.0]\n\nRelease\n' > "$REPO/CHANGELOG.md"
@@ -509,6 +532,7 @@ if command -v jq > /dev/null 2>&1; then
     REPO=$(make_temp_repo)
     mkdir -p "$REPO/backend"
     echo 'version = "1.0.0"' > "$REPO/backend/build.gradle.kts"
+    make_mock_gradlew "$REPO/backend"
     printf '## [1.0.0]\n\nRelease\n' > "$REPO/CHANGELOG.md"
     git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
     if (cd "$REPO" && bash "$SCRIPT_DIR/version-check.sh" "1.0.0" --release) > /dev/null 2>&1; then
@@ -521,6 +545,7 @@ if command -v jq > /dev/null 2>&1; then
     REPO=$(make_temp_repo)
     mkdir -p "$REPO/backend" "$REPO/frontend"
     echo 'version = "1.0.0"' > "$REPO/backend/build.gradle.kts"
+    make_mock_gradlew "$REPO/backend"
     echo '{"version":"1.0.0"}' > "$REPO/frontend/package.json"
     echo '{"version":"1.0.0","packages":{"":{"version":"1.0.0"}}}' > "$REPO/frontend/package-lock.json"
     git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
@@ -534,6 +559,7 @@ if command -v jq > /dev/null 2>&1; then
     REPO=$(make_temp_repo)
     mkdir -p "$REPO/backend" "$REPO/frontend"
     echo 'version = "1.0.0"' > "$REPO/backend/build.gradle.kts"
+    make_mock_gradlew "$REPO/backend"
     echo '{"name":"nyravio"}' > "$REPO/frontend/package.json"
     echo '{"name":"nyravio"}' > "$REPO/frontend/package-lock.json"
     printf '## [1.0.0]\n\nRelease\n' > "$REPO/CHANGELOG.md"
@@ -548,6 +574,7 @@ if command -v jq > /dev/null 2>&1; then
     REPO=$(make_temp_repo)
     mkdir -p "$REPO/backend" "$REPO/frontend"
     echo 'version = "1.0.0"' > "$REPO/backend/build.gradle.kts"
+    make_mock_gradlew "$REPO/backend"
     echo '{"version":"1.0.0"}' > "$REPO/frontend/package.json"
     echo '{"version":"1.0.0","packages":{}}' > "$REPO/frontend/package-lock.json"
     printf '## [1.0.0]\n\nRelease\n' > "$REPO/CHANGELOG.md"
@@ -562,6 +589,7 @@ if command -v jq > /dev/null 2>&1; then
     REPO=$(make_temp_repo)
     mkdir -p "$REPO/backend" "$REPO/frontend"
     echo 'version = "1.0.0"' > "$REPO/backend/build.gradle.kts"
+    make_mock_gradlew "$REPO/backend"
     echo '{"version":"1.0.0"}' > "$REPO/frontend/package.json"
     echo '{"packages":{"":{"version":"1.0.0"}}}' > "$REPO/frontend/package-lock.json"
     printf '## [1.0.0]\n\nRelease\n' > "$REPO/CHANGELOG.md"
@@ -576,6 +604,7 @@ if command -v jq > /dev/null 2>&1; then
     REPO=$(make_temp_repo)
     mkdir -p "$REPO/backend" "$REPO/frontend"
     echo 'version = "1.0.0"' > "$REPO/backend/build.gradle.kts"
+    make_mock_gradlew "$REPO/backend"
     echo '{"version":"1.0.0"}' > "$REPO/frontend/package.json"
     echo '{"version":"1.0.0","packages":{"":{"version":""}}}' > "$REPO/frontend/package-lock.json"
     printf '## [1.0.0]\n\nRelease\n' > "$REPO/CHANGELOG.md"
@@ -586,22 +615,46 @@ if command -v jq > /dev/null 2>&1; then
         pass "Empty packages[\"\"].version string fails"
     fi
 
-    # 3t. FIX-11: Actual build.gradle.kts expression with ternary operator (regression test)
-    # Verifies the regex fallback correctly extracts "0.0.1-SNAPSHOT" (LAST quoted string)
-    # from the production expression: findProperty("releaseVersion")?.toString() ?: "0.0.1-SNAPSHOT"
+    # 3t. FR-03: Gradle printVersion is the only authoritative version source.
+    # Uses a mock gradlew that returns the expected version.
     REPO=$(make_temp_repo)
     mkdir -p "$REPO/backend" "$REPO/frontend"
     cat > "$REPO/backend/build.gradle.kts" <<'GRADLEOF'
 version = findProperty("releaseVersion")?.toString() ?: "0.0.1-SNAPSHOT"
 GRADLEOF
+    # Mock gradlew that outputs the release version passed via -PreleaseVersion=
+    cat > "$REPO/backend/gradlew" <<'GWEOF'
+#!/bin/bash
+for arg in "$@"; do
+    case "$arg" in -PreleaseVersion=*) echo "${arg#-PreleaseVersion=}";; esac
+done
+GWEOF
+    chmod +x "$REPO/backend/gradlew"
     echo '{"version":"0.0.1"}' > "$REPO/frontend/package.json"
     echo '{"version":"0.0.1","packages":{"":{"version":"0.0.1"}}}' > "$REPO/frontend/package-lock.json"
     printf '## [0.0.1]\n\nRelease\n' > "$REPO/CHANGELOG.md"
     git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
     if (cd "$REPO" && bash "$SCRIPT_DIR/version-check.sh" "0.0.1" --release) > /dev/null 2>&1; then
-        pass "build.gradle.kts ternary expression extracts SNAPSHOT base correctly"
+        pass "Gradle printVersion resolves version correctly"
     else
-        fail "build.gradle.kts ternary expression should extract 0.0.1 from SNAPSHOT suffix"
+        fail "Gradle printVersion should resolve 0.0.1 from mock gradlew"
+    fi
+
+    # 3t2. FR-03: No regex fallback — Gradle failure is a hard failure.
+    REPO2=$(make_temp_repo)
+    mkdir -p "$REPO2/backend" "$REPO2/frontend"
+    cat > "$REPO2/backend/build.gradle.kts" <<'GRADLEOF'
+version = findProperty("releaseVersion")?.toString() ?: "0.0.1-SNAPSHOT"
+GRADLEOF
+    # No gradlew, no gradle — should fail
+    echo '{"version":"0.0.1"}' > "$REPO2/frontend/package.json"
+    echo '{"version":"0.0.1","packages":{"":{"version":"0.0.1"}}}' > "$REPO2/frontend/package-lock.json"
+    printf '## [0.0.1]\n\nRelease\n' > "$REPO2/CHANGELOG.md"
+    git -C "$REPO2" add -A && git -C "$REPO2" commit -qm "init"
+    if (cd "$REPO2" && bash "$SCRIPT_DIR/version-check.sh" "0.0.1" --release) > /dev/null 2>&1; then
+        fail "version-check.sh should fail without Gradle (no regex fallback)"
+    else
+        pass "No regex fallback: Gradle failure is hard failure"
     fi
 
 else
@@ -1233,10 +1286,10 @@ setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
     "AUTO"
 export GH_ACTOR="test" GH_TOKEN="test-token"
 RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
-if [ "$RESULT" = "EXISTS" ]; then
+if [[ "$RESULT" == EXISTS:* ]]; then
     pass "check_tag_via_api: valid OCI manifest → EXISTS"
 else
-    fail "check_tag_via_api: valid OCI manifest should return EXISTS (got: $RESULT)"
+    fail "check_tag_via_api: valid OCI manifest should return EXISTS:<digest> (got: $RESULT)"
 fi
 
 # 9b. HTTP 200 with arbitrary JSON (no mediaType, no schemaVersion) → UNKNOWN
@@ -1396,10 +1449,10 @@ setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
     '{"schemaVersion":2,"config":{"mediaType":"application/vnd.docker.container.image.v1+json","digest":"sha256:aaa"},"layers":[{"mediaType":"application/vnd.docker.image.rootfs.diff.tar.gzip","digest":"sha256:bbb"}]}' \
     "AUTO"
 RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
-if [ "$RESULT" = "EXISTS" ]; then
+if [[ "$RESULT" == EXISTS:* ]]; then
     pass "check_tag_via_api: schemaVersion=2 with config+layers → EXISTS"
 else
-    fail "check_tag_via_api: schemaVersion=2 with config+layers should return EXISTS (got: $RESULT)"
+    fail "check_tag_via_api: schemaVersion=2 with config+layers should return EXISTS:<digest> (got: $RESULT)"
 fi
 
 # 9n2. HTTP 200 with bare schemaVersion=2 (no config descriptor) → UNKNOWN
@@ -1442,10 +1495,10 @@ setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
     '{"mediaType":"application/vnd.oci.image.index.v1+json","schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:aaa","platform":{"architecture":"amd64","os":"linux"}}]}' \
     "AUTO"
 RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
-if [ "$RESULT" = "EXISTS" ]; then
+if [[ "$RESULT" == EXISTS:* ]]; then
     pass "check_tag_via_api: OCI image index (multi-platform) → EXISTS"
 else
-    fail "check_tag_via_api: OCI image index should return EXISTS (got: $RESULT)"
+    fail "check_tag_via_api: OCI image index should return EXISTS:<digest> (got: $RESULT)"
 fi
 
 # 9n2e. HTTP 200 with Docker manifest list (multi-platform) → EXISTS
@@ -1453,10 +1506,10 @@ setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
     '{"mediaType":"application/vnd.docker.distribution.manifest.list.v2+json","schemaVersion":2,"manifests":[{"mediaType":"application/vnd.docker.distribution.manifest.v2+json","digest":"sha256:aaa","platform":{"architecture":"amd64","os":"linux"}}]}' \
     "AUTO"
 RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
-if [ "$RESULT" = "EXISTS" ]; then
+if [[ "$RESULT" == EXISTS:* ]]; then
     pass "check_tag_via_api: Docker manifest list (multi-platform) → EXISTS"
 else
-    fail "check_tag_via_api: Docker manifest list should return EXISTS (got: $RESULT)"
+    fail "check_tag_via_api: Docker manifest list should return EXISTS:<digest> (got: $RESULT)"
 fi
 
 # 9n2f. Missing credentials → UNKNOWN:missing_credentials
@@ -1732,60 +1785,92 @@ else
 fi
 
 # 9u2. FIX-01: Schema integrity verification — tampered schema detected
-# Create a temporary schema dir with a corrupted schema + mismatched sidecar
+# Calls PRODUCTION validate-sbom.sh via symlink with tampered schemas dir.
+# SCRIPT_DIR resolves from $0's dirname → picks up our tampered schemas/.
 SCHEMA_INTEGRITY_DIR=$(mktemp -d "$TEST_BASE/schema-integrity-XXXXXX")
 mkdir -p "$SCHEMA_INTEGRITY_DIR/schemas"
-echo '{"corrupted": true}' > "$SCHEMA_INTEGRITY_DIR/schemas/bom-1.5.schema.json"
-# Sidecar has the CORRECT hash of the original schema, so it won't match the corrupted file
-echo "067f7824b08653839ea050ae9e09ca48375eadc2652b0e2a299476e7db90335b  bom-1.5.schema.json" > "$SCHEMA_INTEGRITY_DIR/schemas/bom-1.5.schema.json.sha256"
 
-# Create a wrapper script that sets SCHEMA_DIR to our tampered dir
-cat > "$SCHEMA_INTEGRITY_DIR/test-validate.sh" <<VEOF
-#!/bin/bash
-set -euo pipefail
-# Override SCHEMA_DIR via the script's internal resolution
-# We simulate check-jsonschema being available
+# Tampered bom schema: content changed, sidecar still has original hash
+echo '{"corrupted": true}' > "$SCHEMA_INTEGRITY_DIR/schemas/bom-1.5.schema.json"
+echo "067f7824b08653839ea050ae9e09ca48375eadc2652b0e2a299476e7db90335b  bom-1.5.schema.json" \
+    > "$SCHEMA_INTEGRITY_DIR/schemas/bom-1.5.schema.json.sha256"
+
+# Valid transitive deps (required in --strict)
+cp "$REPO_ROOT/scripts/ci/schemas/spdx.schema.json" "$SCHEMA_INTEGRITY_DIR/schemas/"
+cp "$REPO_ROOT/scripts/ci/schemas/spdx.schema.json.sha256" "$SCHEMA_INTEGRITY_DIR/schemas/"
+cp "$REPO_ROOT/scripts/ci/schemas/jsf-0.82.schema.json" "$SCHEMA_INTEGRITY_DIR/schemas/"
+cp "$REPO_ROOT/scripts/ci/schemas/jsf-0.82.schema.json.sha256" "$SCHEMA_INTEGRITY_DIR/schemas/"
+
+# Symlink to production validate-sbom.sh (resolves SCRIPT_DIR to our temp dir)
+ln -s "$REPO_ROOT/scripts/ci/validate-sbom.sh" "$SCHEMA_INTEGRITY_DIR/validate-sbom.sh"
+
+# Mock check-jsonschema so Layer 2 tool detection succeeds
 cat > "$SCHEMA_INTEGRITY_DIR/check-jsonschema" <<'CJEOF'
 #!/bin/bash
 exit 0
 CJEOF
 chmod +x "$SCHEMA_INTEGRITY_DIR/check-jsonschema"
 
-PATH="$SCHEMA_INTEGRITY_DIR:\$PATH" \
-SCRIPT_DIR_OVERRIDE="$SCHEMA_INTEGRITY_DIR" \
-  bash -c '
-    set -euo pipefail
-    STRICT="true"
-    SCHEMA_DIR="$SCHEMA_INTEGRITY_DIR/schemas"
-    HAS_VALIDATOR=true
-    HAS_SCHEMAS=true
-    # Run just the integrity check portion
-    INTEGRITY_OK=true
-    for schema_file in "\$SCHEMA_DIR"/bom-*.schema.json; do
-        [ -f "\$schema_file" ] || continue
-        local_sidecar="\${schema_file}.sha256"
-        if [ ! -f "\$local_sidecar" ]; then
-            echo "FAIL: Missing integrity sidecar"
-            INTEGRITY_OK=false
-            continue
-        fi
-        EXPECTED_HASH=\$(awk "{print \\\$1}" < "\$local_sidecar")
-        ACTUAL_HASH=\$(sha256sum "\$schema_file" | awk "{print \\\$1}")
-        if [ "\$EXPECTED_HASH" != "\$ACTUAL_HASH" ]; then
-            echo "FAIL: Schema integrity check failed"
-            INTEGRITY_OK=false
-        fi
-    done
-    if [ "\$INTEGRITY_OK" = "false" ]; then
-        exit 1
-    fi
-  '
-VEOF
-chmod +x "$SCHEMA_INTEGRITY_DIR/test-validate.sh"
-if bash "$SCHEMA_INTEGRITY_DIR/test-validate.sh" > /dev/null 2>&1; then
+# Valid SBOM fixture that passes Layer 1 structural validation
+cat > "$SCHEMA_INTEGRITY_DIR/test.cdx.json" <<'SBOMEOF'
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "metadata": {"component": {"name": "test", "version": "1.0.0", "type": "application"}},
+  "components": [{"type": "library", "name": "dep", "version": "1.0.0"}]
+}
+SBOMEOF
+
+if PATH="$SCHEMA_INTEGRITY_DIR:$PATH" \
+   bash "$SCHEMA_INTEGRITY_DIR/validate-sbom.sh" --strict \
+   "$SCHEMA_INTEGRITY_DIR/test.cdx.json" > /dev/null 2>&1; then
     fail "validate-sbom.sh: tampered schema should fail integrity check"
 else
     pass "validate-sbom.sh: tampered schema detected by integrity check"
+fi
+
+# 9u3. Schema integrity: missing transitive $ref dependency blocks --strict
+SCHEMA_MISSING_DEP_DIR=$(mktemp -d "$TEST_BASE/schema-missing-dep-XXXXXX")
+mkdir -p "$SCHEMA_MISSING_DEP_DIR/schemas"
+
+# Valid bom schema + sidecar
+cp "$REPO_ROOT/scripts/ci/schemas/bom-1.5.schema.json" "$SCHEMA_MISSING_DEP_DIR/schemas/"
+cp "$REPO_ROOT/scripts/ci/schemas/bom-1.5.schema.json.sha256" "$SCHEMA_MISSING_DEP_DIR/schemas/"
+# Intentionally omit spdx.schema.json and jsf-0.82.schema.json (transitive deps)
+
+ln -s "$REPO_ROOT/scripts/ci/validate-sbom.sh" "$SCHEMA_MISSING_DEP_DIR/validate-sbom.sh"
+cp "$SCHEMA_INTEGRITY_DIR/check-jsonschema" "$SCHEMA_MISSING_DEP_DIR/check-jsonschema"
+cp "$SCHEMA_INTEGRITY_DIR/test.cdx.json" "$SCHEMA_MISSING_DEP_DIR/test.cdx.json"
+
+if PATH="$SCHEMA_MISSING_DEP_DIR:$PATH" \
+   bash "$SCHEMA_MISSING_DEP_DIR/validate-sbom.sh" --strict \
+   "$SCHEMA_MISSING_DEP_DIR/test.cdx.json" > /dev/null 2>&1; then
+    fail "validate-sbom.sh: missing transitive dep should fail in --strict"
+else
+    pass "validate-sbom.sh: missing transitive schema dependency detected"
+fi
+
+# 9u4. Schema integrity: --strict without check-jsonschema tool → failure
+SCHEMA_NO_TOOL_DIR=$(mktemp -d "$TEST_BASE/schema-no-tool-XXXXXX")
+mkdir -p "$SCHEMA_NO_TOOL_DIR/schemas"
+cp "$REPO_ROOT/scripts/ci/schemas/bom-1.5.schema.json" "$SCHEMA_NO_TOOL_DIR/schemas/"
+cp "$REPO_ROOT/scripts/ci/schemas/bom-1.5.schema.json.sha256" "$SCHEMA_NO_TOOL_DIR/schemas/"
+cp "$REPO_ROOT/scripts/ci/schemas/spdx.schema.json" "$SCHEMA_NO_TOOL_DIR/schemas/"
+cp "$REPO_ROOT/scripts/ci/schemas/spdx.schema.json.sha256" "$SCHEMA_NO_TOOL_DIR/schemas/"
+cp "$REPO_ROOT/scripts/ci/schemas/jsf-0.82.schema.json" "$SCHEMA_NO_TOOL_DIR/schemas/"
+cp "$REPO_ROOT/scripts/ci/schemas/jsf-0.82.schema.json.sha256" "$SCHEMA_NO_TOOL_DIR/schemas/"
+
+ln -s "$REPO_ROOT/scripts/ci/validate-sbom.sh" "$SCHEMA_NO_TOOL_DIR/validate-sbom.sh"
+cp "$SCHEMA_INTEGRITY_DIR/test.cdx.json" "$SCHEMA_NO_TOOL_DIR/test.cdx.json"
+
+# Use PATH that excludes check-jsonschema
+CLEAN_PATH=$(echo "$PATH" | tr ':' '\n' | grep -v "schema-" | tr '\n' ':' | sed 's/:$//')
+if PATH="$CLEAN_PATH" \
+   bash "$SCHEMA_NO_TOOL_DIR/validate-sbom.sh" --strict \
+   "$SCHEMA_NO_TOOL_DIR/test.cdx.json" > /dev/null 2>&1; then
+    fail "validate-sbom.sh: --strict without check-jsonschema should fail"
+else
+    pass "validate-sbom.sh: --strict requires check-jsonschema tool"
 fi
 
 # ── validate-release-assets.sh tests ──
@@ -1876,6 +1961,20 @@ if bash "$SCRIPT_DIR/validate-release-assets.sh" "$TRAVERSAL_DIR" > /dev/null 2>
     fail "validate-release-assets.sh: path traversal should fail"
 else
     pass "validate-release-assets.sh: path traversal rejected"
+fi
+
+# 9z2. FR-04: Hidden dotfiles detected by asset validator
+DOTFILE_DIR=$(mktemp -d "$TEST_BASE/assets-dotfile-XXXXXX")
+for f in backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json; do
+    cp "$ASSETS_TEST_DIR/$f" "$DOTFILE_DIR/$f"
+done
+cp "$ASSETS_TEST_DIR/SHA256SUMS" "$DOTFILE_DIR/SHA256SUMS"
+# Inject a hidden dotfile
+echo "hidden" > "$DOTFILE_DIR/.DS_Store"
+if bash "$SCRIPT_DIR/validate-release-assets.sh" "$DOTFILE_DIR" > /dev/null 2>&1; then
+    fail "validate-release-assets.sh: hidden dotfile should be detected"
+else
+    pass "validate-release-assets.sh: hidden dotfile detected (FR-04)"
 fi
 
 # ── verify_draft_assets tests ──

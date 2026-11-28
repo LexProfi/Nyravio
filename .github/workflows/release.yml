@@ -594,6 +594,10 @@ jobs:
 
           syft nyravio:verify -o cyclonedx-json=container-sbom.cdx.json
 
+      # ── Install SBOM schema validator (required for --strict validation) ──
+      - name: Install check-jsonschema (SBOM)
+        run: pip install --quiet 'check-jsonschema==0.40.0'
+
       # ── Flatten and validate all SBOMs ──
       - name: Flatten and validate SBOMs
         run: |
@@ -604,13 +608,13 @@ jobs:
           cp frontend-sbom.cdx.json sbom-staging/frontend-sbom.cdx.json
           cp container-sbom.cdx.json sbom-staging/container-sbom.cdx.json
 
-          # Type-safe CycloneDX validation (catches jq bypasses: string components, boolean names)
-          bash scripts/ci/validate-sbom.sh \
+          # Type-safe CycloneDX validation + official JSON Schema (--strict: schema + deps required)
+          bash scripts/ci/validate-sbom.sh --strict \
             sbom-staging/backend-sbom.cdx.json \
             sbom-staging/frontend-sbom.cdx.json \
             sbom-staging/container-sbom.cdx.json
 
-          echo "All 3 SBOMs structurally valid"
+          echo "All 3 SBOMs validated (structural + schema)"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -688,7 +692,7 @@ jobs:
 
       # ── Install SBOM schema validator (required for --strict mode) ──
       - name: Install check-jsonschema
-        run: pip install --quiet check-jsonschema
+        run: pip install --quiet 'check-jsonschema==0.40.0'
 
       # ── Download and verify release SBOMs (DEF-01: before publication) ──
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -742,16 +746,16 @@ jobs:
           TAG_STATUS=$(check_tag_via_api "$FULL_REF")
 
           case "$TAG_STATUS" in
-            EXISTS)
-              # Tag exists — verify content matches
-              echo "Registry tag $FULL_REF already exists"
+            EXISTS:*)
+              # FR-10: check_tag_via_api returns EXISTS:<verified-digest>
+              VERIFIED_DIGEST="${TAG_STATUS#EXISTS:}"
+              echo "Registry tag $FULL_REF already exists (digest: $VERIFIED_DIGEST)"
               docker pull "$FULL_REF"
               EXISTING_ID=$(docker inspect --format='{{.Id}}' "$FULL_REF")
               if [ "$EXISTING_ID" = "$EXPECTED_ID" ]; then
                 echo "Existing image matches verified image — idempotent continuation"
                 echo "already_published=true" >> "$GITHUB_OUTPUT"
-                EXISTING_DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$FULL_REF" | cut -d@ -f2)
-                echo "existing_digest=${EXISTING_DIGEST}" >> "$GITHUB_OUTPUT"
+                echo "existing_digest=${VERIFIED_DIGEST}" >> "$GITHUB_OUTPUT"
               else
                 echo "::error::Registry tag $FULL_REF exists with different content"
                 echo "::error::Existing: $EXISTING_ID, Expected: $EXPECTED_ID"
@@ -887,14 +891,13 @@ jobs:
 
           # Create manifest with final digest (not a placeholder)
           #
-          # FIX-03: WORKFLOW_SHA trust domain — for workflow_dispatch, GitHub Actions
-          # loads the workflow YAML from the default branch (main), NOT from the
-          # checked-out ref. The hash below is computed from the product checkout
-          # (needs.validate.outputs.sha). For branch authorization (line 71), the
-          # ref must be an ancestor of main, so the workflow YAML is likely identical.
-          # This field records the state at release time for auditability; it is NOT
-          # a security binding between the executed workflow and the product code.
-          # True workflow identity is established by GitHub's attestation signer-workflow.
+          # FR-06: WORKFLOW_SHA trust domain — GitHub Actions loads the workflow
+          # YAML from the default branch (main) for workflow_dispatch, NOT from
+          # the product checkout ref. GITHUB_SHA points to the tip of the default
+          # branch at dispatch time, which is the commit whose workflow YAML
+          # GitHub actually executes. We record the hash of the workflow file from
+          # the product checkout for consistency verification; true workflow identity
+          # is established by GitHub's attestation signer-workflow binding.
           WORKFLOW_SHA=$(git hash-object .github/workflows/release.yml)
           cat > release-artifacts/release-manifest.json <<MANIFEST
           {
@@ -1072,7 +1075,7 @@ jobs:
           persist-credentials: false
 
       - name: Install check-jsonschema
-        run: pip install --quiet check-jsonschema
+        run: pip install --quiet 'check-jsonschema==0.40.0'
 
       - name: Verify release activation
         env:
@@ -1206,7 +1209,7 @@ jobs:
 
       # ── Install SBOM schema validator (required for --strict asset validation) ──
       - name: Install check-jsonschema
-        run: pip install --quiet check-jsonschema
+        run: pip install --quiet 'check-jsonschema==0.40.0'
 
       # ── Install crane for OCI-native tag promotion ──
       - name: Install crane

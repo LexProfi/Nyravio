@@ -174,7 +174,8 @@ check_tag_via_api() {
             rm -f "$body_tmpfile" "$headers_tmpfile"
 
             if [ "$valid_body" = "true" ] && [ "$digest_match" = "true" ]; then
-                echo "EXISTS"
+                # FR-10: Return verified digest so callers don't re-query via mutable tag
+                echo "EXISTS:${computed_digest}"
             elif [ "$valid_body" = "true" ] && [ -z "$digest_value" ]; then
                 echo "UNKNOWN:missing_digest_header"
             elif [ "$valid_body" = "true" ] && [ "$valid_digest" = "false" ]; then

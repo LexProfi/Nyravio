@@ -122,37 +122,24 @@ if [ "$MODE" = "--release" ]; then
     echo ""
     echo "Cross-source consistency:"
 
-    # Backend version — prefer Gradle printVersion task (authoritative), fall back to regex
+    # Backend version — Gradle printVersion task is the ONLY authoritative source.
+    # No regex fallback: Gradle failure is a hard failure (FR-03).
     if [ ! -f "backend/build.gradle.kts" ]; then
         fail "backend/build.gradle.kts not found (mandatory version source)"
     else
         BACKEND_VER=""
-        BACKEND_METHOD=""
-        # Prefer Gradle task for authoritative version resolution
         if [ -f "backend/gradlew" ]; then
             BACKEND_VER=$(cd backend && ./gradlew -q printVersion -PreleaseVersion="$VERSION" --no-daemon 2>/dev/null) || true
-            [ -n "$BACKEND_VER" ] && BACKEND_METHOD="Gradle"
         fi
         if [ -z "$BACKEND_VER" ] && command -v gradle > /dev/null 2>&1; then
             BACKEND_VER=$(cd backend && gradle -q printVersion -PreleaseVersion="$VERSION" --no-daemon 2>/dev/null) || true
-            [ -n "$BACKEND_VER" ] && BACKEND_METHOD="Gradle"
-        fi
-        # Fallback: extract version string from build.gradle.kts
-        # Handles both simple `version = "X.Y.Z"` and expression with `?: "X.Y.Z-SNAPSHOT"`
-        if [ -z "$BACKEND_VER" ]; then
-            VER_LINE=$(grep -E '^\s*version\s*=' backend/build.gradle.kts | head -1)
-            if [ -n "$VER_LINE" ]; then
-                # Extract the LAST quoted string on the version line (the default/fallback value)
-                BACKEND_VER=$(echo "$VER_LINE" | grep -oE '"[^"]*"' | tail -1 | tr -d '"')
-                [ -n "$BACKEND_VER" ] && BACKEND_METHOD="regex"
-            fi
         fi
         if [ -z "$BACKEND_VER" ]; then
-            fail "No version field found in backend/build.gradle.kts"
+            fail "Gradle printVersion task failed — no regex fallback permitted"
         else
             BACKEND_BASE="${BACKEND_VER%-SNAPSHOT}"
             if [ "$BACKEND_BASE" = "$VERSION" ]; then
-                pass "Backend version ($BACKEND_VER) consistent with release $VERSION (via $BACKEND_METHOD)"
+                pass "Backend version ($BACKEND_VER) consistent with release $VERSION (via Gradle)"
             else
                 fail "Backend version ($BACKEND_VER) differs from release $VERSION (expected $VERSION or ${VERSION}-SNAPSHOT)"
             fi

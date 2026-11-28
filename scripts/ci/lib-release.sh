@@ -225,7 +225,8 @@ check_downgrade_guard() {
             echo "NO_CURRENT_LATEST"
             return
             ;;
-        EXISTS)
+        EXISTS:*)
+            # FR-10: check_tag_via_api returns EXISTS:<verified-digest>
             # Continue to version comparison below
             ;;
         AUTH_FAILURE)

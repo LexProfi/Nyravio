@@ -80,6 +80,8 @@ done
 
 # Iterate every filesystem entry and reject anything not in the allowlist.
 # This catches unexpected files, symlinks, directories, FIFOs, etc.
+# FR-04: Enable dotglob to detect hidden files (e.g., .DS_Store, .env).
+shopt -s dotglob
 for entry in "$DIR"/*; do
     [ -e "$entry" ] || [ -L "$entry" ] || continue
     local_name=$(basename "$entry")
@@ -103,6 +105,7 @@ for entry in "$DIR"/*; do
         fail "Unexpected file in assets: $local_name"
     fi
 done
+shopt -u dotglob
 
 # Stop if required files are missing (checksum validation needs them)
 if [ "$errors" -gt 0 ]; then

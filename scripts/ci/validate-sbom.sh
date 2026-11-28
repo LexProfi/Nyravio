@@ -180,8 +180,10 @@ if [ "$HAS_VALIDATOR" = "true" ] && [ "$HAS_SCHEMAS" = "true" ]; then
 
     # FIX-01: Verify schema file integrity before using for validation.
     # A corrupted or tampered schema could silently weaken validation.
+    # Checks ALL schema files: bom-*.schema.json AND transitive $ref
+    # dependencies (spdx.schema.json, jsf-0.82.schema.json).
     INTEGRITY_OK=true
-    for schema_file in "$SCHEMA_DIR"/bom-*.schema.json; do
+    for schema_file in "$SCHEMA_DIR"/*.schema.json; do
         [ -f "$schema_file" ] || continue
         local_sidecar="${schema_file}.sha256"
         if [ ! -f "$local_sidecar" ]; then
@@ -203,6 +205,18 @@ if [ "$HAS_VALIDATOR" = "true" ] && [ "$HAS_SCHEMAS" = "true" ]; then
             INTEGRITY_OK=false
         fi
     done
+
+    # In --strict mode, verify transitive $ref dependencies are present.
+    # Without them, check-jsonschema will silently skip cross-schema validation.
+    if [ "$STRICT" = "true" ]; then
+        for dep in spdx.schema.json jsf-0.82.schema.json; do
+            if [ ! -f "$SCHEMA_DIR/$dep" ]; then
+                echo "FAIL: Missing transitive schema dependency: $dep"
+                INTEGRITY_OK=false
+            fi
+        done
+    fi
+
     if [ "$INTEGRITY_OK" = "false" ]; then
         echo "FAIL: Schema integrity verification failed — cannot trust schema files"
         exit 1
