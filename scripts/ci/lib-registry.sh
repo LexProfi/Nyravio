@@ -104,7 +104,7 @@ check_tag_via_api() {
         --connect-timeout "$_REGISTRY_CONNECT_TIMEOUT" \
         --max-time "$_REGISTRY_MAX_TIME" \
         -H "Authorization: Bearer $token" \
-        -H "Accept: application/vnd.oci.image.manifest.v2+json,application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.v2+json" \
+        -H "Accept: application/vnd.oci.image.manifest.v1+json,application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.v2+json,application/vnd.docker.distribution.manifest.list.v2+json" \
         "https://${host}/v2/${image_path}/manifests/${tag}" 2>/dev/null) || curl_exit=$?
 
     if [ "$curl_exit" -ne 0 ]; then
@@ -149,17 +149,24 @@ check_tag_via_api() {
                     ;;
             esac
 
-            # Verify Docker-Content-Digest header is present
-            local has_digest=false
-            if grep -qi "^Docker-Content-Digest:" "$headers_tmpfile" 2>/dev/null; then
-                has_digest=true
-            fi
+            # Validate Docker-Content-Digest header format: sha256:<64 hex>
+            local digest_value=""
+            digest_value=$(grep -i "^Docker-Content-Digest:" "$headers_tmpfile" 2>/dev/null \
+                | head -1 | sed 's/^[^:]*: *//;s/[[:space:]]*$//') || true
 
             rm -f "$body_tmpfile" "$headers_tmpfile"
-            if [ "$valid_body" = "true" ] && [ "$has_digest" = "true" ]; then
+
+            local valid_digest=false
+            if [[ "$digest_value" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+                valid_digest=true
+            fi
+
+            if [ "$valid_body" = "true" ] && [ "$valid_digest" = "true" ]; then
                 echo "EXISTS"
-            elif [ "$valid_body" = "true" ]; then
+            elif [ "$valid_body" = "true" ] && [ -z "$digest_value" ]; then
                 echo "UNKNOWN:missing_digest_header"
+            elif [ "$valid_body" = "true" ]; then
+                echo "UNKNOWN:invalid_digest_format"
             else
                 echo "UNKNOWN:invalid_manifest_body"
             fi

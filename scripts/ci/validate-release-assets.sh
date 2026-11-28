@@ -71,36 +71,38 @@ for f in $REQUIRED_FILES; do
     fi
 done
 
-# ── Verify no unexpected entries (count ALL entries, not just regular files) ──
-EXPECTED_COUNT=0
-for _ in $REQUIRED_FILES; do
-    EXPECTED_COUNT=$((EXPECTED_COUNT + 1))
+# ── Verify no unexpected entries via exact allowlist ──
+# Build associative array of allowed filenames (exact match, not regex)
+declare -A ALLOWED_FILES
+for f in $REQUIRED_FILES; do
+    ALLOWED_FILES["$f"]=1
 done
 
-# Count every filesystem entry that is not '.' or '..' — includes directories,
-# symlinks, FIFOs, sockets, device nodes, and regular files.
-# shellcheck disable=SC2012
-ACTUAL_COUNT=$(ls -1A "$DIR" | wc -l)
-if [ "$ACTUAL_COUNT" -ne "$EXPECTED_COUNT" ]; then
-    fail "Expected $EXPECTED_COUNT entries, found $ACTUAL_COUNT"
-    echo "    Expected: $REQUIRED_FILES"
-    echo "    Actual:"
-    ls -1A "$DIR" | sort | sed 's/^/      /'
-fi
+# Iterate every filesystem entry and reject anything not in the allowlist.
+# This catches unexpected files, symlinks, directories, FIFOs, etc.
+for entry in "$DIR"/*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    local_name=$(basename "$entry")
 
-# ── Verify no symlinks, directories, or special file types inside assets ──
-SYMLINK_COUNT=$(find "$DIR" -maxdepth 1 -type l 2>/dev/null | wc -l)
-if [ "$SYMLINK_COUNT" -gt 0 ]; then
-    fail "Found $SYMLINK_COUNT symlink(s) in assets directory"
-fi
-DIR_COUNT=$(find "$DIR" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | wc -l)
-if [ "$DIR_COUNT" -gt 0 ]; then
-    fail "Found $DIR_COUNT subdirectory(ies) in assets directory"
-fi
-SPECIAL_COUNT=$(find "$DIR" -maxdepth 1 \( -type p -o -type s -o -type b -o -type c \) 2>/dev/null | wc -l)
-if [ "$SPECIAL_COUNT" -gt 0 ]; then
-    fail "Found $SPECIAL_COUNT special file(s) (FIFO/socket/device) in assets directory"
-fi
+    # Reject non-regular files (symlinks, directories, FIFOs, sockets, devices)
+    if [ -L "$entry" ]; then
+        fail "Symlink not allowed in assets: $local_name"
+        continue
+    fi
+    if [ -d "$entry" ]; then
+        fail "Subdirectory not allowed in assets: $local_name"
+        continue
+    fi
+    if [ ! -f "$entry" ]; then
+        fail "Special file not allowed in assets: $local_name"
+        continue
+    fi
+
+    # Reject unexpected filenames (exact string match via associative array)
+    if [[ ! -v "ALLOWED_FILES[$local_name]" ]]; then
+        fail "Unexpected file in assets: $local_name"
+    fi
+done
 
 # Stop if required files are missing (checksum validation needs them)
 if [ "$errors" -gt 0 ]; then
@@ -109,7 +111,7 @@ if [ "$errors" -gt 0 ]; then
     exit 1
 fi
 
-pass_msg "File set correct ($ACTUAL_COUNT regular files, no special entries)"
+pass_msg "File set correct (${#ALLOWED_FILES[@]} required files, no unexpected entries)"
 
 # ── Validate SHA256SUMS format and completeness ──
 # Single canonical parser: extract checksum and filename from each line using

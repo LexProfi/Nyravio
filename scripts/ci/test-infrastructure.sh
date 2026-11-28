@@ -1097,7 +1097,46 @@ else
     fail "validate_release_manifest_fields: empty digest should be rejected"
 fi
 
-# 8p. lib-release.sh: sources without error
+# 8p. validate_release_manifest_fields: valid manifest with workflow_sha passes
+cat > "$MANIFEST_TEST_DIR/valid-with-wfsha.json" <<MANIFEST
+{
+  "schema_version": "1",
+  "version": "1.0.0",
+  "source_sha": "abc123def456abc123def456abc123def456abcd",
+  "workflow_sha": "abc123def456abc123def456abc123def456abcd",
+  "candidate_image_id": "sha256:abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
+  "registry_digest": "sha256:abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
+  "registry_image": "ghcr.io/test/nyravio:1.0.0",
+  "workflow_run_id": "12345",
+  "run_attempt": "1"
+}
+MANIFEST
+if validate_release_manifest_fields "$MANIFEST_TEST_DIR/valid-with-wfsha.json" > /dev/null 2>&1; then
+    pass "validate_release_manifest_fields: manifest with workflow_sha passes"
+else
+    fail "validate_release_manifest_fields: manifest with workflow_sha should pass"
+fi
+
+# 8q. validate_release_manifest_fields: invalid workflow_sha rejected
+cat > "$MANIFEST_TEST_DIR/bad-wfsha.json" <<MANIFEST
+{
+  "version": "1.0.0",
+  "source_sha": "abc123def456abc123def456abc123def456abcd",
+  "workflow_sha": "tooshort",
+  "candidate_image_id": "sha256:abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
+  "registry_digest": "sha256:abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
+  "registry_image": "ghcr.io/test/nyravio:1.0.0",
+  "workflow_run_id": "12345",
+  "run_attempt": "1"
+}
+MANIFEST
+if ! validate_release_manifest_fields "$MANIFEST_TEST_DIR/bad-wfsha.json" > /dev/null 2>&1; then
+    pass "validate_release_manifest_fields: invalid workflow_sha rejected"
+else
+    fail "validate_release_manifest_fields: invalid workflow_sha should be rejected"
+fi
+
+# 8r. lib-release.sh: sources without error
 if bash -c "source '$REPO_ROOT/scripts/ci/lib-release.sh' && type compare_semver > /dev/null 2>&1"; then
     pass "lib-release.sh: sources and exports compare_semver"
 else
@@ -1166,7 +1205,7 @@ CURLMOCK
 # 9a. HTTP 200 with valid OCI manifest → EXISTS
 setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
     '{"mediaType":"application/vnd.oci.image.manifest.v1+json","schemaVersion":2,"config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:aaa"},"layers":[{"mediaType":"application/vnd.oci.image.rootfs.diff.tar.gzip","digest":"sha256:bbb"}]}' \
-    "Docker-Content-Digest: sha256:abc123"
+    "Docker-Content-Digest: sha256:a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
 export GH_ACTOR="test" GH_TOKEN="test-token"
 RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
 if [ "$RESULT" = "EXISTS" ]; then
@@ -1178,7 +1217,7 @@ fi
 # 9b. HTTP 200 with arbitrary JSON (no mediaType, no schemaVersion) → UNKNOWN
 setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
     '{"foo":"bar"}' \
-    "Docker-Content-Digest: sha256:abc123"
+    "Docker-Content-Digest: sha256:a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
 RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
 if [[ "$RESULT" == UNKNOWN:* ]]; then
     pass "check_tag_via_api: arbitrary JSON → UNKNOWN"
@@ -1330,7 +1369,7 @@ fi
 # 9n. HTTP 200 with Docker v2 manifest (no mediaType, schemaVersion=2 with config+layers) → EXISTS
 setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
     '{"schemaVersion":2,"config":{"mediaType":"application/vnd.docker.container.image.v1+json","digest":"sha256:aaa"},"layers":[{"mediaType":"application/vnd.docker.image.rootfs.diff.tar.gzip","digest":"sha256:bbb"}]}' \
-    "Docker-Content-Digest: sha256:abc123"
+    "Docker-Content-Digest: sha256:a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
 RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
 if [ "$RESULT" = "EXISTS" ]; then
     pass "check_tag_via_api: schemaVersion=2 with config+layers → EXISTS"
@@ -1341,12 +1380,23 @@ fi
 # 9n2. HTTP 200 with bare schemaVersion=2 (no config descriptor) → UNKNOWN
 setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
     '{"schemaVersion":2}' \
-    "Docker-Content-Digest: sha256:abc123"
+    "Docker-Content-Digest: sha256:a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
 RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
 if [ "$RESULT" = "UNKNOWN:invalid_manifest_body" ]; then
     pass "check_tag_via_api: bare schemaVersion=2 → UNKNOWN:invalid_manifest_body"
 else
     fail "check_tag_via_api: bare schemaVersion=2 should return UNKNOWN:invalid_manifest_body (got: $RESULT)"
+fi
+
+# 9n2b. HTTP 200 with valid body but invalid digest format (short hash) → UNKNOWN:invalid_digest_format
+setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
+    '{"mediaType":"application/vnd.oci.image.manifest.v1+json","schemaVersion":2,"config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:aaa"},"layers":[{"mediaType":"application/vnd.oci.image.rootfs.diff.tar.gzip","digest":"sha256:bbb"}]}' \
+    "Docker-Content-Digest: sha256:abc123"
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "UNKNOWN:invalid_digest_format" ]; then
+    pass "check_tag_via_api: invalid digest format → UNKNOWN:invalid_digest_format"
+else
+    fail "check_tag_via_api: invalid digest format should return UNKNOWN:invalid_digest_format (got: $RESULT)"
 fi
 
 # 9n3. HTTP 404 with DENIED in errors array → AUTH_FAILURE

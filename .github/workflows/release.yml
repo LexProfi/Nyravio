@@ -851,7 +851,8 @@ jobs:
           source scripts/ci/lib-release.sh
 
           DIGEST_REF="oci://${REGISTRY}/${IMAGE_NAME}@${DIGEST}"
-          ATT_STATE=$(classify_attestation_state "$DIGEST_REF" "${{ github.repository }}")
+          SIGNER_WORKFLOW="${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml@refs/heads/main"
+          ATT_STATE=$(classify_attestation_state "$DIGEST_REF" "${{ github.repository }}" "$SIGNER_WORKFLOW")
           echo "Attestation state: $ATT_STATE"
 
           case "$ATT_STATE" in
@@ -890,10 +891,14 @@ jobs:
           set -euo pipefail
 
           # Create manifest with final digest (not a placeholder)
+          # workflow_sha: SHA of the workflow file itself (for trusted orchestration)
+          WORKFLOW_SHA=$(git hash-object .github/workflows/release.yml)
           cat > release-artifacts/release-manifest.json <<MANIFEST
           {
+            "schema_version": "1",
             "version": "${VERSION}",
             "source_sha": "${SHA}",
+            "workflow_sha": "${WORKFLOW_SHA}",
             "workflow_run_id": "${GITHUB_RUN_ID}",
             "run_attempt": "${GITHUB_RUN_ATTEMPT}",
             "candidate_image_id": "${EXPECTED_ID}",
@@ -1085,7 +1090,8 @@ jobs:
           set -euo pipefail
           source scripts/ci/lib-release.sh
 
-          ATT_STATE=$(classify_attestation_state "oci://${REGISTRY}/${IMAGE_NAME}@${DIGEST}" "${{ github.repository }}")
+          SIGNER_WORKFLOW="${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml@refs/heads/main"
+          ATT_STATE=$(classify_attestation_state "oci://${REGISTRY}/${IMAGE_NAME}@${DIGEST}" "${{ github.repository }}" "$SIGNER_WORKFLOW")
           if [ "$ATT_STATE" != "VALID" ]; then
             echo "::error::Provenance attestation not valid for prerelease (state: $ATT_STATE)"
             exit 1
@@ -1306,7 +1312,8 @@ jobs:
           set -euo pipefail
           source scripts/ci/lib-release.sh
 
-          ATT_STATE=$(classify_attestation_state "oci://${REGISTRY}/${IMAGE_NAME}@${RELEASE_DIGEST}" "${{ github.repository }}")
+          SIGNER_WORKFLOW="${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml@refs/heads/main"
+          ATT_STATE=$(classify_attestation_state "oci://${REGISTRY}/${IMAGE_NAME}@${RELEASE_DIGEST}" "${{ github.repository }}" "$SIGNER_WORKFLOW")
           if [ "$ATT_STATE" != "VALID" ]; then
             echo "::error::Provenance attestation not valid (state: $ATT_STATE)"
             echo "::error::Cannot promote to stable without verified provenance"

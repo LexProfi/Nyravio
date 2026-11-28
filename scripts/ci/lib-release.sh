@@ -274,18 +274,27 @@ check_downgrade_guard() {
         EQ)
             # Same version — compare digests to distinguish idempotent re-run from conflict.
             # Use verified_digest if provided (avoids re-querying mutable tag).
-            local candidate_digest latest_digest
+            local candidate_digest="" latest_digest="" crane_exit=0
+
             if [ -n "$verified_digest" ]; then
                 candidate_digest="$verified_digest"
             else
-                candidate_digest=$(crane digest "${registry}/${image_name}:${candidate}" 2>/dev/null) || true
+                crane_exit=0
+                candidate_digest=$(crane digest "${registry}/${image_name}:${candidate}" 2>/dev/null) || crane_exit=$?
+                if [ "$crane_exit" -ne 0 ] || [ -z "$candidate_digest" ]; then
+                    echo "REGISTRY_ERROR"
+                    return
+                fi
             fi
-            latest_digest=$(crane digest "${registry}/${image_name}:latest" 2>/dev/null) || true
 
-            if [ -z "$candidate_digest" ] || [ -z "$latest_digest" ]; then
-                # Cannot determine digest — fail-closed
+            crane_exit=0
+            latest_digest=$(crane digest "${registry}/${image_name}:latest" 2>/dev/null) || crane_exit=$?
+            if [ "$crane_exit" -ne 0 ] || [ -z "$latest_digest" ]; then
                 echo "REGISTRY_ERROR"
-            elif [ "$candidate_digest" = "$latest_digest" ]; then
+                return
+            fi
+
+            if [ "$candidate_digest" = "$latest_digest" ]; then
                 echo "SAME_VERSION_SAME_DIGEST"
             else
                 echo "SAME_VERSION_DIFFERENT_DIGEST"
@@ -302,24 +311,30 @@ check_downgrade_guard() {
 # Classify the result of `gh attestation verify` for a given image reference.
 # Runs the command and interprets exit code + output.
 #
-# Usage: classify_attestation_state IMAGE_DIGEST_REF REPO
+# Usage: classify_attestation_state IMAGE_DIGEST_REF REPO [SIGNER_WORKFLOW]
 #   IMAGE_DIGEST_REF: oci://ghcr.io/owner/repo@sha256:abc...
 #   REPO: owner/repo
+#   SIGNER_WORKFLOW: (optional) workflow ref for --signer-workflow constraint
 #
 # Requires: gh CLI authenticated with attestations:read scope
 #
 # Output (stdout): VALID, ABSENT, ERROR
 #
-# VALID   — attestation exists and verifies
+# VALID   — attestation exists and verifies (with signer constraint if provided)
 # ABSENT  — no attestation found (clean exit, empty result, or specific error)
 # ERROR   — verification command failed for a non-absence reason
 #
 classify_attestation_state() {
-    local image_ref="$1" repo="$2"
+    local image_ref="$1" repo="$2" signer_workflow="${3:-}"
     local output exit_code=0
 
-    output=$(gh attestation verify "$image_ref" \
-        --repo "$repo" --format json 2>&1) || exit_code=$?
+    # Build verify command with optional signer constraint
+    local -a verify_cmd=(gh attestation verify "$image_ref" --repo "$repo" --format json)
+    if [ -n "$signer_workflow" ]; then
+        verify_cmd+=(--signer-workflow "$signer_workflow" --signer-repo "$repo")
+    fi
+
+    output=$("${verify_cmd[@]}" 2>&1) || exit_code=$?
 
     if [ "$exit_code" -eq 0 ]; then
         # Verify output contains actual attestation data (non-empty JSON array).
@@ -561,7 +576,7 @@ try:
         m = json.load(f)
     # Output field values for shell consumption
     fields = ['version', 'source_sha', 'candidate_image_id', 'registry_digest',
-              'registry_image', 'workflow_run_id', 'run_attempt']
+              'registry_image', 'workflow_run_id', 'run_attempt', 'workflow_sha']
     for k in fields:
         v = m.get(k, '')
         if not isinstance(v, str):
@@ -578,7 +593,7 @@ PYEOF
         return 1
     }
 
-    local version source_sha candidate_id registry_digest registry_image run_id run_attempt
+    local version source_sha candidate_id registry_digest registry_image run_id run_attempt workflow_sha
     {
         read -r version
         read -r source_sha
@@ -587,6 +602,7 @@ PYEOF
         read -r registry_image
         read -r run_id
         read -r run_attempt
+        read -r workflow_sha
     } <<< "$content"
 
     local errors=0
@@ -631,6 +647,14 @@ PYEOF
     if ! [[ "$run_attempt" =~ ^[0-9]+$ ]]; then
         echo "FAIL: run_attempt must be numeric, got: '$run_attempt'"
         errors=$((errors + 1))
+    fi
+
+    # workflow_sha — 40 lowercase hex (optional for schema_version 1, but validated if present)
+    if [ -n "$workflow_sha" ]; then
+        if ! [[ "$workflow_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "FAIL: workflow_sha must be 40 lowercase hex chars, got: '$workflow_sha'"
+            errors=$((errors + 1))
+        fi
     fi
 
     [ "$errors" -eq 0 ]

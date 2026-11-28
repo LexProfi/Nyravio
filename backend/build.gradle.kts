@@ -112,6 +112,14 @@ springBoot {
     mainClass = "ai.evacortex.nyravio.NyravioApplication"
 }
 
+tasks.register("printVersion") {
+    description = "Print the resolved project version (for CI version-check)"
+    group = "help"
+    doLast {
+        println(project.version)
+    }
+}
+
 tasks.named<org.cyclonedx.gradle.CycloneDxTask>("cyclonedxBom") {
     setProjectType("application")
     setIncludeLicenseText(true)
