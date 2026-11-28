@@ -18,7 +18,8 @@
 #
 # Provides reusable functions for API operations:
 #   wait_for_ready, run_setup, api_login, create_thread, verify_thread,
-#   upload_file, verify_file_content, check_migration_count
+#   upload_file, verify_file_content, check_migration_count,
+#   check_migration_state, verify_container_image
 #
 # Conventions:
 #   - All functions return 0 on success, 1 on failure.
@@ -237,6 +238,71 @@ check_migration_count() {
 
     if [ -z "$MIGRATION_COUNT" ] || [ "$MIGRATION_COUNT" = "0" ]; then
         echo "FAIL: No successful Flyway migrations found"
+        return 1
+    fi
+    return 0
+}
+
+# Check Flyway migration state (versions, checksums, success).
+# Returns full migration history as JSON for comparison between upgrade phases.
+# Usage: check_migration_state DB_CONTAINER DB_USER DB_NAME
+# Sets: MIGRATION_STATE (JSON array of migration records)
+# shellcheck disable=SC2034
+MIGRATION_STATE=""
+check_migration_state() {
+    local container="$1" user="$2" db="$3"
+
+    # shellcheck disable=SC2034
+    MIGRATION_STATE=$(docker exec "$container" psql -U "$user" -d "$db" -tAc \
+        "SELECT json_agg(json_build_object(
+            'version', version,
+            'type', type,
+            'script', script,
+            'checksum', checksum,
+            'success', success
+        ) ORDER BY installed_rank)
+        FROM flyway_schema_history;")
+
+    if [ -z "$MIGRATION_STATE" ] || [ "$MIGRATION_STATE" = "null" ]; then
+        echo "FAIL: Could not retrieve Flyway migration state"
+        return 1
+    fi
+
+    # Verify no failed migrations
+    local failed
+    failed=$(echo "$MIGRATION_STATE" | jq '[.[] | select(.success == false)] | length')
+    if [ "$failed" -gt 0 ]; then
+        echo "FAIL: $failed failed migration(s) found"
+        echo "  Failed:"
+        echo "$MIGRATION_STATE" | jq -r '.[] | select(.success == false) | "    \(.version) \(.script)"'
+        return 1
+    fi
+    return 0
+}
+
+# Verify running container uses expected image.
+# Usage: verify_container_image EXPECTED_ID COMPOSE_PROJECT ENV_FILE SERVICE
+verify_container_image() {
+    local expected_id="$1" project="$2" env_file="$3" service="$4"
+
+    local container_id
+    container_id=$(docker compose -p "$project" --env-file "$env_file" ps -q "$service" 2>/dev/null)
+    if [ -z "$container_id" ]; then
+        echo "FAIL: No running container for service $service in project $project"
+        return 1
+    fi
+
+    local actual_id
+    actual_id=$(docker inspect "$container_id" --format '{{.Image}}')
+    if [ -z "$actual_id" ]; then
+        echo "FAIL: Could not determine image ID for container $container_id"
+        return 1
+    fi
+
+    if [ "$actual_id" != "$expected_id" ]; then
+        echo "FAIL: Image identity mismatch for $service"
+        echo "  Expected: $expected_id"
+        echo "  Actual:   $actual_id"
         return 1
     fi
     return 0

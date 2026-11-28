@@ -22,6 +22,7 @@ on:
 permissions:
   contents: read
   checks: read
+  actions: read
 
 concurrency:
   group: release
@@ -110,25 +111,41 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Step 1: Verify the CI workflow (ci.yml) ran successfully for this commit
-          CI_SUCCESS=$(gh api "repos/${REPO}/actions/workflows/ci.yml/runs" \
-            --jq "[.workflow_runs[] | select(.head_sha == \"${SHA}\" and .conclusion == \"success\")] | length")
-          if [ -z "$CI_SUCCESS" ] || [ "$CI_SUCCESS" -eq 0 ]; then
-            echo "::error::No successful CI workflow run (ci.yml) found for commit $SHA"
+          # Step 1: Verify the CI workflow (ci.yml) ran successfully for this exact commit.
+          # Bind to a specific run — not just "any successful run exists".
+          RUN_DATA=$(gh api "repos/${REPO}/actions/workflows/ci.yml/runs" \
+            --jq "[.workflow_runs[] | select(.head_sha == \"${SHA}\" and .conclusion == \"success\" and .event == \"push\")] | sort_by(.updated_at) | last")
+
+          RUN_ID=$(echo "$RUN_DATA" | jq -r '.id // empty')
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+            echo "::error::No successful CI workflow run (ci.yml, push event) found for commit $SHA"
             echo "::error::Ensure CI has completed successfully before releasing"
             exit 1
           fi
-          echo "Verified: $CI_SUCCESS successful CI workflow run(s) for $SHA"
+          echo "Verified CI run: $RUN_ID for $SHA"
 
-          # Step 2: Verify the Quality Gate check specifically passed
+          # Step 2: Verify all expected jobs in that specific run succeeded
+          JOBS=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/jobs" --paginate \
+            --jq '[.jobs[] | {name: .name, conclusion: .conclusion}]')
+
+          FAILED_JOBS=$(echo "$JOBS" | jq -r '[.[] | select(.conclusion != "success")] | length')
+          if [ "$FAILED_JOBS" -gt 0 ]; then
+            echo "::error::CI run $RUN_ID has $FAILED_JOBS non-successful job(s):"
+            echo "$JOBS" | jq -r '.[] | select(.conclusion != "success") | "  \(.name): \(.conclusion)"'
+            exit 1
+          fi
+
+          TOTAL_JOBS=$(echo "$JOBS" | jq 'length')
+          echo "All $TOTAL_JOBS CI jobs passed in run $RUN_ID"
+
+          # Step 3: Verify the Quality Gate check specifically passed
           CONCLUSION=$(gh api "repos/${REPO}/commits/${SHA}/check-runs" \
             --jq '[.check_runs[] | select(.name == "Quality Gate")] | .[0].conclusion // "not_found"')
           if [ "$CONCLUSION" != "success" ]; then
             echo "::error::Quality Gate check has not passed for commit $SHA (status: $CONCLUSION)"
-            echo "::error::Ensure CI has completed successfully before releasing"
             exit 1
           fi
-          echo "Quality Gate passed for $SHA (CI workflow identity verified)"
+          echo "Quality Gate passed for $SHA (bound to CI run $RUN_ID)"
 
   # ═══════════════════════════════════════════════════════════════════
   # 2. Full Release Gate — at least as strong as CI
@@ -320,7 +337,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "Verifying license files in image..."
-          docker run --rm nyravio:verify sh -c '
+          docker run --rm --entrypoint /bin/sh nyravio:verify -c '
             set -e
             for f in /app/LICENSE /app/NOTICE /app/THIRD_PARTY_NOTICES.md; do
               if [ ! -s "$f" ]; then
@@ -416,10 +433,31 @@ jobs:
               echo "::error::Failed to query GitHub Releases — cannot determine upgrade baseline"
               exit 1
             fi
+
             if [ "$RELEASE_COUNT" -eq 0 ]; then
-              echo "::notice title=Upgrade test not applicable::No prior GitHub Release exists. This is the inaugural release — upgrade testing is not applicable. This is explicitly documented, not a silent skip."
+              echo "No prior GitHub Release exists — building historical baseline from 0dc53766"
+
+              # Build historical baseline from known-good commit
+              BASELINE_DIR=$(mktemp -d)
+              git archive 0dc53766 | tar -x -C "$BASELINE_DIR"
+              docker build -t nyravio:baseline "$BASELINE_DIR"
+              rm -rf "$BASELINE_DIR"
+
+              # Verify baseline differs from target (not accidentally identical)
+              BASELINE_ID=$(docker inspect --format='{{.Id}}' nyravio:baseline)
+              TARGET_ID=$(docker inspect --format='{{.Id}}' nyravio:verify)
+              if [ "$BASELINE_ID" = "$TARGET_ID" ]; then
+                echo "::error::Historical baseline produces identical image to target — upgrade test meaningless"
+                exit 1
+              fi
+              echo "Historical baseline: $BASELINE_ID"
+              echo "Target:             $TARGET_ID"
+
+              NYRAVIO_IMAGE=nyravio:verify bash scripts/ci/upgrade-test.sh nyravio:baseline --strict \
+                --expected-id "$TARGET_ID"
               exit 0
             fi
+
             # Releases exist but none are stable (all pre-releases)
             echo "::notice title=Upgrade test not applicable::All existing releases are pre-releases. No stable baseline available for upgrade testing."
             exit 0
@@ -435,7 +473,9 @@ jobs:
             exit 1
           fi
 
-          NYRAVIO_IMAGE=nyravio:verify bash scripts/ci/upgrade-test.sh "$BASELINE_IMAGE" --strict
+          TARGET_ID=$(docker inspect --format='{{.Id}}' nyravio:verify)
+          NYRAVIO_IMAGE=nyravio:verify bash scripts/ci/upgrade-test.sh "$BASELINE_IMAGE" --strict \
+            --expected-id "$TARGET_ID"
 
   # ═══════════════════════════════════════════════════════════════════
   # 4. Generate SBOMs (backend + frontend + container)
@@ -460,7 +500,9 @@ jobs:
 
       - name: Backend SBOM
         working-directory: backend
-        run: ./gradlew cyclonedxBom --no-daemon
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: ./gradlew cyclonedxBom -PreleaseVersion="${VERSION}" --no-daemon
 
       # ── Frontend SBOM ──
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -521,36 +563,13 @@ jobs:
           cp frontend-sbom.cdx.json sbom-staging/frontend-sbom.cdx.json
           cp container-sbom.cdx.json sbom-staging/container-sbom.cdx.json
 
-          # Validate each SBOM against CycloneDX schema requirements (FIX-04)
-          for f in sbom-staging/*.cdx.json; do
-            BOM_FORMAT=$(jq -r '.bomFormat // empty' "$f")
-            if [ "$BOM_FORMAT" != "CycloneDX" ]; then
-              echo "::error::Invalid SBOM bomFormat in $f: got '${BOM_FORMAT:-null}', expected 'CycloneDX'"
-              exit 1
-            fi
-            SPEC_VER=$(jq -r '.specVersion // empty' "$f")
-            case "$SPEC_VER" in
-              1.4|1.5|1.6) ;;
-              *) echo "::error::Unsupported SBOM specVersion in $f: '${SPEC_VER:-null}' (expected 1.4, 1.5, or 1.6)"; exit 1 ;;
-            esac
-            COMP_COUNT=$(jq '.components | length // 0' "$f")
-            if [ "$COMP_COUNT" -eq 0 ]; then
-              echo "::error::SBOM $f has no components"
-              exit 1
-            fi
-            COMP_NAME=$(jq -r '.metadata.component.name // empty' "$f")
-            if [ -z "$COMP_NAME" ]; then
-              echo "::error::SBOM $f missing metadata.component.name"
-              exit 1
-            fi
-            echo "Validated: $(basename "$f") (CycloneDX $SPEC_VER, $COMP_COUNT components, root=$COMP_NAME)"
-          done
+          # Type-safe CycloneDX validation (catches jq bypasses: string components, boolean names)
+          bash scripts/ci/validate-sbom.sh \
+            sbom-staging/backend-sbom.cdx.json \
+            sbom-staging/frontend-sbom.cdx.json \
+            sbom-staging/container-sbom.cdx.json
 
-          # Generate checksums alongside SBOMs (DEF-01: before publication)
-          cd sbom-staging
-          sha256sum ./*.cdx.json > SHA256SUMS
-          sha256sum -c SHA256SUMS
-          echo "All 3 SBOMs validated with checksums"
+          echo "All 3 SBOMs structurally valid"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -630,48 +649,38 @@ jobs:
           name: release-sbom
           path: release-artifacts
 
-      - name: Verify release artifacts integrity
-        working-directory: release-artifacts
+      - name: Create release manifest
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          SHA: ${{ needs.validate.outputs.sha }}
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          EXPECTED_ID: ${{ needs.build.outputs.image_id }}
         run: |
           set -euo pipefail
+          # Release manifest is created as a placeholder — digest is populated after push
+          cat > release-artifacts/release-manifest.json <<MANIFEST
+          {
+            "version": "${VERSION}",
+            "source_sha": "${SHA}",
+            "workflow_run_id": "${GITHUB_RUN_ID}",
+            "run_attempt": "${GITHUB_RUN_ATTEMPT}",
+            "candidate_image_id": "${EXPECTED_ID}",
+            "registry_image": "${REGISTRY}/${IMAGE_NAME}:${VERSION}",
+            "registry_digest": "",
+            "workflow_url": "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          }
+          MANIFEST
+          echo "Release manifest created (digest pending image push)"
 
-          # Verify all expected files present
-          REQUIRED_FILES="backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json SHA256SUMS"
-          for f in $REQUIRED_FILES; do
-            if [ ! -f "$f" ]; then
-              echo "::error::Missing release artifact: $f"
-              exit 1
-            fi
-          done
-
-          # Validate SBOM structure with strict value checks (FIX-04)
-          for f in ./*.cdx.json; do
-            BOM_FORMAT=$(jq -r '.bomFormat // empty' "$f")
-            if [ "$BOM_FORMAT" != "CycloneDX" ]; then
-              echo "::error::Invalid SBOM bomFormat in $f: got '${BOM_FORMAT:-null}', expected 'CycloneDX'"
-              exit 1
-            fi
-            SPEC_VER=$(jq -r '.specVersion // empty' "$f")
-            case "$SPEC_VER" in
-              1.4|1.5|1.6) ;;
-              *) echo "::error::Unsupported SBOM specVersion in $f: '${SPEC_VER:-null}' (expected 1.4, 1.5, or 1.6)"; exit 1 ;;
-            esac
-            COMP_COUNT=$(jq '.components | length // 0' "$f")
-            if [ "$COMP_COUNT" -eq 0 ]; then
-              echo "::error::SBOM $f has no components"
-              exit 1
-            fi
-            COMP_NAME=$(jq -r '.metadata.component.name // empty' "$f")
-            if [ -z "$COMP_NAME" ]; then
-              echo "::error::SBOM $f missing metadata.component.name"
-              exit 1
-            fi
-            echo "Validated: $(basename "$f") (CycloneDX $SPEC_VER, $COMP_COUNT components, root=$COMP_NAME)"
-          done
-
-          # Verify checksums created by sbom job
-          sha256sum -c SHA256SUMS
-          echo "All release artifacts verified against pre-publication checksums"
+      - name: Verify release artifacts integrity
+        run: |
+          set -euo pipefail
+          # Validate SBOMs via type-safe validator
+          bash scripts/ci/validate-sbom.sh \
+            release-artifacts/backend-sbom.cdx.json \
+            release-artifacts/frontend-sbom.cdx.json \
+            release-artifacts/container-sbom.cdx.json
+          echo "All release SBOMs verified"
 
       # ── Authenticate BEFORE registry check (DEF-02: fail-closed) ──
       - name: Log in to GHCR
@@ -695,38 +704,8 @@ jobs:
           set -euo pipefail
           FULL_REF="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
 
-          # Classify registry tag status via OCI Distribution API (HTTP status codes, not stderr text)
-          check_tag_via_api() {
-            local image_ref="$1"
-            local host="${image_ref%%/*}"
-            local image_path="${image_ref#*/}"
-            local tag="${image_path##*:}"
-            image_path="${image_path%:*}"
-
-            # GHCR token exchange (OCI Distribution Spec auth)
-            local token
-            token=$(curl -sS -u "${GH_ACTOR}:${GH_TOKEN}" \
-              "https://${host}/token?scope=repository:${image_path}:pull&service=${host}" \
-              | jq -r '.token // empty' 2>/dev/null) || true
-
-            if [ -z "$token" ]; then
-              echo "AUTH_FAILURE"
-              return
-            fi
-
-            local http_code
-            http_code=$(curl -sS -o /dev/null -w '%{http_code}' \
-              -H "Authorization: Bearer $token" \
-              -H "Accept: application/vnd.oci.image.manifest.v2+json,application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.v2+json" \
-              "https://${host}/v2/${image_path}/manifests/${tag}") || true
-
-            case "$http_code" in
-              200|302) echo "EXISTS" ;;
-              401|403) echo "AUTH_FAILURE" ;;
-              404)     echo "NOT_FOUND" ;;
-              *)       echo "UNKNOWN:${http_code}" ;;
-            esac
-          }
+          # Source shared registry operations (deduplicated from lib-registry.sh)
+          source scripts/ci/lib-registry.sh
 
           TAG_STATUS=$(check_tag_via_api "$FULL_REF")
 
@@ -837,6 +816,42 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest || steps.existing.outputs.digest }}
           push-to-registry: true
 
+      # ── Finalize release manifest with actual digest and regenerate checksums ──
+      - name: Finalize release manifest and checksums
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          SHA: ${{ needs.validate.outputs.sha }}
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          EXPECTED_ID: ${{ needs.build.outputs.image_id }}
+          DIGEST: ${{ steps.push.outputs.digest || steps.existing.outputs.digest }}
+        run: |
+          set -euo pipefail
+
+          # Update manifest with final digest
+          cat > release-artifacts/release-manifest.json <<MANIFEST
+          {
+            "version": "${VERSION}",
+            "source_sha": "${SHA}",
+            "workflow_run_id": "${GITHUB_RUN_ID}",
+            "run_attempt": "${GITHUB_RUN_ATTEMPT}",
+            "candidate_image_id": "${EXPECTED_ID}",
+            "registry_image": "${REGISTRY}/${IMAGE_NAME}:${VERSION}",
+            "registry_digest": "${DIGEST}",
+            "workflow_url": "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          }
+          MANIFEST
+          echo "Release manifest finalized with digest: ${DIGEST}"
+
+          # Regenerate SHA256SUMS including manifest (all checksummed files)
+          cd release-artifacts
+          sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json > SHA256SUMS
+          echo "SHA256SUMS regenerated with release manifest"
+
+          # Full validation via shared script
+          cd ..
+          bash scripts/ci/validate-release-assets.sh release-artifacts
+          echo "All release assets validated"
+
       # ── Create draft GitHub Release ──
       - name: Create draft release
         env:
@@ -849,57 +864,226 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Idempotent release creation: allow re-run if draft exists
-          if gh release view "v${VERSION}" >/dev/null 2>&1; then
-            EXISTING_DRAFT=$(gh release view "v${VERSION}" --json isDraft -q '.isDraft')
-            if [ "$EXISTING_DRAFT" = "true" ]; then
-              EXISTING_SHA=$(gh release view "v${VERSION}" --json targetCommitish -q '.targetCommitish')
-              if [ "$EXISTING_SHA" != "$SHA" ]; then
-                echo "::error::Draft release v${VERSION} targets different commit: $EXISTING_SHA (expected $SHA)"
+          # State machine for existing release (B1: fail-closed on API errors)
+          HTTP_RESPONSE=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v${VERSION}" 2>&1) && API_OK=true || API_OK=false
+
+          if [ "$API_OK" = "true" ]; then
+            # Release exists — classify state
+            IS_DRAFT=$(echo "$HTTP_RESPONSE" | jq -r '.draft')
+            TARGET_SHA=$(echo "$HTTP_RESPONSE" | jq -r '.target_commitish')
+
+            if [ "$IS_DRAFT" = "true" ]; then
+              if [ "$TARGET_SHA" != "$SHA" ]; then
+                echo "::error::Draft release v${VERSION} targets different commit: $TARGET_SHA (expected $SHA)"
                 exit 1
               fi
-              echo "Draft release v${VERSION} already exists — idempotent continuation"
+              echo "Draft release v${VERSION} already exists for $SHA — idempotent continuation"
+              # Re-upload assets to ensure they match current build
+              gh release upload "v${VERSION}" release-artifacts/* --clobber
+              echo "Release assets updated on existing draft"
             else
               echo "::error::Published (non-draft) GitHub Release v${VERSION} already exists"
               exit 1
             fi
           else
-            PRERELEASE_FLAG=""
-            if [ "$IS_PRERELEASE" = "true" ]; then
-              PRERELEASE_FLAG="--prerelease"
+            # Check if it's a genuine 404 (not found) vs API error
+            if echo "$HTTP_RESPONSE" | grep -q "Not Found"; then
+              # Release does not exist — create it
+              PRERELEASE_FLAG=""
+              if [ "$IS_PRERELEASE" = "true" ]; then
+                PRERELEASE_FLAG="--prerelease"
+              fi
+
+              PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || true)
+              NOTES_FLAG=""
+              if [ -n "$PREV_TAG" ]; then
+                NOTES_FLAG="--notes-start-tag $PREV_TAG"
+              fi
+
+              # shellcheck disable=SC2086
+              gh release create "v${VERSION}" \
+                --target "$SHA" \
+                --title "Nyravio v${VERSION}" \
+                --draft \
+                --generate-notes \
+                $NOTES_FLAG \
+                $PRERELEASE_FLAG \
+                release-artifacts/*
+
+              echo "Draft release v${VERSION} created"
+            else
+              echo "::error::GitHub Releases API returned unexpected error (fail-closed, not treated as 404):"
+              echo "$HTTP_RESPONSE"
+              exit 1
             fi
-
-            PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || true)
-            NOTES_FLAG=""
-            if [ -n "$PREV_TAG" ]; then
-              NOTES_FLAG="--notes-start-tag $PREV_TAG"
-            fi
-
-            # shellcheck disable=SC2086
-            gh release create "v${VERSION}" \
-              --target "$SHA" \
-              --title "Nyravio v${VERSION}" \
-              --draft \
-              --generate-notes \
-              $NOTES_FLAG \
-              $PRERELEASE_FLAG \
-              release-artifacts/*
-
-            echo "Draft release v${VERSION} created"
-
-            # Append machine-readable release manifest to draft body (FIX-02: identity chain)
-            EXISTING_BODY=$(gh release view "v${VERSION}" --json body -q '.body')
-            MANIFEST_JSON="{\"source_sha\":\"${SHA}\",\"image\":\"${REGISTRY}/${IMAGE_NAME}:${VERSION}\",\"digest\":\"${DIGEST}\",\"workflow_run\":\"${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\"}"
-            # shellcheck disable=SC2016  # backticks are literal markdown fences
-            MANIFEST_BLOCK=$(printf '\n\n---\n<!-- RELEASE-MANIFEST (machine-readable) -->\n```json\n%s\n```' "$MANIFEST_JSON")
-            gh release edit "v${VERSION}" --notes "${EXISTING_BODY}${MANIFEST_BLOCK}"
-            echo "Release manifest appended to draft body"
           fi
           echo "Docker image: ${REGISTRY}/${IMAGE_NAME}:${VERSION}"
-          if [ -n "$DIGEST" ]; then
-            echo "Image digest: ${DIGEST}"
+          echo "Image digest: ${DIGEST}"
+
+      # NOTE: Stable promotion (latest tag) is handled by the finalize job below.
+      # Latest is NOT updated while the GitHub Release is still a draft.
+
+  # ═══════════════════════════════════════════════════════════════════
+  # 6. Finalize — publish draft, promote latest (stable releases only)
+  #
+  # Runs only for non-prerelease, non-dry-run releases. Requires
+  # separate 'stable-promotion' environment approval so the owner
+  # can review the draft before publication.
+  #
+  # Setup: Repository Settings → Environments → New → "stable-promotion"
+  #        → Required reviewers → add repository owner
+  # ═══════════════════════════════════════════════════════════════════
+  finalize:
+    name: Finalize release and promote stable
+    if: ${{ !inputs.dry_run && needs.validate.outputs.is_prerelease != 'true' }}
+    needs: [validate, build, publish]
+    environment: stable-promotion
+    permissions:
+      contents: write
+      packages: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+
+      # ── Activation guard ──
+      - name: Verify release activation
+        env:
+          RELEASE_ENABLED: ${{ vars.NYRAVIO_RELEASE_ENABLED }}
+        run: |
+          if [ "$RELEASE_ENABLED" != "true" ]; then
+            echo "::error::Release publication is disabled (NYRAVIO_RELEASE_ENABLED != true)"
+            exit 1
           fi
 
-      # NOTE: Latest tag promotion is handled by promote-latest.yml,
-      # which triggers on release:published. This ensures latest is NOT
-      # updated while the GitHub Release is still a draft (DEF-03).
+      # ── Install crane for OCI-native tag promotion ──
+      - name: Install crane
+        env:
+          CRANE_VERSION: "0.20.2"
+          CRANE_SHA256: "af68cfab873c300e09c8e1dc4568905e5a40b3514be3f2eb7a5b5e1326bdc0ea"
+        run: |
+          set -euo pipefail
+          curl -sSfL "https://github.com/google/go-containerregistry/releases/download/v${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz" -o /tmp/crane.tar.gz
+          ACTUAL=$(sha256sum /tmp/crane.tar.gz | awk '{print $1}')
+          if [ "$ACTUAL" != "$CRANE_SHA256" ]; then
+            echo "::error::Crane checksum mismatch: expected=$CRANE_SHA256 actual=$ACTUAL"
+            exit 1
+          fi
+          tar xz -C /usr/local/bin crane < /tmp/crane.tar.gz
+          crane version
+
+      # ── Authenticate to GHCR ──
+      - name: Log in to GHCR
+        uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # ── Download and verify release manifest from draft ──
+      - name: Download and verify release manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          SHA: ${{ needs.validate.outputs.sha }}
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+        run: |
+          set -euo pipefail
+
+          # Download all release assets from draft
+          mkdir -p finalize-assets
+          gh release download "v${VERSION}" --dir finalize-assets
+
+          # Validate complete asset set
+          bash scripts/ci/validate-release-assets.sh finalize-assets
+
+          # Verify manifest matches current workflow context
+          MANIFEST_SHA=$(jq -r '.source_sha' finalize-assets/release-manifest.json)
+          MANIFEST_VERSION=$(jq -r '.version' finalize-assets/release-manifest.json)
+          MANIFEST_DIGEST=$(jq -r '.registry_digest' finalize-assets/release-manifest.json)
+
+          if [ "$MANIFEST_SHA" != "$SHA" ]; then
+            echo "::error::Release manifest source_sha ($MANIFEST_SHA) does not match expected ($SHA)"
+            exit 1
+          fi
+          if [ "$MANIFEST_VERSION" != "$VERSION" ]; then
+            echo "::error::Release manifest version ($MANIFEST_VERSION) does not match expected ($VERSION)"
+            exit 1
+          fi
+          if [ -z "$MANIFEST_DIGEST" ] || [ "$MANIFEST_DIGEST" = "" ]; then
+            echo "::error::Release manifest registry_digest is empty"
+            exit 1
+          fi
+
+          echo "Release manifest verified: v${VERSION} from ${SHA}"
+          echo "Registry digest from manifest: ${MANIFEST_DIGEST}"
+
+          # Export digest for subsequent steps
+          echo "RELEASE_DIGEST=${MANIFEST_DIGEST}" >> "$GITHUB_ENV"
+          echo "RELEASE_IMAGE=${REGISTRY}/${IMAGE_NAME}:${VERSION}" >> "$GITHUB_ENV"
+
+      # ── Mandatory provenance verification (no warn-only, no exceptions) ──
+      - name: Verify provenance attestation
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh attestation verify "oci://${RELEASE_IMAGE}" \
+            --repo "${{ github.repository }}"
+          echo "Provenance attestation verified for ${RELEASE_IMAGE}"
+
+      # ── Verify draft state and target ──
+      - name: Verify draft integrity
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          SHA: ${{ needs.validate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          RELEASE_DATA=$(gh release view "v${VERSION}" --json isDraft,targetCommitish)
+          IS_DRAFT=$(echo "$RELEASE_DATA" | jq -r '.isDraft')
+          TARGET=$(echo "$RELEASE_DATA" | jq -r '.targetCommitish')
+
+          if [ "$IS_DRAFT" != "true" ]; then
+            echo "::error::Release v${VERSION} is not a draft — cannot finalize"
+            exit 1
+          fi
+          if [ "$TARGET" != "$SHA" ]; then
+            echo "::error::Draft targets $TARGET but expected $SHA"
+            exit 1
+          fi
+          echo "Draft integrity verified: v${VERSION} targeting $SHA"
+
+      # ── Publish the draft release ──
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release edit "v${VERSION}" --draft=false
+          echo "Release v${VERSION} published"
+
+      # ── Promote latest by digest (OCI-native, no repull) ──
+      - name: Promote latest tag
+        env:
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+        run: |
+          set -euo pipefail
+
+          # Promote by digest — crane retags without pulling/pushing layers
+          crane tag "${REGISTRY}/${IMAGE_NAME}@${RELEASE_DIGEST}" latest
+          echo "Promoted ${REGISTRY}/${IMAGE_NAME}:latest → ${RELEASE_DIGEST}"
+
+          # Independent verification: latest digest must match
+          LATEST_DIGEST=$(crane digest "${REGISTRY}/${IMAGE_NAME}:latest")
+          if [ "$LATEST_DIGEST" != "$RELEASE_DIGEST" ]; then
+            echo "::error::Latest tag digest mismatch after promotion"
+            echo "::error::Expected: $RELEASE_DIGEST"
+            echo "::error::Actual:   $LATEST_DIGEST"
+            exit 1
+          fi
+          echo "Verified: latest digest matches release digest"

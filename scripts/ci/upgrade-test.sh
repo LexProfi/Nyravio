@@ -22,15 +22,21 @@
 # Requires Docker and jq. Gracefully skips if unavailable (unless --strict).
 #
 # Usage:
-#   upgrade-test.sh <baseline-image>                  — upgrade from specific image
-#   upgrade-test.sh <baseline-image> --strict         — fail if prerequisites missing
+#   upgrade-test.sh <baseline-image>                            — upgrade from specific image
+#   upgrade-test.sh <baseline-image> --strict                   — fail if prerequisites missing
+#   upgrade-test.sh <baseline-image> --strict --expected-id ID  — verify target image identity
 #
 set -euo pipefail
 
 BASELINE="${1:-}"
 STRICT="false"
-for arg in "$@"; do
-    [ "$arg" = "--strict" ] && STRICT="true"
+EXPECTED_IMAGE_ID=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --strict)       STRICT="true"; shift ;;
+        --expected-id)  EXPECTED_IMAGE_ID="${2:-}"; shift 2 ;;
+        *)              shift ;;
+    esac
 done
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -172,6 +178,9 @@ check_migration_count "$DB_CONTAINER" "nyravio" "nyravio"
 PRE_UPGRADE_MIGRATIONS="$MIGRATION_COUNT"
 echo "Pre-upgrade migrations: $PRE_UPGRADE_MIGRATIONS"
 
+check_migration_state "$DB_CONTAINER" "nyravio" "nyravio"
+PRE_UPGRADE_STATE="$MIGRATION_STATE"
+
 # ── Phase 3: Stop baseline application ──
 echo ""
 echo "Phase 3: Stopping baseline application..."
@@ -188,32 +197,13 @@ NYRAVIO_IMAGE="nyravio:verify" docker compose -p "$COMPOSE_PROJECT" \
 
 wait_for_ready "$BASE_URL" 120
 
-# Verify the running container uses the target image (fail-closed: no silent skips)
-RUNNING_IMAGE=$(docker compose -p "$COMPOSE_PROJECT" \
-    --env-file "$TEST_ENV_DIR/.env" \
-    ps --format json \
-    | jq -r 'select(.Service == "nyravio") | .Image')
-if [ -z "$RUNNING_IMAGE" ]; then
-    echo "FAIL: Could not determine running image for nyravio service"
-    exit 1
-fi
-echo "Running image: $RUNNING_IMAGE"
-
 # Verify image identity matches expected target (fail-closed)
-EXPECTED_IMAGE_ID=$(docker image inspect nyravio:verify --format '{{.ID}}')
-RUNNING_CONTAINER=$(docker compose -p "$COMPOSE_PROJECT" --env-file "$TEST_ENV_DIR/.env" \
-    ps -q nyravio)
-if [ -z "$RUNNING_CONTAINER" ]; then
-    echo "FAIL: No running nyravio container found after upgrade"
-    exit 1
+# Use --expected-id if provided, otherwise resolve from nyravio:verify tag
+if [ -z "$EXPECTED_IMAGE_ID" ]; then
+    EXPECTED_IMAGE_ID=$(docker image inspect nyravio:verify --format '{{.ID}}')
 fi
-ACTUAL_IMAGE_ID=$(docker inspect "$RUNNING_CONTAINER" --format '{{.Image}}')
-if [ "$ACTUAL_IMAGE_ID" != "$EXPECTED_IMAGE_ID" ]; then
-    echo "FAIL: Upgraded container image ID mismatch"
-    echo "  Expected: $EXPECTED_IMAGE_ID"
-    echo "  Actual:   $ACTUAL_IMAGE_ID"
-    exit 1
-fi
+
+verify_container_image "$EXPECTED_IMAGE_ID" "$COMPOSE_PROJECT" "$TEST_ENV_DIR/.env" "nyravio"
 echo "Image identity verified: ${EXPECTED_IMAGE_ID:0:24}..."
 
 echo "Upgraded version started"
@@ -247,6 +237,20 @@ if [ "$POST_UPGRADE_MIGRATIONS" -lt "$PRE_UPGRADE_MIGRATIONS" ]; then
     exit 1
 fi
 echo "Post-upgrade migrations: $POST_UPGRADE_MIGRATIONS (pre: $PRE_UPGRADE_MIGRATIONS)"
+
+# Verify pre-upgrade migration versions are preserved (not rewritten or dropped)
+check_migration_state "$DB_CONTAINER" "nyravio" "nyravio"
+POST_UPGRADE_STATE="$MIGRATION_STATE"
+
+PRE_VERSIONS=$(echo "$PRE_UPGRADE_STATE" | jq -S '[.[] | {version, checksum}]')
+POST_PRESERVED=$(echo "$POST_UPGRADE_STATE" | jq -S --argjson count "$(echo "$PRE_UPGRADE_STATE" | jq 'length')" '[.[:$count] | .[] | {version, checksum}]')
+if [ "$PRE_VERSIONS" != "$POST_PRESERVED" ]; then
+    echo "FAIL: Pre-upgrade migration state not preserved after upgrade"
+    echo "  Pre:  $PRE_VERSIONS"
+    echo "  Post: $POST_PRESERVED"
+    exit 1
+fi
+echo "Migration state preserved: pre-upgrade versions and checksums intact"
 
 # Verify liveness
 if ! curl -sf "${BASE_URL}/health/live" > /dev/null 2>&1; then

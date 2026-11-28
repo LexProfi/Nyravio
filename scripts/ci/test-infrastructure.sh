@@ -672,7 +672,11 @@ ENDWF
             fail "actionlint: real error should still be caught with FP suppressed"
         fi
     else
-        skip "No .github/workflows directory"
+        if [ "$STRICT" = "true" ]; then
+            fail "No .github/workflows directory (required in --strict mode)"
+        else
+            skip "No .github/workflows directory"
+        fi
     fi
 else
     if [ "$STRICT" = "true" ]; then
@@ -704,6 +708,176 @@ else
         skip "gitleaks not installed"
     fi
 fi
+
+echo ""
+
+# ══════════════════════════════════════════════════
+# 7. Shared CI script validation
+# ══════════════════════════════════════════════════
+echo "── shared CI scripts ──"
+
+# 7a. validate-sbom.sh: valid SBOM passes
+SBOM_TEST_DIR=$(mktemp -d)
+cat > "$SBOM_TEST_DIR/valid.cdx.json" <<'SBOM'
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "metadata": {"component": {"name": "test-app", "version": "1.0.0"}},
+  "components": [{"type": "library", "name": "dep-a", "version": "2.0"}]
+}
+SBOM
+
+if bash "$REPO_ROOT/scripts/ci/validate-sbom.sh" "$SBOM_TEST_DIR/valid.cdx.json" > /dev/null 2>&1; then
+    pass "validate-sbom.sh: valid SBOM passes"
+else
+    fail "validate-sbom.sh: valid SBOM should pass"
+fi
+
+# 7b. validate-sbom.sh: invalid bomFormat fails
+cat > "$SBOM_TEST_DIR/bad-format.cdx.json" <<'SBOM'
+{
+  "bomFormat": "SPDX",
+  "specVersion": "1.5",
+  "metadata": {"component": {"name": "test-app"}},
+  "components": [{"type": "library", "name": "dep-a"}]
+}
+SBOM
+
+if ! bash "$REPO_ROOT/scripts/ci/validate-sbom.sh" "$SBOM_TEST_DIR/bad-format.cdx.json" > /dev/null 2>&1; then
+    pass "validate-sbom.sh: invalid bomFormat rejected"
+else
+    fail "validate-sbom.sh: invalid bomFormat should be rejected"
+fi
+
+# 7c. validate-sbom.sh: components as string fails (jq bypass)
+cat > "$SBOM_TEST_DIR/string-comp.cdx.json" <<'SBOM'
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "metadata": {"component": {"name": "test-app"}},
+  "components": "not-an-array"
+}
+SBOM
+
+if ! bash "$REPO_ROOT/scripts/ci/validate-sbom.sh" "$SBOM_TEST_DIR/string-comp.cdx.json" > /dev/null 2>&1; then
+    pass "validate-sbom.sh: string components rejected (jq bypass)"
+else
+    fail "validate-sbom.sh: string components should be rejected"
+fi
+
+# 7d. validate-sbom.sh: boolean metadata name fails (jq bypass)
+cat > "$SBOM_TEST_DIR/bool-name.cdx.json" <<'SBOM'
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "metadata": {"component": {"name": true}},
+  "components": [{"type": "library", "name": "dep-a"}]
+}
+SBOM
+
+if ! bash "$REPO_ROOT/scripts/ci/validate-sbom.sh" "$SBOM_TEST_DIR/bool-name.cdx.json" > /dev/null 2>&1; then
+    pass "validate-sbom.sh: boolean metadata name rejected (jq bypass)"
+else
+    fail "validate-sbom.sh: boolean metadata name should be rejected"
+fi
+
+# 7e–7j: validate-release-assets.sh tests
+ASSETS_TEST_DIR=$(mktemp -d)
+
+# Helper: create a valid asset set
+create_valid_assets() {
+    local dir="$1"
+    rm -rf "${dir:?}"/*
+    for f in backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json; do
+        cat > "$dir/$f" <<SBOM
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "metadata": {"component": {"name": "nyravio-${f%%-*}", "version": "1.0.0"}},
+  "components": [{"type": "library", "name": "dep-a", "version": "1.0"}]
+}
+SBOM
+    done
+    cat > "$dir/release-manifest.json" <<MANIFEST
+{
+  "version": "1.0.0",
+  "source_sha": "abc123def456",
+  "registry_digest": "sha256:deadbeef",
+  "registry_image": "ghcr.io/test/nyravio:1.0.0",
+  "workflow_run_id": "12345"
+}
+MANIFEST
+    cd "$dir"
+    sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json > SHA256SUMS
+    cd - > /dev/null
+}
+
+# 7e. validate-release-assets.sh: complete asset set passes
+create_valid_assets "$ASSETS_TEST_DIR"
+if bash "$REPO_ROOT/scripts/ci/validate-release-assets.sh" "$ASSETS_TEST_DIR" > /dev/null 2>&1; then
+    pass "validate-release-assets.sh: complete asset set passes"
+else
+    fail "validate-release-assets.sh: complete asset set should pass"
+fi
+
+# 7f. validate-release-assets.sh: missing SBOM fails
+create_valid_assets "$ASSETS_TEST_DIR"
+rm "$ASSETS_TEST_DIR/frontend-sbom.cdx.json"
+if ! bash "$REPO_ROOT/scripts/ci/validate-release-assets.sh" "$ASSETS_TEST_DIR" > /dev/null 2>&1; then
+    pass "validate-release-assets.sh: missing SBOM rejected"
+else
+    fail "validate-release-assets.sh: missing SBOM should be rejected"
+fi
+
+# 7g. validate-release-assets.sh: missing SHA256SUMS entry fails
+create_valid_assets "$ASSETS_TEST_DIR"
+# Remove the manifest entry from SHA256SUMS
+grep -v "release-manifest.json" "$ASSETS_TEST_DIR/SHA256SUMS" > "$ASSETS_TEST_DIR/SHA256SUMS.tmp"
+mv "$ASSETS_TEST_DIR/SHA256SUMS.tmp" "$ASSETS_TEST_DIR/SHA256SUMS"
+if ! bash "$REPO_ROOT/scripts/ci/validate-release-assets.sh" "$ASSETS_TEST_DIR" > /dev/null 2>&1; then
+    pass "validate-release-assets.sh: missing SHA256SUMS entry rejected"
+else
+    fail "validate-release-assets.sh: missing SHA256SUMS entry should be rejected"
+fi
+
+# 7h. validate-release-assets.sh: duplicate SHA256SUMS entry fails
+create_valid_assets "$ASSETS_TEST_DIR"
+# Duplicate the first entry
+head -1 "$ASSETS_TEST_DIR/SHA256SUMS" >> "$ASSETS_TEST_DIR/SHA256SUMS"
+if ! bash "$REPO_ROOT/scripts/ci/validate-release-assets.sh" "$ASSETS_TEST_DIR" > /dev/null 2>&1; then
+    pass "validate-release-assets.sh: duplicate SHA256SUMS entry rejected"
+else
+    fail "validate-release-assets.sh: duplicate SHA256SUMS entry should be rejected"
+fi
+
+# 7i. validate-release-assets.sh: unexpected file fails
+create_valid_assets "$ASSETS_TEST_DIR"
+echo "unexpected" > "$ASSETS_TEST_DIR/extra-file.txt"
+if ! bash "$REPO_ROOT/scripts/ci/validate-release-assets.sh" "$ASSETS_TEST_DIR" > /dev/null 2>&1; then
+    pass "validate-release-assets.sh: unexpected file rejected"
+else
+    fail "validate-release-assets.sh: unexpected file should be rejected"
+fi
+
+# 7j. validate-release-assets.sh: path traversal in SHA256SUMS fails
+create_valid_assets "$ASSETS_TEST_DIR"
+# Inject path traversal entry
+echo "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef  ../etc/passwd" >> "$ASSETS_TEST_DIR/SHA256SUMS"
+if ! bash "$REPO_ROOT/scripts/ci/validate-release-assets.sh" "$ASSETS_TEST_DIR" > /dev/null 2>&1; then
+    pass "validate-release-assets.sh: path traversal rejected"
+else
+    fail "validate-release-assets.sh: path traversal should be rejected"
+fi
+
+# 7k. lib-registry.sh: sources without error
+if bash -c "source '$REPO_ROOT/scripts/ci/lib-registry.sh' && type check_tag_via_api > /dev/null 2>&1"; then
+    pass "lib-registry.sh: sources and exports check_tag_via_api"
+else
+    fail "lib-registry.sh: should source without error"
+fi
+
+# Cleanup test dirs
+rm -rf "$SBOM_TEST_DIR" "$ASSETS_TEST_DIR"
 
 echo ""
 

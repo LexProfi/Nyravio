@@ -127,6 +127,9 @@ Flyway database migrations run automatically on application startup. The applica
 # Save your .env file
 cp .env .env.backup
 
+# Stop the application for a consistent snapshot (database keeps running)
+docker compose stop nyravio
+
 # Find the database container
 DB_CONTAINER=$(docker compose ps -q db)
 
@@ -135,6 +138,9 @@ docker exec "$DB_CONTAINER" pg_dump -U nyravio -d nyravio --clean --if-exists > 
 
 # Backup uploads volume
 docker compose cp nyravio:/app/data/uploads ./uploads-backup/
+
+# Restart the application
+docker compose start nyravio
 ```
 
 ### Restore from backup
@@ -146,14 +152,15 @@ cp .env.backup .env
 # Stop the application (keep database running)
 docker compose stop nyravio
 
-# Find the database container
+# Find the database container (fresh ID after potential restart)
 DB_CONTAINER=$(docker compose ps -q db)
 
 # Restore database (fail on errors)
 docker exec -i "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U nyravio -d nyravio < backup.sql
 
-# Restore uploads volume
-docker compose cp ./uploads-backup/. nyravio:/app/data/uploads/
+# Restore uploads volume (docker cp works on stopped containers)
+APP_CONTAINER=$(docker compose ps -q nyravio)
+docker cp ./uploads-backup/. "$APP_CONTAINER:/app/data/uploads/"
 
 # Restart the application
 docker compose up -d
@@ -206,9 +213,10 @@ If running from a source checkout, you can also run the full smoke test suite:
 bash scripts/ci/smoke-test.sh
 ```
 
-> **Note**: `smoke-test.sh` requires `docker compose` and is designed for
-> source checkouts. For production deployments without a source checkout,
-> use the health endpoints above to verify the deployment.
+> **Note**: `smoke-test.sh` creates an isolated disposable deployment for
+> testing — do not run it against production. It requires `docker compose`
+> and is designed for source checkouts only. For production deployments
+> without a source checkout, use the health endpoints above.
 
 ## Troubleshooting
 

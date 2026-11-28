@@ -154,7 +154,7 @@ upload_file "$SOURCE_URL" "$ACCESS_TOKEN" "$CSRF_TOKEN" "$TEST_FILE"
 SAVED_FILE_ID="$UPLOADED_FILE_ID"
 echo "Uploaded file: $SAVED_FILE_ID (sha256: ${TEST_FILE_SHA:0:16}...)"
 
-# ── Phase 3: Backup ──
+# ── Phase 3: Backup (application stopped for consistent snapshot) ──
 echo ""
 echo "Phase 3: Creating backup..."
 
@@ -168,7 +168,7 @@ fi
 DB_NAME="nyravio"
 DB_USER="nyravio"
 
-# Record pre-backup state
+# Record pre-backup state (app still running)
 TABLE_COUNT=$(docker exec "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -tAc \
     "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")
 echo "Source database: $TABLE_COUNT tables"
@@ -176,6 +176,31 @@ echo "Source database: $TABLE_COUNT tables"
 check_migration_count "$DB_CONTAINER" "$DB_USER" "$DB_NAME"
 SOURCE_MIGRATION_COUNT="$MIGRATION_COUNT"
 echo "Source migrations: $SOURCE_MIGRATION_COUNT"
+
+check_migration_state "$DB_CONTAINER" "$DB_USER" "$DB_NAME"
+SOURCE_MIGRATION_STATE="$MIGRATION_STATE"
+echo "Source migration state captured ($(echo "$SOURCE_MIGRATION_STATE" | jq 'length') entries)"
+
+# Capture source app container ID before stopping (docker cp needs it)
+SOURCE_APP=$(docker compose -p "$SOURCE_PROJECT" --env-file "$TEST_ENV_DIR/source.env" \
+    ps -q nyravio)
+if [ -z "$SOURCE_APP" ]; then
+    echo "FAIL: Could not find source application container"
+    exit 1
+fi
+
+# Stop application before backup for consistent snapshot (database keeps running)
+echo "Stopping source application for consistent backup..."
+docker compose -p "$SOURCE_PROJECT" --env-file "$TEST_ENV_DIR/source.env" \
+    stop nyravio
+
+# Verify app is stopped
+if docker compose -p "$SOURCE_PROJECT" --env-file "$TEST_ENV_DIR/source.env" \
+    ps --format json 2>/dev/null | jq -e 'select(.Service == "nyravio" and .State == "running")' > /dev/null 2>&1; then
+    echo "FAIL: Source application still running after stop"
+    exit 1
+fi
+echo "Source application stopped"
 
 docker exec "$DB_CONTAINER" pg_dump -U "$DB_USER" -d "$DB_NAME" --clean --if-exists \
     > "$BACKUP_FILE"
@@ -187,15 +212,13 @@ if [ "$BACKUP_SIZE" -lt 100 ]; then
 fi
 echo "Backup created: $BACKUP_SIZE bytes"
 
-# Backup uploads volume for file-level verification (fail-closed)
-SOURCE_APP=$(docker compose -p "$SOURCE_PROJECT" --env-file "$TEST_ENV_DIR/source.env" \
-    ps -q nyravio)
-if [ -z "$SOURCE_APP" ]; then
-    echo "FAIL: Could not find source application container"
-    exit 1
-fi
+# Backup uploads volume (docker cp works on stopped containers — fail-closed)
 docker cp "$SOURCE_APP:/app/data/uploads" "$TEST_ENV_DIR/uploads-backup"
 echo "Uploads volume backed up"
+
+# Restart source application after backup
+docker compose -p "$SOURCE_PROJECT" --env-file "$TEST_ENV_DIR/source.env" \
+    start nyravio
 
 # ── Phase 4: Start separate restore environment ──
 echo ""
@@ -258,6 +281,21 @@ if [ "$RESTORE_MIGRATION_COUNT" != "$SOURCE_MIGRATION_COUNT" ]; then
     exit 1
 fi
 echo "Migrations preserved: $RESTORE_MIGRATION_COUNT (matches source)"
+
+# Verify full migration state (versions, checksums, success) matches source
+check_migration_state "$RESTORE_DB" "$DB_USER" "$DB_NAME"
+RESTORE_MIGRATION_STATE="$MIGRATION_STATE"
+
+# Compare migration versions and checksums between source and restore
+SOURCE_VERSIONS=$(echo "$SOURCE_MIGRATION_STATE" | jq -S '[.[] | {version, checksum}]')
+RESTORE_VERSIONS=$(echo "$RESTORE_MIGRATION_STATE" | jq -S '[.[] | {version, checksum}]')
+if [ "$SOURCE_VERSIONS" != "$RESTORE_VERSIONS" ]; then
+    echo "FAIL: Migration state mismatch between source and restore"
+    echo "  Source:  $SOURCE_VERSIONS"
+    echo "  Restore: $RESTORE_VERSIONS"
+    exit 1
+fi
+echo "Migration state verified: versions and checksums match"
 
 # Restore uploads volume (docker cp works on stopped containers — fail-closed)
 if [ -d "$TEST_ENV_DIR/uploads-backup" ]; then
