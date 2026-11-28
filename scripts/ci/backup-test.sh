@@ -159,7 +159,7 @@ echo ""
 echo "Phase 3: Creating backup..."
 
 DB_CONTAINER=$(docker compose -p "$SOURCE_PROJECT" --env-file "$TEST_ENV_DIR/source.env" \
-    ps -q db 2>/dev/null || true)
+    ps -q db)
 if [ -z "$DB_CONTAINER" ]; then
     echo "FAIL: Could not find source database container"
     exit 1
@@ -187,13 +187,15 @@ if [ "$BACKUP_SIZE" -lt 100 ]; then
 fi
 echo "Backup created: $BACKUP_SIZE bytes"
 
-# Backup uploads volume for file-level verification
+# Backup uploads volume for file-level verification (fail-closed)
 SOURCE_APP=$(docker compose -p "$SOURCE_PROJECT" --env-file "$TEST_ENV_DIR/source.env" \
-    ps -q nyravio 2>/dev/null || true)
-if [ -n "$SOURCE_APP" ]; then
-    docker cp "$SOURCE_APP:/app/data/uploads" "$TEST_ENV_DIR/uploads-backup" 2>/dev/null || true
-    echo "Uploads volume backed up"
+    ps -q nyravio)
+if [ -z "$SOURCE_APP" ]; then
+    echo "FAIL: Could not find source application container"
+    exit 1
 fi
+docker cp "$SOURCE_APP:/app/data/uploads" "$TEST_ENV_DIR/uploads-backup"
+echo "Uploads volume backed up"
 
 # ── Phase 4: Start separate restore environment ──
 echo ""
@@ -207,14 +209,18 @@ wait_for_ready "$RESTORE_URL" 120
 
 # Capture restore app container ID before stopping (docker cp needs it)
 RESTORE_APP=$(docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
-    ps -q nyravio 2>/dev/null || true)
+    ps -q nyravio)
+if [ -z "$RESTORE_APP" ]; then
+    echo "FAIL: Could not find restore application container"
+    exit 1
+fi
 
 # Stop application before restore (keep db running)
 docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
     stop nyravio
 
 RESTORE_DB=$(docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
-    ps -q db 2>/dev/null || true)
+    ps -q db)
 if [ -z "$RESTORE_DB" ]; then
     echo "FAIL: Could not find restore database container"
     exit 1
@@ -253,10 +259,13 @@ if [ "$RESTORE_MIGRATION_COUNT" != "$SOURCE_MIGRATION_COUNT" ]; then
 fi
 echo "Migrations preserved: $RESTORE_MIGRATION_COUNT (matches source)"
 
-# Restore uploads volume (docker cp works on stopped containers)
-if [ -n "${RESTORE_APP:-}" ] && [ -d "$TEST_ENV_DIR/uploads-backup" ]; then
-    docker cp "$TEST_ENV_DIR/uploads-backup/." "$RESTORE_APP:/app/data/uploads/" 2>/dev/null || true
+# Restore uploads volume (docker cp works on stopped containers — fail-closed)
+if [ -d "$TEST_ENV_DIR/uploads-backup" ]; then
+    docker cp "$TEST_ENV_DIR/uploads-backup/." "$RESTORE_APP:/app/data/uploads/"
     echo "Uploads volume restored"
+else
+    echo "FAIL: Uploads backup directory not found"
+    exit 1
 fi
 
 # ── Phase 6: Verify application on restored data ──

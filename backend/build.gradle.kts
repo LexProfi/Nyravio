@@ -20,7 +20,7 @@ plugins {
 }
 
 group = "ai.evacortex.nyravio"
-version = "0.0.1-SNAPSHOT"
+version = findProperty("releaseVersion")?.toString() ?: "0.0.1-SNAPSHOT"
 
 java {
     toolchain {

@@ -49,10 +49,10 @@ COPY backend/src/ src/
 
 # Pass release version to Gradle when building a versioned release image.
 # In dev mode (NYRAVIO_VERSION=dev), Gradle uses build.gradle.kts default (0.0.1-SNAPSHOT).
-# CLI -Pversion overrides the project version natively — no build.gradle.kts change needed.
+# -PreleaseVersion is read by build.gradle.kts via findProperty("releaseVersion").
 ARG NYRAVIO_VERSION=dev
 RUN if [ "$NYRAVIO_VERSION" != "dev" ]; then \
-      ./gradlew bootJar --no-daemon -x test -Pversion="$NYRAVIO_VERSION"; \
+      ./gradlew bootJar --no-daemon -x test -PreleaseVersion="$NYRAVIO_VERSION"; \
     else \
       ./gradlew bootJar --no-daemon -x test; \
     fi

@@ -200,7 +200,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Infrastructure tests
-        run: bash scripts/ci/test-infrastructure.sh --quick
+        run: bash scripts/ci/test-infrastructure.sh --quick --strict
 
   docker-smoke:
     name: Docker smoke test

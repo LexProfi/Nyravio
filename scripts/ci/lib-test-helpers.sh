@@ -233,7 +233,7 @@ check_migration_count() {
 
     # shellcheck disable=SC2034
     MIGRATION_COUNT=$(docker exec "$container" psql -U "$user" -d "$db" -tAc \
-        "SELECT count(*) FROM flyway_schema_history WHERE success = true;" 2>/dev/null)
+        "SELECT count(*) FROM flyway_schema_history WHERE success = true;")
 
     if [ -z "$MIGRATION_COUNT" ] || [ "$MIGRATION_COUNT" = "0" ]; then
         echo "FAIL: No successful Flyway migrations found"

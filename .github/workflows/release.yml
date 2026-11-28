@@ -72,10 +72,15 @@ jobs:
             exit 1
           fi
 
-          # Immutability: Git tag must not exist
+          # Immutability: Git tag must not exist OR must point to the same commit (idempotent re-run)
           if git rev-parse "v$INPUT_VERSION" >/dev/null 2>&1; then
-            echo "::error::Git tag v$INPUT_VERSION already exists — cannot overwrite"
-            exit 1
+            EXISTING_TAG_SHA=$(git rev-parse "v$INPUT_VERSION^{commit}" 2>/dev/null || true)
+            if [ "$EXISTING_TAG_SHA" = "$SHA" ]; then
+              echo "::notice::Git tag v$INPUT_VERSION already exists pointing to $SHA — idempotent re-run"
+            else
+              echo "::error::Git tag v$INPUT_VERSION already exists pointing to $EXISTING_TAG_SHA (expected $SHA) — cannot overwrite"
+              exit 1
+            fi
           fi
 
           # Prerelease detection
@@ -94,20 +99,36 @@ jobs:
           echo "Release v$INPUT_VERSION from $SHA (prerelease=$IS_PRERELEASE)"
 
       # ── SEC-04: Verify CI quality gate passed for target commit ──
+      # Two-step verification: (1) confirm CI workflow identity via ci.yml runs API,
+      # (2) confirm Quality Gate check name passed. A spoofed check from a different
+      # workflow would fail step 1 since ci.yml filename is unique per repository.
       - name: Verify CI passed for target commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHA: ${{ steps.resolve.outputs.sha }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          CONCLUSION=$(gh api "repos/${{ github.repository }}/commits/${SHA}/check-runs" \
+
+          # Step 1: Verify the CI workflow (ci.yml) ran successfully for this commit
+          CI_SUCCESS=$(gh api "repos/${REPO}/actions/workflows/ci.yml/runs" \
+            --jq "[.workflow_runs[] | select(.head_sha == \"${SHA}\" and .conclusion == \"success\")] | length")
+          if [ -z "$CI_SUCCESS" ] || [ "$CI_SUCCESS" -eq 0 ]; then
+            echo "::error::No successful CI workflow run (ci.yml) found for commit $SHA"
+            echo "::error::Ensure CI has completed successfully before releasing"
+            exit 1
+          fi
+          echo "Verified: $CI_SUCCESS successful CI workflow run(s) for $SHA"
+
+          # Step 2: Verify the Quality Gate check specifically passed
+          CONCLUSION=$(gh api "repos/${REPO}/commits/${SHA}/check-runs" \
             --jq '[.check_runs[] | select(.name == "Quality Gate")] | .[0].conclusion // "not_found"')
           if [ "$CONCLUSION" != "success" ]; then
             echo "::error::Quality Gate check has not passed for commit $SHA (status: $CONCLUSION)"
             echo "::error::Ensure CI has completed successfully before releasing"
             exit 1
           fi
-          echo "Quality Gate passed for $SHA"
+          echo "Quality Gate passed for $SHA (CI workflow identity verified)"
 
   # ═══════════════════════════════════════════════════════════════════
   # 2. Full Release Gate — at least as strong as CI
@@ -276,11 +297,46 @@ jobs:
 
       - name: Verify and record image identity
         id: verify
+        env:
+          EXPECTED_VERSION: ${{ needs.validate.outputs.version }}
         run: |
           set -euo pipefail
           IMAGE_ID=$(docker inspect --format='{{.Id}}' nyravio:verify)
           echo "Verified image: $IMAGE_ID"
           echo "image_id=$IMAGE_ID" >> "$GITHUB_OUTPUT"
+
+          # Verify OCI version label matches expected release version (FIX-06)
+          IMAGE_VER=$(docker inspect \
+            --format='{{index .Config.Labels "org.opencontainers.image.version"}}' \
+            nyravio:verify)
+          if [ "$IMAGE_VER" != "$EXPECTED_VERSION" ]; then
+            echo "::error::Image version label ($IMAGE_VER) does not match expected version ($EXPECTED_VERSION)"
+            exit 1
+          fi
+          echo "Image version label verified: $IMAGE_VER"
+
+      # ── Verify license compliance artifacts in image (FIX-13) ──
+      - name: Verify license compliance artifacts
+        run: |
+          set -euo pipefail
+          echo "Verifying license files in image..."
+          docker run --rm nyravio:verify sh -c '
+            set -e
+            for f in /app/LICENSE /app/NOTICE /app/THIRD_PARTY_NOTICES.md; do
+              if [ ! -s "$f" ]; then
+                echo "FAIL: $f is missing or empty"
+                exit 1
+              fi
+              echo "OK: $f ($(wc -c < "$f") bytes)"
+            done
+            COUNT=$(ls /app/licenses/third-party/ | wc -l)
+            if [ "$COUNT" -eq 0 ]; then
+              echo "FAIL: /app/licenses/third-party/ is empty or missing"
+              exit 1
+            fi
+            echo "OK: /app/licenses/third-party/ ($COUNT files)"
+          '
+          echo "License compliance artifacts verified"
 
       - name: Save image artifact
         run: |
@@ -336,34 +392,47 @@ jobs:
           echo "Candidate image verified: $LOADED_ID"
 
       - name: Infrastructure regression tests
-        run: bash scripts/ci/test-infrastructure.sh --quick
+        run: bash scripts/ci/test-infrastructure.sh --quick --strict
 
       - name: Backup and recovery test
         run: |
           set -euo pipefail
           NYRAVIO_IMAGE=nyravio:verify bash scripts/ci/backup-test.sh --strict
 
-      - name: Upgrade test (conditional)
+      - name: Upgrade test
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # Find the latest published stable release to use as baseline
+
+          # Find the latest published stable release as upgrade baseline (FIX-01)
           BASELINE_TAG=$(gh release list --exclude-drafts --exclude-pre-releases \
             --limit 1 --json tagName -q '.[0].tagName // empty' 2>/dev/null || true)
 
           if [ -z "$BASELINE_TAG" ]; then
-            echo "SKIP: No previous stable release found — upgrade test not applicable"
+            # Verify this is genuinely empty (not an API failure)
+            RELEASE_COUNT=$(gh release list --json tagName -q 'length' 2>/dev/null || echo "")
+            if [ -z "$RELEASE_COUNT" ]; then
+              echo "::error::Failed to query GitHub Releases — cannot determine upgrade baseline"
+              exit 1
+            fi
+            if [ "$RELEASE_COUNT" -eq 0 ]; then
+              echo "::notice title=Upgrade test not applicable::No prior GitHub Release exists. This is the inaugural release — upgrade testing is not applicable. This is explicitly documented, not a silent skip."
+              exit 0
+            fi
+            # Releases exist but none are stable (all pre-releases)
+            echo "::notice title=Upgrade test not applicable::All existing releases are pre-releases. No stable baseline available for upgrade testing."
             exit 0
           fi
 
           BASELINE_IMAGE="${{ env.REGISTRY }}/${{ needs.validate.outputs.image_name }}:${BASELINE_TAG#v}"
           echo "Upgrade baseline: $BASELINE_IMAGE"
 
-          # Pull baseline image (may fail if GHCR not accessible)
-          if ! docker pull "$BASELINE_IMAGE" 2>/dev/null; then
-            echo "SKIP: Could not pull baseline image $BASELINE_IMAGE"
-            exit 0
+          # Pull baseline image — failure is a genuine error, not a skip (FIX-01)
+          if ! docker pull "$BASELINE_IMAGE"; then
+            echo "::error::Failed to pull baseline image $BASELINE_IMAGE (tag $BASELINE_TAG exists as a GitHub Release)"
+            echo "::error::This indicates a registry issue, not a missing baseline"
+            exit 1
           fi
 
           NYRAVIO_IMAGE=nyravio:verify bash scripts/ci/upgrade-test.sh "$BASELINE_IMAGE" --strict
@@ -452,13 +521,29 @@ jobs:
           cp frontend-sbom.cdx.json sbom-staging/frontend-sbom.cdx.json
           cp container-sbom.cdx.json sbom-staging/container-sbom.cdx.json
 
-          # Validate each SBOM is parseable JSON with bomFormat field
+          # Validate each SBOM against CycloneDX schema requirements (FIX-04)
           for f in sbom-staging/*.cdx.json; do
-            if ! jq -e '.bomFormat' "$f" > /dev/null 2>&1; then
-              echo "::error::Invalid SBOM (missing bomFormat): $f"
+            BOM_FORMAT=$(jq -r '.bomFormat // empty' "$f")
+            if [ "$BOM_FORMAT" != "CycloneDX" ]; then
+              echo "::error::Invalid SBOM bomFormat in $f: got '${BOM_FORMAT:-null}', expected 'CycloneDX'"
               exit 1
             fi
-            echo "Validated: $(basename "$f") ($(jq -r '.bomFormat' "$f"))"
+            SPEC_VER=$(jq -r '.specVersion // empty' "$f")
+            case "$SPEC_VER" in
+              1.4|1.5|1.6) ;;
+              *) echo "::error::Unsupported SBOM specVersion in $f: '${SPEC_VER:-null}' (expected 1.4, 1.5, or 1.6)"; exit 1 ;;
+            esac
+            COMP_COUNT=$(jq '.components | length // 0' "$f")
+            if [ "$COMP_COUNT" -eq 0 ]; then
+              echo "::error::SBOM $f has no components"
+              exit 1
+            fi
+            COMP_NAME=$(jq -r '.metadata.component.name // empty' "$f")
+            if [ -z "$COMP_NAME" ]; then
+              echo "::error::SBOM $f missing metadata.component.name"
+              exit 1
+            fi
+            echo "Validated: $(basename "$f") (CycloneDX $SPEC_VER, $COMP_COUNT components, root=$COMP_NAME)"
           done
 
           # Generate checksums alongside SBOMs (DEF-01: before publication)
@@ -559,25 +644,29 @@ jobs:
             fi
           done
 
-          # Validate SBOM structure: bomFormat, specVersion, components, metadata.component
+          # Validate SBOM structure with strict value checks (FIX-04)
           for f in ./*.cdx.json; do
-            if ! jq -e '.bomFormat' "$f" > /dev/null 2>&1; then
-              echo "::error::Invalid SBOM (missing bomFormat): $f"
+            BOM_FORMAT=$(jq -r '.bomFormat // empty' "$f")
+            if [ "$BOM_FORMAT" != "CycloneDX" ]; then
+              echo "::error::Invalid SBOM bomFormat in $f: got '${BOM_FORMAT:-null}', expected 'CycloneDX'"
               exit 1
             fi
-            if ! jq -e '.specVersion' "$f" > /dev/null 2>&1; then
-              echo "::error::Invalid SBOM (missing specVersion): $f"
+            SPEC_VER=$(jq -r '.specVersion // empty' "$f")
+            case "$SPEC_VER" in
+              1.4|1.5|1.6) ;;
+              *) echo "::error::Unsupported SBOM specVersion in $f: '${SPEC_VER:-null}' (expected 1.4, 1.5, or 1.6)"; exit 1 ;;
+            esac
+            COMP_COUNT=$(jq '.components | length // 0' "$f")
+            if [ "$COMP_COUNT" -eq 0 ]; then
+              echo "::error::SBOM $f has no components"
               exit 1
             fi
-            if ! jq -e '.components' "$f" > /dev/null 2>&1; then
-              echo "::error::Invalid SBOM (missing components): $f"
+            COMP_NAME=$(jq -r '.metadata.component.name // empty' "$f")
+            if [ -z "$COMP_NAME" ]; then
+              echo "::error::SBOM $f missing metadata.component.name"
               exit 1
             fi
-            if ! jq -e '.metadata.component' "$f" > /dev/null 2>&1; then
-              echo "::error::Invalid SBOM (missing metadata.component): $f"
-              exit 1
-            fi
-            echo "Validated: $(basename "$f") ($(jq -r '.bomFormat' "$f") $(jq -r '.specVersion' "$f"))"
+            echo "Validated: $(basename "$f") (CycloneDX $SPEC_VER, $COMP_COUNT components, root=$COMP_NAME)"
           done
 
           # Verify checksums created by sbom job
@@ -593,52 +682,84 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # ── Registry immutability check (fail-closed on any ambiguity) ──
+      # FIX-05: Uses OCI Distribution API HTTP status codes instead of grep on stderr text
       - name: Registry immutability check
         id: immutability
         env:
           VERSION: ${{ needs.validate.outputs.version }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
           EXPECTED_ID: ${{ needs.build.outputs.image_id }}
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           FULL_REF="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
 
-          INSPECT_EXIT=0
-          docker manifest inspect "$FULL_REF" > /tmp/existing-manifest.json 2>/tmp/manifest-err.txt || INSPECT_EXIT=$?
+          # Classify registry tag status via OCI Distribution API (HTTP status codes, not stderr text)
+          check_tag_via_api() {
+            local image_ref="$1"
+            local host="${image_ref%%/*}"
+            local image_path="${image_ref#*/}"
+            local tag="${image_path##*:}"
+            image_path="${image_path%:*}"
 
-          if [ "$INSPECT_EXIT" -eq 0 ]; then
-            # Tag exists — verify content matches
-            echo "Registry tag $FULL_REF already exists"
-            docker pull "$FULL_REF"
-            EXISTING_ID=$(docker inspect --format='{{.Id}}' "$FULL_REF")
-            if [ "$EXISTING_ID" = "$EXPECTED_ID" ]; then
-              echo "Existing image matches verified image — idempotent continuation"
-              echo "already_published=true" >> "$GITHUB_OUTPUT"
-              EXISTING_DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$FULL_REF" | cut -d@ -f2)
-              echo "existing_digest=${EXISTING_DIGEST}" >> "$GITHUB_OUTPUT"
-            else
-              echo "::error::Registry tag $FULL_REF exists with different content"
-              echo "::error::Existing: $EXISTING_ID, Expected: $EXPECTED_ID"
-              exit 1
+            # GHCR token exchange (OCI Distribution Spec auth)
+            local token
+            token=$(curl -sS -u "${GH_ACTOR}:${GH_TOKEN}" \
+              "https://${host}/token?scope=repository:${image_path}:pull&service=${host}" \
+              | jq -r '.token // empty' 2>/dev/null) || true
+
+            if [ -z "$token" ]; then
+              echo "AUTH_FAILURE"
+              return
             fi
-          else
-            # Inspect failed — distinguish auth/network errors from genuine 404
-            ERR_MSG=$(cat /tmp/manifest-err.txt 2>/dev/null || true)
-            if echo "$ERR_MSG" | grep -qiE 'unauthorized|denied|forbidden|authentication|403|401'; then
-              echo "::error::Registry authentication/authorization failed during immutability check"
-              echo "::error::$ERR_MSG"
-              exit 1
-            elif echo "$ERR_MSG" | grep -qiE 'no such manifest|not found|manifest unknown|name unknown'; then
+
+            local http_code
+            http_code=$(curl -sS -o /dev/null -w '%{http_code}' \
+              -H "Authorization: Bearer $token" \
+              -H "Accept: application/vnd.oci.image.manifest.v2+json,application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.v2+json" \
+              "https://${host}/v2/${image_path}/manifests/${tag}") || true
+
+            case "$http_code" in
+              200|302) echo "EXISTS" ;;
+              401|403) echo "AUTH_FAILURE" ;;
+              404)     echo "NOT_FOUND" ;;
+              *)       echo "UNKNOWN:${http_code}" ;;
+            esac
+          }
+
+          TAG_STATUS=$(check_tag_via_api "$FULL_REF")
+
+          case "$TAG_STATUS" in
+            EXISTS)
+              # Tag exists — verify content matches
+              echo "Registry tag $FULL_REF already exists"
+              docker pull "$FULL_REF"
+              EXISTING_ID=$(docker inspect --format='{{.Id}}' "$FULL_REF")
+              if [ "$EXISTING_ID" = "$EXPECTED_ID" ]; then
+                echo "Existing image matches verified image — idempotent continuation"
+                echo "already_published=true" >> "$GITHUB_OUTPUT"
+                EXISTING_DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$FULL_REF" | cut -d@ -f2)
+                echo "existing_digest=${EXISTING_DIGEST}" >> "$GITHUB_OUTPUT"
+              else
+                echo "::error::Registry tag $FULL_REF exists with different content"
+                echo "::error::Existing: $EXISTING_ID, Expected: $EXPECTED_ID"
+                exit 1
+              fi
+              ;;
+            NOT_FOUND)
               echo "Registry tag available: $FULL_REF"
               echo "already_published=false" >> "$GITHUB_OUTPUT"
-            else
-              # Ambiguous error — fail closed
-              echo "::error::Registry check returned ambiguous error (fail-closed)"
-              echo "::error::Exit code: $INSPECT_EXIT"
-              echo "::error::$ERR_MSG"
+              ;;
+            AUTH_FAILURE)
+              echo "::error::Registry authentication/authorization failed during immutability check"
               exit 1
-            fi
-          fi
+              ;;
+            *)
+              echo "::error::Registry check returned unexpected status: $TAG_STATUS (fail-closed)"
+              exit 1
+              ;;
+          esac
 
       # ── Push verified image (skip if identical image already published) ──
       - name: Push versioned image
@@ -689,12 +810,31 @@ jobs:
           echo "Published artifact verified: digest=$DIGEST, id=$PULLED_ID"
 
       # ── Provenance attestation ──
+      # ── Check existing attestation (FIX-03: idempotent — attest if not already attested) ──
+      - name: Check existing attestation
+        id: check_attestation
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          FULL_REF="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
+          if gh attestation verify "oci://${FULL_REF}" \
+            --repo "${{ github.repository }}" > /dev/null 2>&1; then
+            echo "has_attestation=true" >> "$GITHUB_OUTPUT"
+            echo "Provenance attestation already exists"
+          else
+            echo "has_attestation=false" >> "$GITHUB_OUTPUT"
+            echo "No existing attestation found — will attest"
+          fi
+
       - name: Attest build provenance
-        if: steps.push.outputs.digest != '' && steps.immutability.outputs.already_published != 'true'
+        if: steps.check_attestation.outputs.has_attestation != 'true'
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-name: ${{ env.REGISTRY }}/${{ needs.validate.outputs.image_name }}
-          subject-digest: ${{ steps.push.outputs.digest }}
+          subject-digest: ${{ steps.push.outputs.digest || steps.existing.outputs.digest }}
           push-to-registry: true
 
       # ── Create draft GitHub Release ──
@@ -746,6 +886,14 @@ jobs:
               release-artifacts/*
 
             echo "Draft release v${VERSION} created"
+
+            # Append machine-readable release manifest to draft body (FIX-02: identity chain)
+            EXISTING_BODY=$(gh release view "v${VERSION}" --json body -q '.body')
+            MANIFEST_JSON="{\"source_sha\":\"${SHA}\",\"image\":\"${REGISTRY}/${IMAGE_NAME}:${VERSION}\",\"digest\":\"${DIGEST}\",\"workflow_run\":\"${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\"}"
+            # shellcheck disable=SC2016  # backticks are literal markdown fences
+            MANIFEST_BLOCK=$(printf '\n\n---\n<!-- RELEASE-MANIFEST (machine-readable) -->\n```json\n%s\n```' "$MANIFEST_JSON")
+            gh release edit "v${VERSION}" --notes "${EXISTING_BODY}${MANIFEST_BLOCK}"
+            echo "Release manifest appended to draft body"
           fi
           echo "Docker image: ${REGISTRY}/${IMAGE_NAME}:${VERSION}"
           if [ -n "$DIGEST" ]; then

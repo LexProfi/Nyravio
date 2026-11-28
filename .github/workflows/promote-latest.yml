@@ -77,11 +77,14 @@ jobs:
 
       - name: Promote versioned image to latest
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
           TAG_NAME: ${{ github.event.release.tag_name }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           VERSION="${TAG_NAME#v}"
-          IMAGE_NAME=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          IMAGE_NAME=$(echo "$GH_REPO" | tr '[:upper:]' '[:lower:]')
           VERSIONED_REF="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
           LATEST_REF="${REGISTRY}/${IMAGE_NAME}:latest"
 
@@ -99,46 +102,103 @@ jobs:
           fi
           echo "Image version label verified: $IMAGE_VER"
 
-          # Downgrade guard: do not overwrite latest with an older version
-          # Fail-closed: distinguish auth/network errors from genuine 404
-          LATEST_EXIT=0
-          docker manifest inspect "$LATEST_REF" > /dev/null 2>/tmp/latest-err.txt || LATEST_EXIT=$?
+          # FIX-02: Verify source SHA matches release target commit (identity chain)
+          RELEASE_SHA=$(gh api "repos/${GH_REPO}/releases/tags/${TAG_NAME}" \
+            --jq '.target_commitish')
+          IMAGE_SHA=$(docker inspect \
+            --format='{{index .Config.Labels "org.opencontainers.image.revision"}}' \
+            "$VERSIONED_REF")
+          if [ -z "$IMAGE_SHA" ] || [ "$IMAGE_SHA" = "<no value>" ]; then
+            echo "::error::Image missing org.opencontainers.image.revision label"
+            exit 1
+          fi
+          if [ "$IMAGE_SHA" != "$RELEASE_SHA" ]; then
+            echo "::error::Image revision ($IMAGE_SHA) does not match release target ($RELEASE_SHA)"
+            exit 1
+          fi
+          echo "Source SHA verified: $IMAGE_SHA"
 
-          if [ "$LATEST_EXIT" -eq 0 ]; then
-            docker pull "$LATEST_REF"
-            CURRENT_VER=$(docker inspect \
-              --format='{{index .Config.Labels "org.opencontainers.image.version"}}' \
-              "$LATEST_REF")
-            # REG-03: Fail-closed — unknown version must block promotion
-            if [ -z "$CURRENT_VER" ] || [ "$CURRENT_VER" = "<no value>" ]; then
-              echo "::error::Latest image exists but has no version label — cannot verify downgrade safety (fail-closed)"
-              exit 1
-            fi
-            # Validate current version is valid semver (reject dev, malformed — fail-closed)
-            SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
-            if ! [[ "$CURRENT_VER" =~ $SEMVER_RE ]]; then
-              echo "::error::Current latest version ($CURRENT_VER) is not valid semver — cannot verify downgrade safety (fail-closed)"
-              exit 1
-            fi
-            HIGHER=$(printf '%s\n%s' "$CURRENT_VER" "$VERSION" | sort -V | tail -1)
-            if [ "$HIGHER" = "$CURRENT_VER" ] && [ "$VERSION" != "$CURRENT_VER" ]; then
-              echo "::warning::Skipping latest promotion: $VERSION < current latest $CURRENT_VER"
-              exit 0
-            fi
-          else
-            LATEST_ERR=$(cat /tmp/latest-err.txt 2>/dev/null || true)
-            if echo "$LATEST_ERR" | grep -qiE 'unauthorized|denied|forbidden|401|403'; then
-              echo "::error::Auth error checking latest tag — cannot verify downgrade safety"
-              echo "::error::$LATEST_ERR"
-              exit 1
-            elif echo "$LATEST_ERR" | grep -qiE 'no such manifest|not found|manifest unknown|name unknown'; then
-              echo "No existing latest tag — first stable promotion"
+          # FIX-02: Verify provenance attestation (warn-only for first release)
+          if gh attestation verify --help > /dev/null 2>&1; then
+            if gh attestation verify "oci://${VERSIONED_REF}" \
+              --repo "$GH_REPO" > /dev/null 2>&1; then
+              echo "Provenance attestation verified"
             else
-              echo "::error::Ambiguous error checking latest tag (fail-closed)"
-              echo "::error::$LATEST_ERR"
-              exit 1
+              echo "::warning::Provenance attestation verification failed or not found"
+              echo "::warning::This is expected for the first release before attestation is set up"
             fi
           fi
+
+          # FIX-05: Classify registry tag status via OCI Distribution API (HTTP status codes)
+          check_tag_via_api() {
+            local image_ref="$1"
+            local host="${image_ref%%/*}"
+            local image_path="${image_ref#*/}"
+            local tag="${image_path##*:}"
+            image_path="${image_path%:*}"
+
+            local token
+            token=$(curl -sS -u "${GH_ACTOR}:${GH_TOKEN}" \
+              "https://${host}/token?scope=repository:${image_path}:pull&service=${host}" \
+              | jq -r '.token // empty' 2>/dev/null) || true
+
+            if [ -z "$token" ]; then
+              echo "AUTH_FAILURE"
+              return
+            fi
+
+            local http_code
+            http_code=$(curl -sS -o /dev/null -w '%{http_code}' \
+              -H "Authorization: Bearer $token" \
+              -H "Accept: application/vnd.oci.image.manifest.v2+json,application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.v2+json" \
+              "https://${host}/v2/${image_path}/manifests/${tag}") || true
+
+            case "$http_code" in
+              200|302) echo "EXISTS" ;;
+              401|403) echo "AUTH_FAILURE" ;;
+              404)     echo "NOT_FOUND" ;;
+              *)       echo "UNKNOWN:${http_code}" ;;
+            esac
+          }
+
+          # Downgrade guard: do not overwrite latest with an older version
+          LATEST_TAG_STATUS=$(check_tag_via_api "$LATEST_REF")
+
+          case "$LATEST_TAG_STATUS" in
+            EXISTS)
+              docker pull "$LATEST_REF"
+              CURRENT_VER=$(docker inspect \
+                --format='{{index .Config.Labels "org.opencontainers.image.version"}}' \
+                "$LATEST_REF")
+              # REG-03: Fail-closed — unknown version must block promotion
+              if [ -z "$CURRENT_VER" ] || [ "$CURRENT_VER" = "<no value>" ]; then
+                echo "::error::Latest image exists but has no version label — cannot verify downgrade safety (fail-closed)"
+                exit 1
+              fi
+              # Validate current version is valid semver (reject dev, malformed — fail-closed)
+              SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
+              if ! [[ "$CURRENT_VER" =~ $SEMVER_RE ]]; then
+                echo "::error::Current latest version ($CURRENT_VER) is not valid semver — cannot verify downgrade safety (fail-closed)"
+                exit 1
+              fi
+              HIGHER=$(printf '%s\n%s' "$CURRENT_VER" "$VERSION" | sort -V | tail -1)
+              if [ "$HIGHER" = "$CURRENT_VER" ] && [ "$VERSION" != "$CURRENT_VER" ]; then
+                echo "::warning::Skipping latest promotion: $VERSION < current latest $CURRENT_VER"
+                exit 0
+              fi
+              ;;
+            NOT_FOUND)
+              echo "No existing latest tag — first stable promotion"
+              ;;
+            AUTH_FAILURE)
+              echo "::error::Auth error checking latest tag — cannot verify downgrade safety"
+              exit 1
+              ;;
+            *)
+              echo "::error::Ambiguous error checking latest tag: $LATEST_TAG_STATUS (fail-closed)"
+              exit 1
+              ;;
+          esac
 
           docker tag "$VERSIONED_REF" "$LATEST_REF"
           docker push "$LATEST_REF"

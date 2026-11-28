@@ -34,7 +34,7 @@ curl -sSfLO https://raw.githubusercontent.com/LexProfi/nyravio/main/setup.sh
 bash setup.sh
 
 # Start with a specific published version
-NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:<version> docker compose up -d --no-build
+NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:VERSION docker compose up -d --no-build
 
 # Or use the latest stable release
 NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:latest docker compose up -d --no-build
@@ -44,10 +44,10 @@ NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:latest docker compose up -d --no-build
 
 ```bash
 # Get the digest for a specific version
-docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/lexprofi/nyravio:<version>
+docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/lexprofi/nyravio:VERSION
 
 # Pin to exact digest in compose.yaml or via environment
-NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio@sha256:<digest> docker compose up -d --no-build
+NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio@sha256:DIGEST docker compose up -d --no-build
 ```
 
 ### Stable vs prerelease channels
@@ -108,7 +108,7 @@ docker compose up -d --build
 docker compose stop
 
 # Start with the new version
-NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:<new-version> docker compose up -d --no-build
+NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:NEW_VERSION docker compose up -d --no-build
 ```
 
 Flyway database migrations run automatically on application startup. The application will not start if migrations fail.
@@ -145,6 +145,9 @@ cp .env.backup .env
 
 # Stop the application (keep database running)
 docker compose stop nyravio
+
+# Find the database container
+DB_CONTAINER=$(docker compose ps -q db)
 
 # Restore database (fail on errors)
 docker exec -i "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U nyravio -d nyravio < backup.sql
@@ -202,6 +205,10 @@ If running from a source checkout, you can also run the full smoke test suite:
 ```bash
 bash scripts/ci/smoke-test.sh
 ```
+
+> **Note**: `smoke-test.sh` requires `docker compose` and is designed for
+> source checkouts. For production deployments without a source checkout,
+> use the health endpoints above to verify the deployment.
 
 ## Troubleshooting
 

@@ -25,7 +25,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
-QUICK="${1:-}"
+QUICK=""
+STRICT="false"
+for arg in "$@"; do
+    case "$arg" in
+        --quick)  QUICK="--quick" ;;
+        --strict) STRICT="true" ;;
+    esac
+done
 PASS=0
 FAIL=0
 SKIP=0
@@ -184,6 +191,28 @@ else
     pass "safety-check.sh fails outside git repo (REG-01)"
 fi
 
+# 1m. credentials.json at depth blocked
+REPO=$(make_temp_repo)
+mkdir -p "$REPO/config/deploy"
+echo '{"key":"secret"}' > "$REPO/config/deploy/credentials.json"
+git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
+if (cd "$REPO" && bash "$SCRIPT_DIR/safety-check.sh") > /dev/null 2>&1; then
+    fail "Nested credentials.json should be blocked"
+else
+    pass "Nested credentials.json blocked"
+fi
+
+# 1n. secrets.yaml at depth blocked
+REPO=$(make_temp_repo)
+mkdir -p "$REPO/config/deploy"
+echo "password: secret" > "$REPO/config/deploy/secrets.yaml"
+git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
+if (cd "$REPO" && bash "$SCRIPT_DIR/safety-check.sh") > /dev/null 2>&1; then
+    fail "Nested secrets.yaml should be blocked"
+else
+    pass "Nested secrets.yaml blocked"
+fi
+
 echo ""
 
 # ══════════════════════════════════════════════════
@@ -277,6 +306,54 @@ else
     pass "Bot+AI combo co-author detected (GAP-09)"
 fi
 
+# 2i. Forbidden committer identity detected (FIX-11)
+REPO=$(make_temp_repo)
+echo "code" > "$REPO/file.txt"
+git -C "$REPO" add -A
+GIT_COMMITTER_NAME="Claude" GIT_COMMITTER_EMAIL="noreply@anthropic.com" \
+    git -C "$REPO" commit -qm "feat: clean author, bad committer"
+if (cd "$REPO" && bash "$SCRIPT_DIR/authorship-check.sh" --all) > /dev/null 2>&1; then
+    fail "Forbidden committer identity should be detected (FIX-11)"
+else
+    pass "Forbidden committer identity detected (FIX-11)"
+fi
+
+# 2j. Clean committer passes (FIX-11)
+REPO=$(make_temp_repo)
+echo "code" > "$REPO/file.txt"
+git -C "$REPO" add -A
+GIT_COMMITTER_NAME="Human Dev" GIT_COMMITTER_EMAIL="dev@example.com" \
+    git -C "$REPO" commit -qm "feat: clean author and committer"
+if (cd "$REPO" && bash "$SCRIPT_DIR/authorship-check.sh" --all) > /dev/null 2>&1; then
+    pass "Clean committer passes (FIX-11)"
+else
+    fail "Clean committer should pass (FIX-11)"
+fi
+
+# 2k. Copilot committer detected (FIX-11)
+REPO=$(make_temp_repo)
+echo "code" > "$REPO/file.txt"
+git -C "$REPO" add -A
+GIT_COMMITTER_NAME="GitHub Copilot" GIT_COMMITTER_EMAIL="copilot@github.com" \
+    git -C "$REPO" commit -qm "feat: copilot as committer"
+if (cd "$REPO" && bash "$SCRIPT_DIR/authorship-check.sh" --all) > /dev/null 2>&1; then
+    fail "Copilot committer should be detected (FIX-11)"
+else
+    pass "Copilot committer detected (FIX-11)"
+fi
+
+# 2l. Forbidden author identity detected (--author override)
+REPO=$(make_temp_repo)
+echo "code" > "$REPO/file.txt"
+git -C "$REPO" add -A
+git -C "$REPO" commit -qm "feat: ai-authored commit" \
+    --author="ChatGPT <noreply@openai.com>"
+if (cd "$REPO" && bash "$SCRIPT_DIR/authorship-check.sh" --all) > /dev/null 2>&1; then
+    fail "Forbidden author identity should be detected"
+else
+    pass "Forbidden author identity (--author override) detected"
+fi
+
 echo ""
 
 # ══════════════════════════════════════════════════
@@ -319,6 +396,27 @@ if bash "$SCRIPT_DIR/version-check.sh" "0.0.1" > /dev/null 2>&1; then
     pass "Valid semver 0.0.1"
 else
     fail "0.0.1 should be valid semver"
+fi
+
+# 3q. Prerelease with leading zero in numeric identifier fails
+if bash "$SCRIPT_DIR/version-check.sh" "1.0.0-beta.01" > /dev/null 2>&1; then
+    fail "Prerelease leading zero 1.0.0-beta.01 should be invalid"
+else
+    pass "Prerelease leading zero rejected: 1.0.0-beta.01"
+fi
+
+# 3r. Empty version string rejected
+if bash "$SCRIPT_DIR/version-check.sh" "" > /dev/null 2>&1; then
+    fail "Empty version string should be rejected"
+else
+    pass "Empty version string rejected"
+fi
+
+# 3t. Boundary: 0.0.0 is valid semver
+if bash "$SCRIPT_DIR/version-check.sh" "0.0.0" > /dev/null 2>&1; then
+    pass "Valid semver 0.0.0"
+else
+    fail "0.0.0 should be valid semver"
 fi
 
 # 3f–3n: Release consistency tests (--release mode)
@@ -474,8 +572,26 @@ if command -v jq > /dev/null 2>&1; then
         pass "Missing lockfile root version fails"
     fi
 
+    # 3s. Lockfile packages[""].version as empty string fails
+    REPO=$(make_temp_repo)
+    mkdir -p "$REPO/backend" "$REPO/frontend"
+    echo 'version = "1.0.0"' > "$REPO/backend/build.gradle.kts"
+    echo '{"version":"1.0.0"}' > "$REPO/frontend/package.json"
+    echo '{"version":"1.0.0","packages":{"":{"version":""}}}' > "$REPO/frontend/package-lock.json"
+    printf '## [1.0.0]\n\nRelease\n' > "$REPO/CHANGELOG.md"
+    git -C "$REPO" add -A && git -C "$REPO" commit -qm "init"
+    if (cd "$REPO" && bash "$SCRIPT_DIR/version-check.sh" "1.0.0" --release) > /dev/null 2>&1; then
+        fail "Empty packages[\"\"].version string should fail"
+    else
+        pass "Empty packages[\"\"].version string fails"
+    fi
+
 else
-    skip "jq not installed — release consistency tests skipped"
+    if [ "$STRICT" = "true" ]; then
+        fail "jq not installed (required in --strict mode for release consistency tests)"
+    else
+        skip "jq not installed — release consistency tests skipped"
+    fi
 fi
 
 echo ""
@@ -497,7 +613,11 @@ if command -v shellcheck > /dev/null 2>&1; then
         pass "shellcheck: all CI scripts clean"
     fi
 else
-    skip "shellcheck not installed"
+    if [ "$STRICT" = "true" ]; then
+        fail "shellcheck not installed (required in --strict mode)"
+    else
+        skip "shellcheck not installed"
+    fi
 fi
 
 echo ""
@@ -555,7 +675,11 @@ ENDWF
         skip "No .github/workflows directory"
     fi
 else
-    skip "actionlint not installed"
+    if [ "$STRICT" = "true" ]; then
+        fail "actionlint not installed (required in --strict mode)"
+    else
+        skip "actionlint not installed"
+    fi
 fi
 
 echo ""
@@ -574,7 +698,11 @@ elif command -v gitleaks > /dev/null 2>&1; then
         fail "gitleaks: secrets detected in repository"
     fi
 else
-    skip "gitleaks not installed"
+    if [ "$STRICT" = "true" ]; then
+        fail "gitleaks not installed (required in --strict mode)"
+    else
+        skip "gitleaks not installed"
+    fi
 fi
 
 echo ""

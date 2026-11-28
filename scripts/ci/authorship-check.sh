@@ -145,6 +145,19 @@ while IFS= read -r sha; do
             found=true
         fi
     fi
+
+    # Extract committer identity (fail-closed)
+    if ! committer_info=$(git log -1 --format='%cn <%ce>' "$sha" 2>&1); then
+        echo "FAIL: git log failed reading committer for commit $sha"
+        echo "  $committer_info"
+        exit 1
+    fi
+
+    if [ -n "$committer_info" ]; then
+        if ! check_value "$sha" "Committer" "$committer_info"; then
+            found=true
+        fi
+    fi
 done <<< "$COMMITS"
 
 if [ "$found" = true ]; then

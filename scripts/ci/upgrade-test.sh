@@ -188,29 +188,33 @@ NYRAVIO_IMAGE="nyravio:verify" docker compose -p "$COMPOSE_PROJECT" \
 
 wait_for_ready "$BASE_URL" 120
 
-# Verify the running container uses the target image
+# Verify the running container uses the target image (fail-closed: no silent skips)
 RUNNING_IMAGE=$(docker compose -p "$COMPOSE_PROJECT" \
     --env-file "$TEST_ENV_DIR/.env" \
-    ps --format json 2>/dev/null \
-    | jq -r 'select(.Service == "nyravio") | .Image' 2>/dev/null || true)
-echo "Running image: ${RUNNING_IMAGE:-unknown}"
-
-# Verify image identity matches expected target
-EXPECTED_IMAGE_ID=$(docker image inspect nyravio:verify --format '{{.ID}}' 2>/dev/null || true)
-if [ -n "$EXPECTED_IMAGE_ID" ]; then
-    RUNNING_CONTAINER=$(docker compose -p "$COMPOSE_PROJECT" --env-file "$TEST_ENV_DIR/.env" \
-        ps -q nyravio 2>/dev/null || true)
-    if [ -n "$RUNNING_CONTAINER" ]; then
-        ACTUAL_IMAGE_ID=$(docker inspect "$RUNNING_CONTAINER" --format '{{.Image}}' 2>/dev/null || true)
-        if [ "$ACTUAL_IMAGE_ID" != "$EXPECTED_IMAGE_ID" ]; then
-            echo "FAIL: Upgraded container image ID mismatch"
-            echo "  Expected: $EXPECTED_IMAGE_ID"
-            echo "  Actual:   $ACTUAL_IMAGE_ID"
-            exit 1
-        fi
-        echo "Image identity verified: ${EXPECTED_IMAGE_ID:0:24}..."
-    fi
+    ps --format json \
+    | jq -r 'select(.Service == "nyravio") | .Image')
+if [ -z "$RUNNING_IMAGE" ]; then
+    echo "FAIL: Could not determine running image for nyravio service"
+    exit 1
 fi
+echo "Running image: $RUNNING_IMAGE"
+
+# Verify image identity matches expected target (fail-closed)
+EXPECTED_IMAGE_ID=$(docker image inspect nyravio:verify --format '{{.ID}}')
+RUNNING_CONTAINER=$(docker compose -p "$COMPOSE_PROJECT" --env-file "$TEST_ENV_DIR/.env" \
+    ps -q nyravio)
+if [ -z "$RUNNING_CONTAINER" ]; then
+    echo "FAIL: No running nyravio container found after upgrade"
+    exit 1
+fi
+ACTUAL_IMAGE_ID=$(docker inspect "$RUNNING_CONTAINER" --format '{{.Image}}')
+if [ "$ACTUAL_IMAGE_ID" != "$EXPECTED_IMAGE_ID" ]; then
+    echo "FAIL: Upgraded container image ID mismatch"
+    echo "  Expected: $EXPECTED_IMAGE_ID"
+    echo "  Actual:   $ACTUAL_IMAGE_ID"
+    exit 1
+fi
+echo "Image identity verified: ${EXPECTED_IMAGE_ID:0:24}..."
 
 echo "Upgraded version started"
 
@@ -229,18 +233,20 @@ echo "Data persistence verified: thread $SAVED_THREAD_ID intact"
 verify_file_content "$BASE_URL" "$ACCESS_TOKEN" "$SAVED_FILE_ID" "$TEST_FILE_SHA"
 echo "File verified after upgrade: $SAVED_FILE_ID content intact"
 
-# Verify migration count (should be >= pre-upgrade; new migrations may apply)
+# Verify post-upgrade migration count (fail-closed: database container must be accessible)
 DB_CONTAINER=$(docker compose -p "$COMPOSE_PROJECT" --env-file "$TEST_ENV_DIR/.env" \
-    ps -q db 2>/dev/null || true)
-if [ -n "$DB_CONTAINER" ]; then
-    check_migration_count "$DB_CONTAINER" "nyravio" "nyravio"
-    POST_UPGRADE_MIGRATIONS="$MIGRATION_COUNT"
-    if [ "$POST_UPGRADE_MIGRATIONS" -lt "$PRE_UPGRADE_MIGRATIONS" ]; then
-        echo "FAIL: Migration count decreased: pre=$PRE_UPGRADE_MIGRATIONS post=$POST_UPGRADE_MIGRATIONS"
-        exit 1
-    fi
-    echo "Post-upgrade migrations: $POST_UPGRADE_MIGRATIONS (pre: $PRE_UPGRADE_MIGRATIONS)"
+    ps -q db)
+if [ -z "$DB_CONTAINER" ]; then
+    echo "FAIL: No database container found after upgrade"
+    exit 1
 fi
+check_migration_count "$DB_CONTAINER" "nyravio" "nyravio"
+POST_UPGRADE_MIGRATIONS="$MIGRATION_COUNT"
+if [ "$POST_UPGRADE_MIGRATIONS" -lt "$PRE_UPGRADE_MIGRATIONS" ]; then
+    echo "FAIL: Migration count decreased: pre=$PRE_UPGRADE_MIGRATIONS post=$POST_UPGRADE_MIGRATIONS"
+    exit 1
+fi
+echo "Post-upgrade migrations: $POST_UPGRADE_MIGRATIONS (pre: $PRE_UPGRADE_MIGRATIONS)"
 
 # Verify liveness
 if ! curl -sf "${BASE_URL}/health/live" > /dev/null 2>&1; then

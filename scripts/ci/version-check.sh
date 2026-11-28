@@ -88,9 +88,15 @@ if [ "$MODE" = "--release" ]; then
         exit 1
     fi
 
-    # Git tag must not exist
+    # Git tag must not exist OR must point to current HEAD (idempotent re-run)
     if git rev-parse "v$VERSION" >/dev/null 2>&1; then
-        fail "Git tag v$VERSION already exists"
+        TAG_SHA=$(git rev-parse "v$VERSION^{commit}" 2>/dev/null || true)
+        HEAD_SHA=$(git rev-parse HEAD 2>/dev/null || true)
+        if [ -n "$TAG_SHA" ] && [ "$TAG_SHA" = "$HEAD_SHA" ]; then
+            pass "Git tag v$VERSION exists but points to current HEAD (idempotent re-run)"
+        else
+            fail "Git tag v$VERSION already exists (points to ${TAG_SHA:-unknown})"
+        fi
     else
         pass "Git tag v$VERSION available"
     fi
