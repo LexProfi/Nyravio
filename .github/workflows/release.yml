@@ -1050,7 +1050,7 @@ jobs:
   finalize-prerelease:
     name: Finalize prerelease
     if: ${{ !inputs.dry_run && needs.validate.outputs.is_prerelease == 'true' }}
-    needs: [validate, build, publish]
+    needs: [validate, build, publish, sbom]
     environment: release
     permissions:
       contents: write
@@ -1171,7 +1171,7 @@ jobs:
   finalize-stable:
     name: Finalize release and promote stable
     if: ${{ !inputs.dry_run && needs.validate.outputs.is_prerelease != 'true' }}
-    needs: [validate, build, publish]
+    needs: [validate, build, publish, sbom]
     environment: stable-promotion
     permissions:
       contents: write
@@ -1379,17 +1379,23 @@ jobs:
           echo "Release v${VERSION} published"
 
       # ── FIX-01: Downgrade guard before promoting latest ──
+      # RELEASE_DIGEST comes from GITHUB_ENV (set by manifest verification step)
+      # — the manifest-verified value, not the raw publish output.
       - name: Downgrade guard
         env:
           VERSION: ${{ needs.validate.outputs.version }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
           GH_ACTOR: ${{ github.actor }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_DIGEST: ${{ needs.publish.outputs.digest }}
         run: |
           # shellcheck disable=SC2153
           set -euo pipefail
           source scripts/ci/lib-release.sh
+
+          if [ -z "${RELEASE_DIGEST:-}" ]; then
+            echo "::error::RELEASE_DIGEST not set — manifest verification step must run first"
+            exit 1
+          fi
 
           GUARD_RESULT=$(check_downgrade_guard "$VERSION" "$REGISTRY" "$IMAGE_NAME" "$RELEASE_DIGEST")
           echo "Downgrade guard: $GUARD_RESULT"

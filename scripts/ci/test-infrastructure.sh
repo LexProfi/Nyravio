@@ -1470,6 +1470,86 @@ else
     fail "classify_attestation_state: gh exit 2 should return ERROR (got: $RESULT)"
 fi
 
+# ── classify_github_release_state tests ──
+echo ""
+echo "── classify_github_release_state tests ──"
+
+# Helper: mock gh api for release state tests
+# Usage: setup_gh_release_mock <exit_code> <stdout_body> <include_header>
+setup_gh_release_mock() {
+    local exit_code="$1" body="$2" include_header="${3:-}"
+    cat > "$MOCK_BIN/gh" <<GHMOCK
+#!/bin/bash
+# Check if --include flag is present (second call for 404 detection)
+for arg in "\$@"; do
+    if [ "\$arg" = "--include" ]; then
+        echo "$include_header"
+        exit $exit_code
+    fi
+done
+if [ "$exit_code" -ne 0 ]; then
+    exit $exit_code
+fi
+echo '$body'
+exit 0
+GHMOCK
+    chmod +x "$MOCK_BIN/gh"
+}
+
+# 9-rs1. Release exists as draft targeting expected SHA → DRAFT_SAME_SHA
+setup_gh_release_mock 0 '{"draft":true,"target_commitish":"abc123def456"}'
+RESULT=$(PATH="$MOCK_BIN:$PATH" classify_github_release_state "test/repo" "v1.0.0" "abc123def456")
+if [ "$RESULT" = "DRAFT_SAME_SHA" ]; then
+    pass "classify_github_release_state: draft same SHA → DRAFT_SAME_SHA"
+else
+    fail "classify_github_release_state: draft same SHA should return DRAFT_SAME_SHA (got: $RESULT)"
+fi
+
+# 9-rs2. Release exists as draft targeting different SHA → DRAFT_DIFFERENT_SHA
+setup_gh_release_mock 0 '{"draft":true,"target_commitish":"different_sha"}'
+RESULT=$(PATH="$MOCK_BIN:$PATH" classify_github_release_state "test/repo" "v1.0.0" "abc123def456")
+if [ "$RESULT" = "DRAFT_DIFFERENT_SHA" ]; then
+    pass "classify_github_release_state: draft different SHA → DRAFT_DIFFERENT_SHA"
+else
+    fail "classify_github_release_state: draft different SHA should return DRAFT_DIFFERENT_SHA (got: $RESULT)"
+fi
+
+# 9-rs3. Published release targeting expected SHA → PUBLISHED_SAME_SHA
+setup_gh_release_mock 0 '{"draft":false,"target_commitish":"abc123def456"}'
+RESULT=$(PATH="$MOCK_BIN:$PATH" classify_github_release_state "test/repo" "v1.0.0" "abc123def456")
+if [ "$RESULT" = "PUBLISHED_SAME_SHA" ]; then
+    pass "classify_github_release_state: published same SHA → PUBLISHED_SAME_SHA"
+else
+    fail "classify_github_release_state: published same SHA should return PUBLISHED_SAME_SHA (got: $RESULT)"
+fi
+
+# 9-rs4. Published release targeting different SHA → PUBLISHED_DIFFERENT_SHA
+setup_gh_release_mock 0 '{"draft":false,"target_commitish":"other_sha"}'
+RESULT=$(PATH="$MOCK_BIN:$PATH" classify_github_release_state "test/repo" "v1.0.0" "abc123def456")
+if [ "$RESULT" = "PUBLISHED_DIFFERENT_SHA" ]; then
+    pass "classify_github_release_state: published different SHA → PUBLISHED_DIFFERENT_SHA"
+else
+    fail "classify_github_release_state: published different SHA should return PUBLISHED_DIFFERENT_SHA (got: $RESULT)"
+fi
+
+# 9-rs5. Release not found (HTTP 404) → NOT_FOUND
+setup_gh_release_mock 1 '' "HTTP/2.0 404 Not Found"
+RESULT=$(PATH="$MOCK_BIN:$PATH" classify_github_release_state "test/repo" "v1.0.0" "abc123def456")
+if [ "$RESULT" = "NOT_FOUND" ]; then
+    pass "classify_github_release_state: 404 → NOT_FOUND"
+else
+    fail "classify_github_release_state: 404 should return NOT_FOUND (got: $RESULT)"
+fi
+
+# 9-rs6. API error (non-404 failure) → API_ERROR
+setup_gh_release_mock 1 '' "HTTP/2.0 500 Internal Server Error"
+RESULT=$(PATH="$MOCK_BIN:$PATH" classify_github_release_state "test/repo" "v1.0.0" "abc123def456")
+if [ "$RESULT" = "API_ERROR" ]; then
+    pass "classify_github_release_state: 500 → API_ERROR"
+else
+    fail "classify_github_release_state: 500 should return API_ERROR (got: $RESULT)"
+fi
+
 # ── validate-sbom.sh tests ──
 echo ""
 echo "── validate-sbom.sh strict mode tests ──"
@@ -1662,6 +1742,57 @@ if [ "$MATCH_COUNT" -gt 0 ]; then
     pass "verify_draft_assets: matching assets report MATCH status"
 else
     fail "verify_draft_assets: should report MATCH for matching assets (output: $RESULT)"
+fi
+
+# 9aa2. Download failure → DOWNLOAD_ERROR
+cat > "$MOCK_BIN/gh" <<'GHMOCK'
+#!/bin/bash
+echo "download failed" >&2
+exit 1
+GHMOCK
+chmod +x "$MOCK_BIN/gh"
+RESULT_DIR2=$(mktemp -d "$TEST_BASE/draft-fail-XXXXXX")
+cp "$ASSETS_TEST_DIR"/* "$RESULT_DIR2/"
+RESULT=$(PATH="$MOCK_BIN:$PATH" verify_draft_assets "v1.0.0" "$RESULT_DIR2" 2>&1) || true
+if echo "$RESULT" | grep -q "DOWNLOAD_ERROR"; then
+    pass "verify_draft_assets: download failure → DOWNLOAD_ERROR"
+else
+    fail "verify_draft_assets: download failure should return DOWNLOAD_ERROR (got: $RESULT)"
+fi
+
+# 9aa3. Modified asset → CONFLICT status
+CONFLICT_DIR=$(mktemp -d "$TEST_BASE/draft-conflict-XXXXXX")
+cp "$ASSETS_TEST_DIR"/* "$CONFLICT_DIR/"
+# Modify one file to create a checksum mismatch
+echo '{"bomFormat":"CycloneDX","specVersion":"1.5","metadata":{"component":{"name":"MODIFIED","version":"9.9.9","type":"application"}},"components":[]}' > "$CONFLICT_DIR/backend-sbom.cdx.json"
+# Mock gh to return the modified files
+cat > "$MOCK_BIN/gh" <<GHMOCK
+#!/bin/bash
+if [[ "\$*" == *"download"* ]]; then
+    NEXT_IS_DIR=false
+    for arg in "\$@"; do
+        if [ "\$NEXT_IS_DIR" = "true" ]; then
+            TARGET_DIR="\$arg"
+            break
+        fi
+        [ "\$arg" = "--dir" ] && NEXT_IS_DIR=true
+    done
+    if [ -n "\$TARGET_DIR" ]; then
+        cp "$CONFLICT_DIR"/* "\$TARGET_DIR/" 2>/dev/null || true
+    fi
+    exit 0
+fi
+echo '[]'
+exit 0
+GHMOCK
+chmod +x "$MOCK_BIN/gh"
+RESULT_DIR3=$(mktemp -d "$TEST_BASE/draft-conflict-local-XXXXXX")
+cp "$ASSETS_TEST_DIR"/* "$RESULT_DIR3/"
+RESULT=$(PATH="$MOCK_BIN:$PATH" verify_draft_assets "v1.0.0" "$RESULT_DIR3" 2>&1) || true
+if echo "$RESULT" | grep -q "^CONFLICT:"; then
+    pass "verify_draft_assets: modified asset → CONFLICT"
+else
+    fail "verify_draft_assets: modified asset should return CONFLICT (got: $RESULT)"
 fi
 
 # ── require_container_stopped tests ──

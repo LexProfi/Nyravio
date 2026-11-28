@@ -28,14 +28,19 @@
 #
 set -euo pipefail
 
-BASELINE="${1:-}"
 STRICT="false"
 EXPECTED_IMAGE_ID=""
+BASELINE=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --strict)       STRICT="true"; shift ;;
         --expected-id)  EXPECTED_IMAGE_ID="${2:-}"; shift 2 ;;
-        *)              shift ;;
+        -*)             echo "Unknown flag: $1"; exit 1 ;;
+        *)              # First non-flag argument is the baseline image
+                        if [ -z "$BASELINE" ]; then
+                            BASELINE="$1"
+                        fi
+                        shift ;;
     esac
 done
 

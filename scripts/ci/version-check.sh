@@ -127,7 +127,7 @@ if [ "$MODE" = "--release" ]; then
         fail "backend/build.gradle.kts not found (mandatory version source)"
     else
         BACKEND_VER=$(grep -E '^\s*version\s*=' backend/build.gradle.kts \
-            | head -1 | sed 's/.*"\(.*\)".*/\1/')
+            | head -1 | sed 's/[^"]*"\([^"]*\)".*/\1/')
         if [ -z "$BACKEND_VER" ]; then
             fail "No version field found in backend/build.gradle.kts"
         else
