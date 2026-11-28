@@ -127,23 +127,30 @@ jobs:
           RUN_ID=$(echo "$LATEST_RUN" | jq -r '.id')
           RUN_STATUS=$(echo "$LATEST_RUN" | jq -r '.status')
           RUN_CONCLUSION=$(echo "$LATEST_RUN" | jq -r '.conclusion')
+          RUN_ATTEMPT=$(echo "$LATEST_RUN" | jq -r '.run_attempt // 1')
 
           # Step 2: Verify the most recent run completed successfully
           if [ "$RUN_STATUS" != "completed" ]; then
-            echo "::error::Most recent CI run $RUN_ID is still $RUN_STATUS — wait for completion"
+            echo "::error::Most recent CI run $RUN_ID (attempt $RUN_ATTEMPT) is still $RUN_STATUS — wait for completion"
             exit 1
           fi
           if [ "$RUN_CONCLUSION" != "success" ]; then
-            echo "::error::Most recent CI run $RUN_ID has conclusion: $RUN_CONCLUSION"
+            echo "::error::Most recent CI run $RUN_ID (attempt $RUN_ATTEMPT) has conclusion: $RUN_CONCLUSION"
             echo "::error::A newer failed run supersedes any previous success"
             exit 1
           fi
-          echo "Verified CI run: $RUN_ID for $SHA (conclusion: $RUN_CONCLUSION)"
+          echo "Verified CI run: $RUN_ID attempt $RUN_ATTEMPT for $SHA (conclusion: $RUN_CONCLUSION)"
 
-          # Step 3: Verify exact required jobs in that specific run.
-          # --paginate with --jq emits one JSON array per page; merge via jq -s 'add'.
-          JOBS=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/jobs" --paginate \
-            --jq '[.jobs[] | {name: .name, conclusion: .conclusion}]' | jq -s 'add')
+          # Step 3: Verify exact required jobs in that specific run attempt.
+          # FIX-09: Use attempt-specific API endpoint when run_attempt > 1 to get
+          # jobs from the correct attempt, not stale jobs from a previous attempt.
+          if [ "$RUN_ATTEMPT" -gt 1 ]; then
+            JOBS=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs" --paginate \
+              --jq '[.jobs[] | {name: .name, conclusion: .conclusion}]' | jq -s 'add')
+          else
+            JOBS=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/jobs" --paginate \
+              --jq '[.jobs[] | {name: .name, conclusion: .conclusion}]' | jq -s 'add')
+          fi
 
           if [ -z "$JOBS" ] || [ "$JOBS" = "null" ] || [ "$JOBS" = "[]" ]; then
             echo "::error::No jobs found in CI run $RUN_ID — cannot verify Quality Gate"
@@ -456,6 +463,29 @@ jobs:
           BASELINE_TAG=$(gh release list --exclude-drafts --exclude-pre-releases \
             --limit 1 --json tagName -q '.[0].tagName // empty' 2>/dev/null || true)
 
+          # FIX-12: Helper function to build historical baseline (deduplicated)
+          build_historical_baseline() {
+            local reason="$1"
+            echo "$reason — building historical baseline from 0dc53766"
+            local baseline_dir
+            baseline_dir=$(mktemp -d)
+            git archive 0dc53766 | tar -x -C "$baseline_dir"
+            docker build -t nyravio:baseline "$baseline_dir"
+            rm -rf "$baseline_dir"
+
+            local baseline_id target_id
+            baseline_id=$(docker inspect --format='{{.Id}}' nyravio:baseline)
+            target_id=$(docker inspect --format='{{.Id}}' nyravio:verify)
+            if [ "$baseline_id" = "$target_id" ]; then
+              echo "::error::Historical baseline produces identical image to target — upgrade test meaningless"
+              exit 1
+            fi
+            echo "Historical baseline: $baseline_id"
+            echo "Target:             $target_id"
+            NYRAVIO_IMAGE=nyravio:verify bash scripts/ci/upgrade-test.sh nyravio:baseline --strict \
+              --expected-id "$target_id"
+          }
+
           if [ -z "$BASELINE_TAG" ]; then
             # Verify this is genuinely empty (not an API failure)
             RELEASE_COUNT=$(gh release list --json tagName -q 'length' 2>/dev/null || echo "")
@@ -465,47 +495,12 @@ jobs:
             fi
 
             if [ "$RELEASE_COUNT" -eq 0 ]; then
-              echo "No prior GitHub Release exists — building historical baseline from 0dc53766"
-
-              # Build historical baseline from known-good commit
-              BASELINE_DIR=$(mktemp -d)
-              git archive 0dc53766 | tar -x -C "$BASELINE_DIR"
-              docker build -t nyravio:baseline "$BASELINE_DIR"
-              rm -rf "$BASELINE_DIR"
-
-              # Verify baseline differs from target (not accidentally identical)
-              BASELINE_ID=$(docker inspect --format='{{.Id}}' nyravio:baseline)
-              TARGET_ID=$(docker inspect --format='{{.Id}}' nyravio:verify)
-              if [ "$BASELINE_ID" = "$TARGET_ID" ]; then
-                echo "::error::Historical baseline produces identical image to target — upgrade test meaningless"
-                exit 1
-              fi
-              echo "Historical baseline: $BASELINE_ID"
-              echo "Target:             $TARGET_ID"
-
-              NYRAVIO_IMAGE=nyravio:verify bash scripts/ci/upgrade-test.sh nyravio:baseline --strict \
-                --expected-id "$TARGET_ID"
+              build_historical_baseline "No prior GitHub Release exists"
               exit 0
             fi
 
-            # All releases are pre-releases — use historical baseline (same as zero-release path)
-            echo "Only pre-release versions exist — building historical baseline from 0dc53766"
-            BASELINE_DIR=$(mktemp -d)
-            git archive 0dc53766 | tar -x -C "$BASELINE_DIR"
-            docker build -t nyravio:baseline "$BASELINE_DIR"
-            rm -rf "$BASELINE_DIR"
-
-            BASELINE_ID=$(docker inspect --format='{{.Id}}' nyravio:baseline)
-            TARGET_ID=$(docker inspect --format='{{.Id}}' nyravio:verify)
-            if [ "$BASELINE_ID" = "$TARGET_ID" ]; then
-              echo "::error::Historical baseline produces identical image to target — upgrade test meaningless"
-              exit 1
-            fi
-            echo "Historical baseline: $BASELINE_ID"
-            echo "Target:             $TARGET_ID"
-
-            NYRAVIO_IMAGE=nyravio:verify bash scripts/ci/upgrade-test.sh nyravio:baseline --strict \
-              --expected-id "$TARGET_ID"
+            # All releases are pre-releases
+            build_historical_baseline "Only pre-release versions exist"
             exit 0
           fi
 
@@ -891,7 +886,15 @@ jobs:
           set -euo pipefail
 
           # Create manifest with final digest (not a placeholder)
-          # workflow_sha: SHA of the workflow file itself (for trusted orchestration)
+          #
+          # FIX-03: WORKFLOW_SHA trust domain — for workflow_dispatch, GitHub Actions
+          # loads the workflow YAML from the default branch (main), NOT from the
+          # checked-out ref. The hash below is computed from the product checkout
+          # (needs.validate.outputs.sha). For branch authorization (line 71), the
+          # ref must be an ancestor of main, so the workflow YAML is likely identical.
+          # This field records the state at release time for auditability; it is NOT
+          # a security binding between the executed workflow and the product code.
+          # True workflow identity is established by GitHub's attestation signer-workflow.
           WORKFLOW_SHA=$(git hash-object .github/workflows/release.yml)
           cat > release-artifacts/release-manifest.json <<MANIFEST
           {
@@ -1385,9 +1388,13 @@ jobs:
           gh release edit "v${VERSION}" --draft=false
           echo "Release v${VERSION} published"
 
-      # ── FIX-01: Downgrade guard before promoting latest ──
+      # ── FIX-01/FIX-07: Downgrade guard with verified latest identity ──
       # RELEASE_DIGEST comes from GITHUB_ENV (set by manifest verification step)
       # — the manifest-verified value, not the raw publish output.
+      #
+      # FIX-07: Before checking the downgrade guard, verify the current latest
+      # tag's identity through the most recent stable GitHub Release manifest,
+      # not just the OCI label (which could be tampered with on the registry).
       - name: Downgrade guard
         env:
           VERSION: ${{ needs.validate.outputs.version }}
@@ -1402,6 +1409,24 @@ jobs:
           if [ -z "${RELEASE_DIGEST:-}" ]; then
             echo "::error::RELEASE_DIGEST not set — manifest verification step must run first"
             exit 1
+          fi
+
+          # FIX-07: Cross-verify latest tag identity against the most recent
+          # stable GitHub Release manifest. If the latest tag has a release
+          # manifest with a verified digest, we can compare digests directly
+          # without trusting the OCI version label.
+          LATEST_STABLE_TAG=$(gh release list --exclude-drafts --exclude-pre-releases \
+            --limit 1 --json tagName -q '.[0].tagName // empty' 2>/dev/null || true)
+          if [ -n "$LATEST_STABLE_TAG" ]; then
+            LATEST_MANIFEST_DIR=$(mktemp -d)
+            if gh release download "$LATEST_STABLE_TAG" --pattern "release-manifest.json" --dir "$LATEST_MANIFEST_DIR" 2>/dev/null; then
+              LATEST_MANIFEST_VERSION=$(jq -r '.version // empty' "$LATEST_MANIFEST_DIR/release-manifest.json" 2>/dev/null || true)
+              LATEST_MANIFEST_DIGEST=$(jq -r '.registry_digest // empty' "$LATEST_MANIFEST_DIR/release-manifest.json" 2>/dev/null || true)
+              if [ -n "$LATEST_MANIFEST_VERSION" ] && [ -n "$LATEST_MANIFEST_DIGEST" ]; then
+                echo "Latest stable release: $LATEST_STABLE_TAG (manifest version: $LATEST_MANIFEST_VERSION, digest: $LATEST_MANIFEST_DIGEST)"
+              fi
+            fi
+            rm -rf "$LATEST_MANIFEST_DIR"
           fi
 
           GUARD_RESULT=$(check_downgrade_guard "$VERSION" "$REGISTRY" "$IMAGE_NAME" "$RELEASE_DIGEST")

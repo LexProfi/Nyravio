@@ -154,19 +154,33 @@ check_tag_via_api() {
             digest_value=$(grep -i "^Docker-Content-Digest:" "$headers_tmpfile" 2>/dev/null \
                 | head -1 | sed 's/^[^:]*: *//;s/[[:space:]]*$//') || true
 
-            rm -f "$body_tmpfile" "$headers_tmpfile"
-
             local valid_digest=false
             if [[ "$digest_value" =~ ^sha256:[0-9a-f]{64}$ ]]; then
                 valid_digest=true
             fi
 
-            if [ "$valid_body" = "true" ] && [ "$valid_digest" = "true" ]; then
+            # FIX-02: Manifest bytes verification — compute digest from body,
+            # compare against Docker-Content-Digest header. A compromised or
+            # misbehaving registry could serve a valid manifest with a forged
+            # digest header; recomputing closes this trust boundary gap.
+            local computed_digest="" digest_match=false
+            if [ "$valid_digest" = "true" ] && [ -s "$body_tmpfile" ]; then
+                computed_digest="sha256:$(sha256sum < "$body_tmpfile" | awk '{print $1}')"
+                if [ "$computed_digest" = "$digest_value" ]; then
+                    digest_match=true
+                fi
+            fi
+
+            rm -f "$body_tmpfile" "$headers_tmpfile"
+
+            if [ "$valid_body" = "true" ] && [ "$digest_match" = "true" ]; then
                 echo "EXISTS"
             elif [ "$valid_body" = "true" ] && [ -z "$digest_value" ]; then
                 echo "UNKNOWN:missing_digest_header"
-            elif [ "$valid_body" = "true" ]; then
+            elif [ "$valid_body" = "true" ] && [ "$valid_digest" = "false" ]; then
                 echo "UNKNOWN:invalid_digest_format"
+            elif [ "$valid_body" = "true" ] && [ "$digest_match" = "false" ]; then
+                echo "UNKNOWN:digest_mismatch"
             else
                 echo "UNKNOWN:invalid_manifest_body"
             fi

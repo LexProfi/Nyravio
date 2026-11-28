@@ -177,6 +177,37 @@ fi
 
 if [ "$HAS_VALIDATOR" = "true" ] && [ "$HAS_SCHEMAS" = "true" ]; then
     SCHEMA_ERRORS=0
+
+    # FIX-01: Verify schema file integrity before using for validation.
+    # A corrupted or tampered schema could silently weaken validation.
+    INTEGRITY_OK=true
+    for schema_file in "$SCHEMA_DIR"/bom-*.schema.json; do
+        [ -f "$schema_file" ] || continue
+        local_sidecar="${schema_file}.sha256"
+        if [ ! -f "$local_sidecar" ]; then
+            if [ "$STRICT" = "true" ]; then
+                echo "FAIL: Missing integrity sidecar for $(basename "$schema_file")"
+                INTEGRITY_OK=false
+            else
+                echo "WARN: No SHA256 sidecar for $(basename "$schema_file") — integrity check skipped"
+            fi
+            continue
+        fi
+        # Verify: sidecar format is "<sha256>  <filename>"
+        EXPECTED_HASH=$(awk '{print $1}' < "$local_sidecar")
+        ACTUAL_HASH=$(sha256sum "$schema_file" | awk '{print $1}')
+        if [ "$EXPECTED_HASH" != "$ACTUAL_HASH" ]; then
+            echo "FAIL: Schema integrity check failed for $(basename "$schema_file")"
+            echo "  Expected: $EXPECTED_HASH"
+            echo "  Actual:   $ACTUAL_HASH"
+            INTEGRITY_OK=false
+        fi
+    done
+    if [ "$INTEGRITY_OK" = "false" ]; then
+        echo "FAIL: Schema integrity verification failed — cannot trust schema files"
+        exit 1
+    fi
+
     for f in "$@"; do
         SPEC_VER=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('specVersion',''))" "$f" 2>/dev/null)
         SCHEMA="$SCHEMA_DIR/bom-${SPEC_VER}.schema.json"
