@@ -912,11 +912,47 @@ jobs:
                 echo "::error::Recovered manifest has invalid orchestration_sha: ${ORIG_ORCH_SHA:-empty}"
                 exit 1
               fi
+
+              # AUD-R08/R09: Break circular trust — verify original run identity
+              # via GitHub Actions API. The manifest claims a workflow_run_id and
+              # orchestration_sha; we independently confirm these by querying
+              # the actual run record from GitHub.
+              ORIG_RUN_ID=$(jq -r '.workflow_run_id // empty' release-artifacts/release-manifest.json)
+              ORIG_ATTEMPT=$(jq -r '.run_attempt // empty' release-artifacts/release-manifest.json)
+              if [ -z "$ORIG_RUN_ID" ] || [ -z "$ORIG_ATTEMPT" ]; then
+                echo "::error::Recovered manifest missing workflow_run_id or run_attempt"
+                exit 1
+              fi
+
+              # Query original run from GitHub API — independent trusted source
+              if ! ORIG_RUN_DATA=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${ORIG_RUN_ID}" 2>/dev/null); then
+                echo "::error::Cannot verify original run ${ORIG_RUN_ID} via GitHub API"
+                exit 1
+              fi
+
+              API_HEAD_SHA=$(echo "$ORIG_RUN_DATA" | jq -r '.head_sha // empty')
+              API_WORKFLOW=$(echo "$ORIG_RUN_DATA" | jq -r '.path // empty')
+              API_STATUS=$(echo "$ORIG_RUN_DATA" | jq -r '.status // empty')
+
+              # Verify orchestration SHA matches the original run's head_sha
+              if [ "$API_HEAD_SHA" != "$ORIG_ORCH_SHA" ]; then
+                echo "::error::Original run head_sha ($API_HEAD_SHA) != manifest orchestration_sha ($ORIG_ORCH_SHA)"
+                echo "::error::Manifest orchestration identity is not independently verified"
+                exit 1
+              fi
+
+              # Verify the original run executed the release workflow
+              if [ "$API_WORKFLOW" != ".github/workflows/release.yml" ]; then
+                echo "::error::Original run workflow ($API_WORKFLOW) is not release.yml"
+                exit 1
+              fi
+
+              echo "Original run ${ORIG_RUN_ID} verified via API: head_sha=${API_HEAD_SHA}, workflow=${API_WORKFLOW}, status=${API_STATUS}"
               echo "original_orch_sha=${ORIG_ORCH_SHA}" >> "$GITHUB_OUTPUT"
 
               # Full asset validation (SBOMs already checksum-verified above)
               bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
-              echo "Recovery preflight: all assets validated before any registry mutation"
+              echo "Recovery preflight: all verifications passed before any registry mutation"
 
               echo "is_recovery=true" >> "$GITHUB_OUTPUT"
               ;;
@@ -1137,6 +1173,58 @@ jobs:
           echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
           echo "Resolved digest: ${DIGEST} (verified against pre-push computation)"
 
+      # ── AUD-R03: Pre-mutation recovery verification ──
+      # For recovery: now that we have the registry-confirmed digest, verify the
+      # recovered manifest's digest field matches BEFORE any mutations (attestation,
+      # draft update). This runs between resolve_digest and all subsequent steps.
+      #
+      # Note: candidate_image_id may legitimately differ from current build's ID
+      # (Docker builds are non-deterministic). The original ID is audited but the
+      # critical identity binding is the registry digest, verified above.
+      - name: Verify recovered manifest against confirmed registry digest
+        if: steps.recovery.outputs.is_recovery == 'true'
+        env:
+          DIGEST: ${{ steps.resolve_digest.outputs.digest }}
+          EXPECTED_ID: ${{ needs.build.outputs.image_id }}
+          SHA: ${{ needs.validate.outputs.sha }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          ORIGINAL_ORCH_SHA: ${{ steps.resolve_orch_sha.outputs.orch_sha }}
+        run: |
+          set -euo pipefail
+          source orchestration/scripts/ci/lib-release.sh
+
+          EXPECTED_IMAGE="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
+
+          # Verify manifest digest matches registry-confirmed digest
+          MANIFEST_DIGEST=$(jq -r '.registry_digest // empty' release-artifacts/release-manifest.json)
+          if [ "$MANIFEST_DIGEST" != "$DIGEST" ]; then
+            echo "::error::Recovered manifest digest ($MANIFEST_DIGEST) != registry ($DIGEST)"
+            exit 1
+          fi
+
+          # Verify version, source_sha, registry_image, orchestration_sha against
+          # trusted workflow context. For candidate_image_id: original build may
+          # differ from current (non-deterministic), so we use the manifest's own
+          # value — the digest binding above is the authoritative identity proof.
+          MANIFEST_IMAGE_ID=$(jq -r '.candidate_image_id // empty' release-artifacts/release-manifest.json)
+          if ! cross_verify_manifest release-artifacts/release-manifest.json \
+               "$SHA" "$VERSION" "$DIGEST" "$MANIFEST_IMAGE_ID" "$EXPECTED_IMAGE" \
+               "$ORIGINAL_ORCH_SHA"; then
+            echo "::error::Recovered manifest cross-verification failed"
+            exit 1
+          fi
+
+          # Note image ID provenance for audit trail
+          if [ "$MANIFEST_IMAGE_ID" != "$EXPECTED_ID" ]; then
+            echo "::notice::Original candidate image_id ($MANIFEST_IMAGE_ID) differs from current build ($EXPECTED_ID)"
+            echo "::notice::This is expected for non-deterministic Docker builds in recovery"
+          fi
+
+          # Validate complete asset set
+          bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
+          echo "Recovery verification complete: manifest, assets, and digest confirmed before mutations"
+
       # ── Verify published artifact via pull-by-digest ──
       # AUD-08: Pull by immutable digest (not mutable tag) and verify the
       # Docker Image ID matches the build output. Digest was already verified
@@ -1322,38 +1410,6 @@ jobs:
           cd ..
           bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
           echo "All release assets validated (strict)"
-
-      # ── Post-publication recovery verification ──
-      # Pre-publication recovery validation (structural) happens in "Detect
-      # recovery state" BEFORE any registry mutations. This step verifies the
-      # recovered manifest's fields match the actual registry/build state.
-      # AUD-R06: Uses original_orch_sha from the recovered manifest, not
-      # current orchestration HEAD (they may differ after workflow updates).
-      - name: Verify recovered manifest against registry state
-        if: steps.recovery.outputs.is_recovery == 'true'
-        env:
-          DIGEST: ${{ steps.resolve_digest.outputs.digest }}
-          EXPECTED_ID: ${{ needs.build.outputs.image_id }}
-          SHA: ${{ needs.validate.outputs.sha }}
-          VERSION: ${{ needs.validate.outputs.version }}
-          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
-          ORIGINAL_ORCH_SHA: ${{ steps.resolve_orch_sha.outputs.orch_sha }}
-        run: |
-          set -euo pipefail
-          source orchestration/scripts/ci/lib-release.sh
-
-          EXPECTED_IMAGE="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
-          if ! cross_verify_manifest release-artifacts/release-manifest.json \
-               "$SHA" "$VERSION" "$DIGEST" "$EXPECTED_ID" "$EXPECTED_IMAGE" \
-               "$ORIGINAL_ORCH_SHA"; then
-            echo "::error::Recovered manifest cross-verification failed"
-            exit 1
-          fi
-          echo "Recovered manifest cross-verified against registry state (orch_sha=$ORIGINAL_ORCH_SHA)"
-
-          # Validate complete asset set
-          bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
-          echo "Recovered release assets fully verified"
 
       # ── Create or update draft GitHub Release ──
       # FIX-05: State machine uses gh api with proper HTTP status classification
@@ -1730,13 +1786,23 @@ jobs:
             exit 1
           fi
 
-          # Run identity: for normal execution, must match current run.
-          # For recovery (re-run after partial failure), manifest retains original run ID.
+          # AUD-R09: Run identity verification. For normal execution, must match
+          # current run. For recovery, verify original run via GitHub API.
           MANIFEST_RUN_ID=$(jq -r '.workflow_run_id' finalize-assets/release-manifest.json)
           MANIFEST_ATTEMPT=$(jq -r '.run_attempt' finalize-assets/release-manifest.json)
           if [ "$MANIFEST_RUN_ID" != "$GITHUB_RUN_ID" ] || [ "$MANIFEST_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]; then
             echo "::notice::Manifest from run $MANIFEST_RUN_ID attempt $MANIFEST_ATTEMPT (current: $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT)"
-            echo "::notice::This is expected for recovery re-runs where publish succeeded previously"
+            # Verify original run via API — confirms it's a real release workflow run
+            if ! ORIG_RUN=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${MANIFEST_RUN_ID}" 2>/dev/null); then
+              echo "::error::Cannot verify original run $MANIFEST_RUN_ID via GitHub API"
+              exit 1
+            fi
+            API_WORKFLOW=$(echo "$ORIG_RUN" | jq -r '.path // empty')
+            if [ "$API_WORKFLOW" != ".github/workflows/release.yml" ]; then
+              echo "::error::Original run $MANIFEST_RUN_ID is not a release workflow run (path: $API_WORKFLOW)"
+              exit 1
+            fi
+            echo "Original run $MANIFEST_RUN_ID verified as release workflow via API"
           fi
 
           echo "Release manifest fully verified: v${VERSION} from ${SHA}"
