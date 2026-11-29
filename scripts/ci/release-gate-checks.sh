@@ -26,33 +26,68 @@
 set -euo pipefail
 
 # ── Canonical check list ──
-# Format: CHECK_ID|CI_MARKER|RELEASE_MARKER
+# Format: CHECK_ID|CI_JOB|CI_MARKER|RELEASE_JOB|RELEASE_MARKER
 #
 # CHECK_ID: human-readable name (used in error messages)
-# CI_MARKER: string that MUST appear in ci.yml (step name, script call, etc.)
-# RELEASE_MARKER: string that MUST appear in release.yml test/build job steps
+# CI_JOB: job key in ci.yml where the marker MUST appear (e.g., "backend")
+# CI_MARKER: string that MUST appear within that CI job section
+# RELEASE_JOB: job key in release.yml where the marker MUST appear
+# RELEASE_MARKER: string that MUST appear within that Release job section
 #
-# Markers are matched as fixed strings (grep -F) in the respective YAML files.
-# A marker should be specific enough to avoid false positives.
+# Markers are matched as fixed strings (grep -F) WITHIN the specified job
+# section. This prevents false positives from markers in comments, unrelated
+# jobs, or disabled blocks.
 GATE_CHECKS=(
-    "backend-build|./gradlew clean build --no-daemon|./gradlew clean build --no-daemon"
-    "postgres-integration|postgresIntegrationTest|postgresIntegrationTest"
-    "frontend-typecheck|npm run check|npm run check"
-    "frontend-design-audit|npm run check:design|npm run check:design"
-    "frontend-lint|npm run lint|npm run lint"
-    "frontend-format|npm run format:check|npm run format:check"
-    "frontend-unit-tests|npm run test:unit|npm run test:unit"
-    "frontend-build|npm run build|npm run build"
-    "frontend-e2e|playwright test|playwright test"
-    "safety-check|safety-check.sh|safety-check.sh"
-    "secret-scanning|gitleaks detect|gitleaks detect"
-    "infrastructure-tests|test-infrastructure.sh|test-infrastructure.sh"
-    "docker-smoke|smoke-test.sh|smoke-test.sh"
-    "sbom-generation|cyclonedxBom|cyclonedxBom"
+    "backend-build|backend|./gradlew clean build --no-daemon|test|./gradlew clean build --no-daemon"
+    "postgres-integration|postgres-integration|postgresIntegrationTest|test|postgresIntegrationTest"
+    "frontend-typecheck|frontend|npm run check|test|npm run check"
+    "frontend-design-audit|frontend|npm run check:design|test|npm run check:design"
+    "frontend-lint|frontend|npm run lint|test|npm run lint"
+    "frontend-format|frontend|npm run format:check|test|npm run format:check"
+    "frontend-unit-tests|frontend|npm run test:unit|test|npm run test:unit"
+    "frontend-build|frontend|npm run build|test|npm run build"
+    "frontend-e2e|frontend|playwright test|test|playwright test"
+    "safety-check|safety|safety-check.sh|test|safety-check.sh"
+    "secret-scanning|secret-scanning|gitleaks detect|test|gitleaks detect"
+    "infrastructure-tests|infrastructure|test-infrastructure.sh|release-integration|test-infrastructure.sh"
+    "docker-smoke|docker-smoke|smoke-test.sh|build|smoke-test.sh"
+    "sbom-generation|sbom|cyclonedxBom|sbom|cyclonedxBom"
 )
 
+# ── Extract YAML job section ──
+# Extracts the content of a specific job from a GitHub Actions workflow YAML.
+# Job sections start at "^  <job_key>:" and end at the next "^  <key>:" at
+# the same indentation level (2-space indent for top-level job keys).
+#
+# Arguments:
+#   $1 — path to workflow YAML
+#   $2 — job key (e.g., "backend", "test", "release-integration")
+# Output: the job section content (stdout)
+# Returns 0 if job found, 1 if not found.
+extract_job_section() {
+    local file="$1" job_key="$2"
+    local content
+    # Match from "^  <job_key>:" to the next top-level job key "^  [a-z]"
+    # or end of file. The awk pattern uses exact string match for the job key.
+    content=$(awk -v job="  ${job_key}:" '
+        BEGIN { found=0 }
+        $0 == job || $0 ~ "^" job " " || $0 ~ "^" job "$" {
+            found=1; print; next
+        }
+        found && /^  [a-zA-Z][a-zA-Z0-9_-]*:/ { exit }
+        found { print }
+    ' "$file")
+
+    if [ -z "$content" ]; then
+        return 1
+    fi
+    echo "$content"
+    return 0
+}
+
 # ── Verify gate parity ──
-# Checks that both CI and release workflows contain all required markers.
+# Checks that both CI and release workflows contain all required markers
+# within the correct job sections — not just anywhere in the file.
 # Arguments:
 #   $1 — path to ci.yml
 #   $2 — path to release.yml
@@ -71,25 +106,35 @@ verify_gate_parity() {
     fi
 
     for check in "${GATE_CHECKS[@]}"; do
-        IFS='|' read -r check_id ci_marker release_marker <<< "$check"
+        IFS='|' read -r check_id ci_job ci_marker release_job release_marker <<< "$check"
 
-        if ! grep -qF "$ci_marker" "$ci_file"; then
-            echo "FAIL: CI workflow missing check '$check_id' (marker: $ci_marker)"
+        # Verify marker within CI job section
+        local ci_section
+        if ! ci_section=$(extract_job_section "$ci_file" "$ci_job"); then
+            echo "FAIL: CI job '$ci_job' not found for check '$check_id'"
+            errors=$((errors + 1))
+        elif ! echo "$ci_section" | grep -qF "$ci_marker"; then
+            echo "FAIL: CI job '$ci_job' missing check '$check_id' (marker: $ci_marker)"
             errors=$((errors + 1))
         fi
 
-        if ! grep -qF "$release_marker" "$release_file"; then
-            echo "FAIL: Release workflow missing check '$check_id' (marker: $release_marker)"
+        # Verify marker within Release job section
+        local release_section
+        if ! release_section=$(extract_job_section "$release_file" "$release_job"); then
+            echo "FAIL: Release job '$release_job' not found for check '$check_id'"
+            errors=$((errors + 1))
+        elif ! echo "$release_section" | grep -qF "$release_marker"; then
+            echo "FAIL: Release job '$release_job' missing check '$check_id' (marker: $release_marker)"
             errors=$((errors + 1))
         fi
     done
 
     if [ "$errors" -gt 0 ]; then
         echo "Gate parity check FAILED: $errors missing check(s)"
-        echo "Both CI and Release workflows must cover all ${#GATE_CHECKS[@]} checks"
+        echo "Both CI and Release workflows must cover all ${#GATE_CHECKS[@]} checks in their designated jobs"
         return 1
     fi
 
-    echo "Gate parity PASSED: all ${#GATE_CHECKS[@]} checks present in both workflows"
+    echo "Gate parity PASSED: all ${#GATE_CHECKS[@]} checks present in correct job sections of both workflows"
     return 0
 }

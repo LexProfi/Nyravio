@@ -437,14 +437,78 @@ verify_attestation_provenance() {
         return 1
     fi
 
-    # Extract source commit from provenance.
+    # ── AUD-R10: Repository URI verification ──
+    # Extract the source repository URI from provenance and verify it matches
+    # the expected repository. Prevents accepting an attestation that references
+    # a different repository's source code.
+    local provenance_repo_uri=""
+    provenance_repo_uri=$(echo "$output" | jq -r '
+        .[0].verificationResult.statement.predicate.buildDefinition.resolvedDependencies[]?
+        | select(.uri | test("git\\+https://github.com"))
+        | .uri // empty
+    ' 2>/dev/null | head -1)
+
+    if [ -z "$provenance_repo_uri" ]; then
+        # Fallback: SLSA v0.2 configSource.uri
+        provenance_repo_uri=$(echo "$output" | jq -r '
+            .[0].verificationResult.statement.predicate.invocation.configSource.uri // empty
+        ' 2>/dev/null)
+    fi
+
+    if [ -n "$provenance_repo_uri" ]; then
+        # Normalize: strip git+ prefix and @ref suffix for comparison
+        local normalized_uri="${provenance_repo_uri#git+}"
+        normalized_uri="${normalized_uri%%@*}"
+        local expected_uri="https://github.com/${repo}"
+        if [ "$normalized_uri" != "$expected_uri" ]; then
+            echo "FAIL: provenance repository URI ($normalized_uri) != expected ($expected_uri)" >&2
+            return 1
+        fi
+        echo "PASS: provenance repository URI matches $repo" >&2
+    else
+        echo "FAIL: Cannot extract repository URI from provenance — fail-closed" >&2
+        return 1
+    fi
+
+    # ── AUD-R16: Signer workflow verification ──
+    # Verify the workflow identity in the attestation certificate matches the
+    # expected release workflow. gh attestation verify --signer-workflow already
+    # performs cryptographic verification, but we also confirm the provenance
+    # predicate records the correct workflow path.
+    local provenance_workflow=""
+    provenance_workflow=$(echo "$output" | jq -r '
+        .[0].verificationResult.statement.predicate.buildDefinition.externalParameters.workflow.path // empty
+    ' 2>/dev/null)
+
+    if [ -z "$provenance_workflow" ]; then
+        # Try SLSA v0.2 configSource.entryPoint
+        provenance_workflow=$(echo "$output" | jq -r '
+            .[0].verificationResult.statement.predicate.invocation.configSource.entryPoint // empty
+        ' 2>/dev/null)
+    fi
+
+    if [ -n "$provenance_workflow" ]; then
+        # signer_workflow format: https://github.com/OWNER/REPO/.github/workflows/release.yml@refs/heads/main
+        # provenance_workflow format may be just: .github/workflows/release.yml
+        # Strip @ref suffix first (refs/heads/main contains slashes), then extract filename.
+        local signer_no_ref="${signer_workflow%%@*}"
+        local expected_path="${signer_no_ref##*/}"
+        local actual_path="${provenance_workflow##*/}"
+        if [ "$actual_path" != "$expected_path" ]; then
+            echo "FAIL: provenance workflow ($provenance_workflow) does not match expected ($signer_workflow)" >&2
+            return 1
+        fi
+        echo "PASS: provenance workflow matches expected release workflow" >&2
+    fi
+    # Workflow path not in provenance is acceptable — gh already verified
+    # the signer identity cryptographically via --signer-workflow.
+
+    # ── Extract source commit from provenance ──
     # gh attestation verify --format json returns an array of attestation bundles.
-    # The SLSA provenance predicate contains the source commit in:
+    # GitHub Actions build provenance:
+    #   .[0].verificationResult.statement.predicate.buildDefinition.resolvedDependencies[].digest.gitCommit
+    # SLSA v0.2:
     #   .[0].verificationResult.statement.predicate.invocation.configSource.digest.sha1
-    # or in SLSA v1.0:
-    #   .[0].verificationResult.statement.predicate.buildDefinition.resolvedDependencies[].digest.sha1
-    # Also check the simpler path used by GitHub's build provenance:
-    #   .[0].verificationResult.statement.predicate.buildDefinition.resolvedDependencies[0].digest.gitCommit
     local provenance_sha=""
 
     # Try GitHub Actions build provenance format (most common)
@@ -464,9 +528,6 @@ verify_attestation_provenance() {
     if [ -z "$provenance_sha" ]; then
         echo "FAIL: Cannot extract source commit from attestation provenance" >&2
         echo "FAIL: Provenance source binding is mandatory — cannot verify artifact origin" >&2
-        # AUD-R23: Fail-closed. If the provenance format changes between gh CLI
-        # versions, this function must be updated to parse the new format.
-        # Silently accepting unverifiable provenance defeats the purpose.
         echo "$output" | jq '.[0].verificationResult.statement.predicate' >&2 2>/dev/null || true
         return 1
     fi

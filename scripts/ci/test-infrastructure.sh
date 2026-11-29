@@ -2956,6 +2956,36 @@ else
     pass "verify_attestation_provenance: empty image_ref rejected"
 fi
 
+# 12f. AUD-R10: Wrong repository URI in provenance
+WRONG_REPO_ATT='[{"verificationResult":{"statement":{"predicate":{"buildDefinition":{"resolvedDependencies":[{"uri":"git+https://github.com/evil/repo","digest":{"gitCommit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]}}}}}]'
+create_mock_att_gh 0 "$WRONG_REPO_ATT"
+if PATH="$VAP_MOCK_BIN:$PATH" verify_attestation_provenance "$VAP_IMAGE" "$VAP_REPO" \
+     "$VAP_WORKFLOW" "$VAP_SHA" > /dev/null 2>&1; then
+    fail "verify_attestation_provenance: wrong repository URI should be rejected"
+else
+    pass "verify_attestation_provenance: wrong repository URI rejected (AUD-R10)"
+fi
+
+# 12g. AUD-R16: Valid provenance with workflow path in predicate
+VALID_WF_ATT='[{"verificationResult":{"statement":{"predicate":{"buildDefinition":{"externalParameters":{"workflow":{"path":".github/workflows/release.yml"}},"resolvedDependencies":[{"uri":"git+https://github.com/test/repo","digest":{"gitCommit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]}}}}}]'
+create_mock_att_gh 0 "$VALID_WF_ATT"
+if PATH="$VAP_MOCK_BIN:$PATH" verify_attestation_provenance "$VAP_IMAGE" "$VAP_REPO" \
+     "$VAP_WORKFLOW" "$VAP_SHA" > /dev/null 2>&1; then
+    pass "verify_attestation_provenance: workflow path verified (AUD-R16)"
+else
+    fail "verify_attestation_provenance: valid workflow path should pass"
+fi
+
+# 12h. AUD-R16: Wrong workflow path in provenance
+WRONG_WF_ATT='[{"verificationResult":{"statement":{"predicate":{"buildDefinition":{"externalParameters":{"workflow":{"path":".github/workflows/ci.yml"}},"resolvedDependencies":[{"uri":"git+https://github.com/test/repo","digest":{"gitCommit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]}}}}}]'
+create_mock_att_gh 0 "$WRONG_WF_ATT"
+if PATH="$VAP_MOCK_BIN:$PATH" verify_attestation_provenance "$VAP_IMAGE" "$VAP_REPO" \
+     "$VAP_WORKFLOW" "$VAP_SHA" > /dev/null 2>&1; then
+    fail "verify_attestation_provenance: wrong workflow path should be rejected"
+else
+    pass "verify_attestation_provenance: wrong workflow path rejected (AUD-R16)"
+fi
+
 echo ""
 
 # ══════════════════════════════════════════════════
@@ -3019,6 +3049,59 @@ else
     else
         fail "FR-18: Release test job missing infrastructure regression tests"
     fi
+
+    # 13e. AUD-R27: Verify extract_job_section correctly scopes to job boundaries
+    # Create synthetic workflows to confirm markers in the wrong job are rejected.
+    PARITY_TMP=$(mktemp -d)
+    cat > "$PARITY_TMP/ci.yml" <<'SYNTH_CI'
+name: CI
+on: push
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    steps:
+      - run: ./gradlew clean build --no-daemon
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm run check
+SYNTH_CI
+    cat > "$PARITY_TMP/release.yml" <<'SYNTH_REL'
+name: Release
+on: workflow_dispatch
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - run: ./gradlew clean build --no-daemon
+      - run: npm run check
+SYNTH_REL
+
+    # Positive: marker in correct job section → found
+    if extract_job_section "$PARITY_TMP/ci.yml" "backend" | grep -qF "./gradlew clean build --no-daemon"; then
+        pass "FR-18/AUD-R27: extract_job_section finds marker in correct CI job"
+    else
+        fail "FR-18/AUD-R27: extract_job_section missed marker in correct CI job"
+    fi
+
+    # Negative: marker NOT in wrong job section → rejected
+    if extract_job_section "$PARITY_TMP/ci.yml" "frontend" | grep -qF "./gradlew clean build --no-daemon" 2>/dev/null; then
+        fail "FR-18/AUD-R27: extract_job_section found marker in wrong CI job (should be scoped)"
+    else
+        pass "FR-18/AUD-R27: extract_job_section correctly rejects marker from wrong CI job"
+    fi
+
+    # Negative: nonexistent job → extract returns failure
+    if extract_job_section "$PARITY_TMP/ci.yml" "nonexistent" > /dev/null 2>&1; then
+        fail "FR-18/AUD-R27: extract_job_section should fail for nonexistent job"
+    else
+        pass "FR-18/AUD-R27: extract_job_section correctly rejects nonexistent job"
+    fi
+
+    rm -rf "$PARITY_TMP"
 fi
 
 echo ""
