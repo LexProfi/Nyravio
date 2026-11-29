@@ -13,23 +13,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# Shared release orchestration functions for release workflows.
-#
-# Source this file. Functions are designed for testability — each takes
-# explicit inputs and produces deterministic outputs without side effects.
-#
-# Functions:
-#   compare_semver                 — compare two semver versions
-#   check_downgrade_guard          — block promotion if candidate < current latest
-#   classify_attestation_state     — classify attestation verification result
-#   verify_attestation_provenance  — verify attestation + source commit binding
-#   classify_github_release_state  — classify GitHub Release API response
-#   verify_draft_assets            — verify existing draft assets match expected
-#   cross_verify_manifest          — cross-verify manifest against trusted context
-#   verify_original_run_identity   — verify original workflow run via GitHub API
-#   validate_release_manifest_fields — validate manifest field formats
-#
-
+# Shared release validation and publication helpers.
 # Source lib-registry.sh for check_tag_via_api (used by check_downgrade_guard)
 _LIB_RELEASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -f "$_LIB_RELEASE_DIR/lib-registry.sh" ]; then
@@ -175,337 +159,6 @@ _semver_compare_pre() {
     echo "EQ"
 }
 
-# ── check_downgrade_guard ──
-#
-# Determine whether promoting a candidate version to 'latest' would be a
-# downgrade. Queries the registry for the current latest version label.
-#
-# Usage: check_downgrade_guard CANDIDATE_VERSION REGISTRY IMAGE_NAME [VERIFIED_DIGEST]
-# Requires: crane in PATH, authenticated to registry, GH_ACTOR/GH_TOKEN env vars
-#
-# VERIFIED_DIGEST: if provided, used for EQ comparison instead of re-querying registry.
-#
-# Output (stdout): ALLOW, BLOCK_DOWNGRADE, NO_CURRENT_LATEST, INVALID_CANDIDATE,
-#                  MALFORMED_LATEST, REGISTRY_ERROR
-#
-# BLOCK_DOWNGRADE is emitted when the candidate version is strictly less than
-# the current latest. If the current latest tag carries a prerelease or
-# malformed version, MALFORMED_LATEST is returned (fail-closed).
-#
-check_downgrade_guard() {
-    local candidate="$1" registry="$2" image_name="$3" verified_digest="${4:-}"
-
-    # Validate candidate version
-    if ! _semver_valid "$candidate"; then
-        echo "INVALID_CANDIDATE"
-        return
-    fi
-
-    # Reject prerelease candidate — only stable versions promote to latest
-    if [[ "$candidate" == *-* ]]; then
-        echo "BLOCK_PRERELEASE"
-        return
-    fi
-
-    # Check if latest tag exists via OCI Distribution API (fail-closed).
-    # Requires GH_ACTOR and GH_TOKEN environment variables.
-    if ! type -t check_tag_via_api > /dev/null 2>&1; then
-        echo "REGISTRY_ERROR"
-        return
-    fi
-
-    # Validate required credentials are present
-    if [ -z "${GH_ACTOR:-}" ] || [ -z "${GH_TOKEN:-}" ]; then
-        echo "REGISTRY_ERROR"
-        return
-    fi
-
-    local tag_state
-    tag_state=$(check_tag_via_api "${registry}/${image_name}:latest")
-
-    case "$tag_state" in
-        NOT_FOUND)
-            echo "NO_CURRENT_LATEST"
-            return
-            ;;
-        EXISTS:*)
-            # FR-10: check_tag_via_api returns EXISTS:<verified-digest>
-            # AUD-09: Extract and use verified digest for all subsequent queries
-            ;;
-        AUTH_FAILURE)
-            echo "REGISTRY_ERROR"
-            return
-            ;;
-        *)
-            # Any UNKNOWN state — fail-closed
-            echo "REGISTRY_ERROR"
-            return
-            ;;
-    esac
-
-    # AUD-09: Use verified digest from API check, not mutable :latest tag
-    local latest_verified_digest="${tag_state#EXISTS:}"
-    if [ -z "$latest_verified_digest" ]; then
-        echo "REGISTRY_ERROR"
-        return
-    fi
-
-    # Latest exists. Get version label via crane config using verified digest.
-    local latest_version crane_exit=0
-    latest_version=$(crane config "${registry}/${image_name}@${latest_verified_digest}" 2>/dev/null \
-        | jq -r '.config.Labels["org.opencontainers.image.version"] // empty' 2>/dev/null) || crane_exit=$?
-
-    if [ "$crane_exit" -ne 0 ] || [ -z "$latest_version" ]; then
-        echo "MALFORMED_LATEST"
-        return
-    fi
-
-    # Reject prerelease on latest (should not happen, but fail-closed)
-    if [[ "$latest_version" == *-* ]]; then
-        echo "MALFORMED_LATEST"
-        return
-    fi
-
-    if ! _semver_valid "$latest_version"; then
-        echo "MALFORMED_LATEST"
-        return
-    fi
-
-    # Compare candidate against current latest
-    local cmp
-    cmp=$(compare_semver "$candidate" "$latest_version")
-    case "$cmp" in
-        GT)
-            echo "ALLOW"
-            ;;
-        LT)
-            # Maintenance release: candidate older than latest — successful no-op
-            echo "MAINTENANCE_NOOP"
-            ;;
-        EQ)
-            # Same version — compare digests to distinguish idempotent re-run from conflict.
-            # Use verified_digest if provided (avoids re-querying mutable tag).
-            local candidate_digest="" latest_digest="" crane_exit=0
-
-            if [ -n "$verified_digest" ]; then
-                candidate_digest="$verified_digest"
-            else
-                crane_exit=0
-                candidate_digest=$(crane digest "${registry}/${image_name}:${candidate}" 2>/dev/null) || crane_exit=$?
-                if [ "$crane_exit" -ne 0 ] || [ -z "$candidate_digest" ]; then
-                    echo "REGISTRY_ERROR"
-                    return
-                fi
-            fi
-
-            # AUD-09: Use verified digest from API check (already known),
-            # no need to re-query the mutable :latest tag.
-            latest_digest="$latest_verified_digest"
-
-            if [ "$candidate_digest" = "$latest_digest" ]; then
-                echo "SAME_VERSION_SAME_DIGEST"
-            else
-                echo "SAME_VERSION_DIFFERENT_DIGEST"
-            fi
-            ;;
-        *)
-            echo "MALFORMED_LATEST"
-            ;;
-    esac
-}
-
-# ── classify_attestation_state ──
-#
-# Classify the result of `gh attestation verify` for a given image reference.
-# Runs the command and interprets exit code + output.
-#
-# Usage: classify_attestation_state IMAGE_DIGEST_REF REPO [SIGNER_WORKFLOW]
-#   IMAGE_DIGEST_REF: oci://ghcr.io/owner/repo@sha256:abc...
-#   REPO: owner/repo
-#   SIGNER_WORKFLOW: (optional) workflow ref for --signer-workflow constraint
-#
-# Requires: gh CLI authenticated with attestations:read scope
-#
-# Output (stdout): VALID, ABSENT, ERROR
-#
-# VALID   — attestation exists and verifies (with signer constraint if provided)
-# ABSENT  — no attestation found (clean exit, empty result, or specific error)
-# ERROR   — verification command failed for a non-absence reason
-#
-classify_attestation_state() {
-    local image_ref="$1" repo="$2" signer_workflow="${3:-}"
-    local digest="${image_ref##*@}" output pages
-    if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-        echo ERROR
-        return
-    fi
-    local -a verify_cmd=(gh attestation verify "$image_ref" --repo "$repo" --format json)
-    if [ -n "$signer_workflow" ]; then
-        verify_cmd+=(--cert-identity "$signer_workflow")
-    fi
-    # Keep CLI progress output separate from JSON.
-    if output=$("${verify_cmd[@]}" 2>/dev/null); then
-        if jq -e 'type == "array" and length > 0' <<< "$output" >/dev/null 2>&1; then
-            echo VALID
-        else
-            echo ERROR
-        fi
-        return
-    fi
-    # Confirm absence via the structured API, never CLI diagnostics.
-    if pages=$(gh api --paginate "repos/$repo/attestations/$digest?per_page=100" 2>/dev/null) &&
-       jq -es 'length > 0 and all(.[]; (.attestations | type == "array") and (.attestations | length == 0))' \
-           <<< "$pages" >/dev/null 2>&1; then
-        echo ABSENT
-    else
-        echo ERROR
-    fi
-}
-
-# ── verify_attestation_provenance ──
-#
-# Verify that a valid attestation exists for the given image AND that
-# the provenance source commit matches the expected SHA.
-#
-# This closes the artifact→run binding gap: classify_attestation_state
-# confirms the attestation exists and was signed by the correct workflow,
-# while this function additionally verifies the source commit recorded
-# in the provenance matches the expected source SHA.
-#
-# Usage: verify_attestation_provenance IMAGE_DIGEST_REF REPO SIGNER_WORKFLOW EXPECTED_SHA
-#
-# Returns 0 on success (VALID + source match), non-zero on failure.
-# Outputs: diagnostic messages on stderr.
-#
-verify_attestation_provenance() {
-    local image_ref="$1" repo="$2" signer_workflow="$3" expected_sha="$4"
-
-    if [ -z "$image_ref" ] || [ -z "$repo" ] || [ -z "$signer_workflow" ] || [ -z "$expected_sha" ]; then
-        echo "FAIL: verify_attestation_provenance requires 4 arguments" >&2
-        return 1
-    fi
-
-    local output exit_code=0
-    local -a verify_cmd=(gh attestation verify "$image_ref" --repo "$repo" --format json
-        --cert-identity "$signer_workflow")
-
-    output=$("${verify_cmd[@]}") || exit_code=$?
-
-    if [ "$exit_code" -ne 0 ]; then
-        echo "FAIL: attestation verification failed (exit $exit_code)" >&2
-        return 1
-    fi
-
-    # Verify output is a non-empty JSON array
-    if ! echo "$output" | jq -e 'if type == "array" and length > 0 then true else empty end' > /dev/null 2>&1; then
-        echo "FAIL: attestation output is not a valid non-empty array" >&2
-        return 1
-    fi
-
-    # ── AUD-R10: Repository URI verification ──
-    # Extract the source repository URI from provenance and verify it matches
-    # the expected repository. Prevents accepting an attestation that references
-    # a different repository's source code.
-    local provenance_repo_uri=""
-    provenance_repo_uri=$(echo "$output" | jq -r '
-        .[0].verificationResult.statement.predicate.buildDefinition.resolvedDependencies[]?
-        | select(.uri | test("git\\+https://github.com"))
-        | .uri // empty
-    ' 2>/dev/null | head -1)
-
-    if [ -z "$provenance_repo_uri" ]; then
-        # Fallback: SLSA v0.2 configSource.uri
-        provenance_repo_uri=$(echo "$output" | jq -r '
-            .[0].verificationResult.statement.predicate.invocation.configSource.uri // empty
-        ' 2>/dev/null)
-    fi
-
-    if [ -n "$provenance_repo_uri" ]; then
-        # Normalize: strip git+ prefix and @ref suffix for comparison
-        local normalized_uri="${provenance_repo_uri#git+}"
-        normalized_uri="${normalized_uri%%@*}"
-        local expected_uri="https://github.com/${repo}"
-        if [ "$normalized_uri" != "$expected_uri" ]; then
-            echo "FAIL: provenance repository URI ($normalized_uri) != expected ($expected_uri)" >&2
-            return 1
-        fi
-        echo "PASS: provenance repository URI matches $repo" >&2
-    else
-        echo "FAIL: Cannot extract repository URI from provenance — fail-closed" >&2
-        return 1
-    fi
-
-    # ── AUD-R16: Signer workflow verification ──
-    # Verify the workflow identity in the attestation certificate matches the
-    # expected release workflow. gh attestation verify --cert-identity already
-    # performs cryptographic verification, but we also confirm the provenance
-    # predicate records the correct workflow path.
-    local provenance_workflow=""
-    provenance_workflow=$(echo "$output" | jq -r '
-        .[0].verificationResult.statement.predicate.buildDefinition.externalParameters.workflow.path // empty
-    ' 2>/dev/null)
-
-    if [ -z "$provenance_workflow" ]; then
-        # Try SLSA v0.2 configSource.entryPoint
-        provenance_workflow=$(echo "$output" | jq -r '
-            .[0].verificationResult.statement.predicate.invocation.configSource.entryPoint // empty
-        ' 2>/dev/null)
-    fi
-
-    if [ -n "$provenance_workflow" ]; then
-        # signer_workflow format: https://github.com/OWNER/REPO/.github/workflows/release.yml@refs/heads/main
-        # provenance_workflow format may be just: .github/workflows/release.yml
-        # Strip @ref suffix first (refs/heads/main contains slashes), then extract filename.
-        local signer_no_ref="${signer_workflow%%@*}"
-        local expected_path="${signer_no_ref##*/}"
-        local actual_path="${provenance_workflow##*/}"
-        if [ "$actual_path" != "$expected_path" ]; then
-            echo "FAIL: provenance workflow ($provenance_workflow) does not match expected ($signer_workflow)" >&2
-            return 1
-        fi
-        echo "PASS: provenance workflow matches expected release workflow" >&2
-    fi
-    # Workflow path not in provenance is acceptable — gh already verified
-    # the signer identity cryptographically via --cert-identity.
-
-    # ── Extract source commit from provenance ──
-    # gh attestation verify --format json returns an array of attestation bundles.
-    # GitHub Actions build provenance:
-    #   .[0].verificationResult.statement.predicate.buildDefinition.resolvedDependencies[].digest.gitCommit
-    # SLSA v0.2:
-    #   .[0].verificationResult.statement.predicate.invocation.configSource.digest.sha1
-    local provenance_sha=""
-
-    # Try GitHub Actions build provenance format (most common)
-    provenance_sha=$(echo "$output" | jq -r '
-        .[0].verificationResult.statement.predicate.buildDefinition.resolvedDependencies[]?
-        | select(.uri | test("git\\+https://github.com"))
-        | .digest.gitCommit // empty
-    ' 2>/dev/null | head -1)
-
-    # Fallback: SLSA v0.2 invocation.configSource format
-    if [ -z "$provenance_sha" ]; then
-        provenance_sha=$(echo "$output" | jq -r '
-            .[0].verificationResult.statement.predicate.invocation.configSource.digest.sha1 // empty
-        ' 2>/dev/null)
-    fi
-
-    if [ -z "$provenance_sha" ]; then
-        echo "FAIL: Cannot extract source commit from attestation provenance" >&2
-        echo "FAIL: Provenance source binding is mandatory — cannot verify artifact origin" >&2
-        echo "$output" | jq '.[0].verificationResult.statement.predicate' >&2 2>/dev/null || true
-        return 1
-    fi
-
-    if [ "$provenance_sha" != "$expected_sha" ]; then
-        echo "FAIL: provenance source commit ($provenance_sha) != expected ($expected_sha)" >&2
-        return 1
-    fi
-
-    echo "PASS: attestation valid, provenance source commit matches $expected_sha" >&2
-    return 0
-}
-
 # ── classify_github_release_state ──
 #
 # Classify the state of a GitHub Release for a given tag.
@@ -587,88 +240,6 @@ classify_github_release_state() {
     fi
 }
 
-# ── verify_draft_assets ──
-#
-# Verify that existing draft release assets match expected checksums.
-# Downloads assets to a temporary directory and validates.
-#
-# Usage: verify_draft_assets TAG_NAME LOCAL_ASSETS_DIR
-#   TAG_NAME: v1.2.3
-#   LOCAL_ASSETS_DIR: directory containing expected assets with SHA256SUMS
-#
-# Requires: gh CLI, sha256sum
-#
-# Output (stdout): MATCH, CONFLICT, MISSING, DOWNLOAD_ERROR
-#
-# MATCH     — all assets present with matching checksums
-# CONFLICT  — assets present but checksums differ
-# MISSING   — some expected assets are absent from draft
-# DOWNLOAD_ERROR — failed to download draft assets
-#
-verify_draft_assets() {
-    local tag="$1" local_dir="$2"
-    local tmp_dir
-    tmp_dir=$(mktemp -d)
-
-    # Download existing draft assets
-    if ! gh release download "$tag" --dir "$tmp_dir" 2>/dev/null; then
-        rm -rf "$tmp_dir"
-        echo "DOWNLOAD_ERROR"
-        return
-    fi
-
-    local required_files="backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json SHA256SUMS release-manifest.json"
-    local has_conflict=false has_missing=false has_unexpected=false
-    local f
-
-    # Check each required file: MATCH, MISSING, or CONFLICT
-    for f in $required_files; do
-        if [ ! -f "$tmp_dir/$f" ]; then
-            echo "MISSING:$f"
-            has_missing=true
-            continue
-        fi
-        if [ ! -f "$local_dir/$f" ]; then
-            # Local file missing — cannot compare
-            echo "UNKNOWN:$f"
-            has_conflict=true
-            continue
-        fi
-
-        local local_sum remote_sum
-        local_sum=$(sha256sum "$local_dir/$f" | awk '{print $1}')
-        remote_sum=$(sha256sum "$tmp_dir/$f" | awk '{print $1}')
-        if [ "$local_sum" = "$remote_sum" ]; then
-            echo "MATCH:$f"
-        else
-            echo "CONFLICT:$f"
-            has_conflict=true
-        fi
-    done
-
-    # Check for unexpected assets in draft (not in required set)
-    local remote_file
-    for remote_file in "$tmp_dir"/*; do
-        [ -f "$remote_file" ] || continue
-        local base
-        base=$(basename "$remote_file")
-        local found=false
-        for f in $required_files; do
-            if [ "$base" = "$f" ]; then
-                found=true
-                break
-            fi
-        done
-        if [ "$found" = "false" ]; then
-            echo "UNEXPECTED:$base"
-            has_unexpected=true
-        fi
-    done
-
-    rm -rf "$tmp_dir"
-    echo "SUMMARY:has_conflict=$has_conflict,has_missing=$has_missing,has_unexpected=$has_unexpected"
-}
-
 # ── cross_verify_manifest ──
 #
 # Cross-verify release manifest fields against trusted workflow context.
@@ -740,100 +311,6 @@ cross_verify_manifest() {
     [ "$errors" -eq 0 ]
 }
 
-# ── verify_original_run_identity ──
-#
-# Verify that a manifest's claimed workflow run exists and matches expected
-# identity via the GitHub Actions API (attempts endpoint).
-#
-# FINAL-03: This is the single production function for run identity
-# verification, used by recovery detection, finalize-prerelease, and
-# finalize-stable. Eliminates triple duplication of inline API calls.
-#
-# Checks performed:
-#   1. manifest has non-empty workflow_run_id and run_attempt
-#   2. GitHub API confirms the run/attempt exists
-#   3. API head_sha matches expected orchestration SHA
-#   4. API workflow path is release.yml (with @ref suffix stripping)
-#   5. API run_attempt matches manifest's run_attempt
-#
-# Usage: verify_original_run_identity MANIFEST_FILE EXPECTED_ORCH_SHA GITHUB_REPOSITORY
-#
-# Requires: gh CLI authenticated with actions:read permission.
-# Returns 0 if verified, 1 if any check fails.
-# Writes diagnostic output to stdout on failure, summary on success.
-#
-verify_original_run_identity() {
-    local manifest="$1"
-    local expected_orch_sha="$2"
-    local github_repository="$3"
-
-    if [ ! -f "$manifest" ]; then
-        echo "FAIL: manifest file not found: $manifest"
-        return 1
-    fi
-
-    if [ -z "$expected_orch_sha" ]; then
-        echo "FAIL: expected_orch_sha is required"
-        return 1
-    fi
-
-    if [ -z "$github_repository" ]; then
-        echo "FAIL: github_repository is required"
-        return 1
-    fi
-
-    local run_id attempt
-    run_id=$(jq -r '.workflow_run_id // empty' "$manifest")
-    attempt=$(jq -r '.run_attempt // empty' "$manifest")
-
-    if ! [[ "$run_id" =~ ^[1-9][0-9]*$ ]] || ! [[ "$attempt" =~ ^[1-9][0-9]*$ ]]; then
-        echo "FAIL: manifest missing workflow_run_id or run_attempt"
-        return 1
-    fi
-
-    local run_data
-    if ! run_data=$(gh api "repos/${github_repository}/actions/runs/${run_id}/attempts/${attempt}" 2>/dev/null); then
-        echo "FAIL: cannot verify run ${run_id} attempt ${attempt} via GitHub API"
-        return 1
-    fi
-
-    local api_head_sha api_workflow api_run_attempt
-    api_head_sha=$(echo "$run_data" | jq -r '.head_sha // empty')
-    api_workflow=$(echo "$run_data" | jq -r '.path // empty')
-    api_run_attempt=$(echo "$run_data" | jq -r '.run_attempt // empty')
-
-    # Verify head_sha matches expected orchestration SHA
-    if [ "$api_head_sha" != "$expected_orch_sha" ]; then
-        echo "FAIL: run head_sha ($api_head_sha) != expected orchestration_sha ($expected_orch_sha)"
-        return 1
-    fi
-
-    if ! jq -e --arg id "$run_id" --arg repo "$github_repository" '
-        (.id | tostring) == $id and
-        .head_branch == "main" and
-        .event == "workflow_dispatch" and
-        .head_repository.full_name == $repo
-    ' <<< "$run_data" >/dev/null; then
-        echo "FAIL: original run ID, repository, branch or event is unauthorized"
-        return 1
-    fi
-    if [ "$api_workflow" != ".github/workflows/release.yml" ] &&
-       [ "$api_workflow" != ".github/workflows/release.yml@refs/heads/main" ] &&
-       [ "$api_workflow" != ".github/workflows/release.yml@main" ]; then
-        echo "FAIL: run workflow ($api_workflow) is not release.yml"
-        return 1
-    fi
-
-    # Verify exact run attempt
-    if [ "$api_run_attempt" != "$attempt" ]; then
-        echo "FAIL: API run_attempt ($api_run_attempt) != manifest run_attempt ($attempt)"
-        return 1
-    fi
-
-    echo "PASS: run ${run_id} attempt ${attempt} verified (sha=${api_head_sha})"
-    return 0
-}
-
 # ── validate_release_manifest_fields ──
 #
 # Validate that release manifest fields have correct formats.
@@ -856,15 +333,7 @@ verify_original_run_identity() {
 #   expected_digest    — sha256:<64 lowercase hex chars>
 #
 validate_release_manifest_fields() {
-    _validate_release_identity_fields "$1" final
-}
-
-validate_candidate_record_fields() {
-    _validate_release_identity_fields "$1" candidate
-}
-
-_validate_release_identity_fields() {
-    local manifest="$1" mode="$2"
+    local manifest="$1"
 
     if [ ! -f "$manifest" ]; then
         echo "FAIL: Manifest file not found: $manifest"
@@ -935,12 +404,7 @@ PYEOF
     fi
 
     # registry_digest — sha256:<64 hex>
-    if [ "$mode" = candidate ]; then
-        if [ "$registry_digest" != PENDING ]; then
-            echo "FAIL: candidate registry_digest must be PENDING"
-            errors=$((errors + 1))
-        fi
-    elif ! [[ "$registry_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    if ! [[ "$registry_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
         echo "FAIL: registry_digest must match sha256:<64 hex>, got: '$registry_digest'"
         errors=$((errors + 1))
     fi
@@ -1042,9 +506,7 @@ resolve_trusted_latest() (
     orch=$(jq -er '.orchestration_sha' "$dir/release-manifest.json") || return 1
     cross_verify_manifest "$dir/release-manifest.json" "$source" "$version" "$digest" \
         "$expected_image_id" "$registry/$image:$version" "$orch" >&2 || return 1
-    verify_original_run_identity "$dir/release-manifest.json" "$orch" "$repo" >&2 || return 1
-    verify_attestation_provenance "oci://$registry/$image@$digest" "$repo" \
-        "https://github.com/$repo/.github/workflows/release.yml@refs/heads/main" "$source" >&2 || return 1
+    verify_release_attestations "$dir/release-manifest.json" "$registry/$image@$digest" "$repo" "$orch" >&2 || return 1
     printf 'EXISTS:%s|%s\n' "$digest" "$version"
 )
 
@@ -1075,36 +537,67 @@ decide_verified_promotion() {
     esac
 }
 
+# The native verifier validates the certificate, workflow source revision,
+# repository, predicate type and subject. The signed manifest binds the
+# separately selected product revision to the verified image digest.
+verify_release_attestations() {
+    local manifest="$1" image="$2" repo="$3" orchestration="$4"
+    local identity="${GITHUB_SERVER_URL:-https://github.com}/$repo/.github/workflows/release.yml@refs/heads/main"
+    [[ "$orchestration" =~ ^[0-9a-f]{40}$ ]] || return 1
+    local -a flags=(--repo "$repo" --cert-identity "$identity" --source-digest "$orchestration"
+        --predicate-type https://slsa.dev/provenance/v1)
+    gh attestation verify "$manifest" "${flags[@]}" >&2 || return 1
+    gh attestation verify "oci://$image" "${flags[@]}" >&2 || return 1
+}
 
-# Materialize public assets from a verified candidate without changing the
-# original package. Preserve the original SBOM hashes; only the final manifest
-# gets a new checksum. The caller supplies independently verified identity.
-finalize_candidate_assets() (
+# Verify an existing tag without conflating a missing ref with an API error.
+check_release_tag() {
+    local repo="$1" tag="$2" source="$3" refs count actual
+    refs=$(gh api --paginate "repos/$repo/git/matching-refs/tags/$tag?per_page=100") || return 1
+    count=$(jq -es --arg ref "refs/tags/$tag" '
+        if length > 0 and all(.[]; type == "array") then
+            add | map(select(.ref == $ref)) | length
+        else error("invalid ref response") end' <<< "$refs") || return 1
+    case "$count" in
+        0) return 0 ;;
+        1) actual=$(resolve_release_tag_commit "$repo" "$tag") || return 1
+           [ "$actual" = "$source" ] ;;
+        *) return 1 ;;
+    esac
+}
+
+# Compare remote assets with the approved local set. Only upload missing
+# files in a draft after all existing files and notes have been checked.
+sync_release_assets() (
     set -euo pipefail
-    local -a flags=()
-    if [ "${1:-}" = --strict ]; then
-        flags=(--strict)
-        shift
-    fi
-    [ "$#" -eq 8 ] || return 1
-    local candidate="$1" output="$2" digest="$3" source="$4"
-    local version="$5" image_id="$6" image="$7" orch="$8"
-    local validator="$_LIB_RELEASE_DIR/validate-release-assets.sh"
-    bash "$validator" "${flags[@]}" --candidate "$candidate" || return 1
-    [ ! -e "$output" ] && [ ! -L "$output" ] || return 1
-    [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
-    [ "$(jq -er '.expected_digest' "$candidate/candidate-record.json")" = "$digest" ] || return 1
-    mkdir "$output" || return 1
-    local f
-    for f in backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json; do
-        cp "$candidate/$f" "$output/$f" || return 1
+    local tag="$1" assets="$2" notes="$3" mode="$4" data dir file name
+    local -a missing=()
+    data=$(gh release view "$tag" --json body,assets,isDraft) || return 1
+    jq -e '(.body | type == "string") and (.isDraft | type == "boolean")
+        and (.assets | type == "array") and all(.assets[]; (.name | type == "string"))
+        and (([.assets[].name] | unique | length) == (.assets | length))' <<< "$data" >/dev/null || return 1
+    dir=$(mktemp -d) || return 1
+    trap 'rm -rf "$dir"' EXIT
+    jq -j '.body' <<< "$data" > "$dir/notes" || return 1
+    cmp -s "$notes" "$dir/notes" || { echo "FAIL: release notes differ from approved notes" >&2; return 1; }
+    while IFS= read -r name; do
+        case "$name" in
+            backend-sbom.cdx.json|frontend-sbom.cdx.json|container-sbom.cdx.json|SHA256SUMS|release-manifest.json) ;;
+            *) echo "FAIL: unexpected remote asset" >&2; return 1 ;;
+        esac
+        gh release download "$tag" --pattern "$name" --dir "$dir" >&2 || return 1
+        cmp -s "$assets/$name" "$dir/$name" || { echo "FAIL: remote asset conflict: $name" >&2; return 1; }
+    done < <(jq -r '.assets[].name' <<< "$data")
+    for file in "$assets"/*; do
+        name="${file##*/}"
+        [ -f "$dir/$name" ] || missing+=("$file")
     done
-    jq --arg digest "$digest" '.registry_digest = $digest' \
-        "$candidate/candidate-record.json" > "$output/release-manifest.json" || return 1
-    cross_verify_manifest "$output/release-manifest.json" "$source" "$version" "$digest" \
-        "$image_id" "$image" "$orch" || return 1
-    grep -E '  (backend|frontend|container)-sbom\.cdx\.json$' \
-        "$candidate/SHA256SUMS.prepub" > "$output/SHA256SUMS" || return 1
-    (cd "$output" && sha256sum release-manifest.json >> SHA256SUMS) || return 1
-    bash "$validator" "${flags[@]}" "$output" || return 1
+    if [ "${#missing[@]}" -gt 0 ]; then
+        jq -e '.isDraft == true' <<< "$data" >/dev/null || return 1
+        case "$mode" in
+            check) ;;
+            upload) gh release upload "$tag" "${missing[@]}" >&2 || return 1 ;;
+            *) return 1 ;;
+        esac
+    fi
 )

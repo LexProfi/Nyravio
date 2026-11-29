@@ -13,23 +13,20 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# Validate candidate and final release asset packages using one exact-file
-# and checksum contract. Candidate metadata is never a public release asset.
-# Usage: validate-release-assets.sh [--strict] [--candidate] DIR
+# Validate the exact public release asset set and checksums.
+# Usage: validate-release-assets.sh [--strict] DIR
 set -euo pipefail
 
 STRICT=()
-MODE=final
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --strict) STRICT=(--strict); shift ;;
-        --candidate) MODE=candidate; shift ;;
         --*) echo "FAIL: unknown argument $1"; exit 1 ;;
         *) break ;;
     esac
 done
 if [ "$#" -ne 1 ]; then
-    echo "Usage: $0 [--strict] [--candidate] DIR"
+    echo "Usage: $0 [--strict] DIR"
     exit 1
 fi
 DIR="$1"
@@ -37,7 +34,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 # Parse all entries and validate their names before reading any payload file.
 # Use bytes to reject NUL/control characters rather than shell read semantics.
-python3 - "$DIR" "$MODE" <<'PYEOF'
+python3 - "$DIR" <<'PYEOF'
 import hashlib
 import re
 import stat
@@ -45,13 +42,9 @@ import sys
 from pathlib import Path
 
 directory = Path(sys.argv[1])
-candidate = sys.argv[2] == "candidate"
 sboms = {"backend-sbom.cdx.json", "frontend-sbom.cdx.json", "container-sbom.cdx.json"}
-record = "candidate-record.json" if candidate else "release-manifest.json"
-sums = "SHA256SUMS.prepub" if candidate else "SHA256SUMS"
-payload = sboms | {record}
-if candidate:
-    payload.add("image-archive.sha256")
+sums = "SHA256SUMS"
+payload = sboms | {"release-manifest.json"}
 allowed = payload | {sums}
 
 def digest(path):
@@ -87,8 +80,6 @@ try:
     for name, checksum in expected.items():
         if digest(entries[name]) != checksum:
             raise ValueError(f"checksum mismatch: {name}")
-    if candidate and not re.fullmatch(rb"[0-9a-f]{64}\n?", entries["image-archive.sha256"].read_bytes()):
-        raise ValueError("invalid archive checksum")
 except (OSError, ValueError) as exc:
     print(f"FAIL: {exc}", file=sys.stderr)
     sys.exit(1)
@@ -99,9 +90,5 @@ bash "$SCRIPT_DIR/validate-sbom.sh" "${STRICT[@]}" \
     "$DIR/backend-sbom.cdx.json" "$DIR/frontend-sbom.cdx.json" "$DIR/container-sbom.cdx.json"
 # shellcheck source=lib-release.sh
 source "$SCRIPT_DIR/lib-release.sh"
-if [ "$MODE" = candidate ]; then
-    validate_candidate_record_fields "$DIR/candidate-record.json"
-else
-    validate_release_manifest_fields "$DIR/release-manifest.json"
-fi
+validate_release_manifest_fields "$DIR/release-manifest.json"
 echo "Asset validation PASSED"

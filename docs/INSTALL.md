@@ -252,3 +252,33 @@ Change ports in `compose.yaml` or use environment variables:
 ```bash
 NYRAVIO_PORT=9080 docker compose up -d
 ```
+
+
+## Maintainer release workflow
+
+Create a pull request to main. The required Quality Gate must succeed before
+merge; configure branch protection to disallow direct pushes and require that
+check. CI also runs on main after merge.
+
+Dispatch **Release** from main with a version present in the changelog and
+matching the source version. Leave dry run enabled to build and verify the
+package without publishing. The release calls the same CI workflow, tests the
+release image, and prepares its SBOMs, manifest, checksums and release notes
+before the release environment review. Configure the release environment's
+required reviewer and branch restrictions; set NYRAVIO_RELEASE_ENABLED only
+when publication is authorized. Native GitHub artifact attestations must be
+available on the repository's plan.
+
+The release job downloads the exact prepared artifact, verifies its bytes,
+publishes the versioned image, verifies native attestations and uploads the
+approved assets and notes. Only a stable version newer than the verified
+registry latest can advance that tag; older stable releases and prereleases
+do not replace it.
+
+If publication fails, use **Re-run failed jobs** in the same workflow run
+while the prepared artifact is retained (14 days). Do not overwrite tags,
+clobber assets, or start a new release to reconstruct a missing candidate.
+An identical published package can be verified without replacing its bytes.
+Conflicting or unknown remote state blocks the workflow. If the approved
+artifact has expired or an external writer changed a tag, investigate
+manually and resolve the conflict before another release attempt.

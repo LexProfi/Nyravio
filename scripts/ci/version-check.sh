@@ -114,7 +114,7 @@ if [ "$MODE" = "--release" ]; then
         fail "CHANGELOG.md not found"
     fi
 
-    # NOTE: Downgrade prevention is enforced by promote-latest.yml
+    # NOTE: Downgrade prevention is enforced by the release publication step
     # (which guards the latest tag), not here. A maintenance release
     # for an older supported line is a valid operation.
 
