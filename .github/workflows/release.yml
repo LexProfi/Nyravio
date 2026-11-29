@@ -433,11 +433,9 @@ jobs:
         run: npx playwright test
         timeout-minutes: 10
 
-      # ── FR-18: Infrastructure regression tests (parity with CI) ──
-      # CI runs these in a separate job. The release gate must run them
-      # too — otherwise a release could pass with broken CI scripts.
-      - name: Infrastructure regression tests
-        run: bash scripts/ci/test-infrastructure.sh --quick --strict
+      # NOTE: Infrastructure regression tests run in the release-integration job
+      # (line ~590), not here, to avoid duplication. Both CI and release pipelines
+      # cover this check — verified by FR-18 gate parity tests (section 13).
 
   # ═══════════════════════════════════════════════════════════════════
   # 3. Build image, smoke test, save as artifact (NO PUBLICATION)
@@ -1108,6 +1106,7 @@ jobs:
         id: download_candidate
 
       - name: Validate candidate-package recovery
+        id: validate_candidate
         if: steps.recovery.outputs.recovery_from_candidate == 'true'
         env:
           VERSION: ${{ needs.validate.outputs.version }}
@@ -1140,22 +1139,44 @@ jobs:
             exit 1
           fi
 
-          # Verify SBOM checksums
+          # AUD-R19: Path-safe checksum verification for candidate-package.
+          # Validate SHA256SUMS.prepub entries before running sha256sum -c:
+          # each entry must reference only a plain filename (no path separators,
+          # no special characters) and that filename must be in the expected set.
+          CANDIDATE_CHECKSUMMED="backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json"
+          while IFS= read -r line; do
+            entry_file="${line#*  }"
+            if [[ "$entry_file" == */* ]] || [[ "$entry_file" == ..* ]]; then
+              echo "::error::Path traversal in SHA256SUMS.prepub: $entry_file"
+              exit 1
+            fi
+            entry_found=false
+            for allowed in $CANDIDATE_CHECKSUMMED; do
+              if [ "$entry_file" = "$allowed" ]; then
+                entry_found=true
+                break
+              fi
+            done
+            if [ "$entry_found" = "false" ]; then
+              echo "::error::Unexpected entry in SHA256SUMS.prepub: $entry_file"
+              exit 1
+            fi
+          done < release-artifacts/SHA256SUMS.prepub
+
           cd release-artifacts
           sha256sum -c SHA256SUMS.prepub
           cd ..
           echo "Candidate-package recovery: all files present and checksums valid"
 
-          # Verify image archive cross-reference if available
-          if [ -f release-artifacts/image-archive.sha256 ] && [ -f /tmp/nyravio-image.tar ]; then
-            EXPECTED_HASH=$(cat release-artifacts/image-archive.sha256)
-            ACTUAL_HASH=$(sha256sum /tmp/nyravio-image.tar | awk '{print $1}')
-            if [ "$EXPECTED_HASH" != "$ACTUAL_HASH" ]; then
-              echo "::error::OCI archive checksum mismatch: candidate-package says $EXPECTED_HASH, actual is $ACTUAL_HASH"
-              exit 1
-            fi
-            echo "OCI archive cross-reference verified"
+          # AUD-R22: Extract orchestration SHA from validated candidate record.
+          # This is mandatory for downstream orchestration SHA resolution.
+          CAND_ORCH_SHA=$(jq -r '.orchestration_sha // empty' release-artifacts/candidate-record.json)
+          if [ -z "$CAND_ORCH_SHA" ] || ! [[ "$CAND_ORCH_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Candidate record has invalid orchestration_sha: ${CAND_ORCH_SHA:-empty}"
+            exit 1
           fi
+          echo "original_orch_sha=${CAND_ORCH_SHA}" >> "$GITHUB_OUTPUT"
+          echo "Candidate orchestration SHA: $CAND_ORCH_SHA"
 
       # ── AUD-07: Immutable candidate identity record (BEFORE publication) ──
       # Records all pre-known identity fields BEFORE any registry interaction.
@@ -1251,7 +1272,12 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${{ steps.recovery.outputs.is_recovery }}" = "true" ]; then
+            # AUD-R22: Draft recovery provides orch_sha via recovery step;
+            # candidate recovery provides it via validate_candidate step.
             ORCH_SHA="${{ steps.recovery.outputs.original_orch_sha }}"
+            if [ -z "$ORCH_SHA" ]; then
+              ORCH_SHA="${{ steps.validate_candidate.outputs.original_orch_sha }}"
+            fi
             echo "Orchestration SHA (original, from recovery): $ORCH_SHA"
           else
             ORCH_SHA=$(git -C orchestration rev-parse HEAD)
@@ -1271,14 +1297,82 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # ── AUD-R22: Candidate recovery — resolve registry state and build manifest ──
+      # When recovering from candidate-package (no release manifest exists),
+      # check if the original image was pushed to the registry. If so,
+      # reconstruct release-manifest.json from candidate-record + actual digest.
+      # If image is absent, the original push never completed — block.
+      - name: Resolve candidate recovery from registry
+        id: candidate_registry
+        if: steps.recovery.outputs.recovery_from_candidate == 'true'
+        env:
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          SHA: ${{ needs.validate.outputs.sha }}
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          source orchestration/scripts/ci/lib-release.sh
+          source orchestration/scripts/ci/lib-registry.sh
+
+          FULL_REF="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
+          TAG_STATUS=$(check_tag_via_api "$FULL_REF")
+
+          case "$TAG_STATUS" in
+            EXISTS:*)
+              ACTUAL_DIGEST="${TAG_STATUS#EXISTS:}"
+              echo "Original image found in registry: $FULL_REF → $ACTUAL_DIGEST"
+
+              # Promote candidate-record.json to release-manifest.json
+              # by filling the actual registry digest (was PENDING).
+              jq --arg digest "$ACTUAL_DIGEST" \
+                 '.registry_digest = $digest' \
+                 release-artifacts/candidate-record.json > release-artifacts/release-manifest.json
+              echo "Release manifest reconstructed from candidate + registry digest"
+
+              # Verify the promoted manifest is structurally valid
+              if ! validate_release_manifest_fields release-artifacts/release-manifest.json; then
+                echo "::error::Reconstructed release manifest fails structural validation"
+                exit 1
+              fi
+
+              # Pull by immutable digest to get independent Image ID
+              DIGEST_REF="${REGISTRY}/${IMAGE_NAME}@${ACTUAL_DIGEST}"
+              docker pull "$DIGEST_REF"
+              REGISTRY_IMAGE_ID=$(docker inspect --format='{{.Id}}' "$DIGEST_REF")
+              echo "Registry image ID: $REGISTRY_IMAGE_ID"
+
+              echo "image_in_registry=true" >> "$GITHUB_OUTPUT"
+              echo "digest=${ACTUAL_DIGEST}" >> "$GITHUB_OUTPUT"
+              echo "image_id=${REGISTRY_IMAGE_ID}" >> "$GITHUB_OUTPUT"
+              ;;
+            NOT_FOUND)
+              echo "::error::Original image not found in registry at $FULL_REF"
+              echo "::error::The original push never completed — candidate recovery cannot proceed"
+              echo "::error::Manual intervention required: re-run the full release workflow"
+              exit 1
+              ;;
+            AUTH_FAILURE)
+              echo "::error::Registry authentication failed during candidate recovery"
+              exit 1
+              ;;
+            *)
+              echo "::error::Registry check failed: $TAG_STATUS — cannot verify candidate recovery state"
+              exit 1
+              ;;
+          esac
+
       # ── FINAL-02/04: Recovery artifact verification (before any mutation) ──
-      # In recovery mode, the original image was already published by the first run.
-      # We verify it exists in the registry and matches the recovered manifest,
-      # WITHOUT comparing against the current build's output (non-deterministic).
-      # This runs BEFORE any registry mutation (push, attestation, draft update).
+      # In draft recovery mode, the original image was already published by the
+      # first run. We verify it exists in the registry and matches the recovered
+      # manifest. This runs BEFORE any registry mutation.
+      # Skipped for candidate recovery (handled by candidate_registry above).
       - name: Verify original artifact in registry (recovery)
         id: recovery_registry
-        if: steps.recovery.outputs.is_recovery == 'true'
+        if: >-
+          steps.recovery.outputs.is_recovery == 'true'
+          && steps.recovery.outputs.recovery_from_candidate != 'true'
         env:
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
           SHA: ${{ needs.validate.outputs.sha }}
@@ -1458,12 +1552,15 @@ jobs:
           PREPUSH_DIGEST: ${{ steps.prepush_digest.outputs.digest }}
           IS_RECOVERY: ${{ steps.recovery.outputs.is_recovery }}
           RECOVERY_DIGEST: ${{ steps.recovery_registry.outputs.digest }}
+          CANDIDATE_DIGEST: ${{ steps.candidate_registry.outputs.digest }}
         run: |
           set -euo pipefail
 
           if [ "$IS_RECOVERY" = "true" ]; then
-            # Recovery: use digest from pre-mutation registry verification
-            DIGEST="$RECOVERY_DIGEST"
+            # Recovery: use digest from pre-mutation registry verification.
+            # Draft recovery provides digest via recovery_registry;
+            # candidate recovery provides it via candidate_registry.
+            DIGEST="${RECOVERY_DIGEST:-$CANDIDATE_DIGEST}"
             if [ -z "$DIGEST" ]; then
               echo "::error::Recovery digest not available from registry verification"
               exit 1
@@ -1511,11 +1608,14 @@ jobs:
         env:
           BUILD_IMAGE_ID: ${{ needs.build.outputs.image_id }}
           RECOVERY_IMAGE_ID: ${{ steps.recovery_registry.outputs.image_id }}
+          CANDIDATE_IMAGE_ID: ${{ steps.candidate_registry.outputs.image_id }}
           IS_RECOVERY: ${{ steps.recovery.outputs.is_recovery }}
         run: |
           set -euo pipefail
           if [ "$IS_RECOVERY" = "true" ]; then
-            IMAGE_ID="$RECOVERY_IMAGE_ID"
+            # Draft recovery provides image_id via recovery_registry;
+            # candidate recovery provides it via candidate_registry.
+            IMAGE_ID="${RECOVERY_IMAGE_ID:-$CANDIDATE_IMAGE_ID}"
             echo "Image ID (from registry, recovery): $IMAGE_ID"
           else
             IMAGE_ID="$BUILD_IMAGE_ID"
@@ -1691,9 +1791,10 @@ jobs:
              "$CANDIDATE" > release-artifacts/release-manifest.json
           echo "Release manifest created: candidate promoted with digest ${DIGEST}"
 
-          # Remove candidate record — it has been promoted to release-manifest.json.
-          # Must be removed before asset validation (not in the allowlist).
+          # Remove candidate-stage files — promoted/consumed, not in public allowlist.
+          # Must be removed before asset validation (validate-release-assets.sh).
           rm -f "$CANDIDATE"
+          rm -f release-artifacts/image-archive.sha256
 
           # Verify SBOMs unchanged since pre-publication validation
           cd release-artifacts
@@ -1714,6 +1815,45 @@ jobs:
           cd ..
           bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
           echo "All release assets validated (strict)"
+
+      # ── AUD-R22: Finalize candidate recovery assets ──
+      # For candidate recovery, the manifest was reconstructed from candidate-record
+      # + registry digest in candidate_registry step. Now clean up candidate-stage
+      # files and build final SHA256SUMS for the allowlisted asset set.
+      - name: Finalize candidate recovery assets
+        if: steps.recovery.outputs.recovery_from_candidate == 'true'
+        run: |
+          set -euo pipefail
+
+          # Verify manifest was created by candidate_registry step
+          if [ ! -f release-artifacts/release-manifest.json ]; then
+            echo "::error::Candidate recovery did not produce release-manifest.json"
+            exit 1
+          fi
+
+          # Remove candidate-stage files (not in public allowlist)
+          rm -f release-artifacts/candidate-record.json
+          rm -f release-artifacts/image-archive.sha256
+
+          # Verify SBOMs unchanged since pre-publication
+          cd release-artifacts
+          if [ ! -f SHA256SUMS.prepub ]; then
+            echo "::error::Prepublication checksums missing in candidate package"
+            exit 1
+          fi
+          sha256sum -c SHA256SUMS.prepub
+          echo "SBOM integrity confirmed"
+
+          # Build final SHA256SUMS
+          cp SHA256SUMS.prepub SHA256SUMS
+          sha256sum release-manifest.json >> SHA256SUMS
+          rm -f SHA256SUMS.prepub
+          echo "Final SHA256SUMS created"
+
+          # Full validation via shared script
+          cd ..
+          bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
+          echo "Candidate recovery: all release assets finalized and validated"
 
       # ── AUD-R20: Dry-run summary ──
       # Reports validation results without performing any mutations.
@@ -2279,52 +2419,70 @@ jobs:
             exit 1
           fi
 
-          # FIX-06: Cross-verify latest tag identity against the most recent
-          # stable GitHub Release manifest BEFORE running the downgrade guard.
-          # This ensures the registry's :latest is the officially released image,
-          # not a tag that was externally mutated.
+          # FIX-06 / AUD-R25 / AUD-R26: Cross-verify registry :latest against
+          # the PREVIOUS stable release manifest (not the just-published one).
+          # This ensures :latest hasn't been externally mutated since the last
+          # legitimate promotion. Fail-closed: any ambiguity blocks promotion.
           source orchestration/scripts/ci/lib-registry.sh
 
-          LATEST_STABLE_TAG=$(gh release list --exclude-drafts --exclude-pre-releases \
-            --limit 1 --json tagName -q '.[0].tagName // empty' 2>/dev/null || true)
-          if [ -n "$LATEST_STABLE_TAG" ]; then
+          # AUD-R25: Exclude the current release tag to find the PREVIOUS latest.
+          PREV_STABLE_TAG=$(gh release list --exclude-drafts --exclude-pre-releases \
+            --limit 10 --json tagName \
+            -q "[.[] | select(.tagName != \"v${VERSION}\")] | .[0].tagName // empty")
+
+          if [ -n "$PREV_STABLE_TAG" ]; then
             LATEST_MANIFEST_DIR=$(mktemp -d)
-            if gh release download "$LATEST_STABLE_TAG" --pattern "release-manifest.json" --dir "$LATEST_MANIFEST_DIR" 2>/dev/null; then
-              LATEST_MANIFEST_VERSION=$(jq -r '.version // empty' "$LATEST_MANIFEST_DIR/release-manifest.json" 2>/dev/null || true)
-              LATEST_MANIFEST_DIGEST=$(jq -r '.registry_digest // empty' "$LATEST_MANIFEST_DIR/release-manifest.json" 2>/dev/null || true)
-              if [ -n "$LATEST_MANIFEST_VERSION" ] && [ -n "$LATEST_MANIFEST_DIGEST" ]; then
-                echo "Latest stable release: $LATEST_STABLE_TAG (manifest version: $LATEST_MANIFEST_VERSION, digest: $LATEST_MANIFEST_DIGEST)"
-
-                # Verify the registry's :latest tag points to the manifest-claimed digest.
-                # If they diverge, :latest was mutated outside the release pipeline.
-                LATEST_TAG_REF="${REGISTRY}/${IMAGE_NAME}:latest"
-                LATEST_TAG_STATUS=$(check_tag_via_api "$LATEST_TAG_REF") || LATEST_TAG_STATUS="UNKNOWN:check_failed"
-
-                case "$LATEST_TAG_STATUS" in
-                  EXISTS:*)
-                    REGISTRY_LATEST_DIGEST="${LATEST_TAG_STATUS#EXISTS:}"
-                    if [ "$REGISTRY_LATEST_DIGEST" != "$LATEST_MANIFEST_DIGEST" ]; then
-                      echo "::error::Registry :latest digest ($REGISTRY_LATEST_DIGEST) != release manifest digest ($LATEST_MANIFEST_DIGEST)"
-                      echo "::error::The :latest tag may have been externally modified. Manual intervention required."
-                      rm -rf "$LATEST_MANIFEST_DIR"
-                      exit 1
-                    fi
-                    echo "Cross-verified: registry :latest matches $LATEST_STABLE_TAG manifest digest"
-                    ;;
-                  NOT_FOUND)
-                    echo "::warning::Registry :latest tag not found, but release $LATEST_STABLE_TAG exists"
-                    echo "::warning::The :latest tag may have been deleted. Downgrade guard will treat as NO_CURRENT_LATEST."
-                    ;;
-                  *)
-                    echo "::error::Cannot verify registry :latest state: $LATEST_TAG_STATUS"
-                    echo "::error::Promotion blocked — fail-closed"
-                    rm -rf "$LATEST_MANIFEST_DIR"
-                    exit 1
-                    ;;
-                esac
-              fi
+            # AUD-R26: Manifest download is mandatory (not optional).
+            if ! gh release download "$PREV_STABLE_TAG" --pattern "release-manifest.json" --dir "$LATEST_MANIFEST_DIR" 2>/dev/null; then
+              echo "::error::Cannot download manifest from previous stable release $PREV_STABLE_TAG"
+              echo "::error::Cannot verify :latest tag identity — promotion blocked"
+              rm -rf "$LATEST_MANIFEST_DIR"
+              exit 1
             fi
+
+            PREV_MANIFEST_DIGEST=$(jq -r '.registry_digest // empty' "$LATEST_MANIFEST_DIR/release-manifest.json")
+            if [ -z "$PREV_MANIFEST_DIGEST" ]; then
+              echo "::error::Previous stable release $PREV_STABLE_TAG has no digest in manifest"
+              rm -rf "$LATEST_MANIFEST_DIR"
+              exit 1
+            fi
+            echo "Previous stable release: $PREV_STABLE_TAG (digest: $PREV_MANIFEST_DIGEST)"
+
+            # Verify the registry's :latest tag points to the previous release's digest.
+            # If they diverge, :latest was mutated outside the release pipeline.
+            LATEST_TAG_REF="${REGISTRY}/${IMAGE_NAME}:latest"
+            LATEST_TAG_STATUS=$(check_tag_via_api "$LATEST_TAG_REF")
+
+            case "$LATEST_TAG_STATUS" in
+              EXISTS:*)
+                REGISTRY_LATEST_DIGEST="${LATEST_TAG_STATUS#EXISTS:}"
+                if [ "$REGISTRY_LATEST_DIGEST" != "$PREV_MANIFEST_DIGEST" ]; then
+                  echo "::error::Registry :latest digest ($REGISTRY_LATEST_DIGEST) != previous release digest ($PREV_MANIFEST_DIGEST)"
+                  echo "::error::The :latest tag may have been externally modified. Manual intervention required."
+                  rm -rf "$LATEST_MANIFEST_DIR"
+                  exit 1
+                fi
+                echo "Cross-verified: registry :latest matches previous stable $PREV_STABLE_TAG"
+                ;;
+              NOT_FOUND)
+                echo "::warning::Registry :latest tag not found, but release $PREV_STABLE_TAG exists"
+                echo "::warning::The :latest tag may have been deleted. Downgrade guard will treat as NO_CURRENT_LATEST."
+                ;;
+              AUTH_FAILURE)
+                echo "::error::Registry authentication failed during :latest verification"
+                rm -rf "$LATEST_MANIFEST_DIR"
+                exit 1
+                ;;
+              *)
+                echo "::error::Cannot verify registry :latest state: $LATEST_TAG_STATUS"
+                echo "::error::Promotion blocked — fail-closed"
+                rm -rf "$LATEST_MANIFEST_DIR"
+                exit 1
+                ;;
+            esac
             rm -rf "$LATEST_MANIFEST_DIR"
+          else
+            echo "No previous stable release found — first stable release promotion"
           fi
 
           # Pre-mutation recheck: verify registry :latest hasn't changed during

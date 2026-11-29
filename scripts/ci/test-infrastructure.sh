@@ -2944,9 +2944,9 @@ NO_SOURCE_ATT='[{"verificationResult":{"statement":{"predicate":{"buildDefinitio
 create_mock_att_gh 0 "$NO_SOURCE_ATT"
 if PATH="$VAP_MOCK_BIN:$PATH" verify_attestation_provenance "$VAP_IMAGE" "$VAP_REPO" \
      "$VAP_WORKFLOW" "$VAP_SHA" > /dev/null 2>&1; then
-    pass "verify_attestation_provenance: no source in provenance warns but passes"
+    fail "verify_attestation_provenance: missing source should be rejected (AUD-R23 fail-closed)"
 else
-    fail "verify_attestation_provenance: missing source should warn but pass (attestation is valid)"
+    pass "verify_attestation_provenance: missing source commit correctly rejected"
 fi
 
 # 12e. Missing arguments

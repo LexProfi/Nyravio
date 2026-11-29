@@ -462,13 +462,13 @@ verify_attestation_provenance() {
     fi
 
     if [ -z "$provenance_sha" ]; then
-        echo "WARN: Cannot extract source commit from attestation provenance" >&2
-        echo "WARN: Attestation is VALID but provenance source binding not verifiable" >&2
-        # Fail-open for this specific check: attestation itself is valid,
-        # the provenance format may change between gh CLI versions.
-        # Log the full structure for debugging.
+        echo "FAIL: Cannot extract source commit from attestation provenance" >&2
+        echo "FAIL: Provenance source binding is mandatory — cannot verify artifact origin" >&2
+        # AUD-R23: Fail-closed. If the provenance format changes between gh CLI
+        # versions, this function must be updated to parse the new format.
+        # Silently accepting unverifiable provenance defeats the purpose.
         echo "$output" | jq '.[0].verificationResult.statement.predicate' >&2 2>/dev/null || true
-        return 0
+        return 1
     fi
 
     if [ "$provenance_sha" != "$expected_sha" ]; then
