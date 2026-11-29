@@ -14,7 +14,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Shared release validation and publication helpers.
-# Source lib-registry.sh for check_tag_via_api (used by check_downgrade_guard)
+# Source the shared registry resolver.
 _LIB_RELEASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -f "$_LIB_RELEASE_DIR/lib-registry.sh" ]; then
     # shellcheck source=lib-registry.sh
@@ -312,7 +312,9 @@ check_release_tag() {
     refs=$(gh api --paginate "repos/$repo/git/matching-refs/tags/$tag?per_page=100") || return 1
     count=$(jq -es --arg ref "refs/tags/$tag" '
         if length > 0 and all(.[]; type == "array") then
-            add | map(select(.ref == $ref)) | length
+            add | if all(.[]; (.ref | type == "string") and (.object | type == "object") and (.object.sha | type == "string" and test("^[0-9a-f]{40}$")) and (.object.type | IN("commit","tag")))
+                  then map(select(.ref == $ref)) | length
+                  else error("invalid ref object") end
         else error("invalid ref response") end' <<< "$refs") || return 1
     case "$count" in
         0) return 0 ;;
@@ -337,6 +339,7 @@ sync_release_assets() (
     jq -j '.body' <<< "$data" > "$dir/notes" || return 1
     cmp -s "$notes" "$dir/notes" || { echo "FAIL: release notes differ from approved notes" >&2; return 1; }
     mkdir "$dir/assets" || return 1
+    shopt -s dotglob nullglob
     if jq -e '.assets | length > 0' <<< "$data" >/dev/null; then
         gh release download "$tag" --dir "$dir/assets" >&2 || return 1
     fi
@@ -344,8 +347,10 @@ sync_release_assets() (
         cmp -s "$assets/$name" "$dir/assets/$name" || { echo "FAIL: remote asset conflict: $name" >&2; return 1; }
     done < <(jq -r '.assets[].name' <<< "$data")
     for file in "$dir/assets/"*; do
-        [ -e "$file" ] || continue
-        [ -f "$file" ] && [ ! -L "$file" ] && cmp -s "$file" "$assets/${file##*/}" || return 1
+        [ -f "$file" ] && [ ! -L "$file" ] || return 1
+        name="${file##*/}"
+        jq -e --arg name "$name" 'any(.assets[]; .name == $name)' <<< "$data" >/dev/null || return 1
+        cmp -s "$file" "$assets/$name" || return 1
     done
     for file in "$assets"/*; do
         name="${file##*/}"
@@ -369,7 +374,8 @@ published_stable_versions() {
     tags=$(jq -rs '
         if length > 0 and all(.[]; type == "array") then
             add | if all(.[]; (.tag_name | type == "string") and (.draft | type == "boolean") and (.prerelease | type == "boolean"))
-                  then map(select(.draft == false and .prerelease == false) | .tag_name) | join("\n")
+                  then map(select(.draft == false and .prerelease == false) | .tag_name)
+                       | if all(.[]; test("^v[0-9]+[.][0-9]+[.][0-9]+$")) then join("\n") else error("invalid stable tag") end
                   else error("invalid release list") end
         else error("invalid release pages") end' <<< "$pages") || return 1
     while IFS= read -r tag; do

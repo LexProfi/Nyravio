@@ -111,7 +111,7 @@ def adapter():
             out({"attestations": []})
         elif "/git/matching-refs/tags/" in endpoint:
             tag = endpoint.split("/tags/", 1)[1].split("?", 1)[0]
-            out([{"ref": "refs/tags/" + tag}] if tag in state["git_tags"] else [])
+            out([{"ref": "refs/tags/" + tag, "object": {"type": "commit", "sha": state["git_tags"][tag]}}] if tag in state["git_tags"] else [])
         elif "/git/ref/tags/" in endpoint:
             tag = endpoint.rsplit("/", 1)[-1]
             out({"object": {"type": "commit", "sha": state["git_tags"][tag]}})
@@ -291,6 +291,11 @@ def run_scenarios():
                                   "target_commitish": SHA, "body": (package / "notes.md").read_text()}
         shutil.copyfile(package / "assets" / ASSETS[0], root / tag / ASSETS[0])
         save_state()
+        (root / tag / ASSETS[0]).write_text("conflicting asset")
+        before = list(state["mutations"])
+        run("finalize", env, False)
+        assert state["mutations"] == before
+        shutil.copyfile(package / "assets" / ASSETS[0], root / tag / ASSETS[0])
         run("finalize", env)
         assert state["mutations"][-3:] == ["upload", "publish", "tag:latest"]
         assert state["tags"]["latest"] == env["DIGEST"]

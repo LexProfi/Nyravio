@@ -44,6 +44,9 @@ PY
     docker load -i "$package/image.tar" >&2
     id=$(docker inspect --format='{{.Id}}' nyravio:verify)
     [ "$(docker inspect --format='{{index .Config.Labels "io.nyravio.release.run-id"}}' nyravio:verify)" = "$GITHUB_RUN_ID" ]
+    [ "$(docker inspect --format='{{index .Config.Labels "io.nyravio.release.run-attempt"}}' nyravio:verify)" = "$(jq -er '.run_attempt' "$manifest")" ]
+    [ "$(docker inspect --format='{{index .Config.Labels "org.opencontainers.image.revision"}}' nyravio:verify)" = "$sha" ]
+    [ "$(docker inspect --format='{{index .Config.Labels "org.opencontainers.image.version"}}' nyravio:verify)" = "$version" ]
     cross_verify_manifest "$manifest" "$sha" "$version" "$digest" "$id" "$image:$version" "$orch"
 }
 
