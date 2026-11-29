@@ -196,6 +196,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       is_recovery: ${{ steps.detect.outputs.is_recovery }}
+      recovery_source: ${{ steps.detect.outputs.recovery_source }}
     permissions:
       contents: read
       packages: read
@@ -263,37 +264,32 @@ jobs:
               # Verify the draft has the required manifest before declaring recovery.
               # Full asset verification happens in the publish job.
               DETECT_DIR=$(mktemp -d)
-              if ! gh release download "v${VERSION}" --pattern "release-manifest.json" --dir "$DETECT_DIR" 2>/dev/null; then
-                rm -rf "$DETECT_DIR"
-                echo "::error::Existing release v${VERSION} found but cannot download manifest"
-                echo "::error::Cannot determine prior publication state — manual intervention required"
-                exit 1
+              MANIFEST_OK=false
+              if gh release download "v${VERSION}" --pattern "release-manifest.json" --dir "$DETECT_DIR" 2>/dev/null \
+                 && [ -f "$DETECT_DIR/release-manifest.json" ]; then
+                ORIG_SHA=$(jq -r '.source_sha' "$DETECT_DIR/release-manifest.json")
+                if [ "$ORIG_SHA" = "$SHA" ] \
+                   && validate_release_manifest_fields "$DETECT_DIR/release-manifest.json"; then
+                  MANIFEST_OK=true
+                fi
               fi
-
-              if [ ! -f "$DETECT_DIR/release-manifest.json" ]; then
-                rm -rf "$DETECT_DIR"
-                echo "::error::Existing release v${VERSION} has no manifest"
-                exit 1
-              fi
-
-              ORIG_SHA=$(jq -r '.source_sha' "$DETECT_DIR/release-manifest.json")
-              if [ "$ORIG_SHA" != "$SHA" ]; then
-                rm -rf "$DETECT_DIR"
-                echo "::error::Release manifest source_sha ($ORIG_SHA) != expected ($SHA)"
-                exit 1
-              fi
-
-              # Structural validation of manifest
-              if ! validate_release_manifest_fields "$DETECT_DIR/release-manifest.json"; then
-                rm -rf "$DETECT_DIR"
-                echo "::error::Release manifest fails structural validation"
-                exit 1
-              fi
-
               rm -rf "$DETECT_DIR"
-              echo "is_recovery=true" >> "$GITHUB_OUTPUT"
-              echo "Existing release with valid manifest — recovery path"
-              echo "::notice::Recovery mode: build, test, and SBOM jobs will be skipped"
+
+              if [ "$MANIFEST_OK" = "true" ]; then
+                echo "is_recovery=true" >> "$GITHUB_OUTPUT"
+                echo "recovery_source=draft" >> "$GITHUB_OUTPUT"
+                echo "Existing release with valid manifest — recovery from draft"
+                echo "::notice::Recovery mode: build, test, and SBOM jobs will be skipped"
+              else
+                # FR-09: Draft exists but manifest is missing or invalid.
+                # Partial publication — the candidate-package Actions artifact
+                # may still be available from the original or re-run.
+                # Allow recovery from candidate-package instead of hard blocking.
+                echo "is_recovery=true" >> "$GITHUB_OUTPUT"
+                echo "recovery_source=candidate" >> "$GITHUB_OUTPUT"
+                echo "::warning::Draft release v${VERSION} exists but manifest is missing or invalid"
+                echo "::notice::Recovery from candidate-package artifact (re-run of original workflow)"
+              fi
               ;;
 
             DRAFT_DIFFERENT_SHA)
@@ -436,6 +432,12 @@ jobs:
         working-directory: frontend
         run: npx playwright test
         timeout-minutes: 10
+
+      # ── FR-18: Infrastructure regression tests (parity with CI) ──
+      # CI runs these in a separate job. The release gate must run them
+      # too — otherwise a release could pass with broken CI scripts.
+      - name: Infrastructure regression tests
+        run: bash scripts/ci/test-infrastructure.sh --quick --strict
 
   # ═══════════════════════════════════════════════════════════════════
   # 3. Build image, smoke test, save as artifact (NO PUBLICATION)
@@ -981,79 +983,96 @@ jobs:
           SHA: ${{ needs.validate.outputs.sha }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
           IS_RECOVERY: ${{ needs.detect-state.outputs.is_recovery }}
+          RECOVERY_SOURCE: ${{ needs.detect-state.outputs.recovery_source }}
         run: |
           set -euo pipefail
           source orchestration/scripts/ci/lib-release.sh
 
           if [ "$IS_RECOVERY" = "true" ]; then
-            # ── Recovery path: download and verify complete original candidate ──
-            echo "Recovery mode: downloading original release assets"
+            # ── Recovery path ──
             mkdir -p release-artifacts
 
-            # Download ALL assets from the existing release
-            if ! gh release download "v${VERSION}" --dir release-artifacts 2>/dev/null; then
-              echo "::error::Cannot download original release assets for v${VERSION}"
-              echo "::error::Release state may have changed since detection — re-run required"
-              exit 1
-            fi
+            if [ "$RECOVERY_SOURCE" = "candidate" ]; then
+              # FR-09 / AUD-R17: Partial publication — draft exists but
+              # manifest is missing. The candidate-package artifact from
+              # the original run contains the pre-publication state.
+              # This path only works for re-runs of the same workflow run
+              # (actions/download-artifact can access same-run artifacts).
+              echo "::notice::Partial publication recovery from candidate-package artifact"
+              echo "recovery_from_candidate=true" >> "$GITHUB_OUTPUT"
+              # Candidate package is downloaded by the subsequent download-artifact step.
+              # Continue to fresh-path TOCTOU verification is NOT needed here because
+              # detect-state already confirmed the draft exists.
+              echo "original_orch_sha=" >> "$GITHUB_OUTPUT"
+              echo "is_recovery=true" >> "$GITHUB_OUTPUT"
+            else
+              # Full recovery from draft release
+              echo "Recovery mode: downloading original release assets from draft"
 
-            # Verify required files are present
-            for f in release-manifest.json SHA256SUMS backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json; do
-              if [ ! -f "release-artifacts/$f" ]; then
-                echo "::error::Original release missing required file: $f"
+              if ! gh release download "v${VERSION}" --dir release-artifacts 2>/dev/null; then
+                echo "::error::Cannot download original release assets for v${VERSION}"
+                echo "::error::Release state may have changed since detection — re-run required"
                 exit 1
               fi
-            done
 
-            # AUD-R19: Production validator MUST run before ANY content processing.
-            # validate-release-assets.sh performs path safety checks (symlinks,
-            # traversal, special files), SHA256SUMS format validation, sha256sum -c,
-            # SBOM schema validation, and manifest field validation — in safe order.
-            # No standalone sha256sum -c or SBOM validation outside this validator.
-            bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
-            echo "Original candidate package validated (path safety, checksums, SBOMs, manifest)"
+              # Verify required files are present
+              for f in release-manifest.json SHA256SUMS backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json; do
+                if [ ! -f "release-artifacts/$f" ]; then
+                  echo "::error::Original release missing required file: $f"
+                  exit 1
+                fi
+              done
 
-            # Recovery-specific context verification: manifest fields must match
-            # the current workflow context (version, source SHA, registry image).
-            # These checks are NOT in validate-release-assets.sh because they
-            # depend on workflow-level trusted values.
-            ORIG_VERSION=$(jq -r '.version' release-artifacts/release-manifest.json)
-            ORIG_SHA=$(jq -r '.source_sha' release-artifacts/release-manifest.json)
-            EXPECTED_IMAGE="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
-            ORIG_IMAGE=$(jq -r '.registry_image' release-artifacts/release-manifest.json)
+              # AUD-R19: Production validator MUST run before ANY content processing.
+              # validate-release-assets.sh performs path safety checks (symlinks,
+              # traversal, special files), SHA256SUMS format validation, sha256sum -c,
+              # SBOM schema validation, and manifest field validation — in safe order.
+              # No standalone sha256sum -c or SBOM validation outside this validator.
+              bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
+              echo "Original candidate package validated (path safety, checksums, SBOMs, manifest)"
 
-            if [ "$ORIG_VERSION" != "$VERSION" ]; then
-              echo "::error::Original manifest version ($ORIG_VERSION) != expected ($VERSION)"
-              exit 1
+              # Recovery-specific context verification: manifest fields must match
+              # the current workflow context (version, source SHA, registry image).
+              # These checks are NOT in validate-release-assets.sh because they
+              # depend on workflow-level trusted values.
+              ORIG_VERSION=$(jq -r '.version' release-artifacts/release-manifest.json)
+              ORIG_SHA=$(jq -r '.source_sha' release-artifacts/release-manifest.json)
+              EXPECTED_IMAGE="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
+              ORIG_IMAGE=$(jq -r '.registry_image' release-artifacts/release-manifest.json)
+
+              if [ "$ORIG_VERSION" != "$VERSION" ]; then
+                echo "::error::Original manifest version ($ORIG_VERSION) != expected ($VERSION)"
+                exit 1
+              fi
+              if [ "$ORIG_SHA" != "$SHA" ]; then
+                echo "::error::Original manifest source_sha ($ORIG_SHA) != expected ($SHA)"
+                exit 1
+              fi
+              if [ "$ORIG_IMAGE" != "$EXPECTED_IMAGE" ]; then
+                echo "::error::Original manifest registry_image ($ORIG_IMAGE) != expected ($EXPECTED_IMAGE)"
+                exit 1
+              fi
+
+              # Preserve original orchestration SHA for downstream verification
+              ORIG_ORCH_SHA=$(jq -r '.orchestration_sha // empty' release-artifacts/release-manifest.json)
+              if [ -z "$ORIG_ORCH_SHA" ] || ! [[ "$ORIG_ORCH_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "::error::Original manifest has invalid orchestration_sha: ${ORIG_ORCH_SHA:-empty}"
+                exit 1
+              fi
+
+              # Verify original run identity via shared production function.
+              # Independently confirms the manifest's claimed workflow_run_id,
+              # run_attempt, and orchestration_sha against GitHub Actions API.
+              if ! verify_original_run_identity release-artifacts/release-manifest.json \
+                   "$ORIG_ORCH_SHA" "$GITHUB_REPOSITORY"; then
+                echo "::error::Original run identity verification failed"
+                exit 1
+              fi
+              echo "Recovery: complete original candidate package loaded and verified"
+
+              echo "original_orch_sha=${ORIG_ORCH_SHA}" >> "$GITHUB_OUTPUT"
+              echo "is_recovery=true" >> "$GITHUB_OUTPUT"
             fi
-            if [ "$ORIG_SHA" != "$SHA" ]; then
-              echo "::error::Original manifest source_sha ($ORIG_SHA) != expected ($SHA)"
-              exit 1
-            fi
-            if [ "$ORIG_IMAGE" != "$EXPECTED_IMAGE" ]; then
-              echo "::error::Original manifest registry_image ($ORIG_IMAGE) != expected ($EXPECTED_IMAGE)"
-              exit 1
-            fi
-
-            # Preserve original orchestration SHA for downstream verification
-            ORIG_ORCH_SHA=$(jq -r '.orchestration_sha // empty' release-artifacts/release-manifest.json)
-            if [ -z "$ORIG_ORCH_SHA" ] || ! [[ "$ORIG_ORCH_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "::error::Original manifest has invalid orchestration_sha: ${ORIG_ORCH_SHA:-empty}"
-              exit 1
-            fi
-
-            # Verify original run identity via shared production function.
-            # Independently confirms the manifest's claimed workflow_run_id,
-            # run_attempt, and orchestration_sha against GitHub Actions API.
-            if ! verify_original_run_identity release-artifacts/release-manifest.json \
-                 "$ORIG_ORCH_SHA" "$GITHUB_REPOSITORY"; then
-              echo "::error::Original run identity verification failed"
-              exit 1
-            fi
-            echo "Recovery: complete original candidate package loaded and verified"
-
-            echo "original_orch_sha=${ORIG_ORCH_SHA}" >> "$GITHUB_OUTPUT"
-            echo "is_recovery=true" >> "$GITHUB_OUTPUT"
           else
             # ── Fresh path: TOCTOU check ──
             # Verify that no release appeared between detect-state and publish.
@@ -1074,6 +1093,68 @@ jobs:
                 exit 1
                 ;;
             esac
+          fi
+
+      # ── FR-09: Recover from candidate-package artifact (partial publication) ──
+      # When the draft release is incomplete but this is a re-run of the
+      # original workflow, the candidate-package artifact contains the
+      # pre-publication state. Download and validate it.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: steps.recovery.outputs.recovery_from_candidate == 'true'
+        with:
+          name: candidate-package
+          path: release-artifacts
+        continue-on-error: true
+        id: download_candidate
+
+      - name: Validate candidate-package recovery
+        if: steps.recovery.outputs.recovery_from_candidate == 'true'
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          SHA: ${{ needs.validate.outputs.sha }}
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+        run: |
+          set -euo pipefail
+          source orchestration/scripts/ci/lib-release.sh
+
+          if [ "${{ steps.download_candidate.outcome }}" != "success" ]; then
+            echo "::error::candidate-package artifact not available"
+            echo "::error::This recovery path requires a re-run of the original workflow"
+            echo "::error::If the original run artifacts have expired, manual intervention is needed"
+            exit 1
+          fi
+
+          # Verify required candidate files
+          for f in candidate-record.json backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json SHA256SUMS.prepub; do
+            if [ ! -f "release-artifacts/$f" ]; then
+              echo "::error::candidate-package missing required file: $f"
+              exit 1
+            fi
+          done
+
+          # Verify candidate record matches workflow context
+          CAND_VERSION=$(jq -r '.version' release-artifacts/candidate-record.json)
+          CAND_SHA=$(jq -r '.source_sha' release-artifacts/candidate-record.json)
+          if [ "$CAND_VERSION" != "$VERSION" ] || [ "$CAND_SHA" != "$SHA" ]; then
+            echo "::error::Candidate record mismatch: version=$CAND_VERSION sha=$CAND_SHA"
+            exit 1
+          fi
+
+          # Verify SBOM checksums
+          cd release-artifacts
+          sha256sum -c SHA256SUMS.prepub
+          cd ..
+          echo "Candidate-package recovery: all files present and checksums valid"
+
+          # Verify image archive cross-reference if available
+          if [ -f release-artifacts/image-archive.sha256 ] && [ -f /tmp/nyravio-image.tar ]; then
+            EXPECTED_HASH=$(cat release-artifacts/image-archive.sha256)
+            ACTUAL_HASH=$(sha256sum /tmp/nyravio-image.tar | awk '{print $1}')
+            if [ "$EXPECTED_HASH" != "$ACTUAL_HASH" ]; then
+              echo "::error::OCI archive checksum mismatch: candidate-package says $EXPECTED_HASH, actual is $ACTUAL_HASH"
+              exit 1
+            fi
+            echo "OCI archive cross-reference verified"
           fi
 
       # ── AUD-07: Immutable candidate identity record (BEFORE publication) ──
@@ -1119,6 +1200,47 @@ jobs:
             fi
           done
           echo "Candidate record validated: v${VERSION} from ${SHA}, image ${EXPECTED_ID}"
+
+      # ── FR-09: Save immutable candidate package ──
+      # Archives the complete pre-publication state as an Actions artifact
+      # BEFORE any registry mutation. Contents:
+      #   - candidate-record.json (all identity fields, digest PENDING)
+      #   - 3 SBOMs (backend, frontend, container)
+      #   - SHA256SUMS.prepub (checksum of SBOMs)
+      #   - image-reference.sha256 (OCI archive checksum for cross-reference)
+      #
+      # This artifact serves as the authoritative source for recovery when
+      # the draft release is incomplete (AUD-R17 partial publication).
+      # The final release-manifest.json is created later by promoting
+      # candidate-record.json with the actual registry digest.
+      - name: Create candidate package checksum
+        if: steps.recovery.outputs.is_recovery != 'true'
+        run: |
+          set -euo pipefail
+          # Cross-reference: record the OCI archive checksum so the candidate
+          # package is bound to the specific image artifact (without duplicating
+          # the ~500MB tar). Recovery can verify the image artifact matches.
+          if [ -f /tmp/nyravio-image.tar ]; then
+            sha256sum /tmp/nyravio-image.tar | awk '{print $1}' > release-artifacts/image-archive.sha256
+            echo "Image archive checksum: $(cat release-artifacts/image-archive.sha256)"
+          else
+            echo "::error::OCI archive not found — candidate package incomplete"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.recovery.outputs.is_recovery != 'true'
+        with:
+          name: candidate-package
+          path: |
+            release-artifacts/candidate-record.json
+            release-artifacts/backend-sbom.cdx.json
+            release-artifacts/frontend-sbom.cdx.json
+            release-artifacts/container-sbom.cdx.json
+            release-artifacts/SHA256SUMS.prepub
+            release-artifacts/image-archive.sha256
+          retention-days: 7
+          if-no-files-found: error
 
       # ── AUD-R06: Resolve authoritative orchestration SHA ──
       # Normal path: current orchestration HEAD (same as candidate record).

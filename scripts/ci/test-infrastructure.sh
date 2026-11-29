@@ -705,10 +705,13 @@ if command -v actionlint > /dev/null 2>&1; then
         #    misspelling" because it cannot see the YAML env: block. These are
         #    not warnings/errors — just informational messages that actionlint
         #    surfaces from its embedded shellcheck.
+        # 3. SC2129 (style-level): "Consider using { cmd1; cmd2; } >> file".
+        #    Style suggestion for grouping redirects. Not a correctness issue.
         AL_EXIT=0
         AL_OUTPUT=$(actionlint \
             -ignore 'property access of object must be type of string but got "number"' \
             -ignore 'SC2153' \
+            -ignore 'SC2129' \
             "$WORKFLOW_DIR"/*.yml 2>&1) || AL_EXIT=$?
 
         if [ "$AL_EXIT" -eq 0 ]; then
@@ -2951,6 +2954,71 @@ if verify_attestation_provenance "" "$VAP_REPO" "$VAP_WORKFLOW" "$VAP_SHA" > /de
     fail "verify_attestation_provenance: empty image_ref should be rejected"
 else
     pass "verify_attestation_provenance: empty image_ref rejected"
+fi
+
+echo ""
+
+# ══════════════════════════════════════════════════
+# 13. FR-18: CI / Release Gate parity (structural)
+# ══════════════════════════════════════════════════
+echo "── 13. FR-18: CI / Release Gate parity ──"
+
+# Source the gate check manifest
+GATE_CHECK_SCRIPT="$SCRIPT_DIR/release-gate-checks.sh"
+CI_WORKFLOW=".github/workflows/ci.yml"
+RELEASE_WORKFLOW=".github/workflows/release.yml"
+
+if [ ! -f "$GATE_CHECK_SCRIPT" ]; then
+    fail "FR-18 gate check manifest not found: $GATE_CHECK_SCRIPT"
+elif [ ! -f "$CI_WORKFLOW" ]; then
+    fail "CI workflow not found: $CI_WORKFLOW"
+elif [ ! -f "$RELEASE_WORKFLOW" ]; then
+    fail "Release workflow not found: $RELEASE_WORKFLOW"
+else
+    # 13a. Source the manifest and run parity check
+    # shellcheck source=release-gate-checks.sh
+    source "$GATE_CHECK_SCRIPT"
+    if verify_gate_parity "$CI_WORKFLOW" "$RELEASE_WORKFLOW" > /dev/null 2>&1; then
+        pass "FR-18: all ${#GATE_CHECKS[@]} gate checks present in both CI and Release workflows"
+    else
+        fail "FR-18: gate parity check failed — CI and Release workflows have diverged"
+        verify_gate_parity "$CI_WORKFLOW" "$RELEASE_WORKFLOW" 2>&1 | head -20
+    fi
+
+    # 13b. Verify CI Quality Gate lists all expected CI job names
+    CI_QG_JOBS="backend frontend postgres-integration sbom safety secret-scanning infrastructure docker-smoke"
+    for job in $CI_QG_JOBS; do
+        if ! grep -qF "$job" "$CI_WORKFLOW"; then
+            fail "FR-18: CI workflow missing expected job reference: $job"
+        fi
+    done
+    pass "FR-18: CI Quality Gate references all expected job names"
+
+    # 13c. Verify release SEC-04 required job list matches CI job display names
+    RELEASE_REQUIRED_JOBS=(
+        "Backend"
+        "Frontend"
+        "PostgreSQL Integration Tests"
+        "SBOM Generation"
+        "Repository safety"
+        "Secret scanning"
+        "Infrastructure regression tests"
+        "Docker smoke test"
+        "Quality Gate"
+    )
+    for job_name in "${RELEASE_REQUIRED_JOBS[@]}"; do
+        if ! grep -qF "\"$job_name\"" "$RELEASE_WORKFLOW"; then
+            fail "FR-18: Release workflow SEC-04 missing required job: $job_name"
+        fi
+    done
+    pass "FR-18: Release SEC-04 lists all ${#RELEASE_REQUIRED_JOBS[@]} required CI job names"
+
+    # 13d. Verify release test job runs infrastructure tests (the specific gap FR-18 fixes)
+    if grep -qF "test-infrastructure.sh" "$RELEASE_WORKFLOW"; then
+        pass "FR-18: Release test job includes infrastructure regression tests"
+    else
+        fail "FR-18: Release test job missing infrastructure regression tests"
+    fi
 fi
 
 echo ""
