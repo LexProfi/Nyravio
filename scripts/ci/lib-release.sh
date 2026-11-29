@@ -808,7 +808,7 @@ verify_original_run_identity() {
     run_id=$(jq -r '.workflow_run_id // empty' "$manifest")
     attempt=$(jq -r '.run_attempt // empty' "$manifest")
 
-    if [ -z "$run_id" ] || [ -z "$attempt" ]; then
+    if ! [[ "$run_id" =~ ^[1-9][0-9]*$ ]] || ! [[ "$attempt" =~ ^[1-9][0-9]*$ ]]; then
         echo "FAIL: manifest missing workflow_run_id or run_attempt"
         return 1
     fi
@@ -830,9 +830,18 @@ verify_original_run_identity() {
         return 1
     fi
 
-    # AUD-R12: Strip optional @ref suffix before comparison
-    local api_workflow_base="${api_workflow%%@*}"
-    if [ "$api_workflow_base" != ".github/workflows/release.yml" ]; then
+    if ! jq -e --arg id "$run_id" --arg repo "$github_repository" '
+        (.id | tostring) == $id and
+        .head_branch == "main" and
+        .event == "workflow_dispatch" and
+        .head_repository.full_name == $repo
+    ' <<< "$run_data" >/dev/null; then
+        echo "FAIL: original run ID, repository, branch or event is unauthorized"
+        return 1
+    fi
+    if [ "$api_workflow" != ".github/workflows/release.yml" ] &&
+       [ "$api_workflow" != ".github/workflows/release.yml@refs/heads/main" ] &&
+       [ "$api_workflow" != ".github/workflows/release.yml@main" ]; then
         echo "FAIL: run workflow ($api_workflow) is not release.yml"
         return 1
     fi
@@ -1007,4 +1016,83 @@ PYEOF
     fi
 
     [ "$errors" -eq 0 ]
+}
+
+
+# Resolve a lightweight or annotated Git tag to its exact commit.
+resolve_release_tag_commit() {
+    local repo="$1" tag="$2" object kind sha
+    object=$(gh api "repos/$repo/git/ref/tags/$tag") || return 1
+    kind=$(jq -er '.object.type' <<< "$object") || return 1
+    sha=$(jq -er '.object.sha' <<< "$object") || return 1
+    local depth=0
+    while [ "$kind" = tag ]; do
+        depth=$((depth + 1))
+        [ "$depth" -le 16 ] && [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+        object=$(gh api "repos/$repo/git/tags/$sha") || return 1
+        kind=$(jq -er '.object.type' <<< "$object") || return 1
+        sha=$(jq -er '.object.sha' <<< "$object") || return 1
+    done
+    [ "$kind" = commit ] && [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+    printf '%s\n' "$sha"
+}
+
+# The version label is a lookup hint, not evidence. Confirm the release
+# identity, exact tag, assets, registry digest, Image ID and provenance.
+resolve_trusted_latest() (
+    set -euo pipefail
+    local registry="$1" image="$2" repo="$3" validator="$4"
+    local state digest version tag release source expected_image_id orch dir
+    state=$(check_tag_via_api "$registry/$image:latest") || return 1
+    case "$state" in
+        NOT_FOUND) echo NOT_FOUND; return 0 ;;
+        EXISTS:*) digest="${state#EXISTS:}" ;;
+        *) echo "FAIL: latest registry state is unknown: $state" >&2; return 1 ;;
+    esac
+    [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+    version=$(crane config "$registry/$image@$digest" | jq -er '.config.Labels["org.opencontainers.image.version"]') || return 1
+    _semver_valid "$version" && [[ "$version" != *-* ]] || return 1
+    tag="v$version"
+    release=$(gh api "repos/$repo/releases/tags/$tag") || return 1
+    jq -e --arg tag "$tag" '.tag_name == $tag and .draft == false and .prerelease == false' <<< "$release" >/dev/null || return 1
+    source=$(resolve_release_tag_commit "$repo" "$tag") || return 1
+    dir=$(mktemp -d) || return 1
+    trap 'rm -rf "$dir"' EXIT
+    gh release download "$tag" --dir "$dir" >&2 || return 1
+    bash "$validator" --strict "$dir" >&2 || return 1
+    expected_image_id=$(crane manifest "$registry/$image@$digest" | jq -er '.config.digest') || return 1
+    orch=$(jq -er '.orchestration_sha' "$dir/release-manifest.json") || return 1
+    cross_verify_manifest "$dir/release-manifest.json" "$source" "$version" "$digest" \
+        "$expected_image_id" "$registry/$image:$version" "$orch" >&2 || return 1
+    verify_original_run_identity "$dir/release-manifest.json" "$orch" "$repo" >&2 || return 1
+    verify_attestation_provenance "oci://$registry/$image@$digest" "$repo" \
+        "https://github.com/$repo/.github/workflows/release.yml@refs/heads/main" "$source" >&2 || return 1
+    printf 'EXISTS:%s|%s\n' "$digest" "$version"
+)
+
+# Decide against a verified snapshot, without another unbound registry read.
+decide_verified_promotion() {
+    local candidate="$1" digest="$2" state="$3" latest_digest latest_version
+    _semver_valid "$candidate" && [[ "$candidate" != *-* ]] &&
+        [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+    if [ "$state" = NOT_FOUND ]; then
+        echo NO_CURRENT_LATEST
+        return
+    fi
+    [[ "$state" == EXISTS:*'|'* ]] || return 1
+    latest_digest="${state#EXISTS:}"
+    latest_version="${latest_digest#*|}"
+    latest_digest="${latest_digest%%|*}"
+    [[ "$latest_digest" =~ ^sha256:[0-9a-f]{64}$ ]] &&
+        _semver_valid "$latest_version" && [[ "$latest_version" != *-* ]] || return 1
+    case "$(compare_semver "$candidate" "$latest_version")" in
+        GT) echo ALLOW ;;
+        LT) echo MAINTENANCE_NOOP ;;
+        EQ) if [ "$digest" = "$latest_digest" ]; then
+                echo SAME_VERSION_SAME_DIGEST
+            else
+                echo SAME_VERSION_DIFFERENT_DIGEST
+            fi ;;
+        *) return 1 ;;
+    esac
 }

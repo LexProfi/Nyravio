@@ -2703,6 +2703,22 @@ else
     fail "E2E promoted manifest: should pass field validation"
 fi
 
+# Use the production decision function for idempotent and maintenance releases.
+for spec in "1.0.0|NOT_FOUND|NO_CURRENT_LATEST" \
+            "1.0.0|EXISTS:$E2E_DIGEST|1.0.0|SAME_VERSION_SAME_DIGEST" \
+            "1.0.0|EXISTS:$E2E_DIGEST|2.0.0|MAINTENANCE_NOOP" \
+            "2.0.0|EXISTS:$E2E_DIGEST|1.0.0|ALLOW"; do
+    decision_version="${spec%%|*}"
+    decision_expected="${spec##*|}"
+    decision_state="${spec#*|}"
+    decision_state="${decision_state%|*}"
+    if [ "$(decide_verified_promotion "$decision_version" "$E2E_DIGEST" "$decision_state")" = "$decision_expected" ]; then
+        pass "Verified stable promotion: $decision_expected"
+    else
+        fail "Verified stable promotion: expected $decision_expected"
+    fi
+done
+
 # ── 10k. Downgrade guard integration: no current latest → NO_CURRENT_LATEST ──
 # Uses setup_curl_mock (defined in section 9) to mock check_tag_via_api
 setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
@@ -2827,6 +2843,7 @@ create_mock_gh() {
     local response="$2"
     cat > "$VORI_MOCK_BIN/gh" <<GHMOCK
 #!/bin/bash
+[ "\$1" = api ] && [ "\$2" = repos/test/repo/actions/runs/12345/attempts/1 ] || exit 99
 echo '$response'
 exit $exit_code
 GHMOCK
@@ -2834,7 +2851,7 @@ GHMOCK
 }
 
 # 11a. Valid run — matching head_sha, correct workflow, correct attempt
-create_mock_gh 0 '{"head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","path":".github/workflows/release.yml","run_attempt":"1"}'
+create_mock_gh 0 '{"id":12345,"head_branch":"main","event":"workflow_dispatch","head_repository":{"full_name":"test/repo"},"head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","path":".github/workflows/release.yml","run_attempt":"1"}'
 if PATH="$VORI_MOCK_BIN:$PATH" verify_original_run_identity "$VORI_DIR/manifest.json" \
      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "test/repo" > /dev/null 2>&1; then
     pass "verify_original_run_identity: valid run accepted"
@@ -2843,7 +2860,7 @@ else
 fi
 
 # 11b. Valid run with @ref suffix in workflow path
-create_mock_gh 0 '{"head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","path":".github/workflows/release.yml@refs/heads/main","run_attempt":"1"}'
+create_mock_gh 0 '{"id":12345,"head_branch":"main","event":"workflow_dispatch","head_repository":{"full_name":"test/repo"},"head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","path":".github/workflows/release.yml@refs/heads/main","run_attempt":"1"}'
 if PATH="$VORI_MOCK_BIN:$PATH" verify_original_run_identity "$VORI_DIR/manifest.json" \
      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "test/repo" > /dev/null 2>&1; then
     pass "verify_original_run_identity: workflow path with @ref suffix accepted"
@@ -2851,8 +2868,17 @@ else
     fail "verify_original_run_identity: workflow path with @ref suffix should be accepted"
 fi
 
+# Reject a release workflow from an unauthorized branch.
+create_mock_gh 0 '{"id":12345,"head_branch":"feature/test","event":"workflow_dispatch","head_repository":{"full_name":"test/repo"},"head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","path":".github/workflows/release.yml@refs/heads/feature/test","run_attempt":1}'
+if PATH="$VORI_MOCK_BIN:$PATH" verify_original_run_identity "$VORI_DIR/manifest.json" \
+     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "test/repo" >/dev/null 2>&1; then
+    fail "Original run identity: unauthorized branch accepted"
+else
+    pass "Original run identity: unauthorized branch rejected"
+fi
+
 # 11c. Wrong head_sha → rejected
-create_mock_gh 0 '{"head_sha":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","path":".github/workflows/release.yml","run_attempt":"1"}'
+create_mock_gh 0 '{"id":12345,"head_branch":"main","event":"workflow_dispatch","head_repository":{"full_name":"test/repo"},"head_sha":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","path":".github/workflows/release.yml","run_attempt":"1"}'
 if PATH="$VORI_MOCK_BIN:$PATH" verify_original_run_identity "$VORI_DIR/manifest.json" \
      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "test/repo" > /dev/null 2>&1; then
     fail "verify_original_run_identity: wrong head_sha should be rejected"
@@ -2861,7 +2887,7 @@ else
 fi
 
 # 11d. Wrong workflow path → rejected
-create_mock_gh 0 '{"head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","path":".github/workflows/ci.yml","run_attempt":"1"}'
+create_mock_gh 0 '{"id":12345,"head_branch":"main","event":"workflow_dispatch","head_repository":{"full_name":"test/repo"},"head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","path":".github/workflows/ci.yml","run_attempt":"1"}'
 if PATH="$VORI_MOCK_BIN:$PATH" verify_original_run_identity "$VORI_DIR/manifest.json" \
      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "test/repo" > /dev/null 2>&1; then
     fail "verify_original_run_identity: wrong workflow should be rejected"
@@ -2870,7 +2896,7 @@ else
 fi
 
 # 11e. Wrong run_attempt → rejected
-create_mock_gh 0 '{"head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","path":".github/workflows/release.yml","run_attempt":"2"}'
+create_mock_gh 0 '{"id":12345,"head_branch":"main","event":"workflow_dispatch","head_repository":{"full_name":"test/repo"},"head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","path":".github/workflows/release.yml","run_attempt":"2"}'
 if PATH="$VORI_MOCK_BIN:$PATH" verify_original_run_identity "$VORI_DIR/manifest.json" \
      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "test/repo" > /dev/null 2>&1; then
     fail "verify_original_run_identity: wrong attempt should be rejected"
@@ -2896,7 +2922,7 @@ else
 fi
 
 # 11h. Empty expected_orch_sha → rejected
-create_mock_gh 0 '{"head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","path":".github/workflows/release.yml","run_attempt":"1"}'
+create_mock_gh 0 '{"id":12345,"head_branch":"main","event":"workflow_dispatch","head_repository":{"full_name":"test/repo"},"head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","path":".github/workflows/release.yml","run_attempt":"1"}'
 if PATH="$VORI_MOCK_BIN:$PATH" verify_original_run_identity "$VORI_DIR/manifest.json" \
      "" "test/repo" > /dev/null 2>&1; then
     fail "verify_original_run_identity: empty orch_sha should be rejected"
@@ -2912,7 +2938,7 @@ cat > "$VORI_DIR/manifest-no-run.json" <<VMANIFEST
   "orchestration_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 }
 VMANIFEST
-create_mock_gh 0 '{"head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","path":".github/workflows/release.yml","run_attempt":"1"}'
+create_mock_gh 0 '{"id":12345,"head_branch":"main","event":"workflow_dispatch","head_repository":{"full_name":"test/repo"},"head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","path":".github/workflows/release.yml","run_attempt":"1"}'
 if PATH="$VORI_MOCK_BIN:$PATH" verify_original_run_identity "$VORI_DIR/manifest-no-run.json" \
      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "test/repo" > /dev/null 2>&1; then
     fail "verify_original_run_identity: missing run fields should be rejected"

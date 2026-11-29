@@ -44,6 +44,8 @@ jobs:
       version: ${{ steps.resolve.outputs.version }}
       is_prerelease: ${{ steps.resolve.outputs.is_prerelease }}
       image_name: ${{ steps.resolve.outputs.image_name }}
+      ci_run_id: ${{ steps.ci_identity.outputs.run_id }}
+      ci_run_attempt: ${{ steps.ci_identity.outputs.run_attempt }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -104,6 +106,7 @@ jobs:
       # (2) confirm Quality Gate check name passed. A spoofed check from a different
       # workflow would fail step 1 since ci.yml filename is unique per repository.
       - name: Verify CI passed for target commit
+        id: ci_identity
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHA: ${{ steps.resolve.outputs.sha }}
@@ -114,8 +117,12 @@ jobs:
           # Step 1: Get ALL CI runs for this SHA (not just successful ones).
           # Selecting only successful runs before finding the most recent one
           # would hide a newer failed or in-progress run.
-          ALL_RUNS=$(gh api "repos/${REPO}/actions/workflows/ci.yml/runs" \
-            --jq "[.workflow_runs[] | select(.head_sha == \"${SHA}\" and .event == \"push\")] | sort_by(.updated_at) | reverse")
+          ALL_RUNS=$(gh api --paginate -X GET "repos/${REPO}/actions/workflows/ci.yml/runs" \
+            -f head_sha="$SHA" -f branch=main -f event=push -f per_page=100 \
+            --jq '.workflow_runs' | jq -s --arg sha "$SHA" --arg repo "$REPO" '
+              add | map(select(.head_sha == $sha and .head_branch == "main"
+                and .event == "push" and .head_repository.full_name == $repo))
+              | sort_by(.updated_at, .id) | reverse')
 
           LATEST_RUN=$(echo "$ALL_RUNS" | jq '.[0]')
           if [ -z "$LATEST_RUN" ] || [ "$LATEST_RUN" = "null" ]; then
@@ -127,7 +134,8 @@ jobs:
           RUN_ID=$(echo "$LATEST_RUN" | jq -r '.id')
           RUN_STATUS=$(echo "$LATEST_RUN" | jq -r '.status')
           RUN_CONCLUSION=$(echo "$LATEST_RUN" | jq -r '.conclusion')
-          RUN_ATTEMPT=$(echo "$LATEST_RUN" | jq -r '.run_attempt // 1')
+          RUN_ATTEMPT=$(echo "$LATEST_RUN" | jq -r '.run_attempt // empty')
+          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]] && [[ "$RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
 
           # Step 2: Verify the most recent run completed successfully
           if [ "$RUN_STATUS" != "completed" ]; then
@@ -144,13 +152,8 @@ jobs:
           # Step 3: Verify exact required jobs in that specific run attempt.
           # FIX-09: Use attempt-specific API endpoint when run_attempt > 1 to get
           # jobs from the correct attempt, not stale jobs from a previous attempt.
-          if [ "$RUN_ATTEMPT" -gt 1 ]; then
-            JOBS=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs" --paginate \
-              --jq '[.jobs[] | {name: .name, conclusion: .conclusion}]' | jq -s 'add')
-          else
-            JOBS=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/jobs" --paginate \
-              --jq '[.jobs[] | {name: .name, conclusion: .conclusion}]' | jq -s 'add')
-          fi
+          JOBS=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs" --paginate \
+            --jq '[.jobs[] | {name: .name, conclusion: .conclusion}]' | jq -s 'add')
 
           if [ -z "$JOBS" ] || [ "$JOBS" = "null" ] || [ "$JOBS" = "[]" ]; then
             echo "::error::No jobs found in CI run $RUN_ID — cannot verify Quality Gate"
@@ -180,6 +183,10 @@ jobs:
               exit 1
             fi
           done
+          CURRENT_RUN=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}")
+          jq -e --arg attempt "$RUN_ATTEMPT" --arg sha "$SHA" '(.run_attempt | tostring) == $attempt and .head_sha == $sha and .status == "completed" and .conclusion == "success"' <<< "$CURRENT_RUN" >/dev/null
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "run_attempt=$RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           echo "All ${#REQUIRED_JOBS[@]} required CI jobs passed in run $RUN_ID"
 
   # ═══════════════════════════════════════════════════════════════════
@@ -205,7 +212,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
           sparse-checkout: scripts/ci
 
@@ -796,7 +803,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
           sparse-checkout: |
             scripts/ci
@@ -874,6 +881,10 @@ jobs:
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
           EXPECTED_ID: ${{ needs.build.outputs.image_id }}
           PREPUSH_DIGEST: ${{ steps.prepush_digest.outputs.digest }}
+          CI_RUN_ID: ${{ needs.validate.outputs.ci_run_id }}
+          CI_RUN_ATTEMPT: ${{ needs.validate.outputs.ci_run_attempt }}
+          IMAGE_ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+          SBOM_ARTIFACT_ID: ${{ needs.sbom.outputs.artifact_id }}
         run: |
           set -euo pipefail
           ORCHESTRATION_SHA=$(git rev-parse HEAD)
@@ -885,6 +896,10 @@ jobs:
             "orchestration_sha": "${ORCHESTRATION_SHA}",
             "workflow_run_id": "${GITHUB_RUN_ID}",
             "run_attempt": "${GITHUB_RUN_ATTEMPT}",
+            "ci_run_id": "${CI_RUN_ID}",
+            "ci_run_attempt": "${CI_RUN_ATTEMPT}",
+            "image_artifact_id": "${IMAGE_ARTIFACT_ID}",
+            "sbom_artifact_id": "${SBOM_ARTIFACT_ID}",
             "candidate_image_id": "${EXPECTED_ID}",
             "expected_digest": "${PREPUSH_DIGEST}",
             "registry_image": "${REGISTRY}/${IMAGE_NAME}:${VERSION}",
@@ -1058,7 +1073,7 @@ jobs:
       # 1. Product checkout — the code being released (at validated SHA).
       # 2. Orchestration checkout — the CI/release scripts that control
       #    the publication process (at the ref GitHub Actions actually
-      #    executed, which is github.sha for workflow_dispatch).
+      #    executed, github.workflow_sha).
       #
       # This prevents a compromised product branch from modifying the
       # release scripts that govern publication, signing, and promotion.
@@ -1070,7 +1085,7 @@ jobs:
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
           path: orchestration
           sparse-checkout: |
@@ -1083,10 +1098,10 @@ jobs:
           set -euo pipefail
           ORCH_SHA=$(git -C orchestration rev-parse HEAD)
           PRODUCT_SHA=$(git -C product rev-parse HEAD)
-          echo "Orchestration commit: $ORCH_SHA (expected: ${{ github.sha }})"
+          echo "Orchestration commit: $ORCH_SHA (expected: ${{ github.workflow_sha }})"
           echo "Product commit: $PRODUCT_SHA (expected: ${{ needs.validate.outputs.sha }})"
-          if [ "$ORCH_SHA" != "${{ github.sha }}" ]; then
-            echo "::error::Orchestration checkout ($ORCH_SHA) != github.sha (${{ github.sha }})"
+          if [ "$ORCH_SHA" != "${{ github.workflow_sha }}" ]; then
+            echo "::error::Orchestration checkout ($ORCH_SHA) != github.workflow_sha (${{ github.workflow_sha }})"
             exit 1
           fi
           if [ "$PRODUCT_SHA" != "${{ needs.validate.outputs.sha }}" ]; then
@@ -1174,6 +1189,10 @@ jobs:
           EXPECTED_ID: ${{ needs.build.outputs.image_id }}
           PREPUSH_DIGEST: ${{ needs.prepare-candidate.outputs.prepush_digest }}
           PACKAGE_CHECKSUM: ${{ needs.prepare-candidate.outputs.package_checksum }}
+          CI_RUN_ID: ${{ needs.validate.outputs.ci_run_id }}
+          CI_RUN_ATTEMPT: ${{ needs.validate.outputs.ci_run_attempt }}
+          IMAGE_ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+          SBOM_ARTIFACT_ID: ${{ needs.sbom.outputs.artifact_id }}
         run: |
           set -euo pipefail
           source orchestration/scripts/ci/lib-release.sh
@@ -1183,6 +1202,12 @@ jobs:
           [ "$(crane digest --tarball /tmp/nyravio-image.tar)" = "$PREPUSH_DIGEST" ]
           [ "$(jq -r .registry_image release-artifacts/candidate-record.json)" = "$REGISTRY/$IMAGE_NAME:$VERSION" ]
           [ "$(jq -r .orchestration_sha release-artifacts/candidate-record.json)" = "$(git -C orchestration rev-parse HEAD)" ]
+          [ "$(jq -r .ci_run_id release-artifacts/candidate-record.json)" = "$CI_RUN_ID" ]
+          [ "$(jq -r .ci_run_attempt release-artifacts/candidate-record.json)" = "$CI_RUN_ATTEMPT" ]
+          [ "$(jq -r .image_artifact_id release-artifacts/candidate-record.json)" = "$IMAGE_ARTIFACT_ID" ]
+          [ "$(jq -r .sbom_artifact_id release-artifacts/candidate-record.json)" = "$SBOM_ARTIFACT_ID" ]
+          [ "$(jq -r .workflow_run_id release-artifacts/candidate-record.json)" = "$GITHUB_RUN_ID" ]
+          [ "$(jq -r .run_attempt release-artifacts/candidate-record.json)" = "$GITHUB_RUN_ATTEMPT" ]
 
           # Verify all required files present
           for f in candidate-record.json backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json SHA256SUMS.prepub image-archive.sha256; do
@@ -2143,7 +2168,7 @@ jobs:
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
           path: orchestration
           sparse-checkout: |
@@ -2154,8 +2179,8 @@ jobs:
         run: |
           set -euo pipefail
           ORCH_SHA=$(git -C orchestration rev-parse HEAD)
-          if [ "$ORCH_SHA" != "${{ github.sha }}" ]; then
-            echo "::error::Orchestration checkout ($ORCH_SHA) != github.sha (${{ github.sha }})"
+          if [ "$ORCH_SHA" != "${{ github.workflow_sha }}" ]; then
+            echo "::error::Orchestration checkout ($ORCH_SHA) != github.workflow_sha (${{ github.workflow_sha }})"
             exit 1
           fi
           echo "Trust domain verified: orchestration=$ORCH_SHA"
@@ -2307,7 +2332,7 @@ jobs:
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
           path: orchestration
           sparse-checkout: |
@@ -2318,8 +2343,8 @@ jobs:
         run: |
           set -euo pipefail
           ORCH_SHA=$(git -C orchestration rev-parse HEAD)
-          if [ "$ORCH_SHA" != "${{ github.sha }}" ]; then
-            echo "::error::Orchestration checkout ($ORCH_SHA) != github.sha (${{ github.sha }})"
+          if [ "$ORCH_SHA" != "${{ github.workflow_sha }}" ]; then
+            echo "::error::Orchestration checkout ($ORCH_SHA) != github.workflow_sha (${{ github.workflow_sha }})"
             exit 1
           fi
           echo "Trust domain verified: orchestration=$ORCH_SHA"
@@ -2526,78 +2551,11 @@ jobs:
             exit 1
           fi
 
-          # FIX-06 / AUD-R25 / AUD-R26: Cross-verify registry :latest against
-          # the PREVIOUS stable release manifest (not the just-published one).
-          # This ensures :latest hasn't been externally mutated since the last
-          # legitimate promotion. Fail-closed: any ambiguity blocks promotion.
-          source orchestration/scripts/ci/lib-registry.sh
-
-          # AUD-R25: Exclude the current release tag to find the PREVIOUS latest.
-          PREV_STABLE_TAG=$(gh release list --exclude-drafts --exclude-pre-releases \
-            --limit 10 --json tagName \
-            -q "[.[] | select(.tagName != \"v${VERSION}\")] | .[0].tagName // empty")
-
-          if [ -n "$PREV_STABLE_TAG" ]; then
-            LATEST_MANIFEST_DIR=$(mktemp -d)
-            # AUD-R26: Manifest download is mandatory (not optional).
-            if ! gh release download "$PREV_STABLE_TAG" --pattern "release-manifest.json" --dir "$LATEST_MANIFEST_DIR" 2>/dev/null; then
-              echo "::error::Cannot download manifest from previous stable release $PREV_STABLE_TAG"
-              echo "::error::Cannot verify :latest tag identity — promotion blocked"
-              rm -rf "$LATEST_MANIFEST_DIR"
-              exit 1
-            fi
-
-            PREV_MANIFEST_DIGEST=$(jq -r '.registry_digest // empty' "$LATEST_MANIFEST_DIR/release-manifest.json")
-            if [ -z "$PREV_MANIFEST_DIGEST" ]; then
-              echo "::error::Previous stable release $PREV_STABLE_TAG has no digest in manifest"
-              rm -rf "$LATEST_MANIFEST_DIR"
-              exit 1
-            fi
-            echo "Previous stable release: $PREV_STABLE_TAG (digest: $PREV_MANIFEST_DIGEST)"
-
-            # Verify the registry's :latest tag points to the previous release's digest.
-            # If they diverge, :latest was mutated outside the release pipeline.
-            LATEST_TAG_REF="${REGISTRY}/${IMAGE_NAME}:latest"
-            LATEST_TAG_STATUS=$(check_tag_via_api "$LATEST_TAG_REF")
-
-            case "$LATEST_TAG_STATUS" in
-              EXISTS:*)
-                REGISTRY_LATEST_DIGEST="${LATEST_TAG_STATUS#EXISTS:}"
-                if [ "$REGISTRY_LATEST_DIGEST" != "$PREV_MANIFEST_DIGEST" ]; then
-                  echo "::error::Registry :latest digest ($REGISTRY_LATEST_DIGEST) != previous release digest ($PREV_MANIFEST_DIGEST)"
-                  echo "::error::The :latest tag may have been externally modified. Manual intervention required."
-                  rm -rf "$LATEST_MANIFEST_DIR"
-                  exit 1
-                fi
-                echo "Cross-verified: registry :latest matches previous stable $PREV_STABLE_TAG"
-                ;;
-              NOT_FOUND)
-                echo "::warning::Registry :latest tag not found, but release $PREV_STABLE_TAG exists"
-                echo "::warning::The :latest tag may have been deleted. Downgrade guard will treat as NO_CURRENT_LATEST."
-                ;;
-              AUTH_FAILURE)
-                echo "::error::Registry authentication failed during :latest verification"
-                rm -rf "$LATEST_MANIFEST_DIR"
-                exit 1
-                ;;
-              *)
-                echo "::error::Cannot verify registry :latest state: $LATEST_TAG_STATUS"
-                echo "::error::Promotion blocked — fail-closed"
-                rm -rf "$LATEST_MANIFEST_DIR"
-                exit 1
-                ;;
-            esac
-            rm -rf "$LATEST_MANIFEST_DIR"
-          else
-            echo "No previous stable release found — first stable release promotion"
-          fi
-
-          # Pre-mutation recheck: verify registry :latest hasn't changed during
-          # the approval wait (between publish and finalize-stable).
-          # check_downgrade_guard already reads :latest from registry — this
-          # additional call ensures the value is fresh at promotion time.
-          GUARD_RESULT=$(check_downgrade_guard "$VERSION" "$REGISTRY" "$IMAGE_NAME" "$RELEASE_DIGEST")
+          LATEST_SNAPSHOT=$(resolve_trusted_latest "$REGISTRY" "$IMAGE_NAME" "$GITHUB_REPOSITORY" \
+            orchestration/scripts/ci/validate-release-assets.sh)
+          GUARD_RESULT=$(decide_verified_promotion "$VERSION" "$RELEASE_DIGEST" "$LATEST_SNAPSHOT")
           echo "Downgrade guard: $GUARD_RESULT"
+          echo "VERIFIED_LATEST_STATE=$LATEST_SNAPSHOT" >> "$GITHUB_ENV"
 
           case "$GUARD_RESULT" in
             ALLOW|NO_CURRENT_LATEST)
@@ -2644,16 +2602,24 @@ jobs:
         if: env.SHOULD_PROMOTE == 'true'
         env:
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
 
+          source orchestration/scripts/ci/lib-registry.sh
+          CURRENT_STATE=$(check_tag_via_api "$REGISTRY/$IMAGE_NAME:latest")
+          if [ "$CURRENT_STATE" != "${VERIFIED_LATEST_STATE%%|*}" ]; then
+            echo "::error::latest changed after verification — re-run required"
+            exit 1
+          fi
           # Promote by digest — crane retags without pulling/pushing layers
           crane tag "${REGISTRY}/${IMAGE_NAME}@${RELEASE_DIGEST}" latest
           echo "Promoted ${REGISTRY}/${IMAGE_NAME}:latest → ${RELEASE_DIGEST}"
 
           # Independent verification: latest digest must match
-          LATEST_DIGEST=$(crane digest "${REGISTRY}/${IMAGE_NAME}:latest")
-          if [ "$LATEST_DIGEST" != "$RELEASE_DIGEST" ]; then
+          LATEST_DIGEST=$(check_tag_via_api "${REGISTRY}/${IMAGE_NAME}:latest")
+          if [ "$LATEST_DIGEST" != "EXISTS:$RELEASE_DIGEST" ]; then
             echo "::error::Latest tag digest mismatch after promotion"
             echo "::error::Expected: $RELEASE_DIGEST"
             echo "::error::Actual:   $LATEST_DIGEST"
