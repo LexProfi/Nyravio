@@ -47,6 +47,7 @@ SOURCE_PROJECT="nyravio-backup-src-$$"
 RESTORE_PROJECT="nyravio-backup-dst-$$"
 SOURCE_PORT=$((19000 + ($$ % 1000)))
 RESTORE_PORT=$((20000 + ($$ % 1000)))
+umask 077
 TEST_ENV_DIR=$(mktemp -d)
 BACKUP_FILE="$TEST_ENV_DIR/backup.sql"
 
@@ -194,30 +195,35 @@ if [ -z "$HAS_SECRET" ]; then
 fi
 echo "Encrypted admin config entry created and verified"
 
-# Create LLM provider with known credential to verify actual decryption after restore.
-# The credential suffix (last 4 chars) appears in the redacted hint returned by
-# GET /api/admin/llm-providers, proving real AES-GCM decryption succeeded.
-DECRYPT_VERIFY_CRED="test-backup-decrypt-verify-DV42"
+# Use the existing LOCAL provider contract; no outbound request is required.
+DECRYPT_VERIFY_CRED=$(openssl rand -hex 24)
 DECRYPT_VERIFY_SUFFIX="${DECRYPT_VERIFY_CRED: -4}"
-PROVIDER_RESP_CODE=$(curl -sS -w '%{http_code}' -o /dev/null \
+PROVIDER_RESP_CODE=$(curl -sS -w '%{http_code}' -o "$TEST_ENV_DIR/provider.json" \
     -X POST "${SOURCE_URL}/api/admin/llm-providers" \
     -H "Authorization: Bearer $ACCESS_TOKEN" \
     -H "X-CSRF-Token: $CSRF_TOKEN" \
     -H "Content-Type: application/json" \
-    -d "{\"providerType\":\"CUSTOM\",\"baseUrl\":\"http://127.0.0.1:1/unused\",\"credential\":\"$DECRYPT_VERIFY_CRED\",\"authStrategy\":\"BEARER_TOKEN\",\"enabled\":false}")
+    -d "{\"providerType\":\"LOCAL\",\"baseUrl\":\"http://127.0.0.1:1/unused\",\"credential\":\"$DECRYPT_VERIFY_CRED\",\"authStrategy\":\"BEARER_TOKEN\",\"enabled\":false}")
 if [ "$PROVIDER_RESP_CODE" != "201" ]; then
     echo "FAIL: LLM provider creation returned HTTP $PROVIDER_RESP_CODE"
     exit 1
 fi
-# Verify decryption works on source before backup
-SOURCE_PROVIDERS=$(curl -sS -H "Authorization: Bearer $ACCESS_TOKEN" \
-    "${SOURCE_URL}/api/admin/llm-providers")
-SOURCE_HINT=$(echo "$SOURCE_PROVIDERS" | jq -r '.[0].credentialHint // empty')
-if [[ "$SOURCE_HINT" != *"$DECRYPT_VERIFY_SUFFIX" ]]; then
-    echo "FAIL: Source credential hint does not end with expected suffix (got: $SOURCE_HINT)"
-    exit 1
-fi
-echo "LLM provider created with encrypted credential (hint: $SOURCE_HINT)"
+PROVIDER_INDEX=$(jq -er '.connectionIndex | select(type == "number" and . >= 0 and floor == .)' \
+    "$TEST_ENV_DIR/provider.json")
+
+verify_decrypted_provider() {
+    local url="$1" response
+    response=$(curl -fsS -H "Authorization: Bearer $ACCESS_TOKEN" \
+        "$url/api/admin/llm-providers/$PROVIDER_INDEX") || return 1
+    if ! jq -e --argjson index "$PROVIDER_INDEX" --arg hint "****$DECRYPT_VERIFY_SUFFIX" \
+        '.connectionIndex == $index and .providerType == "LOCAL" and .credentialHint == $hint' \
+        <<< "$response" >/dev/null; then
+        echo "FAIL: Provider identity or decrypted credential hint mismatch"
+        return 1
+    fi
+}
+verify_decrypted_provider "$SOURCE_URL"
+echo "LLM provider created and credential hint verified"
 
 # ── Phase 3: Backup (application stopped for consistent snapshot) ──
 echo ""
@@ -232,6 +238,23 @@ fi
 
 DB_NAME="nyravio"
 DB_USER="nyravio"
+
+# Capture the actual encrypted JSON from the isolated tenant catalogue.
+read_catalogue() {
+    docker exec "$1" psql -X -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" -tAc \
+        "SELECT config_value FROM admin_config WHERE config_key = 'llm.provider.catalogue';"
+}
+SOURCE_CATALOGUE=$(read_catalogue "$DB_CONTAINER")
+jq -se --argjson index "$PROVIDER_INDEX" '
+    select(length == 1) | .[0] | arrays |
+    map(select(.connectionIndex == $index)) | select(length == 1) |
+    .[0].credential | strings | select(startswith("enc:") and length > 4)
+' <<< "$SOURCE_CATALOGUE" >/dev/null
+if [[ "$SOURCE_CATALOGUE" == *"$DECRYPT_VERIFY_CRED"* ]]; then
+    echo "FAIL: Plaintext credential found in persisted catalogue"
+    exit 1
+fi
+echo "Source credential encrypted at rest"
 
 # Record pre-backup state (app still running)
 TABLE_COUNT=$(docker exec "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -tAc \
@@ -410,24 +433,14 @@ if [ "$RESTORED_PROVIDER" != "tavily" ]; then
 fi
 echo "Admin config entry preserved after restore"
 
-# Verify ACTUAL DECRYPTION after restore by reading the LLM provider catalogue.
-# GET /api/admin/llm-providers calls getCatalogue() which decrypts each credential
-# via AES-256-GCM. If the encryption key or ciphertext is wrong, decryption throws
-# IllegalStateException → HTTP 500. The credential hint contains the last 4 chars
-# of the decrypted plaintext, proving real decryption succeeded.
-RESTORE_PROVIDERS_CODE=$(curl -sS -w '%{http_code}' -o "$TEST_ENV_DIR/restore-providers.json" \
-    -H "Authorization: Bearer $ACCESS_TOKEN" \
-    "${RESTORE_URL}/api/admin/llm-providers")
-if [ "$RESTORE_PROVIDERS_CODE" != "200" ]; then
-    echo "FAIL: LLM provider read after restore returned HTTP $RESTORE_PROVIDERS_CODE (decryption likely failed)"
+# Compare persisted ciphertext and authenticated decryption after restore.
+RESTORED_CATALOGUE=$(read_catalogue "$RESTORE_DB")
+if [ "$RESTORED_CATALOGUE" != "$SOURCE_CATALOGUE" ]; then
+    echo "FAIL: Persisted provider catalogue changed during restore"
     exit 1
 fi
-RESTORE_HINT=$(jq -r '.[0].credentialHint // empty' < "$TEST_ENV_DIR/restore-providers.json")
-if [[ "$RESTORE_HINT" != *"$DECRYPT_VERIFY_SUFFIX" ]]; then
-    echo "FAIL: Restored credential hint does not match (expected suffix: $DECRYPT_VERIFY_SUFFIX, got: $RESTORE_HINT)"
-    exit 1
-fi
-echo "Encrypted credential DECRYPTED successfully after restore (hint: $RESTORE_HINT)"
+verify_decrypted_provider "$RESTORE_URL"
+echo "Restored ciphertext preserved and authenticated decryption verified"
 
 # Verify liveness
 if ! curl -sf "${RESTORE_URL}/health/live" > /dev/null 2>&1; then
@@ -435,43 +448,105 @@ if ! curl -sf "${RESTORE_URL}/health/live" > /dev/null 2>&1; then
     exit 1
 fi
 
-# ── Negative test: wrong encryption key causes decryption failure ──
-echo ""
-echo "Phase 7: Wrong encryption key causes decryption failure..."
-docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
-    stop nyravio
+# Recreate only the application container when changing its environment.
+# Preserve the restored database and mounted uploads, and never rebuild.
+recreate_restore_app() {
+    local key="$1" previous="$RESTORE_APP"
+    NYRAVIO_ADMIN_ENCRYPTION_KEY="$key" NYRAVIO_IMAGE="${NYRAVIO_IMAGE:-nyravio:verify}" \
+        docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
+        up -d --no-deps --no-build --pull never --force-recreate nyravio
+    RESTORE_APP=$(docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" ps -q nyravio)
+    [ -n "$RESTORE_APP" ] && [ "$RESTORE_APP" != "$previous" ] || {
+        echo "FAIL: Restore application container was not recreated"
+        return 1
+    }
+    docker inspect "$RESTORE_APP" | jq -e --arg expected "NYRAVIO_ADMIN_ENCRYPTION_KEY=$key" \
+        '.[0].Config.Env | map(select(startswith("NYRAVIO_ADMIN_ENCRYPTION_KEY="))) == [$expected]' >/dev/null
+    [ "$(docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" ps -q db)" = "$RESTORE_DB" ]
+    verify_container_image "$EXPECTED_IMAGE_ID" "$RESTORE_PROJECT" "$TEST_ENV_DIR/restore.env" nyravio
+    wait_for_ready "$RESTORE_URL" 120
+    api_login "$RESTORE_URL" "$TEST_EMAIL" "$TEST_PASSWORD"
+}
 
-WRONG_KEY=$(openssl rand -base64 32 2>/dev/null || head -c 32 /dev/urandom | base64)
-cat > "$TEST_ENV_DIR/wrongkey.env" <<ENVEOF
-NYRAVIO_SIGNING_SECRET=$SIGNING_SECRET
-NYRAVIO_ADMIN_ENCRYPTION_KEY=$WRONG_KEY
-POSTGRES_PASSWORD=$DB_PASSWORD
-NYRAVIO_SETUP_TOKEN=$SETUP_TOKEN
-NYRAVIO_PORT=$RESTORE_PORT
-ENVEOF
+expect_decryption_failure() {
+    local code logs
+    # Prove authenticated API access and health independently of this endpoint.
+    verify_thread "$RESTORE_URL" "$ACCESS_TOKEN" "$SAVED_THREAD_ID" "$THREAD_TITLE"
+    curl -fsS "$RESTORE_URL/health/live" >/dev/null
+    code=$(curl -sS -w '%{http_code}' -o /dev/null \
+        -H "Authorization: Bearer $ACCESS_TOKEN" \
+        "$RESTORE_URL/api/admin/llm-providers/$PROVIDER_INDEX")
+    if [ "$code" != "500" ]; then
+        echo "FAIL: Expected HTTP 500 for authenticated decryption failure, got $code"
+        return 1
+    fi
+    logs=$(docker logs "$RESTORE_APP" 2>&1)
+    if [[ "$logs" != *"Failed to decrypt config value"* || "$logs" != *"AEADBadTagException"* ]]; then
+        echo "FAIL: AES-GCM authentication failure not found in application diagnostics"
+        return 1
+    fi
+}
 
-docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/wrongkey.env" \
-    start nyravio
-wait_for_ready "$RESTORE_URL" 120
+echo "Phase 7: Verify rejection of wrong encryption key..."
+WRONG_KEY=$(openssl rand -base64 32)
+[ "$WRONG_KEY" != "$ENCRYPTION_KEY" ]
+recreate_restore_app "$WRONG_KEY"
+[ "$(read_catalogue "$RESTORE_DB")" = "$SOURCE_CATALOGUE" ]
+expect_decryption_failure
+echo "Wrong encryption key rejected by AES-GCM"
+recreate_restore_app "$ENCRYPTION_KEY"
+verify_decrypted_provider "$RESTORE_URL"
 
-# Re-login (signing secret unchanged so session tokens still valid)
-api_login "$RESTORE_URL" "$TEST_EMAIL" "$TEST_PASSWORD"
+# Change one byte of authenticated ciphertext in the isolated restored DB.
+echo "Phase 8: Verify rejection of corrupted ciphertext..."
+CORRUPTED_CATALOGUE=$(python3 -c '
+import base64
+import json
+import sys
 
-# Reading LLM providers with wrong key MUST fail (AES-GCM tag mismatch)
-WRONG_KEY_CODE=$(curl -sS -w '%{http_code}' -o /dev/null \
-    -H "Authorization: Bearer $ACCESS_TOKEN" \
-    "${RESTORE_URL}/api/admin/llm-providers")
-if [ "$WRONG_KEY_CODE" = "200" ]; then
-    echo "FAIL: LLM provider read with wrong encryption key should not return 200"
-    exit 1
-fi
-echo "Wrong encryption key correctly causes decryption failure (HTTP $WRONG_KEY_CODE)"
+catalogue = json.load(sys.stdin)
+matches = [entry for entry in catalogue if entry["connectionIndex"] == int(sys.argv[1])]
+assert len(matches) == 1
+value = matches[0]["credential"]
+assert value.startswith("enc:")
+data = bytearray(base64.b64decode(value[4:], validate=True))
+assert len(data) > 28
+data[-1] ^= 1
+matches[0]["credential"] = "enc:" + base64.b64encode(data).decode("ascii")
+print(json.dumps(catalogue, separators=(",", ":")))
+' "$PROVIDER_INDEX" <<< "$SOURCE_CATALOGUE")
 
-# Restore correct key for cleanup
-docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/wrongkey.env" \
-    stop nyravio
-docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
-    start nyravio
+replace_catalogue() {
+    local payload="$1" changed
+    # psql quotes the variable as a SQL literal. Only the test DB is modified.
+    changed=$(docker exec -i "$RESTORE_DB" psql -X -qAt -v ON_ERROR_STOP=1 \
+        -v "payload=$payload" -U "$DB_USER" -d "$DB_NAME" <<'SQL'
+WITH updated AS (
+    UPDATE admin_config SET config_value = :'payload'
+    WHERE config_key = 'llm.provider.catalogue'
+    RETURNING 1
+)
+SELECT count(*) FROM updated;
+SQL
+)
+    [ "$changed" = "1" ]
+    [ "$(read_catalogue "$RESTORE_DB")" = "$payload" ]
+}
+
+docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" stop nyravio
+require_container_stopped "$RESTORE_APP" "restore application"
+replace_catalogue "$CORRUPTED_CATALOGUE"
+recreate_restore_app "$ENCRYPTION_KEY"
+expect_decryption_failure
+echo "Corrupted ciphertext rejected by AES-GCM"
+
+docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" stop nyravio
+require_container_stopped "$RESTORE_APP" "restore application"
+replace_catalogue "$SOURCE_CATALOGUE"
+recreate_restore_app "$ENCRYPTION_KEY"
+verify_decrypted_provider "$RESTORE_URL"
+verify_file_content "$RESTORE_URL" "$ACCESS_TOKEN" "$SAVED_FILE_ID" "$TEST_FILE_SHA"
+echo "Original key and ciphertext restored; authenticated decryption and file access verified"
 
 echo ""
 echo "═══════════════════════════════════════════════"
@@ -480,8 +555,8 @@ echo " Tables: $TABLE_COUNT → 0 → $RESTORED_TABLE_COUNT"
 echo " Migrations: $SOURCE_MIGRATION_COUNT preserved"
 echo " Data: thread $SAVED_THREAD_ID preserved"
 echo " File: $SAVED_FILE_ID content verified"
-echo " Credential decryption: verified (hint suffix: $DECRYPT_VERIFY_SUFFIX)"
-echo " Wrong key rejection: verified (HTTP $WRONG_KEY_CODE)"
+echo " Credential decryption: verified"
+echo " Wrong key and corrupted ciphertext rejection: verified"
 echo " Backup size: $BACKUP_SIZE bytes"
 echo " Restore target: separate environment (port $RESTORE_PORT)"
 echo "═══════════════════════════════════════════════"

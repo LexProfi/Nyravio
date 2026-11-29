@@ -1776,6 +1776,27 @@ else
     fail "check_tag_via_api: 404 with malformed JSON should be UNKNOWN:non_oci_404 (got: $RESULT)"
 fi
 
+# The HTTP body must be exactly one complete JSON document.
+for body in '{"errors":[{"code":"MANIFEST_UNKNOWN"}]} garbage' \
+            '{"errors":[{"code":"MANIFEST_UNKNOWN"}]} {}' \
+            '{"errors":[{"code":"MANIFEST_UNKNOWN"}]} {"errors":[{"code":"MANIFEST_UNKNOWN"}]}' \
+            'null' '[]' ''; do
+    setup_curl_mock "200" '{"token":"test-token-value"}' "404" "$body" ""
+    RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+    if [ "$RESULT" = "UNKNOWN:non_oci_404" ]; then
+        pass "check_tag_via_api: invalid or multiple JSON documents block absence"
+    else
+        fail "check_tag_via_api: invalid document accepted (got: $RESULT)"
+    fi
+done
+setup_curl_mock "200" '{"token":"test-token-value"} garbage' "404" '{"errors":[{"code":"MANIFEST_UNKNOWN"}]}' ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "AUTH_FAILURE" ]; then
+    pass "check_tag_via_api: partial token parser output rejected"
+else
+    fail "check_tag_via_api: malformed token accepted (got: $RESULT)"
+fi
+
 # ── classify_github_release_state tests ──
 echo ""
 echo "── classify_github_release_state tests ──"
@@ -1857,26 +1878,28 @@ SBOMEOF
 # Build a deterministic PATH containing only required tools, guaranteed to
 # exclude check-jsonschema regardless of the host environment.
 SBOM_ISOLATED_BIN=$(mktemp -d "$TEST_BASE/sbom-isolated-bin-XXXXXX")
-for tool in python3 bash jq sha256sum awk; do
-    tool_path=$(command -v "$tool" 2>/dev/null) || true
-    [ -n "$tool_path" ] && ln -s "$tool_path" "$SBOM_ISOLATED_BIN/$tool"
+for tool in python3 bash jq sha256sum awk dirname basename; do
+    tool_path=$(command -v "$tool")
+    ln -s "$tool_path" "$SBOM_ISOLATED_BIN/$tool"
 done
 SBOM_CLEAN_PATH="$SBOM_ISOLATED_BIN"
 
 # 9s. Non-strict mode passes without check-jsonschema
 SBOM_EXIT=0
 RESULT=$(PATH="$SBOM_CLEAN_PATH" bash "$SCRIPT_DIR/validate-sbom.sh" "$SBOM_TEST_DIR/valid.cdx.json" 2>&1) || SBOM_EXIT=$?
-if [ "$SBOM_EXIT" -eq 0 ] && echo "$RESULT" | grep -q "PASS:"; then
+if [ "$SBOM_EXIT" -eq 0 ] && grep -Fq "PASS:" <<< "$RESULT" && grep -Fq "Layer 2 (official schema) validation skipped" <<< "$RESULT" && ! grep -q "command not found" <<< "$RESULT"; then
     pass "validate-sbom.sh: non-strict passes structural validation"
 else
     fail "validate-sbom.sh: non-strict should pass structural validation (exit=$SBOM_EXIT)"
 fi
 
-# 9t. --strict with missing check-jsonschema → failure
-if PATH="$SBOM_CLEAN_PATH" bash "$SCRIPT_DIR/validate-sbom.sh" --strict "$SBOM_TEST_DIR/valid.cdx.json" > /dev/null 2>&1; then
-    fail "validate-sbom.sh: --strict should fail without check-jsonschema"
+# 9t. Strict mode must fail specifically for the missing validator.
+SBOM_EXIT=0
+RESULT=$(PATH="$SBOM_CLEAN_PATH" bash "$SCRIPT_DIR/validate-sbom.sh" --strict "$SBOM_TEST_DIR/valid.cdx.json" 2>&1) || SBOM_EXIT=$?
+if [ "$SBOM_EXIT" -eq 1 ] && grep -Fq "FAIL: check-jsonschema not installed" <<< "$RESULT" && ! grep -q "command not found" <<< "$RESULT"; then
+    pass "validate-sbom.sh: --strict fails specifically without check-jsonschema"
 else
-    pass "validate-sbom.sh: --strict fails without check-jsonschema"
+    fail "validate-sbom.sh: unexpected missing-validator result (exit=$SBOM_EXIT)"
 fi
 
 # 9u. Invalid SBOM structure rejected
@@ -1978,13 +2001,13 @@ cp "$REPO_ROOT/scripts/ci/schemas/jsf-0.82.schema.json.sha256" "$SCHEMA_NO_TOOL_
 ln -s "$REPO_ROOT/scripts/ci/validate-sbom.sh" "$SCHEMA_NO_TOOL_DIR/validate-sbom.sh"
 cp "$SCHEMA_INTEGRITY_DIR/test.cdx.json" "$SCHEMA_NO_TOOL_DIR/test.cdx.json"
 
-# Deterministic PATH without check-jsonschema (reuse isolated bin from 9s)
-if PATH="$SBOM_CLEAN_PATH" \
-   bash "$SCHEMA_NO_TOOL_DIR/validate-sbom.sh" --strict \
-   "$SCHEMA_NO_TOOL_DIR/test.cdx.json" > /dev/null 2>&1; then
-    fail "validate-sbom.sh: --strict without check-jsonschema should fail"
-else
+# The schema fixture must fail for the same specific missing-tool reason.
+SBOM_EXIT=0
+RESULT=$(PATH="$SBOM_CLEAN_PATH" bash "$SCHEMA_NO_TOOL_DIR/validate-sbom.sh" --strict "$SCHEMA_NO_TOOL_DIR/test.cdx.json" 2>&1) || SBOM_EXIT=$?
+if [ "$SBOM_EXIT" -eq 1 ] && grep -Fq "FAIL: check-jsonschema not installed" <<< "$RESULT" && ! grep -q "command not found" <<< "$RESULT"; then
     pass "validate-sbom.sh: --strict requires check-jsonschema tool"
+else
+    fail "validate-sbom.sh: unexpected missing-validator result (exit=$SBOM_EXIT)"
 fi
 
 # ── validate-release-assets.sh tests ──

@@ -70,6 +70,10 @@ def adapter():
             body_path.write_text("{}")
             print("503", end="")
             return
+        if state.get("malformed_absence") == tag:
+            body_path.write_text('{"errors":[{"code":"MANIFEST_UNKNOWN"}]} garbage')
+            print("404", end="")
+            return
         digest = state["tags"].get(tag)
         if digest is None:
             body_path.write_text('{"errors":[{"code":"MANIFEST_UNKNOWN"}]}')
@@ -259,6 +263,11 @@ def run_scenarios():
         run("image", env, False)
         assert state["mutations"] == before
         del state["tags"]["2.0.0"]
+        state["malformed_absence"] = "2.0.0"
+        save_state()
+        run("image", env, False)
+        assert state["mutations"] == before
+        del state["malformed_absence"]
         state["registry_error"] = True
         save_state()
         run("image", env, False)
@@ -284,12 +293,24 @@ def run_scenarios():
         run("finalize", env, False)
         assert state["mutations"] == before and "v2.0.0" not in state["releases"]
         state["bad_provenance"] = False
+        state["malformed_absence"] = "latest"
+        save_state()
+        run("finalize", env, False)
+        assert state["mutations"] == before
+        del state["malformed_absence"]
         # Simulate a partial draft created by a failed upload in the same run.
         tag = "v2.0.0"
         (root / tag).mkdir()
         state["releases"][tag] = {"tag_name": tag, "draft": True, "prerelease": False,
                                   "target_commitish": SHA, "body": (package / "notes.md").read_text()}
         shutil.copyfile(package / "assets" / ASSETS[0], root / tag / ASSETS[0])
+        save_state()
+        original_notes = state["releases"][tag]["body"]
+        state["releases"][tag]["body"] = "conflicting notes"
+        save_state()
+        run("finalize", env, False)
+        assert state["mutations"] == before
+        state["releases"][tag]["body"] = original_notes
         save_state()
         (root / tag / ASSETS[0]).write_text("conflicting asset")
         before = list(state["mutations"])

@@ -84,8 +84,12 @@ check_tag_via_api() {
     # Extract and validate token from JSON response
     # Verify .token is a non-empty string (not number, bool, null, or absent)
     local token
-    token=$(jq -re 'if (.token | type) == "string" and (.token | length) > 0
-                     then .token else empty end' < "$token_tmpfile" 2>/dev/null) || true
+    if ! token=$(jq -sre '
+        if length == 1 and (.[0] | type == "object") then
+            .[0].token | strings | select(length > 0)
+        else empty end' < "$token_tmpfile" 2>/dev/null); then
+        token=""
+    fi
     rm -f "$token_tmpfile"
 
     if [ -z "$token" ]; then
@@ -117,13 +121,13 @@ check_tag_via_api() {
         200)
             # Validate complete descriptors before trusting a manifest digest.
             local valid_body=false
-            if jq -e '
+            if jq -se '
                 def descriptor:
                     type == "object" and
                     (.mediaType | type == "string" and length > 0) and
                     (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$")) and
                     (.size | type == "number" and . >= 0 and floor == .);
-                type == "object" and .schemaVersion == 2 and
+                length == 1 and (.[0] | (type == "object" and .schemaVersion == 2 and
                 (if .mediaType == "application/vnd.oci.image.manifest.v1+json" or
                     .mediaType == "application/vnd.docker.distribution.manifest.v2+json" or
                     (has("mediaType") | not)
@@ -132,7 +136,7 @@ check_tag_via_api() {
                  elif .mediaType == "application/vnd.oci.image.index.v1+json" or
                       .mediaType == "application/vnd.docker.distribution.manifest.list.v2+json"
                  then (.manifests | type == "array" and length > 0 and all(.[]; descriptor))
-                 else false end)
+                 else false end)))
             ' < "$body_tmpfile" >/dev/null 2>&1; then
                 valid_body=true
             fi
@@ -191,21 +195,27 @@ check_tag_via_api() {
             # Auth codes take priority; only validated absence codes confirm
             # NOT_FOUND; everything else is UNKNOWN (fail-closed).
             local classification
-            classification=$(jq -re '
-                if (.errors | type) != "array" or (.errors | length) == 0
-                    then "UNKNOWN:non_oci_404"
-                elif any(.errors[];
-                         type != "object"
-                         or (has("code") | not)
-                         or (.code | type) != "string"
-                         or (.code | length) == 0)
-                    then "UNKNOWN:non_oci_404"
-                elif any(.errors[]; .code == "DENIED" or .code == "UNAUTHORIZED")
-                    then "AUTH_FAILURE"
-                elif all(.errors[]; .code == "MANIFEST_UNKNOWN" or .code == "NAME_UNKNOWN")
-                    then "NOT_FOUND"
-                else "UNKNOWN:oci_error_mixed"
-                end' < "$body_tmpfile" 2>/dev/null) || true
+            if ! classification=$(jq -sre '
+                if length != 1 or (.[0] | type) != "object" then
+                    "UNKNOWN:non_oci_404"
+                else .[0] |
+                    if (.errors | type) != "array" or (.errors | length) == 0
+                        then "UNKNOWN:non_oci_404"
+                    elif any(.errors[];
+                             type != "object"
+                             or (has("code") | not)
+                             or (.code | type) != "string"
+                             or (.code | length) == 0)
+                        then "UNKNOWN:non_oci_404"
+                    elif any(.errors[]; .code == "DENIED" or .code == "UNAUTHORIZED")
+                        then "AUTH_FAILURE"
+                    elif all(.errors[]; .code == "MANIFEST_UNKNOWN" or .code == "NAME_UNKNOWN")
+                        then "NOT_FOUND"
+                    else "UNKNOWN:oci_error_mixed"
+                    end
+                end' < "$body_tmpfile" 2>/dev/null); then
+                classification="UNKNOWN:non_oci_404"
+            fi
             rm -f "$body_tmpfile" "$headers_tmpfile"
             echo "${classification:-UNKNOWN:non_oci_404}"
             ;;
