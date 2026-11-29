@@ -581,7 +581,7 @@ try:
         m = json.load(f)
     # Output field values for shell consumption
     fields = ['version', 'source_sha', 'candidate_image_id', 'registry_digest',
-              'registry_image', 'workflow_run_id', 'run_attempt', 'workflow_sha']
+              'registry_image', 'workflow_run_id', 'run_attempt', 'orchestration_sha']
     for k in fields:
         v = m.get(k, '')
         if not isinstance(v, str):
@@ -598,7 +598,7 @@ PYEOF
         return 1
     }
 
-    local version source_sha candidate_id registry_digest registry_image run_id run_attempt workflow_sha
+    local version source_sha candidate_id registry_digest registry_image run_id run_attempt orchestration_sha
     {
         read -r version
         read -r source_sha
@@ -607,7 +607,7 @@ PYEOF
         read -r registry_image
         read -r run_id
         read -r run_attempt
-        read -r workflow_sha
+        read -r orchestration_sha
     } <<< "$content"
 
     local errors=0
@@ -654,10 +654,10 @@ PYEOF
         errors=$((errors + 1))
     fi
 
-    # workflow_sha — 40 lowercase hex (optional for schema_version 1, but validated if present)
-    if [ -n "$workflow_sha" ]; then
-        if ! [[ "$workflow_sha" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "FAIL: workflow_sha must be 40 lowercase hex chars, got: '$workflow_sha'"
+    # orchestration_sha — 40 lowercase hex (optional for schema_version 1, but validated if present)
+    if [ -n "$orchestration_sha" ]; then
+        if ! [[ "$orchestration_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "FAIL: orchestration_sha must be 40 lowercase hex chars, got: '$orchestration_sha'"
             errors=$((errors + 1))
         fi
     fi

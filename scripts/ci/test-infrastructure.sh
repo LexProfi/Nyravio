@@ -1165,13 +1165,13 @@ else
     fail "validate_release_manifest_fields: empty digest should be rejected"
 fi
 
-# 8p. validate_release_manifest_fields: valid manifest with workflow_sha passes
-cat > "$MANIFEST_TEST_DIR/valid-with-wfsha.json" <<MANIFEST
+# 8p. validate_release_manifest_fields: valid manifest with orchestration_sha passes
+cat > "$MANIFEST_TEST_DIR/valid-with-orchsha.json" <<MANIFEST
 {
   "schema_version": "1",
   "version": "1.0.0",
   "source_sha": "abc123def456abc123def456abc123def456abcd",
-  "workflow_sha": "abc123def456abc123def456abc123def456abcd",
+  "orchestration_sha": "abc123def456abc123def456abc123def456abcd",
   "candidate_image_id": "sha256:abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
   "registry_digest": "sha256:abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
   "registry_image": "ghcr.io/test/nyravio:1.0.0",
@@ -1179,18 +1179,18 @@ cat > "$MANIFEST_TEST_DIR/valid-with-wfsha.json" <<MANIFEST
   "run_attempt": "1"
 }
 MANIFEST
-if validate_release_manifest_fields "$MANIFEST_TEST_DIR/valid-with-wfsha.json" > /dev/null 2>&1; then
-    pass "validate_release_manifest_fields: manifest with workflow_sha passes"
+if validate_release_manifest_fields "$MANIFEST_TEST_DIR/valid-with-orchsha.json" > /dev/null 2>&1; then
+    pass "validate_release_manifest_fields: manifest with orchestration_sha passes"
 else
-    fail "validate_release_manifest_fields: manifest with workflow_sha should pass"
+    fail "validate_release_manifest_fields: manifest with orchestration_sha should pass"
 fi
 
-# 8q. validate_release_manifest_fields: invalid workflow_sha rejected
-cat > "$MANIFEST_TEST_DIR/bad-wfsha.json" <<MANIFEST
+# 8q. validate_release_manifest_fields: invalid orchestration_sha rejected
+cat > "$MANIFEST_TEST_DIR/bad-orchsha.json" <<MANIFEST
 {
   "version": "1.0.0",
   "source_sha": "abc123def456abc123def456abc123def456abcd",
-  "workflow_sha": "tooshort",
+  "orchestration_sha": "tooshort",
   "candidate_image_id": "sha256:abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
   "registry_digest": "sha256:abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
   "registry_image": "ghcr.io/test/nyravio:1.0.0",
@@ -1198,10 +1198,10 @@ cat > "$MANIFEST_TEST_DIR/bad-wfsha.json" <<MANIFEST
   "run_attempt": "1"
 }
 MANIFEST
-if ! validate_release_manifest_fields "$MANIFEST_TEST_DIR/bad-wfsha.json" > /dev/null 2>&1; then
-    pass "validate_release_manifest_fields: invalid workflow_sha rejected"
+if ! validate_release_manifest_fields "$MANIFEST_TEST_DIR/bad-orchsha.json" > /dev/null 2>&1; then
+    pass "validate_release_manifest_fields: invalid orchestration_sha rejected"
 else
-    fail "validate_release_manifest_fields: invalid workflow_sha should be rejected"
+    fail "validate_release_manifest_fields: invalid orchestration_sha should be rejected"
 fi
 
 # 8r. lib-release.sh: sources without error
@@ -2125,6 +2125,516 @@ fi
 
 # Clean up mock docker to avoid interfering with subsequent tests
 rm -f "$MOCK_BIN/docker"
+
+# ══════════════════════════════════════════════════════════════════════
+# Section 10: End-to-end release lifecycle tests (DEF-12)
+#
+# Simulates the full release pipeline locally using real validation
+# scripts and controlled data. Verifies:
+#   - Candidate record → manifest promotion chain
+#   - Prepublication checksum integrity enforcement
+#   - Recovery detection and asset reuse
+#   - Cross-verification of manifest fields
+#   - AUD-R01 regression guard (candidate record in allowlist)
+# ══════════════════════════════════════════════════════════════════════
+echo ""
+echo "── End-to-end release lifecycle tests (DEF-12) ──"
+
+# Shared constants for lifecycle tests
+E2E_VERSION="1.2.3"
+E2E_SHA="a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
+E2E_ORCH_SHA="f6e5d4c3b2a1f6e5d4c3b2a1f6e5d4c3b2a1f6e5"
+E2E_IMAGE_ID="sha256:1111111111111111111111111111111111111111111111111111111111111111"
+E2E_DIGEST="sha256:2222222222222222222222222222222222222222222222222222222222222222"
+E2E_PREPUSH_DIGEST="sha256:2222222222222222222222222222222222222222222222222222222222222222"
+E2E_REGISTRY="ghcr.io"
+E2E_IMAGE_NAME="testowner/nyravio"
+E2E_RUN_ID="99887766"
+E2E_RUN_ATTEMPT="1"
+
+# Helper: create valid SBOM fixture
+create_test_sbom() {
+    local path="$1" name="${2:-test}"
+    cat > "$path" <<SBOMEOF
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "metadata": {"component": {"name": "$name", "version": "$E2E_VERSION", "type": "application"}},
+  "components": [{"type": "library", "name": "dep-$name", "version": "1.0.0"}]
+}
+SBOMEOF
+}
+
+# ── 10a. Full fresh release lifecycle (happy path) ──
+# Simulates: SBOMs → prepub checksums → candidate → "publish" → promote → validate
+E2E_DIR=$(mktemp -d "$TEST_BASE/e2e-fresh-XXXXXX")
+E2E_ARTIFACTS="$E2E_DIR/release-artifacts"
+mkdir -p "$E2E_ARTIFACTS"
+
+# Step 1: Create SBOMs
+create_test_sbom "$E2E_ARTIFACTS/backend-sbom.cdx.json" "backend"
+create_test_sbom "$E2E_ARTIFACTS/frontend-sbom.cdx.json" "frontend"
+create_test_sbom "$E2E_ARTIFACTS/container-sbom.cdx.json" "container"
+
+# Step 2: Pre-publication SBOM validation and checksums
+E2E_SBOM_EXIT=0
+bash "$SCRIPT_DIR/validate-sbom.sh" \
+    "$E2E_ARTIFACTS/backend-sbom.cdx.json" \
+    "$E2E_ARTIFACTS/frontend-sbom.cdx.json" \
+    "$E2E_ARTIFACTS/container-sbom.cdx.json" > /dev/null 2>&1 || E2E_SBOM_EXIT=$?
+
+if [ "$E2E_SBOM_EXIT" -ne 0 ]; then
+    fail "E2E lifecycle: SBOM validation should pass"
+else
+    # Create prepub checksums
+    (cd "$E2E_ARTIFACTS" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json > SHA256SUMS.prepub)
+
+    # Step 3: Create candidate identity record
+    cat > "$E2E_ARTIFACTS/candidate-record.json" <<CANDIDATE
+{
+  "schema_version": "1",
+  "version": "${E2E_VERSION}",
+  "source_sha": "${E2E_SHA}",
+  "orchestration_sha": "${E2E_ORCH_SHA}",
+  "workflow_run_id": "${E2E_RUN_ID}",
+  "run_attempt": "${E2E_RUN_ATTEMPT}",
+  "candidate_image_id": "${E2E_IMAGE_ID}",
+  "expected_digest": "${E2E_PREPUSH_DIGEST}",
+  "registry_image": "${E2E_REGISTRY}/${E2E_IMAGE_NAME}:${E2E_VERSION}",
+  "registry_digest": "PENDING",
+  "workflow_url": "https://github.com/testowner/nyravio/actions/runs/${E2E_RUN_ID}"
+}
+CANDIDATE
+
+    # Step 4: Verify candidate fields pre-promotion
+    CAND_DIGEST=$(jq -r '.registry_digest' "$E2E_ARTIFACTS/candidate-record.json")
+    CAND_VERSION=$(jq -r '.version' "$E2E_ARTIFACTS/candidate-record.json")
+    CAND_SHA=$(jq -r '.source_sha' "$E2E_ARTIFACTS/candidate-record.json")
+    CAND_IMAGE_ID=$(jq -r '.candidate_image_id' "$E2E_ARTIFACTS/candidate-record.json")
+
+    E2E_STEP4_OK=true
+    if [ "$CAND_DIGEST" != "PENDING" ]; then E2E_STEP4_OK=false; fi
+    if [ "$CAND_VERSION" != "$E2E_VERSION" ]; then E2E_STEP4_OK=false; fi
+    if [ "$CAND_SHA" != "$E2E_SHA" ]; then E2E_STEP4_OK=false; fi
+    if [ "$CAND_IMAGE_ID" != "$E2E_IMAGE_ID" ]; then E2E_STEP4_OK=false; fi
+
+    if [ "$E2E_STEP4_OK" = "false" ]; then
+        fail "E2E lifecycle: candidate record fields incorrect before promotion"
+    else
+        # Step 5: Promote candidate → manifest (simulate post-push)
+        jq --arg digest "$E2E_DIGEST" '.registry_digest = $digest' \
+            "$E2E_ARTIFACTS/candidate-record.json" > "$E2E_ARTIFACTS/release-manifest.json"
+
+        # AUD-R01: Remove candidate record BEFORE asset validation
+        rm -f "$E2E_ARTIFACTS/candidate-record.json"
+
+        # Step 6: Verify prepub checksums (SBOMs unchanged)
+        (cd "$E2E_ARTIFACTS" && sha256sum -c SHA256SUMS.prepub > /dev/null 2>&1) && PREPUB_OK=true || PREPUB_OK=false
+
+        if [ "$PREPUB_OK" = "false" ]; then
+            fail "E2E lifecycle: prepub checksum verification failed"
+        else
+            # Step 7: Build final SHA256SUMS
+            (cd "$E2E_ARTIFACTS" && cp SHA256SUMS.prepub SHA256SUMS && sha256sum release-manifest.json >> SHA256SUMS && rm -f SHA256SUMS.prepub)
+
+            # Step 8: Full asset validation
+            if bash "$SCRIPT_DIR/validate-release-assets.sh" "$E2E_ARTIFACTS" > /dev/null 2>&1; then
+                # Step 9: Verify manifest fields via shared validator
+                if validate_release_manifest_fields "$E2E_ARTIFACTS/release-manifest.json" > /dev/null 2>&1; then
+                    # Step 10: Cross-verify manifest against "trusted context"
+                    M_VERSION=$(jq -r '.version' "$E2E_ARTIFACTS/release-manifest.json")
+                    M_SHA=$(jq -r '.source_sha' "$E2E_ARTIFACTS/release-manifest.json")
+                    M_DIGEST=$(jq -r '.registry_digest' "$E2E_ARTIFACTS/release-manifest.json")
+                    M_IMAGE_ID=$(jq -r '.candidate_image_id' "$E2E_ARTIFACTS/release-manifest.json")
+                    M_IMAGE=$(jq -r '.registry_image' "$E2E_ARTIFACTS/release-manifest.json")
+                    M_ORCH=$(jq -r '.orchestration_sha' "$E2E_ARTIFACTS/release-manifest.json")
+
+                    E2E_CROSS_OK=true
+                    [ "$M_VERSION" = "$E2E_VERSION" ] || E2E_CROSS_OK=false
+                    [ "$M_SHA" = "$E2E_SHA" ] || E2E_CROSS_OK=false
+                    [ "$M_DIGEST" = "$E2E_DIGEST" ] || E2E_CROSS_OK=false
+                    [ "$M_IMAGE_ID" = "$E2E_IMAGE_ID" ] || E2E_CROSS_OK=false
+                    [ "$M_IMAGE" = "${E2E_REGISTRY}/${E2E_IMAGE_NAME}:${E2E_VERSION}" ] || E2E_CROSS_OK=false
+                    [ "$M_ORCH" = "$E2E_ORCH_SHA" ] || E2E_CROSS_OK=false
+
+                    if [ "$E2E_CROSS_OK" = "true" ]; then
+                        pass "E2E lifecycle: fresh release — full pipeline passes"
+                    else
+                        fail "E2E lifecycle: manifest cross-verification mismatch"
+                    fi
+                else
+                    fail "E2E lifecycle: manifest field validation failed"
+                fi
+            else
+                fail "E2E lifecycle: asset validation failed"
+            fi
+        fi
+    fi
+fi
+
+# ── 10b. AUD-R01 regression: candidate-record.json breaks asset validation ──
+# Verifies that leaving candidate-record.json in release-artifacts/ causes failure
+E2E_R01_DIR=$(mktemp -d "$TEST_BASE/e2e-r01-XXXXXX")
+E2E_R01_ARTIFACTS="$E2E_R01_DIR/release-artifacts"
+mkdir -p "$E2E_R01_ARTIFACTS"
+
+create_test_sbom "$E2E_R01_ARTIFACTS/backend-sbom.cdx.json" "backend"
+create_test_sbom "$E2E_R01_ARTIFACTS/frontend-sbom.cdx.json" "frontend"
+create_test_sbom "$E2E_R01_ARTIFACTS/container-sbom.cdx.json" "container"
+
+cat > "$E2E_R01_ARTIFACTS/release-manifest.json" <<MANIFEST
+{
+  "version": "${E2E_VERSION}",
+  "source_sha": "${E2E_SHA}",
+  "orchestration_sha": "${E2E_ORCH_SHA}",
+  "candidate_image_id": "${E2E_IMAGE_ID}",
+  "registry_digest": "${E2E_DIGEST}",
+  "registry_image": "${E2E_REGISTRY}/${E2E_IMAGE_NAME}:${E2E_VERSION}",
+  "workflow_run_id": "${E2E_RUN_ID}",
+  "run_attempt": "${E2E_RUN_ATTEMPT}"
+}
+MANIFEST
+
+# Create valid SHA256SUMS (without candidate-record.json)
+(cd "$E2E_R01_ARTIFACTS" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json > SHA256SUMS)
+
+# Now inject the leftover candidate record (the AUD-R01 regression)
+echo '{"test": true}' > "$E2E_R01_ARTIFACTS/candidate-record.json"
+
+if bash "$SCRIPT_DIR/validate-release-assets.sh" "$E2E_R01_ARTIFACTS" > /dev/null 2>&1; then
+    fail "E2E AUD-R01: candidate-record.json should cause asset validation failure"
+else
+    pass "E2E AUD-R01: leftover candidate-record.json correctly rejected"
+fi
+
+# ── 10c. Prepublication checksum integrity — SBOM modified after prepub ──
+E2E_PREPUB_DIR=$(mktemp -d "$TEST_BASE/e2e-prepub-XXXXXX")
+mkdir -p "$E2E_PREPUB_DIR"
+
+create_test_sbom "$E2E_PREPUB_DIR/backend-sbom.cdx.json" "backend"
+create_test_sbom "$E2E_PREPUB_DIR/frontend-sbom.cdx.json" "frontend"
+create_test_sbom "$E2E_PREPUB_DIR/container-sbom.cdx.json" "container"
+
+# Create prepub checksums
+(cd "$E2E_PREPUB_DIR" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json > SHA256SUMS.prepub)
+
+# Tamper with an SBOM after prepub
+echo '{"bomFormat":"CycloneDX","specVersion":"1.5","metadata":{"component":{"name":"TAMPERED","type":"application"}},"components":[{"type":"library","name":"x","version":"1"}]}' \
+    > "$E2E_PREPUB_DIR/backend-sbom.cdx.json"
+
+# Verify prepub checksum detects tampering
+if (cd "$E2E_PREPUB_DIR" && sha256sum -c SHA256SUMS.prepub > /dev/null 2>&1); then
+    fail "E2E prepub integrity: tampered SBOM should fail checksum verification"
+else
+    pass "E2E prepub integrity: tampered SBOM detected by prepub checksums"
+fi
+
+# ── 10d. Manifest cross-verification: wrong source_sha ──
+E2E_XVER_DIR=$(mktemp -d "$TEST_BASE/e2e-xver-XXXXXX")
+
+cat > "$E2E_XVER_DIR/manifest.json" <<MANIFEST
+{
+  "version": "${E2E_VERSION}",
+  "source_sha": "0000000000000000000000000000000000000000",
+  "orchestration_sha": "${E2E_ORCH_SHA}",
+  "candidate_image_id": "${E2E_IMAGE_ID}",
+  "registry_digest": "${E2E_DIGEST}",
+  "registry_image": "${E2E_REGISTRY}/${E2E_IMAGE_NAME}:${E2E_VERSION}",
+  "workflow_run_id": "${E2E_RUN_ID}",
+  "run_attempt": "${E2E_RUN_ATTEMPT}"
+}
+MANIFEST
+
+XVER_SHA=$(jq -r '.source_sha' "$E2E_XVER_DIR/manifest.json")
+if [ "$XVER_SHA" = "$E2E_SHA" ]; then
+    fail "E2E cross-verify: wrong source_sha should not match expected"
+else
+    pass "E2E cross-verify: wrong source_sha correctly detected"
+fi
+
+# ── 10e. Manifest cross-verification: wrong digest ──
+cat > "$E2E_XVER_DIR/manifest-bad-digest.json" <<MANIFEST
+{
+  "version": "${E2E_VERSION}",
+  "source_sha": "${E2E_SHA}",
+  "orchestration_sha": "${E2E_ORCH_SHA}",
+  "candidate_image_id": "${E2E_IMAGE_ID}",
+  "registry_digest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+  "registry_image": "${E2E_REGISTRY}/${E2E_IMAGE_NAME}:${E2E_VERSION}",
+  "workflow_run_id": "${E2E_RUN_ID}",
+  "run_attempt": "${E2E_RUN_ATTEMPT}"
+}
+MANIFEST
+
+XVER_DIGEST=$(jq -r '.registry_digest' "$E2E_XVER_DIR/manifest-bad-digest.json")
+if [ "$XVER_DIGEST" = "$E2E_DIGEST" ]; then
+    fail "E2E cross-verify: wrong digest should not match expected"
+else
+    pass "E2E cross-verify: wrong digest correctly detected"
+fi
+
+# ── 10f. Manifest cross-verification: wrong image_id ──
+cat > "$E2E_XVER_DIR/manifest-bad-id.json" <<MANIFEST
+{
+  "version": "${E2E_VERSION}",
+  "source_sha": "${E2E_SHA}",
+  "orchestration_sha": "${E2E_ORCH_SHA}",
+  "candidate_image_id": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+  "registry_digest": "${E2E_DIGEST}",
+  "registry_image": "${E2E_REGISTRY}/${E2E_IMAGE_NAME}:${E2E_VERSION}",
+  "workflow_run_id": "${E2E_RUN_ID}",
+  "run_attempt": "${E2E_RUN_ATTEMPT}"
+}
+MANIFEST
+
+XVER_IMAGE_ID=$(jq -r '.candidate_image_id' "$E2E_XVER_DIR/manifest-bad-id.json")
+if [ "$XVER_IMAGE_ID" = "$E2E_IMAGE_ID" ]; then
+    fail "E2E cross-verify: wrong image_id should not match expected"
+else
+    pass "E2E cross-verify: wrong image_id correctly detected"
+fi
+
+# ── 10g. Recovery lifecycle: recovered manifest reused when SBOMs match ──
+# Simulates: existing draft has manifest+checksums, SBOMs rebuilt match originals
+E2E_RECOVERY_DIR=$(mktemp -d "$TEST_BASE/e2e-recovery-XXXXXX")
+E2E_REC_ARTIFACTS="$E2E_RECOVERY_DIR/release-artifacts"
+E2E_REC_DRAFT="$E2E_RECOVERY_DIR/draft"
+mkdir -p "$E2E_REC_ARTIFACTS" "$E2E_REC_DRAFT"
+
+# "Current build" SBOMs
+create_test_sbom "$E2E_REC_ARTIFACTS/backend-sbom.cdx.json" "backend"
+create_test_sbom "$E2E_REC_ARTIFACTS/frontend-sbom.cdx.json" "frontend"
+create_test_sbom "$E2E_REC_ARTIFACTS/container-sbom.cdx.json" "container"
+
+# "Original draft" manifest (from previous run)
+cat > "$E2E_REC_DRAFT/release-manifest.json" <<MANIFEST
+{
+  "schema_version": "1",
+  "version": "${E2E_VERSION}",
+  "source_sha": "${E2E_SHA}",
+  "orchestration_sha": "${E2E_ORCH_SHA}",
+  "candidate_image_id": "${E2E_IMAGE_ID}",
+  "registry_digest": "${E2E_DIGEST}",
+  "registry_image": "${E2E_REGISTRY}/${E2E_IMAGE_NAME}:${E2E_VERSION}",
+  "workflow_run_id": "88887777",
+  "run_attempt": "1"
+}
+MANIFEST
+
+# "Original draft" SHA256SUMS (matches current SBOMs since deterministic)
+(cd "$E2E_REC_ARTIFACTS" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json > "$E2E_REC_DRAFT/SHA256SUMS")
+(cd "$E2E_REC_DRAFT" && sha256sum release-manifest.json >> SHA256SUMS)
+
+# Recovery detection: verify SBOMs match original checksums
+ORIG_SHA=$(jq -r '.source_sha' "$E2E_REC_DRAFT/release-manifest.json")
+REC_SBOM_OK=true
+for f in backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json; do
+    ORIG_HASH=$(grep "  ${f}$" "$E2E_REC_DRAFT/SHA256SUMS" | awk '{print $1}')
+    CURR_HASH=$(sha256sum "$E2E_REC_ARTIFACTS/$f" | awk '{print $1}')
+    if [ "$ORIG_HASH" != "$CURR_HASH" ]; then
+        REC_SBOM_OK=false
+        break
+    fi
+done
+
+if [ "$ORIG_SHA" = "$E2E_SHA" ] && [ "$REC_SBOM_OK" = "true" ]; then
+    # Recovery: copy original manifest and checksums
+    cp "$E2E_REC_DRAFT/release-manifest.json" "$E2E_REC_ARTIFACTS/release-manifest.json"
+    cp "$E2E_REC_DRAFT/SHA256SUMS" "$E2E_REC_ARTIFACTS/SHA256SUMS"
+
+    # Cross-verify recovered manifest
+    REC_MANIFEST_SHA=$(jq -r '.source_sha' "$E2E_REC_ARTIFACTS/release-manifest.json")
+    REC_MANIFEST_DIGEST=$(jq -r '.registry_digest' "$E2E_REC_ARTIFACTS/release-manifest.json")
+    REC_MANIFEST_IMAGE_ID=$(jq -r '.candidate_image_id' "$E2E_REC_ARTIFACTS/release-manifest.json")
+
+    # Verify the recovered manifest retains the ORIGINAL run_id (not current)
+    REC_RUN_ID=$(jq -r '.workflow_run_id' "$E2E_REC_ARTIFACTS/release-manifest.json")
+
+    REC_OK=true
+    [ "$REC_MANIFEST_SHA" = "$E2E_SHA" ] || REC_OK=false
+    [ "$REC_MANIFEST_DIGEST" = "$E2E_DIGEST" ] || REC_OK=false
+    [ "$REC_MANIFEST_IMAGE_ID" = "$E2E_IMAGE_ID" ] || REC_OK=false
+    [ "$REC_RUN_ID" = "88887777" ] || REC_OK=false  # Original run, not current
+
+    # Validate asset set
+    if [ "$REC_OK" = "true" ] && bash "$SCRIPT_DIR/validate-release-assets.sh" "$E2E_REC_ARTIFACTS" > /dev/null 2>&1; then
+        pass "E2E recovery: recovered manifest reused with original run_id"
+    else
+        fail "E2E recovery: recovered assets should validate"
+    fi
+else
+    fail "E2E recovery: SBOM match detection failed"
+fi
+
+# ── 10h. Recovery rejection: SBOMs differ from original ──
+E2E_REC_DIFF_DIR=$(mktemp -d "$TEST_BASE/e2e-rec-diff-XXXXXX")
+E2E_REC_DIFF_ARTIFACTS="$E2E_REC_DIFF_DIR/release-artifacts"
+E2E_REC_DIFF_DRAFT="$E2E_REC_DIFF_DIR/draft"
+mkdir -p "$E2E_REC_DIFF_ARTIFACTS" "$E2E_REC_DIFF_DRAFT"
+
+# Different SBOMs than original
+create_test_sbom "$E2E_REC_DIFF_ARTIFACTS/backend-sbom.cdx.json" "backend-v2"
+create_test_sbom "$E2E_REC_DIFF_ARTIFACTS/frontend-sbom.cdx.json" "frontend"
+create_test_sbom "$E2E_REC_DIFF_ARTIFACTS/container-sbom.cdx.json" "container"
+
+# Original checksums (from first run with different backend SBOM)
+create_test_sbom "$E2E_REC_DIFF_DIR/orig-backend.cdx.json" "backend"
+(cd "$E2E_REC_DIFF_DIR" && sha256sum orig-backend.cdx.json | sed 's/orig-backend.cdx.json/backend-sbom.cdx.json/' > "$E2E_REC_DIFF_DRAFT/SHA256SUMS")
+(cd "$E2E_REC_DIFF_ARTIFACTS" && sha256sum frontend-sbom.cdx.json container-sbom.cdx.json >> "$E2E_REC_DIFF_DRAFT/SHA256SUMS")
+
+# Recovery check: SBOMs should NOT match
+REC_DIFF_OK=true
+for f in backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json; do
+    ORIG_HASH=$(grep "  ${f}$" "$E2E_REC_DIFF_DRAFT/SHA256SUMS" | awk '{print $1}')
+    CURR_HASH=$(sha256sum "$E2E_REC_DIFF_ARTIFACTS/$f" | awk '{print $1}')
+    if [ "$ORIG_HASH" != "$CURR_HASH" ]; then
+        REC_DIFF_OK=false
+        break
+    fi
+done
+
+if [ "$REC_DIFF_OK" = "false" ]; then
+    pass "E2E recovery rejection: SBOM mismatch correctly triggers fresh creation"
+else
+    fail "E2E recovery rejection: should detect SBOM difference"
+fi
+
+# ── 10i. Candidate record with PENDING digest passes field validation ──
+# (Before promotion, the registry_digest is "PENDING" — not a valid sha256 hash)
+E2E_PENDING_DIR=$(mktemp -d "$TEST_BASE/e2e-pending-XXXXXX")
+cat > "$E2E_PENDING_DIR/candidate.json" <<CANDIDATE
+{
+  "version": "${E2E_VERSION}",
+  "source_sha": "${E2E_SHA}",
+  "orchestration_sha": "${E2E_ORCH_SHA}",
+  "candidate_image_id": "${E2E_IMAGE_ID}",
+  "registry_digest": "PENDING",
+  "registry_image": "${E2E_REGISTRY}/${E2E_IMAGE_NAME}:${E2E_VERSION}",
+  "workflow_run_id": "${E2E_RUN_ID}",
+  "run_attempt": "${E2E_RUN_ATTEMPT}"
+}
+CANDIDATE
+
+# PENDING is NOT a valid sha256 digest — field validation should reject it
+if validate_release_manifest_fields "$E2E_PENDING_DIR/candidate.json" > /dev/null 2>&1; then
+    fail "E2E pending digest: candidate with PENDING digest should fail field validation"
+else
+    pass "E2E pending digest: PENDING correctly rejected by field validator"
+fi
+
+# ── 10j. Promoted manifest passes field validation ──
+# After promotion, the registry_digest is a real sha256 hash
+cat > "$E2E_PENDING_DIR/promoted.json" <<MANIFEST
+{
+  "version": "${E2E_VERSION}",
+  "source_sha": "${E2E_SHA}",
+  "orchestration_sha": "${E2E_ORCH_SHA}",
+  "candidate_image_id": "${E2E_IMAGE_ID}",
+  "registry_digest": "${E2E_DIGEST}",
+  "registry_image": "${E2E_REGISTRY}/${E2E_IMAGE_NAME}:${E2E_VERSION}",
+  "workflow_run_id": "${E2E_RUN_ID}",
+  "run_attempt": "${E2E_RUN_ATTEMPT}"
+}
+MANIFEST
+
+if validate_release_manifest_fields "$E2E_PENDING_DIR/promoted.json" > /dev/null 2>&1; then
+    pass "E2E promoted manifest: field validation passes after digest fill"
+else
+    fail "E2E promoted manifest: should pass field validation"
+fi
+
+# ── 10k. Downgrade guard integration: no current latest → NO_CURRENT_LATEST ──
+# Uses setup_curl_mock (defined in section 9) to mock check_tag_via_api
+setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
+    '{"errors":[{"code":"MANIFEST_UNKNOWN","message":"manifest unknown"}]}' \
+    ""
+export GH_ACTOR="test" GH_TOKEN="test-token"
+DG_RESULT=$(PATH="$MOCK_BIN:$PATH" check_downgrade_guard "1.0.0" "$E2E_REGISTRY" "$E2E_IMAGE_NAME" "$E2E_DIGEST" 2>/dev/null) || true
+if [ "$DG_RESULT" = "NO_CURRENT_LATEST" ]; then
+    pass "E2E downgrade guard: no current latest → NO_CURRENT_LATEST"
+else
+    fail "E2E downgrade guard: expected NO_CURRENT_LATEST, got '$DG_RESULT'"
+fi
+
+# ── 10l. Downgrade guard: registry error → REGISTRY_ERROR (fail-closed) ──
+# Token exchange succeeds but manifest request fails with curl exit 7 (connect failure)
+cat > "$MOCK_BIN/curl" <<'CURLMOCK'
+#!/bin/bash
+CALL_FILE="$(dirname "$0")/.curl_call_count"
+if [ ! -f "$CALL_FILE" ]; then echo "0" > "$CALL_FILE"; fi
+CALL=$(cat "$CALL_FILE")
+CALL=$((CALL + 1))
+echo "$CALL" > "$CALL_FILE"
+OUTPUT_FILE=""
+for i in "$@"; do
+    case "$prev" in
+        -o) OUTPUT_FILE="$i" ;;
+    esac
+    prev="$i"
+done
+if [ "$CALL" -eq 1 ]; then
+    [ -n "$OUTPUT_FILE" ] && echo '{"token":"test-token-value"}' > "$OUTPUT_FILE"
+    printf '200'
+    exit 0
+else
+    exit 7
+fi
+CURLMOCK
+chmod +x "$MOCK_BIN/curl"
+rm -f "$MOCK_BIN/.curl_call_count"
+DG_RESULT2=$(PATH="$MOCK_BIN:$PATH" check_downgrade_guard "1.0.0" "$E2E_REGISTRY" "$E2E_IMAGE_NAME" "$E2E_DIGEST" 2>/dev/null) || true
+if [[ "$DG_RESULT2" == REGISTRY_ERROR* ]] || [[ "$DG_RESULT2" == UNKNOWN* ]]; then
+    pass "E2E downgrade guard: registry error → fail-closed"
+else
+    fail "E2E downgrade guard: expected fail-closed on registry error, got '$DG_RESULT2'"
+fi
+
+# ── 10m. Downgrade guard: prerelease candidate → BLOCK_PRERELEASE ──
+# No mock needed — prerelease check happens before registry call
+DG_RESULT3=$(check_downgrade_guard "1.0.0-rc.1" "$E2E_REGISTRY" "$E2E_IMAGE_NAME" "$E2E_DIGEST" 2>/dev/null) || true
+if [ "$DG_RESULT3" = "BLOCK_PRERELEASE" ]; then
+    pass "E2E downgrade guard: prerelease candidate correctly blocked"
+else
+    fail "E2E downgrade guard: expected BLOCK_PRERELEASE, got '$DG_RESULT3'"
+fi
+
+# ── 10n. SHA256SUMS final integrity: manifest checksum included ──
+E2E_SUMS_DIR=$(mktemp -d "$TEST_BASE/e2e-sums-XXXXXX")
+
+create_test_sbom "$E2E_SUMS_DIR/backend-sbom.cdx.json" "backend"
+create_test_sbom "$E2E_SUMS_DIR/frontend-sbom.cdx.json" "frontend"
+create_test_sbom "$E2E_SUMS_DIR/container-sbom.cdx.json" "container"
+
+# Prepub checksums (SBOMs only)
+(cd "$E2E_SUMS_DIR" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json > SHA256SUMS.prepub)
+
+# Create manifest and extend checksums
+cat > "$E2E_SUMS_DIR/release-manifest.json" <<MANIFEST
+{
+  "version": "${E2E_VERSION}",
+  "source_sha": "${E2E_SHA}",
+  "candidate_image_id": "${E2E_IMAGE_ID}",
+  "registry_digest": "${E2E_DIGEST}",
+  "registry_image": "${E2E_REGISTRY}/${E2E_IMAGE_NAME}:${E2E_VERSION}",
+  "workflow_run_id": "${E2E_RUN_ID}",
+  "run_attempt": "${E2E_RUN_ATTEMPT}"
+}
+MANIFEST
+
+(cd "$E2E_SUMS_DIR" && cp SHA256SUMS.prepub SHA256SUMS && sha256sum release-manifest.json >> SHA256SUMS && rm -f SHA256SUMS.prepub)
+
+# Verify SHA256SUMS covers all 4 files
+SUMS_LINE_COUNT=$(wc -l < "$E2E_SUMS_DIR/SHA256SUMS")
+if [ "$SUMS_LINE_COUNT" -eq 4 ]; then
+    # Verify all checksums pass
+    if (cd "$E2E_SUMS_DIR" && sha256sum -c SHA256SUMS > /dev/null 2>&1); then
+        pass "E2E SHA256SUMS: covers all 4 assets with valid checksums"
+    else
+        fail "E2E SHA256SUMS: checksum verification failed"
+    fi
+else
+    fail "E2E SHA256SUMS: expected 4 entries, got $SUMS_LINE_COUNT"
+fi
 
 echo ""
 

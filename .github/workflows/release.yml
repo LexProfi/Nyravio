@@ -678,6 +678,24 @@ jobs:
             scripts/ci
             .github/workflows
 
+      # ── DEF-05: Verify orchestration checkout identity ──
+      - name: Verify orchestration identity
+        run: |
+          set -euo pipefail
+          ORCH_SHA=$(git -C orchestration rev-parse HEAD)
+          PRODUCT_SHA=$(git -C product rev-parse HEAD)
+          echo "Orchestration commit: $ORCH_SHA (expected: ${{ github.sha }})"
+          echo "Product commit: $PRODUCT_SHA (expected: ${{ needs.validate.outputs.sha }})"
+          if [ "$ORCH_SHA" != "${{ github.sha }}" ]; then
+            echo "::error::Orchestration checkout ($ORCH_SHA) != github.sha (${{ github.sha }})"
+            exit 1
+          fi
+          if [ "$PRODUCT_SHA" != "${{ needs.validate.outputs.sha }}" ]; then
+            echo "::error::Product checkout ($PRODUCT_SHA) != validated SHA (${{ needs.validate.outputs.sha }})"
+            exit 1
+          fi
+          echo "Trust domains verified: product=$PRODUCT_SHA orchestration=$ORCH_SHA"
+
       # ── Fail-closed publication activation guard ──
       # Blocks real publication until the owner explicitly enables it
       # by setting repository variable NYRAVIO_RELEASE_ENABLED=true.
@@ -712,6 +730,38 @@ jobs:
           fi
           echo "Image identity verified: $LOADED_ID"
 
+      # ── Install crane for pre-push digest computation ──
+      - name: Install crane
+        env:
+          CRANE_VERSION: "0.20.2"
+          CRANE_SHA256: "af68cfab873c300e09c8e1dc4568905e5a40b3514be3f2eb7a5b5e1326bdc0ea"
+        run: |
+          set -euo pipefail
+          curl -sSfL "https://github.com/google/go-containerregistry/releases/download/v${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz" -o /tmp/crane.tar.gz
+          ACTUAL=$(sha256sum /tmp/crane.tar.gz | awk '{print $1}')
+          if [ "$ACTUAL" != "$CRANE_SHA256" ]; then
+            echo "::error::Crane checksum mismatch: expected=$CRANE_SHA256 actual=$ACTUAL"
+            exit 1
+          fi
+          tar xz -C /usr/local/bin crane < /tmp/crane.tar.gz
+          crane version
+
+      # ── DEF-02: Compute expected OCI digest before push ──
+      - name: Compute pre-push digest
+        id: prepush_digest
+        run: |
+          set -euo pipefail
+          # crane digest --tarball computes the manifest digest locally
+          # without any registry interaction.
+          EXPECTED_DIGEST=$(crane digest --tarball /tmp/nyravio-image.tar.gz 2>/dev/null) || true
+          if [ -n "$EXPECTED_DIGEST" ]; then
+            echo "digest=${EXPECTED_DIGEST}" >> "$GITHUB_OUTPUT"
+            echo "Pre-push expected OCI digest: $EXPECTED_DIGEST"
+          else
+            echo "digest=" >> "$GITHUB_OUTPUT"
+            echo "::notice::Pre-push digest computation not available (tarball format may differ from OCI)"
+          fi
+
       # ── Install SBOM schema validator (required for --strict mode) ──
       - name: Install check-jsonschema
         run: pip install --quiet 'check-jsonschema==0.40.0'
@@ -741,28 +791,99 @@ jobs:
           sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json > SHA256SUMS.prepub
           echo "Prepublication checksums created"
 
+      # ── DEF-06: Recovery detection ──
+      # On re-run after partial publication failure, the draft may already
+      # contain the original manifest and checksums. Download them to avoid
+      # regenerating non-deterministic fields (workflow_run_id, run_attempt).
+      - name: Detect recovery state
+        id: recovery
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          SHA: ${{ needs.validate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          source orchestration/scripts/ci/lib-release.sh
+
+          RELEASE_STATE=$(classify_github_release_state "$GITHUB_REPOSITORY" "v${VERSION}" "$SHA")
+          echo "Release state: $RELEASE_STATE"
+
+          if [ "$RELEASE_STATE" = "DRAFT_SAME_SHA" ] || [ "$RELEASE_STATE" = "PUBLISHED_SAME_SHA" ]; then
+            # Try to download the original release-manifest.json and SHA256SUMS
+            RECOVERY_DIR=$(mktemp -d)
+            if gh release download "v${VERSION}" --pattern "release-manifest.json" --pattern "SHA256SUMS" --dir "$RECOVERY_DIR" 2>/dev/null; then
+              if [ -f "$RECOVERY_DIR/release-manifest.json" ] && [ -f "$RECOVERY_DIR/SHA256SUMS" ]; then
+                # Verify the original manifest references the same source SHA
+                ORIG_SHA=$(jq -r '.source_sha' "$RECOVERY_DIR/release-manifest.json")
+                if [ "$ORIG_SHA" = "$SHA" ]; then
+                  # Verify our SBOMs match the original checksums
+                  cd release-artifacts
+                  SBOM_OK=true
+                  for f in backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json; do
+                    ORIG_HASH=$(grep "  ${f}$" "$RECOVERY_DIR/SHA256SUMS" | awk '{print $1}')
+                    CURR_HASH=$(sha256sum "$f" | awk '{print $1}')
+                    if [ "$ORIG_HASH" != "$CURR_HASH" ]; then
+                      echo "SBOM $f differs from original draft — fresh creation needed"
+                      SBOM_OK=false
+                      break
+                    fi
+                  done
+                  cd ..
+
+                  if [ "$SBOM_OK" = "true" ]; then
+                    # Recovery: use original manifest and checksums
+                    cp "$RECOVERY_DIR/release-manifest.json" release-artifacts/release-manifest.json
+                    cp "$RECOVERY_DIR/SHA256SUMS" release-artifacts/SHA256SUMS
+                    rm -f release-artifacts/SHA256SUMS.prepub
+                    echo "is_recovery=true" >> "$GITHUB_OUTPUT"
+                    echo "Recovery: original manifest and checksums restored from draft"
+                  else
+                    echo "is_recovery=false" >> "$GITHUB_OUTPUT"
+                  fi
+                else
+                  echo "Original manifest has different source_sha — fresh creation needed"
+                  echo "is_recovery=false" >> "$GITHUB_OUTPUT"
+                fi
+              else
+                echo "Draft missing manifest or checksums — fresh creation needed"
+                echo "is_recovery=false" >> "$GITHUB_OUTPUT"
+              fi
+            else
+              echo "Draft asset download failed — fresh creation needed"
+              echo "is_recovery=false" >> "$GITHUB_OUTPUT"
+            fi
+            rm -rf "$RECOVERY_DIR"
+          else
+            echo "is_recovery=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # ── AUD-07: Immutable candidate identity record (BEFORE publication) ──
       # Records all pre-known identity fields BEFORE any registry interaction.
-      # After push, the digest is verified against this record and added.
-      # This creates an auditable proof of what was intended to be published.
+      # Skipped during recovery — the original manifest is reused.
       - name: Create candidate identity record
+        if: steps.recovery.outputs.is_recovery != 'true'
         env:
           VERSION: ${{ needs.validate.outputs.version }}
           SHA: ${{ needs.validate.outputs.sha }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
           EXPECTED_ID: ${{ needs.build.outputs.image_id }}
+          PREPUSH_DIGEST: ${{ steps.prepush_digest.outputs.digest }}
         run: |
           set -euo pipefail
-          WORKFLOW_SHA=$(git -C orchestration hash-object .github/workflows/release.yml)
+          # DEF-04: Record the orchestration commit SHA (equals github.sha),
+          # not the blob hash of a single file. This is the commit that
+          # GitHub Actions actually checked out for the workflow execution.
+          ORCHESTRATION_SHA=$(git -C orchestration rev-parse HEAD)
           cat > release-artifacts/candidate-record.json <<CANDIDATE
           {
             "schema_version": "1",
             "version": "${VERSION}",
             "source_sha": "${SHA}",
-            "workflow_sha": "${WORKFLOW_SHA}",
+            "orchestration_sha": "${ORCHESTRATION_SHA}",
             "workflow_run_id": "${GITHUB_RUN_ID}",
             "run_attempt": "${GITHUB_RUN_ATTEMPT}",
             "candidate_image_id": "${EXPECTED_ID}",
+            "expected_digest": "${PREPUSH_DIGEST:-}",
             "registry_image": "${REGISTRY}/${IMAGE_NAME}:${VERSION}",
             "registry_digest": "PENDING",
             "workflow_url": "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
@@ -886,6 +1007,7 @@ jobs:
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
           EXPECTED_ID: ${{ needs.build.outputs.image_id }}
           DIGEST: ${{ steps.resolve_digest.outputs.digest }}
+          PREPUSH_DIGEST: ${{ steps.prepush_digest.outputs.digest }}
         run: |
           set -euo pipefail
           # AUD-08: Pull by immutable digest, not mutable tag (TOCTOU prevention).
@@ -899,6 +1021,16 @@ jobs:
             echo "::error::Published image verification FAILED"
             echo "::error::Pulled: $PULLED_ID, Expected: $EXPECTED_ID"
             exit 1
+          fi
+
+          # DEF-02: Verify post-push digest matches pre-push computation
+          if [ -n "${PREPUSH_DIGEST:-}" ]; then
+            if [ "$DIGEST" = "$PREPUSH_DIGEST" ]; then
+              echo "Pre-push digest verified: local computation matches registry"
+            else
+              echo "::warning::Pre-push digest ($PREPUSH_DIGEST) differs from registry ($DIGEST)"
+              echo "::warning::Docker save format may differ from OCI manifest — image ID verified instead"
+            fi
           fi
           echo "Published artifact verified: digest=$DIGEST, id=$PULLED_ID"
 
@@ -946,7 +1078,9 @@ jobs:
       # ── AUD-07: Promote candidate record to release manifest ──
       # Verifies pre-publication candidate record fields match post-publication
       # state, then promotes it to the final manifest by filling the digest.
+      # Skipped during recovery — the original manifest is reused as-is.
       - name: Promote candidate to release manifest
+        if: steps.recovery.outputs.is_recovery != 'true'
         env:
           VERSION: ${{ needs.validate.outputs.version }}
           SHA: ${{ needs.validate.outputs.sha }}
@@ -1022,6 +1156,39 @@ jobs:
           cd ..
           bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
           echo "All release assets validated (strict)"
+
+      # ── DEF-06: Validate recovered assets (recovery mode only) ──
+      - name: Validate recovered release assets
+        if: steps.recovery.outputs.is_recovery == 'true'
+        env:
+          DIGEST: ${{ steps.resolve_digest.outputs.digest }}
+          EXPECTED_ID: ${{ needs.build.outputs.image_id }}
+          SHA: ${{ needs.validate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          echo "Recovery mode: validating restored original assets"
+
+          # Verify the original manifest's digest matches current publication
+          MANIFEST_DIGEST=$(jq -r '.registry_digest' release-artifacts/release-manifest.json)
+          MANIFEST_SHA=$(jq -r '.source_sha' release-artifacts/release-manifest.json)
+          MANIFEST_IMAGE_ID=$(jq -r '.candidate_image_id' release-artifacts/release-manifest.json)
+
+          if [ "$MANIFEST_SHA" != "$SHA" ]; then
+            echo "::error::Recovered manifest source_sha ($MANIFEST_SHA) != expected ($SHA)"
+            exit 1
+          fi
+          if [ "$MANIFEST_IMAGE_ID" != "$EXPECTED_ID" ]; then
+            echo "::error::Recovered manifest image_id ($MANIFEST_IMAGE_ID) != expected ($EXPECTED_ID)"
+            exit 1
+          fi
+          if [ "$MANIFEST_DIGEST" != "$DIGEST" ]; then
+            echo "::error::Recovered manifest digest ($MANIFEST_DIGEST) != current ($DIGEST)"
+            exit 1
+          fi
+
+          # Validate complete asset set
+          bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
+          echo "Recovered release assets validated (strict)"
 
       # ── Create or update draft GitHub Release ──
       # FIX-05: State machine uses gh api with proper HTTP status classification
@@ -1177,6 +1344,16 @@ jobs:
             scripts/ci
             .github/workflows
 
+      - name: Verify orchestration identity
+        run: |
+          set -euo pipefail
+          ORCH_SHA=$(git -C orchestration rev-parse HEAD)
+          if [ "$ORCH_SHA" != "${{ github.sha }}" ]; then
+            echo "::error::Orchestration checkout ($ORCH_SHA) != github.sha (${{ github.sha }})"
+            exit 1
+          fi
+          echo "Trust domain verified: orchestration=$ORCH_SHA"
+
       - name: Install check-jsonschema
         run: pip install --quiet 'check-jsonschema==0.40.0'
 
@@ -1314,6 +1491,16 @@ jobs:
           sparse-checkout: |
             scripts/ci
             .github/workflows
+
+      - name: Verify orchestration identity
+        run: |
+          set -euo pipefail
+          ORCH_SHA=$(git -C orchestration rev-parse HEAD)
+          if [ "$ORCH_SHA" != "${{ github.sha }}" ]; then
+            echo "::error::Orchestration checkout ($ORCH_SHA) != github.sha (${{ github.sha }})"
+            exit 1
+          fi
+          echo "Trust domain verified: orchestration=$ORCH_SHA"
 
       # ── Activation guard ──
       - name: Verify release activation
