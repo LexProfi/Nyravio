@@ -1629,6 +1629,153 @@ else
     fail "check_tag_via_api: 404 with unknown code should return UNKNOWN:oci_error_mixed (got: $RESULT)"
 fi
 
+# ── AUD-V2-01: OCI 404 edge cases (JSON type preservation) ──
+echo ""
+echo "── OCI 404 JSON type safety ──"
+
+# 9n6. null code in errors → UNKNOWN (not NOT_FOUND)
+setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
+    '{"errors":[{"code":"MANIFEST_UNKNOWN"},{"code":null}]}' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "UNKNOWN:non_oci_404" ]; then
+    pass "check_tag_via_api: 404 with null code → UNKNOWN:non_oci_404"
+else
+    fail "check_tag_via_api: 404 with null code should be UNKNOWN:non_oci_404 (got: $RESULT)"
+fi
+
+# 9n7. empty string code → UNKNOWN
+setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
+    '{"errors":[{"code":""}]}' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "UNKNOWN:non_oci_404" ]; then
+    pass "check_tag_via_api: 404 with empty code → UNKNOWN:non_oci_404"
+else
+    fail "check_tag_via_api: 404 with empty code should be UNKNOWN:non_oci_404 (got: $RESULT)"
+fi
+
+# 9n8. comma-injected code inside one JSON string → UNKNOWN
+setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
+    '{"errors":[{"code":"MANIFEST_UNKNOWN,NAME_UNKNOWN"}]}' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "UNKNOWN:oci_error_mixed" ]; then
+    pass "check_tag_via_api: 404 with comma-injected code → UNKNOWN:oci_error_mixed"
+else
+    fail "check_tag_via_api: 404 with comma-injected code should be UNKNOWN:oci_error_mixed (got: $RESULT)"
+fi
+
+# 9n9. missing code field → UNKNOWN
+setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
+    '{"errors":[{"message":"manifest not found"}]}' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "UNKNOWN:non_oci_404" ]; then
+    pass "check_tag_via_api: 404 with missing code → UNKNOWN:non_oci_404"
+else
+    fail "check_tag_via_api: 404 with missing code should be UNKNOWN:non_oci_404 (got: $RESULT)"
+fi
+
+# 9n10. numeric code → UNKNOWN
+setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
+    '{"errors":[{"code":404}]}' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "UNKNOWN:non_oci_404" ]; then
+    pass "check_tag_via_api: 404 with numeric code → UNKNOWN:non_oci_404"
+else
+    fail "check_tag_via_api: 404 with numeric code should be UNKNOWN:non_oci_404 (got: $RESULT)"
+fi
+
+# 9n11. boolean code → UNKNOWN
+setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
+    '{"errors":[{"code":true}]}' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "UNKNOWN:non_oci_404" ]; then
+    pass "check_tag_via_api: 404 with boolean code → UNKNOWN:non_oci_404"
+else
+    fail "check_tag_via_api: 404 with boolean code should be UNKNOWN:non_oci_404 (got: $RESULT)"
+fi
+
+# 9n12. non-object error element → UNKNOWN
+setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
+    '{"errors":["MANIFEST_UNKNOWN"]}' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "UNKNOWN:non_oci_404" ]; then
+    pass "check_tag_via_api: 404 with string element → UNKNOWN:non_oci_404"
+else
+    fail "check_tag_via_api: 404 with string element should be UNKNOWN:non_oci_404 (got: $RESULT)"
+fi
+
+# 9n13. empty errors array → UNKNOWN
+setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
+    '{"errors":[]}' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "UNKNOWN:non_oci_404" ]; then
+    pass "check_tag_via_api: 404 with empty errors array → UNKNOWN:non_oci_404"
+else
+    fail "check_tag_via_api: 404 with empty errors should be UNKNOWN:non_oci_404 (got: $RESULT)"
+fi
+
+# 9n14. errors is not an array → UNKNOWN
+setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
+    '{"errors":"not an array"}' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "UNKNOWN:non_oci_404" ]; then
+    pass "check_tag_via_api: 404 with string errors → UNKNOWN:non_oci_404"
+else
+    fail "check_tag_via_api: 404 with string errors should be UNKNOWN:non_oci_404 (got: $RESULT)"
+fi
+
+# 9n15. NAME_UNKNOWN → NOT_FOUND
+setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
+    '{"errors":[{"code":"NAME_UNKNOWN","message":"repo not found"}]}' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "NOT_FOUND" ]; then
+    pass "check_tag_via_api: 404 with NAME_UNKNOWN → NOT_FOUND"
+else
+    fail "check_tag_via_api: 404 with NAME_UNKNOWN should return NOT_FOUND (got: $RESULT)"
+fi
+
+# 9n16. mixed absence codes → NOT_FOUND
+setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
+    '{"errors":[{"code":"MANIFEST_UNKNOWN"},{"code":"NAME_UNKNOWN"}]}' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "NOT_FOUND" ]; then
+    pass "check_tag_via_api: 404 with mixed absence codes → NOT_FOUND"
+else
+    fail "check_tag_via_api: 404 with mixed absence codes should return NOT_FOUND (got: $RESULT)"
+fi
+
+# 9n17. unknown code with MANIFEST_UNKNOWN → UNKNOWN (fail-closed)
+setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
+    '{"errors":[{"code":"MANIFEST_UNKNOWN"},{"code":"SIZE_LIMIT_EXCEEDED"}]}' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "UNKNOWN:oci_error_mixed" ]; then
+    pass "check_tag_via_api: 404 with unknown+absence → UNKNOWN:oci_error_mixed"
+else
+    fail "check_tag_via_api: 404 with unknown+absence should be UNKNOWN:oci_error_mixed (got: $RESULT)"
+fi
+
+# 9n18. malformed JSON body → UNKNOWN
+setup_curl_mock "200" '{"token":"test-token-value"}' "404" \
+    'not valid json at all' \
+    ""
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "UNKNOWN:non_oci_404" ]; then
+    pass "check_tag_via_api: 404 with malformed JSON → UNKNOWN:non_oci_404"
+else
+    fail "check_tag_via_api: 404 with malformed JSON should be UNKNOWN:non_oci_404 (got: $RESULT)"
+fi
+
 # ── classify_github_release_state tests ──
 echo ""
 echo "── classify_github_release_state tests ──"
@@ -1707,9 +1854,18 @@ cat > "$SBOM_TEST_DIR/valid.cdx.json" <<'SBOMEOF'
 }
 SBOMEOF
 
+# Build a deterministic PATH containing only required tools, guaranteed to
+# exclude check-jsonschema regardless of the host environment.
+SBOM_ISOLATED_BIN=$(mktemp -d "$TEST_BASE/sbom-isolated-bin-XXXXXX")
+for tool in python3 bash jq sha256sum awk; do
+    tool_path=$(command -v "$tool" 2>/dev/null) || true
+    [ -n "$tool_path" ] && ln -s "$tool_path" "$SBOM_ISOLATED_BIN/$tool"
+done
+SBOM_CLEAN_PATH="$SBOM_ISOLATED_BIN"
+
 # 9s. Non-strict mode passes without check-jsonschema
 SBOM_EXIT=0
-RESULT=$(PATH="/usr/bin:/bin" bash "$SCRIPT_DIR/validate-sbom.sh" "$SBOM_TEST_DIR/valid.cdx.json" 2>&1) || SBOM_EXIT=$?
+RESULT=$(PATH="$SBOM_CLEAN_PATH" bash "$SCRIPT_DIR/validate-sbom.sh" "$SBOM_TEST_DIR/valid.cdx.json" 2>&1) || SBOM_EXIT=$?
 if [ "$SBOM_EXIT" -eq 0 ] && echo "$RESULT" | grep -q "PASS:"; then
     pass "validate-sbom.sh: non-strict passes structural validation"
 else
@@ -1717,7 +1873,7 @@ else
 fi
 
 # 9t. --strict with missing check-jsonschema → failure
-if PATH="/usr/bin:/bin" bash "$SCRIPT_DIR/validate-sbom.sh" --strict "$SBOM_TEST_DIR/valid.cdx.json" > /dev/null 2>&1; then
+if PATH="$SBOM_CLEAN_PATH" bash "$SCRIPT_DIR/validate-sbom.sh" --strict "$SBOM_TEST_DIR/valid.cdx.json" > /dev/null 2>&1; then
     fail "validate-sbom.sh: --strict should fail without check-jsonschema"
 else
     pass "validate-sbom.sh: --strict fails without check-jsonschema"
@@ -1822,9 +1978,8 @@ cp "$REPO_ROOT/scripts/ci/schemas/jsf-0.82.schema.json.sha256" "$SCHEMA_NO_TOOL_
 ln -s "$REPO_ROOT/scripts/ci/validate-sbom.sh" "$SCHEMA_NO_TOOL_DIR/validate-sbom.sh"
 cp "$SCHEMA_INTEGRITY_DIR/test.cdx.json" "$SCHEMA_NO_TOOL_DIR/test.cdx.json"
 
-# Use PATH that excludes check-jsonschema
-CLEAN_PATH=$(echo "$PATH" | tr ':' '\n' | grep -v "schema-" | tr '\n' ':' | sed 's/:$//')
-if PATH="$CLEAN_PATH" \
+# Deterministic PATH without check-jsonschema (reuse isolated bin from 9s)
+if PATH="$SBOM_CLEAN_PATH" \
    bash "$SCHEMA_NO_TOOL_DIR/validate-sbom.sh" --strict \
    "$SCHEMA_NO_TOOL_DIR/test.cdx.json" > /dev/null 2>&1; then
     fail "validate-sbom.sh: --strict without check-jsonschema should fail"

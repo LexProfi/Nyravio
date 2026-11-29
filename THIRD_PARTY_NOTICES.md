@@ -32,13 +32,13 @@ A copy of this license is included at `licenses/third-party/Apache-2.0.txt`.
 - Apache XML Security for Java 3.0.6 — Copyright The Apache Software Foundation
 - Apache Velocity Engine 2.4.1 — Copyright The Apache Software Foundation
 - Apache Commons Lang 3.17.0 — Copyright The Apache Software Foundation
-- Apache Commons Codec 1.18.0 — Copyright The Apache Software Foundation
+- Apache Commons Codec 1.21.0 — Copyright The Apache Software Foundation
 - Apache Commons Math 3.6.1 — Copyright The Apache Software Foundation
-- Apache Commons Logging 1.3.5 — Copyright The Apache Software Foundation
+- Apache Commons Logging 1.3.6 — Copyright The Apache Software Foundation
 - Apache HttpClient 5 (httpclient5, httpclient5-cache) — Copyright The Apache Software Foundation
 - Apache HttpCore 5 (httpcore5, httpcore5-h2) — Copyright The Apache Software Foundation
 - Google Guava 33.0.0-jre (guava, failureaccess, listenablefuture) — Copyright Google LLC
-- ByteBuddy 1.18.8 — Copyright Rafael Winterhalter
+- ByteBuddy 1.18.11 — Copyright Rafael Winterhalter
 - Hibernate ORM 7.4.5.Final (hibernate-core, hibernate-platform, hibernate-models) — Copyright Red Hat, Inc. and contributors
 - Hibernate Validator 9.1.3.Final — Copyright Red Hat, Inc. and contributors
 - SnakeYAML 2.6 — Copyright SnakeYAML contributors
@@ -72,7 +72,7 @@ A copy of this license is included at `licenses/third-party/MIT.txt`.
 The following components are licensed under the BSD 2-Clause License.
 A copy of this license is included at `licenses/third-party/BSD-2-Clause.txt`.
 
-- PostgreSQL JDBC Driver 42.7.3 — Copyright PostgreSQL Global Development Group
+- PostgreSQL JDBC Driver 42.7.13 — Copyright PostgreSQL Global Development Group
 
 ### BSD 3-Clause License
 

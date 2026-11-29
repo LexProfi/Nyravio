@@ -186,52 +186,28 @@ check_tag_via_api() {
             echo "AUTH_FAILURE"
             ;;
         404)
-            # Validate 404 is a genuine OCI errors response.
-            # Scan ALL error codes in the errors array (not just the first).
-            # Only MANIFEST_UNKNOWN and NAME_UNKNOWN confirm resource absence.
-            # Any auth-related code anywhere in the array → AUTH_FAILURE.
-            # Mixed or unknown codes → UNKNOWN (fail-closed).
-            local all_codes
-            all_codes=$(jq -re '
-                if (.errors | type) == "array" and (.errors | length) > 0
-                then [.errors[].code] | join(",")
-                else empty end' < "$body_tmpfile" 2>/dev/null) || true
+            # Classify 404 entirely within jq to preserve JSON types and
+            # element boundaries — no CSV intermediary that loses type info.
+            # Auth codes take priority; only validated absence codes confirm
+            # NOT_FOUND; everything else is UNKNOWN (fail-closed).
+            local classification
+            classification=$(jq -re '
+                if (.errors | type) != "array" or (.errors | length) == 0
+                    then "UNKNOWN:non_oci_404"
+                elif any(.errors[];
+                         type != "object"
+                         or (has("code") | not)
+                         or (.code | type) != "string"
+                         or (.code | length) == 0)
+                    then "UNKNOWN:non_oci_404"
+                elif any(.errors[]; .code == "DENIED" or .code == "UNAUTHORIZED")
+                    then "AUTH_FAILURE"
+                elif all(.errors[]; .code == "MANIFEST_UNKNOWN" or .code == "NAME_UNKNOWN")
+                    then "NOT_FOUND"
+                else "UNKNOWN:oci_error_mixed"
+                end' < "$body_tmpfile" 2>/dev/null) || true
             rm -f "$body_tmpfile" "$headers_tmpfile"
-
-            if [ -z "$all_codes" ]; then
-                # No valid OCI error codes — cannot confirm absence
-                echo "UNKNOWN:non_oci_404"
-                return
-            fi
-
-            # Check for auth-related codes anywhere in the array (takes priority)
-            local has_auth=false has_absence=false has_unknown=false
-            IFS=',' read -ra CODE_ARRAY <<< "$all_codes"
-            for code in "${CODE_ARRAY[@]}"; do
-                case "$code" in
-                    DENIED|UNAUTHORIZED)
-                        has_auth=true
-                        ;;
-                    MANIFEST_UNKNOWN|NAME_UNKNOWN)
-                        has_absence=true
-                        ;;
-                    *)
-                        has_unknown=true
-                        ;;
-                esac
-            done
-
-            # Auth failure takes priority over everything
-            if [ "$has_auth" = "true" ]; then
-                echo "AUTH_FAILURE"
-            elif [ "$has_unknown" = "true" ]; then
-                # Unknown codes present — cannot confirm absence
-                echo "UNKNOWN:oci_error_mixed"
-            elif [ "$has_absence" = "true" ]; then
-                echo "NOT_FOUND"
-            else
-                echo "UNKNOWN:non_oci_404"
-            fi
+            echo "${classification:-UNKNOWN:non_oci_404}"
             ;;
         429)
             rm -f "$body_tmpfile" "$headers_tmpfile"
