@@ -544,6 +544,58 @@ verify_draft_assets() {
     echo "SUMMARY:has_conflict=$has_conflict,has_missing=$has_missing,has_unexpected=$has_unexpected"
 }
 
+# ── cross_verify_manifest ──
+#
+# Cross-verify release manifest fields against trusted workflow context.
+# This is the production verification logic used by finalize jobs.
+#
+# Usage: cross_verify_manifest MANIFEST_FILE EXPECTED_SHA EXPECTED_VERSION EXPECTED_DIGEST EXPECTED_IMAGE_ID EXPECTED_IMAGE
+#
+# Returns 0 if all fields match, 1 if any mismatch.
+# On failure, writes diagnostic to stdout.
+#
+cross_verify_manifest() {
+    local manifest="$1" expected_sha="$2" expected_version="$3"
+    local expected_digest="$4" expected_image_id="$5" expected_image="$6"
+
+    if [ ! -f "$manifest" ]; then
+        echo "FAIL: Manifest file not found: $manifest"
+        return 1
+    fi
+
+    local errors=0
+    local m_sha m_version m_digest m_image_id m_image
+
+    m_sha=$(jq -r '.source_sha // empty' "$manifest")
+    m_version=$(jq -r '.version // empty' "$manifest")
+    m_digest=$(jq -r '.registry_digest // empty' "$manifest")
+    m_image_id=$(jq -r '.candidate_image_id // empty' "$manifest")
+    m_image=$(jq -r '.registry_image // empty' "$manifest")
+
+    if [ "$m_sha" != "$expected_sha" ]; then
+        echo "FAIL: source_sha mismatch: manifest=$m_sha expected=$expected_sha"
+        errors=$((errors + 1))
+    fi
+    if [ "$m_version" != "$expected_version" ]; then
+        echo "FAIL: version mismatch: manifest=$m_version expected=$expected_version"
+        errors=$((errors + 1))
+    fi
+    if [ "$m_digest" != "$expected_digest" ]; then
+        echo "FAIL: registry_digest mismatch: manifest=$m_digest expected=$expected_digest"
+        errors=$((errors + 1))
+    fi
+    if [ "$m_image_id" != "$expected_image_id" ]; then
+        echo "FAIL: candidate_image_id mismatch: manifest=$m_image_id expected=$expected_image_id"
+        errors=$((errors + 1))
+    fi
+    if [ "$m_image" != "$expected_image" ]; then
+        echo "FAIL: registry_image mismatch: manifest=$m_image expected=$expected_image"
+        errors=$((errors + 1))
+    fi
+
+    [ "$errors" -eq 0 ]
+}
+
 # ── validate_release_manifest_fields ──
 #
 # Validate that release manifest fields have correct formats.
@@ -554,14 +606,16 @@ verify_draft_assets() {
 # Returns 0 if valid, 1 if invalid.
 # On failure, writes diagnostic to stdout.
 #
-# Field format requirements:
-#   version          — valid semver (via _semver_valid)
-#   source_sha       — exactly 40 lowercase hex characters
+# Field format requirements (all mandatory):
+#   version            — valid semver (via _semver_valid)
+#   source_sha         — exactly 40 lowercase hex characters
 #   candidate_image_id — sha256:<64 lowercase hex chars>
-#   registry_digest  — sha256:<64 lowercase hex chars>
-#   registry_image   — non-empty string containing ':'
-#   workflow_run_id  — non-empty numeric string
-#   run_attempt      — non-empty numeric string
+#   registry_digest    — sha256:<64 lowercase hex chars>
+#   registry_image     — non-empty string containing ':'
+#   workflow_run_id    — non-empty numeric string
+#   run_attempt        — non-empty numeric string
+#   orchestration_sha  — exactly 40 lowercase hex characters
+#   expected_digest    — sha256:<64 lowercase hex chars>
 #
 validate_release_manifest_fields() {
     local manifest="$1"
@@ -581,7 +635,8 @@ try:
         m = json.load(f)
     # Output field values for shell consumption
     fields = ['version', 'source_sha', 'candidate_image_id', 'registry_digest',
-              'registry_image', 'workflow_run_id', 'run_attempt', 'orchestration_sha']
+              'registry_image', 'workflow_run_id', 'run_attempt', 'orchestration_sha',
+              'expected_digest']
     for k in fields:
         v = m.get(k, '')
         if not isinstance(v, str):
@@ -598,7 +653,7 @@ PYEOF
         return 1
     }
 
-    local version source_sha candidate_id registry_digest registry_image run_id run_attempt orchestration_sha
+    local version source_sha candidate_id registry_digest registry_image run_id run_attempt orchestration_sha expected_digest
     {
         read -r version
         read -r source_sha
@@ -608,6 +663,7 @@ PYEOF
         read -r run_id
         read -r run_attempt
         read -r orchestration_sha
+        read -r expected_digest
     } <<< "$content"
 
     local errors=0
@@ -654,12 +710,23 @@ PYEOF
         errors=$((errors + 1))
     fi
 
-    # orchestration_sha — 40 lowercase hex (optional for schema_version 1, but validated if present)
-    if [ -n "$orchestration_sha" ]; then
-        if ! [[ "$orchestration_sha" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "FAIL: orchestration_sha must be 40 lowercase hex chars, got: '$orchestration_sha'"
-            errors=$((errors + 1))
-        fi
+    # orchestration_sha — mandatory, exactly 40 lowercase hex chars
+    if [ -z "$orchestration_sha" ]; then
+        echo "FAIL: orchestration_sha is required but missing"
+        errors=$((errors + 1))
+    elif ! [[ "$orchestration_sha" =~ ^[0-9a-f]{40}$ ]]; then
+        echo "FAIL: orchestration_sha must be 40 lowercase hex chars, got: '$orchestration_sha'"
+        errors=$((errors + 1))
+    fi
+
+    # expected_digest — mandatory, sha256:<64 hex>
+    # This is the pre-push digest computed before registry interaction.
+    if [ -z "$expected_digest" ]; then
+        echo "FAIL: expected_digest is required but missing"
+        errors=$((errors + 1))
+    elif ! [[ "$expected_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        echo "FAIL: expected_digest must match sha256:<64 hex>, got: '$expected_digest'"
+        errors=$((errors + 1))
     fi
 
     [ "$errors" -eq 0 ]

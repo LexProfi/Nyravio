@@ -746,21 +746,24 @@ jobs:
           tar xz -C /usr/local/bin crane < /tmp/crane.tar.gz
           crane version
 
-      # ── DEF-02: Compute expected OCI digest before push ──
+      # ── DEF-02: Compute expected OCI digest before push (mandatory) ──
+      # Fail-closed: if digest computation fails, publication is blocked.
+      # This establishes the pre-push identity anchor for the artifact.
       - name: Compute pre-push digest
         id: prepush_digest
         run: |
           set -euo pipefail
-          # crane digest --tarball computes the manifest digest locally
-          # without any registry interaction.
-          EXPECTED_DIGEST=$(crane digest --tarball /tmp/nyravio-image.tar.gz 2>/dev/null) || true
-          if [ -n "$EXPECTED_DIGEST" ]; then
-            echo "digest=${EXPECTED_DIGEST}" >> "$GITHUB_OUTPUT"
-            echo "Pre-push expected OCI digest: $EXPECTED_DIGEST"
-          else
-            echo "digest=" >> "$GITHUB_OUTPUT"
-            echo "::notice::Pre-push digest computation not available (tarball format may differ from OCI)"
+          EXPECTED_DIGEST=$(crane digest --tarball /tmp/nyravio-image.tar.gz)
+          if [ -z "$EXPECTED_DIGEST" ]; then
+            echo "::error::crane digest --tarball returned empty digest"
+            exit 1
           fi
+          if ! [[ "$EXPECTED_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Pre-push digest has unexpected format: $EXPECTED_DIGEST"
+            exit 1
+          fi
+          echo "digest=${EXPECTED_DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "Pre-push expected OCI digest: $EXPECTED_DIGEST"
 
       # ── Install SBOM schema validator (required for --strict mode) ──
       - name: Install check-jsonschema
@@ -791,10 +794,14 @@ jobs:
           sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json > SHA256SUMS.prepub
           echo "Prepublication checksums created"
 
-      # ── DEF-06: Recovery detection ──
+      # ── DEF-06: Recovery detection (fail-closed) ──
       # On re-run after partial publication failure, the draft may already
       # contain the original manifest and checksums. Download them to avoid
       # regenerating non-deterministic fields (workflow_run_id, run_attempt).
+      #
+      # AUD-06: If an existing release is detected but recovery fails,
+      # the pipeline BLOCKS. Unknown prior state does not permit fresh creation.
+      # Only NOT_FOUND (no existing release) allows fresh candidate creation.
       - name: Detect recovery state
         id: recovery
         env:
@@ -808,54 +815,93 @@ jobs:
           RELEASE_STATE=$(classify_github_release_state "$GITHUB_REPOSITORY" "v${VERSION}" "$SHA")
           echo "Release state: $RELEASE_STATE"
 
-          if [ "$RELEASE_STATE" = "DRAFT_SAME_SHA" ] || [ "$RELEASE_STATE" = "PUBLISHED_SAME_SHA" ]; then
-            # Try to download the original release-manifest.json and SHA256SUMS
-            RECOVERY_DIR=$(mktemp -d)
-            if gh release download "v${VERSION}" --pattern "release-manifest.json" --pattern "SHA256SUMS" --dir "$RECOVERY_DIR" 2>/dev/null; then
-              if [ -f "$RECOVERY_DIR/release-manifest.json" ] && [ -f "$RECOVERY_DIR/SHA256SUMS" ]; then
-                # Verify the original manifest references the same source SHA
-                ORIG_SHA=$(jq -r '.source_sha' "$RECOVERY_DIR/release-manifest.json")
-                if [ "$ORIG_SHA" = "$SHA" ]; then
-                  # Verify our SBOMs match the original checksums
-                  cd release-artifacts
-                  SBOM_OK=true
-                  for f in backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json; do
-                    ORIG_HASH=$(grep "  ${f}$" "$RECOVERY_DIR/SHA256SUMS" | awk '{print $1}')
-                    CURR_HASH=$(sha256sum "$f" | awk '{print $1}')
-                    if [ "$ORIG_HASH" != "$CURR_HASH" ]; then
-                      echo "SBOM $f differs from original draft — fresh creation needed"
-                      SBOM_OK=false
-                      break
-                    fi
-                  done
-                  cd ..
-
-                  if [ "$SBOM_OK" = "true" ]; then
-                    # Recovery: use original manifest and checksums
-                    cp "$RECOVERY_DIR/release-manifest.json" release-artifacts/release-manifest.json
-                    cp "$RECOVERY_DIR/SHA256SUMS" release-artifacts/SHA256SUMS
-                    rm -f release-artifacts/SHA256SUMS.prepub
-                    echo "is_recovery=true" >> "$GITHUB_OUTPUT"
-                    echo "Recovery: original manifest and checksums restored from draft"
-                  else
-                    echo "is_recovery=false" >> "$GITHUB_OUTPUT"
-                  fi
-                else
-                  echo "Original manifest has different source_sha — fresh creation needed"
-                  echo "is_recovery=false" >> "$GITHUB_OUTPUT"
-                fi
-              else
-                echo "Draft missing manifest or checksums — fresh creation needed"
-                echo "is_recovery=false" >> "$GITHUB_OUTPUT"
-              fi
-            else
-              echo "Draft asset download failed — fresh creation needed"
+          case "$RELEASE_STATE" in
+            NOT_FOUND)
+              # No existing release — fresh creation permitted
               echo "is_recovery=false" >> "$GITHUB_OUTPUT"
-            fi
-            rm -rf "$RECOVERY_DIR"
-          else
-            echo "is_recovery=false" >> "$GITHUB_OUTPUT"
-          fi
+              echo "No existing release — fresh candidate creation"
+              ;;
+
+            DRAFT_SAME_SHA|PUBLISHED_SAME_SHA)
+              # Existing release for same SHA — must recover original assets.
+              # Failure to recover is a hard stop (not a fallthrough to fresh creation).
+              RECOVERY_DIR=$(mktemp -d)
+
+              if ! gh release download "v${VERSION}" --pattern "release-manifest.json" --pattern "SHA256SUMS" --dir "$RECOVERY_DIR" 2>/dev/null; then
+                rm -rf "$RECOVERY_DIR"
+                echo "::error::Existing release v${VERSION} found but cannot download assets"
+                echo "::error::Cannot determine prior publication state — manual intervention required"
+                exit 1
+              fi
+
+              if [ ! -f "$RECOVERY_DIR/release-manifest.json" ] || [ ! -f "$RECOVERY_DIR/SHA256SUMS" ]; then
+                rm -rf "$RECOVERY_DIR"
+                echo "::error::Existing release v${VERSION} missing manifest or checksums"
+                echo "::error::Cannot determine prior publication state — manual intervention required"
+                exit 1
+              fi
+
+              # Verify the original manifest references the same source SHA
+              ORIG_SHA=$(jq -r '.source_sha' "$RECOVERY_DIR/release-manifest.json")
+              if [ "$ORIG_SHA" != "$SHA" ]; then
+                rm -rf "$RECOVERY_DIR"
+                echo "::error::Existing release manifest has source_sha=$ORIG_SHA but expected $SHA"
+                echo "::error::Release version conflict — manual intervention required"
+                exit 1
+              fi
+
+              # Verify our SBOMs match the original checksums
+              cd release-artifacts
+              for f in backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json; do
+                ORIG_HASH=$(grep "  ${f}$" "$RECOVERY_DIR/SHA256SUMS" | awk '{print $1}')
+                CURR_HASH=$(sha256sum "$f" | awk '{print $1}')
+                if [ "$ORIG_HASH" != "$CURR_HASH" ]; then
+                  cd ..
+                  rm -rf "$RECOVERY_DIR"
+                  echo "::error::SBOM $f differs from existing release — build is not reproducible"
+                  echo "::error::Cannot safely recover — manual intervention required"
+                  exit 1
+                fi
+              done
+              cd ..
+
+              # All checks passed — restore original manifest and checksums
+              cp "$RECOVERY_DIR/release-manifest.json" release-artifacts/release-manifest.json
+              cp "$RECOVERY_DIR/SHA256SUMS" release-artifacts/SHA256SUMS
+              rm -f release-artifacts/SHA256SUMS.prepub
+              rm -rf "$RECOVERY_DIR"
+              echo "is_recovery=true" >> "$GITHUB_OUTPUT"
+              echo "Recovery: original manifest and checksums restored from existing release"
+
+              # AUD-07: Validate recovered assets BEFORE any mutation
+              RECOVERED_SHA=$(jq -r '.source_sha' release-artifacts/release-manifest.json)
+              if [ "$RECOVERED_SHA" != "$SHA" ]; then
+                echo "::error::Recovered manifest source_sha mismatch"
+                exit 1
+              fi
+              echo "Recovery validated: manifest verified before any publication"
+              ;;
+
+            DRAFT_DIFFERENT_SHA)
+              echo "::error::Draft release v${VERSION} targets different commit (expected $SHA)"
+              exit 1
+              ;;
+
+            PUBLISHED_DIFFERENT_SHA)
+              echo "::error::Published release v${VERSION} exists for different commit"
+              exit 1
+              ;;
+
+            API_ERROR)
+              echo "::error::GitHub Release API error — cannot determine release state"
+              exit 1
+              ;;
+
+            *)
+              echo "::error::Unexpected release state: $RELEASE_STATE"
+              exit 1
+              ;;
+          esac
 
       # ── AUD-07: Immutable candidate identity record (BEFORE publication) ──
       # Records all pre-known identity fields BEFORE any registry interaction.
@@ -1023,16 +1069,18 @@ jobs:
             exit 1
           fi
 
-          # DEF-02: Verify post-push digest matches pre-push computation
-          if [ -n "${PREPUSH_DIGEST:-}" ]; then
-            if [ "$DIGEST" = "$PREPUSH_DIGEST" ]; then
-              echo "Pre-push digest verified: local computation matches registry"
-            else
-              echo "::warning::Pre-push digest ($PREPUSH_DIGEST) differs from registry ($DIGEST)"
-              echo "::warning::Docker save format may differ from OCI manifest — image ID verified instead"
-            fi
+          # DEF-02: Verify post-push digest matches pre-push computation (mandatory).
+          # Pre-push digest is always computed — absence means pipeline error.
+          if [ -z "${PREPUSH_DIGEST:-}" ]; then
+            echo "::error::Pre-push digest not available — pipeline integrity violation"
+            exit 1
           fi
-          echo "Published artifact verified: digest=$DIGEST, id=$PULLED_ID"
+          if [ "$DIGEST" != "$PREPUSH_DIGEST" ]; then
+            echo "::error::Post-push digest ($DIGEST) differs from pre-push digest ($PREPUSH_DIGEST)"
+            echo "::error::Publication produced a different artifact than what was locally verified"
+            exit 1
+          fi
+          echo "Published artifact verified: digest=$DIGEST (matches pre-push), id=$PULLED_ID"
 
       # ── Provenance attestation ──
       # FIX-03: Check/attest using immutable digest reference, NOT mutable tag.
@@ -1157,8 +1205,11 @@ jobs:
           bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
           echo "All release assets validated (strict)"
 
-      # ── DEF-06: Validate recovered assets (recovery mode only) ──
-      - name: Validate recovered release assets
+      # ── Post-publication recovery verification ──
+      # Pre-publication recovery validation happens in the "Detect recovery state"
+      # step BEFORE any registry mutations. This step verifies the recovered
+      # manifest's digest matches the actual registry state after publication.
+      - name: Verify recovered manifest against registry state
         if: steps.recovery.outputs.is_recovery == 'true'
         env:
           DIGEST: ${{ steps.resolve_digest.outputs.digest }}
@@ -1166,9 +1217,8 @@ jobs:
           SHA: ${{ needs.validate.outputs.sha }}
         run: |
           set -euo pipefail
-          echo "Recovery mode: validating restored original assets"
+          echo "Recovery mode: cross-verifying recovered manifest against registry state"
 
-          # Verify the original manifest's digest matches current publication
           MANIFEST_DIGEST=$(jq -r '.registry_digest' release-artifacts/release-manifest.json)
           MANIFEST_SHA=$(jq -r '.source_sha' release-artifacts/release-manifest.json)
           MANIFEST_IMAGE_ID=$(jq -r '.candidate_image_id' release-artifacts/release-manifest.json)
@@ -1182,13 +1232,13 @@ jobs:
             exit 1
           fi
           if [ "$MANIFEST_DIGEST" != "$DIGEST" ]; then
-            echo "::error::Recovered manifest digest ($MANIFEST_DIGEST) != current ($DIGEST)"
+            echo "::error::Recovered manifest digest ($MANIFEST_DIGEST) != registry ($DIGEST)"
             exit 1
           fi
 
           # Validate complete asset set
           bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
-          echo "Recovered release assets validated (strict)"
+          echo "Recovered release assets verified against registry state"
 
       # ── Create or update draft GitHub Release ──
       # FIX-05: State machine uses gh api with proper HTTP status classification
