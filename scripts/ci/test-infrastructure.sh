@@ -2520,20 +2520,20 @@ else
     pass "E2E cross-verify: wrong orchestration_sha rejected via 7th parameter"
 fi
 
-# ── 10g. Recovery lifecycle: recovered manifest reused when SBOMs match ──
-# Simulates: existing draft has manifest+checksums, SBOMs rebuilt match originals
+# ── 10g. Recovery lifecycle: complete original candidate package ──
+# NEXT-02: Recovery downloads the ENTIRE original package (manifest, SBOMs,
+# checksums) and verifies integrity via sha256sum -c, NOT by regenerating
+# SBOMs and comparing byte-for-byte.
 E2E_RECOVERY_DIR=$(mktemp -d "$TEST_BASE/e2e-recovery-XXXXXX")
 E2E_REC_ARTIFACTS="$E2E_RECOVERY_DIR/release-artifacts"
-E2E_REC_DRAFT="$E2E_RECOVERY_DIR/draft"
-mkdir -p "$E2E_REC_ARTIFACTS" "$E2E_REC_DRAFT"
+mkdir -p "$E2E_REC_ARTIFACTS"
 
-# "Current build" SBOMs
+# Simulate the complete original candidate package (as if downloaded from draft)
 create_test_sbom "$E2E_REC_ARTIFACTS/backend-sbom.cdx.json" "backend"
 create_test_sbom "$E2E_REC_ARTIFACTS/frontend-sbom.cdx.json" "frontend"
 create_test_sbom "$E2E_REC_ARTIFACTS/container-sbom.cdx.json" "container"
 
-# "Original draft" manifest (from previous run)
-cat > "$E2E_REC_DRAFT/release-manifest.json" <<MANIFEST
+cat > "$E2E_REC_ARTIFACTS/release-manifest.json" <<MANIFEST
 {
   "schema_version": "1",
   "version": "${E2E_VERSION}",
@@ -2548,85 +2548,76 @@ cat > "$E2E_REC_DRAFT/release-manifest.json" <<MANIFEST
 }
 MANIFEST
 
-# "Original draft" SHA256SUMS (matches current SBOMs since deterministic)
-(cd "$E2E_REC_ARTIFACTS" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json > "$E2E_REC_DRAFT/SHA256SUMS")
-(cd "$E2E_REC_DRAFT" && sha256sum release-manifest.json >> SHA256SUMS)
+# Create SHA256SUMS covering all assets (as original publish job would)
+(cd "$E2E_REC_ARTIFACTS" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json > SHA256SUMS)
 
-# Recovery detection: verify SBOMs match original checksums
-ORIG_SHA=$(jq -r '.source_sha' "$E2E_REC_DRAFT/release-manifest.json")
-REC_SBOM_OK=true
-for f in backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json; do
-    ORIG_HASH=$(grep "  ${f}$" "$E2E_REC_DRAFT/SHA256SUMS" | awk '{print $1}')
-    CURR_HASH=$(sha256sum "$E2E_REC_ARTIFACTS/$f" | awk '{print $1}')
-    if [ "$ORIG_HASH" != "$CURR_HASH" ]; then
-        REC_SBOM_OK=false
-        break
-    fi
-done
-
-if [ "$ORIG_SHA" = "$E2E_SHA" ] && [ "$REC_SBOM_OK" = "true" ]; then
-    # Recovery: copy original manifest and checksums
-    cp "$E2E_REC_DRAFT/release-manifest.json" "$E2E_REC_ARTIFACTS/release-manifest.json"
-    cp "$E2E_REC_DRAFT/SHA256SUMS" "$E2E_REC_ARTIFACTS/SHA256SUMS"
-
-    # Cross-verify recovered manifest
-    REC_MANIFEST_SHA=$(jq -r '.source_sha' "$E2E_REC_ARTIFACTS/release-manifest.json")
-    REC_MANIFEST_DIGEST=$(jq -r '.registry_digest' "$E2E_REC_ARTIFACTS/release-manifest.json")
-    REC_MANIFEST_IMAGE_ID=$(jq -r '.candidate_image_id' "$E2E_REC_ARTIFACTS/release-manifest.json")
-
-    # Verify the recovered manifest retains the ORIGINAL run_id (not current)
-    REC_RUN_ID=$(jq -r '.workflow_run_id' "$E2E_REC_ARTIFACTS/release-manifest.json")
-
-    REC_OK=true
-    [ "$REC_MANIFEST_SHA" = "$E2E_SHA" ] || REC_OK=false
-    [ "$REC_MANIFEST_DIGEST" = "$E2E_DIGEST" ] || REC_OK=false
-    [ "$REC_MANIFEST_IMAGE_ID" = "$E2E_IMAGE_ID" ] || REC_OK=false
-    [ "$REC_RUN_ID" = "88887777" ] || REC_OK=false  # Original run, not current
-
-    # Validate asset set
-    if [ "$REC_OK" = "true" ] && bash "$SCRIPT_DIR/validate-release-assets.sh" "$E2E_REC_ARTIFACTS" > /dev/null 2>&1; then
-        pass "E2E recovery: recovered manifest reused with original run_id"
-    else
-        fail "E2E recovery: recovered assets should validate"
-    fi
-else
-    fail "E2E recovery: SBOM match detection failed"
+# Recovery verification: use sha256sum -c (same as release.yml recovery path)
+REC_CHECKSUM_OK=true
+if ! (cd "$E2E_REC_ARTIFACTS" && sha256sum -c SHA256SUMS > /dev/null 2>&1); then
+    REC_CHECKSUM_OK=false
 fi
 
-# ── 10h. Recovery rejection: SBOM mismatch must BLOCK pipeline ──
-# AUD-06: When an existing release is detected but SBOMs don't match,
-# the pipeline must block — NOT fall through to fresh creation.
-# This test verifies the fail-closed contract.
+# Verify manifest fields match expected context
+ORIG_SHA=$(jq -r '.source_sha' "$E2E_REC_ARTIFACTS/release-manifest.json")
+REC_RUN_ID=$(jq -r '.workflow_run_id' "$E2E_REC_ARTIFACTS/release-manifest.json")
+REC_MANIFEST_DIGEST=$(jq -r '.registry_digest' "$E2E_REC_ARTIFACTS/release-manifest.json")
+
+REC_OK=true
+[ "$REC_CHECKSUM_OK" = "true" ] || REC_OK=false
+[ "$ORIG_SHA" = "$E2E_SHA" ] || REC_OK=false
+[ "$REC_RUN_ID" = "88887777" ] || REC_OK=false  # Original run, not current
+[ "$REC_MANIFEST_DIGEST" = "$E2E_DIGEST" ] || REC_OK=false
+
+# Cross-verify using shared production function
+if [ "$REC_OK" = "true" ] \
+    && cross_verify_manifest "$E2E_REC_ARTIFACTS/release-manifest.json" \
+         "$E2E_SHA" "$E2E_VERSION" "$E2E_DIGEST" "$E2E_IMAGE_ID" "$E2E_EXPECTED_IMAGE" \
+         "$E2E_ORCH_SHA" > /dev/null 2>&1 \
+    && bash "$SCRIPT_DIR/validate-release-assets.sh" "$E2E_REC_ARTIFACTS" > /dev/null 2>&1; then
+    pass "E2E recovery: complete original package verified via sha256sum -c"
+else
+    fail "E2E recovery: complete original package should verify"
+fi
+
+# ── 10h. Recovery rejection: tampered asset detected by sha256sum -c ──
+# NEXT-02: When an original asset is tampered after download, sha256sum -c
+# detects the mismatch and blocks recovery. The pipeline must NOT fall
+# through to fresh creation.
 E2E_REC_DIFF_DIR=$(mktemp -d "$TEST_BASE/e2e-rec-diff-XXXXXX")
 E2E_REC_DIFF_ARTIFACTS="$E2E_REC_DIFF_DIR/release-artifacts"
-E2E_REC_DIFF_DRAFT="$E2E_REC_DIFF_DIR/draft"
-mkdir -p "$E2E_REC_DIFF_ARTIFACTS" "$E2E_REC_DIFF_DRAFT"
+mkdir -p "$E2E_REC_DIFF_ARTIFACTS"
 
-# Different SBOMs than original
-create_test_sbom "$E2E_REC_DIFF_ARTIFACTS/backend-sbom.cdx.json" "backend-v2"
+# Start with valid package
+create_test_sbom "$E2E_REC_DIFF_ARTIFACTS/backend-sbom.cdx.json" "backend"
 create_test_sbom "$E2E_REC_DIFF_ARTIFACTS/frontend-sbom.cdx.json" "frontend"
 create_test_sbom "$E2E_REC_DIFF_ARTIFACTS/container-sbom.cdx.json" "container"
 
-# Original checksums (from first run with different backend SBOM)
-create_test_sbom "$E2E_REC_DIFF_DIR/orig-backend.cdx.json" "backend"
-(cd "$E2E_REC_DIFF_DIR" && sha256sum orig-backend.cdx.json | sed 's/orig-backend.cdx.json/backend-sbom.cdx.json/' > "$E2E_REC_DIFF_DRAFT/SHA256SUMS")
-(cd "$E2E_REC_DIFF_ARTIFACTS" && sha256sum frontend-sbom.cdx.json container-sbom.cdx.json >> "$E2E_REC_DIFF_DRAFT/SHA256SUMS")
+cat > "$E2E_REC_DIFF_ARTIFACTS/release-manifest.json" <<MANIFEST
+{
+  "schema_version": "1",
+  "version": "${E2E_VERSION}",
+  "source_sha": "${E2E_SHA}",
+  "orchestration_sha": "${E2E_ORCH_SHA}",
+  "candidate_image_id": "${E2E_IMAGE_ID}",
+  "registry_digest": "${E2E_DIGEST}",
+  "expected_digest": "${E2E_PREPUSH_DIGEST}",
+  "registry_image": "${E2E_REGISTRY}/${E2E_IMAGE_NAME}:${E2E_VERSION}",
+  "workflow_run_id": "88887777",
+  "run_attempt": "1"
+}
+MANIFEST
 
-# Recovery check: SBOMs should NOT match → must block
-REC_DIFF_BLOCKED=false
-for f in backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json; do
-    ORIG_HASH=$(grep "  ${f}$" "$E2E_REC_DIFF_DRAFT/SHA256SUMS" | awk '{print $1}')
-    CURR_HASH=$(sha256sum "$E2E_REC_DIFF_ARTIFACTS/$f" | awk '{print $1}')
-    if [ "$ORIG_HASH" != "$CURR_HASH" ]; then
-        REC_DIFF_BLOCKED=true
-        break
-    fi
-done
+# Create checksums from valid state
+(cd "$E2E_REC_DIFF_ARTIFACTS" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json > SHA256SUMS)
 
-if [ "$REC_DIFF_BLOCKED" = "true" ]; then
-    pass "E2E recovery rejection: SBOM mismatch correctly blocks pipeline"
+# Tamper with backend SBOM AFTER checksum creation (simulates corruption)
+create_test_sbom "$E2E_REC_DIFF_ARTIFACTS/backend-sbom.cdx.json" "backend-tampered"
+
+# sha256sum -c should detect the mismatch
+if (cd "$E2E_REC_DIFF_ARTIFACTS" && sha256sum -c SHA256SUMS > /dev/null 2>&1); then
+    fail "E2E recovery rejection: tampered asset should be detected by sha256sum -c"
 else
-    fail "E2E recovery rejection: SBOM mismatch should block (not allow fresh creation)"
+    pass "E2E recovery rejection: tampered asset detected by sha256sum -c"
 fi
 
 # ── 10i. Candidate record with PENDING digest passes field validation ──
