@@ -448,6 +448,7 @@ jobs:
     timeout-minutes: 35
     outputs:
       image_id: ${{ steps.verify.outputs.image_id }}
+      artifact_id: ${{ steps.upload_image.outputs.artifact-id }}
     env:
       COMPOSE_PROJECT_NAME: nyravio-release-${{ github.run_id }}
     steps:
@@ -539,6 +540,7 @@ jobs:
           ls -lh /tmp/nyravio-image.tar
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_image
         with:
           name: release-image
           path: /tmp/nyravio-image.tar
@@ -570,7 +572,7 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: release-image
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
           path: /tmp
 
       - name: Load and verify candidate image
@@ -670,6 +672,8 @@ jobs:
     if: needs.detect-state.outputs.is_recovery != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      artifact_id: ${{ steps.upload_sbom.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -706,7 +710,7 @@ jobs:
       # ── Container SBOM (scan the built image, with integrity verification) ──
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: release-image
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
           path: /tmp
 
       - name: Container SBOM
@@ -761,6 +765,7 @@ jobs:
           echo "All 3 SBOMs validated (structural + schema)"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_sbom
         with:
           name: release-sbom
           path: sbom-staging/
@@ -786,6 +791,8 @@ jobs:
     timeout-minutes: 15
     outputs:
       prepush_digest: ${{ steps.prepush_digest.outputs.digest }}
+      package_checksum: ${{ steps.package_integrity.outputs.checksum }}
+      artifact_id: ${{ steps.upload_candidate.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -796,7 +803,7 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: release-image
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
           path: /tmp
 
       - name: Load and verify image identity
@@ -840,7 +847,7 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: release-sbom
+          artifact-ids: ${{ needs.sbom.outputs.artifact_id }}
           path: release-artifacts
 
       - name: Install check-jsonschema
@@ -888,7 +895,7 @@ jobs:
 
           # Structural validation
           source scripts/ci/lib-release.sh
-          if ! validate_release_manifest_fields release-artifacts/candidate-record.json; then
+          if ! validate_candidate_record_fields release-artifacts/candidate-record.json; then
             echo "::error::Candidate record fails structural validation"
             exit 1
           fi
@@ -907,7 +914,18 @@ jobs:
           sha256sum /tmp/nyravio-image.tar | awk '{print $1}' > release-artifacts/image-archive.sha256
           echo "Image archive checksum: $(cat release-artifacts/image-archive.sha256)"
 
+      - name: Verify complete candidate package
+        id: package_integrity
+        run: |
+          set -euo pipefail
+          (cd release-artifacts && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json candidate-record.json image-archive.sha256 > SHA256SUMS.prepub)
+          bash scripts/ci/validate-release-assets.sh --strict --candidate release-artifacts
+          PACKAGE_CHECKSUM=$(sha256sum release-artifacts/SHA256SUMS.prepub | awk '{print $1}')
+          echo "checksum=$PACKAGE_CHECKSUM" >> "$GITHUB_OUTPUT"
+          printf '### Candidate package\n\nExpected digest: %s\n\nPackage checksum: %s\n' "$(jq -r .expected_digest release-artifacts/candidate-record.json)" "$PACKAGE_CHECKSUM" >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_candidate
         with:
           name: candidate-package
           path: |
@@ -1082,9 +1100,15 @@ jobs:
       # by setting repository variable NYRAVIO_RELEASE_ENABLED=true.
       # This is independent of the 'release' environment approval.
       - name: Verify release activation
+        if: ${{ !inputs.dry_run }}
         env:
+          WORKFLOW_REF: ${{ github.ref }}
           RELEASE_ENABLED: ${{ vars.NYRAVIO_RELEASE_ENABLED }}
         run: |
+          if [ "$WORKFLOW_REF" != "refs/heads/main" ]; then
+            echo "::error::Publication requires the trusted main workflow"
+            exit 1
+          fi
           if [ "$RELEASE_ENABLED" != "true" ]; then
             echo "::error::Release publication is disabled."
             echo "::error::Set repository variable NYRAVIO_RELEASE_ENABLED=true to enable."
@@ -1096,7 +1120,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         if: needs.detect-state.outputs.is_recovery != 'true'
         with:
-          name: release-image
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
           path: /tmp
 
       - name: Load and verify image
@@ -1135,8 +1159,11 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         if: needs.detect-state.outputs.is_recovery != 'true'
         with:
-          name: candidate-package
+          artifact-ids: ${{ needs.prepare-candidate.outputs.artifact_id }}
           path: release-artifacts
+
+      - name: Install check-jsonschema
+        run: pip install --quiet 'check-jsonschema==0.40.0'
 
       - name: Verify candidate package integrity
         if: needs.detect-state.outputs.is_recovery != 'true'
@@ -1146,9 +1173,16 @@ jobs:
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
           EXPECTED_ID: ${{ needs.build.outputs.image_id }}
           PREPUSH_DIGEST: ${{ needs.prepare-candidate.outputs.prepush_digest }}
+          PACKAGE_CHECKSUM: ${{ needs.prepare-candidate.outputs.package_checksum }}
         run: |
           set -euo pipefail
           source orchestration/scripts/ci/lib-release.sh
+          bash orchestration/scripts/ci/validate-release-assets.sh --strict --candidate release-artifacts
+          [ "$(sha256sum release-artifacts/SHA256SUMS.prepub | awk '{print $1}')" = "$PACKAGE_CHECKSUM" ]
+          [ "$(sha256sum /tmp/nyravio-image.tar | awk '{print $1}')" = "$(cat release-artifacts/image-archive.sha256)" ]
+          [ "$(crane digest --tarball /tmp/nyravio-image.tar)" = "$PREPUSH_DIGEST" ]
+          [ "$(jq -r .registry_image release-artifacts/candidate-record.json)" = "$REGISTRY/$IMAGE_NAME:$VERSION" ]
+          [ "$(jq -r .orchestration_sha release-artifacts/candidate-record.json)" = "$(git -C orchestration rev-parse HEAD)" ]
 
           # Verify all required files present
           for f in candidate-record.json backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json SHA256SUMS.prepub image-archive.sha256; do
@@ -1171,20 +1205,12 @@ jobs:
             echo "::error::Candidate image_id ($CAND_IMAGE_ID) != build output ($EXPECTED_ID)"
             exit 1
           fi
-          if [ -n "$PREPUSH_DIGEST" ] && [ "$CAND_DIGEST" != "$PREPUSH_DIGEST" ]; then
+          if [ -z "$PREPUSH_DIGEST" ] || [ "$CAND_DIGEST" != "$PREPUSH_DIGEST" ]; then
             echo "::error::Candidate expected_digest ($CAND_DIGEST) != prepare-candidate output ($PREPUSH_DIGEST)"
             exit 1
           fi
 
-          # Verify SBOM checksums
-          cd release-artifacts
-          sha256sum -c SHA256SUMS.prepub
-          cd ..
-          echo "Candidate package verified: identity, checksums all match"
-
-      # ── Install SBOM schema validator (required for --strict mode) ──
-      - name: Install check-jsonschema
-        run: pip install --quiet 'check-jsonschema==0.40.0'
+          echo "Candidate package verified: identity, checksums and archive match"
 
       # ── DEF-06/NEXT-01: Recovery state handling ──
       # detect-state job already determined if this is recovery or fresh.
@@ -1343,50 +1369,15 @@ jobs:
             exit 1
           fi
 
-          # Verify required candidate files
-          for f in candidate-record.json backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json SHA256SUMS.prepub; do
-            if [ ! -f "release-artifacts/$f" ]; then
-              echo "::error::candidate-package missing required file: $f"
-              exit 1
-            fi
-          done
-
-          # Verify candidate record matches workflow context
+          bash orchestration/scripts/ci/validate-release-assets.sh --strict --candidate release-artifacts
           CAND_VERSION=$(jq -r '.version' release-artifacts/candidate-record.json)
           CAND_SHA=$(jq -r '.source_sha' release-artifacts/candidate-record.json)
           if [ "$CAND_VERSION" != "$VERSION" ] || [ "$CAND_SHA" != "$SHA" ]; then
-            echo "::error::Candidate record mismatch: version=$CAND_VERSION sha=$CAND_SHA"
+            echo "::error::Candidate record version/source mismatch"
             exit 1
           fi
-
-          # AUD-R19: Path-safe checksum verification for candidate-package.
-          # Validate SHA256SUMS.prepub entries before running sha256sum -c:
-          # each entry must reference only a plain filename (no path separators,
-          # no special characters) and that filename must be in the expected set.
-          CANDIDATE_CHECKSUMMED="backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json"
-          while IFS= read -r line; do
-            entry_file="${line#*  }"
-            if [[ "$entry_file" == */* ]] || [[ "$entry_file" == ..* ]]; then
-              echo "::error::Path traversal in SHA256SUMS.prepub: $entry_file"
-              exit 1
-            fi
-            entry_found=false
-            for allowed in $CANDIDATE_CHECKSUMMED; do
-              if [ "$entry_file" = "$allowed" ]; then
-                entry_found=true
-                break
-              fi
-            done
-            if [ "$entry_found" = "false" ]; then
-              echo "::error::Unexpected entry in SHA256SUMS.prepub: $entry_file"
-              exit 1
-            fi
-          done < release-artifacts/SHA256SUMS.prepub
-
-          cd release-artifacts
-          sha256sum -c SHA256SUMS.prepub
-          cd ..
-          echo "Candidate-package recovery: all files present and checksums valid"
+          [ "$(jq -r .registry_image release-artifacts/candidate-record.json)" = "$REGISTRY/$IMAGE_NAME:$VERSION" ]
+          [ "$(jq -r .workflow_run_id release-artifacts/candidate-record.json)" = "$GITHUB_RUN_ID" ]
 
           # AUD-R22: Extract orchestration SHA from validated candidate record.
           # This is mandatory for downstream orchestration SHA resolution.
@@ -1395,6 +1386,7 @@ jobs:
             echo "::error::Candidate record has invalid orchestration_sha: ${CAND_ORCH_SHA:-empty}"
             exit 1
           fi
+          verify_original_run_identity release-artifacts/candidate-record.json "$CAND_ORCH_SHA" "$GITHUB_REPOSITORY"
           echo "original_orch_sha=${CAND_ORCH_SHA}" >> "$GITHUB_OUTPUT"
           echo "Candidate orchestration SHA: $CAND_ORCH_SHA"
 
@@ -1477,6 +1469,7 @@ jobs:
               docker pull "$DIGEST_REF"
               REGISTRY_IMAGE_ID=$(docker inspect --format='{{.Id}}' "$DIGEST_REF")
               echo "Registry image ID: $REGISTRY_IMAGE_ID"
+              cross_verify_manifest release-artifacts/release-manifest.json "$SHA" "$VERSION" "$ACTUAL_DIGEST" "$REGISTRY_IMAGE_ID" "$FULL_REF" "$(jq -r .orchestration_sha release-artifacts/candidate-record.json)"
 
               echo "image_in_registry=true" >> "$GITHUB_OUTPUT"
               echo "digest=${ACTUAL_DIGEST}" >> "$GITHUB_OUTPUT"
@@ -1827,47 +1820,6 @@ jobs:
               ;;
           esac
 
-      # ── Provenance attestation ──
-      # FIX-03: Check/attest using immutable digest reference, NOT mutable tag.
-      - name: Check existing attestation
-        id: check_attestation
-        env:
-          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
-          DIGEST: ${{ steps.resolve_digest.outputs.digest }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          source orchestration/scripts/ci/lib-release.sh
-
-          DIGEST_REF="oci://${REGISTRY}/${IMAGE_NAME}@${DIGEST}"
-          SIGNER_WORKFLOW="${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml@refs/heads/main"
-          ATT_STATE=$(classify_attestation_state "$DIGEST_REF" "${{ github.repository }}" "$SIGNER_WORKFLOW")
-          echo "Attestation state: $ATT_STATE"
-
-          case "$ATT_STATE" in
-            VALID)
-              echo "has_attestation=true" >> "$GITHUB_OUTPUT"
-              echo "Provenance attestation already exists for ${DIGEST}"
-              ;;
-            ABSENT)
-              echo "has_attestation=false" >> "$GITHUB_OUTPUT"
-              echo "No existing attestation found — will attest"
-              ;;
-            ERROR)
-              echo "::error::Attestation verification failed for ${DIGEST} (state: ERROR)"
-              echo "::error::Cannot determine attestation state — blocking publication"
-              exit 1
-              ;;
-          esac
-
-      - name: Attest build provenance
-        if: steps.check_attestation.outputs.has_attestation != 'true' && !inputs.dry_run
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
-        with:
-          subject-name: ${{ env.REGISTRY }}/${{ needs.validate.outputs.image_name }}
-          subject-digest: ${{ steps.resolve_digest.outputs.digest }}
-          push-to-registry: true
-
       # ── AUD-07: Promote candidate record to release manifest ──
       # Verifies pre-publication candidate record fields match post-publication
       # state, then promotes it to the final manifest by filling the digest.
@@ -1931,20 +1883,9 @@ jobs:
           rm -f "$CANDIDATE"
           rm -f release-artifacts/image-archive.sha256
 
-          # Verify SBOMs unchanged since pre-publication validation
           cd release-artifacts
-          if [ ! -f SHA256SUMS.prepub ]; then
-            echo "::error::Prepublication checksums missing — SBOMs may have been modified"
-            exit 1
-          fi
-          sha256sum -c SHA256SUMS.prepub
-          echo "SBOM integrity confirmed: unchanged since pre-publication validation"
-
-          # Build final SHA256SUMS by extending prepub checksums with manifest
-          cp SHA256SUMS.prepub SHA256SUMS
-          sha256sum release-manifest.json >> SHA256SUMS
+          sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json > SHA256SUMS
           rm -f SHA256SUMS.prepub
-          echo "Final SHA256SUMS created (prepub checksums preserved, manifest added)"
 
           # Full validation via shared script
           cd ..
@@ -1970,25 +1911,55 @@ jobs:
           rm -f release-artifacts/candidate-record.json
           rm -f release-artifacts/image-archive.sha256
 
-          # Verify SBOMs unchanged since pre-publication
           cd release-artifacts
-          if [ ! -f SHA256SUMS.prepub ]; then
-            echo "::error::Prepublication checksums missing in candidate package"
-            exit 1
-          fi
-          sha256sum -c SHA256SUMS.prepub
-          echo "SBOM integrity confirmed"
-
-          # Build final SHA256SUMS
-          cp SHA256SUMS.prepub SHA256SUMS
-          sha256sum release-manifest.json >> SHA256SUMS
+          sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json > SHA256SUMS
           rm -f SHA256SUMS.prepub
-          echo "Final SHA256SUMS created"
 
           # Full validation via shared script
           cd ..
           bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
           echo "Candidate recovery: all release assets finalized and validated"
+
+      # ── Provenance attestation ──
+      # FIX-03: Check/attest using immutable digest reference, NOT mutable tag.
+      - name: Check existing attestation
+        id: check_attestation
+        env:
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          DIGEST: ${{ steps.resolve_digest.outputs.digest }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          source orchestration/scripts/ci/lib-release.sh
+
+          DIGEST_REF="oci://${REGISTRY}/${IMAGE_NAME}@${DIGEST}"
+          SIGNER_WORKFLOW="${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml@refs/heads/main"
+          ATT_STATE=$(classify_attestation_state "$DIGEST_REF" "${{ github.repository }}" "$SIGNER_WORKFLOW")
+          echo "Attestation state: $ATT_STATE"
+
+          case "$ATT_STATE" in
+            VALID)
+              echo "has_attestation=true" >> "$GITHUB_OUTPUT"
+              echo "Provenance attestation already exists for ${DIGEST}"
+              ;;
+            ABSENT)
+              echo "has_attestation=false" >> "$GITHUB_OUTPUT"
+              echo "No existing attestation found — will attest"
+              ;;
+            ERROR)
+              echo "::error::Attestation verification failed for ${DIGEST} (state: ERROR)"
+              echo "::error::Cannot determine attestation state — blocking publication"
+              exit 1
+              ;;
+          esac
+
+      - name: Attest build provenance
+        if: steps.check_attestation.outputs.has_attestation != 'true' && !inputs.dry_run
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ needs.validate.outputs.image_name }}
+          subject-digest: ${{ steps.resolve_digest.outputs.digest }}
+          push-to-registry: true
 
       # ── AUD-R20: Recovery dry-run summary ──
       # Only reachable during recovery+dry_run (fresh dry-runs use the

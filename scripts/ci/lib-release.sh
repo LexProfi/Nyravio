@@ -869,7 +869,15 @@ verify_original_run_identity() {
 #   expected_digest    — sha256:<64 lowercase hex chars>
 #
 validate_release_manifest_fields() {
-    local manifest="$1"
+    _validate_release_identity_fields "$1" final
+}
+
+validate_candidate_record_fields() {
+    _validate_release_identity_fields "$1" candidate
+}
+
+_validate_release_identity_fields() {
+    local manifest="$1" mode="$2"
 
     if [ ! -f "$manifest" ]; then
         echo "FAIL: Manifest file not found: $manifest"
@@ -894,6 +902,8 @@ try:
             # Reject non-string values — do not silently convert
             print(f'TYPE_ERROR: field {k} is {type(v).__name__}, not string', file=sys.stderr)
             sys.exit(1)
+        if any(ord(c) < 32 or ord(c) == 127 for c in v):
+            raise ValueError(f'Invalid control character in {k}')
         print(v)
 except Exception as e:
     print(f'JSON_ERROR: {e}', file=sys.stderr)
@@ -938,7 +948,12 @@ PYEOF
     fi
 
     # registry_digest — sha256:<64 hex>
-    if ! [[ "$registry_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    if [ "$mode" = candidate ]; then
+        if [ "$registry_digest" != PENDING ]; then
+            echo "FAIL: candidate registry_digest must be PENDING"
+            errors=$((errors + 1))
+        fi
+    elif ! [[ "$registry_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
         echo "FAIL: registry_digest must match sha256:<64 hex>, got: '$registry_digest'"
         errors=$((errors + 1))
     fi

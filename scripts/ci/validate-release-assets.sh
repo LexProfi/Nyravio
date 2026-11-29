@@ -13,240 +13,95 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# Release assets validation — verifies completeness, checksums, and SBOM integrity.
-#
-# Validates:
-#   - Exact expected asset set (no extra, no missing; rejects directories, FIFOs, symlinks)
-#   - SHA256SUMS format, completeness, uniqueness, path safety (single canonical parser)
-#   - Each SBOM via validate-sbom.sh
-#   - Checksum verification (skipped if format errors found — fail-closed)
-#   - Release manifest field format validation (strict digest/SHA patterns)
-#
-# Usage:
-#   validate-release-assets.sh [--strict] <assets-directory>
-#
-# Flags:
-#   --strict  — require CycloneDX JSON Schema validation (check-jsonschema must be installed)
-#
-# Exit codes:
-#   0 — all assets valid
-#   1 — validation failure
-#
+# Validate candidate and final release asset packages using one exact-file
+# and checksum contract. Candidate metadata is never a public release asset.
+# Usage: validate-release-assets.sh [--strict] [--candidate] DIR
 set -euo pipefail
 
-STRICT=false
-if [ "${1:-}" = "--strict" ]; then
-    STRICT=true
-    shift
-fi
-
-if [ $# -eq 0 ]; then
-    echo "Usage: $0 [--strict] <assets-directory>"
+STRICT=()
+MODE=final
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --strict) STRICT=(--strict); shift ;;
+        --candidate) MODE=candidate; shift ;;
+        --*) echo "FAIL: unknown argument $1"; exit 1 ;;
+        *) break ;;
+    esac
+done
+if [ "$#" -ne 1 ]; then
+    echo "Usage: $0 [--strict] [--candidate] DIR"
     exit 1
 fi
-
 DIR="$1"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-if [ ! -d "$DIR" ]; then
-    echo "FAIL: Assets directory does not exist: $DIR"
-    exit 1
-fi
+# Parse all entries and validate their names before reading any payload file.
+# Use bytes to reject NUL/control characters rather than shell read semantics.
+python3 - "$DIR" "$MODE" <<'PYEOF'
+import hashlib
+import re
+import stat
+import sys
+from pathlib import Path
 
-# Expected asset set (exact — no more, no fewer)
-REQUIRED_FILES="backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json SHA256SUMS release-manifest.json"
-CHECKSUMMED_FILES="backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json"
+directory = Path(sys.argv[1])
+candidate = sys.argv[2] == "candidate"
+sboms = {"backend-sbom.cdx.json", "frontend-sbom.cdx.json", "container-sbom.cdx.json"}
+record = "candidate-record.json" if candidate else "release-manifest.json"
+sums = "SHA256SUMS.prepub" if candidate else "SHA256SUMS"
+payload = sboms | {record}
+if candidate:
+    payload.add("image-archive.sha256")
+allowed = payload | {sums}
 
-errors=0
-fail() { errors=$((errors + 1)); echo "  FAIL: $1"; }
-pass_msg() { echo "  PASS: $1"; }
+def digest(path):
+    with path.open("rb") as stream:
+        hasher = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            hasher.update(chunk)
+        return hasher.hexdigest()
 
-echo "Validating release assets in $DIR"
-echo ""
+try:
+    if not stat.S_ISDIR(directory.lstat().st_mode):
+        raise ValueError("asset directory must be a real directory")
+    entries = {entry.name: entry for entry in directory.iterdir()}
+    if entries.keys() != allowed:
+        raise ValueError(f"incorrect file set: missing={sorted(allowed - entries.keys())!r}, extra={sorted(entries.keys() - allowed)!r}")
+    for entry in entries.values():
+        if not stat.S_ISREG(entry.lstat().st_mode):
+            raise ValueError(f"non-regular asset: {entry.name!r}")
+    lines = entries[sums].read_bytes().split(b"\n")
+    if lines[-1] == b"":
+        lines.pop()
+    expected = {}
+    for line in lines:
+        match = re.fullmatch(rb"([0-9a-f]{64})  ([a-zA-Z0-9_.-]+)", line)
+        if not match:
+            raise ValueError("invalid checksum entry")
+        name = match[2].decode("ascii")
+        if name not in payload or name in expected:
+            raise ValueError(f"unexpected or duplicate checksum entry: {name!r}")
+        expected[name] = match[1].decode("ascii")
+    if expected.keys() != payload:
+        raise ValueError("incomplete checksum set")
+    for name, checksum in expected.items():
+        if digest(entries[name]) != checksum:
+            raise ValueError(f"checksum mismatch: {name}")
+    if candidate and not re.fullmatch(rb"[0-9a-f]{64}\n?", entries["image-archive.sha256"].read_bytes()):
+        raise ValueError("invalid archive checksum")
+except (OSError, ValueError) as exc:
+    print(f"FAIL: {exc}", file=sys.stderr)
+    sys.exit(1)
+print("PASS: exact regular-file set and checksums verified")
+PYEOF
 
-# ── Verify all required files present ──
-for f in $REQUIRED_FILES; do
-    if [ ! -f "$DIR/$f" ]; then
-        fail "Missing required file: $f"
-    fi
-done
-
-# ── Verify no unexpected entries via exact allowlist ──
-# Build associative array of allowed filenames (exact match, not regex)
-declare -A ALLOWED_FILES
-for f in $REQUIRED_FILES; do
-    ALLOWED_FILES["$f"]=1
-done
-
-# Iterate every filesystem entry and reject anything not in the allowlist.
-# This catches unexpected files, symlinks, directories, FIFOs, etc.
-# FR-04: Enable dotglob to detect hidden files (e.g., .DS_Store, .env).
-shopt -s dotglob
-for entry in "$DIR"/*; do
-    [ -e "$entry" ] || [ -L "$entry" ] || continue
-    local_name=$(basename "$entry")
-
-    # Reject non-regular files (symlinks, directories, FIFOs, sockets, devices)
-    if [ -L "$entry" ]; then
-        fail "Symlink not allowed in assets: $local_name"
-        continue
-    fi
-    if [ -d "$entry" ]; then
-        fail "Subdirectory not allowed in assets: $local_name"
-        continue
-    fi
-    if [ ! -f "$entry" ]; then
-        fail "Special file not allowed in assets: $local_name"
-        continue
-    fi
-
-    # Reject unexpected filenames (exact string match via associative array)
-    if [[ ! -v "ALLOWED_FILES[$local_name]" ]]; then
-        fail "Unexpected file in assets: $local_name"
-    fi
-done
-shopt -u dotglob
-
-# Stop if required files are missing (checksum validation needs them)
-if [ "$errors" -gt 0 ]; then
-    echo ""
-    echo "Asset validation FAILED with $errors error(s)"
-    exit 1
-fi
-
-pass_msg "File set correct (${#ALLOWED_FILES[@]} required files, no unexpected entries)"
-
-# ── Validate SHA256SUMS format and completeness ──
-# Single canonical parser: extract checksum and filename from each line using
-# a consistent method. Format: 64 hex chars, two spaces, then filename.
-echo ""
-echo "Validating SHA256SUMS..."
-
-SUMS_FILE="$DIR/SHA256SUMS"
-FORMAT_ERRORS=0
-
-LINE_NUM=0
-while IFS= read -r line || [[ -n "$line" ]]; do
-    LINE_NUM=$((LINE_NUM + 1))
-
-    # Single canonical parser: validate format and extract filename in one pass.
-    # Expected format: <64 hex chars><two spaces><filename>
-    if ! [[ "$line" =~ ^([a-f0-9]{64})\ \ (.+)$ ]]; then
-        fail "SHA256SUMS line $LINE_NUM: invalid format: $line"
-        FORMAT_ERRORS=$((FORMAT_ERRORS + 1))
-        continue
-    fi
-
-    # Filename extracted from the same regex match (not a separate awk call)
-    file="${BASH_REMATCH[2]}"
-
-    # Path safety: no traversal
-    if [[ "$file" == *..* ]]; then
-        fail "SHA256SUMS line $LINE_NUM: path traversal: $file"
-        FORMAT_ERRORS=$((FORMAT_ERRORS + 1))
-    fi
-
-    # Path safety: no absolute paths
-    if [[ "$file" == /* ]]; then
-        fail "SHA256SUMS line $LINE_NUM: absolute path: $file"
-        FORMAT_ERRORS=$((FORMAT_ERRORS + 1))
-    fi
-done < "$SUMS_FILE"
-
-# Stop before sha256sum -c if format errors found (fail-closed)
-if [ "$FORMAT_ERRORS" -gt 0 ]; then
-    echo ""
-    echo "Asset validation FAILED with $errors error(s) ($FORMAT_ERRORS SHA256SUMS format error(s))"
-    exit 1
-fi
-pass_msg "SHA256SUMS format valid ($LINE_NUM entries)"
-
-# Single-pass completeness check using associative array (exact string matching).
-# Filenames are NOT interpreted as regex — no grep -cE on user-controlled names.
-declare -A SEEN_FILES
-while IFS= read -r line || [[ -n "$line" ]]; do
-    # Extract filename using the same format as the validation loop above
-    local_file="${line#*  }"
-    if [[ -v "SEEN_FILES[$local_file]" ]]; then
-        fail "Duplicate filename in SHA256SUMS: $local_file"
-    fi
-    SEEN_FILES["$local_file"]=1
-done < "$SUMS_FILE"
-
-# Verify every required checksummed file has an entry (exact string match)
-for f in $CHECKSUMMED_FILES; do
-    if [[ ! -v "SEEN_FILES[$f]" ]]; then
-        fail "No checksum entry for: $f"
-    fi
-done
-
-# Verify no unexpected entries
-CHECKSUMMED_COUNT=0
-for _ in $CHECKSUMMED_FILES; do
-    CHECKSUMMED_COUNT=$((CHECKSUMMED_COUNT + 1))
-done
-if [ "${#SEEN_FILES[@]}" -ne "$CHECKSUMMED_COUNT" ]; then
-    fail "SHA256SUMS has ${#SEEN_FILES[@]} entries but expected $CHECKSUMMED_COUNT"
-fi
-
-# Stop before sha256sum if completeness errors found
-if [ "$errors" -gt 0 ]; then
-    echo ""
-    echo "Asset validation FAILED with $errors error(s)"
-    exit 1
-fi
-
-pass_msg "SHA256SUMS completeness verified"
-
-# ── Verify checksums ──
-echo ""
-echo "Verifying checksums..."
-cd "$DIR"
-if sha256sum -c SHA256SUMS; then
-    pass_msg "All checksums match"
-else
-    fail "Checksum verification failed"
-fi
-
-# ── Validate SBOMs ──
-echo ""
-echo "Validating SBOMs..."
-SBOM_FLAG=""
-if [ "$STRICT" = "true" ]; then
-    SBOM_FLAG="--strict"
-fi
-# shellcheck disable=SC2086
-if bash "$SCRIPT_DIR/validate-sbom.sh" $SBOM_FLAG \
-    backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json; then
-    pass_msg "All SBOMs structurally valid${STRICT:+ (strict schema validation)}"
-else
-    fail "SBOM validation failed"
-fi
-
-# ── Validate release manifest ──
-echo ""
-echo "Validating release manifest..."
-
-# Require lib-release.sh for validate_release_manifest_fields (no fallback)
-if [ ! -f "$SCRIPT_DIR/lib-release.sh" ]; then
-    fail "Required library lib-release.sh not found in $SCRIPT_DIR"
-    echo ""
-    echo "Asset validation FAILED with $errors error(s)"
-    exit 1
-fi
-
+bash "$SCRIPT_DIR/validate-sbom.sh" "${STRICT[@]}" \
+    "$DIR/backend-sbom.cdx.json" "$DIR/frontend-sbom.cdx.json" "$DIR/container-sbom.cdx.json"
 # shellcheck source=lib-release.sh
 source "$SCRIPT_DIR/lib-release.sh"
-if validate_release_manifest_fields release-manifest.json; then
-    pass_msg "Release manifest field formats valid"
+if [ "$MODE" = candidate ]; then
+    validate_candidate_record_fields "$DIR/candidate-record.json"
 else
-    fail "Release manifest field format validation failed"
+    validate_release_manifest_fields "$DIR/release-manifest.json"
 fi
-
-echo ""
-if [ "$errors" -gt 0 ]; then
-    echo "Asset validation FAILED with $errors error(s)"
-    exit 1
-else
-    echo "Asset validation PASSED"
-fi
+echo "Asset validation PASSED"

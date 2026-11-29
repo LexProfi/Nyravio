@@ -2623,7 +2623,7 @@ else
     pass "E2E recovery rejection: tampered asset detected by sha256sum -c"
 fi
 
-# ── 10i. Candidate record with PENDING digest passes field validation ──
+# ── 10i. Candidate and final identity contracts ──
 # (Before promotion, the registry_digest is "PENDING" — not a valid sha256 hash)
 E2E_PENDING_DIR=$(mktemp -d "$TEST_BASE/e2e-pending-XXXXXX")
 cat > "$E2E_PENDING_DIR/candidate.json" <<CANDIDATE
@@ -2645,6 +2645,40 @@ if validate_release_manifest_fields "$E2E_PENDING_DIR/candidate.json" > /dev/nul
     fail "E2E pending digest: candidate with PENDING digest should fail field validation"
 else
     pass "E2E pending digest: PENDING correctly rejected by field validator"
+fi
+
+# Candidate-mode validation must accept the same prepublication record.
+if validate_candidate_record_fields "$E2E_PENDING_DIR/candidate.json" > /dev/null 2>&1; then
+    pass "Candidate identity: PENDING accepted only in candidate mode"
+else
+    fail "Candidate identity: valid prepublication record rejected"
+fi
+
+CAND_TEST_DIR=$(mktemp -d "$TEST_BASE/candidate-package-XXXXXX")
+cp "$E2E_PENDING_DIR/candidate.json" "$CAND_TEST_DIR/candidate-record.json"
+create_test_sbom "$CAND_TEST_DIR/backend-sbom.cdx.json" backend
+create_test_sbom "$CAND_TEST_DIR/frontend-sbom.cdx.json" frontend
+create_test_sbom "$CAND_TEST_DIR/container-sbom.cdx.json" container
+printf '%064d\n' 0 > "$CAND_TEST_DIR/image-archive.sha256"
+(cd "$CAND_TEST_DIR" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json candidate-record.json image-archive.sha256 > SHA256SUMS.prepub)
+if bash "$SCRIPT_DIR/validate-release-assets.sh" --candidate "$CAND_TEST_DIR" >/dev/null 2>&1; then
+    pass "Candidate package: production validator accepts complete candidate"
+else
+    fail "Candidate package: complete candidate rejected"
+fi
+cp "$CAND_TEST_DIR/SHA256SUMS.prepub" "$TEST_BASE/candidate-sums"
+printf '%064d  ../outside.txt' 0 >> "$CAND_TEST_DIR/SHA256SUMS.prepub"
+if bash "$SCRIPT_DIR/validate-release-assets.sh" --candidate "$CAND_TEST_DIR" >/dev/null 2>&1; then
+    fail "Candidate package: unsafe unterminated checksum accepted"
+else
+    pass "Candidate package: unsafe unterminated checksum rejected"
+fi
+cp "$TEST_BASE/candidate-sums" "$CAND_TEST_DIR/SHA256SUMS.prepub"
+echo extra > "$CAND_TEST_DIR/.extra"
+if bash "$SCRIPT_DIR/validate-release-assets.sh" --candidate "$CAND_TEST_DIR" >/dev/null 2>&1; then
+    fail "Candidate package: hidden extra asset accepted"
+else
+    pass "Candidate package: hidden extra asset rejected"
 fi
 
 # ── 10j. Promoted manifest passes field validation ──
@@ -3043,11 +3077,11 @@ else
     done
     pass "FR-18: Release SEC-04 lists all ${#RELEASE_REQUIRED_JOBS[@]} required CI job names"
 
-    # 13d. Verify release test job runs infrastructure tests (the specific gap FR-18 fixes)
-    if grep -qF "test-infrastructure.sh" "$RELEASE_WORKFLOW"; then
-        pass "FR-18: Release test job includes infrastructure regression tests"
+    # 13d. Verify release integration job runs infrastructure tests
+    if extract_job_section "$RELEASE_WORKFLOW" "release-integration" | grep -qF "test-infrastructure.sh"; then
+        pass "FR-18: Release integration job includes infrastructure regression tests"
     else
-        fail "FR-18: Release test job missing infrastructure regression tests"
+        fail "FR-18: Release integration job missing infrastructure regression tests"
     fi
 
     # 13e. AUD-R27: Verify extract_job_section correctly scopes to job boundaries
