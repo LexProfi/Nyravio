@@ -361,7 +361,8 @@ sync_release_assets() (
         case "$mode" in
             check) ;;
             upload) gh release upload "$tag" "${missing[@]}" >&2 || return 1 ;;
-            *) return 1 ;;
+            complete) echo "FAIL: ${#missing[@]} asset(s) still missing after upload" >&2; return 1 ;;
+            *) echo "FAIL: unknown sync mode: $mode" >&2; return 1 ;;
         esac
     fi
 )
