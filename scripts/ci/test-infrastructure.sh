@@ -1256,7 +1256,27 @@ else
     fail "validate_release_manifest_fields: invalid orchestration_sha should be rejected"
 fi
 
-# 8r. lib-release.sh: sources without error
+# 8r. validate_release_manifest_fields: mismatched expected/registry digest rejected
+cat > "$MANIFEST_TEST_DIR/digest-mismatch.json" <<MANIFEST
+{
+  "version": "1.0.0",
+  "source_sha": "abc123def456abc123def456abc123def456abcd",
+  "orchestration_sha": "abc123def456abc123def456abc123def456abcd",
+  "candidate_image_id": "sha256:abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
+  "registry_digest": "sha256:abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
+  "expected_digest": "sha256:def456abc123def456abc123def456abc123def456abc123def456abc123abcd",
+  "registry_image": "ghcr.io/test/nyravio:1.0.0",
+  "workflow_run_id": "12345",
+  "run_attempt": "1"
+}
+MANIFEST
+if ! validate_release_manifest_fields "$MANIFEST_TEST_DIR/digest-mismatch.json" > /dev/null 2>&1; then
+    pass "validate_release_manifest_fields: mismatched expected/registry digest rejected"
+else
+    fail "validate_release_manifest_fields: mismatched digests should be rejected"
+fi
+
+# 8s. lib-release.sh: sources without error
 if bash -c "source '$REPO_ROOT/scripts/ci/lib-release.sh' && type compare_semver > /dev/null 2>&1"; then
     pass "lib-release.sh: sources and exports compare_semver"
 else

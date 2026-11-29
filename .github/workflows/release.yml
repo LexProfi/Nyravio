@@ -870,16 +870,18 @@ jobs:
               cp "$RECOVERY_DIR/SHA256SUMS" release-artifacts/SHA256SUMS
               rm -f release-artifacts/SHA256SUMS.prepub
               rm -rf "$RECOVERY_DIR"
-              echo "is_recovery=true" >> "$GITHUB_OUTPUT"
-              echo "Recovery: original manifest and checksums restored from existing release"
 
-              # AUD-07: Validate recovered assets BEFORE any mutation
-              RECOVERED_SHA=$(jq -r '.source_sha' release-artifacts/release-manifest.json)
-              if [ "$RECOVERED_SHA" != "$SHA" ]; then
-                echo "::error::Recovered manifest source_sha mismatch"
+              # FIX-05: Full structural validation of recovered manifest BEFORE
+              # any registry mutation. Verifies all mandatory fields including
+              # digest consistency (expected_digest == registry_digest).
+              if ! validate_release_manifest_fields release-artifacts/release-manifest.json; then
+                echo "::error::Recovered manifest fails structural validation"
+                echo "::error::Cannot safely reuse — manual intervention required"
                 exit 1
               fi
-              echo "Recovery validated: manifest verified before any publication"
+
+              echo "is_recovery=true" >> "$GITHUB_OUTPUT"
+              echo "Recovery validated: manifest structurally verified before any publication"
               ;;
 
             DRAFT_DIFFERENT_SHA)
@@ -1007,6 +1009,10 @@ jobs:
           esac
 
       # ── Push verified image (skip if identical image already published) ──
+      # FIX-01: Push from tarball via crane (not docker push) to preserve
+      # manifest digest. docker push re-creates the manifest from daemon
+      # state; crane push uses the same tarball representation as
+      # crane digest --tarball, guaranteeing digest identity.
       - name: Push versioned image
         id: push
         if: steps.immutability.outputs.already_published != 'true'
@@ -1017,21 +1023,32 @@ jobs:
           set -euo pipefail
           FULL_REF="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
 
-          docker tag nyravio:verify "$FULL_REF"
-          docker push "$FULL_REF"
+          PUSH_REF=$(crane push /tmp/nyravio-image.tar.gz "$FULL_REF")
+          DIGEST="${PUSH_REF#*@}"
 
-          # Capture digest from registry
-          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$FULL_REF" | cut -d@ -f2)
+          if [ -z "$DIGEST" ]; then
+            echo "::error::crane push returned empty digest"
+            exit 1
+          fi
+          if ! [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::crane push returned unexpected digest format: $DIGEST"
+            exit 1
+          fi
           echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
           echo "Published ${FULL_REF} (${DIGEST})"
 
       # ── Resolve digest from push or existing image (single source of truth) ──
-      - name: Resolve digest
+      # AUD-01: Both paths (fresh push and already-published) MUST verify
+      # the digest matches the pre-push computation. Without this, a prior
+      # failed push that produced a different digest could be accepted on
+      # re-run via Docker Image ID match alone.
+      - name: Resolve and verify digest
         id: resolve_digest
         env:
           PUSH_DIGEST: ${{ steps.push.outputs.digest }}
           EXISTING_DIGEST: ${{ steps.immutability.outputs.existing_digest }}
           ALREADY_PUBLISHED: ${{ steps.immutability.outputs.already_published }}
+          PREPUSH_DIGEST: ${{ steps.prepush_digest.outputs.digest }}
         run: |
           set -euo pipefail
           if [ "$ALREADY_PUBLISHED" = "true" ]; then
@@ -1043,22 +1060,37 @@ jobs:
             echo "::error::No digest available from push or existing image"
             exit 1
           fi
-          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
-          echo "Resolved digest: ${DIGEST}"
 
-      # ── Verify published digest independently ──
+          # Mandatory: verify digest matches pre-push computation for BOTH paths
+          if [ -z "${PREPUSH_DIGEST:-}" ]; then
+            echo "::error::Pre-push digest not available — pipeline integrity violation"
+            exit 1
+          fi
+          if [ "$DIGEST" != "$PREPUSH_DIGEST" ]; then
+            echo "::error::Resolved digest ($DIGEST) differs from pre-push expected ($PREPUSH_DIGEST)"
+            if [ "$ALREADY_PUBLISHED" = "true" ]; then
+              echo "::error::Existing image is not the same artifact as what this build produced"
+            else
+              echo "::error::Publication produced a different artifact than locally verified"
+            fi
+            exit 1
+          fi
+
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "Resolved digest: ${DIGEST} (verified against pre-push computation)"
+
+      # ── Verify published artifact via pull-by-digest ──
+      # AUD-08: Pull by immutable digest (not mutable tag) and verify the
+      # Docker Image ID matches the build output. Digest was already verified
+      # against pre-push computation in the resolve step above.
       - name: Verify published artifact
         if: steps.immutability.outputs.already_published != 'true'
         env:
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
           EXPECTED_ID: ${{ needs.build.outputs.image_id }}
           DIGEST: ${{ steps.resolve_digest.outputs.digest }}
-          PREPUSH_DIGEST: ${{ steps.prepush_digest.outputs.digest }}
         run: |
           set -euo pipefail
-          # AUD-08: Pull by immutable digest, not mutable tag (TOCTOU prevention).
-          # The digest was captured from docker push output — verify the content
-          # at that exact digest matches the build output image ID.
           DIGEST_REF="${REGISTRY}/${IMAGE_NAME}@${DIGEST}"
 
           docker pull "$DIGEST_REF"
@@ -1068,19 +1100,7 @@ jobs:
             echo "::error::Pulled: $PULLED_ID, Expected: $EXPECTED_ID"
             exit 1
           fi
-
-          # DEF-02: Verify post-push digest matches pre-push computation (mandatory).
-          # Pre-push digest is always computed — absence means pipeline error.
-          if [ -z "${PREPUSH_DIGEST:-}" ]; then
-            echo "::error::Pre-push digest not available — pipeline integrity violation"
-            exit 1
-          fi
-          if [ "$DIGEST" != "$PREPUSH_DIGEST" ]; then
-            echo "::error::Post-push digest ($DIGEST) differs from pre-push digest ($PREPUSH_DIGEST)"
-            echo "::error::Publication produced a different artifact than what was locally verified"
-            exit 1
-          fi
-          echo "Published artifact verified: digest=$DIGEST (matches pre-push), id=$PULLED_ID"
+          echo "Published artifact verified: digest=$DIGEST, id=$PULLED_ID"
 
       # ── Provenance attestation ──
       # FIX-03: Check/attest using immutable digest reference, NOT mutable tag.
@@ -1206,39 +1226,32 @@ jobs:
           echo "All release assets validated (strict)"
 
       # ── Post-publication recovery verification ──
-      # Pre-publication recovery validation happens in the "Detect recovery state"
-      # step BEFORE any registry mutations. This step verifies the recovered
-      # manifest's digest matches the actual registry state after publication.
+      # Pre-publication recovery validation (structural) happens in "Detect
+      # recovery state" BEFORE any registry mutations. This step verifies the
+      # recovered manifest's fields match the actual registry/build state.
       - name: Verify recovered manifest against registry state
         if: steps.recovery.outputs.is_recovery == 'true'
         env:
           DIGEST: ${{ steps.resolve_digest.outputs.digest }}
           EXPECTED_ID: ${{ needs.build.outputs.image_id }}
           SHA: ${{ needs.validate.outputs.sha }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
         run: |
           set -euo pipefail
-          echo "Recovery mode: cross-verifying recovered manifest against registry state"
+          source orchestration/scripts/ci/lib-release.sh
 
-          MANIFEST_DIGEST=$(jq -r '.registry_digest' release-artifacts/release-manifest.json)
-          MANIFEST_SHA=$(jq -r '.source_sha' release-artifacts/release-manifest.json)
-          MANIFEST_IMAGE_ID=$(jq -r '.candidate_image_id' release-artifacts/release-manifest.json)
-
-          if [ "$MANIFEST_SHA" != "$SHA" ]; then
-            echo "::error::Recovered manifest source_sha ($MANIFEST_SHA) != expected ($SHA)"
+          EXPECTED_IMAGE="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
+          if ! cross_verify_manifest release-artifacts/release-manifest.json \
+               "$SHA" "$VERSION" "$DIGEST" "$EXPECTED_ID" "$EXPECTED_IMAGE"; then
+            echo "::error::Recovered manifest cross-verification failed"
             exit 1
           fi
-          if [ "$MANIFEST_IMAGE_ID" != "$EXPECTED_ID" ]; then
-            echo "::error::Recovered manifest image_id ($MANIFEST_IMAGE_ID) != expected ($EXPECTED_ID)"
-            exit 1
-          fi
-          if [ "$MANIFEST_DIGEST" != "$DIGEST" ]; then
-            echo "::error::Recovered manifest digest ($MANIFEST_DIGEST) != registry ($DIGEST)"
-            exit 1
-          fi
+          echo "Recovered manifest cross-verified against registry state"
 
           # Validate complete asset set
           bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
-          echo "Recovered release assets verified against registry state"
+          echo "Recovered release assets fully verified"
 
       # ── Create or update draft GitHub Release ──
       # FIX-05: State machine uses gh api with proper HTTP status classification
@@ -1445,31 +1458,17 @@ jobs:
           EXPECTED_IMAGE_ID: ${{ needs.build.outputs.image_id }}
         run: |
           set -euo pipefail
+          source orchestration/scripts/ci/lib-release.sh
 
           mkdir -p finalize-assets
           gh release download "v${VERSION}" --dir finalize-assets
           bash orchestration/scripts/ci/validate-release-assets.sh --strict finalize-assets
 
-          # Cross-verify manifest against trusted workflow context
-          MANIFEST_SHA=$(jq -r '.source_sha' finalize-assets/release-manifest.json)
-          MANIFEST_VERSION=$(jq -r '.version' finalize-assets/release-manifest.json)
-          MANIFEST_DIGEST=$(jq -r '.registry_digest' finalize-assets/release-manifest.json)
-          MANIFEST_IMAGE_ID=$(jq -r '.candidate_image_id' finalize-assets/release-manifest.json)
-
-          if [ "$MANIFEST_SHA" != "$SHA" ]; then
-            echo "::error::Manifest source_sha mismatch: $MANIFEST_SHA != $SHA"
-            exit 1
-          fi
-          if [ "$MANIFEST_VERSION" != "$VERSION" ]; then
-            echo "::error::Manifest version mismatch: $MANIFEST_VERSION != $VERSION"
-            exit 1
-          fi
-          if [ "$MANIFEST_DIGEST" != "$DIGEST" ]; then
-            echo "::error::Manifest digest mismatch: $MANIFEST_DIGEST != $DIGEST"
-            exit 1
-          fi
-          if [ "$MANIFEST_IMAGE_ID" != "$EXPECTED_IMAGE_ID" ]; then
-            echo "::error::Manifest candidate_image_id mismatch: $MANIFEST_IMAGE_ID != $EXPECTED_IMAGE_ID"
+          # FIX-03: Cross-verify manifest using shared production function
+          EXPECTED_IMAGE="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
+          if ! cross_verify_manifest finalize-assets/release-manifest.json \
+               "$SHA" "$VERSION" "$DIGEST" "$EXPECTED_IMAGE_ID" "$EXPECTED_IMAGE"; then
+            echo "::error::Prerelease manifest cross-verification failed"
             exit 1
           fi
           echo "Prerelease assets fully verified"
@@ -1602,6 +1601,7 @@ jobs:
         run: |
           # shellcheck disable=SC2153
           set -euo pipefail
+          source orchestration/scripts/ci/lib-release.sh
 
           # Download all release assets from draft
           mkdir -p finalize-assets
@@ -1610,58 +1610,28 @@ jobs:
           # Validate complete asset set (strict schema validation)
           bash orchestration/scripts/ci/validate-release-assets.sh --strict finalize-assets
 
-          # Cross-verify ALL manifest fields against trusted workflow context
-          MANIFEST_SHA=$(jq -r '.source_sha' finalize-assets/release-manifest.json)
-          MANIFEST_VERSION=$(jq -r '.version' finalize-assets/release-manifest.json)
-          MANIFEST_DIGEST=$(jq -r '.registry_digest' finalize-assets/release-manifest.json)
-          MANIFEST_IMAGE_ID=$(jq -r '.candidate_image_id' finalize-assets/release-manifest.json)
-          MANIFEST_IMAGE=$(jq -r '.registry_image' finalize-assets/release-manifest.json)
-          MANIFEST_RUN_ID=$(jq -r '.workflow_run_id' finalize-assets/release-manifest.json)
-          MANIFEST_ATTEMPT=$(jq -r '.run_attempt' finalize-assets/release-manifest.json)
-
-          # Source SHA must match
-          if [ "$MANIFEST_SHA" != "$SHA" ]; then
-            echo "::error::Manifest source_sha ($MANIFEST_SHA) != expected ($SHA)"
-            exit 1
-          fi
-
-          # Version must match
-          if [ "$MANIFEST_VERSION" != "$VERSION" ]; then
-            echo "::error::Manifest version ($MANIFEST_VERSION) != expected ($VERSION)"
-            exit 1
-          fi
-
-          # Registry digest must match publish job output
-          if [ "$MANIFEST_DIGEST" != "$PUBLISH_DIGEST" ]; then
-            echo "::error::Manifest registry_digest ($MANIFEST_DIGEST) != publish output ($PUBLISH_DIGEST)"
-            exit 1
-          fi
-
-          # Candidate image ID must match build job output
-          if [ "$MANIFEST_IMAGE_ID" != "$EXPECTED_IMAGE_ID" ]; then
-            echo "::error::Manifest candidate_image_id ($MANIFEST_IMAGE_ID) != build output ($EXPECTED_IMAGE_ID)"
-            exit 1
-          fi
-
-          # Registry image must match expected
+          # FIX-03: Cross-verify ALL manifest fields using shared production function
           EXPECTED_IMAGE="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
-          if [ "$MANIFEST_IMAGE" != "$EXPECTED_IMAGE" ]; then
-            echo "::error::Manifest registry_image ($MANIFEST_IMAGE) != expected ($EXPECTED_IMAGE)"
+          if ! cross_verify_manifest finalize-assets/release-manifest.json \
+               "$SHA" "$VERSION" "$PUBLISH_DIGEST" "$EXPECTED_IMAGE_ID" "$EXPECTED_IMAGE"; then
+            echo "::error::Stable release manifest cross-verification failed"
             exit 1
           fi
 
           # Run identity: for normal execution, must match current run.
           # For recovery (re-run after partial failure), manifest retains original run ID.
+          MANIFEST_RUN_ID=$(jq -r '.workflow_run_id' finalize-assets/release-manifest.json)
+          MANIFEST_ATTEMPT=$(jq -r '.run_attempt' finalize-assets/release-manifest.json)
           if [ "$MANIFEST_RUN_ID" != "$GITHUB_RUN_ID" ] || [ "$MANIFEST_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]; then
             echo "::notice::Manifest from run $MANIFEST_RUN_ID attempt $MANIFEST_ATTEMPT (current: $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT)"
             echo "::notice::This is expected for recovery re-runs where publish succeeded previously"
           fi
 
           echo "Release manifest fully verified: v${VERSION} from ${SHA}"
-          echo "Registry digest: ${MANIFEST_DIGEST}"
 
           # Export digest for subsequent steps
-          echo "RELEASE_DIGEST=${MANIFEST_DIGEST}" >> "$GITHUB_ENV"
+          RELEASE_DIGEST=$(jq -r '.registry_digest' finalize-assets/release-manifest.json)
+          echo "RELEASE_DIGEST=${RELEASE_DIGEST}" >> "$GITHUB_ENV"
           echo "RELEASE_IMAGE=${REGISTRY}/${IMAGE_NAME}:${VERSION}" >> "$GITHUB_ENV"
 
       # ── Mandatory provenance verification by digest (FIX-03) ──

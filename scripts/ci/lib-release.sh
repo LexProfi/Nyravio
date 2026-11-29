@@ -729,5 +729,16 @@ PYEOF
         errors=$((errors + 1))
     fi
 
+    # Digest consistency: expected_digest must equal registry_digest.
+    # A manifest where the pre-push expected digest differs from the
+    # post-push registry digest indicates a non-reproducible publication.
+    # Both fields are already format-validated above; only compare if both passed.
+    if [[ "$registry_digest" =~ ^sha256:[0-9a-f]{64}$ ]] && \
+       [[ "$expected_digest" =~ ^sha256:[0-9a-f]{64}$ ]] && \
+       [ "$expected_digest" != "$registry_digest" ]; then
+        echo "FAIL: expected_digest ($expected_digest) != registry_digest ($registry_digest) — digest mismatch"
+        errors=$((errors + 1))
+    fi
+
     [ "$errors" -eq 0 ]
 }
