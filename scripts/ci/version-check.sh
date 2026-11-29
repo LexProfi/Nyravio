@@ -170,9 +170,12 @@ if [ "$MODE" = "--release" ]; then
             if [ "$DEFAULT_BASE" = "$VERSION" ] || [ "$DEFAULT_VER" = "$VERSION" ]; then
                 pass "Backend default version ($DEFAULT_VER) compatible with release $VERSION"
             else
-                # Default may be a different development version (e.g., 0.0.1-SNAPSHOT).
-                # This is acceptable only if the release override works correctly (checked above).
-                pass "Backend default version ($DEFAULT_VER) — override to $VERSION verified above"
+                # Default differs from release. Release override (Check 1) already
+                # proved the build accepts -PreleaseVersion correctly. A different
+                # development default (e.g. 0.0.1-SNAPSHOT) is not an error but is
+                # noted so operators are aware.
+                echo "  INFO: Backend default version ($DEFAULT_VER) differs from release $VERSION"
+                echo "        Release override verified in Check 1 — build will produce $VERSION"
             fi
         fi
     fi

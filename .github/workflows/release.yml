@@ -650,6 +650,10 @@ jobs:
       id-token: write
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # AUD-R02: Dual checkouts mean workspace root is not a git repo.
+    # GH_REPO ensures gh CLI targets the correct repository.
+    env:
+      GH_REPO: ${{ github.repository }}
     steps:
       # AUD-06: Two separate checkouts establish trust domain separation.
       # 1. Product checkout — the code being released (at validated SHA).
@@ -761,8 +765,7 @@ jobs:
             "candidate_image_id": "${EXPECTED_ID}",
             "registry_image": "${REGISTRY}/${IMAGE_NAME}:${VERSION}",
             "registry_digest": "PENDING",
-            "workflow_url": "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}",
-            "created_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            "workflow_url": "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           }
           CANDIDATE
           echo "Candidate identity record created (digest PENDING — pre-publication)"
@@ -992,10 +995,13 @@ jobs:
 
           # Promote: fill digest and create release manifest
           jq --arg digest "$DIGEST" \
-             --arg published_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-             '.registry_digest = $digest | .published_at = $published_at' \
+             '.registry_digest = $digest' \
              "$CANDIDATE" > release-artifacts/release-manifest.json
           echo "Release manifest created: candidate promoted with digest ${DIGEST}"
+
+          # Remove candidate record — it has been promoted to release-manifest.json.
+          # Must be removed before asset validation (not in the allowlist).
+          rm -f "$CANDIDATE"
 
           # Verify SBOMs unchanged since pre-publication validation
           cd release-artifacts
@@ -1045,7 +1051,7 @@ jobs:
                 PRERELEASE_FLAG="--prerelease"
               fi
 
-              PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || true)
+              PREV_TAG=$(git -C product describe --tags --abbrev=0 2>/dev/null || true)
               NOTES_FLAG=""
               if [ -n "$PREV_TAG" ]; then
                 NOTES_FLAG="--notes-start-tag $PREV_TAG"
@@ -1150,6 +1156,9 @@ jobs:
       attestations: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # AUD-R02: Dual checkouts — GH_REPO ensures gh CLI targets correct repo.
+    env:
+      GH_REPO: ${{ github.repository }}
     steps:
       # AUD-06: Dual checkout — product code at validated SHA, orchestration
       # scripts at the ref GitHub Actions executed (github.sha).
@@ -1285,6 +1294,9 @@ jobs:
       attestations: read
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # AUD-R02: Dual checkouts — GH_REPO ensures gh CLI targets correct repo.
+    env:
+      GH_REPO: ${{ github.repository }}
     steps:
       # AUD-06: Dual checkout — product code at validated SHA, orchestration
       # scripts at the ref GitHub Actions executed (github.sha).
