@@ -196,7 +196,7 @@ jobs:
       - name: Scan git history
         run: |
           set -euo pipefail
-          gitleaks detect --source . --no-banner --redact --exit-code 1
+          gitleaks detect --source . --log-opts=--all --no-banner --redact --exit-code 1
           echo "PASS: No new secrets detected"
 
   infrastructure:

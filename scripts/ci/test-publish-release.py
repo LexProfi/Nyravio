@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+#
+# Nyravio — Open-Source AI Workspace
+#
+# Copyright (c) 2026 Aleksandr Listopad.
+# Developed by EvaCortex Lab.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# You may not use this file except in compliance with the License.
+# You may obtain a copy of the License at:
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+"""Exercise the production publish script with isolated GitHub/OCI adapters.
+
+No network or production credentials are used. The adapters simulate remote
+state, not publication decisions. Cryptography and Docker runtime are covered
+by the real release workflow, not claimed by this harness.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+SCRIPT = Path(__file__).resolve().parent
+SHA = "a" * 40
+ORCH = "b" * 40
+IMAGE = "ghcr.io/test/nyravio"
+SBOMS = ("backend-sbom.cdx.json", "frontend-sbom.cdx.json", "container-sbom.cdx.json")
+ASSETS = (*SBOMS, "release-manifest.json", "SHA256SUMS")
+
+
+def hash_bytes(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def adapter():
+    root = Path(os.environ["MOCK_ROOT"])
+    state_path = root / "state.json"
+    state = json.loads(state_path.read_text())
+    args = sys.argv[1:]
+    tool = Path(sys.argv[0]).name
+
+    def save(event):
+        state["mutations"].append(event)
+        state_path.write_text(json.dumps(state))
+
+    def out(obj):
+        print(json.dumps(obj))
+
+    def release_data(tag):
+        return state["releases"][tag]
+
+    if tool == "curl":
+        url = args[-1]
+        body_path = Path(args[args.index("-o") + 1])
+        if "/token?" in url:
+            body_path.write_text('{"token":"fixture-token"}')
+            print("200", end="")
+            return
+        tag = url.rsplit("/", 1)[-1]
+        headers = Path(args[args.index("-D") + 1])
+        if state.get("registry_error"):
+            body_path.write_text("{}")
+            print("503", end="")
+            return
+        digest = state["tags"].get(tag)
+        if digest is None:
+            body_path.write_text('{"errors":[{"code":"MANIFEST_UNKNOWN"}]}')
+            print("404", end="")
+            return
+        body_path.write_text(state["images"][digest]["manifest"])
+        headers.write_text("Docker-Content-Digest: " + digest + "\n")
+        print("200", end="")
+        return
+
+    if tool == "crane":
+        command, ref = args[:2]
+        if command == "push":
+            state["tags"][args[2].rsplit(":", 1)[-1]] = os.environ["DIGEST"]
+            save("push")
+            print(os.environ["DIGEST"])
+        elif command == "tag":
+            state["tags"][args[2]] = ref.rsplit("@", 1)[-1]
+            save("tag:" + args[2])
+        elif command == "config":
+            image = state["images"][ref.rsplit("@", 1)[-1]]
+            out({"config": {"Labels": {"org.opencontainers.image.version": image["version"]}}})
+        elif command == "manifest":
+            print(state["images"][ref.rsplit("@", 1)[-1]]["manifest"], end="")
+        else:
+            sys.exit("Unexpected crane call")
+        return
+
+    if tool == "check-jsonschema":
+        # The strict schema tool is intentionally isolated in this transport
+        # harness. Real schema validation is mandatory in release preparation.
+        return
+
+    if args[0] == "api":
+        endpoint = args[-1]
+        if "/attestations/" in endpoint:
+            if state.get("attestations_unavailable"):
+                sys.exit(1)
+            out({"attestations": []})
+        elif "/git/matching-refs/tags/" in endpoint:
+            tag = endpoint.split("/tags/", 1)[1].split("?", 1)[0]
+            out([{"ref": "refs/tags/" + tag}] if tag in state["git_tags"] else [])
+        elif "/git/ref/tags/" in endpoint:
+            tag = endpoint.rsplit("/", 1)[-1]
+            out({"object": {"type": "commit", "sha": state["git_tags"][tag]}})
+        elif "/releases/tags/" in endpoint:
+            out(release_data(endpoint.rsplit("/", 1)[-1]))
+        elif "/releases?" in endpoint:
+            out(list(state["releases"].values()))
+        else:
+            sys.exit("Unexpected API endpoint")
+        return
+
+    if args[:2] == ["attestation", "verify"]:
+        assert args[args.index("--cert-identity") + 1] == "https://github.com/test/nyravio/.github/workflows/release.yml@refs/heads/main"
+        assert args[args.index("--source-digest") + 1] == ORCH
+        if state.get("bad_provenance"):
+            sys.exit(1)
+        return
+
+    assert args[0] == "release", args
+    command, tag = args[1:3]
+    remote = root / tag
+    if command == "create":
+        remote.mkdir()
+        notes = Path(args[args.index("--notes-file") + 1]).read_text()
+        state["releases"][tag] = {"tag_name": tag, "draft": True, "prerelease": "--prerelease" in args,
+                                  "target_commitish": args[args.index("--target") + 1], "body": notes}
+        for path in args:
+            if Path(path).is_file() and Path(path).name in ASSETS:
+                shutil.copyfile(path, remote / Path(path).name)
+        save("create")
+    elif command == "view":
+        data = release_data(tag)
+        out({"body": data["body"], "isDraft": data["draft"],
+             "assets": [{"name": x.name} for x in remote.iterdir()]})
+    elif command == "download":
+        target = Path(args[args.index("--dir") + 1])
+        for file in remote.iterdir():
+            if "--pattern" not in args or file.name == args[args.index("--pattern") + 1]:
+                shutil.copyfile(file, target / file.name)
+    elif command == "upload":
+        for path in args[3:]:
+            dest = remote / Path(path).name
+            assert not dest.exists()
+            shutil.copyfile(path, dest)
+        save("upload")
+    elif command == "edit":
+        data = release_data(tag)
+        assert data["draft"] and "--draft=false" in args
+        data["draft"] = False
+        state["git_tags"][tag] = data["target_commitish"]
+        save("publish")
+    else:
+        sys.exit("Unexpected release call")
+
+
+def run_scenarios():
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        for tool in ("gh", "curl", "crane", "check-jsonschema"):
+            (bin_dir / tool).symlink_to(Path(__file__).resolve())
+        state_path = root / "state.json"
+        package = root / "release-package"
+        state = {"images": {}, "tags": {}, "git_tags": {}, "releases": {}, "mutations": []}
+
+        def save_state():
+            state_path.write_text(json.dumps(state))
+
+        def reload_state():
+            state.clear()
+            state.update(json.loads(state_path.read_text()))
+
+        def prepare(version):
+            if package.exists():
+                shutil.rmtree(package)
+            assets = package / "assets"
+            assets.mkdir(parents=True)
+            config_id = "sha256:" + hash_bytes(version.encode())
+            body = json.dumps({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                               "config": {"mediaType": "application/vnd.oci.image.config.v1+json",
+                                          "digest": config_id, "size": 20}, "layers": []})
+            digest = "sha256:" + hash_bytes(body.encode())
+            state["images"][digest] = {"manifest": body, "version": version}
+            for name in SBOMS:
+                (assets / name).write_text(json.dumps({"bomFormat": "CycloneDX", "specVersion": "1.5",
+                    "metadata": {"component": {"name": "test", "version": version, "type": "application"}},
+                    "components": [{"type": "library", "name": "dependency", "version": "1.0.0"}]}))
+            (package / "image.tar").write_text("fixture archive")
+            (package / "notes.md").write_text("Release notes for " + version)
+            manifest = {"schema_version": 1, "version": version, "source_sha": SHA, "orchestration_sha": ORCH,
+                        "candidate_image_id": config_id, "registry_digest": digest, "expected_digest": digest,
+                        "registry_image": IMAGE + ":" + version, "workflow_run_id": "1", "run_attempt": "1",
+                        "archive_sha256": hash_bytes((package / "image.tar").read_bytes()),
+                        "notes_sha256": hash_bytes((package / "notes.md").read_bytes()),
+                        "sbom_sha256": {name: hash_bytes((assets / name).read_bytes()) for name in SBOMS}}
+            (assets / "release-manifest.json").write_text(json.dumps(manifest))
+            (assets / "SHA256SUMS").write_text("".join(hash_bytes((assets / name).read_bytes()) + "  " + name + "\n" for name in ASSETS[:-1]))
+            save_state()
+            return dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"], MOCK_ROOT=str(root),
+                        RUNNER_TEMP=str(root), GITHUB_OUTPUT=str(root / "output"), GITHUB_REPOSITORY="test/nyravio",
+                        GITHUB_SERVER_URL="https://github.com", GH_ACTOR="fixture", GH_TOKEN="fixture",
+                        GH_REPO="test/nyravio", VERSION=version, SOURCE_SHA=SHA, ORCH_SHA=ORCH, IMAGE=IMAGE, DIGEST=digest)
+
+        def run(stage, env, success=True):
+            result = subprocess.run(["bash", str(SCRIPT / "publish-release.sh"), stage], env=env,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            reload_state()
+            assert (result.returncode == 0) == success, (stage, result.returncode, result.stdout)
+
+        env = prepare("1.0.0")
+        run("image", env)
+        run("finalize", env)
+        assert state["mutations"] == ["push", "create", "publish", "tag:latest"]
+        assert state["tags"]["latest"] == env["DIGEST"]
+        before = list(state["mutations"])
+        run("image", env)
+        run("finalize", env)
+        assert state["mutations"] == before
+        print("PASS: first stable and exact published no-op")
+
+        env = prepare("1.1.0-rc.1")
+        latest = state["tags"]["latest"]
+        run("image", env)
+        run("finalize", env)
+        assert state["tags"]["latest"] == latest and state["releases"]["v1.1.0-rc.1"]["prerelease"]
+        print("PASS: prerelease does not promote")
+
+        env = prepare("0.9.0")
+        run("image", env)
+        run("finalize", env)
+        assert state["tags"]["latest"] == latest
+        print("PASS: maintenance does not downgrade")
+
+        env = prepare("1.1.0")
+        run("image", env)
+        run("finalize", env)
+        assert state["tags"]["latest"] == env["DIGEST"]
+        print("PASS: newer stable advances latest")
+
+        env = prepare("2.0.0")
+        state["tags"]["2.0.0"] = latest
+        save_state()
+        before = list(state["mutations"])
+        run("image", env, False)
+        assert state["mutations"] == before
+        del state["tags"]["2.0.0"]
+        state["registry_error"] = True
+        save_state()
+        run("image", env, False)
+        assert state["mutations"] == before
+        state["registry_error"] = False
+        state["attestations_unavailable"] = True
+        save_state()
+        run("image", env, False)
+        assert state["mutations"] == before
+        state["attestations_unavailable"] = False
+        state["git_tags"]["v2.0.0"] = "c" * 40
+        save_state()
+        run("image", env, False)
+        assert state["mutations"] == before
+        del state["git_tags"]["v2.0.0"]
+        save_state()
+        print("PASS: registry conflict, unknown state, unavailable attestation API and wrong Git tag block writes")
+
+        run("image", env)
+        state["bad_provenance"] = True
+        save_state()
+        before = list(state["mutations"])
+        run("finalize", env, False)
+        assert state["mutations"] == before and "v2.0.0" not in state["releases"]
+        state["bad_provenance"] = False
+        # Simulate a partial draft created by a failed upload in the same run.
+        tag = "v2.0.0"
+        (root / tag).mkdir()
+        state["releases"][tag] = {"tag_name": tag, "draft": True, "prerelease": False,
+                                  "target_commitish": SHA, "body": (package / "notes.md").read_text()}
+        shutil.copyfile(package / "assets" / ASSETS[0], root / tag / ASSETS[0])
+        save_state()
+        run("finalize", env)
+        assert state["mutations"][-3:] == ["upload", "publish", "tag:latest"]
+        assert state["tags"]["latest"] == env["DIGEST"]
+        print("PASS: invalid provenance blocks finalization; matching partial draft resumes")
+
+
+if __name__ == "__main__":
+    if Path(sys.argv[0]).name in {"gh", "curl", "crane", "check-jsonschema"}:
+        adapter()
+    else:
+        run_scenarios()

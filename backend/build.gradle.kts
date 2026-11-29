@@ -112,6 +112,10 @@ springBoot {
     mainClass = "ai.evacortex.nyravio.NyravioApplication"
 }
 
+tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
+    manifest.attributes["Implementation-Version"] = project.version.toString()
+}
+
 tasks.register("printVersion") {
     description = "Print the resolved project version (for CI version-check)"
     group = "help"

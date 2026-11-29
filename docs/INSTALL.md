@@ -271,14 +271,15 @@ available on the repository's plan.
 
 The release job downloads the exact prepared artifact, verifies its bytes,
 publishes the versioned image, verifies native attestations and uploads the
-approved assets and notes. Only a stable version newer than the verified
-registry latest can advance that tag; older stable releases and prereleases
-do not replace it.
+approved assets and notes. Only an eligible stable version can advance registry latest; a newer published
+stable release also blocks promotion of an older version when latest is absent.
+Older stable releases and prereleases do not replace latest.
 
 If publication fails, use **Re-run failed jobs** in the same workflow run
 while the prepared artifact is retained (14 days). Do not overwrite tags,
 clobber assets, or start a new release to reconstruct a missing candidate.
-An identical published package can be verified without replacing its bytes.
+An identical published package from the same run can be verified without replacing its bytes.
+The image carries the run ID, so a new independent run cannot adopt an orphaned versioned tag.
 Conflicting or unknown remote state blocks the workflow. If the approved
 artifact has expired or an external writer changed a tag, investigate
 manually and resolve the conflict before another release attempt.

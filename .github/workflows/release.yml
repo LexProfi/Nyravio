@@ -50,8 +50,6 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           DRY_RUN: ${{ inputs.dry_run }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_ACTOR: ${{ github.actor }}
         run: |
           set -euo pipefail
           SHA=$(git rev-parse HEAD)
@@ -84,6 +82,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      attestations: read
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       checksum: ${{ steps.package.outputs.checksum }}
@@ -132,6 +131,7 @@ jobs:
             org.opencontainers.image.revision=${{ needs.validate.outputs.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.licenses=Apache-2.0
+            io.nyravio.release.run-id=${{ github.run_id }}
       - name: Verify image and runtime version
         id: image
         run: |
@@ -226,12 +226,18 @@ jobs:
             --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
             --arg archive "$(sha256sum "$PACKAGE/image.tar" | awk '{print $1}')" \
             --arg notes "$(sha256sum "$PACKAGE/notes.md" | awk '{print $1}')" \
+            --arg backend "$(sha256sum "$PACKAGE/assets/backend-sbom.cdx.json" | awk '{print $1}')" \
+            --arg frontend "$(sha256sum "$PACKAGE/assets/frontend-sbom.cdx.json" | awk '{print $1}')" \
+            --arg container "$(sha256sum "$PACKAGE/assets/container-sbom.cdx.json" | awk '{print $1}')" \
             '{schema_version:1,version:$version,source_sha:$sha,orchestration_sha:$orch,
               registry_image:$image,candidate_image_id:$id,registry_digest:$digest,expected_digest:$digest,
-              workflow_run_id:$run,run_attempt:$attempt,archive_sha256:$archive,notes_sha256:$notes}' \
+              workflow_run_id:$run,run_attempt:$attempt,archive_sha256:$archive,notes_sha256:$notes,
+              sbom_sha256:{"backend-sbom.cdx.json":$backend,"frontend-sbom.cdx.json":$frontend,"container-sbom.cdx.json":$container}}' \
             > "$PACKAGE/assets/release-manifest.json"
           (cd "$PACKAGE/assets" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json > SHA256SUMS)
           bash .release-work/orchestration/scripts/ci/validate-release-assets.sh --strict "$PACKAGE/assets"
+          source .release-work/orchestration/scripts/ci/lib-release.sh
+          verify_manifest_payload "$PACKAGE/assets/release-manifest.json"
           CHECKSUM=$(sha256sum "$PACKAGE/assets/SHA256SUMS" | awk '{print $1}')
           echo "checksum=$CHECKSUM" >> "$GITHUB_OUTPUT"
           {
@@ -246,6 +252,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+      - name: Record approved artifact link
+        env:
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: printf '\n[Verified package](%s)\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
       - name: Cleanup test containers
         if: always()
         run: docker compose down --volumes --remove-orphans --timeout 30
@@ -263,7 +273,6 @@ jobs:
       attestations: write
       id-token: write
     env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_ACTOR: ${{ github.actor }}
       VERSION: ${{ needs.validate.outputs.version }}
       SOURCE_SHA: ${{ needs.validate.outputs.sha }}
@@ -305,6 +314,8 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Preflight and publish versioned image
         id: image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/ci/publish-release.sh image
       - name: Attest approved release manifest
         if: steps.image.outputs.published != 'true'
@@ -319,4 +330,6 @@ jobs:
           subject-digest: ${{ env.DIGEST }}
           push-to-registry: true
       - name: Publish verified release and eligible latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/ci/publish-release.sh finalize

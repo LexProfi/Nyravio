@@ -21,142 +21,36 @@ if [ -f "$_LIB_RELEASE_DIR/lib-registry.sh" ]; then
     source "$_LIB_RELEASE_DIR/lib-registry.sh"
 fi
 
-# ── compare_semver ──
-#
-# Compare two semantic versions. Returns the relationship of A to B.
-#
-# Usage: compare_semver VERSION_A VERSION_B
-# Output (stdout): GT, LT, EQ, or INVALID
-#
-# Rules:
-#   - Both must match semver format: MAJOR.MINOR.PATCH[-prerelease]
-#   - Numeric identifiers compared numerically, not lexicographically
-#   - A release version (no prerelease) has higher precedence than a
-#     prerelease of the same version: 1.0.0 > 1.0.0-rc.1
-#   - Prerelease identifiers compared left-to-right; numeric < alpha;
-#     shorter set is less if all prior are equal
-#   - Leading zeros in numeric components → INVALID
-#   - Build metadata (+...) → INVALID (stripped before comparison in semver,
-#     but we reject to avoid confusion)
-#
-compare_semver() {
-    local a="$1" b="$2"
-
-    # Validate both versions
-    if ! _semver_valid "$a" || ! _semver_valid "$b"; then
-        echo "INVALID"
-        return
-    fi
-
-    # Extract core version parts
-    local a_major a_minor a_patch a_pre
-    local b_major b_minor b_patch b_pre
-    _semver_parse "$a"
-    a_major=$_sv_major; a_minor=$_sv_minor; a_patch=$_sv_patch; a_pre=$_sv_pre
-    _semver_parse "$b"
-    b_major=$_sv_major; b_minor=$_sv_minor; b_patch=$_sv_patch; b_pre=$_sv_pre
-
-    # Compare major.minor.patch numerically
-    if [ "$a_major" -gt "$b_major" ]; then echo "GT"; return; fi
-    if [ "$a_major" -lt "$b_major" ]; then echo "LT"; return; fi
-    if [ "$a_minor" -gt "$b_minor" ]; then echo "GT"; return; fi
-    if [ "$a_minor" -lt "$b_minor" ]; then echo "LT"; return; fi
-    if [ "$a_patch" -gt "$b_patch" ]; then echo "GT"; return; fi
-    if [ "$a_patch" -lt "$b_patch" ]; then echo "LT"; return; fi
-
-    # Same core version — compare prerelease
-    # No prerelease > prerelease (release has higher precedence)
-    if [ -z "$a_pre" ] && [ -z "$b_pre" ]; then echo "EQ"; return; fi
-    if [ -z "$a_pre" ] && [ -n "$b_pre" ]; then echo "GT"; return; fi
-    if [ -n "$a_pre" ] && [ -z "$b_pre" ]; then echo "LT"; return; fi
-
-    # Both have prerelease — compare dot-separated identifiers
-    _semver_compare_pre "$a_pre" "$b_pre"
-}
-
-# Internal: validate semver format
+# SemVer precedence without shell integer overflow or locale-dependent ordering.
 _semver_valid() {
-    local v="$1"
-    # Must not be empty
-    [ -n "$v" ] || return 1
-    # Must not contain build metadata
-    [[ "$v" != *+* ]] || return 1
-    # Must not start with 'v'
-    [[ "$v" != v* ]] || return 1
-    # Must match MAJOR.MINOR.PATCH with optional -prerelease
-    # No leading zeros in numeric fields
-    [[ "$v" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]] || return 1
-    # Validate prerelease identifiers: no leading zeros on numeric identifiers
-    local pre="${v#*-}"
-    if [ "$pre" != "$v" ]; then
-        # Has prerelease
-        local IFS='.'
-        # shellcheck disable=SC2086
-        set -- $pre
-        local id
-        for id in "$@"; do
-            # Numeric identifier with leading zero
-            if [[ "$id" =~ ^[0-9]+$ ]] && [[ "$id" =~ ^0[0-9] ]]; then
-                return 1
-            fi
+    local v="$1" id
+    [[ "${#v}" -le 128 && "$v" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]] || return 1
+    if [[ "$v" == *-* ]]; then
+        local -a ids
+        IFS=. read -ra ids <<< "${v#*-}"
+        for id in "${ids[@]}"; do
+            if [[ "$id" =~ ^0[0-9]+$ ]]; then return 1; fi
         done
     fi
     return 0
 }
 
-# Internal: parse semver into _sv_major, _sv_minor, _sv_patch, _sv_pre
-_sv_major=0; _sv_minor=0; _sv_patch=0; _sv_pre=""
-_semver_parse() {
-    local v="$1"
-    local core="${v%%-*}"
-    if [ "$core" = "$v" ]; then
-        _sv_pre=""
-    else
-        _sv_pre="${v#*-}"
+compare_semver() {
+    if ! _semver_valid "$1" || ! _semver_valid "$2"; then
+        echo INVALID
+        return
     fi
-    _sv_major="${core%%.*}"
-    local rest="${core#*.}"
-    _sv_minor="${rest%%.*}"
-    _sv_patch="${rest#*.}"
-}
+    python3 - "$1" "$2" <<'PY'
+import sys
 
-# Internal: compare prerelease identifiers
-_semver_compare_pre() {
-    local a_pre="$1" b_pre="$2"
+def precedence(version):
+    core, sep, pre = version.partition("-")
+    identifiers = tuple((0, int(x)) if x.isdigit() else (1, x) for x in pre.split(".")) if sep else ()
+    return tuple(map(int, core.split("."))), not bool(sep), identifiers
 
-    local a_ids b_ids
-    IFS='.' read -ra a_ids <<< "$a_pre"
-    IFS='.' read -ra b_ids <<< "$b_pre"
-
-    local len=${#a_ids[@]}
-    [ ${#b_ids[@]} -gt "$len" ] && len=${#b_ids[@]}
-
-    local i
-    for (( i=0; i<len; i++ )); do
-        local a_id="${a_ids[$i]:-}"
-        local b_id="${b_ids[$i]:-}"
-
-        # Fewer identifiers → lower precedence
-        if [ -z "$a_id" ] && [ -n "$b_id" ]; then echo "LT"; return; fi
-        if [ -n "$a_id" ] && [ -z "$b_id" ]; then echo "GT"; return; fi
-
-        # Both numeric → compare numerically
-        if [[ "$a_id" =~ ^[0-9]+$ ]] && [[ "$b_id" =~ ^[0-9]+$ ]]; then
-            if [ "$a_id" -gt "$b_id" ]; then echo "GT"; return; fi
-            if [ "$a_id" -lt "$b_id" ]; then echo "LT"; return; fi
-            continue
-        fi
-
-        # Numeric < alpha
-        if [[ "$a_id" =~ ^[0-9]+$ ]] && ! [[ "$b_id" =~ ^[0-9]+$ ]]; then echo "LT"; return; fi
-        if ! [[ "$a_id" =~ ^[0-9]+$ ]] && [[ "$b_id" =~ ^[0-9]+$ ]]; then echo "GT"; return; fi
-
-        # Both alpha — compare lexicographically
-        if [[ "$a_id" > "$b_id" ]]; then echo "GT"; return; fi
-        if [[ "$a_id" < "$b_id" ]]; then echo "LT"; return; fi
-    done
-
-    echo "EQ"
+a, b = map(precedence, sys.argv[1:])
+print("GT" if a > b else "LT" if a < b else "EQ")
+PY
 }
 
 # ── classify_github_release_state ──
@@ -240,226 +134,86 @@ classify_github_release_state() {
     fi
 }
 
-# ── cross_verify_manifest ──
-#
-# Cross-verify release manifest fields against trusted workflow context.
-# This is the production verification logic used by finalize jobs.
-#
-# Usage: cross_verify_manifest MANIFEST_FILE EXPECTED_SHA EXPECTED_VERSION \
-#            EXPECTED_DIGEST EXPECTED_IMAGE_ID EXPECTED_IMAGE EXPECTED_ORCH_SHA
-#
-# All 7 positional parameters are mandatory.
-#
-# AUD-R06: orchestration_sha is always verified. For normal runs, callers
-# pass the current orchestration HEAD. For recovery, callers pass the
-# original candidate's orchestration SHA (preserved from the first run).
-# This ensures the manifest's identity is fully verified in all code paths.
-#
-# Returns 0 if all fields match, 1 if any mismatch.
-# On failure, writes diagnostic to stdout.
-#
+# Validate the public manifest against independently supplied identity.
 cross_verify_manifest() {
-    local manifest="$1" expected_sha="$2" expected_version="$3"
-    local expected_digest="$4" expected_image_id="$5" expected_image="$6"
-    local expected_orch_sha="$7"
-
-    if [ ! -f "$manifest" ]; then
-        echo "FAIL: Manifest file not found: $manifest"
-        return 1
-    fi
-
-    if [ -z "$expected_orch_sha" ]; then
-        echo "FAIL: expected_orch_sha is required (7th parameter)"
-        return 1
-    fi
-
-    local errors=0
-    local m_sha m_version m_digest m_image_id m_image m_orch_sha
-
-    m_sha=$(jq -r '.source_sha // empty' "$manifest")
-    m_version=$(jq -r '.version // empty' "$manifest")
-    m_digest=$(jq -r '.registry_digest // empty' "$manifest")
-    m_image_id=$(jq -r '.candidate_image_id // empty' "$manifest")
-    m_image=$(jq -r '.registry_image // empty' "$manifest")
-    m_orch_sha=$(jq -r '.orchestration_sha // empty' "$manifest")
-
-    if [ "$m_sha" != "$expected_sha" ]; then
-        echo "FAIL: source_sha mismatch: manifest=$m_sha expected=$expected_sha"
-        errors=$((errors + 1))
-    fi
-    if [ "$m_version" != "$expected_version" ]; then
-        echo "FAIL: version mismatch: manifest=$m_version expected=$expected_version"
-        errors=$((errors + 1))
-    fi
-    if [ "$m_digest" != "$expected_digest" ]; then
-        echo "FAIL: registry_digest mismatch: manifest=$m_digest expected=$expected_digest"
-        errors=$((errors + 1))
-    fi
-    if [ "$m_image_id" != "$expected_image_id" ]; then
-        echo "FAIL: candidate_image_id mismatch: manifest=$m_image_id expected=$expected_image_id"
-        errors=$((errors + 1))
-    fi
-    if [ "$m_image" != "$expected_image" ]; then
-        echo "FAIL: registry_image mismatch: manifest=$m_image expected=$expected_image"
-        errors=$((errors + 1))
-    fi
-    if [ "$m_orch_sha" != "$expected_orch_sha" ]; then
-        echo "FAIL: orchestration_sha mismatch: manifest=$m_orch_sha expected=$expected_orch_sha"
-        errors=$((errors + 1))
-    fi
-
-    [ "$errors" -eq 0 ]
+    [ "$#" -eq 7 ] || return 1
+    local manifest="$1" sha="$2" version="$3" digest="$4" id="$5" image="$6" orch="$7"
+    validate_release_manifest_fields "$manifest" || return 1
+    jq -e --arg sha "$sha" --arg version "$version" --arg digest "$digest" \
+        --arg id "$id" --arg image "$image" --arg orch "$orch" '
+        .source_sha == $sha and .version == $version and .registry_digest == $digest
+        and .candidate_image_id == $id and .registry_image == $image
+        and .orchestration_sha == $orch' "$manifest" >/dev/null
 }
 
-# ── validate_release_manifest_fields ──
-#
-# Validate that release manifest fields have correct formats.
-# Does NOT require network access — purely structural validation.
-#
-# Usage: validate_release_manifest_fields MANIFEST_FILE
-#
-# Returns 0 if valid, 1 if invalid.
-# On failure, writes diagnostic to stdout.
-#
-# Field format requirements (all mandatory):
-#   version            — valid semver (via _semver_valid)
-#   source_sha         — exactly 40 lowercase hex characters
-#   candidate_image_id — sha256:<64 lowercase hex chars>
-#   registry_digest    — sha256:<64 lowercase hex chars>
-#   registry_image     — non-empty string containing ':'
-#   workflow_run_id    — non-empty numeric string
-#   run_attempt        — non-empty numeric string
-#   orchestration_sha  — exactly 40 lowercase hex characters
-#   expected_digest    — sha256:<64 lowercase hex chars>
-#
 validate_release_manifest_fields() {
-    local manifest="$1"
+    python3 - "$1" <<'PY'
+import json, re, sys
 
-    if [ ! -f "$manifest" ]; then
-        echo "FAIL: Manifest file not found: $manifest"
-        return 1
-    fi
+def unique(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("duplicate manifest field")
+        obj[key] = value
+    return obj
 
-    # Parse JSON — fail on invalid JSON
-    # Path passed via argv (not interpolated into Python source code)
-    local content
-    content=$(python3 - "$manifest" <<'PYEOF'
-import json, sys
 try:
-    with open(sys.argv[1]) as f:
-        m = json.load(f)
-    # Output field values for shell consumption
-    fields = ['version', 'source_sha', 'candidate_image_id', 'registry_digest',
-              'registry_image', 'workflow_run_id', 'run_attempt', 'orchestration_sha',
-              'expected_digest']
-    for k in fields:
-        v = m.get(k, '')
-        if not isinstance(v, str):
-            # Reject non-string values — do not silently convert
-            print(f'TYPE_ERROR: field {k} is {type(v).__name__}, not string', file=sys.stderr)
-            sys.exit(1)
-        if any(ord(c) < 32 or ord(c) == 127 for c in v):
-            raise ValueError(f'Invalid control character in {k}')
-        print(v)
-except Exception as e:
-    print(f'JSON_ERROR: {e}', file=sys.stderr)
-    sys.exit(1)
-PYEOF
-    ) || {
-        echo "FAIL: Invalid JSON in manifest"
-        return 1
+    with open(sys.argv[1]) as stream:
+        m = json.load(stream, object_pairs_hook=unique)
+    patterns = {
+        "version": r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?",
+        "source_sha": r"[0-9a-f]{40}",
+        "orchestration_sha": r"[0-9a-f]{40}",
+        "registry_digest": r"sha256:[0-9a-f]{64}",
+        "expected_digest": r"sha256:[0-9a-f]{64}",
+        "candidate_image_id": r"sha256:[0-9a-f]{64}",
+        "registry_image": r"[^:\s]+:[^\s:]+",
+        "workflow_run_id": r"[1-9][0-9]*",
+        "run_attempt": r"[1-9][0-9]*",
     }
-
-    local version source_sha candidate_id registry_digest registry_image run_id run_attempt orchestration_sha expected_digest
-    {
-        read -r version
-        read -r source_sha
-        read -r candidate_id
-        read -r registry_digest
-        read -r registry_image
-        read -r run_id
-        read -r run_attempt
-        read -r orchestration_sha
-        read -r expected_digest
-    } <<< "$content"
-
-    local errors=0
-
-    # version — valid semver
-    if ! _semver_valid "$version"; then
-        echo "FAIL: version is not valid semver: '$version'"
-        errors=$((errors + 1))
-    fi
-
-    # source_sha — exactly 40 lowercase hex chars
-    if ! [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]; then
-        echo "FAIL: source_sha must be 40 lowercase hex chars, got: '$source_sha'"
-        errors=$((errors + 1))
-    fi
-
-    # candidate_image_id — sha256:<64 hex>
-    if ! [[ "$candidate_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-        echo "FAIL: candidate_image_id must match sha256:<64 hex>, got: '$candidate_id'"
-        errors=$((errors + 1))
-    fi
-
-    # registry_digest — sha256:<64 hex>
-    if ! [[ "$registry_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-        echo "FAIL: registry_digest must match sha256:<64 hex>, got: '$registry_digest'"
-        errors=$((errors + 1))
-    fi
-
-    # registry_image — non-empty, contains ':'
-    if [ -z "$registry_image" ] || [[ "$registry_image" != *:* ]]; then
-        echo "FAIL: registry_image must be non-empty and contain ':', got: '$registry_image'"
-        errors=$((errors + 1))
-    fi
-
-    # workflow_run_id — non-empty numeric
-    if ! [[ "$run_id" =~ ^[0-9]+$ ]]; then
-        echo "FAIL: workflow_run_id must be numeric, got: '$run_id'"
-        errors=$((errors + 1))
-    fi
-
-    # run_attempt — non-empty numeric
-    if ! [[ "$run_attempt" =~ ^[0-9]+$ ]]; then
-        echo "FAIL: run_attempt must be numeric, got: '$run_attempt'"
-        errors=$((errors + 1))
-    fi
-
-    # orchestration_sha — mandatory, exactly 40 lowercase hex chars
-    if [ -z "$orchestration_sha" ]; then
-        echo "FAIL: orchestration_sha is required but missing"
-        errors=$((errors + 1))
-    elif ! [[ "$orchestration_sha" =~ ^[0-9a-f]{40}$ ]]; then
-        echo "FAIL: orchestration_sha must be 40 lowercase hex chars, got: '$orchestration_sha'"
-        errors=$((errors + 1))
-    fi
-
-    # expected_digest — mandatory, sha256:<64 hex>
-    # This is the pre-push digest computed before registry interaction.
-    if [ -z "$expected_digest" ]; then
-        echo "FAIL: expected_digest is required but missing"
-        errors=$((errors + 1))
-    elif ! [[ "$expected_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-        echo "FAIL: expected_digest must match sha256:<64 hex>, got: '$expected_digest'"
-        errors=$((errors + 1))
-    fi
-
-    # Digest consistency: expected_digest must equal registry_digest.
-    # A manifest where the pre-push expected digest differs from the
-    # post-push registry digest indicates a non-reproducible publication.
-    # Both fields are already format-validated above; only compare if both passed.
-    if [[ "$registry_digest" =~ ^sha256:[0-9a-f]{64}$ ]] && \
-       [[ "$expected_digest" =~ ^sha256:[0-9a-f]{64}$ ]] && \
-       [ "$expected_digest" != "$registry_digest" ]; then
-        echo "FAIL: expected_digest ($expected_digest) != registry_digest ($registry_digest) — digest mismatch"
-        errors=$((errors + 1))
-    fi
-
-    [ "$errors" -eq 0 ]
+    for name, pattern in patterns.items():
+        if not isinstance(m.get(name), str) or not re.fullmatch(pattern, m[name]):
+            raise ValueError("invalid manifest field: " + name)
+    version = m["version"]
+    if len(version) > 128 or any(re.fullmatch(r"0[0-9]+", x) for x in version.partition("-")[2].split(".")):
+        raise ValueError("invalid SemVer")
+    if m["registry_digest"] != m["expected_digest"]:
+        raise ValueError("manifest digest mismatch")
+except (OSError, ValueError, TypeError, AttributeError) as exc:
+    print("FAIL: " + str(exc), file=sys.stderr)
+    sys.exit(1)
+PY
 }
 
+# The signed manifest binds the three SBOMs, archive and exact notes.
+# Run only after the exact-file validator at the package/download boundary.
+verify_manifest_payload() {
+    local manifest="$1"
+    python3 - "$manifest" <<'PY'
+import hashlib, json, re, sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+m = json.loads(p.read_text())
+files = {"backend-sbom.cdx.json", "frontend-sbom.cdx.json", "container-sbom.cdx.json"}
+try:
+    if type(m.get("schema_version")) is not int or m["schema_version"] != 1:
+        raise ValueError("unsupported manifest schema")
+    for field in ("archive_sha256", "notes_sha256"):
+        if not re.fullmatch(r"[0-9a-f]{64}", m[field]):
+            raise ValueError("invalid " + field)
+    hashes = m["sbom_sha256"]
+    if set(hashes) != files:
+        raise ValueError("invalid SBOM hash set")
+    for name in files:
+        if hashlib.sha256((p.parent / name).read_bytes()).hexdigest() != hashes[name]:
+            raise ValueError("signed SBOM checksum mismatch: " + name)
+except (OSError, ValueError, TypeError, KeyError) as exc:
+    print("FAIL: " + str(exc), file=sys.stderr)
+    sys.exit(1)
+PY
+}
 
 # Resolve a lightweight or annotated Git tag to its exact commit.
 resolve_release_tag_commit() {
@@ -506,6 +260,7 @@ resolve_trusted_latest() (
     orch=$(jq -er '.orchestration_sha' "$dir/release-manifest.json") || return 1
     cross_verify_manifest "$dir/release-manifest.json" "$source" "$version" "$digest" \
         "$expected_image_id" "$registry/$image:$version" "$orch" >&2 || return 1
+    [ "$(jq -j '.body' <<< "$release" | sha256sum | awk '{print $1}')" = "$(jq -er '.notes_sha256' "$dir/release-manifest.json")" ] || return 1
     verify_release_attestations "$dir/release-manifest.json" "$registry/$image@$digest" "$repo" "$orch" >&2 || return 1
     printf 'EXISTS:%s|%s\n' "$digest" "$version"
 )
@@ -544,6 +299,7 @@ verify_release_attestations() {
     local manifest="$1" image="$2" repo="$3" orchestration="$4"
     local identity="${GITHUB_SERVER_URL:-https://github.com}/$repo/.github/workflows/release.yml@refs/heads/main"
     [[ "$orchestration" =~ ^[0-9a-f]{40}$ ]] || return 1
+    verify_manifest_payload "$manifest" || return 1
     local -a flags=(--repo "$repo" --cert-identity "$identity" --source-digest "$orchestration"
         --predicate-type https://slsa.dev/provenance/v1)
     gh attestation verify "$manifest" "${flags[@]}" >&2 || return 1
@@ -574,23 +330,26 @@ sync_release_assets() (
     local -a missing=()
     data=$(gh release view "$tag" --json body,assets,isDraft) || return 1
     jq -e '(.body | type == "string") and (.isDraft | type == "boolean")
-        and (.assets | type == "array") and all(.assets[]; (.name | type == "string"))
+        and (.assets | type == "array") and all(.assets[]; (.name | IN("backend-sbom.cdx.json", "frontend-sbom.cdx.json", "container-sbom.cdx.json", "SHA256SUMS", "release-manifest.json")))
         and (([.assets[].name] | unique | length) == (.assets | length))' <<< "$data" >/dev/null || return 1
     dir=$(mktemp -d) || return 1
     trap 'rm -rf "$dir"' EXIT
     jq -j '.body' <<< "$data" > "$dir/notes" || return 1
     cmp -s "$notes" "$dir/notes" || { echo "FAIL: release notes differ from approved notes" >&2; return 1; }
+    mkdir "$dir/assets" || return 1
+    if jq -e '.assets | length > 0' <<< "$data" >/dev/null; then
+        gh release download "$tag" --dir "$dir/assets" >&2 || return 1
+    fi
     while IFS= read -r name; do
-        case "$name" in
-            backend-sbom.cdx.json|frontend-sbom.cdx.json|container-sbom.cdx.json|SHA256SUMS|release-manifest.json) ;;
-            *) echo "FAIL: unexpected remote asset" >&2; return 1 ;;
-        esac
-        gh release download "$tag" --pattern "$name" --dir "$dir" >&2 || return 1
-        cmp -s "$assets/$name" "$dir/$name" || { echo "FAIL: remote asset conflict: $name" >&2; return 1; }
+        cmp -s "$assets/$name" "$dir/assets/$name" || { echo "FAIL: remote asset conflict: $name" >&2; return 1; }
     done < <(jq -r '.assets[].name' <<< "$data")
+    for file in "$dir/assets/"*; do
+        [ -e "$file" ] || continue
+        [ -f "$file" ] && [ ! -L "$file" ] && cmp -s "$file" "$assets/${file##*/}" || return 1
+    done
     for file in "$assets"/*; do
         name="${file##*/}"
-        [ -f "$dir/$name" ] || missing+=("$file")
+        [ -f "$dir/assets/$name" ] || missing+=("$file")
     done
     if [ "${#missing[@]}" -gt 0 ]; then
         jq -e '.isDraft == true' <<< "$data" >/dev/null || return 1
@@ -601,3 +360,21 @@ sync_release_assets() (
         esac
     fi
 )
+
+
+# Return all published stable versions; empty output means a verified empty set.
+published_stable_versions() {
+    local repo="$1" pages tags tag
+    pages=$(gh api --paginate "repos/$repo/releases?per_page=100") || return 1
+    tags=$(jq -rs '
+        if length > 0 and all(.[]; type == "array") then
+            add | if all(.[]; (.tag_name | type == "string") and (.draft | type == "boolean") and (.prerelease | type == "boolean"))
+                  then map(select(.draft == false and .prerelease == false) | .tag_name) | join("\n")
+                  else error("invalid release list") end
+        else error("invalid release pages") end' <<< "$pages") || return 1
+    while IFS= read -r tag; do
+        [ -n "$tag" ] || continue
+        [[ "$tag" == v* ]] && _semver_valid "${tag#v}" && [[ "$tag" != *-* ]] || return 1
+        printf '%s\n' "${tag#v}"
+    done <<< "$tags"
+}

@@ -48,6 +48,7 @@ preflight() {
 case "${1:-}" in
     image)
         preflight
+        gh api "repos/$GITHUB_REPOSITORY/attestations/$DIGEST" | jq -e '.attestations | type == "array"' >/dev/null
         if [ "$REGISTRY_STATE" = NOT_FOUND ]; then
             [ "$(check_tag_via_api "$IMAGE:$VERSION")" = NOT_FOUND ]
             crane push "$PACKAGE/image.tar" "$IMAGE:$VERSION" >&2
@@ -66,6 +67,15 @@ case "${1:-}" in
         if [[ "$VERSION" != *-* ]]; then
             snapshot=$(resolve_trusted_latest "${IMAGE%%/*}" "${IMAGE#*/}" "$GITHUB_REPOSITORY" "$SCRIPT_DIR/validate-release-assets.sh")
             decision=$(decide_verified_promotion "$VERSION" "$DIGEST" "$snapshot")
+            versions=$(published_stable_versions "$GITHUB_REPOSITORY")
+            while IFS= read -r published; do
+                [ -n "$published" ] || continue
+                if [ "$(compare_semver "$published" "$VERSION")" = GT ]; then
+                    case "$decision" in
+                        ALLOW|NO_CURRENT_LATEST) decision=MAINTENANCE_NOOP ;;
+                    esac
+                fi
+            done <<< "$versions"
             case "$decision" in
                 ALLOW|NO_CURRENT_LATEST|MAINTENANCE_NOOP|SAME_VERSION_SAME_DIGEST) ;;
                 *) echo "FAIL: stable promotion refused: $decision" >&2; exit 1 ;;

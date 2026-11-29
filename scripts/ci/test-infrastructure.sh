@@ -1995,6 +1995,11 @@ rm -f "$MOCK_BIN/docker"
 
 # ══════════════════════════════════════════════════════════════════════
 # 10. Release manifest and promotion decisions (production helpers).
+if [ "$(compare_semver 999999999999999999999.0.0 999999999999999999998.0.0)" = GT ]; then
+    pass "SemVer comparison supports large numeric identifiers"
+else
+    fail "SemVer comparison overflows"
+fi
 echo "── Release publication contracts ──"
 DIGEST="sha256:$(printf '%064d' 1)"
 OTHER="sha256:$(printf '%064d' 2)"
@@ -2022,6 +2027,13 @@ if decide_verified_promotion 1.0.0 "$DIGEST" UNKNOWN >/dev/null 2>&1; then
     fail "Unknown latest must block promotion"
 else
     pass "Unknown latest blocks promotion"
+fi
+
+# ══════════════════════════════════════════════════
+if python3 "$SCRIPT_DIR/test-publish-release.py"; then
+    pass "Production publication scenarios with isolated remote adapters"
+else
+    fail "Production publication scenarios failed"
 fi
 
 # ══════════════════════════════════════════════════
