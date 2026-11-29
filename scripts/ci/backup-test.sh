@@ -38,6 +38,9 @@ done
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+# Never inherit a caller-supplied Compose file or production credentials.
+export COMPOSE_FILE="$REPO_ROOT/compose.yaml"
+unset NYRAVIO_SIGNING_SECRET NYRAVIO_ADMIN_ENCRYPTION_KEY POSTGRES_PASSWORD NYRAVIO_SETUP_TOKEN NYRAVIO_PORT
 
 # shellcheck source=lib-test-helpers.sh
 source "$SCRIPT_DIR/lib-test-helpers.sh"
@@ -75,9 +78,11 @@ fi
 if ! docker compose version > /dev/null 2>&1; then
     docker_unavailable "docker compose not available"
 fi
-if ! command -v jq > /dev/null 2>&1; then
-    docker_unavailable "jq not available"
-fi
+for tool in jq python3 openssl; do
+    if ! command -v "$tool" > /dev/null 2>&1; then
+        docker_unavailable "$tool not available"
+    fi
+done
 
 cleanup() {
     echo "Cleaning up backup test environments..."
@@ -517,13 +522,13 @@ print(json.dumps(catalogue, separators=(",", ":")))
 ' "$PROVIDER_INDEX" <<< "$SOURCE_CATALOGUE")
 
 replace_catalogue() {
-    local payload="$1" changed
-    # psql quotes the variable as a SQL literal. Only the test DB is modified.
+    local payload="$1" expected="$2" changed
+    # psql quotes variables as SQL literals. Change only the expected fixture.
     changed=$(docker exec -i "$RESTORE_DB" psql -X -qAt -v ON_ERROR_STOP=1 \
-        -v "payload=$payload" -U "$DB_USER" -d "$DB_NAME" <<'SQL'
+        -v "payload=$payload" -v "expected=$expected" -U "$DB_USER" -d "$DB_NAME" <<'SQL'
 WITH updated AS (
     UPDATE admin_config SET config_value = :'payload'
-    WHERE config_key = 'llm.provider.catalogue'
+    WHERE config_key = 'llm.provider.catalogue' AND config_value = :'expected'
     RETURNING 1
 )
 SELECT count(*) FROM updated;
@@ -535,14 +540,14 @@ SQL
 
 docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" stop nyravio
 require_container_stopped "$RESTORE_APP" "restore application"
-replace_catalogue "$CORRUPTED_CATALOGUE"
+replace_catalogue "$CORRUPTED_CATALOGUE" "$SOURCE_CATALOGUE"
 recreate_restore_app "$ENCRYPTION_KEY"
 expect_decryption_failure
 echo "Corrupted ciphertext rejected by AES-GCM"
 
 docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" stop nyravio
 require_container_stopped "$RESTORE_APP" "restore application"
-replace_catalogue "$SOURCE_CATALOGUE"
+replace_catalogue "$SOURCE_CATALOGUE" "$CORRUPTED_CATALOGUE"
 recreate_restore_app "$ENCRYPTION_KEY"
 verify_decrypted_provider "$RESTORE_URL"
 verify_file_content "$RESTORE_URL" "$ACCESS_TOKEN" "$SAVED_FILE_ID" "$TEST_FILE_SHA"

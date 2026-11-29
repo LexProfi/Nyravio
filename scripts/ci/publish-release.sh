@@ -106,7 +106,10 @@ case "${1:-}" in
         [ "$(classify_github_release_state "$GITHUB_REPOSITORY" "$TAG" "$SOURCE_SHA")" = PUBLISHED_SAME_SHA ]
         case "$decision" in
             ALLOW|NO_CURRENT_LATEST)
-                [ "$(check_tag_via_api "$IMAGE:latest")" = "${snapshot%%|*}" ]
+                if [ "$(check_tag_via_api "$IMAGE:latest")" != "${snapshot%%|*}" ]; then
+                    echo "FAIL: latest changed after verification; promotion refused" >&2
+                    exit 1
+                fi
                 crane tag "$IMAGE@$DIGEST" latest >&2
                 [ "$(check_tag_via_api "$IMAGE:latest")" = "EXISTS:$DIGEST" ]
                 ;;

@@ -244,6 +244,18 @@ jobs:
             > "$PACKAGE/assets/release-manifest.json"
           (cd "$PACKAGE/assets" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json > SHA256SUMS)
           bash .release-work/orchestration/scripts/ci/validate-release-assets.sh --strict "$PACKAGE/assets"
+          # Prove the real schema validator rejects a schema-only defect.
+          INVALID_SBOM="$RUNNER_TEMP/invalid-schema.cdx.json"
+          jq '.version = "not-an-integer"' "$PACKAGE/assets/backend-sbom.cdx.json" > "$INVALID_SBOM"
+          VALIDATOR=.release-work/orchestration/scripts/ci/validate-sbom.sh
+          STATUS=0
+          DIAGNOSTIC=$(bash "$VALIDATOR" --strict "$INVALID_SBOM" 2>&1) || STATUS=$?
+          [ "$STATUS" = 1 ]
+          grep -Fq "PASS: invalid-schema.cdx.json" <<< "$DIAGNOSTIC"
+          grep -Fq "FAIL: invalid-schema.cdx.json does not validate" <<< "$DIAGNOSTIC"
+          grep -Fq "is not of type 'integer'" <<< "$DIAGNOSTIC"
+          rm -f "$INVALID_SBOM"
+          echo "PASS: Official schema rejects invalid BOM version"
           source .release-work/orchestration/scripts/ci/lib-release.sh
           verify_manifest_payload "$PACKAGE/assets/release-manifest.json"
           CHECKSUM=$(sha256sum "$PACKAGE/assets/SHA256SUMS" | awk '{print $1}')

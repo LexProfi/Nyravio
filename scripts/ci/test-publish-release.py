@@ -70,6 +70,13 @@ def adapter():
             body_path.write_text("{}")
             print("503", end="")
             return
+        if tag == "latest" and state.get("latest_race"):
+            race = state["latest_race"]
+            race["reads"] += 1
+            if race["reads"] == 2:
+                # Simulate an external writer, not a production script mutation.
+                state["tags"][tag] = race["digest"]
+            state_path.write_text(json.dumps(state))
         if state.get("malformed_absence") == tag:
             body_path.write_text('{"errors":[{"code":"MANIFEST_UNKNOWN"}]} garbage')
             print("404", end="")
@@ -220,11 +227,13 @@ def run_scenarios():
                         GITHUB_SERVER_URL="https://github.com", GH_ACTOR="fixture", GH_TOKEN="fixture",
                         GH_REPO="test/nyravio", VERSION=version, SOURCE_SHA=SHA, ORCH_SHA=ORCH, IMAGE=IMAGE, DIGEST=digest)
 
-        def run(stage, env, success=True):
+        def run(stage, env, success=True, reason=None):
             result = subprocess.run(["bash", str(SCRIPT / "publish-release.sh"), stage], env=env,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             reload_state()
             assert (result.returncode == 0) == success, (stage, result.returncode, result.stdout)
+            if reason is not None:
+                assert reason in result.stdout, (reason, result.stdout)
 
         env = prepare("1.0.0")
         run("image", env)
@@ -265,7 +274,7 @@ def run_scenarios():
         del state["tags"]["2.0.0"]
         state["malformed_absence"] = "2.0.0"
         save_state()
-        run("image", env, False)
+        run("image", env, False, "UNKNOWN:non_oci_404")
         assert state["mutations"] == before
         del state["malformed_absence"]
         state["registry_error"] = True
@@ -295,7 +304,7 @@ def run_scenarios():
         state["bad_provenance"] = False
         state["malformed_absence"] = "latest"
         save_state()
-        run("finalize", env, False)
+        run("finalize", env, False, "latest registry state is unknown: UNKNOWN:non_oci_404")
         assert state["mutations"] == before
         del state["malformed_absence"]
         # Simulate a partial draft created by a failed upload in the same run.
@@ -308,7 +317,7 @@ def run_scenarios():
         original_notes = state["releases"][tag]["body"]
         state["releases"][tag]["body"] = "conflicting notes"
         save_state()
-        run("finalize", env, False)
+        run("finalize", env, False, "release notes differ from approved notes")
         assert state["mutations"] == before
         state["releases"][tag]["body"] = original_notes
         save_state()
@@ -321,6 +330,25 @@ def run_scenarios():
         assert state["mutations"][-3:] == ["upload", "publish", "tag:latest"]
         assert state["tags"]["latest"] == env["DIGEST"]
         print("PASS: invalid provenance blocks finalization; matching partial draft resumes")
+
+        # Fail after release publication but before retag; retry the same package.
+        env = prepare("2.1.0")
+        run("image", env)
+        state["latest_race"] = {"reads": 0, "digest": state["tags"]["1.1.0"]}
+        save_state()
+        before = list(state["mutations"])
+        run("finalize", env, False, "latest changed after verification; promotion refused")
+        assert state["mutations"] == before + ["create", "publish"]
+        assert state["tags"]["latest"] == state["tags"]["1.1.0"]
+        assert state["releases"]["v2.1.0"]["draft"] is False
+        del state["latest_race"]
+        save_state()
+        before = list(state["mutations"])
+        run("image", env)
+        run("finalize", env)
+        assert state["mutations"] == before + ["tag:latest"]
+        assert state["tags"]["latest"] == env["DIGEST"]
+        print("PASS: latest race blocks retag and same-run retry completes promotion only")
 
 
 if __name__ == "__main__":

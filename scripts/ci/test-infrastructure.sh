@@ -1797,6 +1797,16 @@ else
     fail "check_tag_via_api: malformed token accepted (got: $RESULT)"
 fi
 
+# Authenticated 200 must also contain exactly one manifest.
+VALID_MULTI_FIXTURE='{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":20},"layers":[]}'
+setup_curl_mock "200" '{"token":"test-token-value"}' "200" "$VALID_MULTI_FIXTURE $VALID_MULTI_FIXTURE" "AUTO"
+RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
+if [ "$RESULT" = "UNKNOWN:invalid_manifest_body" ]; then
+    pass "check_tag_via_api: multiple manifests rejected despite matching body digest"
+else
+    fail "check_tag_via_api: multiple manifests accepted (got: $RESULT)"
+fi
+
 # ── classify_github_release_state tests ──
 echo ""
 echo "── classify_github_release_state tests ──"
