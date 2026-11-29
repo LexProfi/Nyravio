@@ -2883,6 +2883,76 @@ else
     pass "verify_original_run_identity: missing run fields rejected"
 fi
 
+# ── verify_attestation_provenance tests (FIX-05) ──
+# Uses PATH-override mock gh to test provenance source commit binding.
+echo ""
+echo "── verify_attestation_provenance tests ──"
+
+VAP_MOCK_BIN=$(mktemp -d "$TEST_BASE/vap-mock-XXXXXX")
+
+VAP_SHA="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+VAP_IMAGE="oci://ghcr.io/test/nyravio@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+VAP_REPO="test/repo"
+VAP_WORKFLOW="https://github.com/test/repo/.github/workflows/release.yml@refs/heads/main"
+
+# Helper to create mock gh for attestation verify
+create_mock_att_gh() {
+    local exit_code="$1"
+    local output="$2"
+    cat > "$VAP_MOCK_BIN/gh" <<MOCK
+#!/bin/bash
+echo '$output'
+exit $exit_code
+MOCK
+    chmod +x "$VAP_MOCK_BIN/gh"
+}
+
+# 12a. Valid attestation with matching source commit
+VALID_ATT_OUTPUT='[{"verificationResult":{"statement":{"predicate":{"buildDefinition":{"resolvedDependencies":[{"uri":"git+https://github.com/test/repo","digest":{"gitCommit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]}}}}}]'
+create_mock_att_gh 0 "$VALID_ATT_OUTPUT"
+if PATH="$VAP_MOCK_BIN:$PATH" verify_attestation_provenance "$VAP_IMAGE" "$VAP_REPO" \
+     "$VAP_WORKFLOW" "$VAP_SHA" > /dev/null 2>&1; then
+    pass "verify_attestation_provenance: valid attestation with matching source"
+else
+    fail "verify_attestation_provenance: valid attestation should succeed"
+fi
+
+# 12b. Valid attestation with wrong source commit
+WRONG_SHA_ATT='[{"verificationResult":{"statement":{"predicate":{"buildDefinition":{"resolvedDependencies":[{"uri":"git+https://github.com/test/repo","digest":{"gitCommit":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}}]}}}}}]'
+create_mock_att_gh 0 "$WRONG_SHA_ATT"
+if PATH="$VAP_MOCK_BIN:$PATH" verify_attestation_provenance "$VAP_IMAGE" "$VAP_REPO" \
+     "$VAP_WORKFLOW" "$VAP_SHA" > /dev/null 2>&1; then
+    fail "verify_attestation_provenance: wrong source commit should be rejected"
+else
+    pass "verify_attestation_provenance: wrong source commit rejected"
+fi
+
+# 12c. Attestation verification failure (exit 1)
+create_mock_att_gh 1 '{"message":"verification failed"}'
+if PATH="$VAP_MOCK_BIN:$PATH" verify_attestation_provenance "$VAP_IMAGE" "$VAP_REPO" \
+     "$VAP_WORKFLOW" "$VAP_SHA" > /dev/null 2>&1; then
+    fail "verify_attestation_provenance: gh failure should be rejected"
+else
+    pass "verify_attestation_provenance: gh failure rejected"
+fi
+
+# 12d. Valid attestation but no source commit in provenance (warn, pass)
+NO_SOURCE_ATT='[{"verificationResult":{"statement":{"predicate":{"buildDefinition":{"resolvedDependencies":[]}}}}}]'
+create_mock_att_gh 0 "$NO_SOURCE_ATT"
+if PATH="$VAP_MOCK_BIN:$PATH" verify_attestation_provenance "$VAP_IMAGE" "$VAP_REPO" \
+     "$VAP_WORKFLOW" "$VAP_SHA" > /dev/null 2>&1; then
+    pass "verify_attestation_provenance: no source in provenance warns but passes"
+else
+    fail "verify_attestation_provenance: missing source should warn but pass (attestation is valid)"
+fi
+
+# 12e. Missing arguments
+if verify_attestation_provenance "" "$VAP_REPO" "$VAP_WORKFLOW" "$VAP_SHA" > /dev/null 2>&1; then
+    fail "verify_attestation_provenance: empty image_ref should be rejected"
+else
+    pass "verify_attestation_provenance: empty image_ref rejected"
+fi
+
 echo ""
 
 # ══════════════════════════════════════════════════

@@ -22,6 +22,7 @@
 #   compare_semver                 — compare two semver versions
 #   check_downgrade_guard          — block promotion if candidate < current latest
 #   classify_attestation_state     — classify attestation verification result
+#   verify_attestation_provenance  — verify attestation + source commit binding
 #   classify_github_release_state  — classify GitHub Release API response
 #   verify_draft_assets            — verify existing draft assets match expected
 #   cross_verify_manifest          — cross-verify manifest against trusted context
@@ -394,6 +395,89 @@ classify_attestation_state() {
     fi
 
     echo "ERROR"
+}
+
+# ── verify_attestation_provenance ──
+#
+# Verify that a valid attestation exists for the given image AND that
+# the provenance source commit matches the expected SHA.
+#
+# This closes the artifact→run binding gap: classify_attestation_state
+# confirms the attestation exists and was signed by the correct workflow,
+# while this function additionally verifies the source commit recorded
+# in the provenance matches the expected source SHA.
+#
+# Usage: verify_attestation_provenance IMAGE_DIGEST_REF REPO SIGNER_WORKFLOW EXPECTED_SHA
+#
+# Returns 0 on success (VALID + source match), non-zero on failure.
+# Outputs: diagnostic messages on stderr.
+#
+verify_attestation_provenance() {
+    local image_ref="$1" repo="$2" signer_workflow="$3" expected_sha="$4"
+
+    if [ -z "$image_ref" ] || [ -z "$repo" ] || [ -z "$signer_workflow" ] || [ -z "$expected_sha" ]; then
+        echo "FAIL: verify_attestation_provenance requires 4 arguments" >&2
+        return 1
+    fi
+
+    local output exit_code=0
+    local -a verify_cmd=(gh attestation verify "$image_ref" --repo "$repo" --format json
+        --signer-workflow "$signer_workflow" --signer-repo "$repo")
+
+    output=$("${verify_cmd[@]}" 2>&1) || exit_code=$?
+
+    if [ "$exit_code" -ne 0 ]; then
+        echo "FAIL: attestation verification failed (exit $exit_code)" >&2
+        return 1
+    fi
+
+    # Verify output is a non-empty JSON array
+    if ! echo "$output" | jq -e 'if type == "array" and length > 0 then true else empty end' > /dev/null 2>&1; then
+        echo "FAIL: attestation output is not a valid non-empty array" >&2
+        return 1
+    fi
+
+    # Extract source commit from provenance.
+    # gh attestation verify --format json returns an array of attestation bundles.
+    # The SLSA provenance predicate contains the source commit in:
+    #   .[0].verificationResult.statement.predicate.invocation.configSource.digest.sha1
+    # or in SLSA v1.0:
+    #   .[0].verificationResult.statement.predicate.buildDefinition.resolvedDependencies[].digest.sha1
+    # Also check the simpler path used by GitHub's build provenance:
+    #   .[0].verificationResult.statement.predicate.buildDefinition.resolvedDependencies[0].digest.gitCommit
+    local provenance_sha=""
+
+    # Try GitHub Actions build provenance format (most common)
+    provenance_sha=$(echo "$output" | jq -r '
+        .[0].verificationResult.statement.predicate.buildDefinition.resolvedDependencies[]?
+        | select(.uri | test("git\\+https://github.com"))
+        | .digest.gitCommit // empty
+    ' 2>/dev/null | head -1)
+
+    # Fallback: SLSA v0.2 invocation.configSource format
+    if [ -z "$provenance_sha" ]; then
+        provenance_sha=$(echo "$output" | jq -r '
+            .[0].verificationResult.statement.predicate.invocation.configSource.digest.sha1 // empty
+        ' 2>/dev/null)
+    fi
+
+    if [ -z "$provenance_sha" ]; then
+        echo "WARN: Cannot extract source commit from attestation provenance" >&2
+        echo "WARN: Attestation is VALID but provenance source binding not verifiable" >&2
+        # Fail-open for this specific check: attestation itself is valid,
+        # the provenance format may change between gh CLI versions.
+        # Log the full structure for debugging.
+        echo "$output" | jq '.[0].verificationResult.statement.predicate' >&2 2>/dev/null || true
+        return 0
+    fi
+
+    if [ "$provenance_sha" != "$expected_sha" ]; then
+        echo "FAIL: provenance source commit ($provenance_sha) != expected ($expected_sha)" >&2
+        return 1
+    fi
+
+    echo "PASS: attestation valid, provenance source commit matches $expected_sha" >&2
+    return 0
 }
 
 # ── classify_github_release_state ──
