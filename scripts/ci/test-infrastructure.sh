@@ -2666,6 +2666,15 @@ if bash "$SCRIPT_DIR/validate-release-assets.sh" --candidate "$CAND_TEST_DIR" >/
 else
     fail "Candidate package: complete candidate rejected"
 fi
+if finalize_candidate_assets "$CAND_TEST_DIR" "$CAND_TEST_DIR-final" "$E2E_DIGEST" \
+     "$E2E_SHA" "$E2E_VERSION" "$E2E_IMAGE_ID" "$E2E_REGISTRY/$E2E_IMAGE_NAME:$E2E_VERSION" "$E2E_ORCH_SHA" >/dev/null 2>&1 &&
+   bash "$SCRIPT_DIR/validate-release-assets.sh" "$CAND_TEST_DIR-final" >/dev/null 2>&1 &&
+   cmp <(grep -E '  (backend|frontend|container)-sbom\.cdx\.json$' "$CAND_TEST_DIR/SHA256SUMS.prepub") \
+       <(grep -E '  (backend|frontend|container)-sbom\.cdx\.json$' "$CAND_TEST_DIR-final/SHA256SUMS") >/dev/null; then
+    pass "Candidate package: production finalization preserves original SBOM hashes"
+else
+    fail "Candidate package: production finalization failed"
+fi
 cp "$CAND_TEST_DIR/SHA256SUMS.prepub" "$TEST_BASE/candidate-sums"
 printf '%064d  ../outside.txt' 0 >> "$CAND_TEST_DIR/SHA256SUMS.prepub"
 if bash "$SCRIPT_DIR/validate-release-assets.sh" --candidate "$CAND_TEST_DIR" >/dev/null 2>&1; then

@@ -1096,3 +1096,37 @@ decide_verified_promotion() {
         *) return 1 ;;
     esac
 }
+
+
+# Materialize public assets from a verified candidate without changing the
+# original package. Preserve the original SBOM hashes; only the final manifest
+# gets a new checksum. The caller supplies independently verified identity.
+finalize_candidate_assets() (
+    set -euo pipefail
+    local -a flags=()
+    if [ "${1:-}" = --strict ]; then
+        flags=(--strict)
+        shift
+    fi
+    [ "$#" -eq 8 ] || return 1
+    local candidate="$1" output="$2" digest="$3" source="$4"
+    local version="$5" image_id="$6" image="$7" orch="$8"
+    local validator="$_LIB_RELEASE_DIR/validate-release-assets.sh"
+    bash "$validator" "${flags[@]}" --candidate "$candidate" || return 1
+    [ ! -e "$output" ] && [ ! -L "$output" ] || return 1
+    [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+    [ "$(jq -er '.expected_digest' "$candidate/candidate-record.json")" = "$digest" ] || return 1
+    mkdir "$output" || return 1
+    local f
+    for f in backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json; do
+        cp "$candidate/$f" "$output/$f" || return 1
+    done
+    jq --arg digest "$digest" '.registry_digest = $digest' \
+        "$candidate/candidate-record.json" > "$output/release-manifest.json" || return 1
+    cross_verify_manifest "$output/release-manifest.json" "$source" "$version" "$digest" \
+        "$image_id" "$image" "$orch" || return 1
+    grep -E '  (backend|frontend|container)-sbom\.cdx\.json$' \
+        "$candidate/SHA256SUMS.prepub" > "$output/SHA256SUMS" || return 1
+    (cd "$output" && sha256sum release-manifest.json >> SHA256SUMS) || return 1
+    bash "$validator" "${flags[@]}" "$output" || return 1
+)

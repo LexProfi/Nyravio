@@ -959,8 +959,8 @@ jobs:
   # Reports validation results when dry_run=true for fresh releases.
   # The publish job requires environment approval and !dry_run for fresh
   # paths, so this lightweight job provides feedback without approval gates.
-  # Recovery+dry_run passes through the publish job (no approval needed
-  # for read-only validation of existing artifacts).
+  # Recovery+dry_run passes through the release environment for read-only
+  # validation; configured environment review requirements still apply.
   # ═══════════════════════════════════════════════════════════════════
   dry-run-summary:
     name: Dry-run validation summary
@@ -1480,11 +1480,11 @@ jobs:
               # by filling the actual registry digest (was PENDING).
               jq --arg digest "$ACTUAL_DIGEST" \
                  '.registry_digest = $digest' \
-                 release-artifacts/candidate-record.json > release-artifacts/release-manifest.json
+                 release-artifacts/candidate-record.json > /tmp/recovered-release-manifest.json
               echo "Release manifest reconstructed from candidate + registry digest"
 
               # Verify the promoted manifest is structurally valid
-              if ! validate_release_manifest_fields release-artifacts/release-manifest.json; then
+              if ! validate_release_manifest_fields /tmp/recovered-release-manifest.json; then
                 echo "::error::Reconstructed release manifest fails structural validation"
                 exit 1
               fi
@@ -1494,7 +1494,7 @@ jobs:
               docker pull "$DIGEST_REF"
               REGISTRY_IMAGE_ID=$(docker inspect --format='{{.Id}}' "$DIGEST_REF")
               echo "Registry image ID: $REGISTRY_IMAGE_ID"
-              cross_verify_manifest release-artifacts/release-manifest.json "$SHA" "$VERSION" "$ACTUAL_DIGEST" "$REGISTRY_IMAGE_ID" "$FULL_REF" "$(jq -r .orchestration_sha release-artifacts/candidate-record.json)"
+              cross_verify_manifest /tmp/recovered-release-manifest.json "$SHA" "$VERSION" "$ACTUAL_DIGEST" "$REGISTRY_IMAGE_ID" "$FULL_REF" "$(jq -r .orchestration_sha release-artifacts/candidate-record.json)"
 
               echo "image_in_registry=true" >> "$GITHUB_OUTPUT"
               echo "digest=${ACTUAL_DIGEST}" >> "$GITHUB_OUTPUT"
@@ -1672,10 +1672,17 @@ jobs:
         env:
           VERSION: ${{ needs.validate.outputs.version }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           FULL_REF="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
 
+          source orchestration/scripts/ci/lib-registry.sh
+          if [ "$(check_tag_via_api "$FULL_REF")" != "NOT_FOUND" ]; then
+            echo "::error::Versioned tag state changed before push — refusing publication"
+            exit 1
+          fi
           PUSH_REF=$(crane push /tmp/nyravio-image.tar "$FULL_REF")
           DIGEST="${PUSH_REF#*@}"
 
@@ -1845,105 +1852,24 @@ jobs:
               ;;
           esac
 
-      # ── AUD-07: Promote candidate record to release manifest ──
-      # Verifies pre-publication candidate record fields match post-publication
-      # state, then promotes it to the final manifest by filling the digest.
-      # Skipped during recovery — the original manifest is reused as-is.
-      - name: Promote candidate to release manifest
-        if: steps.recovery.outputs.is_recovery != 'true'
+      # Both fresh publication and candidate recovery use one conversion.
+      # Full draft recovery already has a verified final asset set.
+      - name: Finalize candidate assets
+        if: steps.recovery.outputs.is_recovery != 'true' || steps.recovery.outputs.recovery_from_candidate == 'true'
         env:
           VERSION: ${{ needs.validate.outputs.version }}
           SHA: ${{ needs.validate.outputs.sha }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
-          EXPECTED_ID: ${{ needs.build.outputs.image_id }}
+          EXPECTED_ID: ${{ steps.resolve_image_id.outputs.image_id }}
           DIGEST: ${{ steps.resolve_digest.outputs.digest }}
+          ORCH_SHA: ${{ steps.resolve_orch_sha.outputs.orch_sha }}
         run: |
           set -euo pipefail
-
-          # Verify candidate record exists and was not tampered with
-          CANDIDATE="release-artifacts/candidate-record.json"
-          if [ ! -f "$CANDIDATE" ]; then
-            echo "::error::Candidate identity record missing — pre-publication step did not run"
-            exit 1
-          fi
-
-          # Cross-verify candidate fields against trusted workflow context
-          CAND_VERSION=$(jq -r '.version' "$CANDIDATE")
-          CAND_SHA=$(jq -r '.source_sha' "$CANDIDATE")
-          CAND_IMAGE_ID=$(jq -r '.candidate_image_id' "$CANDIDATE")
-          CAND_DIGEST=$(jq -r '.registry_digest' "$CANDIDATE")
-          CAND_IMAGE=$(jq -r '.registry_image' "$CANDIDATE")
-
-          if [ "$CAND_VERSION" != "$VERSION" ]; then
-            echo "::error::Candidate version ($CAND_VERSION) != expected ($VERSION)"
-            exit 1
-          fi
-          if [ "$CAND_SHA" != "$SHA" ]; then
-            echo "::error::Candidate source_sha ($CAND_SHA) != expected ($SHA)"
-            exit 1
-          fi
-          if [ "$CAND_IMAGE_ID" != "$EXPECTED_ID" ]; then
-            echo "::error::Candidate image_id ($CAND_IMAGE_ID) != expected ($EXPECTED_ID)"
-            exit 1
-          fi
-          if [ "$CAND_DIGEST" != "PENDING" ]; then
-            echo "::error::Candidate record already has digest ($CAND_DIGEST) — unexpected state"
-            exit 1
-          fi
-          EXPECTED_IMAGE="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
-          if [ "$CAND_IMAGE" != "$EXPECTED_IMAGE" ]; then
-            echo "::error::Candidate registry_image ($CAND_IMAGE) != expected ($EXPECTED_IMAGE)"
-            exit 1
-          fi
-          echo "Candidate record verified: all pre-publication fields match"
-
-          # Promote: fill digest and create release manifest
-          jq --arg digest "$DIGEST" \
-             '.registry_digest = $digest' \
-             "$CANDIDATE" > release-artifacts/release-manifest.json
-          echo "Release manifest created: candidate promoted with digest ${DIGEST}"
-
-          # Remove candidate-stage files — promoted/consumed, not in public allowlist.
-          # Must be removed before asset validation (validate-release-assets.sh).
-          rm -f "$CANDIDATE"
-          rm -f release-artifacts/image-archive.sha256
-
-          cd release-artifacts
-          sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json > SHA256SUMS
-          rm -f SHA256SUMS.prepub
-
-          # Full validation via shared script
-          cd ..
-          bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
-          echo "All release assets validated (strict)"
-
-      # ── AUD-R22: Finalize candidate recovery assets ──
-      # For candidate recovery, the manifest was reconstructed from candidate-record
-      # + registry digest in candidate_registry step. Now clean up candidate-stage
-      # files and build final SHA256SUMS for the allowlisted asset set.
-      - name: Finalize candidate recovery assets
-        if: steps.recovery.outputs.recovery_from_candidate == 'true'
-        run: |
-          set -euo pipefail
-
-          # Verify manifest was created by candidate_registry step
-          if [ ! -f release-artifacts/release-manifest.json ]; then
-            echo "::error::Candidate recovery did not produce release-manifest.json"
-            exit 1
-          fi
-
-          # Remove candidate-stage files (not in public allowlist)
-          rm -f release-artifacts/candidate-record.json
-          rm -f release-artifacts/image-archive.sha256
-
-          cd release-artifacts
-          sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json > SHA256SUMS
-          rm -f SHA256SUMS.prepub
-
-          # Full validation via shared script
-          cd ..
-          bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
-          echo "Candidate recovery: all release assets finalized and validated"
+          source orchestration/scripts/ci/lib-release.sh
+          finalize_candidate_assets --strict release-artifacts final-assets "$DIGEST" \
+            "$SHA" "$VERSION" "$EXPECTED_ID" "$REGISTRY/$IMAGE_NAME:$VERSION" "$ORCH_SHA"
+          mv release-artifacts candidate-artifacts
+          mv final-assets release-artifacts
 
       # ── Provenance attestation ──
       # FIX-03: Check/attest using immutable digest reference, NOT mutable tag.
@@ -1985,6 +1911,18 @@ jobs:
           subject-name: ${{ env.REGISTRY }}/${{ needs.validate.outputs.image_name }}
           subject-digest: ${{ steps.resolve_digest.outputs.digest }}
           push-to-registry: true
+
+      - name: Verify published provenance before draft mutation
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          DIGEST: ${{ steps.resolve_digest.outputs.digest }}
+          SHA: ${{ needs.validate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          source orchestration/scripts/ci/lib-release.sh
+          verify_attestation_provenance "oci://$REGISTRY/$IMAGE_NAME@$DIGEST" "$GITHUB_REPOSITORY" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" "$SHA"
 
       # ── AUD-R20: Recovery dry-run summary ──
       # Only reachable during recovery+dry_run (fresh dry-runs use the
