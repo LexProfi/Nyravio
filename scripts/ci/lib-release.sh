@@ -550,12 +550,14 @@ verify_draft_assets() {
 # This is the production verification logic used by finalize jobs.
 #
 # Usage: cross_verify_manifest MANIFEST_FILE EXPECTED_SHA EXPECTED_VERSION \
-#            EXPECTED_DIGEST EXPECTED_IMAGE_ID EXPECTED_IMAGE [EXPECTED_ORCH_SHA]
+#            EXPECTED_DIGEST EXPECTED_IMAGE_ID EXPECTED_IMAGE EXPECTED_ORCH_SHA
 #
-# All 6 positional parameters are mandatory. The 7th (orchestration_sha)
-# is optional — when provided, the manifest's orchestration_sha is verified.
-# When omitted (recovery scenarios where orchestration may differ), the field
-# is not checked.
+# All 7 positional parameters are mandatory.
+#
+# AUD-R06: orchestration_sha is always verified. For normal runs, callers
+# pass the current orchestration HEAD. For recovery, callers pass the
+# original candidate's orchestration SHA (preserved from the first run).
+# This ensures the manifest's identity is fully verified in all code paths.
 #
 # Returns 0 if all fields match, 1 if any mismatch.
 # On failure, writes diagnostic to stdout.
@@ -563,10 +565,15 @@ verify_draft_assets() {
 cross_verify_manifest() {
     local manifest="$1" expected_sha="$2" expected_version="$3"
     local expected_digest="$4" expected_image_id="$5" expected_image="$6"
-    local expected_orch_sha="${7:-}"
+    local expected_orch_sha="$7"
 
     if [ ! -f "$manifest" ]; then
         echo "FAIL: Manifest file not found: $manifest"
+        return 1
+    fi
+
+    if [ -z "$expected_orch_sha" ]; then
+        echo "FAIL: expected_orch_sha is required (7th parameter)"
         return 1
     fi
 
@@ -578,6 +585,7 @@ cross_verify_manifest() {
     m_digest=$(jq -r '.registry_digest // empty' "$manifest")
     m_image_id=$(jq -r '.candidate_image_id // empty' "$manifest")
     m_image=$(jq -r '.registry_image // empty' "$manifest")
+    m_orch_sha=$(jq -r '.orchestration_sha // empty' "$manifest")
 
     if [ "$m_sha" != "$expected_sha" ]; then
         echo "FAIL: source_sha mismatch: manifest=$m_sha expected=$expected_sha"
@@ -599,14 +607,9 @@ cross_verify_manifest() {
         echo "FAIL: registry_image mismatch: manifest=$m_image expected=$expected_image"
         errors=$((errors + 1))
     fi
-
-    # orchestration_sha: verified when caller provides expected value
-    if [ -n "$expected_orch_sha" ]; then
-        m_orch_sha=$(jq -r '.orchestration_sha // empty' "$manifest")
-        if [ "$m_orch_sha" != "$expected_orch_sha" ]; then
-            echo "FAIL: orchestration_sha mismatch: manifest=$m_orch_sha expected=$expected_orch_sha"
-            errors=$((errors + 1))
-        fi
+    if [ "$m_orch_sha" != "$expected_orch_sha" ]; then
+        echo "FAIL: orchestration_sha mismatch: manifest=$m_orch_sha expected=$expected_orch_sha"
+        errors=$((errors + 1))
     fi
 
     [ "$errors" -eq 0 ]

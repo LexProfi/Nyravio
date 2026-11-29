@@ -2425,7 +2425,8 @@ cat > "$E2E_XVER_DIR/manifest.json" <<MANIFEST
 MANIFEST
 
 if cross_verify_manifest "$E2E_XVER_DIR/manifest.json" \
-    "$E2E_SHA" "$E2E_VERSION" "$E2E_DIGEST" "$E2E_IMAGE_ID" "$E2E_EXPECTED_IMAGE" > /dev/null 2>&1; then
+    "$E2E_SHA" "$E2E_VERSION" "$E2E_DIGEST" "$E2E_IMAGE_ID" "$E2E_EXPECTED_IMAGE" \
+    "$E2E_ORCH_SHA" > /dev/null 2>&1; then
     fail "E2E cross-verify: wrong source_sha should be rejected by production validator"
 else
     pass "E2E cross-verify: wrong source_sha rejected by cross_verify_manifest"
@@ -2447,7 +2448,8 @@ cat > "$E2E_XVER_DIR/manifest-bad-digest.json" <<MANIFEST
 MANIFEST
 
 if cross_verify_manifest "$E2E_XVER_DIR/manifest-bad-digest.json" \
-    "$E2E_SHA" "$E2E_VERSION" "$E2E_DIGEST" "$E2E_IMAGE_ID" "$E2E_EXPECTED_IMAGE" > /dev/null 2>&1; then
+    "$E2E_SHA" "$E2E_VERSION" "$E2E_DIGEST" "$E2E_IMAGE_ID" "$E2E_EXPECTED_IMAGE" \
+    "$E2E_ORCH_SHA" > /dev/null 2>&1; then
     fail "E2E cross-verify: wrong digest should be rejected by production validator"
 else
     pass "E2E cross-verify: wrong digest rejected by cross_verify_manifest"
@@ -2469,7 +2471,8 @@ cat > "$E2E_XVER_DIR/manifest-bad-id.json" <<MANIFEST
 MANIFEST
 
 if cross_verify_manifest "$E2E_XVER_DIR/manifest-bad-id.json" \
-    "$E2E_SHA" "$E2E_VERSION" "$E2E_DIGEST" "$E2E_IMAGE_ID" "$E2E_EXPECTED_IMAGE" > /dev/null 2>&1; then
+    "$E2E_SHA" "$E2E_VERSION" "$E2E_DIGEST" "$E2E_IMAGE_ID" "$E2E_EXPECTED_IMAGE" \
+    "$E2E_ORCH_SHA" > /dev/null 2>&1; then
     fail "E2E cross-verify: wrong image_id should be rejected by production validator"
 else
     pass "E2E cross-verify: wrong image_id rejected by cross_verify_manifest"
@@ -2491,19 +2494,21 @@ cat > "$E2E_XVER_DIR/manifest-valid.json" <<MANIFEST
 MANIFEST
 
 if cross_verify_manifest "$E2E_XVER_DIR/manifest-valid.json" \
-    "$E2E_SHA" "$E2E_VERSION" "$E2E_DIGEST" "$E2E_IMAGE_ID" "$E2E_EXPECTED_IMAGE" > /dev/null 2>&1; then
+    "$E2E_SHA" "$E2E_VERSION" "$E2E_DIGEST" "$E2E_IMAGE_ID" "$E2E_EXPECTED_IMAGE" \
+    "$E2E_ORCH_SHA" > /dev/null 2>&1; then
     pass "E2E cross-verify: valid manifest passes production validator"
 else
     fail "E2E cross-verify: valid manifest should pass cross_verify_manifest"
 fi
 
-# ── 10f3. cross_verify_manifest: correct orchestration_sha (7th arg) accepted ──
+# ── 10f3. cross_verify_manifest: missing orchestration_sha (7th arg) rejected ──
+# AUD-R06: 7th parameter is mandatory — omitting it must fail.
 if cross_verify_manifest "$E2E_XVER_DIR/manifest-valid.json" \
     "$E2E_SHA" "$E2E_VERSION" "$E2E_DIGEST" "$E2E_IMAGE_ID" "$E2E_EXPECTED_IMAGE" \
-    "$E2E_ORCH_SHA" > /dev/null 2>&1; then
-    pass "E2E cross-verify: correct orchestration_sha accepted via 7th parameter"
+    "" > /dev/null 2>&1; then
+    fail "E2E cross-verify: empty orchestration_sha should be rejected"
 else
-    fail "E2E cross-verify: correct orchestration_sha should be accepted"
+    pass "E2E cross-verify: empty orchestration_sha rejected (mandatory parameter)"
 fi
 
 # ── 10f4. cross_verify_manifest: wrong orchestration_sha (7th arg) rejected ──

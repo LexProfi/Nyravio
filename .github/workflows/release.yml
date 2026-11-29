@@ -646,6 +646,7 @@ jobs:
     environment: release
     outputs:
       digest: ${{ steps.resolve_digest.outputs.digest }}
+      orch_sha: ${{ steps.resolve_orch_sha.outputs.orch_sha }}
     permissions:
       contents: write
       packages: write
@@ -811,6 +812,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.validate.outputs.version }}
           SHA: ${{ needs.validate.outputs.sha }}
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
         run: |
           set -euo pipefail
           source orchestration/scripts/ci/lib-release.sh
@@ -883,10 +885,16 @@ jobs:
                 exit 1
               fi
 
-              # Verify recovered manifest version and registry_image match expectations
+              # Verify recovered manifest version, source_sha, and registry_image
+              # match the current trusted workflow context.
               ORIG_VERSION=$(jq -r '.version' release-artifacts/release-manifest.json)
               if [ "$ORIG_VERSION" != "$VERSION" ]; then
                 echo "::error::Recovered manifest version ($ORIG_VERSION) != expected ($VERSION)"
+                exit 1
+              fi
+              ORIG_SHA=$(jq -r '.source_sha' release-artifacts/release-manifest.json)
+              if [ "$ORIG_SHA" != "$SHA" ]; then
+                echo "::error::Recovered manifest source_sha ($ORIG_SHA) != expected ($SHA)"
                 exit 1
               fi
               EXPECTED_IMAGE="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
@@ -895,6 +903,16 @@ jobs:
                 echo "::error::Recovered manifest registry_image ($ORIG_IMAGE) != expected ($EXPECTED_IMAGE)"
                 exit 1
               fi
+
+              # AUD-R06: Preserve original orchestration SHA for downstream verification.
+              # Recovery may run from a different orchestration revision than the original.
+              # Both identities are trusted but need not match.
+              ORIG_ORCH_SHA=$(jq -r '.orchestration_sha // empty' release-artifacts/release-manifest.json)
+              if [ -z "$ORIG_ORCH_SHA" ] || ! [[ "$ORIG_ORCH_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "::error::Recovered manifest has invalid orchestration_sha: ${ORIG_ORCH_SHA:-empty}"
+                exit 1
+              fi
+              echo "original_orch_sha=${ORIG_ORCH_SHA}" >> "$GITHUB_OUTPUT"
 
               # Full asset validation (SBOMs already checksum-verified above)
               bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
@@ -967,6 +985,27 @@ jobs:
             fi
           done
           echo "Candidate record validated: v${VERSION} from ${SHA}, image ${EXPECTED_ID}"
+
+      # ── AUD-R06: Resolve authoritative orchestration SHA ──
+      # Normal path: current orchestration HEAD (same as candidate record).
+      # Recovery: original orchestration SHA from the recovered manifest.
+      # Both are trusted identities from their respective workflow executions.
+      - name: Resolve orchestration SHA
+        id: resolve_orch_sha
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.recovery.outputs.is_recovery }}" = "true" ]; then
+            ORCH_SHA="${{ steps.recovery.outputs.original_orch_sha }}"
+            echo "Orchestration SHA (original, from recovery): $ORCH_SHA"
+          else
+            ORCH_SHA=$(git -C orchestration rev-parse HEAD)
+            echo "Orchestration SHA (current): $ORCH_SHA"
+          fi
+          if [ -z "$ORCH_SHA" ] || ! [[ "$ORCH_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid orchestration SHA: ${ORCH_SHA:-empty}"
+            exit 1
+          fi
+          echo "orch_sha=${ORCH_SHA}" >> "$GITHUB_OUTPUT"
 
       # ── Authenticate BEFORE registry check (DEF-02: fail-closed) ──
       - name: Log in to GHCR
@@ -1288,6 +1327,8 @@ jobs:
       # Pre-publication recovery validation (structural) happens in "Detect
       # recovery state" BEFORE any registry mutations. This step verifies the
       # recovered manifest's fields match the actual registry/build state.
+      # AUD-R06: Uses original_orch_sha from the recovered manifest, not
+      # current orchestration HEAD (they may differ after workflow updates).
       - name: Verify recovered manifest against registry state
         if: steps.recovery.outputs.is_recovery == 'true'
         env:
@@ -1296,17 +1337,19 @@ jobs:
           SHA: ${{ needs.validate.outputs.sha }}
           VERSION: ${{ needs.validate.outputs.version }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          ORIGINAL_ORCH_SHA: ${{ steps.resolve_orch_sha.outputs.orch_sha }}
         run: |
           set -euo pipefail
           source orchestration/scripts/ci/lib-release.sh
 
           EXPECTED_IMAGE="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
           if ! cross_verify_manifest release-artifacts/release-manifest.json \
-               "$SHA" "$VERSION" "$DIGEST" "$EXPECTED_ID" "$EXPECTED_IMAGE"; then
+               "$SHA" "$VERSION" "$DIGEST" "$EXPECTED_ID" "$EXPECTED_IMAGE" \
+               "$ORIGINAL_ORCH_SHA"; then
             echo "::error::Recovered manifest cross-verification failed"
             exit 1
           fi
-          echo "Recovered manifest cross-verified against registry state"
+          echo "Recovered manifest cross-verified against registry state (orch_sha=$ORIGINAL_ORCH_SHA)"
 
           # Validate complete asset set
           bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
@@ -1515,6 +1558,7 @@ jobs:
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
           DIGEST: ${{ needs.publish.outputs.digest }}
           EXPECTED_IMAGE_ID: ${{ needs.build.outputs.image_id }}
+          ORCH_SHA: ${{ needs.publish.outputs.orch_sha }}
         run: |
           set -euo pipefail
           source orchestration/scripts/ci/lib-release.sh
@@ -1523,9 +1567,11 @@ jobs:
           gh release download "v${VERSION}" --dir finalize-assets
           bash orchestration/scripts/ci/validate-release-assets.sh --strict finalize-assets
 
-          # FIX-03: Cross-verify manifest using shared production function
+          # FIX-03: Cross-verify manifest using shared production function.
+          # AUD-R06: orch_sha comes from publish job output — for normal runs
+          # it equals current orchestration HEAD; for recovery it equals the
+          # original candidate's orchestration SHA.
           EXPECTED_IMAGE="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
-          ORCH_SHA=$(git -C orchestration rev-parse HEAD)
           if ! cross_verify_manifest finalize-assets/release-manifest.json \
                "$SHA" "$VERSION" "$DIGEST" "$EXPECTED_IMAGE_ID" "$EXPECTED_IMAGE" \
                "$ORCH_SHA"; then
@@ -1659,6 +1705,7 @@ jobs:
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
           PUBLISH_DIGEST: ${{ needs.publish.outputs.digest }}
           EXPECTED_IMAGE_ID: ${{ needs.build.outputs.image_id }}
+          ORCH_SHA: ${{ needs.publish.outputs.orch_sha }}
         run: |
           # shellcheck disable=SC2153
           set -euo pipefail
@@ -1671,9 +1718,11 @@ jobs:
           # Validate complete asset set (strict schema validation)
           bash orchestration/scripts/ci/validate-release-assets.sh --strict finalize-assets
 
-          # FIX-03: Cross-verify ALL manifest fields using shared production function
+          # FIX-03: Cross-verify ALL manifest fields using shared production function.
+          # AUD-R06: orch_sha comes from publish job output — for normal runs
+          # it equals current orchestration HEAD; for recovery it equals the
+          # original candidate's orchestration SHA.
           EXPECTED_IMAGE="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
-          ORCH_SHA=$(git -C orchestration rev-parse HEAD)
           if ! cross_verify_manifest finalize-assets/release-manifest.json \
                "$SHA" "$VERSION" "$PUBLISH_DIGEST" "$EXPECTED_IMAGE_ID" "$EXPECTED_IMAGE" \
                "$ORCH_SHA"; then
