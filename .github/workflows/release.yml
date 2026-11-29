@@ -183,6 +183,108 @@ jobs:
           echo "All ${#REQUIRED_JOBS[@]} required CI jobs passed in run $RUN_ID"
 
   # ═══════════════════════════════════════════════════════════════════
+  # 1b. Detect release state — before build/test/sbom
+  #
+  # NEXT-01: Determines whether this is a fresh release or recovery of
+  # a previously started release. If recovery, downstream build/test/sbom
+  # jobs are skipped — the original verified artifacts are reused.
+  # ═══════════════════════════════════════════════════════════════════
+  detect-state:
+    name: Detect release state
+    needs: [validate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      is_recovery: ${{ steps.detect.outputs.is_recovery }}
+    permissions:
+      contents: read
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - name: Detect release state
+        id: detect
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          SHA: ${{ needs.validate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          source scripts/ci/lib-release.sh
+
+          RELEASE_STATE=$(classify_github_release_state "$GITHUB_REPOSITORY" "v${VERSION}" "$SHA")
+          echo "Release state: $RELEASE_STATE"
+
+          case "$RELEASE_STATE" in
+            NOT_FOUND)
+              echo "is_recovery=false" >> "$GITHUB_OUTPUT"
+              echo "No existing release — fresh path"
+              ;;
+
+            DRAFT_SAME_SHA|PUBLISHED_SAME_SHA)
+              # Verify the draft has the required manifest before declaring recovery.
+              # Full asset verification happens in the publish job.
+              DETECT_DIR=$(mktemp -d)
+              if ! gh release download "v${VERSION}" --pattern "release-manifest.json" --dir "$DETECT_DIR" 2>/dev/null; then
+                rm -rf "$DETECT_DIR"
+                echo "::error::Existing release v${VERSION} found but cannot download manifest"
+                echo "::error::Cannot determine prior publication state — manual intervention required"
+                exit 1
+              fi
+
+              if [ ! -f "$DETECT_DIR/release-manifest.json" ]; then
+                rm -rf "$DETECT_DIR"
+                echo "::error::Existing release v${VERSION} has no manifest"
+                exit 1
+              fi
+
+              ORIG_SHA=$(jq -r '.source_sha' "$DETECT_DIR/release-manifest.json")
+              if [ "$ORIG_SHA" != "$SHA" ]; then
+                rm -rf "$DETECT_DIR"
+                echo "::error::Release manifest source_sha ($ORIG_SHA) != expected ($SHA)"
+                exit 1
+              fi
+
+              # Structural validation of manifest
+              if ! validate_release_manifest_fields "$DETECT_DIR/release-manifest.json"; then
+                rm -rf "$DETECT_DIR"
+                echo "::error::Release manifest fails structural validation"
+                exit 1
+              fi
+
+              rm -rf "$DETECT_DIR"
+              echo "is_recovery=true" >> "$GITHUB_OUTPUT"
+              echo "Existing release with valid manifest — recovery path"
+              echo "::notice::Recovery mode: build, test, and SBOM jobs will be skipped"
+              ;;
+
+            DRAFT_DIFFERENT_SHA)
+              echo "::error::Draft release v${VERSION} targets different commit (expected $SHA)"
+              exit 1
+              ;;
+
+            PUBLISHED_DIFFERENT_SHA)
+              echo "::error::Published release v${VERSION} exists for different commit"
+              exit 1
+              ;;
+
+            API_ERROR)
+              echo "::error::GitHub Release API error — cannot determine release state"
+              exit 1
+              ;;
+
+            *)
+              echo "::error::Unexpected release state: $RELEASE_STATE"
+              exit 1
+              ;;
+          esac
+
+  # ═══════════════════════════════════════════════════════════════════
   # 2. Full Release Gate — at least as strong as CI
   #
   # NOTE: This job intentionally re-runs every CI check. The release
@@ -191,10 +293,13 @@ jobs:
   # commit. Every check here must be at least as strong as its CI
   # counterpart. All jobs reference needs.validate.outputs.sha to
   # ensure every step verifies the exact same revision (SEC-04).
+  #
+  # NEXT-01: Skipped during recovery — original verified artifacts reused.
   # ═══════════════════════════════════════════════════════════════════
   test:
     name: Release Gate tests
-    needs: validate
+    needs: [validate, detect-state]
+    if: needs.detect-state.outputs.is_recovery != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     services:
@@ -304,7 +409,8 @@ jobs:
   # ═══════════════════════════════════════════════════════════════════
   build:
     name: Build and verify image
-    needs: [validate, test]
+    needs: [validate, detect-state, test]
+    if: needs.detect-state.outputs.is_recovery != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     outputs:
@@ -418,7 +524,8 @@ jobs:
   # ═══════════════════════════════════════════════════════════════════
   release-integration:
     name: Release integration tests
-    needs: [validate, build]
+    needs: [validate, detect-state, build]
+    if: needs.detect-state.outputs.is_recovery != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -526,7 +633,8 @@ jobs:
   # ═══════════════════════════════════════════════════════════════════
   sbom:
     name: Generate SBOMs
-    needs: [validate, test, build, release-integration]
+    needs: [validate, detect-state, test, build, release-integration]
+    if: needs.detect-state.outputs.is_recovery != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -641,8 +749,24 @@ jobs:
   # ═══════════════════════════════════════════════════════════════════
   publish:
     name: Publish release
-    if: ${{ !inputs.dry_run }}
-    needs: [validate, test, build, release-integration, sbom]
+    # NEXT-01: In recovery mode, build/test/sbom are skipped (status: skipped).
+    # !cancelled() allows this job to run when ancestors are skipped.
+    # For fresh: all build jobs must succeed. For recovery: only validate+detect-state.
+    if: >-
+      !cancelled()
+      && !inputs.dry_run
+      && needs.validate.result == 'success'
+      && needs.detect-state.result == 'success'
+      && (
+        needs.detect-state.outputs.is_recovery == 'true'
+        || (
+          needs.test.result == 'success'
+          && needs.build.result == 'success'
+          && needs.release-integration.result == 'success'
+          && needs.sbom.result == 'success'
+        )
+      )
+    needs: [validate, detect-state, test, build, release-integration, sbom]
     environment: release
     outputs:
       digest: ${{ steps.resolve_digest.outputs.digest }}
@@ -717,13 +841,15 @@ jobs:
             exit 1
           fi
 
-      # ── Load the verified image ──
+      # ── Load the verified image (fresh only — recovery uses registry artifact) ──
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: needs.detect-state.outputs.is_recovery != 'true'
         with:
           name: release-image
           path: /tmp
 
       - name: Load and verify image
+        if: needs.detect-state.outputs.is_recovery != 'true'
         env:
           EXPECTED_ID: ${{ needs.build.outputs.image_id }}
         run: |
@@ -736,7 +862,7 @@ jobs:
           fi
           echo "Image identity verified: $LOADED_ID"
 
-      # ── Install crane for pre-push digest computation ──
+      # ── Install crane for pre-push digest and tag operations ──
       - name: Install crane
         env:
           CRANE_VERSION: "0.20.2"
@@ -752,10 +878,12 @@ jobs:
           tar xz -C /usr/local/bin crane < /tmp/crane.tar.gz
           crane version
 
-      # ── DEF-02: Compute expected OCI digest before push (mandatory) ──
+      # ── DEF-02: Compute expected OCI digest before push (fresh only) ──
       # Fail-closed: if digest computation fails, publication is blocked.
       # This establishes the pre-push identity anchor for the artifact.
+      # NEXT-02: Skipped during recovery — original digest from manifest.
       - name: Compute pre-push digest
+        if: needs.detect-state.outputs.is_recovery != 'true'
         id: prepush_digest
         run: |
           set -euo pipefail
@@ -775,17 +903,20 @@ jobs:
       - name: Install check-jsonschema
         run: pip install --quiet 'check-jsonschema==0.40.0'
 
-      # ── Download and verify release SBOMs (DEF-01: before publication) ──
+      # ── Download and verify release SBOMs (fresh only — recovery uses originals) ──
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: needs.detect-state.outputs.is_recovery != 'true'
         with:
           name: release-sbom
           path: release-artifacts
 
-      # ── FIX-04: Pre-publication SBOM validation and checksums ──
+      # ── FIX-04: Pre-publication SBOM validation and checksums (fresh only) ──
       # SBOMs are validated BEFORE any publication action. A prepublication
       # SHA256SUMS covers SBOMs. The final manifest (with registry digest)
       # and updated SHA256SUMS are created AFTER the push.
+      # NEXT-02: Skipped during recovery — original SBOMs are validated after download.
       - name: Pre-publication SBOM validation
+        if: needs.detect-state.outputs.is_recovery != 'true'
         run: |
           set -euo pipefail
           # Use orchestration checkout for release scripts (AUD-06 trust domain)
@@ -800,159 +931,122 @@ jobs:
           sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json > SHA256SUMS.prepub
           echo "Prepublication checksums created"
 
-      # ── DEF-06: Recovery detection (fail-closed) ──
-      # On re-run after partial publication failure, the draft may already
-      # contain the original manifest and checksums. Download them to avoid
-      # regenerating non-deterministic fields (workflow_run_id, run_attempt).
+      # ── DEF-06/NEXT-01: Recovery state handling ──
+      # detect-state job already determined if this is recovery or fresh.
+      # Fresh: verify NOT_FOUND state is still true (TOCTOU).
+      # Recovery: download ALL original assets and validate them.
       #
-      # AUD-06: If an existing release is detected but recovery fails,
-      # the pipeline BLOCKS. Unknown prior state does not permit fresh creation.
-      # Only NOT_FOUND (no existing release) allows fresh candidate creation.
-      - name: Detect recovery state
+      # NEXT-02: Recovery downloads the complete original candidate package
+      # (manifest, SBOMs, checksums) instead of regenerating SBOMs.
+      - name: Load recovery assets or verify fresh state
         id: recovery
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.validate.outputs.version }}
           SHA: ${{ needs.validate.outputs.sha }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          IS_RECOVERY: ${{ needs.detect-state.outputs.is_recovery }}
         run: |
           set -euo pipefail
           source orchestration/scripts/ci/lib-release.sh
 
-          RELEASE_STATE=$(classify_github_release_state "$GITHUB_REPOSITORY" "v${VERSION}" "$SHA")
-          echo "Release state: $RELEASE_STATE"
+          if [ "$IS_RECOVERY" = "true" ]; then
+            # ── Recovery path: download and verify complete original candidate ──
+            echo "Recovery mode: downloading original release assets"
+            mkdir -p release-artifacts
 
-          case "$RELEASE_STATE" in
-            NOT_FOUND)
-              # No existing release — fresh creation permitted
-              echo "is_recovery=false" >> "$GITHUB_OUTPUT"
-              echo "No existing release — fresh candidate creation"
-              ;;
-
-            DRAFT_SAME_SHA|PUBLISHED_SAME_SHA)
-              # Existing release for same SHA — must recover original assets.
-              # Failure to recover is a hard stop (not a fallthrough to fresh creation).
-              RECOVERY_DIR=$(mktemp -d)
-
-              if ! gh release download "v${VERSION}" --pattern "release-manifest.json" --pattern "SHA256SUMS" --dir "$RECOVERY_DIR" 2>/dev/null; then
-                rm -rf "$RECOVERY_DIR"
-                echo "::error::Existing release v${VERSION} found but cannot download assets"
-                echo "::error::Cannot determine prior publication state — manual intervention required"
-                exit 1
-              fi
-
-              if [ ! -f "$RECOVERY_DIR/release-manifest.json" ] || [ ! -f "$RECOVERY_DIR/SHA256SUMS" ]; then
-                rm -rf "$RECOVERY_DIR"
-                echo "::error::Existing release v${VERSION} missing manifest or checksums"
-                echo "::error::Cannot determine prior publication state — manual intervention required"
-                exit 1
-              fi
-
-              # Verify the original manifest references the same source SHA
-              ORIG_SHA=$(jq -r '.source_sha' "$RECOVERY_DIR/release-manifest.json")
-              if [ "$ORIG_SHA" != "$SHA" ]; then
-                rm -rf "$RECOVERY_DIR"
-                echo "::error::Existing release manifest has source_sha=$ORIG_SHA but expected $SHA"
-                echo "::error::Release version conflict — manual intervention required"
-                exit 1
-              fi
-
-              # Verify our SBOMs match the original checksums
-              cd release-artifacts
-              for f in backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json; do
-                ORIG_HASH=$(grep "  ${f}$" "$RECOVERY_DIR/SHA256SUMS" | awk '{print $1}')
-                CURR_HASH=$(sha256sum "$f" | awk '{print $1}')
-                if [ "$ORIG_HASH" != "$CURR_HASH" ]; then
-                  cd ..
-                  rm -rf "$RECOVERY_DIR"
-                  echo "::error::SBOM $f differs from existing release — build is not reproducible"
-                  echo "::error::Cannot safely recover — manual intervention required"
-                  exit 1
-                fi
-              done
-              cd ..
-
-              # All checks passed — restore original manifest and checksums
-              cp "$RECOVERY_DIR/release-manifest.json" release-artifacts/release-manifest.json
-              cp "$RECOVERY_DIR/SHA256SUMS" release-artifacts/SHA256SUMS
-              rm -f release-artifacts/SHA256SUMS.prepub
-              rm -rf "$RECOVERY_DIR"
-
-              # AUD-R03: Full preflight validation of recovered assets BEFORE
-              # any registry mutation. This runs the complete validation pipeline
-              # on the recovered manifest + current SBOMs (already checksum-verified).
-              if ! validate_release_manifest_fields release-artifacts/release-manifest.json; then
-                echo "::error::Recovered manifest fails structural validation"
-                echo "::error::Cannot safely reuse — manual intervention required"
-                exit 1
-              fi
-
-              # Verify recovered manifest version, source_sha, and registry_image
-              # match the current trusted workflow context.
-              ORIG_VERSION=$(jq -r '.version' release-artifacts/release-manifest.json)
-              if [ "$ORIG_VERSION" != "$VERSION" ]; then
-                echo "::error::Recovered manifest version ($ORIG_VERSION) != expected ($VERSION)"
-                exit 1
-              fi
-              ORIG_SHA=$(jq -r '.source_sha' release-artifacts/release-manifest.json)
-              if [ "$ORIG_SHA" != "$SHA" ]; then
-                echo "::error::Recovered manifest source_sha ($ORIG_SHA) != expected ($SHA)"
-                exit 1
-              fi
-              EXPECTED_IMAGE="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
-              ORIG_IMAGE=$(jq -r '.registry_image' release-artifacts/release-manifest.json)
-              if [ "$ORIG_IMAGE" != "$EXPECTED_IMAGE" ]; then
-                echo "::error::Recovered manifest registry_image ($ORIG_IMAGE) != expected ($EXPECTED_IMAGE)"
-                exit 1
-              fi
-
-              # AUD-R06: Preserve original orchestration SHA for downstream verification.
-              # Recovery may run from a different orchestration revision than the original.
-              # Both identities are trusted but need not match.
-              ORIG_ORCH_SHA=$(jq -r '.orchestration_sha // empty' release-artifacts/release-manifest.json)
-              if [ -z "$ORIG_ORCH_SHA" ] || ! [[ "$ORIG_ORCH_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-                echo "::error::Recovered manifest has invalid orchestration_sha: ${ORIG_ORCH_SHA:-empty}"
-                exit 1
-              fi
-
-              # FINAL-03: Verify original run identity via shared production function.
-              # Independently confirms the manifest's claimed workflow_run_id,
-              # run_attempt, and orchestration_sha against GitHub Actions API.
-              if ! verify_original_run_identity release-artifacts/release-manifest.json \
-                   "$ORIG_ORCH_SHA" "$GITHUB_REPOSITORY"; then
-                echo "::error::Original run identity verification failed"
-                exit 1
-              fi
-
-              echo "original_orch_sha=${ORIG_ORCH_SHA}" >> "$GITHUB_OUTPUT"
-
-              # Full asset validation (SBOMs already checksum-verified above)
-              bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
-              echo "Recovery preflight: structural and identity verifications passed"
-
-              echo "is_recovery=true" >> "$GITHUB_OUTPUT"
-              ;;
-
-            DRAFT_DIFFERENT_SHA)
-              echo "::error::Draft release v${VERSION} targets different commit (expected $SHA)"
+            # Download ALL assets from the existing release
+            if ! gh release download "v${VERSION}" --dir release-artifacts 2>/dev/null; then
+              echo "::error::Cannot download original release assets for v${VERSION}"
+              echo "::error::Release state may have changed since detection — re-run required"
               exit 1
-              ;;
+            fi
 
-            PUBLISHED_DIFFERENT_SHA)
-              echo "::error::Published release v${VERSION} exists for different commit"
-              exit 1
-              ;;
+            # Verify required files are present
+            for f in release-manifest.json SHA256SUMS backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json; do
+              if [ ! -f "release-artifacts/$f" ]; then
+                echo "::error::Original release missing required file: $f"
+                exit 1
+              fi
+            done
 
-            API_ERROR)
-              echo "::error::GitHub Release API error — cannot determine release state"
+            # Structural validation of manifest
+            if ! validate_release_manifest_fields release-artifacts/release-manifest.json; then
+              echo "::error::Original manifest fails structural validation"
               exit 1
-              ;;
+            fi
 
-            *)
-              echo "::error::Unexpected release state: $RELEASE_STATE"
+            # Verify manifest matches current workflow context
+            ORIG_VERSION=$(jq -r '.version' release-artifacts/release-manifest.json)
+            ORIG_SHA=$(jq -r '.source_sha' release-artifacts/release-manifest.json)
+            EXPECTED_IMAGE="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
+            ORIG_IMAGE=$(jq -r '.registry_image' release-artifacts/release-manifest.json)
+
+            if [ "$ORIG_VERSION" != "$VERSION" ]; then
+              echo "::error::Original manifest version ($ORIG_VERSION) != expected ($VERSION)"
               exit 1
-              ;;
-          esac
+            fi
+            if [ "$ORIG_SHA" != "$SHA" ]; then
+              echo "::error::Original manifest source_sha ($ORIG_SHA) != expected ($SHA)"
+              exit 1
+            fi
+            if [ "$ORIG_IMAGE" != "$EXPECTED_IMAGE" ]; then
+              echo "::error::Original manifest registry_image ($ORIG_IMAGE) != expected ($EXPECTED_IMAGE)"
+              exit 1
+            fi
+
+            # Preserve original orchestration SHA for downstream verification
+            ORIG_ORCH_SHA=$(jq -r '.orchestration_sha // empty' release-artifacts/release-manifest.json)
+            if [ -z "$ORIG_ORCH_SHA" ] || ! [[ "$ORIG_ORCH_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::Original manifest has invalid orchestration_sha: ${ORIG_ORCH_SHA:-empty}"
+              exit 1
+            fi
+
+            # FINAL-03: Verify original run identity via shared production function
+            if ! verify_original_run_identity release-artifacts/release-manifest.json \
+                 "$ORIG_ORCH_SHA" "$GITHUB_REPOSITORY"; then
+              echo "::error::Original run identity verification failed"
+              exit 1
+            fi
+
+            # Validate original SBOMs structurally (--strict: schema validation)
+            bash orchestration/scripts/ci/validate-sbom.sh --strict \
+              release-artifacts/backend-sbom.cdx.json \
+              release-artifacts/frontend-sbom.cdx.json \
+              release-artifacts/container-sbom.cdx.json
+            echo "Original SBOMs validated"
+
+            # Verify SHA256SUMS consistency with actual files
+            (cd release-artifacts && sha256sum -c SHA256SUMS)
+            echo "Original asset checksums verified"
+
+            # Full asset validation
+            bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
+            echo "Recovery: complete original candidate package loaded and verified"
+
+            echo "original_orch_sha=${ORIG_ORCH_SHA}" >> "$GITHUB_OUTPUT"
+            echo "is_recovery=true" >> "$GITHUB_OUTPUT"
+          else
+            # ── Fresh path: TOCTOU check ──
+            # Verify that no release appeared between detect-state and publish.
+            RELEASE_STATE=$(classify_github_release_state "$GITHUB_REPOSITORY" "v${VERSION}" "$SHA")
+            case "$RELEASE_STATE" in
+              NOT_FOUND)
+                echo "is_recovery=false" >> "$GITHUB_OUTPUT"
+                echo "Fresh path confirmed: no existing release"
+                ;;
+              DRAFT_SAME_SHA|PUBLISHED_SAME_SHA)
+                echo "::error::Release appeared after detect-state declared fresh path"
+                echo "::error::Build/test/SBOM ran for a fresh release, but state changed"
+                echo "::error::Re-run the workflow to enter recovery mode"
+                exit 1
+                ;;
+              *)
+                echo "::error::Unexpected release state: $RELEASE_STATE"
+                exit 1
+                ;;
+            esac
+          fi
 
       # ── AUD-07: Immutable candidate identity record (BEFORE publication) ──
       # Records all pre-known identity fields BEFORE any registry interaction.
@@ -1596,8 +1690,15 @@ jobs:
   # ═══════════════════════════════════════════════════════════════════
   finalize-prerelease:
     name: Finalize prerelease
-    if: ${{ !inputs.dry_run && needs.validate.outputs.is_prerelease == 'true' }}
-    needs: [validate, build, publish, sbom]
+    # NEXT-01: build/sbom removed from needs — publish already depends on them.
+    # !cancelled() required because publish uses !cancelled() (skipped ancestors).
+    if: >-
+      !cancelled()
+      && !inputs.dry_run
+      && needs.validate.outputs.is_prerelease == 'true'
+      && needs.validate.result == 'success'
+      && needs.publish.result == 'success'
+    needs: [validate, publish]
     environment: release
     permissions:
       actions: read
@@ -1748,8 +1849,14 @@ jobs:
   # ═══════════════════════════════════════════════════════════════════
   finalize-stable:
     name: Finalize release and promote stable
-    if: ${{ !inputs.dry_run && needs.validate.outputs.is_prerelease != 'true' }}
-    needs: [validate, build, publish, sbom]
+    # NEXT-01: build/sbom removed from needs — publish already depends on them.
+    if: >-
+      !cancelled()
+      && !inputs.dry_run
+      && needs.validate.outputs.is_prerelease != 'true'
+      && needs.validate.result == 'success'
+      && needs.publish.result == 'success'
+    needs: [validate, publish]
     environment: stable-promotion
     permissions:
       actions: read
