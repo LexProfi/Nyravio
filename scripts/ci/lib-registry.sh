@@ -115,44 +115,39 @@ check_tag_via_api() {
 
     case "$http_code" in
         200)
-            # Validate manifest body has a recognized OCI/Docker media type
-            local media_type schema_ver
-            media_type=$(jq -r '.mediaType // empty' < "$body_tmpfile" 2>/dev/null)
-            schema_ver=$(jq -r '.schemaVersion // empty' < "$body_tmpfile" 2>/dev/null)
-
+            # Validate complete descriptors before trusting a manifest digest.
             local valid_body=false
-            case "$media_type" in
-                application/vnd.oci.image.manifest.v1+json|\
-                application/vnd.docker.distribution.manifest.v2+json)
-                    # Single-platform manifest: require config descriptor
-                    if jq -e '.config.mediaType and (.layers | type == "array")' \
-                        < "$body_tmpfile" > /dev/null 2>&1; then
-                        valid_body=true
-                    fi
-                    ;;
-                application/vnd.oci.image.index.v1+json|\
-                application/vnd.docker.distribution.manifest.list.v2+json)
-                    # Multi-platform index: require manifests array
-                    if jq -e '(.manifests | type == "array") and (.manifests | length > 0)' \
-                        < "$body_tmpfile" > /dev/null 2>&1; then
-                        valid_body=true
-                    fi
-                    ;;
-                "")
-                    # No mediaType — accept if schemaVersion is 2 AND has config descriptor
-                    if [ "$schema_ver" = "2" ]; then
-                        if jq -e '.config.mediaType and (.layers | type == "array")' \
-                            < "$body_tmpfile" > /dev/null 2>&1; then
-                            valid_body=true
-                        fi
-                    fi
-                    ;;
-            esac
-
-            # Validate Docker-Content-Digest header format: sha256:<64 hex>
-            local digest_value=""
-            digest_value=$(grep -i "^Docker-Content-Digest:" "$headers_tmpfile" 2>/dev/null \
-                | head -1 | sed 's/^[^:]*: *//;s/[[:space:]]*$//') || true
+            if jq -e '
+                def descriptor:
+                    type == "object" and
+                    (.mediaType | type == "string" and length > 0) and
+                    (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$")) and
+                    (.size | type == "number" and . >= 0 and floor == .);
+                type == "object" and .schemaVersion == 2 and
+                (if .mediaType == "application/vnd.oci.image.manifest.v1+json" or
+                    .mediaType == "application/vnd.docker.distribution.manifest.v2+json" or
+                    (has("mediaType") | not)
+                 then (.config | descriptor) and
+                      (.layers | type == "array" and all(.[]; descriptor))
+                 elif .mediaType == "application/vnd.oci.image.index.v1+json" or
+                      .mediaType == "application/vnd.docker.distribution.manifest.list.v2+json"
+                 then (.manifests | type == "array" and length > 0 and all(.[]; descriptor))
+                 else false end)
+            ' < "$body_tmpfile" >/dev/null 2>&1; then
+                valid_body=true
+            fi
+            local digest_value="" digest_count
+            digest_count=$(awk 'tolower($0) ~ /^docker-content-digest:/ {n++} END {print n+0}' "$headers_tmpfile")
+            if [ "$digest_count" -gt 1 ]; then
+                rm -f "$body_tmpfile" "$headers_tmpfile"
+                echo "UNKNOWN:duplicate_digest_header"
+                return
+            fi
+            if [ "$digest_count" -eq 1 ]; then
+                digest_value=$(awk 'tolower($0) ~ /^docker-content-digest:/ {
+                    sub(/^[^:]*:[[:space:]]*/, ""); sub(/[[:space:]]*$/, ""); print
+                }' "$headers_tmpfile")
+            fi
 
             local valid_digest=false
             if [[ "$digest_value" =~ ^sha256:[0-9a-f]{64}$ ]]; then

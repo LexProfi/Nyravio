@@ -1354,7 +1354,7 @@ CURLMOCK
 
 # 9a. HTTP 200 with valid OCI manifest → EXISTS
 setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
-    '{"mediaType":"application/vnd.oci.image.manifest.v1+json","schemaVersion":2,"config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:aaa"},"layers":[{"mediaType":"application/vnd.oci.image.rootfs.diff.tar.gzip","digest":"sha256:bbb"}]}' \
+    '{"mediaType":"application/vnd.oci.image.manifest.v1+json","schemaVersion":2,"config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":123},"layers":[{"mediaType":"application/vnd.oci.image.rootfs.diff.tar.gzip","digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","size":456}]}' \
     "AUTO"
 export GH_ACTOR="test" GH_TOKEN="test-token"
 RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
@@ -1377,7 +1377,7 @@ fi
 
 # 9c. HTTP 200 without digest header → UNKNOWN:missing_digest_header
 setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
-    '{"mediaType":"application/vnd.oci.image.manifest.v1+json","schemaVersion":2,"config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:aaa"},"layers":[{"mediaType":"application/vnd.oci.image.rootfs.diff.tar.gzip","digest":"sha256:bbb"}]}' \
+    '{"mediaType":"application/vnd.oci.image.manifest.v1+json","schemaVersion":2,"config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":123},"layers":[{"mediaType":"application/vnd.oci.image.rootfs.diff.tar.gzip","digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","size":456}]}' \
     "Content-Type: application/json"
 RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
 if [[ "$RESULT" == UNKNOWN:* ]]; then
@@ -1518,7 +1518,7 @@ fi
 
 # 9n. HTTP 200 with Docker v2 manifest (no mediaType, schemaVersion=2 with config+layers) → EXISTS
 setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
-    '{"schemaVersion":2,"config":{"mediaType":"application/vnd.docker.container.image.v1+json","digest":"sha256:aaa"},"layers":[{"mediaType":"application/vnd.docker.image.rootfs.diff.tar.gzip","digest":"sha256:bbb"}]}' \
+    '{"schemaVersion":2,"config":{"mediaType":"application/vnd.docker.container.image.v1+json","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":123},"layers":[{"mediaType":"application/vnd.docker.image.rootfs.diff.tar.gzip","digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","size":456}]}' \
     "AUTO"
 RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
 if [[ "$RESULT" == EXISTS:* ]]; then
@@ -1540,7 +1540,7 @@ fi
 
 # 9n2b. HTTP 200 with valid body but invalid digest format (short hash) → UNKNOWN:invalid_digest_format
 setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
-    '{"mediaType":"application/vnd.oci.image.manifest.v1+json","schemaVersion":2,"config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:aaa"},"layers":[{"mediaType":"application/vnd.oci.image.rootfs.diff.tar.gzip","digest":"sha256:bbb"}]}' \
+    '{"mediaType":"application/vnd.oci.image.manifest.v1+json","schemaVersion":2,"config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":123},"layers":[{"mediaType":"application/vnd.oci.image.rootfs.diff.tar.gzip","digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","size":456}]}' \
     "Docker-Content-Digest: sha256:abc123"
 RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
 if [ "$RESULT" = "UNKNOWN:invalid_digest_format" ]; then
@@ -1553,7 +1553,7 @@ fi
 # FIX-02: Manifest bytes verification closes trust boundary gap where registry
 # could serve valid manifest with forged Docker-Content-Digest header.
 setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
-    '{"mediaType":"application/vnd.oci.image.manifest.v1+json","schemaVersion":2,"config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:aaa"},"layers":[{"mediaType":"application/vnd.oci.image.rootfs.diff.tar.gzip","digest":"sha256:bbb"}]}' \
+    '{"mediaType":"application/vnd.oci.image.manifest.v1+json","schemaVersion":2,"config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":123},"layers":[{"mediaType":"application/vnd.oci.image.rootfs.diff.tar.gzip","digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","size":456}]}' \
     "Docker-Content-Digest: sha256:0000000000000000000000000000000000000000000000000000000000000000"
 RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
 if [ "$RESULT" = "UNKNOWN:digest_mismatch" ]; then
@@ -1564,7 +1564,7 @@ fi
 
 # 9n2d. HTTP 200 with OCI image index (multi-platform) → EXISTS
 setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
-    '{"mediaType":"application/vnd.oci.image.index.v1+json","schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:aaa","platform":{"architecture":"amd64","os":"linux"}}]}' \
+    '{"mediaType":"application/vnd.oci.image.index.v1+json","schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":123,"platform":{"architecture":"amd64","os":"linux"}}]}' \
     "AUTO"
 RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
 if [[ "$RESULT" == EXISTS:* ]]; then
@@ -1575,7 +1575,7 @@ fi
 
 # 9n2e. HTTP 200 with Docker manifest list (multi-platform) → EXISTS
 setup_curl_mock "200" '{"token":"test-token-value"}' "200" \
-    '{"mediaType":"application/vnd.docker.distribution.manifest.list.v2+json","schemaVersion":2,"manifests":[{"mediaType":"application/vnd.docker.distribution.manifest.v2+json","digest":"sha256:aaa","platform":{"architecture":"amd64","os":"linux"}}]}' \
+    '{"mediaType":"application/vnd.docker.distribution.manifest.list.v2+json","schemaVersion":2,"manifests":[{"mediaType":"application/vnd.docker.distribution.manifest.v2+json","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":123,"platform":{"architecture":"amd64","os":"linux"}}]}' \
     "AUTO"
 RESULT=$(PATH="$MOCK_BIN:$PATH" check_tag_via_api "ghcr.io/test/repo:v1.0.0")
 if [[ "$RESULT" == EXISTS:* ]]; then
@@ -1636,7 +1636,7 @@ echo '{"unexpected":"format"}'
 exit 0
 GHMOCK
 chmod +x "$MOCK_BIN/gh"
-RESULT=$(PATH="$MOCK_BIN:$PATH" classify_attestation_state "oci://ghcr.io/test/repo@sha256:abc" "test/repo")
+RESULT=$(PATH="$MOCK_BIN:$PATH" classify_attestation_state "oci://ghcr.io/test/repo@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "test/repo")
 if [ "$RESULT" = "ERROR" ]; then
     pass "classify_attestation_state: exit 0 with unexpected output → ERROR"
 else
@@ -1650,7 +1650,7 @@ echo '{"message":"could not find repository"}' >&2
 exit 1
 GHMOCK
 chmod +x "$MOCK_BIN/gh"
-RESULT=$(PATH="$MOCK_BIN:$PATH" classify_attestation_state "oci://ghcr.io/test/repo@sha256:abc" "test/repo")
+RESULT=$(PATH="$MOCK_BIN:$PATH" classify_attestation_state "oci://ghcr.io/test/repo@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "test/repo")
 if [ "$RESULT" = "ERROR" ]; then
     pass "classify_attestation_state: 'could not find' without 'no attestations found' → ERROR"
 else
@@ -1664,11 +1664,12 @@ echo "── classify_attestation_state tests ──"
 # 9o. gh exits 0 with valid attestation array → VALID
 cat > "$MOCK_BIN/gh" <<'GHMOCK'
 #!/bin/bash
+echo "Loaded artifact digest" >&2
 echo '[{"verificationResult":{"statement":{"predicateType":"https://slsa.dev/provenance/v1"}}}]'
 exit 0
 GHMOCK
 chmod +x "$MOCK_BIN/gh"
-RESULT=$(PATH="$MOCK_BIN:$PATH" classify_attestation_state "oci://ghcr.io/test/repo@sha256:abc" "test/repo")
+RESULT=$(PATH="$MOCK_BIN:$PATH" classify_attestation_state "oci://ghcr.io/test/repo@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "test/repo")
 if [ "$RESULT" = "VALID" ]; then
     pass "classify_attestation_state: gh exit 0 → VALID"
 else
@@ -1678,11 +1679,15 @@ fi
 # 9p. gh exits 1 with "no attestations found" → ABSENT
 cat > "$MOCK_BIN/gh" <<'GHMOCK'
 #!/bin/bash
-echo "no attestations found" >&2
+if [ "$1" = api ]; then
+    echo '{"attestations":[]}'
+    exit 0
+fi
+echo "verification failed" >&2
 exit 1
 GHMOCK
 chmod +x "$MOCK_BIN/gh"
-RESULT=$(PATH="$MOCK_BIN:$PATH" classify_attestation_state "oci://ghcr.io/test/repo@sha256:abc" "test/repo")
+RESULT=$(PATH="$MOCK_BIN:$PATH" classify_attestation_state "oci://ghcr.io/test/repo@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "test/repo")
 if [ "$RESULT" = "ABSENT" ]; then
     pass "classify_attestation_state: no attestations → ABSENT"
 else
@@ -1696,7 +1701,7 @@ echo "verification failed: signature mismatch" >&2
 exit 1
 GHMOCK
 chmod +x "$MOCK_BIN/gh"
-RESULT=$(PATH="$MOCK_BIN:$PATH" classify_attestation_state "oci://ghcr.io/test/repo@sha256:abc" "test/repo")
+RESULT=$(PATH="$MOCK_BIN:$PATH" classify_attestation_state "oci://ghcr.io/test/repo@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "test/repo")
 if [ "$RESULT" = "ERROR" ]; then
     pass "classify_attestation_state: verification failure → ERROR"
 else
@@ -1710,7 +1715,7 @@ echo "unknown error" >&2
 exit 2
 GHMOCK
 chmod +x "$MOCK_BIN/gh"
-RESULT=$(PATH="$MOCK_BIN:$PATH" classify_attestation_state "oci://ghcr.io/test/repo@sha256:abc" "test/repo")
+RESULT=$(PATH="$MOCK_BIN:$PATH" classify_attestation_state "oci://ghcr.io/test/repo@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "test/repo")
 if [ "$RESULT" = "ERROR" ]; then
     pass "classify_attestation_state: gh exit 2 → ERROR"
 else
@@ -1721,81 +1726,55 @@ fi
 echo ""
 echo "── classify_github_release_state tests ──"
 
-# Helper: mock gh api for release state tests
-# Usage: setup_gh_release_mock <exit_code> <stdout_body> <include_header>
+# Mock the exact REST endpoints for release pages and tag objects.
+RELEASE_TEST_SHA="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+RELEASE_OTHER_SHA="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 setup_gh_release_mock() {
-    local exit_code="$1" body="$2" include_header="${3:-}"
+    local exit_code="$1" pages="$2" tag_sha="${3:-$RELEASE_TEST_SHA}"
     cat > "$MOCK_BIN/gh" <<GHMOCK
 #!/bin/bash
-# Check if --include flag is present (second call for 404 detection)
-for arg in "\$@"; do
-    if [ "\$arg" = "--include" ]; then
-        echo "$include_header"
-        exit $exit_code
-    fi
-done
-if [ "$exit_code" -ne 0 ]; then
+if [ "\$1" = api ] && [ "\$2" = --paginate ] &&
+   [ "\$3" = "repos/test/repo/releases?per_page=100" ]; then
+    printf '%s\n' '$pages'
     exit $exit_code
 fi
-echo '$body'
-exit 0
+if [ "\$1" = api ] && [ "\$2" = repos/test/repo/git/ref/tags/v1.0.0 ]; then
+    echo '{"object":{"type":"commit","sha":"$tag_sha"}}'
+    exit 0
+fi
+exit 99
 GHMOCK
     chmod +x "$MOCK_BIN/gh"
 }
-
-# 9-rs1. Release exists as draft targeting expected SHA → DRAFT_SAME_SHA
-setup_gh_release_mock 0 '{"draft":true,"target_commitish":"abc123def456"}'
-RESULT=$(PATH="$MOCK_BIN:$PATH" classify_github_release_state "test/repo" "v1.0.0" "abc123def456")
-if [ "$RESULT" = "DRAFT_SAME_SHA" ]; then
-    pass "classify_github_release_state: draft same SHA → DRAFT_SAME_SHA"
-else
-    fail "classify_github_release_state: draft same SHA should return DRAFT_SAME_SHA (got: $RESULT)"
-fi
-
-# 9-rs2. Release exists as draft targeting different SHA → DRAFT_DIFFERENT_SHA
-setup_gh_release_mock 0 '{"draft":true,"target_commitish":"different_sha"}'
-RESULT=$(PATH="$MOCK_BIN:$PATH" classify_github_release_state "test/repo" "v1.0.0" "abc123def456")
-if [ "$RESULT" = "DRAFT_DIFFERENT_SHA" ]; then
-    pass "classify_github_release_state: draft different SHA → DRAFT_DIFFERENT_SHA"
-else
-    fail "classify_github_release_state: draft different SHA should return DRAFT_DIFFERENT_SHA (got: $RESULT)"
-fi
-
-# 9-rs3. Published release targeting expected SHA → PUBLISHED_SAME_SHA
-setup_gh_release_mock 0 '{"draft":false,"target_commitish":"abc123def456"}'
-RESULT=$(PATH="$MOCK_BIN:$PATH" classify_github_release_state "test/repo" "v1.0.0" "abc123def456")
-if [ "$RESULT" = "PUBLISHED_SAME_SHA" ]; then
-    pass "classify_github_release_state: published same SHA → PUBLISHED_SAME_SHA"
-else
-    fail "classify_github_release_state: published same SHA should return PUBLISHED_SAME_SHA (got: $RESULT)"
-fi
-
-# 9-rs4. Published release targeting different SHA → PUBLISHED_DIFFERENT_SHA
-setup_gh_release_mock 0 '{"draft":false,"target_commitish":"other_sha"}'
-RESULT=$(PATH="$MOCK_BIN:$PATH" classify_github_release_state "test/repo" "v1.0.0" "abc123def456")
-if [ "$RESULT" = "PUBLISHED_DIFFERENT_SHA" ]; then
-    pass "classify_github_release_state: published different SHA → PUBLISHED_DIFFERENT_SHA"
-else
-    fail "classify_github_release_state: published different SHA should return PUBLISHED_DIFFERENT_SHA (got: $RESULT)"
-fi
-
-# 9-rs5. Release not found (HTTP 404) → NOT_FOUND
-setup_gh_release_mock 1 '' "HTTP/2.0 404 Not Found"
-RESULT=$(PATH="$MOCK_BIN:$PATH" classify_github_release_state "test/repo" "v1.0.0" "abc123def456")
-if [ "$RESULT" = "NOT_FOUND" ]; then
-    pass "classify_github_release_state: 404 → NOT_FOUND"
-else
-    fail "classify_github_release_state: 404 should return NOT_FOUND (got: $RESULT)"
-fi
-
-# 9-rs6. API error (non-404 failure) → API_ERROR
-setup_gh_release_mock 1 '' "HTTP/2.0 500 Internal Server Error"
-RESULT=$(PATH="$MOCK_BIN:$PATH" classify_github_release_state "test/repo" "v1.0.0" "abc123def456")
-if [ "$RESULT" = "API_ERROR" ]; then
-    pass "classify_github_release_state: 500 → API_ERROR"
-else
-    fail "classify_github_release_state: 500 should return API_ERROR (got: $RESULT)"
-fi
+assert_release_state() {
+    local expected="$1" actual
+    actual=$(PATH="$MOCK_BIN:$PATH" classify_github_release_state "test/repo" "v1.0.0" "$RELEASE_TEST_SHA")
+    if [ "$actual" = "$expected" ]; then
+        pass "Release state: $expected"
+    else
+        fail "Release state: expected $expected, got $actual"
+    fi
+}
+setup_gh_release_mock 0 "[{\"tag_name\":\"v1.0.0\",\"draft\":true,\"prerelease\":false,\"target_commitish\":\"$RELEASE_TEST_SHA\"}]"
+assert_release_state DRAFT_SAME_SHA
+setup_gh_release_mock 0 "[{\"tag_name\":\"v1.0.0\",\"draft\":true,\"prerelease\":false,\"target_commitish\":\"$RELEASE_OTHER_SHA\"}]"
+assert_release_state DRAFT_DIFFERENT_SHA
+setup_gh_release_mock 0 '[{"tag_name":"v1.0.0","draft":false,"prerelease":false,"target_commitish":"main"}]'
+assert_release_state PUBLISHED_SAME_SHA
+setup_gh_release_mock 0 '[{"tag_name":"v1.0.0","draft":false,"prerelease":false,"target_commitish":"main"}]' "$RELEASE_OTHER_SHA"
+assert_release_state PUBLISHED_DIFFERENT_SHA
+setup_gh_release_mock 0 '[]'
+assert_release_state NOT_FOUND
+setup_gh_release_mock 1 '[]'
+assert_release_state API_ERROR
+setup_gh_release_mock 0 '[{"tag_name":"v1.0.0","draft":false,"prerelease":true}]'
+assert_release_state API_ERROR
+setup_gh_release_mock 0 '[{"tag_name":"v1.0.0"}]'
+assert_release_state API_ERROR
+setup_gh_release_mock 0 $'[]\n[{"tag_name":"v1.0.0","draft":false,"prerelease":false}]'
+assert_release_state PUBLISHED_SAME_SHA
+setup_gh_release_mock 0 '[{"tag_name":"v1.0.0"},{"tag_name":"v1.0.0"}]'
+assert_release_state API_ERROR
 
 # ── validate-sbom.sh tests ──
 echo ""
@@ -2973,6 +2952,15 @@ create_mock_att_gh() {
     local output="$2"
     cat > "$VAP_MOCK_BIN/gh" <<MOCK
 #!/bin/bash
+[ "\$1" = attestation ] && [ "\$2" = verify ] || exit 99
+case " \$* " in
+    *" --signer-repo "*|*" --signer-workflow "*) exit 99 ;;
+esac
+case " \$* " in
+    *" --cert-identity $VAP_WORKFLOW "*) ;;
+    *) exit 99 ;;
+esac
+echo "Loaded artifact digest" >&2
 echo '$output'
 exit $exit_code
 MOCK

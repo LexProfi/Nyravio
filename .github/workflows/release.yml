@@ -61,8 +61,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          bash scripts/ci/version-check.sh "$INPUT_VERSION" --release
-
           # Image name (OCI requires lowercase)
           IMAGE_NAME=$(echo "$GH_REPO" | tr '[:upper:]' '[:lower:]')
 
@@ -74,6 +72,8 @@ jobs:
             echo "::error::Ref $INPUT_REF ($SHA) is not an ancestor of main"
             exit 1
           fi
+
+          bash scripts/ci/version-check.sh "$INPUT_VERSION" --release
 
           # Immutability: Git tag must not exist OR must point to the same commit (idempotent re-run)
           if git rev-parse "v$INPUT_VERSION" >/dev/null 2>&1; then
@@ -1962,10 +1962,15 @@ jobs:
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
           DIGEST: ${{ steps.resolve_digest.outputs.digest }}
           IS_PRERELEASE: ${{ needs.validate.outputs.is_prerelease }}
+          GH_ACTOR: ${{ github.actor }}
         run: |
           # shellcheck disable=SC2153
           set -euo pipefail
           source orchestration/scripts/ci/lib-release.sh
+          if [ "$(check_tag_via_api "$REGISTRY/$IMAGE_NAME:$VERSION")" != "EXISTS:$DIGEST" ]; then
+            echo "::error::Versioned image changed before release mutation"
+            exit 1
+          fi
 
           # Classify existing release state via proper API (not grep)
           RELEASE_STATE=$(classify_github_release_state "$GITHUB_REPOSITORY" "v${VERSION}" "$SHA")
@@ -2089,6 +2094,7 @@ jobs:
     permissions:
       actions: read
       contents: write
+      packages: read
       attestations: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -2134,6 +2140,13 @@ jobs:
             echo "::error::Release publication is disabled (NYRAVIO_RELEASE_ENABLED != true)"
             exit 1
           fi
+
+      - name: Log in to GHCR
+        uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       # ── FIX-05: Verify provenance with source commit binding ──
       - name: Verify provenance attestation
@@ -2206,25 +2219,29 @@ jobs:
       - name: Verify and publish prerelease
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
           VERSION: ${{ needs.validate.outputs.version }}
           SHA: ${{ needs.validate.outputs.sha }}
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
         run: |
           set -euo pipefail
-          RELEASE_DATA=$(gh release view "v${VERSION}" --json isDraft,targetCommitish)
-          IS_DRAFT=$(echo "$RELEASE_DATA" | jq -r '.isDraft')
-          TARGET=$(echo "$RELEASE_DATA" | jq -r '.targetCommitish')
-
-          if [ "$IS_DRAFT" = "true" ]; then
-            if [ "$TARGET" != "$SHA" ]; then
-              echo "::error::Draft targets $TARGET but expected $SHA"
+          source orchestration/scripts/ci/lib-release.sh
+          [ "$(check_tag_via_api "$REGISTRY/$IMAGE_NAME:$VERSION")" = "EXISTS:$DIGEST" ] || exit 1
+          RELEASE_STATE=$(classify_github_release_state "$GITHUB_REPOSITORY" "v${VERSION}" "$SHA")
+          case "$RELEASE_STATE" in
+            DRAFT_SAME_SHA)
+              gh release edit "v${VERSION}" --draft=false
+              echo "Prerelease v${VERSION} published"
+              ;;
+            PUBLISHED_SAME_SHA)
+              echo "::notice::Prerelease v${VERSION} already published"
+              ;;
+            *)
+              echo "::error::Invalid prerelease state: $RELEASE_STATE"
               exit 1
-            fi
-            gh release edit "v${VERSION}" --draft=false
-            echo "Prerelease v${VERSION} published (draft → published)"
-          else
-            # Already published (re-run scenario)
-            echo "::notice::Prerelease v${VERSION} already published"
-          fi
+              ;;
+          esac
 
   # ═══════════════════════════════════════════════════════════════════
   # 6b. Finalize stable — publish draft and promote latest
@@ -2460,9 +2477,14 @@ jobs:
         if: env.NEEDS_PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
           VERSION: ${{ needs.validate.outputs.version }}
+          SHA: ${{ needs.validate.outputs.sha }}
         run: |
           set -euo pipefail
+          source orchestration/scripts/ci/lib-release.sh
+          [ "$(check_tag_via_api "$RELEASE_IMAGE")" = "EXISTS:$RELEASE_DIGEST" ] || exit 1
+          [ "$(classify_github_release_state "$GITHUB_REPOSITORY" "v${VERSION}" "$SHA")" = DRAFT_SAME_SHA ] || exit 1
           gh release edit "v${VERSION}" --draft=false
           echo "Release v${VERSION} published"
 

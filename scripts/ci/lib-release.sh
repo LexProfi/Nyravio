@@ -334,67 +334,32 @@ check_downgrade_guard() {
 #
 classify_attestation_state() {
     local image_ref="$1" repo="$2" signer_workflow="${3:-}"
-    local output exit_code=0
-
-    # Build verify command with optional signer constraint
+    local digest="${image_ref##*@}" output pages
+    if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        echo ERROR
+        return
+    fi
     local -a verify_cmd=(gh attestation verify "$image_ref" --repo "$repo" --format json)
     if [ -n "$signer_workflow" ]; then
-        verify_cmd+=(--signer-workflow "$signer_workflow" --signer-repo "$repo")
+        verify_cmd+=(--cert-identity "$signer_workflow")
     fi
-
-    output=$("${verify_cmd[@]}" 2>&1) || exit_code=$?
-
-    if [ "$exit_code" -eq 0 ]; then
-        # Verify output contains actual attestation data (non-empty JSON array).
-        # Exit 0 without valid attestation structure is suspicious — fail-closed.
-        if echo "$output" | jq -e 'if type == "array" and length > 0 then true else empty end' > /dev/null 2>&1; then
-            echo "VALID"
-        elif [ -z "$output" ] || [ "$output" = "[]" ] || [ "$output" = "null" ]; then
-            # Exit 0 but no attestation data — treat as absent
-            echo "ABSENT"
+    # Keep CLI progress output separate from JSON.
+    if output=$("${verify_cmd[@]}" 2>/dev/null); then
+        if jq -e 'type == "array" and length > 0' <<< "$output" >/dev/null 2>&1; then
+            echo VALID
         else
-            # Exit 0 with unexpected output format — fail-closed
-            echo "ERROR"
+            echo ERROR
         fi
         return
     fi
-
-    # Non-zero exit code. gh attestation verify uses exit code 1 for both
-    # "not found" and "verification failure." Use --format json output to
-    # distinguish: an empty/missing result means no attestation exists,
-    # while a structured error means verification or API failure.
-    #
-    # Fail-closed: default to ERROR. Only classify as ABSENT when the tool
-    # explicitly indicates no attestations exist.
-    if [ -z "$output" ]; then
-        # No output at all — cannot determine state
-        echo "ERROR"
-        return
+    # Confirm absence via the structured API, never CLI diagnostics.
+    if pages=$(gh api --paginate "repos/$repo/attestations/$digest?per_page=100" 2>/dev/null) &&
+       jq -es 'length > 0 and all(.[]; (.attestations | type == "array") and (.attestations | length == 0))' \
+           <<< "$pages" >/dev/null 2>&1; then
+        echo ABSENT
+    else
+        echo ERROR
     fi
-
-    # Check for JSON error structure from gh CLI
-    local error_msg
-    error_msg=$(echo "$output" | jq -r '.message // empty' 2>/dev/null)
-
-    # Only the exact "no attestations found" message confirms absence.
-    # Do NOT match broad patterns like "could not find" which may mask real errors.
-    if [ -n "$error_msg" ]; then
-        case "$error_msg" in
-            *"no attestations found"*)
-                echo "ABSENT"
-                return
-                ;;
-        esac
-    fi
-
-    # For non-JSON output, check for the specific absence message from gh CLI
-    # This is a narrow match — only the exact gh CLI absence message
-    if echo "$output" | grep -qF "no attestations found"; then
-        echo "ABSENT"
-        return
-    fi
-
-    echo "ERROR"
 }
 
 # ── verify_attestation_provenance ──
@@ -422,9 +387,9 @@ verify_attestation_provenance() {
 
     local output exit_code=0
     local -a verify_cmd=(gh attestation verify "$image_ref" --repo "$repo" --format json
-        --signer-workflow "$signer_workflow" --signer-repo "$repo")
+        --cert-identity "$signer_workflow")
 
-    output=$("${verify_cmd[@]}" 2>&1) || exit_code=$?
+    output=$("${verify_cmd[@]}") || exit_code=$?
 
     if [ "$exit_code" -ne 0 ]; then
         echo "FAIL: attestation verification failed (exit $exit_code)" >&2
@@ -472,7 +437,7 @@ verify_attestation_provenance() {
 
     # ── AUD-R16: Signer workflow verification ──
     # Verify the workflow identity in the attestation certificate matches the
-    # expected release workflow. gh attestation verify --signer-workflow already
+    # expected release workflow. gh attestation verify --cert-identity already
     # performs cryptographic verification, but we also confirm the provenance
     # predicate records the correct workflow path.
     local provenance_workflow=""
@@ -501,7 +466,7 @@ verify_attestation_provenance() {
         echo "PASS: provenance workflow matches expected release workflow" >&2
     fi
     # Workflow path not in provenance is acceptable — gh already verified
-    # the signer identity cryptographically via --signer-workflow.
+    # the signer identity cryptographically via --cert-identity.
 
     # ── Extract source commit from provenance ──
     # gh attestation verify --format json returns an array of attestation bundles.
@@ -562,49 +527,62 @@ verify_attestation_provenance() {
 #   API_ERROR              — API call failed for non-404 reason
 #
 classify_github_release_state() {
-    local repo="$1" tag="$2" expected_sha="$3"
-    local body
-
-    # Use gh api with explicit error handling — NOT grep on stderr
-    # --silent suppresses gh's own error messages; we capture the HTTP status
-    body=$(gh api "repos/${repo}/releases/tags/${tag}" 2>/dev/null) && local api_ok=true || local api_ok=false
-
-    if [ "$api_ok" = "false" ]; then
-        # Determine if this is a 404 or a real API error.
-        # gh api exits non-zero for HTTP 4xx/5xx. Re-query with --include
-        # to capture the HTTP status line, then parse the numeric code.
-        local status_line http_code
-        status_line=$(gh api "repos/${repo}/releases/tags/${tag}" \
-            --include 2>&1 | head -1) || true
-
-        # Extract numeric HTTP status code from the status line
-        http_code=$(echo "$status_line" | grep -oE 'HTTP/[0-9.]+ ([0-9]+)' | grep -oE '[0-9]+$') || true
-
-        if [ "$http_code" = "404" ]; then
-            echo "NOT_FOUND"
-            return
-        fi
-
-        echo "API_ERROR"
+    local repo="$1" tag="$2" expected_sha="$3" pages matches count body
+    local is_draft is_prerelease expected_prerelease=false target_sha
+    if ! [[ "$expected_sha" =~ ^[0-9a-f]{40}$ ]]; then
+        echo API_ERROR
         return
     fi
-
-    # API succeeded — parse the response
-    local is_draft target_sha
-    is_draft=$(echo "$body" | jq -r '.draft // false')
-    target_sha=$(echo "$body" | jq -r '.target_commitish // empty')
-
-    if [ "$is_draft" = "true" ]; then
+    # The release list includes drafts accessible to this token. A failed
+    # or malformed list is not evidence of absence.
+    if ! pages=$(gh api --paginate "repos/$repo/releases?per_page=100" 2>/dev/null) ||
+       ! matches=$(jq -cs --arg tag "$tag" '
+         if length > 0 and all(.[]; type == "array") then
+           add | if all(.[]; type == "object" and (.tag_name | type == "string"))
+                 then map(select(.tag_name == $tag))
+                 else error("invalid release list") end
+         else error("invalid release pages") end' <<< "$pages" 2>/dev/null); then
+        echo API_ERROR
+        return
+    fi
+    count=$(jq -r 'length' <<< "$matches")
+    case "$count" in
+        0) echo NOT_FOUND; return ;;
+        1) body=$(jq -c '.[0]' <<< "$matches") ;;
+        *) echo API_ERROR; return ;;
+    esac
+    if ! jq -e '(.draft | type == "boolean") and (.prerelease | type == "boolean")' \
+        <<< "$body" >/dev/null; then
+        echo API_ERROR
+        return
+    fi
+    is_draft=$(jq -r '.draft' <<< "$body")
+    is_prerelease=$(jq -r '.prerelease' <<< "$body")
+    if [[ "$tag" == *-* ]]; then expected_prerelease=true; fi
+    if [ "$is_prerelease" != "$expected_prerelease" ]; then
+        echo API_ERROR
+        return
+    fi
+    if [ "$is_draft" = true ]; then
+        target_sha=$(jq -er '.target_commitish | strings | select(length > 0)' <<< "$body") || {
+            echo API_ERROR
+            return
+        }
         if [ "$target_sha" = "$expected_sha" ]; then
-            echo "DRAFT_SAME_SHA"
+            echo DRAFT_SAME_SHA
         else
-            echo "DRAFT_DIFFERENT_SHA"
+            echo DRAFT_DIFFERENT_SHA
         fi
     else
+        # Published release identity comes from the actual Git tag.
+        if ! target_sha=$(resolve_release_tag_commit "$repo" "$tag"); then
+            echo API_ERROR
+            return
+        fi
         if [ "$target_sha" = "$expected_sha" ]; then
-            echo "PUBLISHED_SAME_SHA"
+            echo PUBLISHED_SAME_SHA
         else
-            echo "PUBLISHED_DIFFERENT_SHA"
+            echo PUBLISHED_DIFFERENT_SHA
         fi
     fi
 }
