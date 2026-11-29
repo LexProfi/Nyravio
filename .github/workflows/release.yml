@@ -647,7 +647,9 @@ jobs:
     outputs:
       digest: ${{ steps.resolve_digest.outputs.digest }}
       orch_sha: ${{ steps.resolve_orch_sha.outputs.orch_sha }}
+      image_id: ${{ steps.resolve_image_id.outputs.image_id }}
     permissions:
+      actions: read
       contents: write
       packages: write
       attestations: write
@@ -924,14 +926,16 @@ jobs:
                 exit 1
               fi
 
-              # Query original run from GitHub API — independent trusted source
-              if ! ORIG_RUN_DATA=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${ORIG_RUN_ID}" 2>/dev/null); then
-                echo "::error::Cannot verify original run ${ORIG_RUN_ID} via GitHub API"
+              # Query original run attempt from GitHub API — independent trusted source.
+              # AUD-R09: Use /attempts/{N} endpoint to verify exact run attempt.
+              if ! ORIG_RUN_DATA=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${ORIG_RUN_ID}/attempts/${ORIG_ATTEMPT}" 2>/dev/null); then
+                echo "::error::Cannot verify original run ${ORIG_RUN_ID} attempt ${ORIG_ATTEMPT} via GitHub API"
                 exit 1
               fi
 
               API_HEAD_SHA=$(echo "$ORIG_RUN_DATA" | jq -r '.head_sha // empty')
               API_WORKFLOW=$(echo "$ORIG_RUN_DATA" | jq -r '.path // empty')
+              API_RUN_ATTEMPT=$(echo "$ORIG_RUN_DATA" | jq -r '.run_attempt // empty')
               API_STATUS=$(echo "$ORIG_RUN_DATA" | jq -r '.status // empty')
 
               # Verify orchestration SHA matches the original run's head_sha
@@ -941,13 +945,21 @@ jobs:
                 exit 1
               fi
 
-              # Verify the original run executed the release workflow
-              if [ "$API_WORKFLOW" != ".github/workflows/release.yml" ]; then
+              # AUD-R12: Verify the original run executed the release workflow.
+              # Strip optional @ref suffix (API may return path@refs/heads/main).
+              API_WORKFLOW_BASE="${API_WORKFLOW%%@*}"
+              if [ "$API_WORKFLOW_BASE" != ".github/workflows/release.yml" ]; then
                 echo "::error::Original run workflow ($API_WORKFLOW) is not release.yml"
                 exit 1
               fi
 
-              echo "Original run ${ORIG_RUN_ID} verified via API: head_sha=${API_HEAD_SHA}, workflow=${API_WORKFLOW}, status=${API_STATUS}"
+              # Verify run attempt matches
+              if [ "$API_RUN_ATTEMPT" != "$ORIG_ATTEMPT" ]; then
+                echo "::error::API run_attempt ($API_RUN_ATTEMPT) != manifest run_attempt ($ORIG_ATTEMPT)"
+                exit 1
+              fi
+
+              echo "Original run ${ORIG_RUN_ID} attempt ${ORIG_ATTEMPT} verified via API: head_sha=${API_HEAD_SHA}, workflow=${API_WORKFLOW_BASE}, status=${API_STATUS}"
               echo "original_orch_sha=${ORIG_ORCH_SHA}" >> "$GITHUB_OUTPUT"
 
               # Full asset validation (SBOMs already checksum-verified above)
@@ -1178,14 +1190,13 @@ jobs:
       # recovered manifest's digest field matches BEFORE any mutations (attestation,
       # draft update). This runs between resolve_digest and all subsequent steps.
       #
-      # Note: candidate_image_id may legitimately differ from current build's ID
-      # (Docker builds are non-deterministic). The original ID is audited but the
-      # critical identity binding is the registry digest, verified above.
-      - name: Verify recovered manifest against confirmed registry digest
+      # AUD-R13: Pull by immutable digest to get independent Image ID from registry.
+      # This breaks the circularity of verifying manifest against itself.
+      - name: Verify recovered manifest against confirmed registry state
+        id: recovery_verify
         if: steps.recovery.outputs.is_recovery == 'true'
         env:
           DIGEST: ${{ steps.resolve_digest.outputs.digest }}
-          EXPECTED_ID: ${{ needs.build.outputs.image_id }}
           SHA: ${{ needs.validate.outputs.sha }}
           VERSION: ${{ needs.validate.outputs.version }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
@@ -1203,27 +1214,58 @@ jobs:
             exit 1
           fi
 
-          # Verify version, source_sha, registry_image, orchestration_sha against
-          # trusted workflow context. For candidate_image_id: original build may
-          # differ from current (non-deterministic), so we use the manifest's own
-          # value — the digest binding above is the authoritative identity proof.
-          MANIFEST_IMAGE_ID=$(jq -r '.candidate_image_id // empty' release-artifacts/release-manifest.json)
+          # AUD-R13: Pull by immutable digest to get independent Image ID.
+          # This is the authoritative Image ID from the registry, not from
+          # the manifest or the current build.
+          DIGEST_REF="${REGISTRY}/${IMAGE_NAME}@${DIGEST}"
+          docker pull "$DIGEST_REF"
+          REGISTRY_IMAGE_ID=$(docker inspect --format='{{.Id}}' "$DIGEST_REF")
+          echo "Registry image ID (independent): ${REGISTRY_IMAGE_ID}"
+
+          # Cross-verify ALL fields against independent trusted sources:
+          # - source_sha, version, registry_image: from workflow context
+          # - registry_digest: from registry (confirmed above)
+          # - candidate_image_id: from registry pull-by-digest (independent)
+          # - orchestration_sha: from API-verified original run
           if ! cross_verify_manifest release-artifacts/release-manifest.json \
-               "$SHA" "$VERSION" "$DIGEST" "$MANIFEST_IMAGE_ID" "$EXPECTED_IMAGE" \
+               "$SHA" "$VERSION" "$DIGEST" "$REGISTRY_IMAGE_ID" "$EXPECTED_IMAGE" \
                "$ORIGINAL_ORCH_SHA"; then
             echo "::error::Recovered manifest cross-verification failed"
             exit 1
           fi
 
-          # Note image ID provenance for audit trail
-          if [ "$MANIFEST_IMAGE_ID" != "$EXPECTED_ID" ]; then
-            echo "::notice::Original candidate image_id ($MANIFEST_IMAGE_ID) differs from current build ($EXPECTED_ID)"
-            echo "::notice::This is expected for non-deterministic Docker builds in recovery"
-          fi
+          # Output the registry-confirmed Image ID for downstream use
+          echo "image_id=${REGISTRY_IMAGE_ID}" >> "$GITHUB_OUTPUT"
 
           # Validate complete asset set
           bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
-          echo "Recovery verification complete: manifest, assets, and digest confirmed before mutations"
+          echo "Recovery verification complete: all fields verified against independent sources"
+
+      # ── AUD-R14: Resolve authoritative Image ID ──
+      # For normal runs: current build's image_id (verified during load).
+      # For recovery: registry-confirmed image_id (from pull-by-digest above).
+      # Downstream jobs use this output instead of needs.build.outputs.image_id
+      # to maintain consistent identity contracts across all code paths.
+      - name: Resolve authoritative Image ID
+        id: resolve_image_id
+        env:
+          BUILD_IMAGE_ID: ${{ needs.build.outputs.image_id }}
+          RECOVERY_IMAGE_ID: ${{ steps.recovery_verify.outputs.image_id }}
+          IS_RECOVERY: ${{ steps.recovery.outputs.is_recovery }}
+        run: |
+          set -euo pipefail
+          if [ "$IS_RECOVERY" = "true" ]; then
+            IMAGE_ID="$RECOVERY_IMAGE_ID"
+            echo "Image ID (from registry, recovery): $IMAGE_ID"
+          else
+            IMAGE_ID="$BUILD_IMAGE_ID"
+            echo "Image ID (from build): $IMAGE_ID"
+          fi
+          if [ -z "$IMAGE_ID" ]; then
+            echo "::error::No authoritative Image ID available"
+            exit 1
+          fi
+          echo "image_id=${IMAGE_ID}" >> "$GITHUB_OUTPUT"
 
       # ── Verify published artifact via pull-by-digest ──
       # AUD-08: Pull by immutable digest (not mutable tag) and verify the
@@ -1540,6 +1582,7 @@ jobs:
     needs: [validate, build, publish, sbom]
     environment: release
     permissions:
+      actions: read
       contents: write
       attestations: read
     runs-on: ubuntu-latest
@@ -1613,7 +1656,7 @@ jobs:
           SHA: ${{ needs.validate.outputs.sha }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
           DIGEST: ${{ needs.publish.outputs.digest }}
-          EXPECTED_IMAGE_ID: ${{ needs.build.outputs.image_id }}
+          EXPECTED_IMAGE_ID: ${{ needs.publish.outputs.image_id }}
           ORCH_SHA: ${{ needs.publish.outputs.orch_sha }}
         run: |
           set -euo pipefail
@@ -1623,16 +1666,47 @@ jobs:
           gh release download "v${VERSION}" --dir finalize-assets
           bash orchestration/scripts/ci/validate-release-assets.sh --strict finalize-assets
 
-          # FIX-03: Cross-verify manifest using shared production function.
-          # AUD-R06: orch_sha comes from publish job output — for normal runs
-          # it equals current orchestration HEAD; for recovery it equals the
-          # original candidate's orchestration SHA.
+          # Cross-verify manifest using shared production function.
+          # AUD-R14: All identity values come from publish job outputs —
+          # for normal runs they equal current build values; for recovery
+          # they equal registry-confirmed original values.
           EXPECTED_IMAGE="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
           if ! cross_verify_manifest finalize-assets/release-manifest.json \
                "$SHA" "$VERSION" "$DIGEST" "$EXPECTED_IMAGE_ID" "$EXPECTED_IMAGE" \
                "$ORCH_SHA"; then
             echo "::error::Prerelease manifest cross-verification failed"
             exit 1
+          fi
+
+          # AUD-R09: Verify original run identity when run IDs differ (recovery)
+          MANIFEST_RUN_ID=$(jq -r '.workflow_run_id' finalize-assets/release-manifest.json)
+          MANIFEST_ATTEMPT=$(jq -r '.run_attempt' finalize-assets/release-manifest.json)
+          if [ "$MANIFEST_RUN_ID" != "$GITHUB_RUN_ID" ] || [ "$MANIFEST_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]; then
+            echo "::notice::Manifest from run $MANIFEST_RUN_ID attempt $MANIFEST_ATTEMPT (current: $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT)"
+            if ! ORIG_RUN=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${MANIFEST_RUN_ID}/attempts/${MANIFEST_ATTEMPT}" 2>/dev/null); then
+              echo "::error::Cannot verify original run $MANIFEST_RUN_ID attempt $MANIFEST_ATTEMPT via GitHub API"
+              exit 1
+            fi
+            API_HEAD_SHA=$(echo "$ORIG_RUN" | jq -r '.head_sha // empty')
+            API_WORKFLOW=$(echo "$ORIG_RUN" | jq -r '.path // empty')
+            API_RUN_ATTEMPT=$(echo "$ORIG_RUN" | jq -r '.run_attempt // empty')
+            # Verify head_sha matches manifest's orchestration_sha
+            if [ "$API_HEAD_SHA" != "$ORCH_SHA" ]; then
+              echo "::error::Original run head_sha ($API_HEAD_SHA) != orchestration_sha ($ORCH_SHA)"
+              exit 1
+            fi
+            # AUD-R12: Strip optional @ref suffix before comparison
+            API_WORKFLOW_BASE="${API_WORKFLOW%%@*}"
+            if [ "$API_WORKFLOW_BASE" != ".github/workflows/release.yml" ]; then
+              echo "::error::Original run is not a release workflow (path: $API_WORKFLOW)"
+              exit 1
+            fi
+            # Verify run attempt matches
+            if [ "$API_RUN_ATTEMPT" != "$MANIFEST_ATTEMPT" ]; then
+              echo "::error::API run_attempt ($API_RUN_ATTEMPT) != manifest run_attempt ($MANIFEST_ATTEMPT)"
+              exit 1
+            fi
+            echo "Original run $MANIFEST_RUN_ID attempt $MANIFEST_ATTEMPT verified via API (sha=$API_HEAD_SHA)"
           fi
           echo "Prerelease assets fully verified"
 
@@ -1678,6 +1752,7 @@ jobs:
     needs: [validate, build, publish, sbom]
     environment: stable-promotion
     permissions:
+      actions: read
       contents: write
       packages: write
       attestations: read
@@ -1760,7 +1835,7 @@ jobs:
           SHA: ${{ needs.validate.outputs.sha }}
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
           PUBLISH_DIGEST: ${{ needs.publish.outputs.digest }}
-          EXPECTED_IMAGE_ID: ${{ needs.build.outputs.image_id }}
+          EXPECTED_IMAGE_ID: ${{ needs.publish.outputs.image_id }}
           ORCH_SHA: ${{ needs.publish.outputs.orch_sha }}
         run: |
           # shellcheck disable=SC2153
@@ -1793,16 +1868,31 @@ jobs:
           if [ "$MANIFEST_RUN_ID" != "$GITHUB_RUN_ID" ] || [ "$MANIFEST_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]; then
             echo "::notice::Manifest from run $MANIFEST_RUN_ID attempt $MANIFEST_ATTEMPT (current: $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT)"
             # Verify original run via API — confirms it's a real release workflow run
-            if ! ORIG_RUN=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${MANIFEST_RUN_ID}" 2>/dev/null); then
-              echo "::error::Cannot verify original run $MANIFEST_RUN_ID via GitHub API"
+            # AUD-R12: Use attempts endpoint for exact attempt verification
+            if ! ORIG_RUN=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${MANIFEST_RUN_ID}/attempts/${MANIFEST_ATTEMPT}" 2>/dev/null); then
+              echo "::error::Cannot verify original run $MANIFEST_RUN_ID attempt $MANIFEST_ATTEMPT via GitHub API"
               exit 1
             fi
+            API_HEAD_SHA=$(echo "$ORIG_RUN" | jq -r '.head_sha // empty')
             API_WORKFLOW=$(echo "$ORIG_RUN" | jq -r '.path // empty')
-            if [ "$API_WORKFLOW" != ".github/workflows/release.yml" ]; then
+            API_RUN_ATTEMPT=$(echo "$ORIG_RUN" | jq -r '.run_attempt // empty')
+            # Verify head_sha matches manifest's orchestration_sha
+            if [ "$API_HEAD_SHA" != "$ORCH_SHA" ]; then
+              echo "::error::Original run head_sha ($API_HEAD_SHA) != orchestration_sha ($ORCH_SHA)"
+              exit 1
+            fi
+            # AUD-R12: Strip optional @ref suffix before comparison
+            API_WORKFLOW_BASE="${API_WORKFLOW%%@*}"
+            if [ "$API_WORKFLOW_BASE" != ".github/workflows/release.yml" ]; then
               echo "::error::Original run $MANIFEST_RUN_ID is not a release workflow run (path: $API_WORKFLOW)"
               exit 1
             fi
-            echo "Original run $MANIFEST_RUN_ID verified as release workflow via API"
+            # Verify run attempt matches
+            if [ "$API_RUN_ATTEMPT" != "$MANIFEST_ATTEMPT" ]; then
+              echo "::error::API run_attempt ($API_RUN_ATTEMPT) != manifest run_attempt ($MANIFEST_ATTEMPT)"
+              exit 1
+            fi
+            echo "Original run $MANIFEST_RUN_ID attempt $MANIFEST_ATTEMPT verified via API (sha=$API_HEAD_SHA)"
           fi
 
           echo "Release manifest fully verified: v${VERSION} from ${SHA}"
