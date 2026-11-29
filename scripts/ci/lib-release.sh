@@ -24,6 +24,8 @@
 #   classify_attestation_state     — classify attestation verification result
 #   classify_github_release_state  — classify GitHub Release API response
 #   verify_draft_assets            — verify existing draft assets match expected
+#   cross_verify_manifest          — cross-verify manifest against trusted context
+#   verify_original_run_identity   — verify original workflow run via GitHub API
 #   validate_release_manifest_fields — validate manifest field formats
 #
 
@@ -613,6 +615,91 @@ cross_verify_manifest() {
     fi
 
     [ "$errors" -eq 0 ]
+}
+
+# ── verify_original_run_identity ──
+#
+# Verify that a manifest's claimed workflow run exists and matches expected
+# identity via the GitHub Actions API (attempts endpoint).
+#
+# FINAL-03: This is the single production function for run identity
+# verification, used by recovery detection, finalize-prerelease, and
+# finalize-stable. Eliminates triple duplication of inline API calls.
+#
+# Checks performed:
+#   1. manifest has non-empty workflow_run_id and run_attempt
+#   2. GitHub API confirms the run/attempt exists
+#   3. API head_sha matches expected orchestration SHA
+#   4. API workflow path is release.yml (with @ref suffix stripping)
+#   5. API run_attempt matches manifest's run_attempt
+#
+# Usage: verify_original_run_identity MANIFEST_FILE EXPECTED_ORCH_SHA GITHUB_REPOSITORY
+#
+# Requires: gh CLI authenticated with actions:read permission.
+# Returns 0 if verified, 1 if any check fails.
+# Writes diagnostic output to stdout on failure, summary on success.
+#
+verify_original_run_identity() {
+    local manifest="$1"
+    local expected_orch_sha="$2"
+    local github_repository="$3"
+
+    if [ ! -f "$manifest" ]; then
+        echo "FAIL: manifest file not found: $manifest"
+        return 1
+    fi
+
+    if [ -z "$expected_orch_sha" ]; then
+        echo "FAIL: expected_orch_sha is required"
+        return 1
+    fi
+
+    if [ -z "$github_repository" ]; then
+        echo "FAIL: github_repository is required"
+        return 1
+    fi
+
+    local run_id attempt
+    run_id=$(jq -r '.workflow_run_id // empty' "$manifest")
+    attempt=$(jq -r '.run_attempt // empty' "$manifest")
+
+    if [ -z "$run_id" ] || [ -z "$attempt" ]; then
+        echo "FAIL: manifest missing workflow_run_id or run_attempt"
+        return 1
+    fi
+
+    local run_data
+    if ! run_data=$(gh api "repos/${github_repository}/actions/runs/${run_id}/attempts/${attempt}" 2>/dev/null); then
+        echo "FAIL: cannot verify run ${run_id} attempt ${attempt} via GitHub API"
+        return 1
+    fi
+
+    local api_head_sha api_workflow api_run_attempt
+    api_head_sha=$(echo "$run_data" | jq -r '.head_sha // empty')
+    api_workflow=$(echo "$run_data" | jq -r '.path // empty')
+    api_run_attempt=$(echo "$run_data" | jq -r '.run_attempt // empty')
+
+    # Verify head_sha matches expected orchestration SHA
+    if [ "$api_head_sha" != "$expected_orch_sha" ]; then
+        echo "FAIL: run head_sha ($api_head_sha) != expected orchestration_sha ($expected_orch_sha)"
+        return 1
+    fi
+
+    # AUD-R12: Strip optional @ref suffix before comparison
+    local api_workflow_base="${api_workflow%%@*}"
+    if [ "$api_workflow_base" != ".github/workflows/release.yml" ]; then
+        echo "FAIL: run workflow ($api_workflow) is not release.yml"
+        return 1
+    fi
+
+    # Verify exact run attempt
+    if [ "$api_run_attempt" != "$attempt" ]; then
+        echo "FAIL: API run_attempt ($api_run_attempt) != manifest run_attempt ($attempt)"
+        return 1
+    fi
+
+    echo "PASS: run ${run_id} attempt ${attempt} verified (sha=${api_head_sha})"
+    return 0
 }
 
 # ── validate_release_manifest_fields ──

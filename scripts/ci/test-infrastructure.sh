@@ -2770,6 +2770,128 @@ else
     fail "E2E SHA256SUMS: expected 4 entries, got $SUMS_LINE_COUNT"
 fi
 
+# ── verify_original_run_identity tests (FINAL-03) ──
+# Uses PATH-override mock gh to test the shared run identity verification function.
+echo ""
+echo "── verify_original_run_identity tests ──"
+
+VORI_DIR=$(mktemp -d "$TEST_BASE/vori-XXXXXX")
+VORI_MOCK_BIN=$(mktemp -d "$TEST_BASE/vori-mock-XXXXXX")
+
+# Create a valid manifest for testing
+cat > "$VORI_DIR/manifest.json" <<VMANIFEST
+{
+  "version": "1.0.0",
+  "source_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "orchestration_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "candidate_image_id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "registry_digest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "expected_digest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "registry_image": "ghcr.io/test/nyravio:1.0.0",
+  "workflow_run_id": "12345",
+  "run_attempt": "1"
+}
+VMANIFEST
+
+# Helper to create mock gh that returns specific API response
+create_mock_gh() {
+    local exit_code="$1"
+    local response="$2"
+    cat > "$VORI_MOCK_BIN/gh" <<GHMOCK
+#!/bin/bash
+echo '$response'
+exit $exit_code
+GHMOCK
+    chmod +x "$VORI_MOCK_BIN/gh"
+}
+
+# 11a. Valid run — matching head_sha, correct workflow, correct attempt
+create_mock_gh 0 '{"head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","path":".github/workflows/release.yml","run_attempt":"1"}'
+if PATH="$VORI_MOCK_BIN:$PATH" verify_original_run_identity "$VORI_DIR/manifest.json" \
+     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "test/repo" > /dev/null 2>&1; then
+    pass "verify_original_run_identity: valid run accepted"
+else
+    fail "verify_original_run_identity: valid run should be accepted"
+fi
+
+# 11b. Valid run with @ref suffix in workflow path
+create_mock_gh 0 '{"head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","path":".github/workflows/release.yml@refs/heads/main","run_attempt":"1"}'
+if PATH="$VORI_MOCK_BIN:$PATH" verify_original_run_identity "$VORI_DIR/manifest.json" \
+     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "test/repo" > /dev/null 2>&1; then
+    pass "verify_original_run_identity: workflow path with @ref suffix accepted"
+else
+    fail "verify_original_run_identity: workflow path with @ref suffix should be accepted"
+fi
+
+# 11c. Wrong head_sha → rejected
+create_mock_gh 0 '{"head_sha":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","path":".github/workflows/release.yml","run_attempt":"1"}'
+if PATH="$VORI_MOCK_BIN:$PATH" verify_original_run_identity "$VORI_DIR/manifest.json" \
+     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "test/repo" > /dev/null 2>&1; then
+    fail "verify_original_run_identity: wrong head_sha should be rejected"
+else
+    pass "verify_original_run_identity: wrong head_sha rejected"
+fi
+
+# 11d. Wrong workflow path → rejected
+create_mock_gh 0 '{"head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","path":".github/workflows/ci.yml","run_attempt":"1"}'
+if PATH="$VORI_MOCK_BIN:$PATH" verify_original_run_identity "$VORI_DIR/manifest.json" \
+     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "test/repo" > /dev/null 2>&1; then
+    fail "verify_original_run_identity: wrong workflow should be rejected"
+else
+    pass "verify_original_run_identity: wrong workflow path rejected"
+fi
+
+# 11e. Wrong run_attempt → rejected
+create_mock_gh 0 '{"head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","path":".github/workflows/release.yml","run_attempt":"2"}'
+if PATH="$VORI_MOCK_BIN:$PATH" verify_original_run_identity "$VORI_DIR/manifest.json" \
+     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "test/repo" > /dev/null 2>&1; then
+    fail "verify_original_run_identity: wrong attempt should be rejected"
+else
+    pass "verify_original_run_identity: wrong run_attempt rejected"
+fi
+
+# 11f. API failure (gh exits non-zero) → rejected
+create_mock_gh 1 ''
+if PATH="$VORI_MOCK_BIN:$PATH" verify_original_run_identity "$VORI_DIR/manifest.json" \
+     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "test/repo" > /dev/null 2>&1; then
+    fail "verify_original_run_identity: API failure should be rejected"
+else
+    pass "verify_original_run_identity: API failure rejected"
+fi
+
+# 11g. Missing manifest file → rejected
+if PATH="$VORI_MOCK_BIN:$PATH" verify_original_run_identity "$VORI_DIR/nonexistent.json" \
+     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "test/repo" > /dev/null 2>&1; then
+    fail "verify_original_run_identity: missing manifest should be rejected"
+else
+    pass "verify_original_run_identity: missing manifest rejected"
+fi
+
+# 11h. Empty expected_orch_sha → rejected
+create_mock_gh 0 '{"head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","path":".github/workflows/release.yml","run_attempt":"1"}'
+if PATH="$VORI_MOCK_BIN:$PATH" verify_original_run_identity "$VORI_DIR/manifest.json" \
+     "" "test/repo" > /dev/null 2>&1; then
+    fail "verify_original_run_identity: empty orch_sha should be rejected"
+else
+    pass "verify_original_run_identity: empty expected_orch_sha rejected"
+fi
+
+# 11i. Manifest missing run fields → rejected
+cat > "$VORI_DIR/manifest-no-run.json" <<VMANIFEST
+{
+  "version": "1.0.0",
+  "source_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "orchestration_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}
+VMANIFEST
+create_mock_gh 0 '{"head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","path":".github/workflows/release.yml","run_attempt":"1"}'
+if PATH="$VORI_MOCK_BIN:$PATH" verify_original_run_identity "$VORI_DIR/manifest-no-run.json" \
+     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "test/repo" > /dev/null 2>&1; then
+    fail "verify_original_run_identity: missing run fields should be rejected"
+else
+    pass "verify_original_run_identity: missing run fields rejected"
+fi
+
 echo ""
 
 # ══════════════════════════════════════════════════
