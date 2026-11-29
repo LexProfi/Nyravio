@@ -2497,6 +2497,24 @@ else
     fail "E2E cross-verify: valid manifest should pass cross_verify_manifest"
 fi
 
+# ── 10f3. cross_verify_manifest: correct orchestration_sha (7th arg) accepted ──
+if cross_verify_manifest "$E2E_XVER_DIR/manifest-valid.json" \
+    "$E2E_SHA" "$E2E_VERSION" "$E2E_DIGEST" "$E2E_IMAGE_ID" "$E2E_EXPECTED_IMAGE" \
+    "$E2E_ORCH_SHA" > /dev/null 2>&1; then
+    pass "E2E cross-verify: correct orchestration_sha accepted via 7th parameter"
+else
+    fail "E2E cross-verify: correct orchestration_sha should be accepted"
+fi
+
+# ── 10f4. cross_verify_manifest: wrong orchestration_sha (7th arg) rejected ──
+if cross_verify_manifest "$E2E_XVER_DIR/manifest-valid.json" \
+    "$E2E_SHA" "$E2E_VERSION" "$E2E_DIGEST" "$E2E_IMAGE_ID" "$E2E_EXPECTED_IMAGE" \
+    "0000000000000000000000000000000000000000" > /dev/null 2>&1; then
+    fail "E2E cross-verify: wrong orchestration_sha should be rejected"
+else
+    pass "E2E cross-verify: wrong orchestration_sha rejected via 7th parameter"
+fi
+
 # ── 10g. Recovery lifecycle: recovered manifest reused when SBOMs match ──
 # Simulates: existing draft has manifest+checksums, SBOMs rebuilt match originals
 E2E_RECOVERY_DIR=$(mktemp -d "$TEST_BASE/e2e-recovery-XXXXXX")

@@ -390,16 +390,19 @@ jobs:
           '
           echo "License compliance artifacts verified"
 
+      # AUD-R01: Save as uncompressed .tar — crane v0.20.2 tarball.ImageFromPath()
+      # reads tar directly without gzip decompression. upload-artifact already
+      # applies zstd compression internally, so double-compressing is wasteful.
       - name: Save image artifact
         run: |
           set -euo pipefail
-          docker save nyravio:verify | gzip > /tmp/nyravio-image.tar.gz
-          ls -lh /tmp/nyravio-image.tar.gz
+          docker save nyravio:verify -o /tmp/nyravio-image.tar
+          ls -lh /tmp/nyravio-image.tar
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-image
-          path: /tmp/nyravio-image.tar.gz
+          path: /tmp/nyravio-image.tar
           retention-days: 7
           if-no-files-found: error
 
@@ -435,7 +438,7 @@ jobs:
           EXPECTED_ID: ${{ needs.build.outputs.image_id }}
         run: |
           set -euo pipefail
-          docker load < /tmp/nyravio-image.tar.gz
+          docker load < /tmp/nyravio-image.tar
           LOADED_ID=$(docker inspect --format='{{.Id}}' nyravio:verify)
           if [ "$LOADED_ID" != "$EXPECTED_ID" ]; then
             echo "::error::Image identity mismatch: loaded=$LOADED_ID expected=$EXPECTED_ID"
@@ -585,7 +588,7 @@ jobs:
           tar xz -C /usr/local/bin syft < /tmp/syft.tar.gz
 
           # Load and verify image identity matches the tested artifact
-          docker load < /tmp/nyravio-image.tar.gz
+          docker load < /tmp/nyravio-image.tar
           LOADED_ID=$(docker inspect --format='{{.Id}}' nyravio:verify)
           if [ "$LOADED_ID" != "$EXPECTED_IMAGE_ID" ]; then
             echo "::error::SBOM image identity mismatch: loaded=$LOADED_ID expected=$EXPECTED_IMAGE_ID"
@@ -722,7 +725,7 @@ jobs:
           EXPECTED_ID: ${{ needs.build.outputs.image_id }}
         run: |
           set -euo pipefail
-          docker load < /tmp/nyravio-image.tar.gz
+          docker load < /tmp/nyravio-image.tar
           LOADED_ID=$(docker inspect --format='{{.Id}}' nyravio:verify)
           if [ "$LOADED_ID" != "$EXPECTED_ID" ]; then
             echo "::error::Image identity mismatch: loaded=$LOADED_ID expected=$EXPECTED_ID"
@@ -753,7 +756,7 @@ jobs:
         id: prepush_digest
         run: |
           set -euo pipefail
-          EXPECTED_DIGEST=$(crane digest --tarball /tmp/nyravio-image.tar.gz)
+          EXPECTED_DIGEST=$(crane digest --tarball /tmp/nyravio-image.tar)
           if [ -z "$EXPECTED_DIGEST" ]; then
             echo "::error::crane digest --tarball returned empty digest"
             exit 1
@@ -871,17 +874,33 @@ jobs:
               rm -f release-artifacts/SHA256SUMS.prepub
               rm -rf "$RECOVERY_DIR"
 
-              # FIX-05: Full structural validation of recovered manifest BEFORE
-              # any registry mutation. Verifies all mandatory fields including
-              # digest consistency (expected_digest == registry_digest).
+              # AUD-R03: Full preflight validation of recovered assets BEFORE
+              # any registry mutation. This runs the complete validation pipeline
+              # on the recovered manifest + current SBOMs (already checksum-verified).
               if ! validate_release_manifest_fields release-artifacts/release-manifest.json; then
                 echo "::error::Recovered manifest fails structural validation"
                 echo "::error::Cannot safely reuse — manual intervention required"
                 exit 1
               fi
 
+              # Verify recovered manifest version and registry_image match expectations
+              ORIG_VERSION=$(jq -r '.version' release-artifacts/release-manifest.json)
+              if [ "$ORIG_VERSION" != "$VERSION" ]; then
+                echo "::error::Recovered manifest version ($ORIG_VERSION) != expected ($VERSION)"
+                exit 1
+              fi
+              EXPECTED_IMAGE="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
+              ORIG_IMAGE=$(jq -r '.registry_image' release-artifacts/release-manifest.json)
+              if [ "$ORIG_IMAGE" != "$EXPECTED_IMAGE" ]; then
+                echo "::error::Recovered manifest registry_image ($ORIG_IMAGE) != expected ($EXPECTED_IMAGE)"
+                exit 1
+              fi
+
+              # Full asset validation (SBOMs already checksum-verified above)
+              bash orchestration/scripts/ci/validate-release-assets.sh --strict release-artifacts
+              echo "Recovery preflight: all assets validated before any registry mutation"
+
               echo "is_recovery=true" >> "$GITHUB_OUTPUT"
-              echo "Recovery validated: manifest structurally verified before any publication"
               ;;
 
             DRAFT_DIFFERENT_SHA)
@@ -1023,7 +1042,7 @@ jobs:
           set -euo pipefail
           FULL_REF="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
 
-          PUSH_REF=$(crane push /tmp/nyravio-image.tar.gz "$FULL_REF")
+          PUSH_REF=$(crane push /tmp/nyravio-image.tar "$FULL_REF")
           DIGEST="${PUSH_REF#*@}"
 
           if [ -z "$DIGEST" ]; then
@@ -1101,6 +1120,46 @@ jobs:
             exit 1
           fi
           echo "Published artifact verified: digest=$DIGEST, id=$PULLED_ID"
+
+      # ── AUD-R02: Independent versioned tag verification ──
+      # After push, independently read the versioned tag from registry via
+      # OCI Distribution API and verify it resolves to the expected digest.
+      # This confirms the tag actually points to our artifact, not just
+      # that some image with the right digest exists somewhere.
+      - name: Verify versioned tag points to expected digest
+        if: steps.immutability.outputs.already_published != 'true'
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
+          DIGEST: ${{ steps.resolve_digest.outputs.digest }}
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          source orchestration/scripts/ci/lib-registry.sh
+
+          FULL_REF="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
+          TAG_STATUS=$(check_tag_via_api "$FULL_REF")
+
+          case "$TAG_STATUS" in
+            EXISTS:*)
+              VERIFIED_DIGEST="${TAG_STATUS#EXISTS:}"
+              if [ "$VERIFIED_DIGEST" != "$DIGEST" ]; then
+                echo "::error::Versioned tag $FULL_REF resolves to $VERIFIED_DIGEST but expected $DIGEST"
+                echo "::error::Tag may have been overwritten between push and verification"
+                exit 1
+              fi
+              echo "Versioned tag verified: $FULL_REF → $VERIFIED_DIGEST"
+              ;;
+            NOT_FOUND)
+              echo "::error::Versioned tag $FULL_REF not found after push — registry propagation failure"
+              exit 1
+              ;;
+            *)
+              echo "::error::Versioned tag verification failed: $TAG_STATUS"
+              exit 1
+              ;;
+          esac
 
       # ── Provenance attestation ──
       # FIX-03: Check/attest using immutable digest reference, NOT mutable tag.
@@ -1466,8 +1525,10 @@ jobs:
 
           # FIX-03: Cross-verify manifest using shared production function
           EXPECTED_IMAGE="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
+          ORCH_SHA=$(git -C orchestration rev-parse HEAD)
           if ! cross_verify_manifest finalize-assets/release-manifest.json \
-               "$SHA" "$VERSION" "$DIGEST" "$EXPECTED_IMAGE_ID" "$EXPECTED_IMAGE"; then
+               "$SHA" "$VERSION" "$DIGEST" "$EXPECTED_IMAGE_ID" "$EXPECTED_IMAGE" \
+               "$ORCH_SHA"; then
             echo "::error::Prerelease manifest cross-verification failed"
             exit 1
           fi
@@ -1612,8 +1673,10 @@ jobs:
 
           # FIX-03: Cross-verify ALL manifest fields using shared production function
           EXPECTED_IMAGE="${REGISTRY}/${IMAGE_NAME}:${VERSION}"
+          ORCH_SHA=$(git -C orchestration rev-parse HEAD)
           if ! cross_verify_manifest finalize-assets/release-manifest.json \
-               "$SHA" "$VERSION" "$PUBLISH_DIGEST" "$EXPECTED_IMAGE_ID" "$EXPECTED_IMAGE"; then
+               "$SHA" "$VERSION" "$PUBLISH_DIGEST" "$EXPECTED_IMAGE_ID" "$EXPECTED_IMAGE" \
+               "$ORCH_SHA"; then
             echo "::error::Stable release manifest cross-verification failed"
             exit 1
           fi
