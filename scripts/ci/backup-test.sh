@@ -46,9 +46,11 @@ source "$SCRIPT_DIR/lib-test-helpers.sh"
 # Isolate from caller's environment before creating any resources.
 isolate_test_environment "$REPO_ROOT"
 
-# Resolve candidate image identity once — all operations use this value.
-# This prevents implicit switching between mutable tags if NYRAVIO_IMAGE changes.
+# Resolve candidate image identity once and export it. All Compose operations —
+# including 'docker compose run' helpers — inherit this value, preventing any
+# auxiliary container from silently using the compose.yaml default (nyravio:local).
 CANDIDATE_IMAGE="${NYRAVIO_IMAGE:-nyravio:verify}"
+export NYRAVIO_IMAGE="$CANDIDATE_IMAGE"
 
 # Isolated environments: source and restore are separate compose projects
 SOURCE_PROJECT="nyravio-backup-src-$$"
@@ -137,6 +139,28 @@ ENVEOF
 
 SOURCE_URL="http://127.0.0.1:${SOURCE_PORT}"
 RESTORE_URL="http://127.0.0.1:${RESTORE_PORT}"
+
+# ── Prerequisite: verify all required images exist locally ──
+# --pull never requires images to be pre-pulled or built. Resolve image names
+# from compose config (not hardcoded) and verify each is available.
+REQUIRED_IMAGES=$(docker compose -p "$SOURCE_PROJECT" --env-file "$TEST_ENV_DIR/source.env" \
+    config --images 2>/dev/null) || {
+    echo "FAIL: Could not resolve compose image list"
+    exit 1
+}
+MISSING_IMAGES=""
+while IFS= read -r img; do
+    [ -z "$img" ] && continue
+    if ! docker image inspect "$img" > /dev/null 2>&1; then
+        MISSING_IMAGES="${MISSING_IMAGES}  - $img"$'\n'
+    fi
+done <<< "$REQUIRED_IMAGES"
+if [ -n "$MISSING_IMAGES" ]; then
+    echo "FAIL: Required images not found locally (--pull never requires pre-pulled images):"
+    echo "$MISSING_IMAGES"
+    exit 1
+fi
+echo "All compose images verified locally: $(echo "$REQUIRED_IMAGES" | tr '\n' ' ')"
 
 # ── Phase 1: Start source instance ──
 echo "Phase 1: Starting source instance (port $SOURCE_PORT)..."
@@ -433,7 +457,7 @@ fi
 
 # Plant stale files (normal + hidden + nested) to verify cleanup removes all
 docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
-    run --rm --no-deps --user root --entrypoint sh nyravio -c \
+    run --rm --no-build --pull never --no-deps --user root --entrypoint sh nyravio -c \
     "echo stale > /app/data/uploads/stale-file.txt && \
      echo hidden > /app/data/uploads/.hidden-stale && \
      mkdir -p /app/data/uploads/.hidden-dir && \
@@ -442,12 +466,12 @@ echo "Stale files planted (normal + hidden + nested directory)"
 
 # Remove all stale files including hidden ones (BusyBox-compatible)
 docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
-    run --rm --no-deps --user root --entrypoint sh nyravio -c \
+    run --rm --no-build --pull never --no-deps --user root --entrypoint sh nyravio -c \
     "find /app/data/uploads -mindepth 1 -maxdepth 1 -exec rm -rf {} +"
 
 # Verify cleanup removed all stale files (fail-closed)
 STALE_COUNT=$(docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
-    run --rm --no-deps --user root --entrypoint sh nyravio -c \
+    run --rm --no-build --pull never --no-deps --user root --entrypoint sh nyravio -c \
     "find /app/data/uploads -mindepth 1 | wc -l")
 STALE_COUNT=$(echo "$STALE_COUNT" | tr -d '[:space:]')
 if [ "$STALE_COUNT" != "0" ]; then
@@ -459,7 +483,7 @@ echo "Stale file cleanup verified: all files including hidden ones removed"
 docker cp "$TEST_ENV_DIR/uploads-backup/." "$RESTORE_APP:/app/data/uploads/"
 # Fix ownership: docker cp creates files as root; app runs as nyravio.
 docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
-    run --rm --no-deps --user root --entrypoint sh nyravio -c \
+    run --rm --no-build --pull never --no-deps --user root --entrypoint sh nyravio -c \
     "chown -R nyravio:nyravio /app/data/uploads"
 echo "Uploads volume restored (ownership fixed)"
 
@@ -585,15 +609,25 @@ docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
     stop nyravio
 require_container_stopped "$RESTORE_APP" "restore application"
 
-# Attempt restore with corrupt dump — MUST fail
+# Attempt restore with corrupt dump — MUST fail with a SQL syntax error.
+# Capture stderr to verify the diagnostic is a genuine SQL parse failure,
+# not an unrelated connection error or permission denial.
+CORRUPT_STDERR="$TEST_ENV_DIR/corrupt-restore-stderr.txt"
 if docker exec -i "$RESTORE_DB" psql -X --single-transaction -v ON_ERROR_STOP=1 \
     -U "$DB_USER" -d "$DB_NAME" \
     -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" \
-    -f - < "$CORRUPT_FILE" > /dev/null 2>&1; then
+    -f - < "$CORRUPT_FILE" > /dev/null 2>"$CORRUPT_STDERR"; then
     echo "FAIL: Corrupt restore should have failed but succeeded"
     exit 1
 fi
-echo "Corrupt restore correctly rejected"
+# Verify the failure is a SQL syntax error (not a connectivity/auth issue)
+if ! grep -qi "syntax error" "$CORRUPT_STDERR"; then
+    echo "FAIL: Corrupt restore failed but not with expected SQL syntax error"
+    echo "  Captured stderr:"
+    cat "$CORRUPT_STDERR"
+    exit 1
+fi
+echo "Corrupt restore correctly rejected (SQL syntax error confirmed)"
 
 # Verify original data is preserved (single-transaction rollback)
 POST_CORRUPT_TABLE_COUNT=$(docker exec "$RESTORE_DB" psql -X -U "$DB_USER" -d "$DB_NAME" -tAc \
