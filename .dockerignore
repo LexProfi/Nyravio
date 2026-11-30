@@ -52,6 +52,12 @@ frontend/playwright-report
 # Generated SBOMs
 sbom-*.cdx.json
 
+# Backup artifacts
+backup.sql
+backup-metadata.json
+uploads-backup
+nyravio-backup-*
+
 # Ephemeral
 *.log
 *.pid

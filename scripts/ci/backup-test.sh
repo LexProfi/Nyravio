@@ -457,7 +457,7 @@ fi
 
 # Plant stale files (normal + hidden + nested) to verify cleanup removes all
 docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
-    run --rm --no-build --pull never --no-deps --user root --entrypoint sh nyravio -c \
+    run --rm --pull never --no-deps --user root --entrypoint sh nyravio -c \
     "echo stale > /app/data/uploads/stale-file.txt && \
      echo hidden > /app/data/uploads/.hidden-stale && \
      mkdir -p /app/data/uploads/.hidden-dir && \
@@ -466,12 +466,12 @@ echo "Stale files planted (normal + hidden + nested directory)"
 
 # Remove all stale files including hidden ones (BusyBox-compatible)
 docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
-    run --rm --no-build --pull never --no-deps --user root --entrypoint sh nyravio -c \
+    run --rm --pull never --no-deps --user root --entrypoint sh nyravio -c \
     "find /app/data/uploads -mindepth 1 -maxdepth 1 -exec rm -rf {} +"
 
 # Verify cleanup removed all stale files (fail-closed)
 STALE_COUNT=$(docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
-    run --rm --no-build --pull never --no-deps --user root --entrypoint sh nyravio -c \
+    run --rm --pull never --no-deps --user root --entrypoint sh nyravio -c \
     "find /app/data/uploads -mindepth 1 | wc -l")
 STALE_COUNT=$(echo "$STALE_COUNT" | tr -d '[:space:]')
 if [ "$STALE_COUNT" != "0" ]; then
@@ -483,7 +483,7 @@ echo "Stale file cleanup verified: all files including hidden ones removed"
 docker cp "$TEST_ENV_DIR/uploads-backup/." "$RESTORE_APP:/app/data/uploads/"
 # Fix ownership: docker cp creates files as root; app runs as nyravio.
 docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
-    run --rm --no-build --pull never --no-deps --user root --entrypoint sh nyravio -c \
+    run --rm --pull never --no-deps --user root --entrypoint sh nyravio -c \
     "chown -R nyravio:nyravio /app/data/uploads"
 echo "Uploads volume restored (ownership fixed)"
 

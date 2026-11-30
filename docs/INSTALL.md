@@ -121,14 +121,12 @@ Flyway database migrations run automatically on application startup. The applica
 
 ## Backup & Recovery
 
-A backup consists of **three artifacts** that must be kept together:
+A complete backup consists of four artifacts stored together in a dedicated directory:
 
 1. **Database dump** (`backup.sql`) — full PostgreSQL schema and data
-2. **Uploads directory** (`uploads-backup/`) — user-uploaded files
-3. **Environment file** (`.env.backup`) — contains `NYRAVIO_ADMIN_ENCRYPTION_KEY` and other secrets required for decrypting credentials stored in the database
-
-A **metadata file** (`backup-metadata.json`) is generated alongside the dump to record
-checksums and version information. It contains no plaintext secrets.
+2. **Uploads directory** (`uploads/`) — user-uploaded files
+3. **Environment file** (`env.backup`) — contains `NYRAVIO_ADMIN_ENCRYPTION_KEY` and other secrets required for decrypting credentials stored in the database
+4. **Metadata file** (`backup-metadata.json`) — checksums, image identity and version information (no plaintext secrets)
 
 > **Critical**: Without the original `NYRAVIO_ADMIN_ENCRYPTION_KEY`, encrypted
 > credentials in the database (LLM provider keys, tool server credentials,
@@ -137,11 +135,21 @@ checksums and version information. It contains no plaintext secrets.
 
 ### Create a backup
 
+Each backup is written to a timestamped directory outside the project tree to
+avoid accidental inclusion in Git or Docker build context. The directory is
+created with restricted permissions (`umask 077`).
+
 ```bash
 set -euo pipefail
+umask 077
+
+# ── Configuration ──
+BACKUP_ROOT="${NYRAVIO_BACKUP_DIR:-$HOME/nyravio-backups}"
+BACKUP_DIR="$BACKUP_ROOT/nyravio-backup-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$BACKUP_DIR"
 
 # 1. Save your .env file FIRST (contains encryption keys)
-cp .env .env.backup
+cp .env "$BACKUP_DIR/env.backup"
 
 # 2. Stop the application for a consistent snapshot (database keeps running)
 docker compose stop nyravio
@@ -153,135 +161,175 @@ if [ -z "$DB_CONTAINER" ]; then
 fi
 
 # 4. Full database dump
-docker exec "$DB_CONTAINER" pg_dump -U nyravio -d nyravio --clean --if-exists > backup.sql
+docker exec "$DB_CONTAINER" pg_dump -U nyravio -d nyravio \
+    --clean --if-exists > "$BACKUP_DIR/backup.sql"
 
 # 5. Verify the dump is not empty
-DUMP_SIZE=$(wc -c < backup.sql)
+DUMP_SIZE=$(wc -c < "$BACKUP_DIR/backup.sql")
 if [ "$DUMP_SIZE" -lt 100 ]; then
   echo "Error: backup file suspiciously small ($DUMP_SIZE bytes)"; exit 1
 fi
 
 # 6. Backup uploads volume
-docker compose cp nyravio:/app/data/uploads ./uploads-backup/
+docker compose cp nyravio:/app/data/uploads "$BACKUP_DIR/uploads"
 
-# 7. Generate backup metadata with checksums (no secrets)
-DUMP_SHA256=$(sha256sum backup.sql | awk '{print $1}')
+# 7. Generate uploads checksum manifest
+(cd "$BACKUP_DIR" && find uploads -type f -exec sha256sum {} + > uploads-checksums.sha256)
+UPLOADS_COUNT=$(wc -l < "$BACKUP_DIR/uploads-checksums.sha256")
+
+# 8. Capture image identity and generate metadata (no secrets)
+DUMP_SHA256=$(sha256sum "$BACKUP_DIR/backup.sql" | awk '{print $1}')
+APP_IMAGE=$(docker compose config --images 2>/dev/null | grep nyravio | head -1)
+IMAGE_ID=$(docker image inspect --format='{{.Id}}' "$APP_IMAGE" 2>/dev/null || echo "unknown")
 PG_VERSION=$(docker exec "$DB_CONTAINER" psql -X -U nyravio -d nyravio -tAc \
     "SHOW server_version;")
-cat > backup-metadata.json <<EOF
+cat > "$BACKUP_DIR/backup-metadata.json" <<EOF
 {
   "timestamp": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+  "nyravio_image": "$APP_IMAGE",
+  "image_id": "$IMAGE_ID",
   "pg_version": "$PG_VERSION",
   "dump_sha256": "$DUMP_SHA256",
-  "dump_size_bytes": $DUMP_SIZE
+  "dump_size_bytes": $DUMP_SIZE,
+  "uploads_file_count": $UPLOADS_COUNT
 }
 EOF
-echo "Backup metadata: sha256=${DUMP_SHA256:0:16}... pg=$PG_VERSION size=$DUMP_SIZE"
 
-# 8. Restart the application
+echo "Backup complete: $BACKUP_DIR"
+echo "  SQL dump: $DUMP_SIZE bytes, sha256=${DUMP_SHA256:0:16}..."
+echo "  Uploads:  $UPLOADS_COUNT files"
+echo "  Image:    $APP_IMAGE ($IMAGE_ID)"
+
+# 9. Restart the application
 docker compose start nyravio
 ```
 
-Your backup directory should contain:
+Your backup directory will contain:
 
 ```
-backup.sql              # Database dump
-backup-metadata.json    # Checksums and version info (no secrets)
-uploads-backup/         # User-uploaded files
-.env.backup             # Environment with encryption keys (KEEP SECURE)
+nyravio-backup-20261130-143000/
+  backup.sql              # Database dump
+  backup-metadata.json    # Checksums, image ID, versions (no secrets)
+  uploads-checksums.sha256 # Per-file SHA-256 of uploaded files
+  uploads/                # User-uploaded files
+  env.backup              # Environment with encryption keys (KEEP SECURE)
 ```
 
 ### Restore from backup
 
-> **Prerequisites**: You need all four artifacts from the backup: `backup.sql`,
-> `backup-metadata.json`, `uploads-backup/`, and the **original `.env.backup`**
-> file that was in use when the backup was created.
+> **Prerequisites**: You need the complete backup directory with all five files.
+> The `.env` file from the backup (`env.backup`) must contain the original
+> `NYRAVIO_ADMIN_ENCRYPTION_KEY`.
 
-> **Atomicity boundary**: The database restore (step 6) is atomic — if any SQL
+> **Atomicity boundary**: The database restore (step 7) is atomic — if any SQL
 > statement fails, `--single-transaction` rolls back the entire operation and
-> the existing database is preserved. However, the uploads restore (step 8) is
-> a file-system copy and is **not** atomic. If the script fails between steps 7
-> and 9, the uploads directory may be in an inconsistent state. In that case,
-> re-run from step 7 (clear and re-copy uploads) before starting the application.
+> the existing database is preserved. However, the uploads restore (step 9) is
+> a file-system copy and is **not** atomic. If the script fails between steps 8
+> and 10, the uploads directory may be in an inconsistent state. In that case,
+> re-run from step 8 (clear and re-copy uploads) before starting the application.
 > **Do not start the application after a partial restore.**
 
 ```bash
 set -euo pipefail
 
+# ── Point BACKUP_DIR at your backup ──
+BACKUP_DIR="/path/to/nyravio-backup-YYYYMMDD-HHMMSS"
+
 # 1. Preflight: verify all backup artifacts exist BEFORE any changes
-for f in backup.sql backup-metadata.json .env.backup; do
-  if [ ! -f "$f" ]; then
-    echo "Error: required backup artifact missing: $f"; exit 1
+for f in backup.sql backup-metadata.json env.backup uploads-checksums.sha256; do
+  if [ ! -f "$BACKUP_DIR/$f" ]; then
+    echo "Error: required backup artifact missing: $BACKUP_DIR/$f"; exit 1
   fi
 done
-if [ ! -d "uploads-backup" ]; then
-  echo "Error: uploads-backup directory missing"; exit 1
+if [ ! -d "$BACKUP_DIR/uploads" ]; then
+  echo "Error: uploads directory missing in backup"; exit 1
 fi
 
-# 2. Verify backup integrity from metadata checksums
-EXPECTED_SHA=$(jq -r '.dump_sha256' backup-metadata.json)
-ACTUAL_SHA=$(sha256sum backup.sql | awk '{print $1}')
+# 2. Verify database dump integrity
+EXPECTED_SHA=$(jq -r '.dump_sha256' "$BACKUP_DIR/backup-metadata.json")
+ACTUAL_SHA=$(sha256sum "$BACKUP_DIR/backup.sql" | awk '{print $1}')
 if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
   echo "Error: backup.sql checksum mismatch"
   echo "  Expected: $EXPECTED_SHA"
   echo "  Actual:   $ACTUAL_SHA"
   exit 1
 fi
-echo "Backup integrity verified: checksum matches metadata"
 
-# 3. Restore the .env file (now safe — preflight passed)
-cp .env.backup .env
+# 3. Verify uploads integrity
+(cd "$BACKUP_DIR" && sha256sum -c uploads-checksums.sha256 > /dev/null)
+echo "Backup integrity verified: SQL dump and uploads checksums match"
 
-# 4. Stop the application (keep database running)
+# 4. Restore the .env file (now safe — preflight passed)
+cp "$BACKUP_DIR/env.backup" .env
+
+# 5. Determine the correct application image.
+#    Use the image recorded in metadata, or override with NYRAVIO_IMAGE.
+#    For prebuilt images:
+#      export NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:VERSION
+#    For source builds at the matching Git tag:
+#      git checkout vVERSION
+if [ -z "${NYRAVIO_IMAGE:-}" ]; then
+  NYRAVIO_IMAGE=$(jq -r '.nyravio_image // empty' "$BACKUP_DIR/backup-metadata.json")
+fi
+if [ -n "$NYRAVIO_IMAGE" ]; then
+  export NYRAVIO_IMAGE
+  echo "Using application image: $NYRAVIO_IMAGE"
+fi
+
+# 6. Stop the application (keep database running)
 docker compose stop nyravio
 
-# 5. Find the database container
+# 7. Restore database (atomic — rolls back completely on any error).
+#    -X skips .psqlrc to prevent user customization from interfering.
+#    --single-transaction wraps schema reset and dump load in one transaction:
+#    if any statement fails, the original schema is preserved by ROLLBACK.
 DB_CONTAINER=$(docker compose ps -q db)
 if [ -z "$DB_CONTAINER" ]; then
   echo "Error: database container not found"; exit 1
 fi
-
-# 6. Restore database (atomic — rolls back completely on any error).
-#    -X skips .psqlrc to prevent user customization from interfering.
-#    -c resets the schema; -f reads the dump from stdin.
-#    --single-transaction wraps both in one transaction:
-#    if any statement fails, the original schema is preserved by ROLLBACK.
 docker exec -i "$DB_CONTAINER" psql -X --single-transaction -v ON_ERROR_STOP=1 \
     -U nyravio -d nyravio \
     -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" \
-    -f - < backup.sql
+    -f - < "$BACKUP_DIR/backup.sql"
 
-# 7. Create the application container WITHOUT starting it.
-#    Use the same image version that was running when the backup was created.
-#    For prebuilt images, set NYRAVIO_IMAGE to the exact version:
-#      NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:VERSION docker compose create --no-build nyravio
-#    For source builds at the matching Git tag:
-#      git checkout vVERSION
-docker compose create --build nyravio
+# 8. Recreate the application container WITHOUT starting it
+docker compose create --no-build nyravio 2>/dev/null \
+    || docker compose create --build nyravio
 
-# 8. Restore uploads BEFORE starting the application.
+# 9. Restore uploads BEFORE starting the application.
 #    Clear stale files including hidden ones, copy backup, and fix ownership
 #    (docker cp creates files as root; the app runs as user nyravio).
-docker compose run --rm --no-deps --user root --entrypoint sh nyravio -c \
+docker compose run --rm --pull never --no-deps --user root --entrypoint sh nyravio -c \
     "find /app/data/uploads -mindepth 1 -maxdepth 1 -exec rm -rf {} +"
 APP_CONTAINER=$(docker compose ps -q -a nyravio)
 if [ -z "$APP_CONTAINER" ]; then
   echo "Error: nyravio container not found"; exit 1
 fi
-docker cp ./uploads-backup/. "$APP_CONTAINER:/app/data/uploads/"
-docker compose run --rm --no-deps --user root --entrypoint sh nyravio -c \
+docker cp "$BACKUP_DIR/uploads/." "$APP_CONTAINER:/app/data/uploads/"
+docker compose run --rm --pull never --no-deps --user root --entrypoint sh nyravio -c \
     "chown -R nyravio:nyravio /app/data/uploads"
 
-# 9. Start the application and verify
+# 10. Start the application and wait for readiness
 docker compose start nyravio
-curl -f http://localhost:8080/health/ready
-echo "Restore complete — application healthy"
+echo "Waiting for application readiness..."
+TIMEOUT=120; ELAPSED=0
+while [ "$ELAPSED" -lt "$TIMEOUT" ]; do
+  if curl -sf http://localhost:8080/health/ready > /dev/null 2>&1; then
+    echo "Restore complete — application healthy (${ELAPSED}s)"
+    exit 0
+  fi
+  sleep 2; ELAPSED=$((ELAPSED + 2))
+done
+echo "Error: application did not become ready within ${TIMEOUT}s"
+echo "Check logs: docker compose logs nyravio"
+exit 1
 ```
 
 > **Important**: The application image version must match the database schema.
 > Running a newer application version against a restored older database may
 > apply forward-only Flyway migrations that cannot be reversed. Running an
-> older version against a newer schema will fail on startup.
+> older version against a newer schema will fail on startup. The backup metadata
+> records the original image — use it to ensure version alignment.
 
 ### Automated backup validation
 
@@ -303,69 +351,20 @@ credential decryption and wrong-key rejection.
 Rollback requires a **pre-upgrade database backup**. There is no automatic
 rollback mechanism — Flyway migrations are forward-only.
 
-### Rollback procedure
-
-The rollback procedure follows the same restore steps above, targeting the
-pre-upgrade backup. The key difference is using the **previous** application
-image version.
+To roll back, follow the [Restore from backup](#restore-from-backup) procedure
+above, pointing `BACKUP_DIR` at the **pre-upgrade** backup directory. Set
+`NYRAVIO_IMAGE` to the previous application version:
 
 ```bash
-set -euo pipefail
+# For prebuilt images:
+export NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:PREVIOUS_VERSION
 
-# 1. Preflight: verify all pre-upgrade backup artifacts exist
-for f in backup.sql backup-metadata.json .env.backup; do
-  if [ ! -f "$f" ]; then
-    echo "Error: required backup artifact missing: $f"; exit 1
-  fi
-done
-if [ ! -d "uploads-backup" ]; then
-  echo "Error: uploads-backup directory missing"; exit 1
-fi
+# For source builds:
+git checkout vPREVIOUS_VERSION
 
-# 2. Verify backup integrity from metadata checksums
-EXPECTED_SHA=$(jq -r '.dump_sha256' backup-metadata.json)
-ACTUAL_SHA=$(sha256sum backup.sql | awk '{print $1}')
-if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-  echo "Error: backup.sql checksum mismatch"; exit 1
-fi
-
-# 3. Stop the application (keep database running)
-docker compose stop nyravio
-
-# 4. Restore the pre-upgrade .env (after stopping, before schema changes)
-cp .env.backup .env
-
-# 5. Restore pre-upgrade database (atomic — rolls back on any error)
-DB_CONTAINER=$(docker compose ps -q db)
-if [ -z "$DB_CONTAINER" ]; then
-  echo "Error: database container not found"; exit 1
-fi
-docker exec -i "$DB_CONTAINER" psql -X --single-transaction -v ON_ERROR_STOP=1 \
-    -U nyravio -d nyravio \
-    -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" \
-    -f - < backup.sql
-
-# 6. Create the PREVIOUS application container WITHOUT starting it
-#    For prebuilt images:
-NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:PREVIOUS_VERSION docker compose create --no-build nyravio
-#    For source builds, check out the previous tag first:
-#    git checkout vPREVIOUS_VERSION && docker compose create --build nyravio
-
-# 7. Restore uploads BEFORE starting the application
-docker compose run --rm --no-deps --user root --entrypoint sh nyravio -c \
-    "find /app/data/uploads -mindepth 1 -maxdepth 1 -exec rm -rf {} +"
-APP_CONTAINER=$(docker compose ps -q -a nyravio)
-if [ -z "$APP_CONTAINER" ]; then
-  echo "Error: nyravio container not found"; exit 1
-fi
-docker cp ./uploads-backup/. "$APP_CONTAINER:/app/data/uploads/"
-docker compose run --rm --no-deps --user root --entrypoint sh nyravio -c \
-    "chown -R nyravio:nyravio /app/data/uploads"
-
-# 8. Start the application and verify
-docker compose start nyravio
-curl -f http://localhost:8080/health/ready
-echo "Rollback complete — application healthy"
+# Then follow the restore procedure
+BACKUP_DIR=/path/to/pre-upgrade-backup
+# ... (steps 1-10 from "Restore from backup" above)
 ```
 
 ### Limitations
@@ -383,7 +382,7 @@ echo "Rollback complete — application healthy"
 - **MCP master keys** (`NYRAVIO_MCP_MASTER_KEYS`) must also be preserved if MCP
   connection credentials are stored.
 - **Uploads restore is not atomic.** If a failure occurs during the uploads copy
-  (steps 7-8 in restore), re-run those steps before starting the application.
+  (steps 8-9 in restore), re-run those steps before starting the application.
   Do not start the application after a partial restore.
 
 ## Verification

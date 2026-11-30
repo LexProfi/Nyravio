@@ -38,6 +38,12 @@ sbom-*.cdx.json
 # Local embedded database (dev/test)
 backend/data/
 
+# Backup artifacts (created by INSTALL.md procedures)
+backup.sql
+backup-metadata.json
+uploads-backup/
+nyravio-backup-*/
+
 # Diagnostics and ephemeral artifacts
 *.log
 *.pid
