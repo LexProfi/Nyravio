@@ -66,12 +66,15 @@ else
 fi
 
 echo "Flyway migrations..."
-docker compose logs nyravio 2>&1 \
-    | grep -qE "Successfully applied|Successfully validated|No migration necessary" || {
+# Capture logs into a variable first to avoid SIGPIPE from grep -q
+# closing the pipe early (causes exit 141 under pipefail).
+FLYWAY_LOGS=$(docker compose logs nyravio 2>&1) || true
+if echo "$FLYWAY_LOGS" | grep -qE "Successfully applied|Successfully validated|No migration necessary"; then
+    pass "Flyway migrations confirmed"
+else
     fail "Flyway migration not confirmed in logs"
-    docker compose logs nyravio 2>&1 | grep -i flyway | tail -5
-}
-pass "Flyway migrations confirmed"
+    echo "$FLYWAY_LOGS" | grep -i flyway | tail -5
+fi
 
 # ═══════════════════════════════════════════════════════════════
 # Phase 2: Auth gate and setup status

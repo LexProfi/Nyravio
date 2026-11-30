@@ -36,7 +36,7 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
-          cache-read-only: true
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
       - name: Build and test
         working-directory: backend
         run: ./gradlew clean build --no-daemon
@@ -116,7 +116,7 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
-          cache-read-only: true
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
       - name: Initialize pgvector
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
@@ -142,7 +142,7 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
-          cache-read-only: true
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
       - name: Generate backend SBOM
         working-directory: backend
         run: ./gradlew cyclonedxBom --no-daemon
