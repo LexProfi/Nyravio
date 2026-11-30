@@ -66,7 +66,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-      start_period: 180s
+      start_period: 180s  # Tika JVM needs ~2 min on constrained CI runners
     deploy:
       resources:
         limits:
