@@ -2132,11 +2132,12 @@ echo "── isolate_test_environment tests ──"
 
 source "$SCRIPT_DIR/lib-test-helpers.sh"
 
-# Verify that isolate_test_environment clears inherited product variables.
+# Verify that isolate_test_environment clears inherited config variables
+# but preserves test parameters (NYRAVIO_IMAGE) and infrastructure (PATH, HOME).
 export NYRAVIO_SIGNING_SECRET="leak" POSTGRES_PASSWORD="leak" COMPOSE_FILE="/wrong" \
        NYRAVIO_ADMIN_ENCRYPTION_KEY="leak" NYRAVIO_SETUP_TOKEN="leak" NYRAVIO_PORT="9999" \
        POSTGRES_DB="wrong" POSTGRES_USER="wrong" JAVA_TOOL_OPTIONS="-Xbad" \
-       NYRAVIO_IMAGE="wrong:tag" COMPOSE_PROFILES="wrong"
+       NYRAVIO_IMAGE="candidate:test" COMPOSE_PROFILES="wrong"
 isolate_test_environment "$REPO_ROOT"
 ISOLATION_OK=true
 [ "$COMPOSE_FILE" = "$REPO_ROOT/compose.yaml" ] || ISOLATION_OK=false
@@ -2148,16 +2149,18 @@ ISOLATION_OK=true
 [ -z "${POSTGRES_DB:-}" ] || ISOLATION_OK=false
 [ -z "${POSTGRES_USER:-}" ] || ISOLATION_OK=false
 [ -z "${JAVA_TOOL_OPTIONS:-}" ] || ISOLATION_OK=false
-[ -z "${NYRAVIO_IMAGE:-}" ] || ISOLATION_OK=false
 [ -z "${COMPOSE_PROFILES:-}" ] || ISOLATION_OK=false
+# NYRAVIO_IMAGE is a test parameter — must be preserved, not cleared
+[ "${NYRAVIO_IMAGE:-}" = "candidate:test" ] || ISOLATION_OK=false
 # Infrastructure vars must survive
 [ -n "${PATH:-}" ] || ISOLATION_OK=false
 [ -n "${HOME:-}" ] || ISOLATION_OK=false
 if [ "$ISOLATION_OK" = "true" ]; then
-    pass "isolate_test_environment: product vars cleared, infrastructure preserved"
+    pass "isolate_test_environment: config cleared, test params and infrastructure preserved"
 else
-    fail "isolate_test_environment: isolation incomplete"
+    fail "isolate_test_environment: isolation incorrect"
 fi
+unset NYRAVIO_IMAGE
 
 # ── require_container_stopped tests ──
 echo ""

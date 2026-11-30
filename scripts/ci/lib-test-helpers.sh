@@ -43,7 +43,10 @@
 isolate_test_environment() {
     local repo_root="$1"
     export COMPOSE_FILE="$repo_root/compose.yaml"
-    unset NYRAVIO_IMAGE NYRAVIO_PORT NYRAVIO_SIGNING_SECRET \
+    # NYRAVIO_IMAGE is intentionally preserved — it is a test parameter
+    # (which candidate image to verify), not inherited configuration pollution.
+    # Callers pass it explicitly: NYRAVIO_IMAGE=img docker compose ...
+    unset NYRAVIO_PORT NYRAVIO_SIGNING_SECRET \
           NYRAVIO_ADMIN_ENCRYPTION_KEY NYRAVIO_SETUP_TOKEN \
           NYRAVIO_SETUP_NETWORKALLOWLIST NYRAVIO_MCP_MASTER_KEYS \
           NYRAVIO_MCP_OAUTH_CLIENT_ID NYRAVIO_MCP_OAUTH_REDIRECT_URI \

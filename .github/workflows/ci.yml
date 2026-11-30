@@ -6,11 +6,6 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      source_sha:
-        description: Optional commit SHA override (uses branch HEAD if empty)
-        type: string
-        required: false
   workflow_call:
     inputs:
       source_sha:

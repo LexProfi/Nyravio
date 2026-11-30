@@ -226,6 +226,12 @@ fi
 verify_container_image "$EXPECTED_IMAGE_ID" "$COMPOSE_PROJECT" "$TEST_ENV_DIR/.env" "nyravio"
 echo "Image identity verified: ${EXPECTED_IMAGE_ID:0:24}..."
 
+# Guard: upgrade test is meaningless if baseline and target are the same image.
+if [ "$BASELINE_IMAGE_ID" = "$EXPECTED_IMAGE_ID" ]; then
+    echo "FAIL: Baseline and target are the same image ($BASELINE_IMAGE_ID) — upgrade test requires different images"
+    exit 1
+fi
+
 echo "Upgraded version started"
 
 # ── Phase 5: Verify data persistence ──
