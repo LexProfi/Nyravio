@@ -228,14 +228,11 @@ jobs:
         with:
           ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
-      - name: Verify Tika image has wget
-        run: |
-          docker run --rm --entrypoint sh apache/tika:3.1.0.0 -c 'which wget && wget --version | head -1 || echo "FATAL - wget not found in apache/tika:3.1.0.0"'
       - name: Build and start
         run: |
           set -euo pipefail
           bash setup.sh
-          docker compose up -d --build --wait --wait-timeout 300
+          docker compose up -d --build --wait --wait-timeout 240
       - name: Smoke test
         env:
           CI: "true"

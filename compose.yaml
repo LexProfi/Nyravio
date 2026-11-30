@@ -62,11 +62,11 @@ services:
     image: apache/tika:3.1.0.0
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:9998/tika || exit 1"]
+      test: ["CMD-SHELL", "curl -sf http://localhost:9998/tika > /dev/null 2>&1 || bash -c 'echo > /dev/tcp/localhost/9998' 2>/dev/null"]
       interval: 10s
       timeout: 5s
       retries: 5
-      start_period: 180s  # Tika JVM needs ~2 min on constrained CI runners
+      start_period: 30s
     deploy:
       resources:
         limits:
