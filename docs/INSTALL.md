@@ -165,29 +165,37 @@ docker compose stop nyravio
 # 3. Find the database container
 DB_CONTAINER=$(docker compose ps -q db)
 
-# 4. Clean the target schema and restore from backup.
-#    pg_dump --clean drops objects present in the dump, but does NOT remove
-#    objects added after the backup was taken (e.g. newer Flyway migrations).
-#    Dropping the schema first ensures a clean slate.
-docker exec -i "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 \
-    -U nyravio -d nyravio -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
-docker exec -i "$DB_CONTAINER" psql --single-transaction -v ON_ERROR_STOP=1 \
-    -U nyravio -d nyravio < backup.sql
+# 4. Restore database (atomic — rolls back completely on any error).
+#    pg_dump --clean only drops objects present in the dump, so objects
+#    added after the backup (e.g. newer Flyway migrations) would survive.
+#    Prepending DROP/CREATE SCHEMA ensures a clean slate.
+#    --single-transaction wraps the entire stream in one transaction:
+#    if the restore fails, the original schema is preserved by ROLLBACK.
+{ echo "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"; cat backup.sql; } | \
+    docker exec -i "$DB_CONTAINER" psql --single-transaction -v ON_ERROR_STOP=1 \
+    -U nyravio -d nyravio
 
 # 5. Create the application container WITHOUT starting it.
 #    Use the same image version that was running when the backup was created.
 #    For prebuilt images, set NYRAVIO_IMAGE to the exact version:
 #      NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:VERSION docker compose create --no-build nyravio
 #    For source builds at the matching Git tag:
-docker compose create nyravio
+#      git checkout vVERSION
+docker compose create --build nyravio
 
-# 6. Restore uploads BEFORE starting the application
+# 6. Restore uploads BEFORE starting the application.
+#    Clear stale files (created after backup), copy backup, and fix ownership
+#    (docker cp creates files as root; the app runs as user nyravio).
+docker compose run --rm --no-deps --user root --entrypoint sh nyravio -c \
+    "rm -rf /app/data/uploads/*"
 APP_CONTAINER=$(docker compose ps -q -a nyravio)
 if [ -z "$APP_CONTAINER" ]; then
   echo "Error: nyravio container not found"
   exit 1
 fi
 docker cp ./uploads-backup/. "$APP_CONTAINER:/app/data/uploads/"
+docker compose run --rm --no-deps --user root --entrypoint sh nyravio -c \
+    "chown -R nyravio:nyravio /app/data/uploads"
 
 # 7. Start the application
 docker compose start nyravio
@@ -229,13 +237,11 @@ docker compose stop nyravio
 # 3. Restore the pre-upgrade .env
 cp .env.backup .env
 
-# 4. Clean the target schema and restore the pre-upgrade database.
-#    The schema drop ensures objects from newer migrations are removed.
+# 4. Restore pre-upgrade database (atomic — rolls back on any error).
 DB_CONTAINER=$(docker compose ps -q db)
-docker exec -i "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 \
-    -U nyravio -d nyravio -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
-docker exec -i "$DB_CONTAINER" psql --single-transaction -v ON_ERROR_STOP=1 \
-    -U nyravio -d nyravio < backup.sql
+{ echo "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"; cat backup.sql; } | \
+    docker exec -i "$DB_CONTAINER" psql --single-transaction -v ON_ERROR_STOP=1 \
+    -U nyravio -d nyravio
 
 # 5. Create the previous application container WITHOUT starting it
 #    For prebuilt images:
@@ -243,13 +249,18 @@ NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:PREVIOUS_VERSION docker compose create --
 #    For source builds, check out the previous tag first:
 #    git checkout vPREVIOUS_VERSION && docker compose create --build nyravio
 
-# 6. Restore uploads BEFORE starting the application
+# 6. Restore uploads BEFORE starting the application.
+#    Clear stale files, copy backup, and fix ownership.
+docker compose run --rm --no-deps --user root --entrypoint sh nyravio -c \
+    "rm -rf /app/data/uploads/*"
 APP_CONTAINER=$(docker compose ps -q -a nyravio)
 if [ -z "$APP_CONTAINER" ]; then
   echo "Error: nyravio container not found"
   exit 1
 fi
 docker cp ./uploads-backup/. "$APP_CONTAINER:/app/data/uploads/"
+docker compose run --rm --no-deps --user root --entrypoint sh nyravio -c \
+    "chown -R nyravio:nyravio /app/data/uploads"
 
 # 7. Start the application and verify
 docker compose start nyravio

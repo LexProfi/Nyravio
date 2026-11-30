@@ -338,20 +338,16 @@ if [ -z "$RESTORE_DB" ]; then
     exit 1
 fi
 
-# The backup was created with --clean --if-exists, which includes DROP
-# statements. Dropping the schema explicitly first ensures a clean slate
-# even if the restore target has different tables than the source.
-docker exec "$RESTORE_DB" psql -U "$DB_USER" -d "$DB_NAME" -c \
-    "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" > /dev/null 2>&1
-
-# ── Phase 5: Restore with ON_ERROR_STOP and single transaction ──
+# ── Phase 5: Atomic restore with schema cleanup ──
 echo ""
 echo "Phase 5: Restoring backup to separate environment..."
 
-# --single-transaction ensures the restore is atomic — partial restore is
-# worse than no restore. ON_ERROR_STOP halts on the first SQL error.
-docker exec -i "$RESTORE_DB" psql --single-transaction -v ON_ERROR_STOP=1 \
-    -U "$DB_USER" -d "$DB_NAME" < "$BACKUP_FILE" > /dev/null 2>&1
+# Restore is atomic: DROP SCHEMA + dump content are wrapped in a single
+# transaction. If any statement fails, the entire restore rolls back.
+# This matches the documented procedure in INSTALL.md.
+{ echo "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"; cat "$BACKUP_FILE"; } | \
+    docker exec -i "$RESTORE_DB" psql --single-transaction -v ON_ERROR_STOP=1 \
+    -U "$DB_USER" -d "$DB_NAME" > /dev/null 2>&1
 
 RESTORED_TABLE_COUNT=$(docker exec "$RESTORE_DB" psql -U "$DB_USER" -d "$DB_NAME" -tAc \
     "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")
@@ -393,7 +389,11 @@ echo "Migration state verified: versions and checksums match"
 # Restore uploads volume (docker cp works on stopped containers — fail-closed)
 if [ -d "$TEST_ENV_DIR/uploads-backup" ]; then
     docker cp "$TEST_ENV_DIR/uploads-backup/." "$RESTORE_APP:/app/data/uploads/"
-    echo "Uploads volume restored"
+    # Fix ownership: docker cp creates files as root; app runs as nyravio.
+    docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
+        run --rm --no-deps --user root --entrypoint sh nyravio -c \
+        "chown -R nyravio:nyravio /app/data/uploads"
+    echo "Uploads volume restored (ownership fixed)"
 else
     echo "FAIL: Uploads backup directory not found"
     exit 1
@@ -422,6 +422,14 @@ echo "Data verified after restore: thread $SAVED_THREAD_ID intact"
 # Verify uploaded file content survived backup/restore
 verify_file_content "$RESTORE_URL" "$ACCESS_TOKEN" "$SAVED_FILE_ID" "$TEST_FILE_SHA"
 echo "File verified after restore: $SAVED_FILE_ID content intact"
+
+# Verify write-after-restore: upload a NEW file to confirm ownership allows writes
+POST_RESTORE_FILE="$TEST_ENV_DIR/post-restore-upload.txt"
+echo "post-restore-write-test-$(date +%s)" > "$POST_RESTORE_FILE"
+POST_RESTORE_SHA=$(sha256sum "$POST_RESTORE_FILE" | awk '{print $1}')
+upload_file "$RESTORE_URL" "$ACCESS_TOKEN" "$CSRF_TOKEN" "$POST_RESTORE_FILE"
+verify_file_content "$RESTORE_URL" "$ACCESS_TOKEN" "$UPLOADED_FILE_ID" "$POST_RESTORE_SHA"
+echo "Write-after-restore verified: new file $UPLOADED_FILE_ID uploaded and read back"
 
 # Verify encrypted admin config survives backup/restore
 RESTORED_CONFIG=$(curl -sS -H "Authorization: Bearer $ACCESS_TOKEN" \
