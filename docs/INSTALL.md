@@ -245,11 +245,22 @@ after pulling, the restore procedure verifies the local image ID.
 docker pull ghcr.io/lexprofi/nyravio@sha256:DIGEST
 ```
 
-**Source-built images**: save the image to a tar archive:
+**Source-built images**: save the image to a tar archive. Verify that
+the tag still resolves to the running image — if the tag was reassigned
+after the container started, tag the original image explicitly:
 
 ```bash
+# APP_IMAGE and IMAGE_ID are from the backup procedure above.
+# Verify the tag resolves to the actual running image ID.
+TAG_ID=$(docker image inspect --format='{{.Id}}' "$APP_IMAGE" 2>/dev/null) || TAG_ID=""
+if [ "$TAG_ID" != "$IMAGE_ID" ]; then
+  echo "Warning: $APP_IMAGE no longer points to $IMAGE_ID — tagging for backup"
+  docker tag "$IMAGE_ID" "nyravio:backup-$(date +%Y%m%d)"
+  APP_IMAGE="nyravio:backup-$(date +%Y%m%d)"
+fi
 docker save -o nyravio-image-backup.tar "$APP_IMAGE"
 sha256sum nyravio-image-backup.tar > nyravio-image-backup.tar.sha256
+echo "Image saved: $APP_IMAGE (ID: $IMAGE_ID)"
 ```
 
 To restore the image before running the restore procedure:
@@ -257,6 +268,10 @@ To restore the image before running the restore procedure:
 ```bash
 sha256sum -c nyravio-image-backup.tar.sha256
 docker load -i nyravio-image-backup.tar
+# docker load prints the loaded image reference.
+# The restore procedure verifies the loaded image ID against backup metadata.
+# If the image was saved with a backup tag (e.g. nyravio:backup-20260101),
+# set NYRAVIO_IMAGE to that tag before running restore.
 ```
 
 Store image archives outside the project tree alongside your backups.
@@ -265,8 +280,16 @@ Store image archives outside the project tree alongside your backups.
 
 This procedure is designed for restoring into a compatible Nyravio deployment
 (same compose project, same PostgreSQL major version, same database
-configuration). It does not support restoring into arbitrary PostgreSQL
-installations or across incompatible deployments.
+credentials). It does not support restoring into arbitrary PostgreSQL
+installations, across incompatible deployments, or when the database
+password has changed since the backup was created.
+
+The preflight phase captures the effective Docker Compose configuration
+for both the current and restored `.env` files and compares project identity,
+database settings, volume names, and application credentials via TCP
+before making any changes. Shell-exported environment variables take
+precedence over both `.env` and `env.backup` — the preflight reflects
+the actual effective configuration Docker Compose will use.
 
 > **Prerequisites**: You need the complete backup directory with all four files.
 > The `.env` file from the backup (`env.backup`) must contain the original
@@ -296,6 +319,11 @@ done
 for f in backup.sql backup-metadata.json env.backup uploads.tar; do
   [ -f "$BACKUP_DIR/$f" ] || { echo "Error: missing: $BACKUP_DIR/$f"; exit 1; }
 done
+
+# Secure temporary files for sensitive configuration (cleaned up on exit)
+CFG_CURRENT=$(mktemp) CFG_RESTORE=$(mktemp) CRED_TMP=$(mktemp)
+chmod 600 "$CFG_CURRENT" "$CFG_RESTORE" "$CRED_TMP"
+trap 'rm -f "$CFG_CURRENT" "$CFG_RESTORE" "$CRED_TMP"' EXIT
 
 # Database dump checksum
 EXPECTED=$(jq -re '.dump_sha256' "$BACKUP_DIR/backup-metadata.json")
@@ -333,28 +361,68 @@ ACTUAL_IMAGE_ID=$(docker image inspect --format='{{.Id}}' "$RESTORE_IMAGE" 2>/de
 }
 export NYRAVIO_IMAGE="$RESTORE_IMAGE"
 
-# Lock compose project identity before any configuration changes
-COMPOSE_PROJECT=$(docker compose config --format json | jq -re '.name') || {
-  echo "Error: cannot determine Docker Compose project"; exit 1
-}
-export COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT"
+# ── Verify effective configuration compatibility ──
+# Capture the CURRENT and RESTORED Compose configurations and compare
+# essential parameters before any destructive operation. The config JSON
+# contains resolved secrets — temp files have restricted permissions and
+# the trap removes them on exit. Do not use set -x in this section.
 
-# Target database container and configuration
-DB_CONTAINER=$(docker compose ps -q db)
+docker compose config --format json > "$CFG_CURRENT" 2>/dev/null || {
+  echo "Error: cannot read current Compose configuration"; exit 1
+}
+docker compose --env-file "$BACKUP_DIR/env.backup" config --format json > "$CFG_RESTORE" 2>/dev/null || {
+  echo "Error: env.backup produces invalid Compose configuration"
+  echo "Verify that env.backup contains all required variables (POSTGRES_PASSWORD,"
+  echo "NYRAVIO_SIGNING_SECRET, etc.)."; exit 1
+}
+
+# Lock Compose identity for all subsequent commands
+COMPOSE_PROJECT=$(jq -re '.name' "$CFG_CURRENT")
+DC=(docker compose --project-name "$COMPOSE_PROJECT" --project-directory "$(pwd)")
+
+RESTORE_PROJECT=$(jq -re '.name' "$CFG_RESTORE")
+[ "$COMPOSE_PROJECT" = "$RESTORE_PROJECT" ] || {
+  echo "Error: Compose project mismatch (current: $COMPOSE_PROJECT, restored: $RESTORE_PROJECT)"; exit 1
+}
+
+# Database service: user and database name
+CURRENT_DB_USER=$(jq -re '.services.db.environment.POSTGRES_USER' "$CFG_CURRENT")
+CURRENT_DB_NAME=$(jq -re '.services.db.environment.POSTGRES_DB' "$CFG_CURRENT")
+RESTORE_DB_USER=$(jq -re '.services.db.environment.POSTGRES_USER' "$CFG_RESTORE")
+RESTORE_DB_NAME=$(jq -re '.services.db.environment.POSTGRES_DB' "$CFG_RESTORE")
+[ "$CURRENT_DB_USER" = "$RESTORE_DB_USER" ] || {
+  echo "Error: database user mismatch (current: $CURRENT_DB_USER, restored: $RESTORE_DB_USER)"; exit 1
+}
+[ "$CURRENT_DB_NAME" = "$RESTORE_DB_NAME" ] || {
+  echo "Error: database name mismatch (current: $CURRENT_DB_NAME, restored: $RESTORE_DB_NAME)"; exit 1
+}
+
+# Application datasource URL (host, port, database — no secrets)
+CURRENT_DS=$(jq -re '.services.nyravio.environment.SPRING_DATASOURCE_URL' "$CFG_CURRENT")
+RESTORE_DS=$(jq -re '.services.nyravio.environment.SPRING_DATASOURCE_URL' "$CFG_RESTORE")
+[ "$CURRENT_DS" = "$RESTORE_DS" ] || {
+  echo "Error: datasource URL mismatch (current: $CURRENT_DS, restored: $RESTORE_DS)"; exit 1
+}
+
+# Named volumes (database and uploads must reference the same stores)
+CURRENT_VOLS=$(jq -re '[.volumes | keys[]] | sort | join(",")' "$CFG_CURRENT")
+RESTORE_VOLS=$(jq -re '[.volumes | keys[]] | sort | join(",")' "$CFG_RESTORE")
+[ "$CURRENT_VOLS" = "$RESTORE_VOLS" ] || {
+  echo "Error: volume configuration mismatch (current: $CURRENT_VOLS, restored: $RESTORE_VOLS)"; exit 1
+}
+
+# Application port mapping
+RESTORE_PORT=$(jq -re '.services.nyravio.ports[]? | select(.target == 8080) | .published' "$CFG_RESTORE" 2>/dev/null) || true
+[ -n "${RESTORE_PORT:-}" ] || {
+  echo "Error: restored configuration missing application port mapping (8080)"; exit 1
+}
+
+# ── Database container, version and credential verification ──
+
+DB_CONTAINER=$("${DC[@]}" ps -q db)
 [ -n "$DB_CONTAINER" ] || { echo "Error: database container not found"; exit 1; }
 
-CURRENT_DB_USER=$(docker exec "$DB_CONTAINER" printenv POSTGRES_USER)
-CURRENT_DB_NAME=$(docker exec "$DB_CONTAINER" printenv POSTGRES_DB)
-STORED_DB_USER=$(jq -re '.db_user' "$BACKUP_DIR/backup-metadata.json")
-STORED_DB_NAME=$(jq -re '.db_name' "$BACKUP_DIR/backup-metadata.json")
-[ "$STORED_DB_USER" = "$CURRENT_DB_USER" ] || {
-  echo "Error: database user mismatch (backup: $STORED_DB_USER, target: $CURRENT_DB_USER)"; exit 1
-}
-[ "$STORED_DB_NAME" = "$CURRENT_DB_NAME" ] || {
-  echo "Error: database name mismatch (backup: $STORED_DB_NAME, target: $CURRENT_DB_NAME)"; exit 1
-}
-
-# PostgreSQL version compatibility (major version must match)
+# PostgreSQL major version must match
 STORED_PG=$(jq -re '.pg_version' "$BACKUP_DIR/backup-metadata.json")
 CURRENT_PG=$(docker exec "$DB_CONTAINER" psql -X -U "$CURRENT_DB_USER" \
     -d "$CURRENT_DB_NAME" -tAc "SHOW server_version;")
@@ -362,13 +430,25 @@ CURRENT_PG=$(docker exec "$DB_CONTAINER" psql -X -U "$CURRENT_DB_USER" \
   echo "Error: PostgreSQL major version mismatch (backup: $STORED_PG, target: $CURRENT_PG)"; exit 1
 }
 
-# Verify database connectivity
-docker exec "$DB_CONTAINER" psql -X -U "$CURRENT_DB_USER" -d "$CURRENT_DB_NAME" \
+# TCP credential verification using the restored database password.
+# A psql process inside the database container connects via the Docker
+# network hostname "db" (TCP, not Unix socket), testing the same
+# authentication path the application JDBC URL uses. The password is
+# passed via --env-file (temp file, 600 permissions), not on the command
+# line. If the database uses trust authentication, this check confirms
+# connectivity but cannot validate the password itself.
+RESTORE_DB_PASSWORD=$(jq -re '.services.db.environment.POSTGRES_PASSWORD' "$CFG_RESTORE")
+printf 'PGPASSWORD=%s\nPGCONNECT_TIMEOUT=10\n' "$RESTORE_DB_PASSWORD" > "$CRED_TMP"
+docker exec --env-file "$CRED_TMP" "$DB_CONTAINER" \
+    psql -h db -p 5432 -U "$RESTORE_DB_USER" -d "$RESTORE_DB_NAME" \
     -tAc "SELECT 1;" > /dev/null || {
-  echo "Error: cannot connect to database $CURRENT_DB_NAME"; exit 1
+  echo "Error: TCP authentication failed with restored database credentials"
+  echo "The backup may contain a password that does not match the running database."
+  echo "Cross-deployment restore with different PostgreSQL passwords is not supported."
+  exit 1
 }
 
-echo "Preflight passed: checksums, image, project, database — all verified"
+echo "Preflight passed: checksums, image, configuration, database credentials — all verified"
 
 # ── Destructive operations (only after all preflight passed) ──
 
@@ -382,20 +462,20 @@ cp "$BACKUP_DIR/env.backup" .env
 chmod 600 .env
 
 # Stop the application (database keeps running)
-docker compose stop nyravio
+"${DC[@]}" stop nyravio
 
 # Restore database (atomic — single-transaction rolls back on any error).
 # -X skips .psqlrc; ON_ERROR_STOP=1 ensures psql reports failures.
 docker exec -i "$DB_CONTAINER" psql -X --single-transaction -v ON_ERROR_STOP=1 \
-    -U "$STORED_DB_USER" -d "$STORED_DB_NAME" \
+    -U "$RESTORE_DB_USER" -d "$RESTORE_DB_NAME" \
     -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" \
     -f - < "$BACKUP_DIR/backup.sql"
 
 # Recreate application container (no fallback build)
-docker compose create --no-build --pull never nyravio
+"${DC[@]}" create --no-build --pull never nyravio
 
 # Verify recreated container uses the correct image
-NEW_CONTAINER=$(docker compose ps -q -a nyravio)
+NEW_CONTAINER=$("${DC[@]}" ps -q -a nyravio)
 [ -n "$NEW_CONTAINER" ] || { echo "Error: container not created"; exit 1; }
 NEW_IMAGE_ID=$(docker inspect --format='{{.Image}}' "$NEW_CONTAINER")
 [ "$NEW_IMAGE_ID" = "$STORED_IMAGE_ID" ] || {
@@ -403,15 +483,15 @@ NEW_IMAGE_ID=$(docker inspect --format='{{.Image}}' "$NEW_CONTAINER")
 }
 
 # Restore uploads (clear, extract, fix ownership)
-docker compose run --rm --pull never --no-deps --user root --entrypoint sh nyravio -c \
+"${DC[@]}" run --rm --pull never --no-deps --user root --entrypoint sh nyravio -c \
     "find /app/data/uploads -mindepth 1 -maxdepth 1 -exec rm -rf {} +"
 docker cp - "$NEW_CONTAINER":/app/data/uploads/ < "$BACKUP_DIR/uploads.tar"
-docker compose run --rm --pull never --no-deps --user root --entrypoint sh nyravio -c \
+"${DC[@]}" run --rm --pull never --no-deps --user root --entrypoint sh nyravio -c \
     "chown -R nyravio:nyravio /app/data/uploads"
 
 # Start application and verify readiness (real-time deadline)
-docker compose start nyravio
-PORT_MAPPING=$(docker compose port nyravio 8080) || {
+"${DC[@]}" start nyravio
+PORT_MAPPING=$("${DC[@]}" port nyravio 8080) || {
   echo "Error: cannot determine published port for nyravio"; exit 1
 }
 HOST_PORT="${PORT_MAPPING##*:}"
@@ -427,7 +507,7 @@ while [ "$SECONDS" -lt "$TIMEOUT" ]; do
   sleep 2
 done
 echo "Error: not ready within ${TIMEOUT}s (actual: ${SECONDS}s)"
-echo "Check logs: docker compose logs nyravio"
+echo "Check logs: ${DC[*]} logs nyravio"
 exit 1
 ```
 
@@ -495,10 +575,18 @@ BACKUP_DIR=/path/to/pre-upgrade-backup
 - **Uploads restore is not atomic.** If a failure occurs during the uploads
   extraction, re-run that step before starting the application. Do not start
   the application after a partial restore.
+- **Database credentials verified via TCP.** The preflight connects to
+  PostgreSQL over the Docker network with the restored password, testing
+  the same authentication path the application uses (not a local Unix socket).
+  If the database is configured with `trust` authentication (no password
+  required), the preflight confirms connectivity but cannot validate that
+  the restored password is correct — this does not affect deployments using
+  the default `scram-sha-256` authentication.
 - **Compatible deployment required.** The restore procedure supports restoring
-  into the same Nyravio compose project with matching PostgreSQL major version
-  and database configuration. Cross-version PostgreSQL restores or restores
-  into unrelated deployments are not supported.
+  into the same Nyravio compose project with matching PostgreSQL major version,
+  database credentials, and volume configuration. Cross-version PostgreSQL
+  restores, restores with changed database passwords, or restores into
+  unrelated deployments are not supported.
 
 ## Verification
 
