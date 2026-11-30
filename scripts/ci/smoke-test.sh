@@ -37,6 +37,7 @@ mask "$SETUP_TOKEN"
 TEST_EMAIL="ci-admin@nyravio.test"
 TEST_PASSWORD="CiTest!Pass42x"
 TEST_DISPLAY="CI Admin"
+WRONG_CSRF="invalid-csrf-value"
 
 pass_count=0
 fail_count=0
@@ -181,7 +182,7 @@ WRONG_CSRF_STATUS=$(curl -sS -o /dev/null -w '%{http_code}' \
     -X POST \
     -H "Content-Type: application/json" \
     -H "Authorization: Bearer $TOKEN" \
-    -H "X-CSRF-Token: invalid-csrf-value" \
+    -H "X-CSRF-Token: $WRONG_CSRF" \
     -d '{"title":"CSRF Test - Wrong Token"}' \
     "$BASE_URL/api/threads")
 if [ "$WRONG_CSRF_STATUS" = "403" ]; then
