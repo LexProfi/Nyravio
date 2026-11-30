@@ -7,7 +7,8 @@
 # Format: <commit-sha>:<file-path>:<rule-id>:<line-number>
 
 # CI smoke test: curl -H "Authorization: Bearer $TOKEN" (runtime variable, not a secret)
-b0fca4e7c923f33756541598b3abe3a24d07ac64:scripts/ci/smoke-test.sh:curl-auth-header:177
+# Squash-merge commit 73f9e88 shifted line numbers; original branch commit was b0fca4e7:177.
+73f9e88f3f0fee37a1763a7899473ce616bce3f1:scripts/ci/smoke-test.sh:curl-auth-header:180
 
 # Test configuration: application-postgres.yml test DB credentials
 fc657ed91c094568b9d632486420f3e6b87c7af4:backend/src/integrationTest/resources/application-postgres.yml:generic-api-key:31
