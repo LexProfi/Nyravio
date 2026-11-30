@@ -46,6 +46,10 @@ source "$SCRIPT_DIR/lib-test-helpers.sh"
 # Isolate from caller's environment before creating any resources.
 isolate_test_environment "$REPO_ROOT"
 
+# Resolve candidate image identity once — all operations use this value.
+# This prevents implicit switching between mutable tags if NYRAVIO_IMAGE changes.
+CANDIDATE_IMAGE="${NYRAVIO_IMAGE:-nyravio:verify}"
+
 # Isolated environments: source and restore are separate compose projects
 SOURCE_PROJECT="nyravio-backup-src-$$"
 RESTORE_PROJECT="nyravio-backup-dst-$$"
@@ -137,9 +141,9 @@ RESTORE_URL="http://127.0.0.1:${RESTORE_PORT}"
 # ── Phase 1: Start source instance ──
 echo "Phase 1: Starting source instance (port $SOURCE_PORT)..."
 cd "$REPO_ROOT"
-NYRAVIO_IMAGE="${NYRAVIO_IMAGE:-nyravio:verify}" docker compose -p "$SOURCE_PROJECT" \
+NYRAVIO_IMAGE="$CANDIDATE_IMAGE" docker compose -p "$SOURCE_PROJECT" \
     --env-file "$TEST_ENV_DIR/source.env" \
-    up -d --no-build --wait --wait-timeout 240
+    up -d --no-build --pull never --wait --wait-timeout 240
 
 wait_for_ready "$SOURCE_URL" 120
 
@@ -149,7 +153,7 @@ if [ -z "$EXPECTED_IMAGE_ID" ]; then
         echo "FAIL: --expected-id is required in --strict mode (no mutable tag fallback)"
         exit 1
     fi
-    EXPECTED_IMAGE_ID=$(docker inspect --format='{{.Id}}' "${NYRAVIO_IMAGE:-nyravio:verify}")
+    EXPECTED_IMAGE_ID=$(docker inspect --format='{{.Id}}' "$CANDIDATE_IMAGE")
     echo "WARN: Using mutable tag for identity — pass --expected-id for deterministic verification"
 fi
 verify_container_image "$EXPECTED_IMAGE_ID" "$SOURCE_PROJECT" "$TEST_ENV_DIR/source.env" "nyravio"
@@ -301,6 +305,23 @@ if [ "$BACKUP_SIZE" -lt 100 ]; then
 fi
 echo "Backup created: $BACKUP_SIZE bytes"
 
+# Generate backup metadata for verification before restore
+BACKUP_SHA=$(sha256sum "$BACKUP_FILE" | awk '{print $1}')
+BACKUP_TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+SOURCE_IMAGE_ID=$(docker inspect --format='{{.Id}}' "$CANDIDATE_IMAGE")
+PG_VERSION=$(docker exec "$DB_CONTAINER" psql -X -U "$DB_USER" -d "$DB_NAME" -tAc "SHOW server_version;")
+cat > "$TEST_ENV_DIR/backup-metadata.json" <<METAEOF
+{
+  "timestamp": "$BACKUP_TIMESTAMP",
+  "image_id": "$SOURCE_IMAGE_ID",
+  "pg_version": "$PG_VERSION",
+  "dump_sha256": "$BACKUP_SHA",
+  "dump_size_bytes": $BACKUP_SIZE,
+  "migration_count": $SOURCE_MIGRATION_COUNT
+}
+METAEOF
+echo "Backup metadata: sha256=${BACKUP_SHA:0:16}... pg=$PG_VERSION"
+
 # Backup uploads volume (docker cp works on stopped containers — fail-closed)
 docker cp "$SOURCE_APP:/app/data/uploads" "$TEST_ENV_DIR/uploads-backup"
 echo "Uploads volume backed up"
@@ -313,9 +334,9 @@ docker compose -p "$SOURCE_PROJECT" --env-file "$TEST_ENV_DIR/source.env" \
 echo ""
 echo "Phase 4: Starting restore environment (port $RESTORE_PORT)..."
 
-NYRAVIO_IMAGE="${NYRAVIO_IMAGE:-nyravio:verify}" docker compose -p "$RESTORE_PROJECT" \
+NYRAVIO_IMAGE="$CANDIDATE_IMAGE" docker compose -p "$RESTORE_PROJECT" \
     --env-file "$TEST_ENV_DIR/restore.env" \
-    up -d --no-build --wait --wait-timeout 240
+    up -d --no-build --pull never --wait --wait-timeout 240
 
 wait_for_ready "$RESTORE_URL" 120
 
@@ -342,12 +363,30 @@ fi
 echo ""
 echo "Phase 5: Restoring backup to separate environment..."
 
-# Restore is atomic: DROP SCHEMA + dump content are wrapped in a single
-# transaction. If any statement fails, the entire restore rolls back.
-# This matches the documented procedure in INSTALL.md.
-{ echo "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"; cat "$BACKUP_FILE"; } | \
-    docker exec -i "$RESTORE_DB" psql --single-transaction -v ON_ERROR_STOP=1 \
-    -U "$DB_USER" -d "$DB_NAME" > /dev/null 2>&1
+# Preflight checks: verify backup integrity before destructive operations
+if [ ! -f "$BACKUP_FILE" ] || [ ! -r "$BACKUP_FILE" ]; then
+    echo "FAIL: Backup file missing or not readable: $BACKUP_FILE"
+    exit 1
+fi
+PREFLIGHT_SIZE=$(wc -c < "$BACKUP_FILE")
+if [ "$PREFLIGHT_SIZE" -lt 100 ]; then
+    echo "FAIL: Backup file too small for valid dump ($PREFLIGHT_SIZE bytes)"
+    exit 1
+fi
+PREFLIGHT_SHA=$(sha256sum "$BACKUP_FILE" | awk '{print $1}')
+if [ "$PREFLIGHT_SHA" != "$BACKUP_SHA" ]; then
+    echo "FAIL: Backup checksum mismatch before restore (expected ${BACKUP_SHA:0:16}..., got ${PREFLIGHT_SHA:0:16}...)"
+    exit 1
+fi
+echo "Preflight passed: backup intact ($PREFLIGHT_SIZE bytes, checksum verified)"
+
+# Explicit psql contract: -X skips .psqlrc, -c runs schema reset, -f reads
+# dump from stdin. --single-transaction wraps both in one transaction:
+# if any statement fails, the entire restore rolls back.
+docker exec -i "$RESTORE_DB" psql -X --single-transaction -v ON_ERROR_STOP=1 \
+    -U "$DB_USER" -d "$DB_NAME" \
+    -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" \
+    -f - < "$BACKUP_FILE" > /dev/null 2>&1
 
 RESTORED_TABLE_COUNT=$(docker exec "$RESTORE_DB" psql -U "$DB_USER" -d "$DB_NAME" -tAc \
     "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")
@@ -387,17 +426,42 @@ fi
 echo "Migration state verified: versions and checksums match"
 
 # Restore uploads volume (docker cp works on stopped containers — fail-closed)
-if [ -d "$TEST_ENV_DIR/uploads-backup" ]; then
-    docker cp "$TEST_ENV_DIR/uploads-backup/." "$RESTORE_APP:/app/data/uploads/"
-    # Fix ownership: docker cp creates files as root; app runs as nyravio.
-    docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
-        run --rm --no-deps --user root --entrypoint sh nyravio -c \
-        "chown -R nyravio:nyravio /app/data/uploads"
-    echo "Uploads volume restored (ownership fixed)"
-else
+if [ ! -d "$TEST_ENV_DIR/uploads-backup" ]; then
     echo "FAIL: Uploads backup directory not found"
     exit 1
 fi
+
+# Plant stale files (normal + hidden + nested) to verify cleanup removes all
+docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
+    run --rm --no-deps --user root --entrypoint sh nyravio -c \
+    "echo stale > /app/data/uploads/stale-file.txt && \
+     echo hidden > /app/data/uploads/.hidden-stale && \
+     mkdir -p /app/data/uploads/.hidden-dir && \
+     echo nested > /app/data/uploads/.hidden-dir/nested.txt"
+echo "Stale files planted (normal + hidden + nested directory)"
+
+# Remove all stale files including hidden ones (BusyBox-compatible)
+docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
+    run --rm --no-deps --user root --entrypoint sh nyravio -c \
+    "find /app/data/uploads -mindepth 1 -maxdepth 1 -exec rm -rf {} +"
+
+# Verify cleanup removed all stale files (fail-closed)
+STALE_COUNT=$(docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
+    run --rm --no-deps --user root --entrypoint sh nyravio -c \
+    "find /app/data/uploads -mindepth 1 | wc -l")
+STALE_COUNT=$(echo "$STALE_COUNT" | tr -d '[:space:]')
+if [ "$STALE_COUNT" != "0" ]; then
+    echo "FAIL: Stale file cleanup incomplete — $STALE_COUNT entries remain"
+    exit 1
+fi
+echo "Stale file cleanup verified: all files including hidden ones removed"
+
+docker cp "$TEST_ENV_DIR/uploads-backup/." "$RESTORE_APP:/app/data/uploads/"
+# Fix ownership: docker cp creates files as root; app runs as nyravio.
+docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
+    run --rm --no-deps --user root --entrypoint sh nyravio -c \
+    "chown -R nyravio:nyravio /app/data/uploads"
+echo "Uploads volume restored (ownership fixed)"
 
 # ── Phase 6: Verify application on restored data ──
 echo ""
@@ -465,7 +529,7 @@ fi
 # Preserve the restored database and mounted uploads, and never rebuild.
 recreate_restore_app() {
     local key="$1" previous="$RESTORE_APP"
-    NYRAVIO_ADMIN_ENCRYPTION_KEY="$key" NYRAVIO_IMAGE="${NYRAVIO_IMAGE:-nyravio:verify}" \
+    NYRAVIO_ADMIN_ENCRYPTION_KEY="$key" NYRAVIO_IMAGE="$CANDIDATE_IMAGE" \
         docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
         up -d --no-deps --no-build --pull never --force-recreate nyravio
     RESTORE_APP=$(docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" ps -q nyravio)
@@ -499,6 +563,60 @@ expect_decryption_failure() {
         return 1
     fi
 }
+
+# ── Phase 6b: Negative restore test (corrupt dump → rollback preserves data) ──
+echo ""
+echo "Phase 6b: Verifying failed restore preserves existing data..."
+
+# Record current state before attempted corrupt restore
+PRE_CORRUPT_TABLE_COUNT=$(docker exec "$RESTORE_DB" psql -X -U "$DB_USER" -d "$DB_NAME" -tAc \
+    "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")
+
+# Create a corrupt SQL dump that will fail mid-transaction
+CORRUPT_FILE="$TEST_ENV_DIR/corrupt-backup.sql"
+{
+    echo "CREATE TABLE negative_test_canary (id int);"
+    echo "INSERT INTO negative_test_canary VALUES (1);"
+    echo "THIS IS NOT VALID SQL AND WILL CAUSE AN ERROR;"
+} > "$CORRUPT_FILE"
+
+# Stop application before corrupt restore attempt
+docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
+    stop nyravio
+require_container_stopped "$RESTORE_APP" "restore application"
+
+# Attempt restore with corrupt dump — MUST fail
+if docker exec -i "$RESTORE_DB" psql -X --single-transaction -v ON_ERROR_STOP=1 \
+    -U "$DB_USER" -d "$DB_NAME" \
+    -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" \
+    -f - < "$CORRUPT_FILE" > /dev/null 2>&1; then
+    echo "FAIL: Corrupt restore should have failed but succeeded"
+    exit 1
+fi
+echo "Corrupt restore correctly rejected"
+
+# Verify original data is preserved (single-transaction rollback)
+POST_CORRUPT_TABLE_COUNT=$(docker exec "$RESTORE_DB" psql -X -U "$DB_USER" -d "$DB_NAME" -tAc \
+    "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")
+if [ "$POST_CORRUPT_TABLE_COUNT" != "$PRE_CORRUPT_TABLE_COUNT" ]; then
+    echo "FAIL: Table count changed after failed restore: before=$PRE_CORRUPT_TABLE_COUNT after=$POST_CORRUPT_TABLE_COUNT"
+    exit 1
+fi
+
+# Verify the canary table from corrupt dump was NOT created (transaction rolled back)
+CANARY_EXISTS=$(docker exec "$RESTORE_DB" psql -X -U "$DB_USER" -d "$DB_NAME" -tAc \
+    "SELECT count(*) FROM information_schema.tables WHERE table_name = 'negative_test_canary';")
+if [ "$CANARY_EXISTS" != "0" ]; then
+    echo "FAIL: Canary table from corrupt dump survived rollback"
+    exit 1
+fi
+echo "Data preserved after failed restore: $POST_CORRUPT_TABLE_COUNT tables intact, canary absent"
+
+# Restart application and verify it works with original data
+recreate_restore_app "$ENCRYPTION_KEY"
+verify_thread "$RESTORE_URL" "$ACCESS_TOKEN" "$SAVED_THREAD_ID" "$THREAD_TITLE"
+verify_file_content "$RESTORE_URL" "$ACCESS_TOKEN" "$SAVED_FILE_ID" "$TEST_FILE_SHA"
+echo "Application operational after failed restore — original data fully accessible"
 
 echo "Phase 7: Verify rejection of wrong encryption key..."
 WRONG_KEY=$(openssl rand -base64 32)
@@ -570,6 +688,9 @@ echo " Data: thread $SAVED_THREAD_ID preserved"
 echo " File: $SAVED_FILE_ID content verified"
 echo " Credential decryption: verified"
 echo " Wrong key and corrupted ciphertext rejection: verified"
+echo " Negative restore (corrupt dump rollback): verified"
+echo " Stale file cleanup (hidden files): verified"
+echo " Backup checksum: ${BACKUP_SHA:0:16}..."
 echo " Backup size: $BACKUP_SIZE bytes"
 echo " Restore target: separate environment (port $RESTORE_PORT)"
 echo "═══════════════════════════════════════════════"

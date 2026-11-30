@@ -799,7 +799,8 @@ cat > "$SBOM_TEST_DIR/valid.cdx.json" <<'SBOM'
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "metadata": {"component": {"name": "test-app", "version": "1.0.0"}},
+  "version": 1,
+  "metadata": {"component": {"type": "application", "name": "test-app", "version": "1.0.0"}},
   "components": [{"type": "library", "name": "dep-a", "version": "2.0"}]
 }
 SBOM
@@ -870,7 +871,8 @@ create_valid_assets() {
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "metadata": {"component": {"name": "nyravio-${f%%-*}", "version": "1.0.0"}},
+  "version": 1,
+  "metadata": {"component": {"type": "application", "name": "nyravio-${f%%-*}", "version": "1.0.0"}},
   "components": [{"type": "library", "name": "dep-a", "version": "1.0"}]
 }
 SBOM
@@ -1867,11 +1869,12 @@ echo "── validate-sbom.sh strict mode tests ──"
 
 SBOM_TEST_DIR=$(mktemp -d "$TEST_BASE/sbom-XXXXXX")
 
-# Create a minimal valid SBOM fixture
+# Create a minimal valid SBOM fixture (fully schema-valid for CycloneDX 1.5)
 cat > "$SBOM_TEST_DIR/valid.cdx.json" <<'SBOMEOF'
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
+  "version": 1,
   "metadata": {
     "component": {
       "name": "test-component",
@@ -1964,6 +1967,7 @@ cat > "$SCHEMA_INTEGRITY_DIR/test.cdx.json" <<'SBOMEOF'
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
+  "version": 1,
   "metadata": {"component": {"name": "test", "version": "1.0.0", "type": "application"}},
   "components": [{"type": "library", "name": "dep", "version": "1.0.0"}]
 }
@@ -2032,6 +2036,7 @@ for f in backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json; d
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
+  "version": 1,
   "metadata": {"component": {"name": "test", "version": "1.0.0", "type": "application"}},
   "components": [{"type": "library", "name": "dep", "version": "1.0.0"}]
 }

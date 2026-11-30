@@ -166,14 +166,14 @@ docker compose stop nyravio
 DB_CONTAINER=$(docker compose ps -q db)
 
 # 4. Restore database (atomic — rolls back completely on any error).
-#    pg_dump --clean only drops objects present in the dump, so objects
-#    added after the backup (e.g. newer Flyway migrations) would survive.
-#    Prepending DROP/CREATE SCHEMA ensures a clean slate.
-#    --single-transaction wraps the entire stream in one transaction:
-#    if the restore fails, the original schema is preserved by ROLLBACK.
-{ echo "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"; cat backup.sql; } | \
-    docker exec -i "$DB_CONTAINER" psql --single-transaction -v ON_ERROR_STOP=1 \
-    -U nyravio -d nyravio
+#    -X skips .psqlrc to prevent user customization from interfering.
+#    -c runs the schema reset, -f reads the dump from stdin.
+#    --single-transaction wraps both in one transaction:
+#    if any statement fails, the original schema is preserved by ROLLBACK.
+docker exec -i "$DB_CONTAINER" psql -X --single-transaction -v ON_ERROR_STOP=1 \
+    -U nyravio -d nyravio \
+    -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" \
+    -f - < backup.sql
 
 # 5. Create the application container WITHOUT starting it.
 #    Use the same image version that was running when the backup was created.
@@ -184,10 +184,10 @@ DB_CONTAINER=$(docker compose ps -q db)
 docker compose create --build nyravio
 
 # 6. Restore uploads BEFORE starting the application.
-#    Clear stale files (created after backup), copy backup, and fix ownership
+#    Clear stale files including hidden ones, copy backup, and fix ownership
 #    (docker cp creates files as root; the app runs as user nyravio).
 docker compose run --rm --no-deps --user root --entrypoint sh nyravio -c \
-    "rm -rf /app/data/uploads/*"
+    "find /app/data/uploads -mindepth 1 -maxdepth 1 -exec rm -rf {} +"
 APP_CONTAINER=$(docker compose ps -q -a nyravio)
 if [ -z "$APP_CONTAINER" ]; then
   echo "Error: nyravio container not found"
@@ -238,10 +238,12 @@ docker compose stop nyravio
 cp .env.backup .env
 
 # 4. Restore pre-upgrade database (atomic — rolls back on any error).
+#    -X skips .psqlrc; -c resets the schema; -f reads the dump from stdin.
 DB_CONTAINER=$(docker compose ps -q db)
-{ echo "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"; cat backup.sql; } | \
-    docker exec -i "$DB_CONTAINER" psql --single-transaction -v ON_ERROR_STOP=1 \
-    -U nyravio -d nyravio
+docker exec -i "$DB_CONTAINER" psql -X --single-transaction -v ON_ERROR_STOP=1 \
+    -U nyravio -d nyravio \
+    -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" \
+    -f - < backup.sql
 
 # 5. Create the previous application container WITHOUT starting it
 #    For prebuilt images:
@@ -250,9 +252,9 @@ NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:PREVIOUS_VERSION docker compose create --
 #    git checkout vPREVIOUS_VERSION && docker compose create --build nyravio
 
 # 6. Restore uploads BEFORE starting the application.
-#    Clear stale files, copy backup, and fix ownership.
+#    Clear stale files including hidden ones, copy backup, and fix ownership.
 docker compose run --rm --no-deps --user root --entrypoint sh nyravio -c \
-    "rm -rf /app/data/uploads/*"
+    "find /app/data/uploads -mindepth 1 -maxdepth 1 -exec rm -rf {} +"
 APP_CONTAINER=$(docker compose ps -q -a nyravio)
 if [ -z "$APP_CONTAINER" ]; then
   echo "Error: nyravio container not found"
