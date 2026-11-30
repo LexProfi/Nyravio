@@ -41,6 +41,7 @@ backend/data/
 # Backup artifacts (created by INSTALL.md procedures)
 backup.sql
 backup-metadata.json
+uploads.tar
 uploads-backup/
 nyravio-backup-*/
 

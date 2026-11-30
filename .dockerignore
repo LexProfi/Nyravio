@@ -55,6 +55,7 @@ sbom-*.cdx.json
 # Backup artifacts
 backup.sql
 backup-metadata.json
+uploads.tar
 uploads-backup
 nyravio-backup-*
 
