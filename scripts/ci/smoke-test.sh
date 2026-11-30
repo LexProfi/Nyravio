@@ -236,7 +236,10 @@ echo "--- Phase 5: Restart and persistence ---"
 echo "Restarting application..."
 docker compose restart nyravio
 echo "Waiting for readiness..."
-curl --fail -sS --retry 25 --retry-connrefused --retry-delay 3 "$BASE_URL/health/ready" > /dev/null
+# --retry-all-errors: also retry on connection-reset (curl 56) during
+# the brief window between container stop and new process readiness.
+sleep 3
+curl --fail -sS --retry 30 --retry-all-errors --retry-delay 3 --retry-max-time 120 "$BASE_URL/health/ready" > /dev/null
 pass "Application restarted"
 
 echo "Re-authenticating..."
