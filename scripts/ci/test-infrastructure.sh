@@ -2126,11 +2126,42 @@ else
     pass "validate-release-assets.sh: hidden dotfile detected (FR-04)"
 fi
 
+# ── isolate_test_environment tests ──
+echo ""
+echo "── isolate_test_environment tests ──"
+
+source "$SCRIPT_DIR/lib-test-helpers.sh"
+
+# Verify that isolate_test_environment clears inherited product variables.
+export NYRAVIO_SIGNING_SECRET="leak" POSTGRES_PASSWORD="leak" COMPOSE_FILE="/wrong" \
+       NYRAVIO_ADMIN_ENCRYPTION_KEY="leak" NYRAVIO_SETUP_TOKEN="leak" NYRAVIO_PORT="9999" \
+       POSTGRES_DB="wrong" POSTGRES_USER="wrong" JAVA_TOOL_OPTIONS="-Xbad" \
+       NYRAVIO_IMAGE="wrong:tag" COMPOSE_PROFILES="wrong"
+isolate_test_environment "$REPO_ROOT"
+ISOLATION_OK=true
+[ "$COMPOSE_FILE" = "$REPO_ROOT/compose.yaml" ] || ISOLATION_OK=false
+[ -z "${NYRAVIO_SIGNING_SECRET:-}" ] || ISOLATION_OK=false
+[ -z "${POSTGRES_PASSWORD:-}" ] || ISOLATION_OK=false
+[ -z "${NYRAVIO_ADMIN_ENCRYPTION_KEY:-}" ] || ISOLATION_OK=false
+[ -z "${NYRAVIO_SETUP_TOKEN:-}" ] || ISOLATION_OK=false
+[ -z "${NYRAVIO_PORT:-}" ] || ISOLATION_OK=false
+[ -z "${POSTGRES_DB:-}" ] || ISOLATION_OK=false
+[ -z "${POSTGRES_USER:-}" ] || ISOLATION_OK=false
+[ -z "${JAVA_TOOL_OPTIONS:-}" ] || ISOLATION_OK=false
+[ -z "${NYRAVIO_IMAGE:-}" ] || ISOLATION_OK=false
+[ -z "${COMPOSE_PROFILES:-}" ] || ISOLATION_OK=false
+# Infrastructure vars must survive
+[ -n "${PATH:-}" ] || ISOLATION_OK=false
+[ -n "${HOME:-}" ] || ISOLATION_OK=false
+if [ "$ISOLATION_OK" = "true" ]; then
+    pass "isolate_test_environment: product vars cleared, infrastructure preserved"
+else
+    fail "isolate_test_environment: isolation incomplete"
+fi
+
 # ── require_container_stopped tests ──
 echo ""
 echo "── require_container_stopped tests ──"
-
-source "$SCRIPT_DIR/lib-test-helpers.sh"
 
 # 9ab. Empty container ID → failure
 if require_container_stopped "" "test-label" > /dev/null 2>&1; then

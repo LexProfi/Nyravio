@@ -50,6 +50,9 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # shellcheck source=lib-test-helpers.sh
 source "$SCRIPT_DIR/lib-test-helpers.sh"
 
+# Isolate from caller's environment before creating any resources.
+isolate_test_environment "$REPO_ROOT"
+
 # Isolated environment: unique project, unique port, dedicated .env
 COMPOSE_PROJECT="nyravio-upgrade-$$"
 HOST_PORT=$((19000 + ($$ % 1000)))

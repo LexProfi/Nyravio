@@ -150,21 +150,35 @@ docker compose start nyravio
 
 ### Restore from backup
 
+> **Prerequisites**: You need the backup `.sql` file, the uploads directory,
+> and the **original `.env` file** that was in use when the backup was created
+> (it contains `NYRAVIO_ADMIN_ENCRYPTION_KEY` and other secrets required for
+> decryption).
+
 ```bash
-# Restore your .env file if needed
+# 1. Restore your .env file and record the application version from backup time
 cp .env.backup .env
 
-# Stop the application (keep database running)
+# 2. Stop the application (keep database running)
 docker compose stop nyravio
 
-# Find the database container (fresh ID after potential restart)
+# 3. Find the database container
 DB_CONTAINER=$(docker compose ps -q db)
 
-# Restore database (atomic transaction, fail on errors)
-docker exec -i "$DB_CONTAINER" psql --single-transaction -v ON_ERROR_STOP=1 -U nyravio -d nyravio < backup.sql
+# 4. Restore database (atomic transaction, fail on errors)
+#    The backup contains DROP/CREATE statements (--clean --if-exists),
+#    so it replaces the existing schema within a single transaction.
+docker exec -i "$DB_CONTAINER" psql --single-transaction -v ON_ERROR_STOP=1 \
+    -U nyravio -d nyravio < backup.sql
 
-# Restore uploads volume (docker cp works on stopped containers)
-# Use -a flag to include stopped containers in the listing
+# 5. Recreate the application container with the correct image version.
+#    Use the same image version that was running when the backup was created.
+#    For prebuilt images, set NYRAVIO_IMAGE to the exact version:
+#      NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:VERSION docker compose up -d --no-build
+#    For source builds at the matching Git tag:
+docker compose up -d
+
+# 6. Restore uploads volume (after container is created)
 APP_CONTAINER=$(docker compose ps -q -a nyravio)
 if [ -z "$APP_CONTAINER" ]; then
   echo "Error: nyravio container not found"
@@ -172,9 +186,14 @@ if [ -z "$APP_CONTAINER" ]; then
 fi
 docker cp ./uploads-backup/. "$APP_CONTAINER:/app/data/uploads/"
 
-# Restart the application
-docker compose up -d
+# 7. Verify the restore
+curl -f http://localhost:8080/health/ready
 ```
+
+> **Important**: The application image version must match the database schema.
+> Running a newer application version against a restored older database may
+> apply forward-only Flyway migrations that cannot be reversed. Running an
+> older version against a newer schema will fail on startup.
 
 ### Automated backup validation
 
@@ -184,27 +203,52 @@ Run the backup test script to verify your backup/restore pipeline:
 bash scripts/ci/backup-test.sh
 ```
 
+This script creates an isolated environment, writes test data, creates a backup,
+restores it to a separate instance, and verifies data integrity including encrypted
+credential decryption and wrong-key rejection.
+
 ## Rollback
 
-### Rollback to a previous version
+Rollback requires a **pre-upgrade database backup**. There is no automatic rollback mechanism.
+
+### Rollback procedure
 
 ```bash
-# Stop the current version
-docker compose down
+# 1. Confirm you have a pre-upgrade backup
+ls backup.sql .env.backup uploads-backup/
 
-# Check out the previous version
-git checkout v0.1.0
+# 2. Stop the application (keep database running)
+docker compose stop nyravio
 
-# Start the previous version
-docker compose up -d --build
+# 3. Restore the pre-upgrade database
+DB_CONTAINER=$(docker compose ps -q db)
+docker exec -i "$DB_CONTAINER" psql --single-transaction -v ON_ERROR_STOP=1 \
+    -U nyravio -d nyravio < backup.sql
+
+# 4. Restore the pre-upgrade .env
+cp .env.backup .env
+
+# 5. Start the previous application version
+#    For prebuilt images:
+NYRAVIO_IMAGE=ghcr.io/lexprofi/nyravio:PREVIOUS_VERSION docker compose up -d --no-build
+#    For source builds, check out the previous tag first:
+#    git checkout vPREVIOUS_VERSION && docker compose up -d --build
+
+# 6. Restore uploads
+APP_CONTAINER=$(docker compose ps -q -a nyravio)
+docker cp ./uploads-backup/. "$APP_CONTAINER:/app/data/uploads/"
+
+# 7. Verify
+curl -f http://localhost:8080/health/ready
 ```
 
 ### Limitations
 
-- **Database rollback is not automatic.** Flyway migrations are forward-only. Rolling back to a version with fewer migrations requires restoring a database backup taken **before** the upgrade.
+- **Database rollback is not automatic.** Flyway migrations are forward-only. Rolling back requires restoring a database backup taken **before** the upgrade.
 - **Always back up before upgrading** — a pre-upgrade database dump is the only reliable rollback mechanism for schema changes.
 - If a migration has already run, downgrading the application version without restoring the database will cause startup failures (Flyway detects the version mismatch).
 - **Encrypted credentials** (LLM provider keys, tool server credentials) require the original `NYRAVIO_ADMIN_ENCRYPTION_KEY` from `.env` — without it, they cannot be decrypted even if the database is restored correctly.
+- **MCP master keys** (`NYRAVIO_MCP_MASTER_KEYS`) must also be preserved if MCP connection credentials are stored.
 
 ## Verification
 

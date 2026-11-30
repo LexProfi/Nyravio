@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Optional commit SHA override (uses branch HEAD if empty)
+        type: string
+        required: false
   workflow_call:
     inputs:
       source_sha:
@@ -206,7 +211,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 0
       - name: Install actionlint

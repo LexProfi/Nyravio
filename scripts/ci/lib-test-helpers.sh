@@ -27,6 +27,31 @@
 #   - Requires: curl, jq
 #
 
+# Isolate test environment from inherited shell variables.
+#
+# Docker Compose interpolation precedence: shell environment > .env file.
+# Without explicit isolation, a caller's POSTGRES_PASSWORD, NYRAVIO_SIGNING_SECRET,
+# or COMPOSE_FILE could silently override the test's --env-file values.
+#
+# This function:
+# 1. Pins COMPOSE_FILE to the repository's compose.yaml (no override files).
+# 2. Unsets all Compose-interpolated product variables so --env-file controls them.
+# 3. Preserves infrastructure variables (PATH, HOME, DOCKER_*, CI, RUNNER_*, etc.).
+# 4. Sets umask 077 for temp files containing secrets.
+#
+# Usage: isolate_test_environment REPO_ROOT
+isolate_test_environment() {
+    local repo_root="$1"
+    export COMPOSE_FILE="$repo_root/compose.yaml"
+    unset NYRAVIO_IMAGE NYRAVIO_PORT NYRAVIO_SIGNING_SECRET \
+          NYRAVIO_ADMIN_ENCRYPTION_KEY NYRAVIO_SETUP_TOKEN \
+          NYRAVIO_SETUP_NETWORKALLOWLIST NYRAVIO_MCP_MASTER_KEYS \
+          NYRAVIO_MCP_OAUTH_CLIENT_ID NYRAVIO_MCP_OAUTH_REDIRECT_URI \
+          POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD \
+          JAVA_TOOL_OPTIONS COMPOSE_PROFILES 2>/dev/null || true
+    umask 077
+}
+
 # Wait for application readiness probe.
 # Usage: wait_for_ready BASE_URL [TIMEOUT_SECONDS]
 wait_for_ready() {

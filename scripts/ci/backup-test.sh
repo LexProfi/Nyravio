@@ -32,25 +32,25 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --strict)       STRICT="true"; shift ;;
         --expected-id)  EXPECTED_IMAGE_ID="${2:-}"; shift 2 ;;
-        *)              shift ;;
+        -*)             echo "Unknown flag: $1"; exit 1 ;;
+        *)              echo "Unknown argument: $1"; exit 1 ;;
     esac
 done
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-# Never inherit a caller-supplied Compose file or production credentials.
-export COMPOSE_FILE="$REPO_ROOT/compose.yaml"
-unset NYRAVIO_SIGNING_SECRET NYRAVIO_ADMIN_ENCRYPTION_KEY POSTGRES_PASSWORD NYRAVIO_SETUP_TOKEN NYRAVIO_PORT
 
 # shellcheck source=lib-test-helpers.sh
 source "$SCRIPT_DIR/lib-test-helpers.sh"
+
+# Isolate from caller's environment before creating any resources.
+isolate_test_environment "$REPO_ROOT"
 
 # Isolated environments: source and restore are separate compose projects
 SOURCE_PROJECT="nyravio-backup-src-$$"
 RESTORE_PROJECT="nyravio-backup-dst-$$"
 SOURCE_PORT=$((19000 + ($$ % 1000)))
 RESTORE_PORT=$((20000 + ($$ % 1000)))
-umask 077
 TEST_ENV_DIR=$(mktemp -d)
 BACKUP_FILE="$TEST_ENV_DIR/backup.sql"
 
