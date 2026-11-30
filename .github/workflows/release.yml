@@ -1,0 +1,359 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 0.1.0, 0.2.0-rc.1)"
+        required: true
+        type: string
+      dry_run:
+        description: Validate and prepare without publishing
+        type: boolean
+        default: true
+      ref:
+        description: Product ref (empty = workflow commit)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      version: ${{ steps.resolve.outputs.version }}
+      image: ${{ steps.resolve.outputs.image }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Resolve and validate source
+        id: resolve
+        env:
+          VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          SHA=$(git rev-parse HEAD)
+          if [ "$DRY_RUN" != true ]; then
+            [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Publish only from main"; exit 1; }
+            git merge-base --is-ancestor "$SHA" origin/main
+          elif [ "$SHA" != "$GITHUB_SHA" ]; then
+            git merge-base --is-ancestor "$SHA" origin/main
+          fi
+          bash scripts/ci/version-check.sh "$VERSION" --release
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          {
+            echo "sha=$SHA"
+            echo "version=$VERSION"
+            echo "image=$IMAGE"
+          } >> "$GITHUB_OUTPUT"
+
+  quality-gate:
+    name: Release Quality Gate
+    needs: validate
+    uses: ./.github/workflows/ci.yml
+    with:
+      source_sha: ${{ needs.validate.outputs.sha }}
+
+  prepare:
+    name: Build and verify release package
+    needs: [validate, quality-gate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: read
+      attestations: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      checksum: ${{ steps.package.outputs.checksum }}
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+      SOURCE_SHA: ${{ needs.validate.outputs.sha }}
+      IMAGE: ${{ needs.validate.outputs.image }}
+      COMPOSE_PROJECT_NAME: nyravio-release-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-work/orchestration
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3
+      - name: Verify checkout identity
+        env:
+          ORCH_SHA: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$SOURCE_SHA" ]
+          [ "$(git -C .release-work/orchestration rev-parse HEAD)" = "$ORCH_SHA" ]
+      - name: Install release tooling
+        run: bash .release-work/orchestration/scripts/ci/install-release-tools.sh prepare
+      - name: Build once
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198e19c816612b # v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: nyravio:verify
+          platforms: linux/amd64
+          build-args: NYRAVIO_VERSION=${{ needs.validate.outputs.version }}
+          labels: |
+            org.opencontainers.image.title=Nyravio
+            org.opencontainers.image.version=${{ needs.validate.outputs.version }}
+            org.opencontainers.image.revision=${{ needs.validate.outputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.licenses=Apache-2.0
+            io.nyravio.release.run-id=${{ github.run_id }}
+            io.nyravio.release.run-attempt=${{ github.run_attempt }}
+      - name: Verify image and runtime version
+        id: image
+        run: |
+          set -euo pipefail
+          ID=$(docker inspect --format='{{.Id}}' nyravio:verify)
+          [ "$(docker inspect --format='{{index .Config.Labels "org.opencontainers.image.version"}}' nyravio:verify)" = "$VERSION" ]
+          [ "$(docker inspect --format='{{index .Config.Labels "org.opencontainers.image.revision"}}' nyravio:verify)" = "$SOURCE_SHA" ]
+          container=$(docker create nyravio:verify)
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          docker cp "$container:/app/app.jar" "$RUNNER_TEMP/app.jar"
+          python3 - "$RUNNER_TEMP/app.jar" "$VERSION" <<'PY'
+          import re, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as jar:
+              manifest = re.sub(r"\r?\n ", "", jar.read("META-INF/MANIFEST.MF").decode()).splitlines()
+          assert "Implementation-Version: " + sys.argv[2] in manifest, "JAR version mismatch"
+          PY
+          docker run --rm --entrypoint /bin/sh nyravio:verify -ec '
+            for f in /app/LICENSE /app/NOTICE /app/THIRD_PARTY_NOTICES.md; do
+              test -s "$f"
+            done
+            test -n "$(ls -A /app/licenses/third-party/)"
+          '
+          echo "id=$ID" >> "$GITHUB_OUTPUT"
+      - name: Smoke test
+        env:
+          CI: "true"
+        run: |
+          set -euo pipefail
+          bash setup.sh
+          NYRAVIO_IMAGE=nyravio:verify docker compose up -d --no-build --wait --wait-timeout 240
+          bash scripts/ci/smoke-test.sh
+          docker compose down --volumes --remove-orphans --timeout 30
+      - name: Backup and restore
+        env:
+          EXPECTED_ID: ${{ steps.image.outputs.id }}
+        run: NYRAVIO_IMAGE=nyravio:verify bash scripts/ci/backup-test.sh --strict --expected-id "$EXPECTED_ID"
+      - name: Log in to read upgrade baseline
+        uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Upgrade test
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
+          EXPECTED_ID: ${{ steps.image.outputs.id }}
+        run: |
+          set -euo pipefail
+          # The test helper resolves its compose files relative to the product.
+          # The baseline selector is trusted workflow code.
+          bash .release-work/orchestration/scripts/ci/release-package.sh upgrade "$VERSION" "$IMAGE" "$EXPECTED_ID"
+      - name: Backend SBOM
+        working-directory: backend
+        run: ./gradlew cyclonedxBom -PreleaseVersion="$VERSION" --no-daemon
+      - name: Frontend SBOM
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          npm ci
+          npx --yes @cyclonedx/cyclonedx-npm@6.0.1 --package-lock-only --omit dev --omit optional --output-file "$RUNNER_TEMP/frontend-sbom.cdx.json"
+      - name: Prepare immutable package
+        id: package
+        env:
+          EXPECTED_ID: ${{ steps.image.outputs.id }}
+          ORCH_SHA: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          PACKAGE="$RUNNER_TEMP/release-package"
+          mkdir -p "$PACKAGE/assets"
+          cp backend/build/reports/backend-sbom.json "$PACKAGE/assets/backend-sbom.cdx.json"
+          cp "$RUNNER_TEMP/frontend-sbom.cdx.json" "$PACKAGE/assets/frontend-sbom.cdx.json"
+          [ "$(docker inspect --format='{{.Id}}' nyravio:verify)" = "$EXPECTED_ID" ]
+          syft nyravio:verify -o "cyclonedx-json=$PACKAGE/assets/container-sbom.cdx.json"
+          docker save nyravio:verify -o "$PACKAGE/image.tar"
+          DIGEST=$(crane digest --tarball "$PACKAGE/image.tar")
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          python3 - "$VERSION" "$PACKAGE/notes.md" <<'PY'
+          import re, sys
+          from pathlib import Path
+          version, output = sys.argv[1:]
+          text = Path("CHANGELOG.md").read_text()
+          pattern = r"(?m)^## \[" + re.escape(version) + r"\][^\n]*\n"
+          matches = list(re.finditer(pattern, text))
+          assert len(matches) == 1, "Expected exactly one changelog entry"
+          notes = re.split(r"(?m)^## ", text[matches[0].end():], maxsplit=1)[0].strip()
+          assert notes and len(notes.encode()) <= 120000, "Invalid release notes"
+          Path(output).write_text(notes)
+          PY
+          jq -n --arg version "$VERSION" --arg sha "$SOURCE_SHA" --arg orch "$ORCH_SHA" \
+            --arg image "$IMAGE:$VERSION" --arg id "$EXPECTED_ID" --arg digest "$DIGEST" \
+            --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg archive "$(sha256sum "$PACKAGE/image.tar" | awk '{print $1}')" \
+            --arg notes "$(sha256sum "$PACKAGE/notes.md" | awk '{print $1}')" \
+            --arg backend "$(sha256sum "$PACKAGE/assets/backend-sbom.cdx.json" | awk '{print $1}')" \
+            --arg frontend "$(sha256sum "$PACKAGE/assets/frontend-sbom.cdx.json" | awk '{print $1}')" \
+            --arg container "$(sha256sum "$PACKAGE/assets/container-sbom.cdx.json" | awk '{print $1}')" \
+            '{schema_version:1,version:$version,source_sha:$sha,orchestration_sha:$orch,
+              registry_image:$image,candidate_image_id:$id,registry_digest:$digest,expected_digest:$digest,
+              workflow_run_id:$run,run_attempt:$attempt,archive_sha256:$archive,notes_sha256:$notes,
+              sbom_sha256:{"backend-sbom.cdx.json":$backend,"frontend-sbom.cdx.json":$frontend,"container-sbom.cdx.json":$container}}' \
+            > "$PACKAGE/assets/release-manifest.json"
+          (cd "$PACKAGE/assets" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json > SHA256SUMS)
+          bash .release-work/orchestration/scripts/ci/validate-release-assets.sh --strict "$PACKAGE/assets"
+          # Prove the real schema validator rejects a schema-only defect.
+          INVALID_SBOM="$RUNNER_TEMP/invalid-schema.cdx.json"
+          jq '.version = "not-an-integer"' "$PACKAGE/assets/backend-sbom.cdx.json" > "$INVALID_SBOM"
+          VALIDATOR=.release-work/orchestration/scripts/ci/validate-sbom.sh
+          STATUS=0
+          DIAGNOSTIC=$(bash "$VALIDATOR" --strict "$INVALID_SBOM" 2>&1) || STATUS=$?
+          [ "$STATUS" = 1 ]
+          grep -Fq "PASS: invalid-schema.cdx.json" <<< "$DIAGNOSTIC"
+          grep -Fq "FAIL: invalid-schema.cdx.json does not validate" <<< "$DIAGNOSTIC"
+          grep -Fq "is not of type 'integer'" <<< "$DIAGNOSTIC"
+          rm -f "$INVALID_SBOM"
+          echo "PASS: Official schema rejects invalid BOM version"
+          source .release-work/orchestration/scripts/ci/lib-release.sh
+          verify_manifest_payload "$PACKAGE/assets/release-manifest.json"
+          CHECKSUM=$(sha256sum "$PACKAGE/assets/SHA256SUMS" | awk '{print $1}')
+          bash .release-work/orchestration/scripts/ci/release-package.sh verify "$PACKAGE" "$CHECKSUM" "$VERSION" "$SOURCE_SHA" "$ORCH_SHA" "$IMAGE"
+          echo "checksum=$CHECKSUM" >> "$GITHUB_OUTPUT"
+          {
+            printf '### Verified release package\n\nVersion: %s\n\nSource: %s\n\nDigest: %s\n\nChecksum: %s\n\n' "$VERSION" "$SOURCE_SHA" "$DIGEST" "$CHECKSUM"
+            cat "$PACKAGE/notes.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload
+        with:
+          name: release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-package/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Record approved artifact link
+        env:
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: printf '\n[Verified package](%s)\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
+      - name: Cleanup test containers
+        if: always()
+        run: docker compose down --volumes --remove-orphans --timeout 30
+
+  publish:
+    name: Publish verified release
+    needs: [validate, prepare]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: write
+      packages: write
+      attestations: write
+      id-token: write
+    env:
+      GH_ACTOR: ${{ github.actor }}
+      VERSION: ${{ needs.validate.outputs.version }}
+      SOURCE_SHA: ${{ needs.validate.outputs.sha }}
+      IMAGE: ${{ needs.validate.outputs.image }}
+      ORCH_SHA: ${{ github.workflow_sha }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify publication authorization
+        env:
+          ENABLED: ${{ vars.NYRAVIO_RELEASE_ENABLED }}
+        run: |
+          set -euo pipefail
+          [ "$GITHUB_REF" = refs/heads/main ]
+          [ "$ENABLED" = true ]
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Verify trusted checkout
+        run: test "$(git rev-parse HEAD)" = "$ORCH_SHA"
+      - name: Install release tooling
+        run: bash scripts/ci/install-release-tools.sh
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/release-package
+      - name: Verify approved package
+        env:
+          PACKAGE_CHECKSUM: ${{ needs.prepare.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          PACKAGE="$RUNNER_TEMP/release-package"
+          bash scripts/ci/release-package.sh verify "$PACKAGE" "$PACKAGE_CHECKSUM" "$VERSION" "$SOURCE_SHA" "$ORCH_SHA" "$IMAGE"
+          echo "DIGEST=$(jq -er '.registry_digest' "$PACKAGE/assets/release-manifest.json")" >> "$GITHUB_ENV"
+      - name: Log in to GHCR
+        uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Preflight and publish versioned image
+        id: image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/ci/publish-release.sh image
+      - name: Attest approved release manifest
+        if: steps.image.outputs.published != 'true'
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-path: ${{ runner.temp }}/release-package/assets/release-manifest.json
+      - name: Attest published image
+        if: steps.image.outputs.published != 'true'
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-name: ${{ needs.validate.outputs.image }}
+          subject-digest: ${{ env.DIGEST }}
+          push-to-registry: true
+      - name: Publish verified release and eligible latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/ci/publish-release.sh finalize

@@ -1,0 +1,56 @@
+# Dependabot — automated dependency update PRs
+# https://docs.github.com/en/code-security/dependabot/dependabot-version-updates
+
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      spring:
+        patterns: ["org.springframework*"]
+      testing:
+        patterns: ["org.junit*", "org.assertj*", "org.mockito*", "org.testcontainers*"]
+    open-pull-requests-limit: 10
+    labels: [dependencies, java]
+    commit-message:
+      prefix: "chore(deps)"
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      svelte:
+        patterns: ["svelte*", "@sveltejs*"]
+      codemirror:
+        patterns: ["@codemirror*"]
+      tiptap:
+        patterns: ["@tiptap*"]
+      testing:
+        patterns: ["vitest*", "@playwright*", "@testing-library*"]
+    open-pull-requests-limit: 10
+    labels: [dependencies, javascript]
+    commit-message:
+      prefix: "chore(deps)"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies, ci]
+    commit-message:
+      prefix: "chore(ci)"
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+    labels: [dependencies, docker]
+    commit-message:
+      prefix: "chore(docker)"

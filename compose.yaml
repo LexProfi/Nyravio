@@ -15,6 +15,7 @@
 
 services:
   nyravio:
+    image: ${NYRAVIO_IMAGE:-nyravio:local}
     build: .
     ports:
       - "${NYRAVIO_PORT:-8080}:8080"
@@ -61,7 +62,7 @@ services:
     image: apache/tika:3.1.0.0
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:9998/tika || exit 1"]
+      test: ["CMD-SHELL", "curl -sf http://localhost:9998/tika > /dev/null 2>&1 || bash -c 'echo > /dev/tcp/localhost/9998' 2>/dev/null"]
       interval: 10s
       timeout: 5s
       retries: 5

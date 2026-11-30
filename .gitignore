@@ -38,6 +38,16 @@ sbom-*.cdx.json
 # Local embedded database (dev/test)
 backend/data/
 
+# Backup artifacts (created by INSTALL.md procedures)
+backup.sql
+backup-metadata.json
+env.backup
+uploads.tar
+uploads-backup/
+nyravio-backup-*/
+nyravio-image-backup.tar
+nyravio-image-backup.tar.sha256
+
 # Diagnostics and ephemeral artifacts
 *.log
 *.pid
@@ -66,3 +76,4 @@ test-results/
 
 # Private root maintainer instructions
 /CLAUDE.md
+/AGENTS.md

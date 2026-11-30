@@ -1,0 +1,39 @@
+# Gitleaks — Fingerprint-Based Allowlist
+#
+# Each line is a finding fingerprint to permanently ignore.
+# These are all test-only values (test configs, test classes, CI scripts)
+# that are not production secrets.
+#
+# Format: <commit-sha>:<file-path>:<rule-id>:<line-number>
+
+# CI smoke test: curl -H "Authorization: Bearer $TOKEN" (runtime variable, not a secret)
+b0fca4e7c923f33756541598b3abe3a24d07ac64:scripts/ci/smoke-test.sh:curl-auth-header:177
+
+# Test configuration: application-postgres.yml test DB credentials
+fc657ed91c094568b9d632486420f3e6b87c7af4:backend/src/integrationTest/resources/application-postgres.yml:generic-api-key:31
+
+# Test class: AccessTokenRevocationOnRefreshTest test signing keys
+c7ca7eee68cf1157b807c161ae5ab97bd1fc2172:backend/src/test/java/ai/evacortex/nyravio/identity/AccessTokenRevocationOnRefreshTest.java:generic-api-key:87
+c7ca7eee68cf1157b807c161ae5ab97bd1fc2172:backend/src/test/java/ai/evacortex/nyravio/identity/AccessTokenRevocationOnRefreshTest.java:generic-api-key:130
+c7ca7eee68cf1157b807c161ae5ab97bd1fc2172:backend/src/test/java/ai/evacortex/nyravio/identity/AccessTokenRevocationOnRefreshTest.java:generic-api-key:180
+
+# Test configuration: application-test.yml test signing key
+1b94722fd6d38e343be5ba8525e9796109dc5bf5:backend/src/main/resources/application-test.yml:generic-api-key:24
+
+# Test class: AdminConfigEncryptionTest test encryption key
+5053d7d06bf25349b393b9854fbf92c19546659f:backend/src/test/java/ai/evacortex/nyravio/admin/AdminConfigEncryptionTest.java:generic-api-key:123
+
+# Test class: PasswordResetIntegrationTest test signing key
+2f0413c1395fd306d1de3a5d9fb61d04e06e7a32:backend/src/test/java/ai/evacortex/nyravio/identity/PasswordResetIntegrationTest.java:generic-api-key:42
+
+# Historical baseline file (commit d151d2e): contained Secret/Match values
+# before redaction. These are the same test secrets listed above, found in
+# the prior version of .gitleaks-baseline.json itself.
+d151d2ed6838b310351e42162a90c9bb9f5a0fb8:.gitleaks-baseline.json:generic-api-key:9
+d151d2ed6838b310351e42162a90c9bb9f5a0fb8:.gitleaks-baseline.json:generic-api-key:29
+d151d2ed6838b310351e42162a90c9bb9f5a0fb8:.gitleaks-baseline.json:generic-api-key:49
+d151d2ed6838b310351e42162a90c9bb9f5a0fb8:.gitleaks-baseline.json:generic-api-key:69
+d151d2ed6838b310351e42162a90c9bb9f5a0fb8:.gitleaks-baseline.json:generic-api-key:88
+d151d2ed6838b310351e42162a90c9bb9f5a0fb8:.gitleaks-baseline.json:generic-api-key:89
+d151d2ed6838b310351e42162a90c9bb9f5a0fb8:.gitleaks-baseline.json:generic-api-key:109
+d151d2ed6838b310351e42162a90c9bb9f5a0fb8:.gitleaks-baseline.json:generic-api-key:129

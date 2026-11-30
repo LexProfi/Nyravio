@@ -29,6 +29,11 @@ spec
 
 # Private root maintainer instructions
 CLAUDE.md
+AGENTS.md
+
+# Private tools
+tools
+backend/tools
 
 # Build artifacts and caches
 backend/.gradle
@@ -46,6 +51,16 @@ frontend/playwright-report
 
 # Generated SBOMs
 sbom-*.cdx.json
+
+# Backup artifacts
+backup.sql
+backup-metadata.json
+env.backup
+uploads.tar
+uploads-backup
+nyravio-backup-*
+nyravio-image-backup.tar
+nyravio-image-backup.tar.sha256
 
 # Ephemeral
 *.log

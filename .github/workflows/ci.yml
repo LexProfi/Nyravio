@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      source_sha:
+        description: Exact product revision for release checks
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -22,6 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
@@ -29,7 +36,7 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
-          cache-read-only: true
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
       - name: Build and test
         working-directory: backend
         run: ./gradlew clean build --no-daemon
@@ -41,6 +48,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -100,6 +108,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
@@ -107,7 +116,7 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
-          cache-read-only: true
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
       - name: Initialize pgvector
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
@@ -125,6 +134,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
@@ -132,7 +142,7 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
-          cache-read-only: true
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
       - name: Generate backend SBOM
         working-directory: backend
         run: ./gradlew cyclonedxBom --no-daemon
@@ -149,47 +159,125 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
-      - name: Check for private paths
+          fetch-depth: 0
+      - name: Repository safety check
+        run: bash scripts/ci/safety-check.sh
+      - name: Authorship check
+        run: bash scripts/ci/authorship-check.sh --all
+
+  secret-scanning:
+    name: Secret scanning
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install gitleaks
+        env:
+          GITLEAKS_VERSION: "8.21.2"
         run: |
           set -euo pipefail
-          tracked=$(git ls-files .internal spec CLAUDE.md AGENTS.md .env)
-          if [ -n "$tracked" ]; then
-            echo "FAIL: Private paths have tracked files:"
-            echo "$tracked"
+          GITLEAKS_URL="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          curl -sSfL "${GITLEAKS_URL}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
+          curl -sSfL "${GITLEAKS_URL}/gitleaks_${GITLEAKS_VERSION}_checksums.txt" -o /tmp/gitleaks-checksums.txt
+          EXPECTED=$(grep "linux_x64.tar.gz" /tmp/gitleaks-checksums.txt | awk '{print $1}')
+          ACTUAL=$(sha256sum /tmp/gitleaks.tar.gz | awk '{print $1}')
+          if [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "::error::Gitleaks checksum mismatch: expected=$EXPECTED actual=$ACTUAL"
             exit 1
           fi
-          echo "PASS: No private paths in git index"
+          tar xz -C /usr/local/bin gitleaks < /tmp/gitleaks.tar.gz
+          gitleaks version
+      - name: Scan git history
+        run: |
+          set -euo pipefail
+          gitleaks detect --source . --log-opts=--all --no-banner --redact --exit-code 1
+          echo "PASS: No new secrets detected"
+
+  infrastructure:
+    name: Infrastructure regression tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install actionlint
+        run: |
+          set -euo pipefail
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Infrastructure tests
+        run: bash scripts/ci/test-infrastructure.sh --quick --strict
 
   docker-smoke:
     name: Docker smoke test
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    env:
+      COMPOSE_PROJECT_NAME: nyravio-ci-${{ github.run_id }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
       - name: Build and start
         run: |
           set -euo pipefail
           bash setup.sh
           docker compose up -d --build --wait --wait-timeout 240
-      - name: Check health
-        run: |
-          curl --fail --silent --show-error --retry 5 --retry-connrefused http://127.0.0.1:8080/health/live
+      - name: Smoke test
+        env:
+          CI: "true"
+        run: bash scripts/ci/smoke-test.sh
       - name: Remove test environment
         if: always()
-        run: docker compose down --volumes --remove-orphans
+        run: docker compose down --volumes --remove-orphans --timeout 30
 
   quality-gate:
     name: Quality Gate
     if: always()
-    needs: [backend, frontend, postgres-integration, sbom, safety, docker-smoke]
+    needs: [backend, frontend, postgres-integration, sbom, safety, secret-scanning, infrastructure, docker-smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require every job to succeed
+      - name: Evaluate results
         env:
           JOB_RESULTS: ${{ toJSON(needs) }}
         run: |
-          jq -e 'length == 6 and all(.[]; .result == "success")' <<< "$JOB_RESULTS"
+          set -euo pipefail
+          echo "Job results:"
+          echo "$JOB_RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo ""
+
+          # Explicit expected job names — catches renamed/removed/added jobs
+          EXPECTED_JOBS="backend frontend postgres-integration sbom safety secret-scanning infrastructure docker-smoke"
+          for job in $EXPECTED_JOBS; do
+            if ! echo "$JOB_RESULTS" | jq -e --arg j "$job" '.[$j]' > /dev/null 2>&1; then
+              echo "FAIL: Expected job '$job' not found in results"
+              exit 1
+            fi
+          done
+
+          EXPECTED=8
+          ACTUAL=$(echo "$JOB_RESULTS" | jq 'length')
+          if [ "$ACTUAL" -ne "$EXPECTED" ]; then
+            echo "FAIL: Expected $EXPECTED jobs but found $ACTUAL"
+            exit 1
+          fi
+
+          FAILED=$(echo "$JOB_RESULTS" | jq '[to_entries[] | select(.value.result != "success")] | length')
+          if [ "$FAILED" -gt 0 ]; then
+            echo "FAIL: $FAILED job(s) did not succeed:"
+            echo "$JOB_RESULTS" | jq -r 'to_entries[] | select(.value.result != "success") | "  \(.key): \(.value.result)"'
+            exit 1
+          fi
+
+          echo "PASS: All $EXPECTED jobs succeeded (${EXPECTED_JOBS})"

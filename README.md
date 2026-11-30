@@ -4,9 +4,13 @@
 
 ### An open-source workspace for AI.
 
-**Models, conversations, projects, knowledge, and tools — connected in one self-hosted workspace.**
+**Models change. Your work remains.**
 
-Nyravio brings everything around your AI work into one place. Choose your models, organize your projects, work with your own knowledge, and connect the tools you need — on infrastructure you control.
+Nyravio brings AI models, conversations, projects, knowledge, memory, tools, and the results of your work together in one workspace.
+
+Work with cloud and local models, use your own data, connect external tools, and create fully featured artifacts — from documents and source code to diagrams and interactive components.
+
+**Open source. Your infrastructure. Freedom to choose your models and tools.**
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![CI](https://github.com/LexProfi/Nyravio/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LexProfi/Nyravio/actions/workflows/ci.yml)
@@ -18,152 +22,424 @@ Nyravio brings everything around your AI work into one place. Choose your models
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg?logo=docker&logoColor=white)](https://www.docker.com/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/LexProfi/Nyravio/blob/main/CONTRIBUTING.md)
 
-**[Website](https://nyravio.com/) · [Get started](#get-started) · [Explore features](#what-you-can-do) · [Architecture](#architecture) · [Contribute](#contributing)**
+**[Website](https://nyravio.com/) · [Features](#features) · [Quick Start](#quick-start) · [Architecture](#architecture) · [Documentation](#documentation) · [Contributing](#contributing)**
 
 </div>
 
 ---
 
-## AI work deserves a workspace
+## AI needs more than a chat
 
-AI work doesn't end with a response. Conversations grow into projects. Documents become knowledge. Tools connect ideas to actions. The context behind that work matters just as much as the model producing the next answer.
+Working with AI rarely ends with a single response.
 
-**Nyravio brings it all together.** A connected environment where you can move between conversations, projects, knowledge, and tools without rebuilding your workflow around every new model or service.
+You investigate problems, upload documents, discuss decisions, write code, create materials, revisit previous findings, and gradually develop your projects.
 
-From personal work to shared team projects, Nyravio gives AI a place in your everyday workflow — organized, extensible, and entirely yours to run.
+But when tools exist in isolation, context gets lost. You have to explain the same background again, upload documents repeatedly, and move results between applications.
 
-## What you can do
+**Nyravio was created to bring these processes together.**
 
-### Choose your models
+Conversations are connected to projects, knowledge is available in the right context, memory helps preserve important information, and the results of your work have a dedicated space of their own.
 
-Connect supported hosted and local AI providers, including OpenAI-compatible APIs, Anthropic, Google, and Ollama. Manage your model catalog, capabilities, and preferences in one place, with the freedom to change providers as your needs evolve.
+The model becomes part of your workflow, rather than the place where that workflow begins and ends.
 
-### Give your work structure
+## Features
 
-Keep conversations organized with projects and folders. Reuse prompts, define custom instructions, and bring together the people and resources involved in a project. Your workspace stays coherent as individual conversations become ongoing work.
+### 1. Any model. One workspace.
 
-### Turn documents into usable knowledge
+Work with different AI models without switching applications or reorganizing your work.
 
-Upload files, build knowledge collections, and retrieve relevant information through document ingestion, embeddings, and vector search. Connect collections to projects, search within your knowledge, and bring supporting sources into conversations. Hybrid search also helps you find information across previous chats.
+Nyravio supports connections through:
 
-### Keep context connected
+- **OpenAI and OpenAI-compatible APIs** — a wide range of cloud-hosted and self-hosted models.
+- **Anthropic** — Claude models.
+- **Google** — the Gemini family of models.
+- **Ollama** — local models running on your own infrastructure.
 
-Nyravio combines conversation history, personal memory, project instructions, and relevant knowledge in a budget-aware context engine. Context is assembled for the selected model so useful information can carry forward without requiring you to manage every detail manually.
+Manage your model catalog, capabilities, availability, and configuration through a unified interface.
 
-### Connect tools with control
+Choose the right model for each task, switch between providers, and keep your work within your own workspace.
 
-Extend Nyravio with MCP-compatible tool servers. Discover available tools, manage personal integrations, and set trust and approval preferences for tool execution. Connect AI to external capabilities while keeping permissions visible and configurable.
+**Your workflow should not depend on a single model provider.**
 
-### Make the workspace your own
+### 2. Context that works for you
 
-Work with streaming responses, file attachments, conversation search, a prompt library, keyboard shortcuts, and a command palette. Enable web search, image generation, and background AI features where useful. Choose light or dark themes and adapt the interface to the way you work.
+The quality of an AI response depends not only on the capabilities of the model, but also on the information it receives.
 
-## Built for individuals and teams
+At the core of Nyravio is its own Context Engine, which assembles request context on the server side.
 
-Nyravio combines a straightforward user experience with the controls needed to operate a shared workspace.
+It brings together conversation history, user instructions and preferences, project information, personal and project-scoped memory, and relevant knowledge.
 
-- **Projects and shared knowledge** — organize related conversations, participants, and document collections.
-- **Identity and access** — manage users, groups, permissions, API keys, MFA, and supported OIDC/SAML sign-in.
-- **Centralized administration** — configure models, providers, tools, knowledge settings, and workspace behavior.
-- **Operational visibility** — health checks, metrics, structured logging, and administration tools.
+The system accounts for the model's available context window, allocates context budgets across information sources, and applies history compression mechanisms as conversations grow.
 
-## Open by design
+Built-in memory allows you to preserve meaningful information, use it in future conversations, and manage what is remembered.
 
-**Nyravio is open-source software, not a service you have to rent.**
+This lets you focus on the task instead of constantly reconstructing its background.
 
-Run it on your own infrastructure. Inspect the code, adapt the application, build integrations, and deploy it for yourself or your organization under the terms of the Apache License 2.0.
+**Context becomes a manageable part of the system.**
 
-The workspace is independent of proprietary EvaCortex services. You choose which model providers and integrations to connect, and how the application is operated in your environment.
+### 3. Turn your documents into knowledge
 
-## Architecture
+Upload your own materials and turn them into a searchable knowledge base.
 
-Nyravio uses established technologies and separates the workspace from model-specific and tool-specific integrations.
+Nyravio supports document content extraction, text chunking, vector embeddings, and semantic search.
 
-```text
-Svelte 5 / SvelteKit / TypeScript
-                  │
-                  ▼
-       Java 21 / Spring Boot
-         ├── Identity & permissions
-         ├── Conversations & projects
-         ├── Context engine & memory
-         ├── Document ingestion & retrieval
-         ├── Model-provider adapters
-         ├── MCP tools & approval flows
-         └── Administration & observability
-                  │
-                  ▼
-   PostgreSQL 16 + pgvector
-        Local file storage
-```
+Organize your knowledge into collections:
 
-The backend provides model routing, SSE streaming, retrieval, context assembly, and tool orchestration. The frontend brings those capabilities into a unified, responsive workspace.
+- **Personal** — your own documents and materials.
+- **Shared** — information available to workspace members.
+- **Project-scoped** — knowledge associated with a specific project.
 
-Read more in [Architecture](docs/ARCHITECTURE.md) and [Repository layout](docs/REPOSITORY_LAYOUT.md).
+Connect collections to projects, retrieve relevant passages, and use them when working with AI.
 
-## Get started
+The system respects access boundaries, while the interface allows you to track document processing, inspect extracted content and search results, and view the knowledge collections connected to a conversation.
 
-**Requirements:** Docker Engine with Compose v2 and access to a supported model provider or local model server.
+A separate hybrid search mechanism helps you rediscover information from previous conversations.
 
-### Quick Start
+**Knowledge becomes more than a collection of files. It becomes part of your workflow.**
+
+### 4. From responses to results — Artifact Canvas
+
+Not everything AI creates should remain a block of text inside a conversation.
+
+Nyravio provides a dedicated Artifact Canvas for working with generated content.
+
+Depending on the artifact format, available capabilities include:
+
+- **Code** — syntax highlighting, source inspection, and editing.
+- **Documents** — formatted content and visual text editing.
+- **Tables** — structured data, cell editing, sorting, filtering, and export.
+- **Charts and diagrams** — visual representations of data, processes, and relationships.
+- **Vector graphics and images** — viewing visual content.
+- **Interactive components** — previews in an isolated browser environment.
+- **Multi-file artifacts** — file trees, navigation between components, and file downloads.
+
+Artifacts appear in a dedicated workspace panel without interrupting your conversation with the model.
+
+Work with multiple artifacts, edit their content, reference them in subsequent requests, browse version history, and compare changes.
+
+**Conversations help you think. Artifacts help you create.**
+
+### 5. Tools that extend model capabilities
+
+Models can do more than generate text. They can interact with connected tools.
+
+Nyravio supports the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/), allowing external tool servers to become part of your workflow.
+
+Connect personal and administrator-managed MCP servers, discover available operations, and configure how they can be used.
+
+Tool execution controls include:
+
+- Configurable tool trust levels.
+- Approval requests before executing operations.
+- User-level and administrative restrictions.
+- Limits on tool calls and execution time.
+- Persistent operation results and audit records.
+- Streamable HTTP connections and OAuth 2.1 support for compatible servers.
+
+Additional capabilities include configurable web search, image generation, and voice features.
+
+**You determine which capabilities a model can access and under what conditions it can use them.**
+
+### 6. From individual requests to multi-step tasks
+
+Some tasks require a sequence of actions: finding information, interacting with tools, analyzing results, and preparing a final deliverable.
+
+Nyravio's Agent Mode allows you to organize this work within a single task.
+
+The model interacts with available tools across multiple steps, while the system displays task status, execution progress, and operation results.
+
+You can monitor progress, approve actions that require permission, and cancel active tasks.
+
+Agent Mode uses the existing tool management, permission, and execution control mechanisms.
+
+### 7. Projects bring people, knowledge, and work together
+
+Organize your work around projects rather than individual conversations.
+
+A project can bring together participants, conversations, instructions, linked knowledge collections, and its own context.
+
+This supports both individual research and development, as well as collaborative work.
+
+Nyravio also includes workspace management capabilities:
+
+- Users, groups, roles, and fine-grained permissions.
+- Multi-factor authentication, recovery codes, and trusted devices.
+- Active session and API key management.
+- Federated authentication through OpenID Connect and SAML 2.0.
+- Centralized configuration of models, providers, and integrations.
+- Event logs, metrics, and health monitoring.
+
+Your workspace can grow from a personal installation into a managed environment for a team.
+
+### 8. An interface for everyday work
+
+Nyravio focuses not only on what the system can do, but also on how convenient it is to use every day.
+
+The interface includes streaming responses, message editing, response regeneration, conversation branching, file attachments, search, a prompt library, and custom instructions.
+
+Conversations can be organized using nested folders, pinning, and archiving.
+
+Keyboard shortcuts, a command palette, and conversation and project navigation make common actions quickly accessible. Background AI features provide automatic conversation titles, follow-up suggestions, and input autocompletion.
+
+Messages support Markdown formatting, source code rendering, and mathematical expressions.
+
+Display preferences, light and dark themes, accessibility settings, and a responsive interface help you adapt the workspace to your needs.
+
+**A workspace should help you focus on the result, not demand constant attention to the interface itself.**
+
+---
+
+## Who Nyravio is for
+
+**Developers and engineers**
+
+Work with multiple models, preserve technical context, use your own documentation, and connect development tools.
+
+**Researchers and analysts**
+
+Collect knowledge, explore documents, revisit previous findings, and present results as structured materials.
+
+**Teams**
+
+Bring projects, people, knowledge, and AI tools together in a managed workspace with access controls.
+
+**Those who prefer their own infrastructure**
+
+Self-host Nyravio, connect local models, and determine how your workspace interacts with external services.
+
+## Openness by design
+
+Nyravio is distributed as open-source software under the **Apache License 2.0**.
+
+You can inspect the implementation, modify it, create your own integrations, and deploy the system on your infrastructure under the terms of the license.
+
+Nyravio does not require proprietary EvaCortex services for its core functionality.
+
+The application separates the workspace from specific AI providers and integrations. You choose which models to run locally, which external APIs to use, and where to store your workspace data.
+
+Conversations, projects, knowledge, and user files are stored within your deployment infrastructure. When using external models and tools, information necessary to fulfill a request is transmitted to the connected services.
+
+**You own your infrastructure, control your integrations, and retain the freedom to evolve the system.**
+
+---
+
+## Quick Start
+
+You need Docker Engine 24 or later, Docker Compose v2, and access to a supported AI provider or local model server.
+
+The minimum requirements for the Nyravio workspace are 2 CPU cores and 4 GB of RAM. A configuration with 4 CPU cores and 8 GB of RAM is recommended. Running local AI models requires additional resources.
+
+**1. Clone the repository**
 
 ```bash
 git clone https://github.com/LexProfi/Nyravio.git
 cd Nyravio
-./setup.sh                    # generates .env with secure secrets
-docker compose up -d --build  # starts Nyravio, PostgreSQL and Tika
 ```
 
-Open **http://localhost:8080** and complete the setup wizard to create your administrator account. If the wizard asks for a setup token, copy the `NYRAVIO_SETUP_TOKEN` value from your `.env` file. After setup, add a model provider in **Settings > Providers**.
-
-To stop: `docker compose down`. Data is preserved in Docker volumes (`pgdata`, `uploads`).
-
-> **Keep your `.env` file safe.** It contains the encryption keys for stored credentials. Losing it means re-entering all provider API keys and MCP credentials. The `.env` file is excluded from Git.
-
-### Manual setup
-
-If you prefer to configure secrets manually instead of using `setup.sh`:
+**2. Create the configuration**
 
 ```bash
-cp .env.example .env
-# Fill in NYRAVIO_SIGNING_SECRET, NYRAVIO_ADMIN_ENCRYPTION_KEY,
-# POSTGRES_PASSWORD, and NYRAVIO_SETUP_TOKEN with:
-openssl rand -base64 48   # for NYRAVIO_SIGNING_SECRET
-openssl rand -base64 32   # for NYRAVIO_ADMIN_ENCRYPTION_KEY
-openssl rand -base64 24   # for POSTGRES_PASSWORD and NYRAVIO_SETUP_TOKEN
+bash setup.sh
 ```
 
-For a local-only installation, bind the port to localhost in `compose.yaml`:
+The script prepares the `.env` file and generates the essential keys and passwords for your installation.
 
-```yaml
-ports:
-  - "127.0.0.1:${NYRAVIO_PORT:-8080}:8080"
+**3. Start Nyravio**
+
+```bash
+docker compose up -d --build
 ```
 
-### Configuration
+Docker Compose builds the application and starts PostgreSQL with pgvector and Apache Tika.
 
-See [.env.example](.env.example) for all available options. Knowledge retrieval requires a configured embedding provider; optional tool and search capabilities use the integrations you enable.
+**4. Open the application**
+
+Navigate to:
+
+**http://localhost:8080**
+
+Complete the initial setup and create your administrator account.
+
+If prompted for a setup token, use the `NYRAVIO_SETUP_TOKEN` value from your `.env` file.
+
+After signing in, open **Settings > Providers** and connect your first model.
+
+You can now create projects, start conversations, and configure your workspace.
+
+### Additional configuration
+
+For semantic document search, configure an embedding provider. For tools, web search, image generation, and other capabilities, configure the corresponding integrations.
+
+Available environment variables are documented in [.env.example](.env.example).
+
+To stop the system:
+
+```bash
+docker compose down
+```
+
+Application data is preserved in Docker volumes.
+
+**Keep your `.env` file and original encryption keys with your backups.** They are required to recover previously stored encrypted credentials.
+
+Detailed installation, configuration, upgrade, backup, and recovery instructions are available in the [Installation Guide](docs/INSTALL.md).
+
+## Architecture
+
+Nyravio is built on Java 21 and a modern web stack, with clear separation between the user interface, application logic, data, and external integrations.
+
+| Component | Technologies |
+|---|---|
+| Backend | Java 21, Spring Boot 4.1, Spring Security |
+| Frontend | Svelte 5, SvelteKit 3, TypeScript 6 |
+| UI and styling | Tailwind CSS 4 |
+| Build tools | Gradle 9, Vite |
+| Database | PostgreSQL 16, Flyway |
+| Vector search | pgvector |
+| Document processing | Apache Tika |
+| Streaming | Server-Sent Events (SSE) |
+| Models | OpenAI-compatible, Anthropic, Google, Ollama |
+| Tools | Model Context Protocol |
+| Observability | Spring Boot Actuator, Micrometer, Prometheus |
+| Deployment | Docker, Docker Compose |
+
+```text
+                    Nyravio Workspace
+              Svelte / SvelteKit / TypeScript
+                            │
+                        REST / SSE
+                            │
+                  Java / Spring Boot
+                            │
+    ┌───────────────────────────────────────────────┐
+    │              Application Backend              │
+    │                                               │
+    │  Identity & Access    Conversations           │
+    │  Context Engine       Projects                │
+    │  Memory               Knowledge & Retrieval   │
+    │  Model Adapters       Agent Execution         │
+    │  Tool Gateway         Artifact Management     │
+    │  Administration       Background Tasks        │
+    └───────────────────────────────────────────────┘
+           │             │              │
+           ▼             ▼              ▼
+      AI Providers   MCP Servers    PostgreSQL
+      Local Models   Apache Tika     pgvector
+                                    File Storage
+```
+
+The backend handles authentication, conversation state, context assembly, model request routing, knowledge retrieval, and tool execution.
+
+The frontend provides a unified workspace for interacting with these capabilities.
+
+Additional technical information: [Architecture](docs/ARCHITECTURE.md) · [Repository Layout](docs/REPOSITORY_LAYOUT.md).
+
+## Development
+
+Nyravio is a modular project designed to evolve and be extended.
+
+The source code is organized into two main components:
+
+- `backend/` — API, domain logic, context, knowledge, models, tools, authentication, and server-side tests.
+- `frontend/` — user interface, workspaces, settings, artifacts, and frontend tests.
+
+Local backend development requires JDK 21. Frontend development requires Node.js 22.
+
+**Backend verification**
+
+```bash
+cd backend
+./gradlew build
+```
+
+Integration tests with PostgreSQL and pgvector:
+
+```bash
+./gradlew postgresIntegrationTest
+```
+
+Integration tests require an available Docker daemon.
+
+**Frontend verification**
+
+```bash
+cd frontend
+npm ci
+npm run check
+npm run lint
+npm run test:unit
+npm run build
+```
+
+The project uses automated quality and security checks, integration testing, and a controlled release preparation process.
+
+Additional information: [Repository Layout](docs/REPOSITORY_LAYOUT.md) · [Contributing](CONTRIBUTING.md).
+
+## Development roadmap
+
+We are developing Nyravio as a reliable, extensible, and independent workspace for AI.
+
+Key areas of future development include further improvements to the Context Engine and memory, higher-quality knowledge retrieval, expanded agent capabilities and MCP integrations, and Privacy Shield — a planned module for protecting sensitive information when interacting with models and tools.
+
+Development priorities and long-term directions are outlined in [ROADMAP.md](ROADMAP.md).
+
+## Documentation
+
+| Document | Description |
+|---|---|
+| [Installation Guide](docs/INSTALL.md) | Installation, configuration, upgrades, and recovery |
+| [Architecture](docs/ARCHITECTURE.md) | Architectural principles and component boundaries |
+| [Repository Layout](docs/REPOSITORY_LAYOUT.md) | Source code organization and development |
+| [Environment Configuration](.env.example) | Environment variables and configuration |
+| [Roadmap](ROADMAP.md) | Project development priorities |
+| [Changelog](CHANGELOG.md) | History of changes |
+| [Contributing](CONTRIBUTING.md) | Contribution guidelines and engineering standards |
+| [Security Policy](SECURITY.md) | Security policy and vulnerability reporting |
+
+Published versions are available through [GitHub Releases](https://github.com/LexProfi/Nyravio/releases).
 
 ## Contributing
 
-Bug fixes, performance improvements, integrations, accessibility improvements, tests, and documentation are welcome.
+We welcome community contributions to Nyravio.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for our development workflow and contribution guidelines. Contributors accept the [Contributor License Agreement](CLA.md) through an automated pull request check.
+Bug fixes, user experience and accessibility improvements, new integrations, tests, performance optimizations, and documentation are particularly valuable.
 
-See [ROADMAP.md](ROADMAP.md) for the project's development direction.
+Before opening a pull request, please read [CONTRIBUTING.md](CONTRIBUTING.md). Significant changes and new architectural proposals should be discussed with the project maintainers through GitHub Issues before implementation.
 
-For responsible vulnerability reporting, see [SECURITY.md](SECURITY.md).
+Contributions intended for inclusion in the project require acceptance of the [Contributor License Agreement (CLA)](CLA.md). Contributors retain ownership of the intellectual property rights they hold in their contributions.
+
+All project participants are expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+[GitHub Issues](https://github.com/LexProfi/Nyravio/issues) · [Pull Requests](https://github.com/LexProfi/Nyravio/pulls) · [Roadmap](ROADMAP.md)
+
+## Security
+
+Security is part of Nyravio's architecture and development process.
+
+If you discover a vulnerability, please report it privately through [GitHub Private Vulnerability Reporting](https://github.com/LexProfi/Nyravio/security/advisories/new) or by contacting hello@evacortex.ai.
+
+For further information, see [SECURITY.md](SECURITY.md).
 
 ## License
 
 Nyravio is licensed under the **[Apache License, Version 2.0](LICENSE)**.
 
-See [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for copyright and third-party attribution, and [TRADEMARKS.md](TRADEMARKS.md) for guidelines on the use of the Nyravio brand.
+Additional information:
+
+- [NOTICE](NOTICE) — copyright and attribution information.
+- [Third-Party Notices](THIRD_PARTY_NOTICES.md) — third-party components and their respective licenses.
+- [Third-Party Licenses](licenses/third-party/) — third-party license texts.
+- [Contributor License Agreement](CLA.md) — contribution licensing agreement.
+- [Trademark Policy](TRADEMARKS.md) — guidelines for using the project's name and branding.
 
 ---
 
 <div align="center">
 
-**Nyravio** · Open-source AI workspace by **[EvaCortex Lab](https://evacortex.ai)**
+**Nyravio — models change. Work continues.**
+
+Open-source AI workspace by **[EvaCortex Lab](https://evacortex.ai)**
+
+[nyravio.com](https://nyravio.com/)
 
 </div>

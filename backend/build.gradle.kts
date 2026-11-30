@@ -20,7 +20,7 @@ plugins {
 }
 
 group = "ai.evacortex.nyravio"
-version = "0.0.1-SNAPSHOT"
+version = findProperty("releaseVersion")?.toString() ?: "0.0.1-SNAPSHOT"
 
 java {
     toolchain {
@@ -110,6 +110,18 @@ tasks.withType<JavaCompile> {
 
 springBoot {
     mainClass = "ai.evacortex.nyravio.NyravioApplication"
+}
+
+tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
+    manifest.attributes["Implementation-Version"] = project.version.toString()
+}
+
+tasks.register("printVersion") {
+    description = "Print the resolved project version (for CI version-check)"
+    group = "help"
+    doLast {
+        println(project.version)
+    }
 }
 
 tasks.named<org.cyclonedx.gradle.CycloneDxTask>("cyclonedxBom") {
