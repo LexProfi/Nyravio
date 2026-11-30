@@ -229,7 +229,8 @@ jobs:
           ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
       - name: Verify Tika image has wget
-        run: docker run --rm --entrypoint sh apache/tika:3.1.0.0 -c 'which wget && wget --version | head -1 || echo "FATAL: wget not found in apache/tika:3.1.0.0"'
+        run: |
+          docker run --rm --entrypoint sh apache/tika:3.1.0.0 -c 'which wget && wget --version | head -1 || echo "FATAL - wget not found in apache/tika:3.1.0.0"'
       - name: Build and start
         run: |
           set -euo pipefail
