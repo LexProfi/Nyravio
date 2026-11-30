@@ -29,7 +29,7 @@ RUN npm run build
 # ---------------------------------------------------------------------------
 # Stage 2: Build backend (Spring Boot fat JAR)
 # ---------------------------------------------------------------------------
-FROM eclipse-temurin:21-jdk-alpine@sha256:c07bb82e004a166b5d3d63b84ad70e2e822f228505e2e0c0b8dfdc2890d22f13 AS backend-build
+FROM eclipse-temurin:25-jdk-alpine@sha256:22edbb1021420ae6e248519d1af07577742314d67d4c60fcbb2e285b7e47fa78 AS backend-build
 
 WORKDIR /build/backend
 
@@ -60,7 +60,7 @@ RUN if [ "$NYRAVIO_VERSION" != "dev" ]; then \
 # ---------------------------------------------------------------------------
 # Stage 3: Production runtime
 # ---------------------------------------------------------------------------
-FROM eclipse-temurin:21-jre-alpine@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70 AS runtime
+FROM eclipse-temurin:25-jre-alpine@sha256:69c2a26e9894016e274c880fa542956d005b3755f84db765145185e87405bd89 AS runtime
 
 ARG NYRAVIO_VERSION=dev
 LABEL org.opencontainers.image.version="${NYRAVIO_VERSION}"
