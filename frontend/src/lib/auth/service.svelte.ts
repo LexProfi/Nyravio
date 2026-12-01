@@ -80,9 +80,17 @@ function scheduleProactiveRefresh(): void {
 }
 
 function setSession(response: LoginResponse): void {
-	// Clear any stale logout intent from a previous failed logout —
-	// a successful session establishment supersedes it.
-	setLogoutIntent(false);
+	// A new session supersedes a stale logout intent only when the
+	// session identity has actually changed (login, MFA, setup — not
+	// refresh). The intent stores the CSRF token of the session being
+	// logged out; if the new session has a different CSRF, the old
+	// logout is irrelevant. During refresh, the CSRF token stays the
+	// same so the intent survives — preventing silent refresh from
+	// cancelling an in-progress logout.
+	const intentCsrf = getLogoutIntent();
+	if (intentCsrf && response.csrfToken && intentCsrf !== response.csrfToken) {
+		clearLogoutIntent();
+	}
 	if (user && user.id !== response.userId) {
 		// Different user — abort all in-flight requests pinned to old session.
 		advanceSession();
@@ -162,11 +170,17 @@ async function silentRefresh(): Promise<boolean> {
 }
 
 async function doSilentRefresh(): Promise<boolean> {
-	// Use Web Locks API for cross-tab mutual exclusion on refresh.
+	// Use Web Locks API for cross-tab mutual exclusion on auth operations.
 	// Only one tab at a time performs the server call; other tabs queue
 	// behind the lock. BroadcastChannel handles state notifications.
 	if (typeof navigator !== 'undefined' && navigator.locks) {
-		return navigator.locks.request('nyravio-refresh', () => performRefresh());
+		return navigator.locks.request('nyravio-auth', async () => {
+			// Post-lock validity: another tab may have logged out while we
+			// were queued. Proceeding with refresh would re-establish a
+			// session the user intended to end.
+			if (hasLogoutIntent()) return false;
+			return performRefresh();
+		});
 	}
 	// Fallback for environments without Web Locks API (SSR, older browsers).
 	return performRefresh();
@@ -208,41 +222,52 @@ async function logout(): Promise<void> {
 	clearSession();
 	broadcastLogout();
 
-	// Mark logout intent in localStorage — persists across tabs and page
-	// reloads until the server confirms revocation or a new login succeeds.
-	// This replaces sessionStorage (which was per-tab only).
-	setLogoutIntent(true);
+	// Mark logout intent in localStorage with the session's CSRF token —
+	// ties the intent to the specific session being logged out. Persists
+	// across tabs and page reloads until the server confirms revocation
+	// or a genuinely new session (different CSRF) supersedes it.
+	setLogoutIntent(csrf);
 
 	const success = await attemptServerLogout(token, csrf);
 	if (success) {
-		setLogoutIntent(false);
+		clearLogoutIntent();
 	}
-	// If failed, the intent flag stays so initialize() will retry.
+	// If failed, the intent stays so initialize() will retry.
 }
 
-function setLogoutIntent(value: boolean): void {
+function setLogoutIntent(sessionCsrf: string | null): void {
 	try {
 		if (typeof localStorage !== 'undefined') {
-			if (value) {
-				localStorage.setItem('nyravio_logout_intent', '1');
-			} else {
-				localStorage.removeItem('nyravio_logout_intent');
-			}
+			localStorage.setItem('nyravio_logout_intent', sessionCsrf || '1');
 		}
 	} catch {
 		// Storage unavailable in some contexts (private browsing, etc.)
 	}
 }
 
-function hasLogoutIntent(): boolean {
+function clearLogoutIntent(): void {
 	try {
 		if (typeof localStorage !== 'undefined') {
-			return localStorage.getItem('nyravio_logout_intent') === '1';
+			localStorage.removeItem('nyravio_logout_intent');
 		}
 	} catch {
 		// Storage unavailable
 	}
-	return false;
+}
+
+function getLogoutIntent(): string | null {
+	try {
+		if (typeof localStorage !== 'undefined') {
+			return localStorage.getItem('nyravio_logout_intent');
+		}
+	} catch {
+		// Storage unavailable
+	}
+	return null;
+}
+
+function hasLogoutIntent(): boolean {
+	return getLogoutIntent() !== null;
 }
 
 async function attemptServerLogout(token: string | null, csrf: string | null): Promise<boolean> {
@@ -296,14 +321,24 @@ async function initialize(): Promise<void> {
 			const returnUrl =
 				typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
 			errorStore.setSessionExpired(returnUrl);
+		} else if (msg.type === 'session-update') {
+			// Another tab refreshed successfully — the HttpOnly refresh cookie
+			// rotated. Trigger our own refresh to get a fresh access token.
+			// The Web Lock ensures only one actual server call happens if
+			// multiple tabs react simultaneously.
+			if (accessToken) {
+				silentRefresh();
+			}
 		}
 	});
 
 	// Cross-tab coordination via storage event — when another tab sets the
-	// logout intent flag, this tab clears its session immediately.
+	// logout intent flag, this tab clears its session immediately. The
+	// stored value is the session's CSRF token (or '1' as fallback), so
+	// any non-null newValue indicates a logout intent was set.
 	if (typeof window !== 'undefined') {
 		window.addEventListener('storage', (e) => {
-			if (e.key === 'nyravio_logout_intent' && e.newValue === '1') {
+			if (e.key === 'nyravio_logout_intent' && e.newValue) {
 				clearSession();
 				const returnUrl = window.location.pathname + window.location.search;
 				errorStore.setSessionExpired(returnUrl);
@@ -313,9 +348,12 @@ async function initialize(): Promise<void> {
 
 	if (hasLogoutIntent()) {
 		// A previous logout failed to reach the server — retry the server-side
-		// revocation (the refresh cookie is still present), then clear the flag.
-		await attemptServerLogout(null, null);
-		setLogoutIntent(false);
+		// revocation (the refresh cookie is still present). The intent is only
+		// cleared on confirmed revocation so it persists across failed retries.
+		const success = await attemptServerLogout(null, null);
+		if (success) {
+			clearLogoutIntent();
+		}
 		// Don't attempt silent refresh — user intended to log out.
 	} else {
 		// Always attempt silent refresh — the HttpOnly refresh token cookie

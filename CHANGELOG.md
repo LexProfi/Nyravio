@@ -90,3 +90,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 - Logout intent persisted in localStorage (cross-tab visible) with retry on next initialize, preventing session restore after partial logout.
 - Cross-tab refresh serialized via Web Locks API (`navigator.locks`) to prevent concurrent token rotation.
 - Markdown inline formatting state machine now tracks bold/italic/strikethrough across structural token boundaries, correctly formatting `**bold [link](url) text**` while preserving URL and code span integrity.
+- Unified CSRF enforcement in `CsrfValidationFilter` — two-layer validation (Origin/Referer + session-specific HMAC/X-Requested-With) centralized in a single filter. Redundant controller-level CSRF checks removed.
+- SPA security chain no longer disables Spring CSRF (`csrf.disable()` removed) — the GET-only security matcher makes Spring's default CSRF inert without explicit suppression.
+- Cookie-only state-changing requests (refresh, logout with expired JWT) now require `X-Requested-With: Nyravio` header, enforced by the unified CSRF filter.
+- Reverse proxy TLS termination support: `server.forward-headers-strategy: native` documented for correct Origin validation behind proxies; Tomcat restricts trusted proxies to private IP ranges by default.
+- Session-bound logout intent: the CSRF token of the session being logged out is stored with the intent flag, preventing stale logout retries from affecting new sessions. `setSession()` only clears the intent when a genuinely new session (different CSRF) supersedes it.
+- Failed logout retries no longer clear the intent flag — the intent persists until the server confirms revocation or a new session is established.
+- Cross-tab auth coordination upgraded to unified Web Lock (`nyravio-auth`) with post-lock staleness guard — refresh aborted if logout intent was set while queued.
+- `session-update` BroadcastChannel messages now trigger refresh in peer tabs, keeping access tokens current after cookie rotation.
+- Legacy localStorage credential cleanup (`nyravio_rt`, `nyravio_tdt`) runs on every initialization. These keys are unused since the HttpOnly cookie migration and will be removed automatically.

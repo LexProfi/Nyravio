@@ -20,6 +20,7 @@ import ai.evacortex.nyravio.identity.AuthenticationStateValidator;
 import ai.evacortex.nyravio.identity.CsrfTokenService;
 import ai.evacortex.nyravio.identity.CsrfValidationFilter;
 import ai.evacortex.nyravio.identity.JwtAuthenticationFilter;
+import ai.evacortex.nyravio.identity.OriginValidationService;
 import ai.evacortex.nyravio.identity.TokenService;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
@@ -44,29 +45,31 @@ public class SecurityConfig {
     private final ApiKeyService apiKeyService;
     private final SecurityHeaderProperties headerProperties;
     private final CsrfTokenService csrfTokenService;
+    private final OriginValidationService originValidationService;
 
     public SecurityConfig(TokenService tokenService,
                           AuthenticationStateValidator authValidator,
                           ApiKeyService apiKeyService,
                           SecurityHeaderProperties headerProperties,
-                          CsrfTokenService csrfTokenService) {
+                          CsrfTokenService csrfTokenService,
+                          OriginValidationService originValidationService) {
         this.tokenService = tokenService;
         this.authValidator = authValidator;
         this.apiKeyService = apiKeyService;
         this.headerProperties = headerProperties;
         this.csrfTokenService = csrfTokenService;
+        this.originValidationService = originValidationService;
     }
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
-                // Spring's built-in CSRF is disabled because this filter chain is fully
-                // stateless (no HTTP session). CSRF protection is provided by
-                // CsrfValidationFilter (registered below) which validates either an
-                // HMAC-based X-CSRF-Token header or the X-Requested-With custom header
-                // on every state-changing authenticated request. Cookie-only endpoints
-                // (refresh) are additionally protected by Origin validation and
-                // SameSite=Lax cookies that block cross-site POST.
+                // Spring's built-in CSRF is disabled because this filter chain is
+                // fully stateless (no HTTP session). All CSRF enforcement is handled
+                // by CsrfValidationFilter (registered below), which provides:
+                // 1. Origin/Referer validation on every state-changing request,
+                // 2. HMAC X-CSRF-Token or X-Requested-With for authenticated requests,
+                // 3. X-Requested-With for cookie-only requests (refresh, logout).
                 .csrf(csrf -> csrf.disable())
                 .headers(headers -> headers
                         .frameOptions(fo -> fo.deny())
@@ -102,7 +105,7 @@ public class SecurityConfig {
                         new ApiKeyAuthenticationFilter(apiKeyService),
                         JwtAuthenticationFilter.class)
                 .addFilterAfter(
-                        new CsrfValidationFilter(csrfTokenService),
+                        new CsrfValidationFilter(csrfTokenService, originValidationService),
                         ApiKeyAuthenticationFilter.class);
         return http.build();
     }

@@ -97,10 +97,23 @@ Nyravio stores authentication tokens (refresh token, trusted device token) in `H
 
 **Production (HTTPS):** No additional configuration needed. The default `secure-cookies: true` works with any standard TLS termination (reverse proxy, load balancer, or direct HTTPS).
 
-**Reverse proxy requirements:** When running behind a reverse proxy (nginx, Caddy, Traefik), ensure:
-- The proxy forwards the `Host` header to the application
-- TLS is terminated at the proxy and clients connect via HTTPS
-- Do **not** rely on `X-Forwarded-Host` for security — the application validates the `Host` header directly
+**Reverse proxy requirements:** When running behind a TLS-terminating reverse proxy (nginx, Caddy, Traefik), enable forwarded header processing so the application sees the original client scheme, host and port:
+
+```yaml
+# In application.yml or via environment variable:
+server:
+  forward-headers-strategy: native
+# Or: SERVER_FORWARD_HEADERS_STRATEGY=native
+```
+
+This activates Tomcat's `RemoteIpValve`, which rewrites `request.getScheme()`, `getServerName()` and `getServerPort()` from the `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Port` headers. It is **required** for CSRF Origin validation to work correctly when the proxy forwards requests internally over HTTP.
+
+By default, Tomcat only trusts forwarded headers from private IP ranges (`10.*`, `172.16–31.*`, `192.168.*`, `127.*`, `::1`). If your proxy connects from a different address, configure `server.tomcat.remoteip.internal-proxies` with the appropriate CIDR pattern.
+
+Additional requirements:
+- The proxy must set `X-Forwarded-Proto: https` and forward the original `Host` header
+- TLS must be terminated at the proxy — clients connect via HTTPS
+- Do **not** enable `forward-headers-strategy: native` without a trusted proxy in front of the application — it would allow external clients to spoof their origin
 
 **Local development without HTTPS:** For HTTP-only development environments, set the `NYRAVIO_IDENTITY_SECURE_COOKIES` environment variable to `false`:
 
@@ -110,6 +123,18 @@ NYRAVIO_IDENTITY_SECURE_COOKIES=false
 ```
 
 This disables the `Secure` flag on auth cookies so browsers accept them over `http://localhost`. Do not use this in production — it allows cookie transmission over unencrypted connections.
+
+### Legacy credential migration
+
+Nyravio previously stored refresh tokens and trusted device tokens in browser `localStorage` (`nyravio_rt` and `nyravio_tdt` keys). These are now `HttpOnly` cookies managed by the backend.
+
+The migration is automatic — no operator or user action is required:
+
+- **Server-side**: New login and refresh responses set `HttpOnly` cookies instead of returning tokens in the JSON body. Previously issued refresh tokens remain valid until their natural expiry; the server accepts both cookie-based and (for backwards compatibility during the transition) any in-flight token-based requests.
+- **Client-side**: On every page load, the frontend removes `nyravio_rt` and `nyravio_tdt` from `localStorage` if present. Users with active sessions will seamlessly transition on their next token refresh. Users with expired sessions will be prompted to log in again.
+- **CSRF protection**: Login, MFA verify, and setup responses now include a `csrfToken` field. The frontend sends this as the `X-CSRF-Token` header on authenticated state-changing requests. The `X-Requested-With: Nyravio` header remains a valid fallback for requests without a CSRF token (e.g., cookie-only logout with expired JWT).
+
+No data loss occurs during migration. After all deployed clients have initialized at least once, the legacy cleanup code can be removed in a future release.
 
 ## Upgrade
 

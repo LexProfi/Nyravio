@@ -65,7 +65,6 @@ public class AuthController {
     private final AuthRateLimiter authRateLimiter;
     private final CsrfTokenService csrfTokenService;
     private final AuthCookieService authCookieService;
-    private final OriginValidationService originValidationService;
 
     public AuthController(UserRepository userRepository, PasswordService passwordService,
                           TokenService tokenService, TokenRevocationRepository revocationRepository,
@@ -77,8 +76,7 @@ public class AuthController {
                           AdminConfigRepository adminConfigRepository,
                           AuthRateLimiter authRateLimiter,
                           CsrfTokenService csrfTokenService,
-                          AuthCookieService authCookieService,
-                          OriginValidationService originValidationService) {
+                          AuthCookieService authCookieService) {
         this.userRepository = userRepository;
         this.passwordService = passwordService;
         this.tokenService = tokenService;
@@ -96,7 +94,6 @@ public class AuthController {
         this.authRateLimiter = authRateLimiter;
         this.csrfTokenService = csrfTokenService;
         this.authCookieService = authCookieService;
-        this.originValidationService = originValidationService;
     }
 
     private static final String SSO_ONLY_KEY = "identity.federation.sso-only";
@@ -309,10 +306,8 @@ public class AuthController {
     @PostMapping("/refresh")
     @Transactional
     public ResponseEntity<?> refresh(HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
-        if (!originValidationService.isValidOrigin(httpRequest)) {
-            log.debug("Refresh rejected: suspicious origin");
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        }
+        // Origin validation and CSRF (X-Requested-With) are enforced by
+        // CsrfValidationFilter for cookie-authenticated requests.
         String refreshToken = authCookieService.getRefreshToken(httpRequest);
         if (refreshToken == null || refreshToken.isBlank()) {
             return unauthorized();
@@ -435,22 +430,11 @@ public class AuthController {
     /**
      * Cookie-based logout when the Bearer token is expired or absent.
      * Uses the refresh token cookie to identify and revoke the session.
-     * Requires X-Requested-With: Nyravio for CSRF defense-in-depth
-     * (browsers cannot send custom headers cross-origin without CORS preflight).
+     * Origin validation and X-Requested-With are enforced upstream by
+     * CsrfValidationFilter for requests carrying the refresh cookie.
      */
     private ResponseEntity<Void> cookieBasedLogout(HttpServletRequest request,
                                                     HttpServletResponse httpResponse) {
-        // CSRF defense: require X-Requested-With header since CsrfValidationFilter
-        // bypasses when tokenClaims is null. SameSite=Lax provides primary protection.
-        if (!"Nyravio".equals(request.getHeader("X-Requested-With"))) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        }
-
-        // Additional defense-in-depth: validate Origin if present.
-        if (!originValidationService.isValidOrigin(request)) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        }
-
         String refreshToken = authCookieService.getRefreshToken(request);
         if (refreshToken == null || refreshToken.isBlank()) {
             // No refresh cookie — nothing to revoke; clear cookies and return success.

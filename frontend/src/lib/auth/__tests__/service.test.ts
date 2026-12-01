@@ -666,4 +666,156 @@ describe('authService', () => {
 		const callsAfterConcurrent = vi.mocked(fetch).mock.calls.length;
 		expect(callsAfterConcurrent - callsBeforeConcurrent).toBe(1);
 	});
+
+	it('logout stores CSRF token in intent flag', async () => {
+		const store: Record<string, string> = {};
+		vi.stubGlobal('localStorage', {
+			getItem: vi.fn((key: string) => store[key] ?? null),
+			setItem: vi.fn((key: string, val: string) => {
+				store[key] = val;
+			}),
+			removeItem: vi.fn((key: string) => {
+				delete store[key];
+			})
+		});
+
+		const loginResp = mockLoginResponse({ csrfToken: 'session-csrf-abc' });
+		vi.mocked(fetch)
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+			} as Response)
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				json: () => Promise.resolve(loginResp)
+			} as Response)
+			// logout server call fails — intent should persist with CSRF value
+			.mockRejectedValueOnce(new Error('network error'));
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+		await authService.login('test@example.com', 'password123');
+		await authService.logout();
+
+		// Intent stores the session's CSRF token, not just '1'
+		expect(store['nyravio_logout_intent']).toBe('session-csrf-abc');
+	});
+
+	it('new login clears stale logout intent from different session', async () => {
+		const store: Record<string, string> = { nyravio_logout_intent: 'old-csrf-token' };
+		vi.stubGlobal('localStorage', {
+			getItem: vi.fn((key: string) => store[key] ?? null),
+			setItem: vi.fn((key: string, val: string) => {
+				store[key] = val;
+			}),
+			removeItem: vi.fn((key: string) => {
+				delete store[key];
+			})
+		});
+
+		const loginResp = mockLoginResponse({ csrfToken: 'new-csrf-token' });
+		vi.mocked(fetch)
+			// 1st: initialize() → retry logout (intent set) → succeeds but we override
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 204,
+				statusText: 'No Content',
+				json: () => Promise.resolve({})
+			} as Response)
+			// 2nd: login()
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				json: () => Promise.resolve(loginResp)
+			} as Response);
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+
+		// Re-set the intent to simulate stale intent from a different session
+		store['nyravio_logout_intent'] = 'old-csrf-token';
+
+		await authService.login('test@example.com', 'password123');
+
+		// New session (different CSRF) should clear the stale intent
+		expect(store['nyravio_logout_intent']).toBeUndefined();
+	});
+
+	it('initialize does not clear intent on failed server logout retry', async () => {
+		const store: Record<string, string> = { nyravio_logout_intent: 'csrf-token-xyz' };
+		vi.stubGlobal('localStorage', {
+			getItem: vi.fn((key: string) => store[key] ?? null),
+			setItem: vi.fn((key: string, val: string) => {
+				store[key] = val;
+			}),
+			removeItem: vi.fn((key: string) => {
+				delete store[key];
+			})
+		});
+
+		// Server logout retry fails
+		vi.mocked(fetch).mockRejectedValueOnce(new Error('network error'));
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+
+		// Intent should NOT be cleared — the confirmed bug fix
+		expect(store['nyravio_logout_intent']).toBe('csrf-token-xyz');
+		expect(authService.isAuthenticated).toBe(false);
+		expect(authService.isInitialized).toBe(true);
+	});
+
+	it('refresh does not clear logout intent (same session CSRF)', async () => {
+		const store: Record<string, string> = {};
+		vi.stubGlobal('localStorage', {
+			getItem: vi.fn((key: string) => store[key] ?? null),
+			setItem: vi.fn((key: string, val: string) => {
+				store[key] = val;
+			}),
+			removeItem: vi.fn((key: string) => {
+				delete store[key];
+			})
+		});
+
+		const loginResp = mockLoginResponse({ csrfToken: 'same-csrf' });
+		vi.mocked(fetch)
+			// 1st: initialize → silent refresh → 401
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+			} as Response)
+			// 2nd: login
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				json: () => Promise.resolve(loginResp)
+			} as Response)
+			// 3rd: manual refresh — returns same csrfToken
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				json: () => Promise.resolve(mockLoginResponse({ csrfToken: 'same-csrf' }))
+			} as Response);
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+		await authService.login('test@example.com', 'password123');
+
+		// Simulate a stale intent with the same CSRF
+		store['nyravio_logout_intent'] = 'same-csrf';
+
+		// Refresh should NOT clear it — same CSRF means same session
+		await authService.refresh();
+
+		expect(store['nyravio_logout_intent']).toBe('same-csrf');
+	});
 });

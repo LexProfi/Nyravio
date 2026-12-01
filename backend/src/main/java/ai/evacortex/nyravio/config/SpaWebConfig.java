@@ -23,6 +23,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.http.CacheControl;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 import org.springframework.core.io.Resource;
@@ -71,11 +72,11 @@ public class SpaWebConfig implements WebMvcConfigurer {
                                 && !request.getServletPath().startsWith("/health/")
                                 && !request.getServletPath().startsWith("/actuator/"))
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
-                // CSRF protection is not applicable — this filter chain only matches
-                // GET requests for static frontend assets (see securityMatcher above
-                // which requires GET method). State-changing requests are routed to
-                // the main SecurityConfig chain and its CsrfValidationFilter.
-                .csrf(csrf -> csrf.disable())
+                // Stateless — no HTTP session needed for static file serving.
+                // Spring's default CSRF is active but inert: this chain's
+                // GET-only security matcher means CSRF validation (which
+                // only applies to state-changing methods) is never triggered.
+                .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .headers(headers -> headers
                         .frameOptions(fo -> fo.deny())
                         .contentTypeOptions(Customizer.withDefaults())
