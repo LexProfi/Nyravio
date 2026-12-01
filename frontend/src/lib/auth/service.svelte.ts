@@ -13,8 +13,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { api, configureAuth, fetchBlobUrl, setCsrfToken } from '../api/client';
+import { api, configureAuth, fetchBlobUrl, getCsrfToken, setCsrfToken } from '../api/client';
 import { HttpError, type LoginResponse, type LoginResult, isMfaChallenge } from '../api/types';
+import { broadcastLogout, onAuthMessage } from './broadcast';
 import { errorStore } from '#lib/errors/store.svelte.ts';
 import { clearAllStores } from '#lib/session/registry.ts';
 
@@ -167,17 +168,18 @@ async function logout(): Promise<void> {
 		clearTimeout(refreshTimer);
 		refreshTimer = null;
 	}
-	// Capture the access token before clearing the session — the server
-	// call needs it for authenticated logout, but we clear local state
-	// first so concurrent code paths see an unauthenticated state
-	// immediately (defense-in-depth: no stale token usage window).
+	// Capture auth credentials before clearing the session — the server
+	// call needs them, but we clear local state first so concurrent code
+	// paths see an unauthenticated state immediately.
 	const token = accessToken;
+	const csrf = getCsrfToken();
 	clearSession();
+	broadcastLogout();
 	try {
 		if (token) {
-			await fetch('/api/auth/logout', {
-				method: 'POST',
-				headers: { Authorization: `Bearer ${token}` }
+			await api.post('/api/auth/logout', undefined, true, {
+				Authorization: `Bearer ${token}`,
+				...(csrf ? { 'X-CSRF-Token': csrf } : {})
 			});
 		}
 	} catch {
@@ -196,6 +198,22 @@ async function initialize(): Promise<void> {
 			errorStore.setSessionExpired(returnUrl);
 		},
 		getSessionSignal
+	});
+
+	// Remove legacy localStorage tokens from before the HttpOnly cookie migration.
+	if (typeof localStorage !== 'undefined') {
+		localStorage.removeItem('nyravio_rt');
+		localStorage.removeItem('nyravio_tdt');
+	}
+
+	// Coordinate session state across browser tabs via BroadcastChannel.
+	onAuthMessage((msg) => {
+		if (msg.type === 'logout') {
+			clearSession();
+			const returnUrl =
+				typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
+			errorStore.setSessionExpired(returnUrl);
+		}
 	});
 
 	// Always attempt silent refresh — the HttpOnly refresh token cookie

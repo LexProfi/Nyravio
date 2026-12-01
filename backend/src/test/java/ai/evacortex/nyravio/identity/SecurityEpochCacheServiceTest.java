@@ -43,7 +43,7 @@ class SecurityEpochCacheServiceTest {
                 "test-secret-that-is-at-least-32-bytes-long-for-tests",
                 900, 604800, 12, 5, 15, 60,
                 300, 30, 5, 3, 0,
-                20, 8, 1024, 30, 10, 60, 1, 0);
+                20, 8, 1024, 30, 10, 60, 1, 0, null);
         cacheService = new SecurityEpochCacheService(userRepository, props);
     }
 

@@ -19,13 +19,13 @@ import ai.evacortex.nyravio.admin.AdminConfigRepository;
 import ai.evacortex.nyravio.startup.NetworkAllowlistChecker;
 import ai.evacortex.nyravio.startup.SetupProperties;
 import ai.evacortex.nyravio.tenant.TenantProperties;
-import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -52,23 +52,29 @@ public class SetupController {
     private final UserRepository userRepository;
     private final PasswordService passwordService;
     private final TokenService tokenService;
+    private final SessionService sessionService;
+    private final CsrfTokenService csrfTokenService;
     private final TenantProperties tenantProperties;
     private final AdminConfigRepository adminConfigRepository;
-    private final IdentityProperties identityProperties;
+    private final AuthCookieService authCookieService;
     private final NetworkAllowlistChecker networkAllowlistChecker;
     private final String setupToken;
 
     public SetupController(UserRepository userRepository, PasswordService passwordService,
-                           TokenService tokenService, TenantProperties tenantProperties,
+                           TokenService tokenService, SessionService sessionService,
+                           CsrfTokenService csrfTokenService,
+                           TenantProperties tenantProperties,
                            AdminConfigRepository adminConfigRepository,
-                           IdentityProperties identityProperties,
+                           AuthCookieService authCookieService,
                            SetupProperties setupProperties) {
         this.userRepository = userRepository;
         this.passwordService = passwordService;
         this.tokenService = tokenService;
+        this.sessionService = sessionService;
+        this.csrfTokenService = csrfTokenService;
         this.tenantProperties = tenantProperties;
         this.adminConfigRepository = adminConfigRepository;
-        this.identityProperties = identityProperties;
+        this.authCookieService = authCookieService;
         this.networkAllowlistChecker = new NetworkAllowlistChecker(setupProperties.networkAllowlist());
         this.setupToken = setupProperties.token();
     }
@@ -108,7 +114,7 @@ public class SetupController {
         String tenantId = tenantProperties.defaultId();
 
         try {
-            return doSetup(request, tenantId, httpResponse);
+            return doSetup(request, tenantId, httpRequest, httpResponse);
         } catch (TransactionSystemException | DataIntegrityViolationException e) {
             log.warn("Concurrent setup race detected for tenant {}", tenantId);
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
@@ -135,6 +141,7 @@ public class SetupController {
     }
 
     private ResponseEntity<?> doSetup(SetupRequest request, String tenantId,
+                                      HttpServletRequest httpRequest,
                                       HttpServletResponse httpResponse) {
         if (adminConfigRepository.findByTenantIdAndConfigKey(tenantId, SETUP_COMPLETED_KEY).isPresent()) {
             log.warn("Setup rejected: setup already completed for tenant {}", tenantId);
@@ -159,27 +166,23 @@ public class SetupController {
         completedFlag.setUpdatedAt(now);
         adminConfigRepository.save(completedFlag);
 
-        TokenPair tokens = tokenService.issueTokens(user.getId(), tenantId, user.getRole(), user.getSecurityEpoch());
+        String sessionId = UUID.randomUUID().toString();
+        TokenPair tokens = tokenService.issueTokens(user.getId(), tenantId, user.getRole(),
+                user.getSecurityEpoch(), sessionId);
+        sessionService.createSession(sessionId, user.getId(), tenantId,
+                tokens.refreshJti(), tokens.accessJti(),
+                httpRequest.getHeader("User-Agent"), httpRequest.getRemoteAddr(),
+                tokens.refreshExpiresAt());
 
-        setRefreshTokenCookie(httpResponse, tokens.refreshToken(),
-                identityProperties.refreshTokenSeconds());
+        authCookieService.setRefreshTokenCookie(httpResponse, tokens.refreshToken());
 
         LoginResponse response = new LoginResponse(
                 tokens.accessToken(), null, tokens.expiresIn(),
                 user.getId(), user.getDisplayName(), user.getRole().name(),
-                null);
+                null, null, csrfTokenService.generate(sessionId));
 
         log.info("First user created via setup (userId={}, tenant={})", user.getId(), tenantId);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
-    private static void setRefreshTokenCookie(HttpServletResponse response, String token, long maxAgeSeconds) {
-        Cookie cookie = new Cookie("nyravio_rt", token);
-        cookie.setHttpOnly(true);
-        cookie.setSecure(true);
-        cookie.setPath("/api/auth");
-        cookie.setMaxAge((int) maxAgeSeconds);
-        cookie.setAttribute("SameSite", "Lax");
-        response.addCookie(cookie);
-    }
 }

@@ -491,4 +491,17 @@ describe('math rendering', () => {
 			expect(html).toContain('mc');
 		});
 	});
+
+	describe('strikethrough', () => {
+		it('renders ~~text~~ as <del>', () => {
+			const { html } = renderMarkdown('This is ~~deleted~~ text');
+			expect(html).toContain('<del>deleted</del>');
+		});
+
+		it('handles strikethrough with bold', () => {
+			const { html } = renderMarkdown('~~**bold deleted**~~');
+			expect(html).toContain('<del>');
+			expect(html).toContain('<strong>');
+		});
+	});
 });

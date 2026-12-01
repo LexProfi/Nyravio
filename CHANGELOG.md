@@ -54,3 +54,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 - **Licensing**: Third-party notice inventory, license text bundle (`licenses/third-party/`).
 - **CI**: GitHub Actions workflow for backend, frontend, and repository safety checks.
 - **Documentation**: README with Quick Start, CONTRIBUTING.md, SECURITY.md, TRADEMARKS.md.
+
+### Changed
+
+- **Auth tokens**: `refreshToken` and `trustedDeviceToken` are no longer returned in login/refresh JSON response bodies. They are now set as `HttpOnly`, `Secure`, `SameSite=Lax` cookies by the backend. Frontend clients should not store or manage these tokens — the browser handles them automatically.
+- **CSRF token**: Login, MFA verify, and setup responses now include a `csrfToken` field. The frontend must send this as the `X-CSRF-Token` header on authenticated state-changing requests (the existing `X-Requested-With: Nyravio` header remains a valid fallback).
+- **Setup wizard**: Setup now creates a full session record and returns a CSRF token, enabling immediate authenticated use after initial setup without re-login.
+
+### Security
+
+- Refresh token and trusted device token moved from localStorage to HttpOnly cookies — eliminates XSS token theft vector.
+- Added Origin/Referer validation on cookie-authenticated refresh endpoint as CSRF defense-in-depth alongside SameSite=Lax.
+- Logout now sends CSRF headers via `api.post()` instead of raw `fetch`, preventing CSRF filter rejection.
+- Trusted device cookie is preserved across logout (only session cookie is cleared).
+- Centralized cookie management via `AuthCookieService` with configurable `Secure` flag for HTTP-only deployments.
+- Added `Content-Security-Policy` meta tag to sandboxed artifact iframes (`connect-src 'none'; form-action 'none'`) blocking network exfiltration from user-generated content.
+- Multi-tab session coordination via BroadcastChannel — logout in one tab immediately clears session in all tabs.
+- Legacy localStorage tokens (`nyravio_rt`, `nyravio_tdt`) are cleaned up on initialization.
+- MCP proxy now explicitly excludes `Content-Type` header from inbound request forwarding.
+- Improved CodeQL suppression comments with precise justification of alternative CSRF mechanisms.

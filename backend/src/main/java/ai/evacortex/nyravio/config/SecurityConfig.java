@@ -64,7 +64,9 @@ public class SecurityConfig {
                 // stateless (no HTTP session). CSRF protection is provided by
                 // CsrfValidationFilter (registered below) which validates either an
                 // HMAC-based X-CSRF-Token header or the X-Requested-With custom header
-                // on every state-changing authenticated request.
+                // on every state-changing authenticated request. Cookie-only endpoints
+                // (refresh) are additionally protected by Origin validation and
+                // SameSite=Lax cookies that block cross-site POST.
                 .csrf(csrf -> csrf.disable()) // lgtm[java/spring-disabled-csrf-protection]
                 .headers(headers -> headers
                         .frameOptions(fo -> fo.deny())

@@ -21,10 +21,14 @@ const EMPTY_PAGE = JSON.stringify({
 	number: 0
 });
 
-/** Seed localStorage so the app restores a session and skips onboarding. */
+/**
+ * Seed localStorage with onboarding-completed flag for E2E tests.
+ * Refresh token is now an HttpOnly cookie managed by the backend —
+ * no localStorage seeding needed; the mock /api/auth/refresh response
+ * simulates a valid session.
+ */
 export async function seedRefreshToken(page: Page): Promise<void> {
 	await page.addInitScript(() => {
-		localStorage.setItem('nyravio_rt', 'e2e-refresh-token');
 		localStorage.setItem('nyravio_onboarding_completed_e2e-user', 'true');
 	});
 }
@@ -77,12 +81,12 @@ export async function mockAuthenticatedApi(page: Page): Promise<MockApiTracker> 
 			contentType: 'application/json',
 			body: JSON.stringify({
 				accessToken: 'e2e-access-token',
-				refreshToken: 'e2e-refresh-token',
 				expiresIn: 3600,
 				userId: 'e2e-user',
 				displayName: 'E2E User',
 				email: 'e2e@test.local',
-				role: 'ADMIN'
+				role: 'ADMIN',
+				csrfToken: 'e2e-csrf-token'
 			})
 		})
 	);

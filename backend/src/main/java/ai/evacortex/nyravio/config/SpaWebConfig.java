@@ -55,8 +55,9 @@ public class SpaWebConfig implements WebMvcConfigurer {
                                 && !request.getServletPath().startsWith("/actuator/"))
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
                 // CSRF protection is not applicable — this filter chain only matches
-                // GET requests for static frontend assets (see securityMatcher above).
-                // State-changing requests hit the main SecurityConfig chain instead.
+                // GET requests for static frontend assets (see securityMatcher at
+                // line 51 which rejects non-GET methods). All state-changing requests
+                // are routed to the main SecurityConfig chain and its CsrfValidationFilter.
                 .csrf(csrf -> csrf.disable()) // lgtm[java/spring-disabled-csrf-protection]
                 .headers(headers -> headers
                         .frameOptions(fo -> fo.deny())

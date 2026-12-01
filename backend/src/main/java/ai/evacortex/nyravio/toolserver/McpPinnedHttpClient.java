@@ -139,8 +139,13 @@ final class McpPinnedHttpClient implements AutoCloseable {
             throw new IOException("Unsupported outbound MCP method");
         }
         request.headers().map().forEach((name, values) -> {
+            // Content-Length and Host are managed by the HTTP client.
+            // Content-Type is explicitly set to application/json above —
+            // propagating the inbound value would let a caller override
+            // the JSON-RPC transport encoding.
             if (!name.equalsIgnoreCase("Content-Length")
-                    && !name.equalsIgnoreCase("Host")) {
+                    && !name.equalsIgnoreCase("Host")
+                    && !name.equalsIgnoreCase("Content-Type")) {
                 for (String value : values) {
                     post.addHeader(name, value);
                 }

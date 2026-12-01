@@ -15,12 +15,11 @@
 package ai.evacortex.nyravio.federation;
 
 import ai.evacortex.nyravio.error.TenantResolutionException;
-import ai.evacortex.nyravio.identity.IdentityProperties;
+import ai.evacortex.nyravio.identity.AuthCookieService;
 import ai.evacortex.nyravio.identity.LoginResponse;
 import ai.evacortex.nyravio.tenant.TenantProperties;
 import ai.evacortex.nyravio.tenant.TenantRepository;
 import ai.evacortex.nyravio.tenant.TenantStatus;
-import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -39,16 +38,16 @@ import org.springframework.web.bind.annotation.RestController;
 public class SamlController {
 
     private final SamlService samlService;
-    private final IdentityProperties identityProperties;
+    private final AuthCookieService authCookieService;
     private final TenantProperties tenantProperties;
     private final TenantRepository tenantRepository;
 
     public SamlController(SamlService samlService,
-                          IdentityProperties identityProperties,
+                          AuthCookieService authCookieService,
                           TenantProperties tenantProperties,
                           TenantRepository tenantRepository) {
         this.samlService = samlService;
-        this.identityProperties = identityProperties;
+        this.authCookieService = authCookieService;
         this.tenantProperties = tenantProperties;
         this.tenantRepository = tenantRepository;
     }
@@ -79,8 +78,7 @@ public class SamlController {
             HttpServletResponse httpResponse) {
         LoginResponse loginResponse = samlService.exchange(
                 request.exchangeId(), httpRequest.getRemoteAddr());
-        setRefreshTokenCookie(httpResponse, loginResponse.refreshToken(),
-                identityProperties.refreshTokenSeconds());
+        authCookieService.setRefreshTokenCookie(httpResponse, loginResponse.refreshToken());
         return ResponseEntity.ok(loginResponse.withoutSecrets());
     }
 
@@ -97,15 +95,5 @@ public class SamlController {
         tenantRepository.findByIdAndStatus(tenantParam, TenantStatus.ACTIVE)
                 .orElseThrow(() -> new TenantResolutionException("Tenant not found or not active"));
         return tenantParam;
-    }
-
-    private static void setRefreshTokenCookie(HttpServletResponse response, String token, long maxAgeSeconds) {
-        Cookie cookie = new Cookie("nyravio_rt", token);
-        cookie.setHttpOnly(true);
-        cookie.setSecure(true);
-        cookie.setPath("/api/auth");
-        cookie.setMaxAge((int) maxAgeSeconds);
-        cookie.setAttribute("SameSite", "Lax");
-        response.addCookie(cookie);
     }
 }

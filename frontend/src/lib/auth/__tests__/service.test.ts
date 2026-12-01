@@ -404,4 +404,59 @@ describe('authService', () => {
 		expect(authService.isAuthenticated).toBe(true);
 		expect(authService.user?.id).toBe('user-1');
 	});
+
+	it('logout sends X-Requested-With and Authorization headers via api.post', async () => {
+		const loginResp = mockLoginResponse({ csrfToken: 'test-csrf-token' });
+		vi.mocked(fetch)
+			// 1st: initialize() -> silentRefresh() — 401
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+			} as Response)
+			// 2nd: login()
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				json: () => Promise.resolve(loginResp)
+			} as Response)
+			// 3rd: logout() -> api.post('/api/auth/logout')
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 204,
+				statusText: 'No Content',
+				json: () => Promise.resolve({})
+			} as Response);
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+		await authService.login('test@example.com', 'password123');
+		await authService.logout();
+
+		const logoutCall = vi
+			.mocked(fetch)
+			.mock.calls.find((c) => typeof c[0] === 'string' && c[0].includes('/api/auth/logout'));
+		expect(logoutCall).toBeDefined();
+		const headers = logoutCall![1]?.headers as Record<string, string>;
+		expect(headers['X-Requested-With']).toBe('Nyravio');
+		expect(headers['Authorization']).toMatch(/^Bearer /);
+		expect(headers['X-CSRF-Token']).toBe('test-csrf-token');
+	});
+
+	it('initialize removes legacy localStorage tokens', async () => {
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 401,
+			statusText: 'Unauthorized',
+			json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+		} as Response);
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+
+		expect(localStorage.removeItem).toHaveBeenCalledWith('nyravio_rt');
+		expect(localStorage.removeItem).toHaveBeenCalledWith('nyravio_tdt');
+	});
 });

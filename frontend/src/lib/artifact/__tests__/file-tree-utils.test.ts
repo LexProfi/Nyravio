@@ -369,6 +369,43 @@ describe('resolveFileReferences', () => {
 		const result = resolveFileReferences(html, subFiles, 'pages');
 		expect(result).toContain('.shared {}');
 	});
+
+	it('preserves script type="module" when inlining', () => {
+		const moduleFiles: ArtifactFile[] = [
+			{ path: 'index.html', contentType: 'text/html', content: '' },
+			{ path: 'app.js', contentType: null, content: 'export default 42;' }
+		];
+		const html =
+			'<!DOCTYPE html><html><head></head><body><script type="module" src="app.js"></script></body></html>';
+		const result = resolveFileReferences(html, moduleFiles, '');
+		expect(result).toContain('type="module"');
+		expect(result).toContain('export default 42;');
+		expect(result).not.toContain('src="app.js"');
+	});
+
+	it('preserves async and defer attributes when inlining scripts', () => {
+		const deferFiles: ArtifactFile[] = [
+			{ path: 'index.html', contentType: 'text/html', content: '' },
+			{ path: 'analytics.js', contentType: null, content: 'track();' }
+		];
+		const html =
+			'<!DOCTYPE html><html><head></head><body><script defer src="analytics.js"></script></body></html>';
+		const result = resolveFileReferences(html, deferFiles, '');
+		expect(result).toContain('defer');
+		expect(result).toContain('track();');
+	});
+
+	it('preserves body attributes in serialized output', () => {
+		const bodyFiles: ArtifactFile[] = [
+			{ path: 'index.html', contentType: 'text/html', content: '' },
+			{ path: 'style.css', contentType: 'text/css', content: 'body {}' }
+		];
+		const html =
+			'<!DOCTYPE html><html><head><link rel="stylesheet" href="style.css"></head><body class="dark" data-page="home"><p>content</p></body></html>';
+		const result = resolveFileReferences(html, bodyFiles, '');
+		expect(result).toContain('class="dark"');
+		expect(result).toContain('data-page="home"');
+	});
 });
 
 describe('getFileIconKind', () => {

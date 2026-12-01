@@ -28,6 +28,7 @@ nyravio:
     refresh-token-seconds: 3600
     bcrypt-strength: 4
     auth-rate-limit-per-minute: 10000
+    secure-cookies: true
   tool-injection:
     enabled: false
   context-engine:

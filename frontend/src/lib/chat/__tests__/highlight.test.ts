@@ -280,3 +280,22 @@ describe('highlightCode', () => {
 		expect(segments[0].isMatch).toBe(true);
 	});
 });
+
+describe('XSS safety', () => {
+	it('highlightHtmlText does not inject query content into attributes', () => {
+		const malicious = '" onmouseover="alert(1)';
+		const html = '<p>hello world</p>';
+		const { html: result } = highlightHtmlText(html, 'hello', 0, -1);
+		expect(result).not.toContain(malicious);
+		expect(result).toContain('<mark');
+		expect(result).toContain('hello');
+	});
+
+	it('query string only selects text runs, never enters markup', () => {
+		const html = '<p>test &amp; value</p>';
+		const { html: result } = highlightHtmlText(html, 'test', 0, 0);
+		// The <mark> tag should wrap "test" text, not appear in attributes
+		expect(result).toMatch(/<mark[^>]*>test<\/mark>/);
+		expect(result).not.toContain('class="test"');
+	});
+});

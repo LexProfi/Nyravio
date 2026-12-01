@@ -46,6 +46,7 @@
 		let html = resolveFileReferences(entryFile.content, files, entryDir);
 
 		const closeScript = '<' + '/script>';
+		const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'none'; form-action 'none'">`;
 		const themeScript =
 			`<script>` +
 			`try{window.parent.postMessage({type:'nyravio:rendered'},'*')}catch(e){}` +
@@ -61,13 +62,13 @@
 		const isFullHtml = /^\s*<!doctype\s|^\s*<html[\s>]/i.test(html);
 
 		if (isFullHtml) {
-			// Inject theme script into existing <head>
+			// Inject CSP + theme script into existing <head>
 			const initScript =
 				`<script>` +
 				`document.documentElement.setAttribute('data-theme','${theme}');` +
 				`document.documentElement.style.colorScheme='${theme}';` +
 				closeScript;
-			html = html.replace(/<head([^>]*)>/i, `<head$1>${initScript}${themeScript}`);
+			html = html.replace(/<head([^>]*)>/i, `<head$1>${cspMeta}${initScript}${themeScript}`);
 			return html;
 		}
 
@@ -77,6 +78,7 @@
 			`<html data-theme="${theme}" style="color-scheme:${theme}">` +
 			`<head><meta charset="utf-8">` +
 			`<meta name="viewport" content="width=device-width,initial-scale=1">` +
+			cspMeta +
 			`<style>*,*::before,*::after{box-sizing:border-box}` +
 			`html,body{margin:0;padding:0;min-height:100vh;` +
 			`font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;` +

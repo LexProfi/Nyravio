@@ -216,4 +216,77 @@ class AuthControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.displayName").value("Alice"));
     }
+
+    @Test
+    void refreshRejectsWithCrossOrigin() throws Exception {
+        MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"alice@example.com","password":"correctPassword123"}
+                                """))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        Cookie rtCookie = loginResult.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
+
+        mockMvc.perform(post("/api/auth/refresh")
+                        .cookie(rtCookie)
+                        .header("Origin", "https://evil.com"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void refreshAllowsWithoutOriginHeader() throws Exception {
+        MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"alice@example.com","password":"correctPassword123"}
+                                """))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        Cookie rtCookie = loginResult.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
+
+        // No Origin/Referer header — SameSite=Lax provides protection
+        mockMvc.perform(post("/api/auth/refresh")
+                        .cookie(rtCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty());
+    }
+
+    @Test
+    void logoutRejectsWithoutXRequestedWith() throws Exception {
+        MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"alice@example.com","password":"correctPassword123"}
+                                """))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        String body = loginResult.getResponse().getContentAsString();
+        String accessToken = body.split("\"accessToken\":\"")[1].split("\"")[0];
+
+        // Build a request without the default X-Requested-With header
+        MockMvc plainMvc = MockMvcBuilders.webAppContextSetup(context)
+                .apply(springSecurity())
+                .build();
+
+        plainMvc.perform(post("/api/auth/logout")
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void loginResponseIncludesCsrfToken() throws Exception {
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"alice@example.com","password":"correctPassword123"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.csrfToken").isNotEmpty());
+    }
 }

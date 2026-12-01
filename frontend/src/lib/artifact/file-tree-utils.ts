@@ -316,13 +316,19 @@ export function resolveFileReferences(
 		link.replaceWith(style);
 	}
 
-	// Inline <script src="..."> → <script> with file content
+	// Inline <script src="..."> → <script> with file content, preserving
+	// attributes like type="module", async, defer that affect execution.
 	for (const script of Array.from(doc.querySelectorAll('script[src]'))) {
 		const src = script.getAttribute('src');
 		if (!src) continue;
 		const file = lookupFile(src);
 		if (!file) continue;
 		const inline = doc.createElement('script');
+		for (const attr of Array.from(script.attributes)) {
+			if (attr.name !== 'src') {
+				inline.setAttribute(attr.name, attr.value);
+			}
+		}
 		inline.textContent = `/* ${src} */\n${file.content}`;
 		script.replaceWith(inline);
 	}
@@ -343,16 +349,23 @@ export function resolveFileReferences(
 
 	// Serialize back — DOMParser wraps in <html><head>…<body>…, extract the
 	// inner content of <head> and <body> to reconstruct the original structure.
+	// Preserve attributes on <html>, <head>, and <body> from the original markup.
 	const headHtml = doc.head.innerHTML;
 	const bodyHtml = doc.body.innerHTML;
 	const doctype = html.match(/^<!doctype[^>]*>/i)?.[0] ?? '';
-	const htmlAttrs = doc.documentElement.attributes;
-	let htmlOpen = '<html';
-	for (const attr of Array.from(htmlAttrs)) {
-		htmlOpen += ` ${attr.name}="${attr.value.replace(/"/g, '&quot;')}"`;
+
+	function serializeAttrs(el: Element): string {
+		let s = '';
+		for (const attr of Array.from(el.attributes)) {
+			s += ` ${attr.name}="${attr.value.replace(/"/g, '&quot;')}"`;
+		}
+		return s;
 	}
-	htmlOpen += '>';
-	return `${doctype}\n${htmlOpen}\n<head>\n${headHtml}\n</head>\n<body>\n${bodyHtml}\n</body>\n</html>`;
+
+	const htmlOpen = `<html${serializeAttrs(doc.documentElement)}>`;
+	const headOpen = `<head${serializeAttrs(doc.head)}>`;
+	const bodyOpen = `<body${serializeAttrs(doc.body)}>`;
+	return `${doctype}\n${htmlOpen}\n${headOpen}\n${headHtml}\n</head>\n${bodyOpen}\n${bodyHtml}\n</body>\n</html>`;
 }
 
 export function getFileIconKind(

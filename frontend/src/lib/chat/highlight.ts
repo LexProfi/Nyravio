@@ -83,6 +83,13 @@ export function countHtmlTextMatches(html: string, query: string): number {
 	return count;
 }
 
+/**
+ * Wraps text-node matches in constant `<mark>` / `<mark class="active">` elements.
+ * Only plain text segments between existing HTML tags are examined; tag content
+ * is never modified. The injected markup contains no user-controlled attribute
+ * values — the query string only determines *which* text runs are wrapped,
+ * not what markup is emitted. Safe to call on DOMPurify-sanitized HTML.
+ */
 export function highlightHtmlText(
 	html: string,
 	query: string,

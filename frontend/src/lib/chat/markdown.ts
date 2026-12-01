@@ -89,11 +89,30 @@ function renderInline(text: string): string {
 		});
 	}
 
+	// Code spans are already sorted by start position (regex exec order).
+	// Use binary search for overlap detection instead of linear scan.
+	function overlapsExisting(start: number, end: number): boolean {
+		let lo = 0;
+		let hi = tokens.length - 1;
+		while (lo <= hi) {
+			const mid = (lo + hi) >>> 1;
+			const t = tokens[mid];
+			if (t.end <= start) {
+				lo = mid + 1;
+			} else if (t.start >= end) {
+				hi = mid - 1;
+			} else {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	const linkRe = /\[([^\]]+)\]\(([^)]+)\)/g;
 	while ((m = linkRe.exec(text)) !== null) {
 		const start = m.index;
 		const end = m.index + m[0].length;
-		if (tokens.some((t) => start < t.end && end > t.start)) continue;
+		if (overlapsExisting(start, end)) continue;
 		const url = m[2];
 		if (SAFE_URL_RE.test(url)) {
 			tokens.push({
@@ -128,6 +147,8 @@ function renderInline(text: string): string {
 	result = result.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
 
 	result = result.replace(/\*(.+?)\*/g, '<em>$1</em>');
+
+	result = result.replace(/~~(.+?)~~/g, '<del>$1</del>');
 
 	result = result.replace(
 		/\[(\d{1,2})\](?!\()/g,
@@ -306,7 +327,9 @@ export function renderMarkdown(source: string): ParseResult {
 	const rawHtml = htmlParts.join('\n');
 	// Defense-in-depth: sanitize the assembled HTML to strip any residual
 	// dangerous elements (e.g. <script>, event handlers) that might survive
-	// the escaping pipeline above.
+	// the escaping pipeline above. Post-sanitization highlighting
+	// (highlightHtmlText) is safe because it only injects constant <mark>
+	// tags around text nodes — no user content enters attributes.
 	const html = DOMPurify.sanitize(rawHtml, {
 		USE_PROFILES: { html: true, mathMl: true },
 		ADD_ATTR: ['target']

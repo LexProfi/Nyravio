@@ -194,4 +194,37 @@ class SetupControllerIntegrationTest {
 
         assertThat(userRepository.countByTenantId("test-tenant")).isEqualTo(1);
     }
+
+    @Test
+    void setupCreatesSessionAndRefreshSucceeds() throws Exception {
+        MvcResult setupResult = mockMvc.perform(post("/api/setup")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"admin@example.com","displayName":"Admin","password":"securePass123"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty())
+                .andReturn();
+
+        Cookie rtCookie = setupResult.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
+        assertThat(rtCookie.getValue()).isNotEmpty();
+
+        // Refresh should succeed because setup now creates a session record
+        mockMvc.perform(post("/api/auth/refresh")
+                        .cookie(rtCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty());
+    }
+
+    @Test
+    void setupResponseIncludesCsrfToken() throws Exception {
+        mockMvc.perform(post("/api/setup")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"admin@example.com","displayName":"Admin","password":"securePass123"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.csrfToken").isNotEmpty());
+    }
 }
