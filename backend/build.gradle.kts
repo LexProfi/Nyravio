@@ -87,7 +87,7 @@ configurations["integrationTestImplementation"].extendsFrom(configurations.testI
 configurations["integrationTestRuntimeOnly"].extendsFrom(configurations.testRuntimeOnly.get())
 
 dependencies {
-    "integrationTestImplementation"(platform("org.testcontainers:testcontainers-bom:1.20.4"))
+    "integrationTestImplementation"(platform("org.testcontainers:testcontainers-bom:2.0.5"))
     "integrationTestImplementation"("org.testcontainers:postgresql")
     "integrationTestImplementation"("org.testcontainers:junit-jupiter")
     "integrationTestImplementation"("org.springframework.boot:spring-boot-testcontainers")
