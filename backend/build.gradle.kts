@@ -55,7 +55,7 @@ dependencies {
 
     runtimeOnly("org.postgresql:postgresql")
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
-    runtimeOnly("net.logstash.logback:logstash-logback-encoder:8.0")
+    runtimeOnly("net.logstash.logback:logstash-logback-encoder:9.0")
     developmentOnly("com.h2database:h2")
     testRuntimeOnly("com.h2database:h2")
 
