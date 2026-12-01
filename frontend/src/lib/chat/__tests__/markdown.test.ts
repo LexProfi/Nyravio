@@ -586,3 +586,74 @@ describe('inline token safety (R3-09)', () => {
 		expect(html).toMatch(/ text<\/em><\/strong>/);
 	});
 });
+
+describe('delimiter pairing and flanking (R4-10)', () => {
+	it('literal asterisk in arithmetic is not emphasis', () => {
+		const { html } = renderMarkdown('2 * 3');
+		expect(html).not.toContain('<em>');
+		expect(html).toContain('2 * 3');
+	});
+
+	it('unclosed bold delimiter is literal text', () => {
+		const { html } = renderMarkdown('**unfinished');
+		expect(html).not.toContain('<strong>');
+		expect(html).toContain('**unfinished');
+	});
+
+	it('unclosed italic delimiter is literal text', () => {
+		const { html } = renderMarkdown('*unfinished');
+		expect(html).not.toContain('<em>');
+		expect(html).toContain('*unfinished');
+	});
+
+	it('unclosed strikethrough delimiter is literal text', () => {
+		const { html } = renderMarkdown('~~unfinished');
+		expect(html).not.toContain('<del>');
+		expect(html).toContain('~~unfinished');
+	});
+
+	it('math expression protected from formatting tokenizer', async () => {
+		await ensureKatexLoaded();
+		const { html } = renderMarkdown('$a*b$');
+		expect(html).not.toContain('<em>');
+		expect(html).toContain('katex');
+	});
+
+	it('math with multiple asterisks is not split', async () => {
+		await ensureKatexLoaded();
+		const { html } = renderMarkdown('$a**b**c$');
+		expect(html).not.toContain('<strong>');
+		expect(html).toContain('katex');
+	});
+
+	it('mixed closed and unclosed delimiters', () => {
+		const { html } = renderMarkdown('**bold** then **unclosed');
+		expect(html).toContain('<strong>bold</strong>');
+		expect(html).toContain('**unclosed');
+		// Ensure the unclosed ** doesn't create a stray <strong>
+		const strongOpens = (html.match(/<strong>/g) || []).length;
+		const strongCloses = (html.match(/<\/strong>/g) || []).length;
+		expect(strongOpens).toBe(strongCloses);
+	});
+
+	it('asterisk surrounded by spaces is literal', () => {
+		const { html } = renderMarkdown('a * b * c');
+		expect(html).not.toContain('<em>');
+		expect(html).toContain('a * b * c');
+	});
+
+	it('properly paired bold inside italic', () => {
+		const { html } = renderMarkdown('*italic **bold** text*');
+		expect(html).toContain('<em>');
+		expect(html).toContain('<strong>bold</strong>');
+	});
+
+	it('no overlapping tags from ambiguous delimiters', () => {
+		// All strong tags must be properly nested (DOMPurify would fix
+		// overlapping, but we should not produce them in the first place).
+		const { html } = renderMarkdown('**x** y **z**');
+		const strongOpens = (html.match(/<strong>/g) || []).length;
+		const strongCloses = (html.match(/<\/strong>/g) || []).length;
+		expect(strongOpens).toBe(strongCloses);
+	});
+});

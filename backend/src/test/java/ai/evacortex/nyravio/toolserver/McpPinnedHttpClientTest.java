@@ -14,11 +14,13 @@ import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 class McpPinnedHttpClientTest {
     private HttpServer server;
+    private final AtomicReference<String> lastReceivedContentType = new AtomicReference<>();
 
     @AfterEach
     void teardown() {
@@ -99,6 +101,31 @@ class McpPinnedHttpClientTest {
         }
     }
 
+    @Test
+    void postAlwaysSendsApplicationJsonContentType() throws Exception {
+        startServer();
+        String endpoint = url("127.0.0.1");
+        try (var client = new McpPinnedHttpClient(endpoint, true,
+                Duration.ofSeconds(2))) {
+            // Send a POST with an inbound Content-Type that is NOT application/json.
+            // The client must override this and send application/json regardless.
+            var post = HttpRequest.newBuilder(URI.create(endpoint))
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"method\":\"test\"}"))
+                    .header("Content-Type", "text/xml")
+                    .build();
+            var response = client.send(post, "{\"method\":\"test\"}",
+                    Duration.ofSeconds(2), null);
+            try (var body = response.body()) {
+                assertThat(response.statusCode()).isEqualTo(200);
+            }
+            // Verify the server received application/json, not text/xml
+            assertThat(lastReceivedContentType.get())
+                    .isNotNull()
+                    .contains("application/json")
+                    .doesNotContain("text/xml");
+        }
+    }
+
     private String url(String host) {
         return "http://" + host + ":" + server.getAddress().getPort() + "/mcp";
     }
@@ -107,6 +134,8 @@ class McpPinnedHttpClientTest {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/mcp", exchange -> {
             String method = exchange.getRequestMethod();
+            var ct = exchange.getRequestHeaders().getFirst("Content-Type");
+            if (ct != null) lastReceivedContentType.set(ct);
             byte[] body = method.getBytes(StandardCharsets.UTF_8);
             if (exchange.getRequestURI().getPath().endsWith("/redirect")) {
                 exchange.getResponseHeaders().set("Location", "/internal");

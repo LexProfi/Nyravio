@@ -77,7 +77,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 - SPA CSP inline script hashes now computed via Jsoup HTML parsing instead of regex — eliminates confirmed extraction failures (src after type, `>` in quoted attributes, empty external scripts).
 - Sandbox artifact CSP delivered as HTTP header on the sandbox runtime document, enforced by a dedicated Spring Security filter chain (`@Order(-1)`).
 - Clipboard copy from sandboxed artifacts is size-limited to prevent flooding.
-- Markdown inline formatting now operates on text segments between structural tokens (code spans, links), preventing corruption of URLs and code content by formatting regexes.
+- Markdown inline formatting rebuilt with proper delimiter pairing: flanking rules prevent literal `*` (e.g. `2 * 3`) from becoming emphasis; stack-based matching ensures unclosed delimiters render as literal text; inline math `$...$` tokenized as structural tokens to protect content from formatting.
 - Search highlighting uses DOM TreeWalker for structural text node processing instead of regex-based HTML splitting.
 - Artifact HTML processing uses standard DOM `outerHTML` serialization instead of manual attribute escaping.
 - Inlined scripts no longer carry meaningless `async`/`defer` attributes that falsely imply external-script loading semantics.

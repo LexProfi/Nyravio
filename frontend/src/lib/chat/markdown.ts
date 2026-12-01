@@ -64,176 +64,221 @@ function escapeAttr(value: string): string {
 	return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-function renderInlineMath(text: string): string {
-	// Match $...$ but not $$, not preceded by \, not $123 (currency), and content must have non-space chars
-	return text.replace(/(?<!\$|\\)\$(?!\$)([^\n$]+?)\$(?!\d)/g, (_match: string, latex: string) => {
-		if (!latex.trim()) return _match;
-		const rendered = renderKatexSync(latex, false);
-		if (rendered) return rendered;
-		return `<code class="math-fallback">${escapeHtml(latex)}</code>`;
-	});
-}
-
 /**
- * Escapes HTML and applies citations and inline math to a plain text
- * chunk (text between formatting markers). Never receives raw markdown
- * markers or structural token HTML.
+ * Escapes HTML and applies citation markers to a plain text chunk.
+ * Inline math is handled as a structural token at a higher level,
+ * so it is NOT processed here.
  */
 function formatPlainText(raw: string): string {
 	let s = escapeHtml(raw);
 	s = s.replace(/\[(\d{1,2})\](?!\()/g, '<sup class="citation-marker" data-citation="$1">$1</sup>');
-	s = renderInlineMath(s);
 	return s;
 }
 
+/** Binary search for overlap against a sorted token array. */
+function overlapsAny(
+	start: number,
+	end: number,
+	sorted: ReadonlyArray<{ start: number; end: number }>
+): boolean {
+	let lo = 0;
+	let hi = sorted.length - 1;
+	while (lo <= hi) {
+		const mid = (lo + hi) >>> 1;
+		const t = sorted[mid];
+		if (t.end <= start) lo = mid + 1;
+		else if (t.start >= end) hi = mid - 1;
+		else return true;
+	}
+	return false;
+}
+
+interface StructToken {
+	start: number;
+	end: number;
+	html: string;
+}
+
+interface FmtDelim {
+	pos: number;
+	len: number;
+	char: string;
+	canOpen: boolean;
+	canClose: boolean;
+	role: 'none' | 'open' | 'close';
+}
+
 function renderInline(text: string): string {
-	// Phase 1: Tokenize code spans (highest priority).
-	// Sorted by start position due to left-to-right regex exec order.
-	// This array is immutable after construction — the binary search in
-	// phase 2 relies on the sort invariant holding.
-	const codeTokens: ReadonlyArray<{ start: number; end: number; html: string }> = (() => {
-		const result: Array<{ start: number; end: number; html: string }> = [];
-		const codeRe = /`([^`]+)`/g;
+	// === Phase 1: Structural tokens (content protected from formatting) ===
+
+	// 1a: Code spans — highest priority, content is literal.
+	const codeTokens: StructToken[] = [];
+	{
+		const re = /`([^`]+)`/g;
 		let m: RegExpExecArray | null;
-		while ((m = codeRe.exec(text)) !== null) {
-			result.push({
+		while ((m = re.exec(text)) !== null) {
+			codeTokens.push({
 				start: m.index,
 				end: m.index + m[0].length,
 				html: `<code>${escapeHtml(m[1])}</code>`
 			});
 		}
-		return result;
-	})();
-
-	// Phase 2: Tokenize links, checking overlap against sorted code tokens only.
-	function overlapsCodeToken(start: number, end: number): boolean {
-		let lo = 0;
-		let hi = codeTokens.length - 1;
-		while (lo <= hi) {
-			const mid = (lo + hi) >>> 1;
-			const t = codeTokens[mid];
-			if (t.end <= start) {
-				lo = mid + 1;
-			} else if (t.start >= end) {
-				hi = mid - 1;
-			} else {
-				return true;
-			}
-		}
-		return false;
 	}
 
-	const linkTokens: Array<{ start: number; end: number; html: string }> = [];
-	const linkRe = /\[([^\]]+)\]\(([^)]+)\)/g;
-	let m: RegExpExecArray | null;
-	while ((m = linkRe.exec(text)) !== null) {
-		const start = m.index;
-		const end = m.index + m[0].length;
-		if (overlapsCodeToken(start, end)) continue;
-		const url = m[2];
-		if (SAFE_URL_RE.test(url)) {
-			linkTokens.push({
+	// 1b: Inline math $...$ — protects content (e.g. $a*b$) from formatting.
+	const mathTokens: StructToken[] = [];
+	{
+		const re = /(?<!\$|\\)\$(?!\$)([^\n$]+?)\$(?!\d)/g;
+		let m: RegExpExecArray | null;
+		while ((m = re.exec(text)) !== null) {
+			const start = m.index;
+			const end = start + m[0].length;
+			if (overlapsAny(start, end, codeTokens)) continue;
+			const latex = m[1];
+			if (!latex.trim()) continue;
+			const rendered = renderKatexSync(latex, false);
+			mathTokens.push({
 				start,
 				end,
-				html: `<a href="${escapeAttr(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(m[1])}</a>`
+				html: rendered || `<code class="math-fallback">${escapeHtml(latex)}</code>`
 			});
-		} else {
-			linkTokens.push({ start, end, html: escapeHtml(m[1]) });
 		}
 	}
 
-	// Phase 3: Merge and sort all tokens by position.
-	const tokens = [...codeTokens, ...linkTokens].sort((a, b) => a.start - b.start);
-
-	// Phase 4: Reassemble with spanning format tracking.
-	// Format markers (***,**,*,~~) toggle state flags that carry across
-	// token boundaries, allowing bold/italic/strikethrough to wrap around
-	// structural tokens like links. Token HTML (URLs, code content) is
-	// never modified — only wrapped by surrounding format tags.
-	let bold = false;
-	let italic = false;
-	let del = false;
-
-	function processTextSegment(raw: string): string {
-		let out = '';
-		const markerRe = /(\*\*\*|\*\*|\*|~~)/g;
-		let lastIdx = 0;
-		let match: RegExpExecArray | null;
-
-		while ((match = markerRe.exec(raw)) !== null) {
-			if (match.index > lastIdx) {
-				out += formatPlainText(raw.slice(lastIdx, match.index));
+	// Phase 2: Tokenize links, checking overlap against code AND math.
+	const protectedTokens = [...codeTokens, ...mathTokens].sort((a, b) => a.start - b.start);
+	const linkTokens: StructToken[] = [];
+	{
+		const re = /\[([^\]]+)\]\(([^)]+)\)/g;
+		let m: RegExpExecArray | null;
+		while ((m = re.exec(text)) !== null) {
+			const start = m.index;
+			const end = start + m[0].length;
+			if (overlapsAny(start, end, protectedTokens)) continue;
+			const url = m[2];
+			if (SAFE_URL_RE.test(url)) {
+				linkTokens.push({
+					start,
+					end,
+					html: `<a href="${escapeAttr(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(m[1])}</a>`
+				});
+			} else {
+				linkTokens.push({ start, end, html: escapeHtml(m[1]) });
 			}
-
-			const marker = match[1];
-			if (marker === '***') {
-				if (bold || italic) {
-					if (italic) {
-						out += '</em>';
-						italic = false;
-					}
-					if (bold) {
-						out += '</strong>';
-						bold = false;
-					}
-				} else {
-					out += '<strong><em>';
-					bold = true;
-					italic = true;
-				}
-			} else if (marker === '**') {
-				if (bold) {
-					out += '</strong>';
-					bold = false;
-				} else {
-					out += '<strong>';
-					bold = true;
-				}
-			} else if (marker === '*') {
-				if (italic) {
-					out += '</em>';
-					italic = false;
-				} else {
-					out += '<em>';
-					italic = true;
-				}
-			} else if (marker === '~~') {
-				if (del) {
-					out += '</del>';
-					del = false;
-				} else {
-					out += '<del>';
-					del = true;
-				}
-			}
-
-			lastIdx = match.index + marker.length;
 		}
-
-		if (lastIdx < raw.length) {
-			out += formatPlainText(raw.slice(lastIdx));
-		}
-
-		return out;
 	}
+
+	// Phase 3: Merge all structural tokens, sorted by position.
+	const struct = [...codeTokens, ...mathTokens, ...linkTokens].sort((a, b) => a.start - b.start);
+
+	// === Phase 4: Scan for formatting delimiters in gaps between tokens ===
+	// Flanking rules: a run can open emphasis if followed by non-whitespace,
+	// can close if preceded by non-whitespace. This prevents `2 * 3` from
+	// being treated as emphasis (space on both sides).
+	const delims: FmtDelim[] = [];
+
+	function scanGap(from: number, to: number): void {
+		const segment = text.slice(from, to);
+		const re = /(\*{1,3}|~~)/g;
+		let m: RegExpExecArray | null;
+		while ((m = re.exec(segment)) !== null) {
+			const absPos = from + m.index;
+			const len = m[1].length;
+			const afterPos = absPos + len;
+			const before = absPos > 0 ? text[absPos - 1] : ' ';
+			const after = afterPos < text.length ? text[afterPos] : ' ';
+			delims.push({
+				pos: absPos,
+				len,
+				char: m[1][0],
+				canOpen: /\S/.test(after),
+				canClose: /\S/.test(before),
+				role: 'none'
+			});
+		}
+	}
+
+	let scanFrom = 0;
+	for (const tok of struct) {
+		if (scanFrom < tok.start) scanGap(scanFrom, tok.start);
+		scanFrom = tok.end;
+	}
+	if (scanFrom < text.length) scanGap(scanFrom, text.length);
+
+	// === Phase 5: Match delimiters using a stack ===
+	// For each potential closer, search the open-stack top-down for a
+	// matching opener (same char, same length). On match, remove the
+	// opener and everything above it — this prevents overlapping tags.
+	// Unmatched delimiters remain role='none' and render as literal text.
+	const openStack: number[] = [];
+
+	for (let i = 0; i < delims.length; i++) {
+		const d = delims[i];
+		let matched = false;
+
+		if (d.canClose) {
+			for (let j = openStack.length - 1; j >= 0; j--) {
+				const opener = delims[openStack[j]];
+				if (opener.char === d.char && opener.len === d.len) {
+					opener.role = 'open';
+					d.role = 'close';
+					openStack.splice(j);
+					matched = true;
+					break;
+				}
+			}
+		}
+
+		if (!matched && d.canOpen) {
+			openStack.push(i);
+		}
+	}
+
+	// === Phase 6: Build output ===
+	// Interleave structural tokens, matched formatting tags, and plain text.
+	type Event =
+		| { kind: 'struct'; pos: number; end: number; html: string }
+		| { kind: 'delim'; pos: number; end: number; d: FmtDelim };
+
+	const events: Event[] = [];
+	for (const t of struct) events.push({ kind: 'struct', pos: t.start, end: t.end, html: t.html });
+	for (const d of delims) events.push({ kind: 'delim', pos: d.pos, end: d.pos + d.len, d });
+	events.sort((a, b) => a.pos - b.pos);
 
 	let result = '';
 	let pos = 0;
-	for (const token of tokens) {
-		if (token.start > pos) {
-			result += processTextSegment(text.slice(pos, token.start));
+
+	for (const ev of events) {
+		if (ev.pos > pos) {
+			result += formatPlainText(text.slice(pos, ev.pos));
 		}
-		result += token.html;
-		pos = token.end;
-	}
-	if (pos < text.length) {
-		result += processTextSegment(text.slice(pos));
+
+		if (ev.kind === 'struct') {
+			result += ev.html;
+		} else {
+			const { d } = ev;
+			if (d.role === 'open') {
+				if (d.char === '~') result += '<del>';
+				else if (d.len === 3) result += '<strong><em>';
+				else if (d.len === 2) result += '<strong>';
+				else result += '<em>';
+			} else if (d.role === 'close') {
+				if (d.char === '~') result += '</del>';
+				else if (d.len === 3) result += '</em></strong>';
+				else if (d.len === 2) result += '</strong>';
+				else result += '</em>';
+			} else {
+				// Unmatched delimiter — emit as literal text
+				result += formatPlainText(text.slice(d.pos, d.pos + d.len));
+			}
+		}
+
+		pos = ev.end;
 	}
 
-	// Close any formatting left open at end of line
-	if (italic) result += '</em>';
-	if (bold) result += '</strong>';
-	if (del) result += '</del>';
+	if (pos < text.length) {
+		result += formatPlainText(text.slice(pos));
+	}
 
 	return result;
 }
