@@ -70,25 +70,25 @@ describe('InteractiveComponentRenderer', () => {
 		expect(iframe?.getAttribute('referrerpolicy')).toBe('no-referrer');
 	});
 
-	it('iframe uses blob URL for sandbox isolation', () => {
+	it('iframe loads HTTP-served sandbox runtime for isolation', () => {
 		const { container } = render(InteractiveComponentRenderer, {
 			content: TEST_HTML,
 			isStreaming: false
 		});
 		const iframe = container.querySelector('iframe');
 		const src = iframe?.getAttribute('src') ?? '';
-		expect(src).toMatch(/^blob:/);
+		expect(src).toMatch(/^\/_sandbox\/runtime\.html\?r=/);
 		expect(iframe?.getAttribute('srcdoc')).toBeNull();
 	});
 
-	it('renders blob URL for full HTML documents too', () => {
+	it('uses sandbox runtime for full HTML documents too', () => {
 		const { container } = render(InteractiveComponentRenderer, {
 			content: FULL_HTML,
 			isStreaming: false
 		});
 		const iframe = container.querySelector('iframe');
 		const src = iframe?.getAttribute('src') ?? '';
-		expect(src).toMatch(/^blob:/);
+		expect(src).toMatch(/^\/_sandbox\/runtime\.html\?r=/);
 		expect(iframe?.getAttribute('srcdoc')).toBeNull();
 	});
 

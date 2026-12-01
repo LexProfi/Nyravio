@@ -13,10 +13,9 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import type { ArtifactFile } from '#lib/artifact/types.ts';
-	import { resolveFileReferences } from '#lib/artifact/file-tree-utils.ts';
-	import { injectIntoFullHtmlWithListener, wrapFragmentHtml } from '#lib/artifact/sandbox-html.ts';
+	import { SANDBOX_RUNTIME_URL, wrapFragmentHtml } from '#lib/artifact/sandbox-html.ts';
 
 	let {
 		entryFile,
@@ -32,47 +31,74 @@
 	let previewFrame: HTMLIFrameElement | undefined = $state();
 	let iframeCrashed = $state(false);
 	let crashTimer: ReturnType<typeof setTimeout> | null = null;
+	let renderKey = $state(0);
+	let sandboxReady = $state(false);
 
-	// Blob URL for sandbox isolation — blob documents have their own CSP context,
-	// unlike srcdoc which inherits the parent page's CSP.
-	let blobUrl = $state<string | null>(null);
-
-	$effect(() => {
-		const html = sandboxDoc;
-		if (!html) {
-			blobUrl = null;
-			return;
-		}
-		const blob = new Blob([html], { type: 'text/html' });
-		const url = URL.createObjectURL(blob);
-		blobUrl = url;
-		return () => URL.revokeObjectURL(url);
-	});
-
-	const sandboxDoc = $derived.by(() => {
+	// Build the HTML for the sandbox. For fragments, wrap in a document.
+	// For full HTML, pass as-is — the sandbox runtime handles theme/render.
+	// File references are resolved inside the sandbox (R4-11 resource isolation).
+	const sandboxHtml = $derived.by(() => {
 		const theme = dark ? 'dark' : 'light';
 		const bgColor = dark ? '#1a1a2e' : '#ffffff';
 		const textColor = dark ? '#e0e0e0' : '#1a1a2e';
+		const isFullHtml = /^\s*<!doctype\s|^\s*<html[\s>]/i.test(entryFile.content);
 
-		// Resolve the entry directory for relative path resolution
+		if (isFullHtml) {
+			return entryFile.content;
+		}
+		return wrapFragmentHtml(entryFile.content, theme, bgColor, textColor);
+	});
+
+	// Build files map for the sandbox runtime to resolve references.
+	const filesMap = $derived.by(() => {
 		const entryPath = entryFile.path.replace(/^\/+/, '');
 		const lastSlash = entryPath.lastIndexOf('/');
 		const entryDir = lastSlash >= 0 ? entryPath.slice(0, lastSlash) : '';
 
-		// Inline all file references
-		const html = resolveFileReferences(entryFile.content, files, entryDir);
-		const isFullHtml = /^\s*<!doctype\s|^\s*<html[\s>]/i.test(html);
-
-		if (isFullHtml) {
-			return injectIntoFullHtmlWithListener(html, theme);
+		const map: Record<string, string> = {};
+		for (const f of files) {
+			let key = f.path.replace(/^\/+/, '');
+			if (entryDir && key.startsWith(entryDir + '/')) {
+				key = key.slice(entryDir.length + 1);
+			}
+			map[key] = f.content;
+			map['/' + key] = f.content;
 		}
-		return wrapFragmentHtml(html, theme, bgColor, textColor);
+		return map;
 	});
+
+	// When entry file content changes, reload the sandbox.
+	$effect(() => {
+		void entryFile.path;
+		void entryFile.content;
+		renderKey = untrack(() => renderKey) + 1;
+		sandboxReady = false;
+		iframeLoaded = false;
+		iframeCrashed = false;
+	});
+
+	const sandboxUrl = $derived(`${SANDBOX_RUNTIME_URL}?r=${renderKey}`);
+
+	function sendContentToSandbox() {
+		if (!previewFrame?.contentWindow || !sandboxHtml) return;
+		previewFrame.contentWindow.postMessage(
+			{
+				type: 'nyravio:sandbox-init',
+				html: sandboxHtml,
+				theme: dark ? 'dark' : 'light',
+				files: filesMap
+			},
+			'*'
+		);
+	}
 
 	function handleMessage(e: MessageEvent) {
 		if (!previewFrame || e.source !== previewFrame.contentWindow) return;
 		if (!e.data || typeof e.data !== 'object') return;
-		if (e.data.type === 'nyravio:rendered') {
+		if (e.data.type === 'nyravio:sandbox-ready') {
+			sandboxReady = true;
+			sendContentToSandbox();
+		} else if (e.data.type === 'nyravio:rendered') {
 			iframeLoaded = true;
 			iframeCrashed = false;
 		}
@@ -101,16 +127,10 @@
 		};
 	});
 
-	// Reset state when entry file changes
+	// Theme sync via postMessage — the sandbox runtime handles theme
+	// updates without requiring a full reload.
 	$effect(() => {
-		void entryFile.path;
-		iframeLoaded = false;
-		iframeCrashed = false;
-	});
-
-	// Theme sync via postMessage
-	$effect(() => {
-		if (previewFrame?.contentWindow) {
+		if (sandboxReady && previewFrame?.contentWindow) {
 			previewFrame.contentWindow.postMessage(
 				{ type: 'nyravio:theme', theme: dark ? 'dark' : 'light' },
 				'*'
@@ -152,11 +172,11 @@
 			<p class="crash-text">Preview failed to load. Try switching back to code view.</p>
 		</div>
 	{:else}
-		{#if blobUrl}
+		{#if sandboxUrl}
 			<iframe
 				bind:this={previewFrame}
 				class="preview-iframe"
-				src={blobUrl}
+				src={sandboxUrl}
 				sandbox="allow-scripts"
 				referrerpolicy="no-referrer"
 				title="Web project preview"

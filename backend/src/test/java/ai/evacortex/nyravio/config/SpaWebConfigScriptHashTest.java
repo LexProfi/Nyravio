@@ -78,6 +78,57 @@ class SpaWebConfigScriptHashTest {
         assertThat(SpaWebConfig.computeScriptHashes("")).isEmpty();
     }
 
+    // --- Confirmed regression cases (previously failed with regex) ---
+
+    @Test
+    void skipsExternalScriptWithSrcAfterType() {
+        // The old regex only checked for src= at the start of the attribute
+        // block. If type="..." appeared first, the external script was
+        // incorrectly matched as inline.
+        String html = "<script type=\"text/javascript\" src=\"/foo.js\"> </script>"
+                + "<script>inline()</script>";
+        List<String> hashes = SpaWebConfig.computeScriptHashes(html);
+        assertThat(hashes).hasSize(1);
+        assertThat(hashes.get(0)).isEqualTo(sha256("inline()"));
+    }
+
+    @Test
+    void skipsEmptyExternalScriptBeforeInline() {
+        // An empty external script immediately before an inline script.
+        // The old regex could merge them or skip the inline one.
+        String html = "<script src=\"/lib.js\"></script><script>boot()</script>";
+        List<String> hashes = SpaWebConfig.computeScriptHashes(html);
+        assertThat(hashes).hasSize(1);
+        assertThat(hashes.get(0)).isEqualTo(sha256("boot()"));
+    }
+
+    @Test
+    void handlesGreaterThanInsideQuotedAttribute() {
+        // A > inside a quoted attribute value would prematurely terminate
+        // the old regex's opening-tag match, corrupting the hash.
+        String html = "<script data-config='a>b'>valid()</script>";
+        List<String> hashes = SpaWebConfig.computeScriptHashes(html);
+        assertThat(hashes).hasSize(1);
+        assertThat(hashes.get(0)).isEqualTo(sha256("valid()"));
+    }
+
+    @Test
+    void skipsExternalScriptWithMultipleAttributesBeforeSrc() {
+        String html = "<script type=\"module\" crossorigin src=\"/app.js\"></script>"
+                + "<script>run()</script>";
+        List<String> hashes = SpaWebConfig.computeScriptHashes(html);
+        assertThat(hashes).hasSize(1);
+        assertThat(hashes.get(0)).isEqualTo(sha256("run()"));
+    }
+
+    @Test
+    void skipsEmptyInlineScript() {
+        String html = "<script></script><script>real()</script>";
+        List<String> hashes = SpaWebConfig.computeScriptHashes(html);
+        assertThat(hashes).hasSize(1);
+        assertThat(hashes.get(0)).isEqualTo(sha256("real()"));
+    }
+
     private static String sha256(String content) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");

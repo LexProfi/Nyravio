@@ -1,0 +1,174 @@
+<!doctype html>
+<html>
+	<head>
+		<meta charset="utf-8" />
+		<title>Sandbox</title>
+	</head>
+	<body>
+		<script>
+			// Nyravio sandbox runtime — receives artifact HTML via postMessage and
+			// renders it within this document's HTTP Content-Security-Policy.
+			//
+			// Security model:
+			// - This document is served with its own CSP header (connect-src 'none',
+			//   form-action 'none', object-src 'none', frame-src 'none').
+			// - The parent iframe element has sandbox="allow-scripts" (no allow-same-origin),
+			//   giving this context an opaque origin with no access to parent DOM,
+			//   cookies, localStorage or sessionStorage.
+			// - User-authored JavaScript executes after document.write(), still governed
+			//   by the HTTP CSP from the original navigation response.
+			// - The CSP cannot be relaxed by user content — meta tags can only add
+			//   restrictions, never remove them.
+			//
+			// Limitations:
+			// - Navigation: sandbox="allow-scripts" without allow-top-navigation prevents
+			//   top-frame navigation. The sandbox CAN navigate itself (location.href),
+			//   but the new document would need to come from an allowed source.
+			//   CSP frame-src 'none' prevents child iframes.
+			// - Network: connect-src 'none' blocks fetch/XHR/WebSocket/EventSource.
+			//   Subresource loads (img, script, link) are governed by their respective
+			//   CSP directives (data: and blob: only — no https: or 'self').
+			(function () {
+				'use strict';
+
+				// Resolve file references for multi-file artifacts. Runs inside the
+				// sandbox where connect-src 'none' prevents any network side-effects
+				// from DOMParser (R4-11 resource isolation).
+				function resolveFiles(html, files) {
+					if (!files || typeof files !== 'object') return html;
+					var parser = new DOMParser();
+					var doc = parser.parseFromString(html, 'text/html');
+
+					// Inline stylesheets
+					var links = doc.querySelectorAll('link[rel="stylesheet"][href]');
+					for (var i = 0; i < links.length; i++) {
+						var href = links[i].getAttribute('href');
+						var css = resolveLocal(href, files);
+						if (css !== null) {
+							var style = doc.createElement('style');
+							style.textContent = css;
+							links[i].parentNode.replaceChild(style, links[i]);
+						}
+					}
+
+					// Inline scripts (replace src with inline content)
+					var scripts = doc.querySelectorAll('script[src]');
+					for (var j = 0; j < scripts.length; j++) {
+						var src = scripts[j].getAttribute('src');
+						var js = resolveLocal(src, files);
+						if (js !== null) {
+							scripts[j].removeAttribute('src');
+							scripts[j].removeAttribute('async');
+							scripts[j].removeAttribute('defer');
+							scripts[j].textContent = js;
+						}
+					}
+
+					// Inline images as data URIs
+					var imgs = doc.querySelectorAll('img[src]');
+					for (var k = 0; k < imgs.length; k++) {
+						var imgSrc = imgs[k].getAttribute('src');
+						var imgData = resolveLocal(imgSrc, files);
+						if (imgData !== null) {
+							var mime = guessMime(imgSrc);
+							try {
+								imgs[k].setAttribute(
+									'src',
+									'data:' + mime + ';base64,' + btoa(unescape(encodeURIComponent(imgData)))
+								);
+							} catch (e) {
+								// Binary encoding failed — leave original src
+							}
+						}
+					}
+
+					var dtMatch = html.match(/<!doctype[^>]*>/i);
+					return (dtMatch ? dtMatch[0] : '') + doc.documentElement.outerHTML;
+				}
+
+				function resolveLocal(path, files) {
+					if (!path) return null;
+					if (/^(https?:|data:|blob:)/i.test(path)) return null;
+					var normalized = path.replace(/^\.\//, '');
+					return files[normalized] || files['/' + normalized] || null;
+				}
+
+				function guessMime(path) {
+					var ext = (path.match(/\.(\w+)$/) || [])[1];
+					if (!ext) return 'application/octet-stream';
+					ext = ext.toLowerCase();
+					var map = {
+						png: 'image/png',
+						jpg: 'image/jpeg',
+						jpeg: 'image/jpeg',
+						gif: 'image/gif',
+						svg: 'image/svg+xml',
+						webp: 'image/webp',
+						ico: 'image/x-icon',
+						bmp: 'image/bmp'
+					};
+					return map[ext] || 'application/octet-stream';
+				}
+
+				function applyTheme(theme) {
+					if (!document.documentElement) return;
+					document.documentElement.setAttribute('data-theme', theme);
+					document.documentElement.style.colorScheme = theme;
+					if (document.body) {
+						document.body.style.background = theme === 'dark' ? '#1e1e1e' : '#ffffff';
+						document.body.style.color = theme === 'dark' ? '#d4d4d4' : '#1e1e1e';
+					}
+				}
+
+				// Phase 1: Wait for content from parent.
+				window.addEventListener('message', function initHandler(e) {
+					if (!e.data || e.data.type !== 'nyravio:sandbox-init') return;
+					window.removeEventListener('message', initHandler);
+
+					var html = e.data.html || '';
+					var theme = e.data.theme || 'light';
+					var files = e.data.files || null;
+
+					// Resolve multi-file references inside the sandbox (R4-11).
+					if (files) {
+						html = resolveFiles(html, files);
+					}
+
+					// Replace the entire document. The HTTP CSP from the original
+					// navigation response persists through document.open/write/close.
+					document.open();
+					document.write(html);
+					document.close();
+
+					// Apply theme after write — synchronous, no visual flash.
+					applyTheme(theme);
+
+					// Signal render completion to parent.
+					window.parent.postMessage({ type: 'nyravio:rendered' }, '*');
+				});
+
+				// Phase 2: Handle ongoing theme updates (persists after document.write
+				// because window event listeners survive document replacement).
+				window.addEventListener('message', function (e) {
+					if (e.data && e.data.type === 'nyravio:theme') {
+						applyTheme(e.data.theme);
+					}
+				});
+
+				// Forward clipboard copy requests from user code to the privileged
+				// parent. The parent's confirmation gate (R4-09) decides whether to
+				// actually write to the clipboard.
+				window.addEventListener('message', function (e) {
+					if (e.data && e.data.type === 'nyravio:copy' && typeof e.data.text === 'string') {
+						window.parent.postMessage({ type: 'nyravio:copy', text: e.data.text }, '*');
+					}
+				});
+
+				// Signal readiness — parent waits for this before sending content.
+				if (window.parent !== window) {
+					window.parent.postMessage({ type: 'nyravio:sandbox-ready' }, '*');
+				}
+			})();
+		</script>
+	</body>
+</html>

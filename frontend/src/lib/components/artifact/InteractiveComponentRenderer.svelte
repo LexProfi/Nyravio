@@ -13,9 +13,9 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { themeStore } from '#lib/theme/store.svelte.ts';
-	import { injectIntoFullHtml, wrapFragmentHtml } from '#lib/artifact/sandbox-html.ts';
+	import { SANDBOX_RUNTIME_URL, wrapFragmentHtml } from '#lib/artifact/sandbox-html.ts';
 
 	let {
 		content,
@@ -38,24 +38,6 @@
 	let sandboxFrame: HTMLIFrameElement | undefined = $state();
 	let iframeCrashed = $state(false);
 	let crashMessage = $state<string | null>(null);
-
-	// Blob URL for sandbox isolation — blob documents have their own CSP context,
-	// unlike srcdoc which inherits the parent page's CSP (blocking inline scripts
-	// under a strict script-src). The meta CSP inside the blob serves as the
-	// sandbox's security policy (connect-src 'none'; form-action 'none').
-	let blobUrl = $state<string | null>(null);
-
-	$effect(() => {
-		const html = sandboxDoc;
-		if (!html) {
-			blobUrl = null;
-			return;
-		}
-		const blob = new Blob([html], { type: 'text/html' });
-		const url = URL.createObjectURL(blob);
-		blobUrl = url;
-		return () => URL.revokeObjectURL(url);
-	});
 
 	const hasContent = $derived(content.trim().length > 0);
 	const canPreview = $derived(hasContent && !isStreaming);
@@ -93,6 +75,21 @@
 		oncontentchange?.(newContent);
 	}
 
+	function buildSandboxHtml(source: string, dark: boolean): string {
+		const theme = dark ? 'dark' : 'light';
+		const bgColor = dark ? '#1a1a2e' : '#ffffff';
+		const textColor = dark ? '#e0e0e0' : '#1a1a2e';
+		const isFullHtml = /^\s*<!doctype\s|^\s*<html[\s>]/i.test(source);
+
+		if (isFullHtml) {
+			// Full HTML documents are passed as-is to the sandbox runtime.
+			// Theme and render signaling are handled by the runtime, not
+			// injected into user HTML. CSP comes from the HTTP header.
+			return source;
+		}
+		return wrapFragmentHtml(source, theme, bgColor, textColor);
+	}
+
 	const sandboxDoc = $derived.by(() => {
 		if (!canPreview || showSource) {
 			if (!isEditing) return '';
@@ -103,16 +100,33 @@
 		return buildSandboxHtml(isEditing ? debouncedContent : content, dark);
 	});
 
-	function buildSandboxHtml(source: string, dark: boolean): string {
-		const theme = dark ? 'dark' : 'light';
-		const bgColor = dark ? '#1a1a2e' : '#ffffff';
-		const textColor = dark ? '#e0e0e0' : '#1a1a2e';
-		const isFullHtml = /^\s*<!doctype\s|^\s*<html[\s>]/i.test(source);
+	// Sandbox iframe loads /_sandbox/runtime.html via HTTP — the response
+	// carries its own Content-Security-Policy header, which persists through
+	// document.open/write/close. Content is delivered via postMessage after
+	// the runtime signals readiness. renderKey changes on every content/theme
+	// update, triggering an iframe navigation (reload) to re-initialize.
+	let renderKey = $state(0);
 
-		if (isFullHtml) {
-			return injectIntoFullHtml(source, theme);
-		}
-		return wrapFragmentHtml(source, theme, bgColor, textColor);
+	$effect(() => {
+		const html = sandboxDoc;
+		if (!html) return;
+		renderKey = untrack(() => renderKey) + 1;
+		iframeLoaded = false;
+		pendingCopyText = null;
+	});
+
+	const sandboxUrl = $derived(sandboxDoc ? `${SANDBOX_RUNTIME_URL}?r=${renderKey}` : null);
+
+	function sendContentToSandbox() {
+		if (!sandboxFrame?.contentWindow || !sandboxDoc) return;
+		sandboxFrame.contentWindow.postMessage(
+			{
+				type: 'nyravio:sandbox-init',
+				html: sandboxDoc,
+				theme: themeStore.resolved === 'dark' ? 'dark' : 'light'
+			},
+			'*'
+		);
 	}
 
 	// Pending copy text from sandbox — stored until the user performs an
@@ -126,7 +140,9 @@
 		if (!sandboxFrame || e.source !== sandboxFrame.contentWindow) return;
 		if (!e.data || typeof e.data !== 'object') return;
 
-		if (e.data.type === 'nyravio:rendered') {
+		if (e.data.type === 'nyravio:sandbox-ready') {
+			sendContentToSandbox();
+		} else if (e.data.type === 'nyravio:rendered') {
 			iframeLoaded = true;
 			iframeCrashed = false;
 		} else if (e.data.type === 'nyravio:copy' && typeof e.data.text === 'string') {
@@ -377,12 +393,12 @@
 							<div class="shimmer-block" aria-label="Loading component..."></div>
 						</div>
 					{/if}
-					{#if blobUrl}
+					{#if sandboxUrl}
 						<iframe
 							bind:this={sandboxFrame}
 							class="sandbox-frame"
 							class:loaded={iframeLoaded}
-							src={blobUrl}
+							src={sandboxUrl}
 							sandbox="allow-scripts"
 							title="Interactive component preview"
 							referrerpolicy="no-referrer"
@@ -436,12 +452,12 @@
 					<div class="shimmer-block" aria-label="Loading component..."></div>
 				</div>
 			{/if}
-			{#if blobUrl}
+			{#if sandboxUrl}
 				<iframe
 					bind:this={sandboxFrame}
 					class="sandbox-frame"
 					class:loaded={iframeLoaded}
-					src={blobUrl}
+					src={sandboxUrl}
 					sandbox="allow-scripts"
 					title="Interactive component preview"
 					referrerpolicy="no-referrer"

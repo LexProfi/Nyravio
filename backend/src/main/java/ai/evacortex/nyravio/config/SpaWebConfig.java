@@ -14,6 +14,10 @@
  */
 package ai.evacortex.nyravio.config;
 
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
+import org.jsoup.select.Elements;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -41,8 +45,6 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 @Configuration
 @ConditionalOnProperty(name = "nyravio.spa.enabled", havingValue = "true", matchIfMissing = false)
@@ -50,16 +52,47 @@ public class SpaWebConfig implements WebMvcConfigurer {
 
     private static final Logger log = LoggerFactory.getLogger(SpaWebConfig.class);
     private static final String FRONTEND_DIR = "file:/app/frontend/static/";
-    // Matches inline scripts with or without attributes (e.g. <script>, <script type="module">).
-    // Excludes scripts with a src attribute — those are external and not hashed.
-    private static final Pattern INLINE_SCRIPT = Pattern.compile(
-            "<script(?:\\s+(?!src[=\\s])[^>]*)?>(.+?)</script>", Pattern.DOTALL);
+
+    // CSP for the sandbox runtime document. User-authored artifacts execute
+    // within this policy. 'unsafe-inline' and 'unsafe-eval' are required for
+    // interactive components (code playgrounds, React JSX, etc.).
+    // connect-src 'none' blocks all network exfiltration (fetch, XHR, WebSocket).
+    // The sandbox iframe attribute (allow-scripts only, no allow-same-origin)
+    // provides an additional isolation layer: opaque origin, no cookie/storage/DOM access.
+    static final String SANDBOX_CSP =
+            "default-src 'none'; "
+                    + "script-src 'unsafe-inline' 'unsafe-eval' blob: data:; "
+                    + "style-src 'unsafe-inline' data:; "
+                    + "img-src data: blob:; "
+                    + "font-src data: blob:; "
+                    + "media-src data: blob:; "
+                    + "connect-src 'none'; "
+                    + "form-action 'none'; "
+                    + "object-src 'none'; "
+                    + "frame-src 'none'; "
+                    + "base-uri 'none'";
 
     private final String cspDirectives;
 
     public SpaWebConfig() {
         log.info("SPA mode enabled — serving frontend from {}", FRONTEND_DIR);
         this.cspDirectives = buildCsp();
+    }
+
+    @Bean
+    @Order(-1)
+    SecurityFilterChain sandboxSecurityFilterChain(HttpSecurity http) throws Exception {
+        return http
+                .securityMatcher(request ->
+                        "GET".equals(request.getMethod())
+                                && request.getServletPath().startsWith("/_sandbox/"))
+                .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
+                .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .headers(headers -> headers
+                        .frameOptions(fo -> fo.sameOrigin())
+                        .contentTypeOptions(Customizer.withDefaults())
+                        .contentSecurityPolicy(csp -> csp.policyDirectives(SANDBOX_CSP)))
+                .build();
     }
 
     @Bean
@@ -70,7 +103,8 @@ public class SpaWebConfig implements WebMvcConfigurer {
                         "GET".equals(request.getMethod())
                                 && !request.getServletPath().startsWith("/api/")
                                 && !request.getServletPath().startsWith("/health/")
-                                && !request.getServletPath().startsWith("/actuator/"))
+                                && !request.getServletPath().startsWith("/actuator/")
+                                && !request.getServletPath().startsWith("/_sandbox/"))
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
                 // Stateless — no HTTP session needed for static file serving.
                 // Spring's default CSRF is active but inert: this chain's
@@ -147,7 +181,7 @@ public class SpaWebConfig implements WebMvcConfigurer {
                 + "font-src 'self'; "
                 + "connect-src 'self'; "
                 + "worker-src 'self'; "
-                + "frame-src 'self' blob:; "
+                + "frame-src 'self'; "
                 + "object-src 'none'; "
                 + "frame-ancestors 'none'; "
                 + "base-uri 'self'; "
@@ -176,18 +210,23 @@ public class SpaWebConfig implements WebMvcConfigurer {
     }
 
     /**
-     * Extracts inline script content from an HTML string and computes
-     * SHA-256 hashes. Scripts with {@code src} attributes are excluded
-     * (external scripts are not hashed). Package-visible for testing.
+     * Uses Jsoup to parse the HTML and extract inline {@code <script>} elements
+     * (those without a {@code src} attribute). External scripts are excluded.
+     * Returns SHA-256 hashes of each inline script's text content.
+     * Package-visible for testing.
      */
     static List<String> computeScriptHashes(String html) {
         try {
-            Matcher matcher = INLINE_SCRIPT.matcher(html);
-            List<String> hashes = new ArrayList<>();
+            Document doc = Jsoup.parse(html);
+            Elements scripts = doc.select("script:not([src])");
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            while (matcher.find()) {
-                String scriptContent = matcher.group(1);
-                byte[] hash = digest.digest(scriptContent.getBytes(StandardCharsets.UTF_8));
+            List<String> hashes = new ArrayList<>();
+            for (Element script : scripts) {
+                String content = script.data();
+                if (content.isEmpty()) {
+                    continue;
+                }
+                byte[] hash = digest.digest(content.getBytes(StandardCharsets.UTF_8));
                 hashes.add(Base64.getEncoder().encodeToString(hash));
                 digest.reset();
             }

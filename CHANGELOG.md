@@ -68,14 +68,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 - Logout now sends CSRF headers via `api.post()` instead of raw `fetch`, preventing CSRF filter rejection.
 - Trusted device cookie is preserved across logout (only session cookie is cleared).
 - Centralized cookie management via `AuthCookieService` with configurable `Secure` flag for HTTP-only deployments.
-- Added `Content-Security-Policy` meta tag to sandboxed artifact iframes (`connect-src 'none'; form-action 'none'`) blocking network exfiltration from user-generated content.
+- Artifact sandbox uses HTTP-served runtime document (`/_sandbox/runtime.html`) with its own Content-Security-Policy header (`connect-src 'none'; form-action 'none'; frame-src 'none'`) — policy is enforced by the server, cannot be relaxed by user content, and persists through `document.open/write/close`.
 - Multi-tab session coordination via BroadcastChannel — logout in one tab immediately clears session in all tabs.
 - Legacy localStorage tokens (`nyravio_rt`, `nyravio_tdt`) are cleaned up on initialization.
 - Cookie-based logout fallback: logout now works even when the JWT access token has expired, using the refresh cookie for session identification.
 - Logout intent flag prevents automatic session restore on page reload after a failed server-side logout.
 - Concurrent silent refresh calls are deduplicated via a shared promise, preventing token rotation races.
-- SPA CSP now uses SHA-256 hashes of inline scripts instead of `'unsafe-inline'` in `script-src`.
-- Sandbox artifact CSP centralized into shared utility with consistent `connect-src 'none'; form-action 'none'` policy.
+- SPA CSP inline script hashes now computed via Jsoup HTML parsing instead of regex — eliminates confirmed extraction failures (src after type, `>` in quoted attributes, empty external scripts).
+- Sandbox artifact CSP delivered as HTTP header on the sandbox runtime document, enforced by a dedicated Spring Security filter chain (`@Order(-1)`).
 - Clipboard copy from sandboxed artifacts is size-limited to prevent flooding.
 - Markdown inline formatting now operates on text segments between structural tokens (code spans, links), preventing corruption of URLs and code content by formatting regexes.
 - Search highlighting uses DOM TreeWalker for structural text node processing instead of regex-based HTML splitting.
@@ -84,9 +84,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 - MCP proxy now explicitly excludes `Content-Type` header from inbound request forwarding.
 - Improved CodeQL suppression comments with precise justification of alternative CSRF mechanisms.
 - Origin validation now compares scheme, host, and effective port using `URI.create()` for robust parsing, rejecting cross-scheme attacks (e.g., `http` vs `https` on the same host).
-- Artifact sandbox iframes migrated from `srcdoc` to blob URLs — blob documents have their own CSP context independent of the parent page, preventing CSP inheritance conflicts.
-- SPA CSP now includes `frame-src 'self' blob:` to support blob-URL sandbox isolation.
-- SPA inline script hash regex hardened to correctly exclude external scripts with `src` attribute regardless of attribute ordering.
+- Artifact sandbox iframes migrated from blob URLs to HTTP-served runtime document — HTTP CSP headers are authoritative and cannot be relaxed by user content (unlike blob: CSP inheritance or meta tags).
+- SPA CSP `frame-src` narrowed from `'self' blob:` to `'self'` — sandbox is now same-origin via HTTP, blob: no longer needed.
+- Multi-file resource resolution (DOMParser inlining) moved from parent context into the sandbox where `connect-src 'none'` blocks any network side-effects.
 - Logout intent persisted in localStorage (cross-tab visible) with retry on next initialize, preventing session restore after partial logout.
 - Cross-tab refresh serialized via Web Locks API (`navigator.locks`) to prevent concurrent token rotation.
 - Markdown inline formatting state machine now tracks bold/italic/strikethrough across structural token boundaries, correctly formatting `**bold [link](url) text**` while preserving URL and code span integrity.
