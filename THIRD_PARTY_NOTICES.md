@@ -12,15 +12,15 @@ respective licenses. Required license texts are provided in `licenses/third-part
 The following components are licensed under the Apache License, Version 2.0.
 A copy of this license is included at `licenses/third-party/Apache-2.0.txt`.
 
-- Spring Framework 7.0.9 — Copyright Pivotal, Inc. and contributors
-- Spring Boot 4.1.1 — Copyright Pivotal, Inc. and contributors
-- Spring Data 4.1.1 — Copyright Pivotal, Inc. and contributors
-- Spring Security 7.1.1 — Copyright Pivotal, Inc. and contributors
-- Jackson 3.1.5 (tools.jackson.core) — Copyright tools.jackson contributors
+- Spring Framework 7.0.11 — Copyright Pivotal, Inc. and contributors
+- Spring Boot 4.1.3 — Copyright Pivotal, Inc. and contributors
+- Spring Data 4.1.3 — Copyright Pivotal, Inc. and contributors
+- Spring Security 7.1.3 — Copyright Pivotal, Inc. and contributors
+- Jackson 3.1.8 (tools.jackson.core) — Copyright tools.jackson contributors
 - Jackson 2.21.x (com.fasterxml.jackson.core, jackson-datatype-jsr310) — Copyright FasterXML, LLC
-- Apache Tomcat 11.0.24 (tomcat-embed-core, el, websocket) — Copyright The Apache Software Foundation
-- Netty 4.2.17.Final — Copyright The Netty Project
-- Project Reactor 3.8.7 (reactor-core) — Copyright Pivotal, Inc. and contributors
+- Apache Tomcat 11.0.27 (tomcat-embed-core, el, websocket) — Copyright The Apache Software Foundation
+- Netty 4.2.20.Final — Copyright The Netty Project
+- Project Reactor 3.8.9 (reactor-core) — Copyright Pivotal, Inc. and contributors
 - Reactor Netty 1.3.7 (reactor-netty-core, reactor-netty-http) — Copyright Pivotal, Inc. and contributors
 - Micrometer 1.17.1 (micrometer-core, commons, observation, jakarta9) — Copyright Pivotal, Inc. and contributors
 - Prometheus Client Java 1.7.0 (metrics-core, model, config, exposition-formats, tracer-common) — Copyright Prometheus contributors
@@ -39,7 +39,7 @@ A copy of this license is included at `licenses/third-party/Apache-2.0.txt`.
 - Apache HttpCore 5 (httpcore5, httpcore5-h2) — Copyright The Apache Software Foundation
 - Google Guava 33.0.0-jre (guava, failureaccess, listenablefuture) — Copyright Google LLC
 - ByteBuddy 1.18.11 — Copyright Rafael Winterhalter
-- Hibernate ORM 7.4.5.Final (hibernate-core, hibernate-platform, hibernate-models) — Copyright Red Hat, Inc. and contributors
+- Hibernate ORM 7.4.15.Final (hibernate-core, hibernate-platform, hibernate-models) — Copyright Red Hat, Inc. and contributors
 - Hibernate Validator 9.1.3.Final — Copyright Red Hat, Inc. and contributors
 - SnakeYAML 2.6 — Copyright SnakeYAML contributors
 - JBoss Logging 3.6.1.Final — Copyright Red Hat, Inc.
