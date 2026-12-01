@@ -149,7 +149,7 @@ unless otherwise noted. A copy of the MIT License is included at
 
 - chart.js 4.x — Copyright Chart.js Contributors
 - mermaid 11.x — Copyright Knut Sveidqvist
-- katex 0.16.x — Copyright Khan Academy and contributors
+- katex 0.18.x — Copyright Khan Academy and contributors
 - shiki 4.x — Copyright Pine Wu and Anthony Fu
 - qrcode 1.5.x — Copyright Ryan Day
 
