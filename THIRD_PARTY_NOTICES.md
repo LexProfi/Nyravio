@@ -26,7 +26,7 @@ A copy of this license is included at `licenses/third-party/Apache-2.0.txt`.
 - Prometheus Client Java 1.7.0 (metrics-core, model, config, exposition-formats, tracer-common) — Copyright Prometheus contributors
 - Flyway 12.4.0 (Community Edition) — Copyright Redgate Software Ltd
 - HikariCP 7.0.2 — Copyright Brett Wooldridge
-- Nimbus JOSE+JWT 10.3 — Copyright Connect2id Ltd
+- Nimbus JOSE+JWT 10.11 — Copyright Connect2id Ltd
 - OpenSAML 5.2.3 (core-api, core-impl, messaging-api, profile-api, saml-api, saml-impl, security-api, security-impl, soap-api, soap-impl, storage-api, xmlsec-api, xmlsec-impl) — Copyright OASIS and Shibboleth contributors
 - Shibboleth Java Support 9.2.3 (shib-networking, shib-security, shib-support, shib-velocity) — Copyright Shibboleth Consortium
 - Apache XML Security for Java 3.0.6 — Copyright The Apache Software Foundation
