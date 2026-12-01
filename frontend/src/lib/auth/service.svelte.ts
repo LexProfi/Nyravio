@@ -18,8 +18,6 @@ import { HttpError, type LoginResponse, type LoginResult, isMfaChallenge } from 
 import { errorStore } from '#lib/errors/store.svelte.ts';
 import { clearAllStores } from '#lib/session/registry.ts';
 
-const REFRESH_TOKEN_KEY = 'nyravio_rt';
-const TRUSTED_DEVICE_KEY = 'nyravio_tdt';
 const REFRESH_THRESHOLD = 0.8;
 
 export interface AuthUser {
@@ -62,54 +60,6 @@ function getSessionSignal(): AbortSignal {
 	return sessionController.signal;
 }
 
-function getStoredRefreshToken(): string | null {
-	try {
-		return localStorage.getItem(REFRESH_TOKEN_KEY);
-	} catch {
-		return null;
-	}
-}
-
-function storeRefreshToken(token: string): void {
-	try {
-		localStorage.setItem(REFRESH_TOKEN_KEY, token);
-	} catch {
-		// localStorage unavailable
-	}
-}
-
-function clearRefreshToken(): void {
-	try {
-		localStorage.removeItem(REFRESH_TOKEN_KEY);
-	} catch {
-		// localStorage unavailable
-	}
-}
-
-function getStoredTrustedDeviceToken(): string | null {
-	try {
-		return localStorage.getItem(TRUSTED_DEVICE_KEY);
-	} catch {
-		return null;
-	}
-}
-
-function storeTrustedDeviceToken(token: string): void {
-	try {
-		localStorage.setItem(TRUSTED_DEVICE_KEY, token);
-	} catch {
-		// localStorage unavailable
-	}
-}
-
-function clearTrustedDeviceToken(): void {
-	try {
-		localStorage.removeItem(TRUSTED_DEVICE_KEY);
-	} catch {
-		// localStorage unavailable
-	}
-}
-
 function scheduleProactiveRefresh(): void {
 	if (refreshTimer) {
 		clearTimeout(refreshTimer);
@@ -132,7 +82,8 @@ function setSession(response: LoginResponse): void {
 		advanceSession();
 	}
 	accessToken = response.accessToken;
-	storeRefreshToken(response.refreshToken);
+	// Refresh token and trusted device token are now HttpOnly cookies
+	// managed by the backend — no client-side storage needed.
 	tokenExpiresAt = Date.now() + response.expiresIn * 1000;
 	user = {
 		id: response.userId,
@@ -141,9 +92,6 @@ function setSession(response: LoginResponse): void {
 		avatarUrl: response.avatarUrl ?? null
 	};
 	loadAvatarBlob(user.avatarUrl);
-	if (response.trustedDeviceToken) {
-		storeTrustedDeviceToken(response.trustedDeviceToken);
-	}
 	if (response.csrfToken) {
 		setCsrfToken(response.csrfToken);
 	}
@@ -159,7 +107,7 @@ function clearSession(): void {
 		avatarBlobUrl = null;
 	}
 	tokenExpiresAt = 0;
-	clearRefreshToken();
+	// Refresh token cookie is cleared by the backend on logout response.
 	setCsrfToken(null);
 	if (refreshTimer) {
 		clearTimeout(refreshTimer);
@@ -169,16 +117,8 @@ function clearSession(): void {
 }
 
 async function login(email: string, password: string): Promise<LoginResult> {
-	const trustedToken = getStoredTrustedDeviceToken();
-	const extraHeaders: Record<string, string> | undefined = trustedToken
-		? { 'X-Trusted-Device-Token': trustedToken }
-		: undefined;
-	const result = await api.post<LoginResult>(
-		'/api/auth/login',
-		{ email, password },
-		true,
-		extraHeaders
-	);
+	// Trusted device token is now an HttpOnly cookie sent automatically.
+	const result = await api.post<LoginResult>('/api/auth/login', { email, password }, true);
 	if (!isMfaChallenge(result)) {
 		setSession(result);
 	}
@@ -202,11 +142,9 @@ async function verifyMfa(
 
 async function silentRefresh(): Promise<boolean> {
 	const guard = createSessionGuard();
-	const refreshToken = getStoredRefreshToken();
-	if (!refreshToken) return false;
-
+	// Refresh token is in an HttpOnly cookie — sent automatically by the browser.
 	try {
-		const response = await api.post<LoginResponse>('/api/auth/refresh', { refreshToken }, true);
+		const response = await api.post<LoginResponse>('/api/auth/refresh', undefined, true);
 		if (!guard.isValid()) return false;
 		setSession(response);
 		return true;
@@ -260,10 +198,9 @@ async function initialize(): Promise<void> {
 		getSessionSignal
 	});
 
-	const refreshToken = getStoredRefreshToken();
-	if (refreshToken) {
-		await silentRefresh();
-	}
+	// Always attempt silent refresh — the HttpOnly refresh token cookie
+	// is invisible to JS, so we let the server decide if a session exists.
+	await silentRefresh();
 	initialized = true;
 }
 
@@ -315,7 +252,6 @@ export const authService = {
 	refresh: silentRefresh,
 	initialize,
 	createSession: setSession,
-	clearTrustedDeviceToken,
 	updateAvatarUrl,
 	createSessionGuard,
 	getSessionSignal

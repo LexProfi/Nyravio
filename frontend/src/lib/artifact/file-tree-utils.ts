@@ -288,62 +288,71 @@ export function resolveFileReferences(
 		return `data:${mimeType};base64,${btoa(unescape(encodeURIComponent(content)))}`;
 	}
 
-	// Replace <link rel="stylesheet" href="..."> with inline <style>
-	html = html.replace(
-		/<link\s+[^>]*rel\s*=\s*["']stylesheet["'][^>]*href\s*=\s*["']([^"']+)["'][^>]*\/?>/gi,
-		(match, href: string) => {
-			const file = lookupFile(href);
-			if (!file) return match;
-			return `<style>/* ${href} */\n${file.content}</style>`;
-		}
-	);
-	// Also match <link href="..." rel="stylesheet">
-	html = html.replace(
-		/<link\s+[^>]*href\s*=\s*["']([^"']+)["'][^>]*rel\s*=\s*["']stylesheet["'][^>]*\/?>/gi,
-		(match, href: string) => {
-			const file = lookupFile(href);
-			if (!file) return match;
-			return `<style>/* ${href} */\n${file.content}</style>`;
-		}
-	);
+	// Use DOMParser for robust HTML element matching instead of fragile regex
+	// patterns that fail when attribute values contain '>' characters.
+	const parser = new DOMParser();
+	const doc = parser.parseFromString(html, 'text/html');
 
-	// Replace <script src="..."> with inline <script>
-	html = html.replace(
-		/<script\s+[^>]*src\s*=\s*["']([^"']+)["'][^>]*><\/script>/gi,
-		(match, src: string) => {
-			const file = lookupFile(src);
-			if (!file) return match;
-			return `<script>/* ${src} */\n${file.content}</script>`;
-		}
-	);
+	const IMAGE_MIME: Record<string, string> = {
+		'.png': 'image/png',
+		'.jpg': 'image/jpeg',
+		'.jpeg': 'image/jpeg',
+		'.gif': 'image/gif',
+		'.webp': 'image/webp',
+		'.svg': 'image/svg+xml',
+		'.ico': 'image/x-icon',
+		'.avif': 'image/avif',
+		'.bmp': 'image/bmp'
+	};
+
+	// Inline <link rel="stylesheet" href="..."> → <style>
+	for (const link of Array.from(doc.querySelectorAll('link[rel="stylesheet"][href]'))) {
+		const href = link.getAttribute('href');
+		if (!href) continue;
+		const file = lookupFile(href);
+		if (!file) continue;
+		const style = doc.createElement('style');
+		style.textContent = `/* ${href} */\n${file.content}`;
+		link.replaceWith(style);
+	}
+
+	// Inline <script src="..."> → <script> with file content
+	for (const script of Array.from(doc.querySelectorAll('script[src]'))) {
+		const src = script.getAttribute('src');
+		if (!src) continue;
+		const file = lookupFile(src);
+		if (!file) continue;
+		const inline = doc.createElement('script');
+		inline.textContent = `/* ${src} */\n${file.content}`;
+		script.replaceWith(inline);
+	}
 
 	// Replace <img src="..."> with data URIs for local images
-	html = html.replace(
-		/(<img\s+[^>]*src\s*=\s*["'])([^"']+)(["'][^>]*\/?>)/gi,
-		(match, prefix: string, src: string, suffix: string) => {
-			if (src.startsWith('data:') || src.startsWith('http://') || src.startsWith('https://')) {
-				return match;
-			}
-			const file = lookupFile(src);
-			if (!file) return match;
-			const ext = getFileExtension(src);
-			const mimeMap: Record<string, string> = {
-				'.png': 'image/png',
-				'.jpg': 'image/jpeg',
-				'.jpeg': 'image/jpeg',
-				'.gif': 'image/gif',
-				'.webp': 'image/webp',
-				'.svg': 'image/svg+xml',
-				'.ico': 'image/x-icon',
-				'.avif': 'image/avif',
-				'.bmp': 'image/bmp'
-			};
-			const mime = mimeMap[ext] ?? 'application/octet-stream';
-			return `${prefix}${toDataUri(file.content, mime)}${suffix}`;
+	for (const img of Array.from(doc.querySelectorAll('img[src]'))) {
+		const src = img.getAttribute('src');
+		if (!src) continue;
+		if (src.startsWith('data:') || src.startsWith('http://') || src.startsWith('https://')) {
+			continue;
 		}
-	);
+		const file = lookupFile(src);
+		if (!file) continue;
+		const ext = getFileExtension(src);
+		const mime = IMAGE_MIME[ext] ?? 'application/octet-stream';
+		img.setAttribute('src', toDataUri(file.content, mime));
+	}
 
-	return html;
+	// Serialize back — DOMParser wraps in <html><head>…<body>…, extract the
+	// inner content of <head> and <body> to reconstruct the original structure.
+	const headHtml = doc.head.innerHTML;
+	const bodyHtml = doc.body.innerHTML;
+	const doctype = html.match(/^<!doctype[^>]*>/i)?.[0] ?? '';
+	const htmlAttrs = doc.documentElement.attributes;
+	let htmlOpen = '<html';
+	for (const attr of Array.from(htmlAttrs)) {
+		htmlOpen += ` ${attr.name}="${attr.value.replace(/"/g, '&quot;')}"`;
+	}
+	htmlOpen += '>';
+	return `${doctype}\n${htmlOpen}\n<head>\n${headHtml}\n</head>\n<body>\n${bodyHtml}\n</body>\n</html>`;
 }
 
 export function getFileIconKind(

@@ -18,7 +18,6 @@ import {
 	escapeRegExp,
 	countTextMatches,
 	countHtmlTextMatches,
-	stripHtmlTags,
 	highlightHtmlText,
 	highlightCode,
 	MIN_QUERY_LENGTH
@@ -75,20 +74,6 @@ describe('countTextMatches', () => {
 
 	it('returns 0 when no matches', () => {
 		expect(countTextMatches('hello world', 'xyz')).toBe(0);
-	});
-});
-
-describe('stripHtmlTags', () => {
-	it('strips HTML tags', () => {
-		expect(stripHtmlTags('<p>hello <strong>world</strong></p>')).toBe('hello world');
-	});
-
-	it('returns plain text unchanged', () => {
-		expect(stripHtmlTags('hello world')).toBe('hello world');
-	});
-
-	it('handles self-closing tags', () => {
-		expect(stripHtmlTags('hello<br/>world')).toBe('helloworld');
 	});
 });
 

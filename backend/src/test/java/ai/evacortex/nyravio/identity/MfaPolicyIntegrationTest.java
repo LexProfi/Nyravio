@@ -19,8 +19,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import ai.evacortex.nyravio.admin.AdminConfigEntry;
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
+import jakarta.servlet.http.Cookie;
 import java.nio.ByteBuffer;
 import java.time.Instant;
 import javax.crypto.Mac;
@@ -33,9 +36,10 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
-import tools.jackson.databind.ObjectMapper;
+
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -50,8 +54,6 @@ class MfaPolicyIntegrationTest {
     @Autowired private SessionRepository sessionRepository;
     @Autowired private MfaRecoveryCodeRepository recoveryCodeRepository;
     @Autowired private TokenRevocationRepository revocationRepository;
-    @Autowired private ObjectMapper objectMapper;
-
     private MockMvc mockMvc;
     private User noMfaUser;
     private User mfaUser;
@@ -90,12 +92,16 @@ class MfaPolicyIntegrationTest {
 
     @Test
     void loginWithoutMfaWhenPolicyNotSetSucceeds() throws Exception {
-        mockMvc.perform(post("/api/auth/login")
+        MvcResult result = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"nomfa@example.com\",\"password\":\"password123A\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.accessToken").isNotEmpty())
-                .andExpect(jsonPath("$.refreshToken").isNotEmpty());
+                .andReturn();
+
+        Cookie rtCookie = result.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
+        assertThat(rtCookie.getValue()).isNotEmpty();
     }
 
     @Test
@@ -124,24 +130,32 @@ class MfaPolicyIntegrationTest {
     void loginWithPolicyDisabledSucceeds() throws Exception {
         setMfaPolicy("false");
 
-        mockMvc.perform(post("/api/auth/login")
+        MvcResult result = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"nomfa@example.com\",\"password\":\"password123A\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.accessToken").isNotEmpty())
-                .andExpect(jsonPath("$.refreshToken").isNotEmpty());
+                .andReturn();
+
+        Cookie rtCookie = result.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
+        assertThat(rtCookie.getValue()).isNotEmpty();
     }
 
     @Test
     void loginWithPolicySetToNonBooleanSucceeds() throws Exception {
         setMfaPolicy("something");
 
-        mockMvc.perform(post("/api/auth/login")
+        MvcResult result = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"nomfa@example.com\",\"password\":\"password123A\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.accessToken").isNotEmpty())
-                .andExpect(jsonPath("$.refreshToken").isNotEmpty());
+                .andReturn();
+
+        Cookie rtCookie = result.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
+        assertThat(rtCookie.getValue()).isNotEmpty();
     }
 
     private void setMfaPolicy(String value) {

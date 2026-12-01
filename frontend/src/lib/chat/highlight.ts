@@ -37,10 +37,6 @@ export function countTextMatches(text: string, query: string): number {
 	return count;
 }
 
-export function stripHtmlTags(html: string): string {
-	return html.replace(/<[^>]*>/g, '');
-}
-
 const ENTITY_RE = /&(?:[a-zA-Z]+|#\d+|#x[\da-fA-F]+);/g;
 
 function findEntityRanges(text: string): Array<[number, number]> {

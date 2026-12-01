@@ -14,6 +14,7 @@
  */
 
 import type { KatexOptions } from 'katex';
+import DOMPurify from 'dompurify';
 
 const SAFE_URL_RE = /^(?:https?:\/\/|mailto:)/i;
 
@@ -74,25 +75,54 @@ function renderInlineMath(text: string): string {
 }
 
 function renderInline(text: string): string {
-	let result = escapeHtml(text);
+	// Tokenize code spans and links from RAW text to avoid double-escaping URLs.
+	// Code spans have highest priority; links inside code spans are skipped.
+	const tokens: Array<{ start: number; end: number; html: string }> = [];
 
-	result = result.replace(/`([^`]+)`/g, '<code>$1</code>');
+	const codeRe = /`([^`]+)`/g;
+	let m: RegExpExecArray | null;
+	while ((m = codeRe.exec(text)) !== null) {
+		tokens.push({
+			start: m.index,
+			end: m.index + m[0].length,
+			html: `<code>${escapeHtml(m[1])}</code>`
+		});
+	}
 
-	result = result.replace(
-		/\[([^\]]+)\]\(([^)]+)\)/g,
-		(_match: string, label: string, url: string) => {
-			const decoded = url
-				.replace(/&amp;/g, '&')
-				.replace(/&lt;/g, '<')
-				.replace(/&gt;/g, '>')
-				.replace(/&quot;/g, '"')
-				.replace(/&#39;/g, "'");
-			if (!SAFE_URL_RE.test(decoded)) return `${label}`;
-			const safeHref = escapeAttr(decoded);
-			return `<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+	const linkRe = /\[([^\]]+)\]\(([^)]+)\)/g;
+	while ((m = linkRe.exec(text)) !== null) {
+		const start = m.index;
+		const end = m.index + m[0].length;
+		if (tokens.some((t) => start < t.end && end > t.start)) continue;
+		const url = m[2];
+		if (SAFE_URL_RE.test(url)) {
+			tokens.push({
+				start,
+				end,
+				html: `<a href="${escapeAttr(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(m[1])}</a>`
+			});
+		} else {
+			tokens.push({ start, end, html: escapeHtml(m[1]) });
 		}
-	);
+	}
 
+	tokens.sort((a, b) => a.start - b.start);
+
+	// Reassemble: escape only the text segments between tokens
+	let result = '';
+	let pos = 0;
+	for (const token of tokens) {
+		if (token.start > pos) {
+			result += escapeHtml(text.slice(pos, token.start));
+		}
+		result += token.html;
+		pos = token.end;
+	}
+	if (pos < text.length) {
+		result += escapeHtml(text.slice(pos));
+	}
+
+	// Apply formatting on the full reassembled result
 	result = result.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
 
 	result = result.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
@@ -273,7 +303,15 @@ export function renderMarkdown(source: string): ParseResult {
 		htmlParts.push(`<p>${renderInline(paraLines.join('\n'))}</p>`);
 	}
 
-	return { html: htmlParts.join('\n'), codeBlocks };
+	const rawHtml = htmlParts.join('\n');
+	// Defense-in-depth: sanitize the assembled HTML to strip any residual
+	// dangerous elements (e.g. <script>, event handlers) that might survive
+	// the escaping pipeline above.
+	const html = DOMPurify.sanitize(rawHtml, {
+		USE_PROFILES: { html: true, mathMl: true },
+		ADD_ATTR: ['target']
+	});
+	return { html, codeBlocks };
 }
 
 interface ListParseResult {

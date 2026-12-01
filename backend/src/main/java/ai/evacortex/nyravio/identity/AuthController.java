@@ -23,8 +23,11 @@ import ai.evacortex.nyravio.error.TenantResolutionException;
 import ai.evacortex.nyravio.tenant.TenantProperties;
 import ai.evacortex.nyravio.tenant.TenantRepository;
 import ai.evacortex.nyravio.tenant.TenantStatus;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Map;
@@ -99,7 +102,8 @@ public class AuthController {
     public ResponseEntity<?> login(
             @Valid @RequestBody LoginRequest request,
             @RequestHeader(value = "X-Tenant-Id", required = false) String tenantHeader,
-            HttpServletRequest httpRequest) {
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
 
         authRateLimiter.checkRate(httpRequest.getRemoteAddr());
 
@@ -159,7 +163,7 @@ public class AuthController {
         userRepository.save(user);
 
         if (user.isMfaEnabled()) {
-            String trustedToken = httpRequest.getHeader("X-Trusted-Device-Token");
+            String trustedToken = getCookieValue(httpRequest, TRUSTED_DEVICE_COOKIE);
             if (trustedToken != null && !trustedToken.isBlank()
                     && trustedDeviceService.verifyTrustedDevice(trustedToken, user.getId(), tenantId)) {
                 log.info("MFA bypassed via trusted device (userId={}, tenant={})", user.getId(), tenantId);
@@ -179,8 +183,11 @@ public class AuthController {
         sessionService.createSession(sessionId, user.getId(), tenantId, tokens.refreshJti(), tokens.accessJti(),
                 httpRequest.getHeader("User-Agent"), sourceAddress, tokens.refreshExpiresAt());
 
+        setRefreshTokenCookie(httpResponse, tokens.refreshToken(),
+                identityProperties.refreshTokenSeconds());
+
         LoginResponse response = new LoginResponse(
-                tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
+                tokens.accessToken(), null, tokens.expiresIn(),
                 user.getId(), user.getDisplayName(), user.getRole().name(),
                 avatarUrl(user), null, csrfTokenService.generate(sessionId));
 
@@ -198,7 +205,8 @@ public class AuthController {
     @Transactional
     public ResponseEntity<?> verifyMfa(
             @Valid @RequestBody MfaLoginRequest request,
-            HttpServletRequest httpRequest) {
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
 
         String sourceAddress = httpRequest.getRemoteAddr();
         authRateLimiter.checkRate(sourceAddress);
@@ -258,10 +266,14 @@ public class AuthController {
         sessionService.createSession(sessionId, user.getId(), claims.tenantId(), tokens.refreshJti(), tokens.accessJti(),
                 userAgent, sourceAddress, tokens.refreshExpiresAt());
 
-        String trustedDeviceToken = null;
+        setRefreshTokenCookie(httpResponse, tokens.refreshToken(),
+                identityProperties.refreshTokenSeconds());
+
         if (request.shouldTrustDevice()) {
-            trustedDeviceToken = trustedDeviceService.createTrustedDevice(
+            String trustedDeviceToken = trustedDeviceService.createTrustedDevice(
                     user.getId(), claims.tenantId(), null, userAgent, sourceAddress);
+            setTrustedDeviceCookie(httpResponse, trustedDeviceToken,
+                    identityProperties.trustedDeviceTtlDays());
             auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.DEVICE_TRUSTED,
                             AuditResourceType.USER)
                     .actorId(user.getId())
@@ -271,9 +283,9 @@ public class AuthController {
         }
 
         LoginResponse response = new LoginResponse(
-                tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
+                tokens.accessToken(), null, tokens.expiresIn(),
                 user.getId(), user.getDisplayName(), user.getRole().name(),
-                avatarUrl(user), trustedDeviceToken, csrfTokenService.generate(sessionId));
+                avatarUrl(user), null, csrfTokenService.generate(sessionId));
 
         auditService.record(AuditEntry.builder(claims.tenantId(),
                         isRecovery ? AuditAction.RECOVERY_CODE_USED : AuditAction.MFA_VERIFY_SUCCESS,
@@ -295,8 +307,12 @@ public class AuthController {
 
     @PostMapping("/refresh")
     @Transactional
-    public ResponseEntity<LoginResponse> refresh(@Valid @RequestBody RefreshRequest request) {
-        TokenClaims claims = tokenService.validate(request.refreshToken());
+    public ResponseEntity<?> refresh(HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
+        String refreshToken = getCookieValue(httpRequest, REFRESH_TOKEN_COOKIE);
+        if (refreshToken == null || refreshToken.isBlank()) {
+            return unauthorized();
+        }
+        TokenClaims claims = tokenService.validate(refreshToken);
         if (claims == null || claims.tokenType() != TokenType.REFRESH) {
             return unauthorized();
         }
@@ -357,8 +373,11 @@ public class AuthController {
                 user.getRole(), user.getSecurityEpoch(), sessionIdOpt.get(),
                 newAccessJti, newRefreshJti);
 
+        setRefreshTokenCookie(httpResponse, tokens.refreshToken(),
+                identityProperties.refreshTokenSeconds());
+
         LoginResponse response = new LoginResponse(
-                tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
+                tokens.accessToken(), null, tokens.expiresIn(),
                 user.getId(), user.getDisplayName(), user.getRole().name(),
                 avatarUrl(user), null, csrfTokenService.generate(sessionIdOpt.get()));
 
@@ -377,7 +396,7 @@ public class AuthController {
 
     @PostMapping("/logout")
     @Transactional
-    public ResponseEntity<Void> logout(HttpServletRequest request) {
+    public ResponseEntity<Void> logout(HttpServletRequest request, HttpServletResponse httpResponse) {
         TokenClaims claims = (TokenClaims) request.getAttribute("tokenClaims");
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
@@ -401,6 +420,8 @@ public class AuthController {
                 .resourceId(claims.subject())
                 .sourceAddress(request.getRemoteAddr())
                 .build());
+
+        clearAuthCookies(httpResponse);
 
         log.info("Logout (userId={}, tenant={})", claims.subject(), claims.tenantId());
         return ResponseEntity.noContent().build();
@@ -443,6 +464,44 @@ public class AuthController {
         tenantRepository.findByIdAndStatus(tenantHeader, TenantStatus.ACTIVE)
                 .orElseThrow(() -> new TenantResolutionException("Tenant not found or not active"));
         return tenantHeader;
+    }
+
+    private static final String REFRESH_TOKEN_COOKIE = "nyravio_rt";
+    private static final String TRUSTED_DEVICE_COOKIE = "nyravio_tdt";
+    private static final String AUTH_COOKIE_PATH = "/api/auth";
+
+    private void setRefreshTokenCookie(HttpServletResponse response, String token, long maxAgeSeconds) {
+        addSecureCookie(response, REFRESH_TOKEN_COOKIE, token, (int) maxAgeSeconds);
+    }
+
+    private void setTrustedDeviceCookie(HttpServletResponse response, String token, int ttlDays) {
+        addSecureCookie(response, TRUSTED_DEVICE_COOKIE, token, ttlDays * 86_400);
+    }
+
+    private void clearAuthCookies(HttpServletResponse response) {
+        addSecureCookie(response, REFRESH_TOKEN_COOKIE, "", 0);
+        addSecureCookie(response, TRUSTED_DEVICE_COOKIE, "", 0);
+    }
+
+    private static void addSecureCookie(HttpServletResponse response, String name, String value, int maxAge) {
+        Cookie cookie = new Cookie(name, value);
+        cookie.setHttpOnly(true);
+        cookie.setSecure(true);
+        cookie.setPath(AUTH_COOKIE_PATH);
+        cookie.setMaxAge(maxAge);
+        cookie.setAttribute("SameSite", "Lax");
+        response.addCookie(cookie);
+    }
+
+    private static String getCookieValue(HttpServletRequest request, String name) {
+        Cookie[] cookies = request.getCookies();
+        if (cookies == null) return null;
+        for (Cookie cookie : cookies) {
+            if (name.equals(cookie.getName())) {
+                return cookie.getValue();
+            }
+        }
+        return null;
     }
 
     private static String escapeJson(String value) {

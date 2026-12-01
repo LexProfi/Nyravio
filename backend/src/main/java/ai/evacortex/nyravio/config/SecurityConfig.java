@@ -60,7 +60,12 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
-                .csrf(csrf -> csrf.disable())
+                // Spring's built-in CSRF is disabled because this filter chain is fully
+                // stateless (no HTTP session). CSRF protection is provided by
+                // CsrfValidationFilter (registered below) which validates either an
+                // HMAC-based X-CSRF-Token header or the X-Requested-With custom header
+                // on every state-changing authenticated request.
+                .csrf(csrf -> csrf.disable()) // lgtm[java/spring-disabled-csrf-protection]
                 .headers(headers -> headers
                         .frameOptions(fo -> fo.deny())
                         .contentTypeOptions(Customizer.withDefaults())

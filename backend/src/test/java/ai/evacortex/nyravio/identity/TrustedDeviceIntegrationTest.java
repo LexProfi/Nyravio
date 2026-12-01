@@ -22,6 +22,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import jakarta.servlet.http.Cookie;
 import java.nio.ByteBuffer;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -101,32 +102,39 @@ class TrustedDeviceIntegrationTest {
                                 + "\",\"trustDevice\":true}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.accessToken").isNotEmpty())
-                .andExpect(jsonPath("$.trustedDeviceToken").isNotEmpty())
                 .andReturn();
 
-        JsonNode body = objectMapper.readTree(mfaResult.getResponse().getContentAsString());
-        assertThat(body.get("trustedDeviceToken").stringValue()).isNotBlank();
+        // Trusted device token is now in an HttpOnly cookie
+        Cookie tdtCookie = mfaResult.getResponse().getCookie("nyravio_tdt");
+        assertThat(tdtCookie).isNotNull();
+        assertThat(tdtCookie.getValue()).isNotBlank();
+        assertThat(tdtCookie.isHttpOnly()).isTrue();
     }
 
     @Test
     void loginWithValidTrustedDeviceTokenSkipsMfa() throws Exception {
-        String trustedDeviceToken = trustDeviceAndGetToken();
+        Cookie tdtCookie = trustDeviceAndGetCookie();
 
-        mockMvc.perform(post("/api/auth/login")
+        MvcResult result = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .header("X-Trusted-Device-Token", trustedDeviceToken)
+                        .cookie(tdtCookie)
                         .content("{\"email\":\"mfa@example.com\",\"password\":\"password123A\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.accessToken").isNotEmpty())
-                .andExpect(jsonPath("$.refreshToken").isNotEmpty())
-                .andExpect(jsonPath("$.mfaRequired").doesNotExist());
+                .andExpect(jsonPath("$.mfaRequired").doesNotExist())
+                .andReturn();
+
+        // Refresh token is now in an HttpOnly cookie
+        Cookie rtCookie = result.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
+        assertThat(rtCookie.getValue()).isNotEmpty();
     }
 
     @Test
     void loginWithInvalidTrustedDeviceTokenRequiresMfa() throws Exception {
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .header("X-Trusted-Device-Token", "garbage-invalid-token")
+                        .cookie(new Cookie("nyravio_tdt", "garbage-invalid-token"))
                         .content("{\"email\":\"mfa@example.com\",\"password\":\"password123A\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.mfaRequired").value(true))
@@ -135,9 +143,9 @@ class TrustedDeviceIntegrationTest {
 
     @Test
     void listTrustedDevicesReturnsDevices() throws Exception {
-        String trustedDeviceToken = trustDeviceAndGetToken();
+        Cookie tdtCookie = trustDeviceAndGetCookie();
 
-        String accessToken = loginWithTrustedDevice(trustedDeviceToken);
+        String accessToken = loginWithTrustedDevice(tdtCookie);
 
         MvcResult listResult = mockMvc.perform(get("/api/user/trusted-devices")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
@@ -150,8 +158,8 @@ class TrustedDeviceIntegrationTest {
 
     @Test
     void revokeTrustedDevice() throws Exception {
-        String trustedDeviceToken = trustDeviceAndGetToken();
-        String accessToken = loginWithTrustedDevice(trustedDeviceToken);
+        Cookie tdtCookie = trustDeviceAndGetCookie();
+        String accessToken = loginWithTrustedDevice(tdtCookie);
 
         MvcResult listResult = mockMvc.perform(get("/api/user/trusted-devices")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
@@ -176,7 +184,7 @@ class TrustedDeviceIntegrationTest {
 
     @Test
     void revokeAllTrustedDevices() throws Exception {
-        String token1 = trustDeviceAndGetToken();
+        trustDeviceAndGetCookie();
 
         String pendingToken2 = loginAndGetPendingToken();
         String totpCode2 = generateTotpCode(base32Secret, 1);
@@ -211,8 +219,8 @@ class TrustedDeviceIntegrationTest {
 
     @Test
     void revokedTrustedDeviceCannotSkipMfa() throws Exception {
-        String trustedDeviceToken = trustDeviceAndGetToken();
-        String accessToken = loginWithTrustedDevice(trustedDeviceToken);
+        Cookie tdtCookie = trustDeviceAndGetCookie();
+        String accessToken = loginWithTrustedDevice(tdtCookie);
 
         MvcResult listResult = mockMvc.perform(get("/api/user/trusted-devices")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
@@ -227,7 +235,7 @@ class TrustedDeviceIntegrationTest {
 
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .header("X-Trusted-Device-Token", trustedDeviceToken)
+                        .cookie(tdtCookie)
                         .content("{\"email\":\"mfa@example.com\",\"password\":\"password123A\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.mfaRequired").value(true))
@@ -247,8 +255,9 @@ class TrustedDeviceIntegrationTest {
                 .andExpect(jsonPath("$.accessToken").isNotEmpty())
                 .andReturn();
 
-        JsonNode body = objectMapper.readTree(mfaResult.getResponse().getContentAsString());
-        assertThat(body.has("trustedDeviceToken")).isFalse();
+        // No trusted device cookie should be set when trustDevice is not requested
+        Cookie tdtCookie = mfaResult.getResponse().getCookie("nyravio_tdt");
+        assertThat(tdtCookie == null || tdtCookie.getValue() == null || tdtCookie.getValue().isEmpty()).isTrue();
     }
 
     @Test
@@ -259,14 +268,19 @@ class TrustedDeviceIntegrationTest {
 
     @Test
     void loginWithoutMfaDoesNotUseTrustedDevice() throws Exception {
-        mockMvc.perform(post("/api/auth/login")
+        MvcResult result = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .header("X-Trusted-Device-Token", "some-token-value")
+                        .cookie(new Cookie("nyravio_tdt", "some-token-value"))
                         .content("{\"email\":\"nomfa@example.com\",\"password\":\"password123A\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.accessToken").isNotEmpty())
-                .andExpect(jsonPath("$.refreshToken").isNotEmpty())
-                .andExpect(jsonPath("$.mfaRequired").doesNotExist());
+                .andExpect(jsonPath("$.mfaRequired").doesNotExist())
+                .andReturn();
+
+        // Refresh token is now in an HttpOnly cookie
+        Cookie rtCookie = result.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
+        assertThat(rtCookie.getValue()).isNotEmpty();
     }
 
     private String loginAndGetPendingToken() throws Exception {
@@ -279,7 +293,7 @@ class TrustedDeviceIntegrationTest {
         return loginBody.get("mfaPendingToken").stringValue();
     }
 
-    private String trustDeviceAndGetToken() throws Exception {
+    private Cookie trustDeviceAndGetCookie() throws Exception {
         String pendingToken = loginAndGetPendingToken();
         String totpCode = generateTotpCode(base32Secret);
 
@@ -290,14 +304,15 @@ class TrustedDeviceIntegrationTest {
                                 + "\",\"trustDevice\":true}"))
                 .andExpect(status().isOk())
                 .andReturn();
-        JsonNode mfaBody = objectMapper.readTree(mfaResult.getResponse().getContentAsString());
-        return mfaBody.get("trustedDeviceToken").stringValue();
+        Cookie tdtCookie = mfaResult.getResponse().getCookie("nyravio_tdt");
+        assertThat(tdtCookie).isNotNull();
+        return tdtCookie;
     }
 
-    private String loginWithTrustedDevice(String trustedDeviceToken) throws Exception {
+    private String loginWithTrustedDevice(Cookie tdtCookie) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .header("X-Trusted-Device-Token", trustedDeviceToken)
+                        .cookie(tdtCookie)
                         .content("{\"email\":\"mfa@example.com\",\"password\":\"password123A\"}"))
                 .andExpect(status().isOk())
                 .andReturn();

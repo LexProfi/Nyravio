@@ -131,10 +131,9 @@ final class McpPinnedHttpClient implements AutoCloseable {
             post = new HttpGet(request.uri());
         } else if ("POST".equalsIgnoreCase(request.method())) {
             HttpPost httpPost = new HttpPost(request.uri());
-            ContentType contentType = ContentType.parse(
-                    request.headers().firstValue("Content-Type")
-                            .orElse("application/json"));
-            httpPost.setEntity(new StringEntity(json, contentType));
+            // Always use application/json for MCP JSON-RPC transport —
+            // never propagate an attacker-controlled Content-Type header.
+            httpPost.setEntity(new StringEntity(json, ContentType.APPLICATION_JSON));
             post = httpPost;
         } else {
             throw new IOException("Unsupported outbound MCP method");

@@ -18,7 +18,6 @@
 	import QRCode from 'qrcode';
 	import { api } from '#lib/api/client.ts';
 	import { HttpError } from '#lib/api/types.ts';
-	import { authService } from '#lib/auth/service.svelte.ts';
 	import type {
 		MfaEnrollResponse,
 		MfaRecoveryCodesResponse,
@@ -206,7 +205,6 @@
 		try {
 			await api.delete('/api/user/trusted-devices');
 			trustedDevices = [];
-			authService.clearTrustedDeviceToken();
 			toast.success('All trusted devices removed');
 		} catch {
 			toast.error('Failed to remove devices');

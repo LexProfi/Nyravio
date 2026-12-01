@@ -54,7 +54,10 @@ public class SpaWebConfig implements WebMvcConfigurer {
                                 && !request.getServletPath().startsWith("/health/")
                                 && !request.getServletPath().startsWith("/actuator/"))
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
-                .csrf(csrf -> csrf.disable())
+                // CSRF protection is not applicable — this filter chain only matches
+                // GET requests for static frontend assets (see securityMatcher above).
+                // State-changing requests hit the main SecurityConfig chain instead.
+                .csrf(csrf -> csrf.disable()) // lgtm[java/spring-disabled-csrf-protection]
                 .headers(headers -> headers
                         .frameOptions(fo -> fo.deny())
                         .contentTypeOptions(Customizer.withDefaults())
@@ -66,7 +69,7 @@ public class SpaWebConfig implements WebMvcConfigurer {
                                         .STRICT_ORIGIN_WHEN_CROSS_ORIGIN))
                         .contentSecurityPolicy(csp -> csp.policyDirectives(
                                 "default-src 'self'; "
-                                + "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; "
+                                + "script-src 'self' 'wasm-unsafe-eval'; "
                                 + "style-src 'self' 'unsafe-inline'; "
                                 + "img-src 'self' blob: data: https:; "
                                 + "font-src 'self'; "

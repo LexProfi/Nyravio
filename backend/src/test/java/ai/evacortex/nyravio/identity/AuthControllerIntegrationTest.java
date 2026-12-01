@@ -20,6 +20,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,8 +32,6 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -46,9 +45,6 @@ class AuthControllerIntegrationTest {
 
     @Autowired
     private PasswordService passwordService;
-
-    @Autowired
-    private ObjectMapper objectMapper;
 
     private MockMvc mockMvc;
 
@@ -78,13 +74,21 @@ class AuthControllerIntegrationTest {
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.accessToken").isNotEmpty())
-                .andExpect(jsonPath("$.refreshToken").isNotEmpty())
                 .andExpect(jsonPath("$.displayName").value("Alice"))
                 .andExpect(jsonPath("$.role").value("USER"))
                 .andReturn();
 
         String body = result.getResponse().getContentAsString();
         assertThat(body).contains("expiresIn");
+        // Refresh token is now in an HttpOnly cookie, not in the response body
+        assertThat(body).doesNotContain("refreshToken");
+
+        Cookie rtCookie = result.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
+        assertThat(rtCookie.isHttpOnly()).isTrue();
+        assertThat(rtCookie.getSecure()).isTrue();
+        assertThat(rtCookie.getPath()).isEqualTo("/api/auth");
+        assertThat(rtCookie.getValue()).isNotEmpty();
     }
 
     @Test
@@ -132,24 +136,31 @@ class AuthControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn();
 
-        JsonNode loginBody = objectMapper.readTree(loginResult.getResponse().getContentAsString());
-        String refreshToken = loginBody.get("refreshToken").stringValue();
+        Cookie rtCookie = loginResult.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
 
-        mockMvc.perform(post("/api/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"refreshToken\":\"" + refreshToken + "\"}"))
+        MvcResult refreshResult = mockMvc.perform(post("/api/auth/refresh")
+                        .cookie(rtCookie))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.accessToken").isNotEmpty())
-                .andExpect(jsonPath("$.refreshToken").isNotEmpty());
+                .andReturn();
+
+        // New refresh token cookie should be set after rotation
+        Cookie newRtCookie = refreshResult.getResponse().getCookie("nyravio_rt");
+        assertThat(newRtCookie).isNotNull();
+        assertThat(newRtCookie.getValue()).isNotEmpty();
     }
 
     @Test
     void refreshWithInvalidToken() throws Exception {
         mockMvc.perform(post("/api/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"refreshToken":"invalid-token"}
-                                """))
+                        .cookie(new Cookie("nyravio_rt", "invalid-token")))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void refreshWithoutCookie() throws Exception {
+        mockMvc.perform(post("/api/auth/refresh"))
                 .andExpect(status().isUnauthorized());
     }
 
@@ -163,8 +174,8 @@ class AuthControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn();
 
-        JsonNode loginBody = objectMapper.readTree(loginResult.getResponse().getContentAsString());
-        String refreshToken = loginBody.get("refreshToken").stringValue();
+        Cookie rtCookie = loginResult.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
 
         User user = userRepository.findByTenantIdAndEmail("test-tenant", "alice@example.com")
                 .orElseThrow();
@@ -172,8 +183,7 @@ class AuthControllerIntegrationTest {
         userRepository.save(user);
 
         mockMvc.perform(post("/api/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"refreshToken\":\"" + refreshToken + "\"}"))
+                        .cookie(rtCookie))
                 .andExpect(status().isUnauthorized());
     }
 
@@ -187,12 +197,12 @@ class AuthControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn();
 
-        JsonNode loginBody = objectMapper.readTree(loginResult.getResponse().getContentAsString());
-        String accessToken = loginBody.get("accessToken").stringValue();
+        String body = loginResult.getResponse().getContentAsString();
+        // Extract access token from response body
+        String accessToken = body.split("\"accessToken\":\"")[1].split("\"")[0];
 
         mockMvc.perform(post("/api/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"refreshToken\":\"" + accessToken + "\"}"))
+                        .cookie(new Cookie("nyravio_rt", accessToken)))
                 .andExpect(status().isUnauthorized());
     }
 

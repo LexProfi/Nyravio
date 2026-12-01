@@ -25,7 +25,6 @@ function mockLoginResponse(overrides: Record<string, unknown> = {}) {
 	const exp = Math.floor(Date.now() / 1000) + 3600;
 	return {
 		accessToken: makeJwt({ exp, sub: 'user-1' }),
-		refreshToken: 'rt-token-123',
 		expiresIn: 3600,
 		userId: 'user-1',
 		displayName: 'Test User',
@@ -34,14 +33,12 @@ function mockLoginResponse(overrides: Record<string, unknown> = {}) {
 	};
 }
 
-let storage: Map<string, string>;
-
 function setupMocks() {
-	storage = new Map();
+	// localStorage stub — only used for non-auth storage (theme, etc.)
 	vi.stubGlobal('localStorage', {
-		getItem: vi.fn((key: string) => storage.get(key) ?? null),
-		setItem: vi.fn((key: string, value: string) => storage.set(key, value)),
-		removeItem: vi.fn((key: string) => storage.delete(key))
+		getItem: vi.fn(() => null),
+		setItem: vi.fn(),
+		removeItem: vi.fn()
 	});
 	vi.stubGlobal(
 		'fetch',
@@ -76,12 +73,21 @@ describe('authService', () => {
 
 	it('login stores session on success', async () => {
 		const loginResp = mockLoginResponse();
-		vi.mocked(fetch).mockResolvedValueOnce({
-			ok: true,
-			status: 200,
-			statusText: 'OK',
-			json: () => Promise.resolve(loginResp)
-		} as Response);
+		// First fetch: initialize() -> silentRefresh() -> api.post('/api/auth/refresh') — no cookie, so 401
+		vi.mocked(fetch)
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+			} as Response)
+			// Second fetch: login() -> api.post('/api/auth/login')
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				json: () => Promise.resolve(loginResp)
+			} as Response);
 
 		const { authService } = await import('../service.svelte');
 		await authService.initialize();
@@ -95,7 +101,7 @@ describe('authService', () => {
 			avatarUrl: null
 		});
 		expect(result).toEqual(loginResp);
-		expect(storage.get('nyravio_rt')).toBe('rt-token-123');
+		// Refresh token is now an HttpOnly cookie — no localStorage usage
 	});
 
 	it('login returns MFA challenge without setting session', async () => {
@@ -104,12 +110,21 @@ describe('authService', () => {
 			mfaPendingToken: 'mfa-pending',
 			pendingTokenExpiresIn: 300
 		};
-		vi.mocked(fetch).mockResolvedValueOnce({
-			ok: true,
-			status: 200,
-			statusText: 'OK',
-			json: () => Promise.resolve(mfaResp)
-		} as Response);
+		// First fetch: initialize() -> silentRefresh() — 401 (no cookie)
+		vi.mocked(fetch)
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+			} as Response)
+			// Second fetch: login() -> api.post('/api/auth/login') — MFA challenge
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				json: () => Promise.resolve(mfaResp)
+			} as Response);
 
 		const { authService } = await import('../service.svelte');
 		await authService.initialize();
@@ -121,12 +136,21 @@ describe('authService', () => {
 
 	it('login sends correct request', async () => {
 		const loginResp = mockLoginResponse();
-		vi.mocked(fetch).mockResolvedValueOnce({
-			ok: true,
-			status: 200,
-			statusText: 'OK',
-			json: () => Promise.resolve(loginResp)
-		} as Response);
+		// First fetch: initialize() -> silentRefresh() — 401
+		vi.mocked(fetch)
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+			} as Response)
+			// Second fetch: login() -> api.post('/api/auth/login')
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				json: () => Promise.resolve(loginResp)
+			} as Response);
 
 		const { authService } = await import('../service.svelte');
 		await authService.initialize();
@@ -144,12 +168,21 @@ describe('authService', () => {
 	it('logout clears session', async () => {
 		const loginResp = mockLoginResponse();
 		vi.mocked(fetch)
+			// 1st: initialize() -> silentRefresh() — 401
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+			} as Response)
+			// 2nd: login() -> api.post('/api/auth/login')
 			.mockResolvedValueOnce({
 				ok: true,
 				status: 200,
 				statusText: 'OK',
 				json: () => Promise.resolve(loginResp)
 			} as Response)
+			// 3rd: logout() -> fetch('/api/auth/logout') (direct fetch)
 			.mockResolvedValueOnce({
 				ok: true,
 				status: 204,
@@ -165,18 +198,26 @@ describe('authService', () => {
 		await authService.logout();
 		expect(authService.isAuthenticated).toBe(false);
 		expect(authService.user).toBeNull();
-		expect(storage.has('nyravio_rt')).toBe(false);
 	});
 
 	it('logout calls API endpoint', async () => {
 		const loginResp = mockLoginResponse();
 		vi.mocked(fetch)
+			// 1st: initialize() -> silentRefresh() — 401
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+			} as Response)
+			// 2nd: login() -> api.post('/api/auth/login')
 			.mockResolvedValueOnce({
 				ok: true,
 				status: 200,
 				statusText: 'OK',
 				json: () => Promise.resolve(loginResp)
 			} as Response)
+			// 3rd: logout() -> fetch('/api/auth/logout') (direct fetch)
 			.mockResolvedValueOnce({
 				ok: true,
 				status: 204,
@@ -198,12 +239,21 @@ describe('authService', () => {
 	it('logout clears session even if API call fails', async () => {
 		const loginResp = mockLoginResponse();
 		vi.mocked(fetch)
+			// 1st: initialize() -> silentRefresh() — 401
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+			} as Response)
+			// 2nd: login() -> api.post('/api/auth/login')
 			.mockResolvedValueOnce({
 				ok: true,
 				status: 200,
 				statusText: 'OK',
 				json: () => Promise.resolve(loginResp)
 			} as Response)
+			// 3rd: logout() -> fetch('/api/auth/logout') (direct fetch) — network error
 			.mockRejectedValueOnce(new Error('network error'));
 
 		const { authService } = await import('../service.svelte');
@@ -219,12 +269,21 @@ describe('authService', () => {
 		const loginResp = mockLoginResponse();
 		let wasAuthenticatedDuringLogout: boolean | undefined;
 		vi.mocked(fetch)
+			// 1st: initialize() -> silentRefresh() — 401
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+			} as Response)
+			// 2nd: login() -> api.post('/api/auth/login')
 			.mockResolvedValueOnce({
 				ok: true,
 				status: 200,
 				statusText: 'OK',
 				json: () => Promise.resolve(loginResp)
 			} as Response)
+			// 3rd: logout() -> fetch('/api/auth/logout') (direct fetch) — spy on auth state
 			.mockImplementationOnce(async () => {
 				const { authService: svc } = await import('../service.svelte');
 				wasAuthenticatedDuringLogout = svc.isAuthenticated;
@@ -245,8 +304,9 @@ describe('authService', () => {
 		expect(wasAuthenticatedDuringLogout).toBe(false);
 	});
 
-	it('initialize restores session from stored refresh token', async () => {
-		storage.set('nyravio_rt', 'stored-rt');
+	it('initialize attempts silent refresh via cookie', async () => {
+		// With HttpOnly cookies, initialize always attempts refresh.
+		// If the cookie exists, the server responds with a new session.
 		const loginResp = mockLoginResponse();
 		vi.mocked(fetch).mockResolvedValueOnce({
 			ok: true,
@@ -262,7 +322,15 @@ describe('authService', () => {
 		expect(authService.user?.displayName).toBe('Test User');
 	});
 
-	it('initialize stays unauthenticated when no stored token', async () => {
+	it('initialize stays unauthenticated when refresh fails', async () => {
+		// No cookie / expired cookie → server returns 401
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 401,
+			statusText: 'Unauthorized',
+			json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+		} as Response);
+
 		const { authService } = await import('../service.svelte');
 		await authService.initialize();
 
@@ -270,32 +338,25 @@ describe('authService', () => {
 		expect(authService.user).toBeNull();
 	});
 
-	it('initialize clears session when refresh fails with 401', async () => {
-		storage.set('nyravio_rt', 'expired-rt');
-		vi.mocked(fetch).mockResolvedValueOnce({
-			ok: false,
-			status: 401,
-			statusText: 'Unauthorized',
-			json: () => Promise.resolve({ status: 401, message: 'Token expired' })
-		} as Response);
-
-		const { authService } = await import('../service.svelte');
-		await authService.initialize();
-
-		expect(authService.isAuthenticated).toBe(false);
-		expect(storage.has('nyravio_rt')).toBe(false);
-	});
-
 	it('schedules proactive refresh after login', async () => {
 		const loginResp = mockLoginResponse({
 			expiresIn: 1000
 		});
-		vi.mocked(fetch).mockResolvedValueOnce({
-			ok: true,
-			status: 200,
-			statusText: 'OK',
-			json: () => Promise.resolve(loginResp)
-		} as Response);
+		vi.mocked(fetch)
+			// 1st: initialize() -> silentRefresh() — 401
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+			} as Response)
+			// 2nd: login() -> api.post('/api/auth/login')
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				json: () => Promise.resolve(loginResp)
+			} as Response);
 
 		const { authService } = await import('../service.svelte');
 		await authService.initialize();
@@ -320,12 +381,21 @@ describe('authService', () => {
 
 	it('uses expiresIn from response for session lifetime', async () => {
 		const loginResp = mockLoginResponse({ expiresIn: 600 });
-		vi.mocked(fetch).mockResolvedValueOnce({
-			ok: true,
-			status: 200,
-			statusText: 'OK',
-			json: () => Promise.resolve(loginResp)
-		} as Response);
+		vi.mocked(fetch)
+			// 1st: initialize() -> silentRefresh() — 401
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+			} as Response)
+			// 2nd: login() -> api.post('/api/auth/login')
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				json: () => Promise.resolve(loginResp)
+			} as Response);
 
 		const { authService } = await import('../service.svelte');
 		await authService.initialize();

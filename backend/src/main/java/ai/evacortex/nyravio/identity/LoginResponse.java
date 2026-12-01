@@ -45,4 +45,15 @@ public record LoginResponse(
         this(accessToken, refreshToken, expiresIn, userId, displayName, role,
                 avatarUrl, trustedDeviceToken, null);
     }
+
+    /**
+     * Returns a copy with refreshToken and trustedDeviceToken nulled out,
+     * so they are omitted from JSON serialization ({@code @JsonInclude(NON_NULL)}).
+     * Use this before returning the response to the client — the actual tokens
+     * should be set as HttpOnly cookies instead.
+     */
+    public LoginResponse withoutSecrets() {
+        return new LoginResponse(accessToken, null, expiresIn, userId, displayName, role,
+                avatarUrl, null, csrfToken);
+    }
 }

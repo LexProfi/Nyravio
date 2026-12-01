@@ -19,7 +19,9 @@ import ai.evacortex.nyravio.admin.AdminConfigRepository;
 import ai.evacortex.nyravio.startup.NetworkAllowlistChecker;
 import ai.evacortex.nyravio.startup.SetupProperties;
 import ai.evacortex.nyravio.tenant.TenantProperties;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import java.time.Instant;
 import java.util.Locale;
@@ -52,18 +54,21 @@ public class SetupController {
     private final TokenService tokenService;
     private final TenantProperties tenantProperties;
     private final AdminConfigRepository adminConfigRepository;
+    private final IdentityProperties identityProperties;
     private final NetworkAllowlistChecker networkAllowlistChecker;
     private final String setupToken;
 
     public SetupController(UserRepository userRepository, PasswordService passwordService,
                            TokenService tokenService, TenantProperties tenantProperties,
                            AdminConfigRepository adminConfigRepository,
+                           IdentityProperties identityProperties,
                            SetupProperties setupProperties) {
         this.userRepository = userRepository;
         this.passwordService = passwordService;
         this.tokenService = tokenService;
         this.tenantProperties = tenantProperties;
         this.adminConfigRepository = adminConfigRepository;
+        this.identityProperties = identityProperties;
         this.networkAllowlistChecker = new NetworkAllowlistChecker(setupProperties.networkAllowlist());
         this.setupToken = setupProperties.token();
     }
@@ -82,7 +87,8 @@ public class SetupController {
     @PostMapping
     @Transactional(isolation = Isolation.SERIALIZABLE)
     public ResponseEntity<?> setup(@Valid @RequestBody SetupRequest request,
-                                   HttpServletRequest httpRequest) {
+                                   HttpServletRequest httpRequest,
+                                   HttpServletResponse httpResponse) {
         if (!tenantProperties.singleTenant()) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
         }
@@ -102,7 +108,7 @@ public class SetupController {
         String tenantId = tenantProperties.defaultId();
 
         try {
-            return doSetup(request, tenantId);
+            return doSetup(request, tenantId, httpResponse);
         } catch (TransactionSystemException | DataIntegrityViolationException e) {
             log.warn("Concurrent setup race detected for tenant {}", tenantId);
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
@@ -128,7 +134,8 @@ public class SetupController {
         return networkAllowlistChecker.isAllowed(httpRequest.getRemoteAddr());
     }
 
-    private ResponseEntity<?> doSetup(SetupRequest request, String tenantId) {
+    private ResponseEntity<?> doSetup(SetupRequest request, String tenantId,
+                                      HttpServletResponse httpResponse) {
         if (adminConfigRepository.findByTenantIdAndConfigKey(tenantId, SETUP_COMPLETED_KEY).isPresent()) {
             log.warn("Setup rejected: setup already completed for tenant {}", tenantId);
             return ResponseEntity.status(HttpStatus.CONFLICT).build();
@@ -153,12 +160,26 @@ public class SetupController {
         adminConfigRepository.save(completedFlag);
 
         TokenPair tokens = tokenService.issueTokens(user.getId(), tenantId, user.getRole(), user.getSecurityEpoch());
+
+        setRefreshTokenCookie(httpResponse, tokens.refreshToken(),
+                identityProperties.refreshTokenSeconds());
+
         LoginResponse response = new LoginResponse(
-                tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
+                tokens.accessToken(), null, tokens.expiresIn(),
                 user.getId(), user.getDisplayName(), user.getRole().name(),
                 null);
 
         log.info("First user created via setup (userId={}, tenant={})", user.getId(), tenantId);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    private static void setRefreshTokenCookie(HttpServletResponse response, String token, long maxAgeSeconds) {
+        Cookie cookie = new Cookie("nyravio_rt", token);
+        cookie.setHttpOnly(true);
+        cookie.setSecure(true);
+        cookie.setPath("/api/auth");
+        cookie.setMaxAge((int) maxAgeSeconds);
+        cookie.setAttribute("SameSite", "Lax");
+        response.addCookie(cookie);
     }
 }

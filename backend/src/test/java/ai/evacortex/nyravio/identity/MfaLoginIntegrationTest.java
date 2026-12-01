@@ -20,6 +20,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import jakarta.servlet.http.Cookie;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -104,14 +105,19 @@ class MfaLoginIntegrationTest {
 
     @Test
     void loginWithoutMfaReturnsTokensDirectly() throws Exception {
-        mockMvc.perform(post("/api/auth/login")
+        MvcResult result = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"email":"nomfa@example.com","password":"password123A"}
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.accessToken").isNotEmpty())
-                .andExpect(jsonPath("$.refreshToken").isNotEmpty());
+                .andReturn();
+
+        // Refresh token is now in an HttpOnly cookie
+        Cookie rtCookie = result.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
+        assertThat(rtCookie.getValue()).isNotEmpty();
     }
 
     @Test
@@ -128,15 +134,20 @@ class MfaLoginIntegrationTest {
         String pendingToken = loginBody.get("mfaPendingToken").stringValue();
         String validCode = generateTotpCode(base32Secret);
 
-        mockMvc.perform(post("/api/auth/mfa/verify")
+        MvcResult mfaResult = mockMvc.perform(post("/api/auth/mfa/verify")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"mfaPendingToken\":\"" + pendingToken
                                 + "\",\"totpCode\":\"" + validCode + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.accessToken").isNotEmpty())
-                .andExpect(jsonPath("$.refreshToken").isNotEmpty())
                 .andExpect(jsonPath("$.userId").value(mfaUser.getId()))
-                .andExpect(jsonPath("$.displayName").value("MFA Login"));
+                .andExpect(jsonPath("$.displayName").value("MFA Login"))
+                .andReturn();
+
+        // Refresh token is now in an HttpOnly cookie
+        Cookie rtCookie = mfaResult.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
+        assertThat(rtCookie.getValue()).isNotEmpty();
     }
 
     @Test
