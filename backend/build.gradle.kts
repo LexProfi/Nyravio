@@ -16,7 +16,7 @@ plugins {
     java
     id("org.springframework.boot") version "4.1.3"
     id("io.spring.dependency-management") version "1.1.7"
-    id("org.cyclonedx.bom") version "2.3.0"
+    id("org.cyclonedx.bom") version "3.6.1"
 }
 
 group = "ai.evacortex.nyravio"
