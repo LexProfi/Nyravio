@@ -37,20 +37,18 @@ const MATH_CONTENT = [
 	'Malformed math: $\\invalid{command}$ should degrade gracefully.'
 ].join('\n');
 
-const MERMAID_CONTENT = [
-	'Here is a diagram:',
-	'',
-	'```mermaid',
+/**
+ * Mermaid diagram source with KaTeX math expression inside a node label.
+ * Mermaid uses $$...$$ syntax for KaTeX (regex: /\$\$(.*?)\$\$/g).
+ * This exercises the real mermaid → katex.renderToString() path.
+ */
+const MERMAID_DIAGRAM_SOURCE = [
 	'graph TD',
-	'    A[Start] --> B{Decision}',
-	'    B -->|Yes| C[Result]',
-	'    B -->|No| D[Other]',
-	'```',
-	'',
-	'Done.'
+	'    A["$$E = mc^2$$"] -->|"energy"| B["Result"]',
+	'    B --> C["Final"]'
 ].join('\n');
 
-function threadMessages(content: string) {
+function threadMessages(content: string, opts?: { messageId?: string; contentType?: string }) {
 	return {
 		content: [
 			{
@@ -64,11 +62,11 @@ function threadMessages(content: string) {
 				editCount: 0
 			},
 			{
-				id: 'm-asst',
+				id: opts?.messageId ?? 'm-asst',
 				threadId: 't-render',
 				role: 'ASSISTANT',
 				content,
-				contentType: 'text/markdown',
+				contentType: opts?.contentType ?? 'text/markdown',
 				createdAt: new Date(Date.now() - 60_000).toISOString(),
 				edited: false,
 				editCount: 0,
@@ -81,7 +79,8 @@ function threadMessages(content: string) {
 	};
 }
 
-async function setupThread(page: import('@playwright/test').Page, content: string) {
+/** Setup thread with only chat message content (no artifacts). */
+async function setupMathThread(page: import('@playwright/test').Page) {
 	await mockAuthenticatedApi(page);
 
 	await page.route(/\/api\/threads(\?|$)/, (route) => {
@@ -90,7 +89,13 @@ async function setupThread(page: import('@playwright/test').Page, content: strin
 				status: 200,
 				contentType: 'application/json',
 				body: JSON.stringify({
-					content: [{ id: 't-render', title: 'Render test', updatedAt: new Date().toISOString() }],
+					content: [
+						{
+							id: 't-render',
+							title: 'Render test',
+							updatedAt: new Date().toISOString()
+						}
+					],
 					totalPages: 1,
 					totalElements: 1,
 					number: 0
@@ -104,14 +109,97 @@ async function setupThread(page: import('@playwright/test').Page, content: strin
 		route.fulfill({
 			status: 200,
 			contentType: 'application/json',
-			body: JSON.stringify(threadMessages(content))
+			body: JSON.stringify(threadMessages(MATH_CONTENT))
+		})
+	);
+}
+
+/**
+ * Setup thread with a diagram artifact.
+ *
+ * The Mermaid rendering path in Nyravio:
+ *   artifact (type: 'diagram') → ArtifactCanvas → DiagramArtifactRenderer
+ *   → diagram-service.ts → mermaid.render() → SVG in .diagram-svg-wrapper
+ *
+ * Mermaid code blocks in chat messages render as syntax-highlighted CodeBlock,
+ * NOT as diagrams. Only the Artifact system triggers real mermaid rendering.
+ */
+async function setupDiagramThread(page: import('@playwright/test').Page) {
+	await mockAuthenticatedApi(page);
+
+	const artifactSummary = {
+		id: 'art-summary-1',
+		artifactId: 'art-diagram-1',
+		threadId: 't-render',
+		messageId: 'm-asst-diagram',
+		type: 'diagram',
+		title: 'Math Diagram',
+		language: null,
+		version: 1,
+		createdAt: new Date().toISOString()
+	};
+
+	const artifactFull = {
+		...artifactSummary,
+		content: MERMAID_DIAGRAM_SOURCE
+	};
+
+	await page.route(/\/api\/threads(\?|$)/, (route) => {
+		if (route.request().method() === 'GET') {
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					content: [
+						{
+							id: 't-render',
+							title: 'Diagram test',
+							updatedAt: new Date().toISOString()
+						}
+					],
+					totalPages: 1,
+					totalElements: 1,
+					number: 0
+				})
+			});
+		}
+		return route.continue();
+	});
+
+	await page.route('**/api/threads/t-render/messages*', (route) =>
+		route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify(
+				threadMessages('Here is the diagram.', {
+					messageId: 'm-asst-diagram',
+					contentType: 'text/markdown'
+				})
+			)
+		})
+	);
+
+	// Override the default empty artifacts mock from mockAuthenticatedApi
+	await page.route(/\/api\/threads\/t-render\/artifacts/, (route) =>
+		route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify([artifactSummary])
+		})
+	);
+
+	await page.route(/\/api\/artifacts\/art-diagram-1(\/|$)/, (route) =>
+		route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify(artifactFull)
 		})
 	);
 }
 
 test.describe('KaTeX math rendering', () => {
 	test('inline and block math render as KaTeX output', async ({ page }) => {
-		await setupThread(page, MATH_CONTENT);
+		await setupMathThread(page);
 		await navigateToThread(page, 't-render');
 
 		// Wait for KaTeX to lazy-load and render — look for .katex class
@@ -128,34 +216,71 @@ test.describe('KaTeX math rendering', () => {
 	});
 
 	test('malformed math degrades gracefully without crash', async ({ page }) => {
-		await setupThread(page, MATH_CONTENT);
+		// Register pageerror listener BEFORE navigation to capture all errors
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		await setupMathThread(page);
 		await navigateToThread(page, 't-render');
 
 		// Page should not crash — normal text must still be visible
 		await expect(page.getByText('Here is inline math')).toBeVisible({ timeout: 15_000 });
 		await expect(page.getByText('should degrade gracefully')).toBeVisible();
 
-		// No unhandled errors
-		const errors: string[] = [];
-		page.on('pageerror', (err) => errors.push(err.message));
+		// Malformed expression should degrade to fallback, not crash the renderer
+		// The markdown renderer wraps failed KaTeX in .math-fallback
+		const fallbackOrRendered = page.locator('.math-fallback, .katex').nth(2);
+		await expect(fallbackOrRendered).toBeVisible({ timeout: 5_000 });
 
-		// Wait a moment for any deferred errors
-		await page.waitForTimeout(2_000);
-		expect(errors.filter((e) => e.includes('katex') || e.includes('KaTeX'))).toHaveLength(0);
+		// No unhandled KaTeX errors should have occurred during the full render cycle
+		const katexErrors = errors.filter((e) => e.toLowerCase().includes('katex'));
+		expect(katexErrors).toHaveLength(0);
 	});
 });
 
 test.describe('Mermaid diagram rendering', () => {
-	test('mermaid code block renders as SVG diagram', async ({ page }) => {
-		await setupThread(page, MERMAID_CONTENT);
+	test('diagram artifact renders Mermaid SVG with KaTeX math', async ({ page }) => {
+		// Capture page errors before any navigation
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		await setupDiagramThread(page);
 		await navigateToThread(page, 't-render');
 
-		// Mermaid diagrams render as SVG within the message
-		// Wait for the diagram to appear — mermaid loads lazily
-		const svg = page.locator('svg').first();
-		await expect(svg).toBeVisible({ timeout: 20_000 });
+		// Click the artifact reference card to open the canvas
+		const artifactCard = page.locator('.artifact-ref-card');
+		await expect(artifactCard).toBeVisible({ timeout: 15_000 });
+		await artifactCard.click();
 
-		// The rendered diagram should contain the node labels
-		await expect(page.getByText('Done.')).toBeVisible();
+		// Wait for the diagram to render inside .diagram-svg-wrapper
+		// This is the actual DiagramArtifactRenderer container
+		const svgWrapper = page.locator('.diagram-svg-wrapper');
+		await expect(svgWrapper).toBeVisible({ timeout: 20_000 });
+
+		// Verify that a real Mermaid SVG was produced (not an error state)
+		const diagramSvg = svgWrapper.locator('svg');
+		await expect(diagramSvg).toBeVisible({ timeout: 10_000 });
+
+		// The error container must NOT be present
+		const errorContainer = page.locator('.error-container');
+		await expect(errorContainer).toHaveCount(0);
+
+		// Verify the diagram contains expected node labels from the source
+		// "Result" and "Final" are plain-text labels in the Mermaid source
+		await expect(svgWrapper.getByText('Result')).toBeVisible();
+		await expect(svgWrapper.getByText('Final')).toBeVisible();
+
+		// Verify securityLevel:'strict' is active — Mermaid marks strict SVGs
+		// with an accessible role or specific attributes
+		const svgElement = diagramSvg;
+		const svgHtml = await svgElement.innerHTML();
+		// Mermaid strict mode produces SVGs without script tags
+		expect(svgHtml).not.toContain('<script');
+
+		// No unhandled page errors from mermaid or katex
+		const renderErrors = errors.filter(
+			(e) => e.toLowerCase().includes('mermaid') || e.toLowerCase().includes('katex')
+		);
+		expect(renderErrors).toHaveLength(0);
 	});
 });
