@@ -63,6 +63,14 @@ describe('authService', () => {
 	afterEach(() => {
 		vi.useRealTimers();
 		vi.unstubAllGlobals();
+		// Clear any logout intent flag left by tests that exercise failed logout
+		try {
+			if (typeof sessionStorage !== 'undefined') {
+				sessionStorage.removeItem('nyravio_logout_intent');
+			}
+		} catch {
+			// ignore
+		}
 	});
 
 	it('starts unauthenticated', async () => {
@@ -458,5 +466,189 @@ describe('authService', () => {
 
 		expect(localStorage.removeItem).toHaveBeenCalledWith('nyravio_rt');
 		expect(localStorage.removeItem).toHaveBeenCalledWith('nyravio_tdt');
+	});
+
+	it('initialize survives localStorage errors during legacy cleanup', async () => {
+		vi.stubGlobal('localStorage', {
+			getItem: vi.fn(() => null),
+			setItem: vi.fn(),
+			removeItem: vi.fn(() => {
+				throw new DOMException('Storage disabled');
+			})
+		});
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 401,
+			statusText: 'Unauthorized',
+			json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+		} as Response);
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+
+		// Should complete without throwing
+		expect(authService.isInitialized).toBe(true);
+	});
+
+	it('logout always calls server even without access token', async () => {
+		// initialize() fails silent refresh → no token stored
+		vi.mocked(fetch)
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+			} as Response)
+			// logout should still call the server (cookie-based path)
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 204,
+				statusText: 'No Content',
+				json: () => Promise.resolve({})
+			} as Response);
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+		expect(authService.isAuthenticated).toBe(false);
+
+		await authService.logout();
+
+		const logoutCall = vi
+			.mocked(fetch)
+			.mock.calls.find((c) => typeof c[0] === 'string' && c[0].includes('/api/auth/logout'));
+		expect(logoutCall).toBeDefined();
+		// No Authorization header since there was no token
+		const headers = logoutCall![1]?.headers as Record<string, string>;
+		expect(headers['Authorization']).toBeUndefined();
+	});
+
+	it('logout sets sessionStorage intent flag on server failure', async () => {
+		const sessionStore: Record<string, string> = {};
+		vi.stubGlobal('sessionStorage', {
+			getItem: vi.fn((key: string) => sessionStore[key] ?? null),
+			setItem: vi.fn((key: string, val: string) => {
+				sessionStore[key] = val;
+			}),
+			removeItem: vi.fn((key: string) => {
+				delete sessionStore[key];
+			})
+		});
+
+		vi.mocked(fetch)
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+			} as Response)
+			// logout server call fails
+			.mockRejectedValueOnce(new Error('network error'));
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+		await authService.logout();
+
+		// Intent flag should remain because server call failed
+		expect(sessionStore['nyravio_logout_intent']).toBe('1');
+	});
+
+	it('logout clears sessionStorage intent flag on server success', async () => {
+		const sessionStore: Record<string, string> = {};
+		vi.stubGlobal('sessionStorage', {
+			getItem: vi.fn((key: string) => sessionStore[key] ?? null),
+			setItem: vi.fn((key: string, val: string) => {
+				sessionStore[key] = val;
+			}),
+			removeItem: vi.fn((key: string) => {
+				delete sessionStore[key];
+			})
+		});
+
+		vi.mocked(fetch)
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+			} as Response)
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 204,
+				statusText: 'No Content',
+				json: () => Promise.resolve({})
+			} as Response);
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+		await authService.logout();
+
+		// Intent flag should be cleared because server confirmed
+		expect(sessionStore['nyravio_logout_intent']).toBeUndefined();
+	});
+
+	it('initialize skips silent refresh when logout intent flag is set', async () => {
+		vi.stubGlobal('sessionStorage', {
+			getItem: vi.fn((key: string) => (key === 'nyravio_logout_intent' ? '1' : null)),
+			setItem: vi.fn(),
+			removeItem: vi.fn()
+		});
+
+		// No fetch mock for refresh — it should NOT be called
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+
+		// No fetch calls for refresh
+		expect(fetch).not.toHaveBeenCalled();
+		expect(authService.isAuthenticated).toBe(false);
+		expect(authService.isInitialized).toBe(true);
+		// Flag should be cleared
+		expect(sessionStorage.removeItem).toHaveBeenCalledWith('nyravio_logout_intent');
+	});
+
+	it('concurrent silentRefresh calls are deduplicated', async () => {
+		const loginResp = mockLoginResponse();
+		let resolveRefresh: (v: Response) => void;
+		vi.mocked(fetch)
+			// 1st: initialize() -> silentRefresh() — 401
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+			} as Response);
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+
+		// Count calls after initialization
+		const callsBeforeConcurrent = vi.mocked(fetch).mock.calls.length;
+
+		// Now set up a delayed refresh response
+		vi.mocked(fetch).mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					resolveRefresh = resolve;
+				})
+		);
+
+		// Two concurrent refresh calls
+		const p1 = authService.refresh();
+		const p2 = authService.refresh();
+
+		// Resolve the single fetch
+		resolveRefresh!({
+			ok: true,
+			status: 200,
+			statusText: 'OK',
+			json: () => Promise.resolve(loginResp)
+		} as Response);
+
+		const [r1, r2] = await Promise.all([p1, p2]);
+		expect(r1).toBe(true);
+		expect(r2).toBe(true);
+
+		// Only one NEW fetch call for refresh (not two) — dedup works
+		const callsAfterConcurrent = vi.mocked(fetch).mock.calls.length;
+		expect(callsAfterConcurrent - callsBeforeConcurrent).toBe(1);
 	});
 });

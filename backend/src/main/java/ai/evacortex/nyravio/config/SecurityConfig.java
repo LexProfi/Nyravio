@@ -67,7 +67,7 @@ public class SecurityConfig {
                 // on every state-changing authenticated request. Cookie-only endpoints
                 // (refresh) are additionally protected by Origin validation and
                 // SameSite=Lax cookies that block cross-site POST.
-                .csrf(csrf -> csrf.disable()) // lgtm[java/spring-disabled-csrf-protection]
+                .csrf(csrf -> csrf.disable())
                 .headers(headers -> headers
                         .frameOptions(fo -> fo.deny())
                         .contentTypeOptions(Customizer.withDefaults())
@@ -84,7 +84,7 @@ public class SecurityConfig {
                         .authenticationEntryPoint((request, response, authException) ->
                                 response.sendError(HttpServletResponse.SC_UNAUTHORIZED)))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/mfa/verify").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/mfa/verify", "/api/auth/logout").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/password-reset/request", "/api/auth/password-reset/confirm").permitAll()
                         .requestMatchers("/api/auth/sso/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/mcp-oauth/callback").permitAll()

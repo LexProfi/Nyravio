@@ -26,7 +26,6 @@ import ai.evacortex.nyravio.tenant.TenantStatus;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Map;
@@ -66,6 +65,7 @@ public class AuthController {
     private final AuthRateLimiter authRateLimiter;
     private final CsrfTokenService csrfTokenService;
     private final AuthCookieService authCookieService;
+    private final OriginValidationService originValidationService;
 
     public AuthController(UserRepository userRepository, PasswordService passwordService,
                           TokenService tokenService, TokenRevocationRepository revocationRepository,
@@ -77,7 +77,8 @@ public class AuthController {
                           AdminConfigRepository adminConfigRepository,
                           AuthRateLimiter authRateLimiter,
                           CsrfTokenService csrfTokenService,
-                          AuthCookieService authCookieService) {
+                          AuthCookieService authCookieService,
+                          OriginValidationService originValidationService) {
         this.userRepository = userRepository;
         this.passwordService = passwordService;
         this.tokenService = tokenService;
@@ -95,6 +96,7 @@ public class AuthController {
         this.authRateLimiter = authRateLimiter;
         this.csrfTokenService = csrfTokenService;
         this.authCookieService = authCookieService;
+        this.originValidationService = originValidationService;
     }
 
     private static final String SSO_ONLY_KEY = "identity.federation.sso-only";
@@ -307,7 +309,7 @@ public class AuthController {
     @PostMapping("/refresh")
     @Transactional
     public ResponseEntity<?> refresh(HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
-        if (!isValidOrigin(httpRequest)) {
+        if (!originValidationService.isValidOrigin(httpRequest)) {
             log.debug("Refresh rejected: suspicious origin");
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
@@ -401,7 +403,8 @@ public class AuthController {
     public ResponseEntity<Void> logout(HttpServletRequest request, HttpServletResponse httpResponse) {
         TokenClaims claims = (TokenClaims) request.getAttribute("tokenClaims");
         if (claims == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+            // Bearer token is expired or missing — fall back to cookie-based logout.
+            return cookieBasedLogout(request, httpResponse);
         }
 
         revocationRepository.save(new TokenRevocation(
@@ -426,6 +429,69 @@ public class AuthController {
         authCookieService.clearSessionCookies(httpResponse);
 
         log.info("Logout (userId={}, tenant={})", claims.subject(), claims.tenantId());
+        return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * Cookie-based logout when the Bearer token is expired or absent.
+     * Uses the refresh token cookie to identify and revoke the session.
+     * Requires X-Requested-With: Nyravio for CSRF defense-in-depth
+     * (browsers cannot send custom headers cross-origin without CORS preflight).
+     */
+    private ResponseEntity<Void> cookieBasedLogout(HttpServletRequest request,
+                                                    HttpServletResponse httpResponse) {
+        // CSRF defense: require X-Requested-With header since CsrfValidationFilter
+        // bypasses when tokenClaims is null. SameSite=Lax provides primary protection.
+        if (!"Nyravio".equals(request.getHeader("X-Requested-With"))) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+
+        // Additional defense-in-depth: validate Origin if present.
+        if (!originValidationService.isValidOrigin(request)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+
+        String refreshToken = authCookieService.getRefreshToken(request);
+        if (refreshToken == null || refreshToken.isBlank()) {
+            // No refresh cookie — nothing to revoke; clear cookies and return success.
+            authCookieService.clearSessionCookies(httpResponse);
+            return ResponseEntity.noContent().build();
+        }
+
+        TokenClaims refreshClaims = tokenService.validate(refreshToken);
+        if (refreshClaims == null || refreshClaims.tokenType() != TokenType.REFRESH) {
+            // Invalid or expired refresh token — clear cookies and return success.
+            authCookieService.clearSessionCookies(httpResponse);
+            return ResponseEntity.noContent().build();
+        }
+
+        // Revoke the refresh token.
+        revocationRepository.save(new TokenRevocation(
+                refreshClaims.jti(), refreshClaims.subject(),
+                refreshClaims.tenantId(), refreshClaims.expiresAt()));
+
+        // Find and revoke the session.
+        String sessionId = refreshClaims.sessionId() != null
+                ? refreshClaims.sessionId()
+                : sessionService.findCurrentSessionId(
+                        refreshClaims.jti(), refreshClaims.tenantId()).orElse(null);
+        if (sessionId != null) {
+            sessionService.revokeSession(sessionId, refreshClaims.subject(), refreshClaims.tenantId());
+        } else {
+            sessionService.invalidateRevocationCacheAfterCommit();
+        }
+
+        auditService.record(AuditEntry.builder(refreshClaims.tenantId(), AuditAction.LOGGED_OUT,
+                        AuditResourceType.USER)
+                .actorId(refreshClaims.subject())
+                .resourceId(refreshClaims.subject())
+                .sourceAddress(request.getRemoteAddr())
+                .build());
+
+        authCookieService.clearSessionCookies(httpResponse);
+
+        log.info("Cookie-based logout (userId={}, tenant={})",
+                refreshClaims.subject(), refreshClaims.tenantId());
         return ResponseEntity.noContent().build();
     }
 
@@ -466,54 +532,6 @@ public class AuthController {
         tenantRepository.findByIdAndStatus(tenantHeader, TenantStatus.ACTIVE)
                 .orElseThrow(() -> new TenantResolutionException("Tenant not found or not active"));
         return tenantHeader;
-    }
-
-    /**
-     * Validates the Origin (or Referer) header for cookie-authenticated endpoints.
-     * SameSite=Lax cookies provide base CSRF protection; this adds defense-in-depth
-     * by rejecting requests with a mismatched Origin when present.
-     */
-    private static boolean isValidOrigin(HttpServletRequest request) {
-        String origin = request.getHeader("Origin");
-        if (origin != null && !origin.isBlank()) {
-            String host = request.getHeader("X-Forwarded-Host");
-            if (host == null || host.isBlank()) {
-                host = request.getHeader("Host");
-            }
-            if (host == null || host.isBlank()) {
-                return false;
-            }
-            // Strip port from host for comparison
-            String hostWithoutPort = host.contains(":") ? host.substring(0, host.indexOf(':')) : host;
-            try {
-                java.net.URI originUri = java.net.URI.create(origin);
-                String originHost = originUri.getHost();
-                return hostWithoutPort.equalsIgnoreCase(originHost);
-            } catch (Exception e) {
-                return false;
-            }
-        }
-        // If neither Origin nor Referer is present, allow the request.
-        // SameSite=Lax provides base CSRF protection in this case.
-        String referer = request.getHeader("Referer");
-        if (referer != null && !referer.isBlank()) {
-            String host = request.getHeader("X-Forwarded-Host");
-            if (host == null || host.isBlank()) {
-                host = request.getHeader("Host");
-            }
-            if (host == null || host.isBlank()) {
-                return false;
-            }
-            String hostWithoutPort = host.contains(":") ? host.substring(0, host.indexOf(':')) : host;
-            try {
-                java.net.URI refererUri = java.net.URI.create(referer);
-                String refererHost = refererUri.getHost();
-                return hostWithoutPort.equalsIgnoreCase(refererHost);
-            } catch (Exception e) {
-                return false;
-            }
-        }
-        return true; // No Origin/Referer → SameSite=Lax provides protection
     }
 
     private static String escapeJson(String value) {

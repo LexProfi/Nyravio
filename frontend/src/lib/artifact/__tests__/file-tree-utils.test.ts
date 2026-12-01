@@ -383,15 +383,17 @@ describe('resolveFileReferences', () => {
 		expect(result).not.toContain('src="app.js"');
 	});
 
-	it('preserves async and defer attributes when inlining scripts', () => {
+	it('strips async and defer from inlined scripts (no effect on inline)', () => {
 		const deferFiles: ArtifactFile[] = [
 			{ path: 'index.html', contentType: 'text/html', content: '' },
 			{ path: 'analytics.js', contentType: null, content: 'track();' }
 		];
 		const html =
-			'<!DOCTYPE html><html><head></head><body><script defer src="analytics.js"></script></body></html>';
+			'<!DOCTYPE html><html><head></head><body><script defer async src="analytics.js"></script></body></html>';
 		const result = resolveFileReferences(html, deferFiles, '');
-		expect(result).toContain('defer');
+		// async/defer are meaningless for inline scripts — they should be stripped
+		expect(result).not.toMatch(/\bdefer\b/);
+		expect(result).not.toMatch(/\basync\b/);
 		expect(result).toContain('track();');
 	});
 

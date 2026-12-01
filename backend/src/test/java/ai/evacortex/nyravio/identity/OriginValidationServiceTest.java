@@ -1,0 +1,168 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.identity;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
+
+class OriginValidationServiceTest {
+
+    private final OriginValidationService service = new OriginValidationService();
+
+    @Test
+    void allowsWhenNoOriginOrReferer() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Host", "app.example.com");
+        assertThat(service.isValidOrigin(request)).isTrue();
+    }
+
+    @Test
+    void allowsMatchingOriginSameSchemeAndHost() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Host", "app.example.com");
+        request.addHeader("Origin", "https://app.example.com");
+        request.setScheme("https");
+        assertThat(service.isValidOrigin(request)).isTrue();
+    }
+
+    @Test
+    void rejectsCrossOrigin() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Host", "app.example.com");
+        request.addHeader("Origin", "https://evil.com");
+        request.setScheme("https");
+        assertThat(service.isValidOrigin(request)).isFalse();
+    }
+
+    @Test
+    void rejectsSameHostDifferentPort() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Host", "app.example.com:8080");
+        request.addHeader("Origin", "https://app.example.com:9090");
+        request.setScheme("https");
+        assertThat(service.isValidOrigin(request)).isFalse();
+    }
+
+    @Test
+    void allowsSameHostSamePort() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Host", "app.example.com:8443");
+        request.addHeader("Origin", "https://app.example.com:8443");
+        request.setScheme("https");
+        assertThat(service.isValidOrigin(request)).isTrue();
+    }
+
+    @Test
+    void matchesDefaultHttpsPort() {
+        // Origin omits default port 443, Host also omits it.
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Host", "app.example.com");
+        request.addHeader("Origin", "https://app.example.com");
+        request.setScheme("https");
+        assertThat(service.isValidOrigin(request)).isTrue();
+    }
+
+    @Test
+    void matchesDefaultHttpPort() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Host", "app.example.com");
+        request.addHeader("Origin", "http://app.example.com");
+        request.setScheme("http");
+        assertThat(service.isValidOrigin(request)).isTrue();
+    }
+
+    @Test
+    void rejectsSameHostDifferentSchemePort() {
+        // Origin is http (port 80), Host implies https (port 443)
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Host", "app.example.com");
+        request.addHeader("Origin", "http://app.example.com");
+        request.setScheme("https");
+        assertThat(service.isValidOrigin(request)).isFalse();
+    }
+
+    @Test
+    void handlesIPv6OriginAndHost() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Host", "[::1]:8080");
+        request.addHeader("Origin", "http://[::1]:8080");
+        request.setScheme("http");
+        assertThat(service.isValidOrigin(request)).isTrue();
+    }
+
+    @Test
+    void rejectsIPv6DifferentPort() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Host", "[::1]:8080");
+        request.addHeader("Origin", "http://[::1]:9090");
+        request.setScheme("http");
+        assertThat(service.isValidOrigin(request)).isFalse();
+    }
+
+    @Test
+    void doesNotTrustXForwardedHost() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Host", "app.example.com");
+        request.addHeader("X-Forwarded-Host", "evil.com");
+        request.addHeader("Origin", "https://evil.com");
+        request.setScheme("https");
+        // Should reject — the Origin matches X-Forwarded-Host but not the Host
+        assertThat(service.isValidOrigin(request)).isFalse();
+    }
+
+    @Test
+    void fallsBackToRefererWhenNoOrigin() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Host", "app.example.com");
+        request.addHeader("Referer", "https://app.example.com/some/page");
+        request.setScheme("https");
+        assertThat(service.isValidOrigin(request)).isTrue();
+    }
+
+    @Test
+    void rejectsCrossOriginReferer() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Host", "app.example.com");
+        request.addHeader("Referer", "https://evil.com/some/page");
+        request.setScheme("https");
+        assertThat(service.isValidOrigin(request)).isFalse();
+    }
+
+    @Test
+    void rejectsWhenHostHeaderMissing() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Origin", "https://app.example.com");
+        assertThat(service.isValidOrigin(request)).isFalse();
+    }
+
+    @Test
+    void rejectsMalformedOrigin() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Host", "app.example.com");
+        request.addHeader("Origin", "not-a-url");
+        assertThat(service.isValidOrigin(request)).isFalse();
+    }
+
+    @Test
+    void caseInsensitiveHostComparison() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Host", "APP.EXAMPLE.COM");
+        request.addHeader("Origin", "https://app.example.com");
+        request.setScheme("https");
+        assertThat(service.isValidOrigin(request)).isTrue();
+    }
+}

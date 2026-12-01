@@ -30,7 +30,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 - **Chat completion handler**: Message persistence, auto-title trigger, attachment wiring.
 - **Realtime events**: SSE-based server-to-client push, tenant-partitioned connections, event buffering with replay, heartbeat.
 - **Health and observability**: Liveness/readiness probes, Prometheus metrics with cardinality control, structured logging, lifecycle webhooks, startup validation.
-- **Frontend auth**: Access token in memory, refresh in localStorage, proactive refresh, 401 replay, CSRF header, MFA/TOTP verification step on login (6-digit code, recovery code fallback, trusted device), MFA enrollment in account settings (QR code, recovery codes), trusted device management.
+- **Frontend auth**: Access token in memory, refresh via HttpOnly cookie, proactive refresh, 401 replay, CSRF header, MFA/TOTP verification step on login (6-digit code, recovery code fallback, trusted device), MFA enrollment in account settings (QR code, recovery codes), trusted device management.
 - **Frontend chat**: SSE streaming client, markdown rendering, conversation list with search/pin/archive, model picker with keyboard nav, message actions (copy, rate, regenerate, edit), tool call display, context usage indicator.
 - **Frontend file upload**: Drag-and-drop, paste, progress tracking, inline image preview, attachment cards.
 - **Frontend realtime**: Event stream client with reconnection, heartbeat watchdog, notification bridge, toast integration.
@@ -71,5 +71,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 - Added `Content-Security-Policy` meta tag to sandboxed artifact iframes (`connect-src 'none'; form-action 'none'`) blocking network exfiltration from user-generated content.
 - Multi-tab session coordination via BroadcastChannel — logout in one tab immediately clears session in all tabs.
 - Legacy localStorage tokens (`nyravio_rt`, `nyravio_tdt`) are cleaned up on initialization.
+- Cookie-based logout fallback: logout now works even when the JWT access token has expired, using the refresh cookie for session identification.
+- Logout intent flag prevents automatic session restore on page reload after a failed server-side logout.
+- Concurrent silent refresh calls are deduplicated via a shared promise, preventing token rotation races.
+- SPA CSP now uses SHA-256 hashes of inline scripts instead of `'unsafe-inline'` in `script-src`.
+- Sandbox artifact CSP centralized into shared utility with consistent `connect-src 'none'; form-action 'none'` policy.
+- Clipboard copy from sandboxed artifacts is size-limited to prevent flooding.
+- Markdown inline formatting now operates on text segments between structural tokens (code spans, links), preventing corruption of URLs and code content by formatting regexes.
+- Search highlighting uses DOM TreeWalker for structural text node processing instead of regex-based HTML splitting.
+- Artifact HTML processing uses standard DOM `outerHTML` serialization instead of manual attribute escaping.
+- Inlined scripts no longer carry meaningless `async`/`defer` attributes that falsely imply external-script loading semantics.
 - MCP proxy now explicitly excludes `Content-Type` header from inbound request forwarding.
 - Improved CodeQL suppression comments with precise justification of alternative CSRF mechanisms.

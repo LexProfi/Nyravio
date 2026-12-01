@@ -15,6 +15,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { themeStore } from '#lib/theme/store.svelte.ts';
+	import { injectIntoFullHtml, wrapFragmentHtml } from '#lib/artifact/sandbox-html.ts';
 
 	let {
 		content,
@@ -88,50 +89,12 @@
 		const theme = dark ? 'dark' : 'light';
 		const bgColor = dark ? '#1a1a2e' : '#ffffff';
 		const textColor = dark ? '#e0e0e0' : '#1a1a2e';
-
 		const isFullHtml = /^\s*<!doctype\s|^\s*<html[\s>]/i.test(source);
 
-		const closeScript = '<' + '/script>';
-
-		const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'none'; form-action 'none'">`;
-
 		if (isFullHtml) {
-			const themeScript =
-				`<script>` +
-				`document.documentElement.setAttribute('data-theme','${theme}');` +
-				`document.documentElement.style.colorScheme='${theme}';` +
-				`try{window.parent.postMessage({type:'nyravio:rendered'},'*')}catch(e){}` +
-				`window.addEventListener('message',function(e){` +
-				`if(e.data&&e.data.type==='nyravio:theme'){` +
-				`document.documentElement.setAttribute('data-theme',e.data.theme);` +
-				`document.documentElement.style.colorScheme=e.data.theme;}});` +
-				closeScript;
-			return source.replace(/<head([^>]*)>/i, `<head$1>${cspMeta}${themeScript}`);
+			return injectIntoFullHtml(source, theme);
 		}
-
-		return (
-			`<!DOCTYPE html>` +
-			`<html data-theme="${theme}" style="color-scheme:${theme}">` +
-			`<head><meta charset="utf-8">` +
-			`<meta name="viewport" content="width=device-width,initial-scale=1">` +
-			cspMeta +
-			`<style>*,*::before,*::after{box-sizing:border-box}` +
-			`html,body{margin:0;padding:0;min-height:100vh;` +
-			`font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;` +
-			`background:${bgColor};color:${textColor}}</style></head><body>` +
-			source +
-			`<script>` +
-			`try{window.parent.postMessage({type:'nyravio:rendered'},'*')}catch(e){}` +
-			`window.addEventListener('message',function(e){` +
-			`if(e.data&&e.data.type==='nyravio:theme'){` +
-			`document.documentElement.setAttribute('data-theme',e.data.theme);` +
-			`document.documentElement.style.colorScheme=e.data.theme;` +
-			`var bg=e.data.theme==='dark'?'#1a1a2e':'#ffffff';` +
-			`var fg=e.data.theme==='dark'?'#e0e0e0':'#1a1a2e';` +
-			`document.body.style.background=bg;document.body.style.color=fg;}});` +
-			closeScript +
-			`</body></html>`
-		);
+		return wrapFragmentHtml(source, theme, bgColor, textColor);
 	}
 
 	function handleMessage(e: MessageEvent) {
@@ -142,7 +105,9 @@
 			iframeLoaded = true;
 			iframeCrashed = false;
 		} else if (e.data.type === 'nyravio:copy' && typeof e.data.text === 'string') {
-			navigator.clipboard.writeText(e.data.text).catch(() => {});
+			// Limit copy size to prevent clipboard flooding from artifact content
+			const text = e.data.text.slice(0, 1_000_000);
+			navigator.clipboard.writeText(text).catch(() => {});
 		}
 	}
 

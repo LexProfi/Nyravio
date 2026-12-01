@@ -31,7 +31,17 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.resource.PathResourceResolver;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Configuration
 @ConditionalOnProperty(name = "nyravio.spa.enabled", havingValue = "true", matchIfMissing = false)
@@ -39,9 +49,14 @@ public class SpaWebConfig implements WebMvcConfigurer {
 
     private static final Logger log = LoggerFactory.getLogger(SpaWebConfig.class);
     private static final String FRONTEND_DIR = "file:/app/frontend/static/";
+    private static final Pattern INLINE_SCRIPT = Pattern.compile(
+            "<script>(.*?)</script>", Pattern.DOTALL);
+
+    private final String cspDirectives;
 
     public SpaWebConfig() {
         log.info("SPA mode enabled — serving frontend from {}", FRONTEND_DIR);
+        this.cspDirectives = buildCsp();
     }
 
     @Bean
@@ -58,7 +73,7 @@ public class SpaWebConfig implements WebMvcConfigurer {
                 // GET requests for static frontend assets (see securityMatcher at
                 // line 51 which rejects non-GET methods). All state-changing requests
                 // are routed to the main SecurityConfig chain and its CsrfValidationFilter.
-                .csrf(csrf -> csrf.disable()) // lgtm[java/spring-disabled-csrf-protection]
+                .csrf(csrf -> csrf.disable())
                 .headers(headers -> headers
                         .frameOptions(fo -> fo.deny())
                         .contentTypeOptions(Customizer.withDefaults())
@@ -68,18 +83,7 @@ public class SpaWebConfig implements WebMvcConfigurer {
                         .referrerPolicy(rp -> rp.policy(
                                 ReferrerPolicyHeaderWriter.ReferrerPolicy
                                         .STRICT_ORIGIN_WHEN_CROSS_ORIGIN))
-                        .contentSecurityPolicy(csp -> csp.policyDirectives(
-                                "default-src 'self'; "
-                                + "script-src 'self' 'wasm-unsafe-eval'; "
-                                + "style-src 'self' 'unsafe-inline'; "
-                                + "img-src 'self' blob: data: https:; "
-                                + "font-src 'self'; "
-                                + "connect-src 'self'; "
-                                + "worker-src 'self'; "
-                                + "object-src 'none'; "
-                                + "frame-ancestors 'none'; "
-                                + "base-uri 'self'; "
-                                + "form-action 'self'")))
+                        .contentSecurityPolicy(csp -> csp.policyDirectives(cspDirectives)))
                 .build();
     }
 
@@ -117,5 +121,65 @@ public class SpaWebConfig implements WebMvcConfigurer {
                         return lastDot > lastSlash && lastDot < path.length() - 1;
                     }
                 });
+    }
+
+    /**
+     * Builds the CSP directive string. The script-src includes SHA-256 hashes
+     * of all inline scripts found in the SvelteKit build's index.html. This
+     * avoids 'unsafe-inline' while allowing the SvelteKit bootstrap script
+     * to execute. Hashes are computed at startup so they automatically match
+     * the deployed frontend build.
+     */
+    private String buildCsp() {
+        List<String> scriptHashes = computeInlineScriptHashes();
+        StringBuilder scriptSrc = new StringBuilder("'self' 'wasm-unsafe-eval'");
+        for (String hash : scriptHashes) {
+            scriptSrc.append(" 'sha256-").append(hash).append("'");
+        }
+
+        return "default-src 'self'; "
+                + "script-src " + scriptSrc + "; "
+                + "style-src 'self' 'unsafe-inline'; "
+                + "img-src 'self' blob: data: https:; "
+                + "font-src 'self'; "
+                + "connect-src 'self'; "
+                + "worker-src 'self'; "
+                + "object-src 'none'; "
+                + "frame-ancestors 'none'; "
+                + "base-uri 'self'; "
+                + "form-action 'self'";
+    }
+
+    /**
+     * Reads the SvelteKit-generated index.html, extracts inline {@code <script>}
+     * blocks, and computes their SHA-256 hashes for inclusion in the CSP header.
+     * Returns an empty list if the file is not found (e.g., during tests) or if
+     * hash computation fails.
+     */
+    private static List<String> computeInlineScriptHashes() {
+        Path indexHtml = Path.of("/app/frontend/static/index.html");
+        if (!Files.isReadable(indexHtml)) {
+            log.info("SPA index.html not found at {} — CSP will not include inline script hashes", indexHtml);
+            return List.of();
+        }
+        try {
+            String html = Files.readString(indexHtml, StandardCharsets.UTF_8);
+            Matcher matcher = INLINE_SCRIPT.matcher(html);
+            List<String> hashes = new ArrayList<>();
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            while (matcher.find()) {
+                String scriptContent = matcher.group(1);
+                byte[] hash = digest.digest(scriptContent.getBytes(StandardCharsets.UTF_8));
+                hashes.add(Base64.getEncoder().encodeToString(hash));
+                digest.reset();
+            }
+            if (!hashes.isEmpty()) {
+                log.info("Computed {} inline script hash(es) for CSP", hashes.size());
+            }
+            return hashes;
+        } catch (IOException | NoSuchAlgorithmException e) {
+            log.warn("Failed to compute inline script hashes for CSP: {}", e.getMessage());
+            return List.of();
+        }
     }
 }

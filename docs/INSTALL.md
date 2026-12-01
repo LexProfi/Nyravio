@@ -91,6 +91,26 @@ Nyravio uses PostgreSQL 16 with the pgvector extension. The default Docker Compo
 3. Update `.env` with your connection details
 4. Run migrations automatically on first start
 
+### HTTPS and cookie security
+
+Nyravio stores authentication tokens (refresh token, trusted device token) in `HttpOnly`, `Secure`, `SameSite=Lax` cookies. This requires HTTPS in production — browsers reject `Secure` cookies over plain HTTP.
+
+**Production (HTTPS):** No additional configuration needed. The default `secure-cookies: true` works with any standard TLS termination (reverse proxy, load balancer, or direct HTTPS).
+
+**Reverse proxy requirements:** When running behind a reverse proxy (nginx, Caddy, Traefik), ensure:
+- The proxy forwards the `Host` header to the application
+- TLS is terminated at the proxy and clients connect via HTTPS
+- Do **not** rely on `X-Forwarded-Host` for security — the application validates the `Host` header directly
+
+**Local development without HTTPS:** For HTTP-only development environments, set the `NYRAVIO_IDENTITY_SECURE_COOKIES` environment variable to `false`:
+
+```yaml
+# In compose.yaml or .env:
+NYRAVIO_IDENTITY_SECURE_COOKIES=false
+```
+
+This disables the `Secure` flag on auth cookies so browsers accept them over `http://localhost`. Do not use this in production — it allows cookie transmission over unencrypted connections.
+
 ## Upgrade
 
 ### Upgrade from source

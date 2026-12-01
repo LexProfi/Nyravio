@@ -143,21 +143,27 @@ describe('highlightHtmlText', () => {
 	});
 
 	it('HTML-escapes match text to prevent XSS', () => {
+		// DOMParser decodes &lt; to <, so we search for the decoded text.
+		// DOM serialization re-encodes it safely in the output.
 		const input = '<p>&lt;img onerror=alert(1)&gt; test</p>';
-		const { html } = highlightHtmlText(input, '&lt;img', 0, -1);
-		expect(html).toContain('>&amp;lt;img</mark>');
-		expect(html).not.toContain('<img');
+		const { html } = highlightHtmlText(input, '<img', 0, -1);
+		expect(html).toContain('&lt;img</mark>');
+		expect(html).not.toContain('<img onerror');
 	});
 
-	it('skips matches that split HTML entities', () => {
+	it('does not match entity source text in decoded content', () => {
+		// DOMParser decodes &amp; to &. Searching for literal "am" finds
+		// no match because the decoded text is "hello & world".
 		const { html, matchCount } = highlightHtmlText('<p>hello &amp; world</p>', 'am', 0, -1);
 		expect(matchCount).toBe(0);
 		expect(html).toContain('&amp;');
 		expect(html).not.toContain('<mark');
 	});
 
-	it('allows matches that fully contain an entity', () => {
-		const { html, matchCount } = highlightHtmlText('<p>hello &amp; world</p>', '&amp;', 0, -1);
+	it('matches decoded entity characters', () => {
+		// With DOM-based processing, search operates on decoded visible text.
+		// &amp; decodes to &, so searching for "& w" finds it.
+		const { html, matchCount } = highlightHtmlText('<p>hello &amp; world</p>', '& w', 0, -1);
 		expect(matchCount).toBe(1);
 		expect(html).toContain('<mark');
 	});
@@ -189,12 +195,14 @@ describe('countHtmlTextMatches', () => {
 		expect(countHtmlTextMatches('<p>hel<strong>lo</strong></p>', 'hello')).toBe(0);
 	});
 
-	it('skips matches that split HTML entities', () => {
+	it('does not match entity source text in decoded content', () => {
+		// &amp; decodes to &, so "am" does not appear in visible text
 		expect(countHtmlTextMatches('<p>test &amp; foo</p>', 'am')).toBe(0);
 	});
 
-	it('counts matches that fully contain entities', () => {
-		expect(countHtmlTextMatches('<p>test &amp; foo</p>', '&amp;')).toBe(1);
+	it('matches decoded entity characters', () => {
+		// &amp; decodes to &, so searching for "& f" finds it
+		expect(countHtmlTextMatches('<p>test &amp; foo</p>', '& f')).toBe(1);
 	});
 
 	it('matches text across multiple tag segments', () => {
@@ -282,20 +290,31 @@ describe('highlightCode', () => {
 });
 
 describe('XSS safety', () => {
-	it('highlightHtmlText does not inject query content into attributes', () => {
+	it('malicious query string does not break out of mark attributes', () => {
+		// The malicious string must actually appear in the text AND be used as the query
+		// to verify that query content never enters attribute values.
 		const malicious = '" onmouseover="alert(1)';
-		const html = '<p>hello world</p>';
-		const { html: result } = highlightHtmlText(html, 'hello', 0, -1);
-		expect(result).not.toContain(malicious);
+		const html = `<p>prefix ${malicious} suffix</p>`;
+		const { html: result, matchCount } = highlightHtmlText(html, malicious, 0, -1);
+		expect(matchCount).toBe(1);
 		expect(result).toContain('<mark');
-		expect(result).toContain('hello');
+		// The match text is in a text node, safely serialized by innerHTML.
+		// No event handler attribute should appear on the mark element.
+		expect(result).not.toMatch(/<mark[^>]*onmouseover/);
 	});
 
 	it('query string only selects text runs, never enters markup', () => {
 		const html = '<p>test &amp; value</p>';
 		const { html: result } = highlightHtmlText(html, 'test', 0, 0);
-		// The <mark> tag should wrap "test" text, not appear in attributes
 		expect(result).toMatch(/<mark[^>]*>test<\/mark>/);
 		expect(result).not.toContain('class="test"');
+	});
+
+	it('script-like text in content is safely serialized', () => {
+		const html = '<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>';
+		const { html: result } = highlightHtmlText(html, 'alert', 0, -1);
+		expect(result).toContain('<mark');
+		// The serialized output must not contain actual script elements
+		expect(result).not.toMatch(/<script>/);
 	});
 });

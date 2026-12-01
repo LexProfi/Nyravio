@@ -16,6 +16,7 @@
 	import { onDestroy } from 'svelte';
 	import type { ArtifactFile } from '#lib/artifact/types.ts';
 	import { resolveFileReferences } from '#lib/artifact/file-tree-utils.ts';
+	import { injectIntoFullHtmlWithListener, wrapFragmentHtml } from '#lib/artifact/sandbox-html.ts';
 
 	let {
 		entryFile,
@@ -43,50 +44,13 @@
 		const entryDir = lastSlash >= 0 ? entryPath.slice(0, lastSlash) : '';
 
 		// Inline all file references
-		let html = resolveFileReferences(entryFile.content, files, entryDir);
-
-		const closeScript = '<' + '/script>';
-		const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'none'; form-action 'none'">`;
-		const themeScript =
-			`<script>` +
-			`try{window.parent.postMessage({type:'nyravio:rendered'},'*')}catch(e){}` +
-			`window.addEventListener('message',function(e){` +
-			`if(e.data&&e.data.type==='nyravio:theme'){` +
-			`document.documentElement.setAttribute('data-theme',e.data.theme);` +
-			`document.documentElement.style.colorScheme=e.data.theme;` +
-			`var bg=e.data.theme==='dark'?'#1a1a2e':'#ffffff';` +
-			`var fg=e.data.theme==='dark'?'#e0e0e0':'#1a1a2e';` +
-			`document.body.style.background=bg;document.body.style.color=fg;}});` +
-			closeScript;
-
+		const html = resolveFileReferences(entryFile.content, files, entryDir);
 		const isFullHtml = /^\s*<!doctype\s|^\s*<html[\s>]/i.test(html);
 
 		if (isFullHtml) {
-			// Inject CSP + theme script into existing <head>
-			const initScript =
-				`<script>` +
-				`document.documentElement.setAttribute('data-theme','${theme}');` +
-				`document.documentElement.style.colorScheme='${theme}';` +
-				closeScript;
-			html = html.replace(/<head([^>]*)>/i, `<head$1>${cspMeta}${initScript}${themeScript}`);
-			return html;
+			return injectIntoFullHtmlWithListener(html, theme);
 		}
-
-		// Wrap fragment content in full HTML
-		return (
-			`<!DOCTYPE html>` +
-			`<html data-theme="${theme}" style="color-scheme:${theme}">` +
-			`<head><meta charset="utf-8">` +
-			`<meta name="viewport" content="width=device-width,initial-scale=1">` +
-			cspMeta +
-			`<style>*,*::before,*::after{box-sizing:border-box}` +
-			`html,body{margin:0;padding:0;min-height:100vh;` +
-			`font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;` +
-			`background:${bgColor};color:${textColor}}</style></head><body>` +
-			html +
-			themeScript +
-			`</body></html>`
-		);
+		return wrapFragmentHtml(html, theme, bgColor, textColor);
 	});
 
 	function handleMessage(e: MessageEvent) {

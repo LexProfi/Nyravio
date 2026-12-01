@@ -15,7 +15,7 @@
 
 import { api, configureAuth, fetchBlobUrl, getCsrfToken, setCsrfToken } from '../api/client';
 import { HttpError, type LoginResponse, type LoginResult, isMfaChallenge } from '../api/types';
-import { broadcastLogout, onAuthMessage } from './broadcast';
+import { broadcastLogout, broadcastSessionUpdate, onAuthMessage } from './broadcast';
 import { errorStore } from '#lib/errors/store.svelte.ts';
 import { clearAllStores } from '#lib/session/registry.ts';
 
@@ -39,6 +39,7 @@ let avatarBlobUrl: string | null = $state(null);
 let tokenExpiresAt: number = $state(0);
 let initialized: boolean = $state(false);
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+let activeRefreshPromise: Promise<boolean> | null = null;
 let sessionGeneration = 0;
 let sessionController = new AbortController();
 
@@ -80,6 +81,7 @@ function scheduleProactiveRefresh(): void {
 
 function setSession(response: LoginResponse): void {
 	if (user && user.id !== response.userId) {
+		// Different user — abort all in-flight requests pinned to old session.
 		advanceSession();
 	}
 	accessToken = response.accessToken;
@@ -142,12 +144,28 @@ async function verifyMfa(
 }
 
 async function silentRefresh(): Promise<boolean> {
+	// Deduplicate concurrent refresh calls — proactive timer, reactive 401
+	// retry, and multi-tab coordination all share a single in-flight request.
+	if (activeRefreshPromise) return activeRefreshPromise;
+	const promise = doSilentRefresh();
+	activeRefreshPromise = promise;
+	try {
+		return await promise;
+	} finally {
+		if (activeRefreshPromise === promise) {
+			activeRefreshPromise = null;
+		}
+	}
+}
+
+async function doSilentRefresh(): Promise<boolean> {
 	const guard = createSessionGuard();
 	// Refresh token is in an HttpOnly cookie — sent automatically by the browser.
 	try {
 		const response = await api.post<LoginResponse>('/api/auth/refresh', undefined, true);
 		if (!guard.isValid()) return false;
 		setSession(response);
+		broadcastSessionUpdate();
 		return true;
 	} catch (e) {
 		if (!guard.isValid()) return false;
@@ -175,15 +193,35 @@ async function logout(): Promise<void> {
 	const csrf = getCsrfToken();
 	clearSession();
 	broadcastLogout();
+
+	// Mark logout intent in sessionStorage so that if the server call fails,
+	// initialize() on reload won't auto-restore via silentRefresh.
 	try {
-		if (token) {
-			await api.post('/api/auth/logout', undefined, true, {
-				Authorization: `Bearer ${token}`,
-				...(csrf ? { 'X-CSRF-Token': csrf } : {})
-			});
+		if (typeof sessionStorage !== 'undefined') {
+			sessionStorage.setItem('nyravio_logout_intent', '1');
 		}
 	} catch {
-		// best-effort — server may be unreachable
+		// sessionStorage may be unavailable in some contexts
+	}
+
+	try {
+		// Always call the server — even without a Bearer token the cookie-based
+		// logout path on the server will revoke the session via the refresh cookie.
+		await api.post('/api/auth/logout', undefined, true, {
+			...(token ? { Authorization: `Bearer ${token}` } : {}),
+			...(csrf ? { 'X-CSRF-Token': csrf } : {})
+		});
+		// Server confirmed — clear the intent flag.
+		try {
+			if (typeof sessionStorage !== 'undefined') {
+				sessionStorage.removeItem('nyravio_logout_intent');
+			}
+		} catch {
+			// ignore
+		}
+	} catch {
+		// best-effort — server may be unreachable; intent flag stays so
+		// reload won't auto-restore the session.
 	}
 }
 
@@ -201,9 +239,15 @@ async function initialize(): Promise<void> {
 	});
 
 	// Remove legacy localStorage tokens from before the HttpOnly cookie migration.
-	if (typeof localStorage !== 'undefined') {
-		localStorage.removeItem('nyravio_rt');
-		localStorage.removeItem('nyravio_tdt');
+	// Wrapped in try/catch because localStorage operations can throw in
+	// private browsing or storage-restricted contexts.
+	try {
+		if (typeof localStorage !== 'undefined') {
+			localStorage.removeItem('nyravio_rt');
+			localStorage.removeItem('nyravio_tdt');
+		}
+	} catch {
+		// Storage unavailable — legacy tokens remain but are unused.
 	}
 
 	// Coordinate session state across browser tabs via BroadcastChannel.
@@ -216,9 +260,24 @@ async function initialize(): Promise<void> {
 		}
 	});
 
-	// Always attempt silent refresh — the HttpOnly refresh token cookie
-	// is invisible to JS, so we let the server decide if a session exists.
-	await silentRefresh();
+	// Don't auto-restore session if the user explicitly logged out but the
+	// server call failed (sessionStorage flag survives page reload within
+	// the same tab). Clear the flag either way — it's a one-shot gate.
+	let logoutIntended = false;
+	try {
+		if (typeof sessionStorage !== 'undefined') {
+			logoutIntended = sessionStorage.getItem('nyravio_logout_intent') === '1';
+			sessionStorage.removeItem('nyravio_logout_intent');
+		}
+	} catch {
+		// sessionStorage unavailable — treat as no intent
+	}
+
+	if (!logoutIntended) {
+		// Always attempt silent refresh — the HttpOnly refresh token cookie
+		// is invisible to JS, so we let the server decide if a session exists.
+		await silentRefresh();
+	}
 	initialized = true;
 }
 

@@ -289,4 +289,105 @@ class AuthControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.csrfToken").isNotEmpty());
     }
+
+    @Test
+    void refreshRejectsOriginWithDifferentPort() throws Exception {
+        MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"alice@example.com","password":"correctPassword123"}
+                                """))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        Cookie rtCookie = loginResult.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
+
+        // Same host but different port — must be rejected
+        mockMvc.perform(post("/api/auth/refresh")
+                        .cookie(rtCookie)
+                        .header("Origin", "https://localhost:9090")
+                        .header("Host", "localhost:8080"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void cookieBasedLogoutSucceedsWithExpiredAccessToken() throws Exception {
+        MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"alice@example.com","password":"correctPassword123"}
+                                """))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        Cookie rtCookie = loginResult.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
+
+        // Logout without Bearer token — uses cookie-based path.
+        // X-Requested-With: Nyravio is set by default in the test MockMvc setup.
+        mockMvc.perform(post("/api/auth/logout")
+                        .cookie(rtCookie))
+                .andExpect(status().isNoContent());
+
+        // Refresh should now fail — session was revoked.
+        mockMvc.perform(post("/api/auth/refresh")
+                        .cookie(rtCookie))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void cookieBasedLogoutRejectsWithoutXRequestedWith() throws Exception {
+        MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"alice@example.com","password":"correctPassword123"}
+                                """))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        Cookie rtCookie = loginResult.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
+
+        // Build a request without the default X-Requested-With header
+        MockMvc plainMvc = MockMvcBuilders.webAppContextSetup(context)
+                .apply(springSecurity())
+                .build();
+
+        // Cookie-based logout without X-Requested-With should be rejected (CSRF)
+        plainMvc.perform(post("/api/auth/logout")
+                        .cookie(rtCookie))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void cookieBasedLogoutClearsCookiesEvenWithoutRefreshToken() throws Exception {
+        // Logout without any auth — should still succeed and clear cookies
+        MvcResult result = mockMvc.perform(post("/api/auth/logout"))
+                .andExpect(status().isNoContent())
+                .andReturn();
+
+        Cookie rtCookie = result.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
+        assertThat(rtCookie.getMaxAge()).isZero();
+    }
+
+    @Test
+    void cookieBasedLogoutRejectsCrossOrigin() throws Exception {
+        MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"alice@example.com","password":"correctPassword123"}
+                                """))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        Cookie rtCookie = loginResult.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
+
+        mockMvc.perform(post("/api/auth/logout")
+                        .cookie(rtCookie)
+                        .header("Origin", "https://evil.com"))
+                .andExpect(status().isForbidden());
+    }
 }

@@ -505,3 +505,61 @@ describe('math rendering', () => {
 		});
 	});
 });
+
+describe('inline token safety (R3-09)', () => {
+	it('formatting does not corrupt URLs in links', () => {
+		// Mandatory regression case from R3-09: multiple links in sequence.
+		// Note: backtick in a link label creates a code span that takes priority
+		// over the link regex, preventing link recognition — this is expected.
+		const { html } = renderMarkdown('[A](https://a.example) [B](https://b.example) **bold** text');
+		expect(html).toContain('href="https://a.example"');
+		expect(html).toContain('href="https://b.example"');
+		expect(html).toContain('>A</a>');
+		expect(html).toContain('>B</a>');
+		// Bold formatting must not corrupt link URLs
+		expect(html).toContain('<strong>bold</strong>');
+		expect(html).not.toMatch(/href="[^"]*<strong>/);
+	});
+
+	it('bold markers do not match across link tokens', () => {
+		const { html } = renderMarkdown('**before [link](https://url.example) after**');
+		// Bold cannot span across link token boundaries — markers in
+		// separate text segments do not pair up
+		expect(html).toContain('href="https://url.example"');
+		// URL must not contain <strong> or other formatting tags
+		expect(html).not.toMatch(/href="[^"]*<strong>/);
+	});
+
+	it('formatting in code spans is not processed', () => {
+		const { html } = renderMarkdown('text `**not bold**` more');
+		expect(html).toContain('<code>**not bold**</code>');
+		expect(html).not.toMatch(/<code>.*<strong>/);
+	});
+
+	it('code span inside link label takes priority', () => {
+		// Code spans have higher priority than links — a backtick inside a
+		// link label creates a code span that prevents link recognition.
+		const { html } = renderMarkdown('[see `fn()`](https://doc.example)');
+		expect(html).toContain('<code>fn()</code>');
+	});
+
+	it('emphasis and links together preserve URL integrity', () => {
+		const { html } = renderMarkdown('*italic* then [link](https://x.example/path?a=1&b=2)');
+		expect(html).toContain('<em>italic</em>');
+		expect(html).toContain('href="https://x.example/path?a=1&amp;b=2"');
+	});
+
+	it('citation markers do not appear inside code spans', () => {
+		const { html } = renderMarkdown('See `array[1]` for details [2]');
+		// [1] inside code should NOT become a citation
+		expect(html).toContain('<code>array[1]</code>');
+		// [2] outside code SHOULD become a citation
+		expect(html).toContain('data-citation="2"');
+	});
+
+	it('entities in text segments are not corrupted', () => {
+		const { html } = renderMarkdown('A & B **bold** C');
+		expect(html).toContain('A &amp; B');
+		expect(html).toContain('<strong>bold</strong>');
+	});
+});

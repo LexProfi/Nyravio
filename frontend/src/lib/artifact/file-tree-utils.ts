@@ -288,8 +288,10 @@ export function resolveFileReferences(
 		return `data:${mimeType};base64,${btoa(unescape(encodeURIComponent(content)))}`;
 	}
 
-	// Use DOMParser for robust HTML element matching instead of fragile regex
-	// patterns that fail when attribute values contain '>' characters.
+	// DOMParser.parseFromString creates an inert document — no scripts execute
+	// and no network requests are made for referenced resources (img src, script
+	// src, link href, etc.). Safe for processing untrusted artifact HTML before
+	// placing it in a sandboxed iframe.
 	const parser = new DOMParser();
 	const doc = parser.parseFromString(html, 'text/html');
 
@@ -316,8 +318,11 @@ export function resolveFileReferences(
 		link.replaceWith(style);
 	}
 
-	// Inline <script src="..."> → <script> with file content, preserving
-	// attributes like type="module", async, defer that affect execution.
+	// Inline <script src="..."> → <script> with file content.
+	// Copies meaningful attributes (e.g. type="module") but strips async/defer
+	// which are only effective on external scripts — they have no effect on
+	// inline scripts per the HTML spec, and keeping them would falsely imply
+	// the original loading semantics are preserved after inlining.
 	for (const script of Array.from(doc.querySelectorAll('script[src]'))) {
 		const src = script.getAttribute('src');
 		if (!src) continue;
@@ -325,9 +330,8 @@ export function resolveFileReferences(
 		if (!file) continue;
 		const inline = doc.createElement('script');
 		for (const attr of Array.from(script.attributes)) {
-			if (attr.name !== 'src') {
-				inline.setAttribute(attr.name, attr.value);
-			}
+			if (attr.name === 'src' || attr.name === 'async' || attr.name === 'defer') continue;
+			inline.setAttribute(attr.name, attr.value);
 		}
 		inline.textContent = `/* ${src} */\n${file.content}`;
 		script.replaceWith(inline);
@@ -347,25 +351,13 @@ export function resolveFileReferences(
 		img.setAttribute('src', toDataUri(file.content, mime));
 	}
 
-	// Serialize back — DOMParser wraps in <html><head>…<body>…, extract the
-	// inner content of <head> and <body> to reconstruct the original structure.
-	// Preserve attributes on <html>, <head>, and <body> from the original markup.
-	const headHtml = doc.head.innerHTML;
-	const bodyHtml = doc.body.innerHTML;
+	// Serialize using the DOM's own outerHTML, which correctly handles attribute
+	// escaping (including &, ", <, > in values), entity encoding in text nodes,
+	// and special element content (script/style). The doctype is extracted from
+	// the original markup since DOMParser does not preserve it in outerHTML.
 	const doctype = html.match(/^<!doctype[^>]*>/i)?.[0] ?? '';
-
-	function serializeAttrs(el: Element): string {
-		let s = '';
-		for (const attr of Array.from(el.attributes)) {
-			s += ` ${attr.name}="${attr.value.replace(/"/g, '&quot;')}"`;
-		}
-		return s;
-	}
-
-	const htmlOpen = `<html${serializeAttrs(doc.documentElement)}>`;
-	const headOpen = `<head${serializeAttrs(doc.head)}>`;
-	const bodyOpen = `<body${serializeAttrs(doc.body)}>`;
-	return `${doctype}\n${htmlOpen}\n${headOpen}\n${headHtml}\n</head>\n${bodyOpen}\n${bodyHtml}\n</body>\n</html>`;
+	const serialized = doc.documentElement.outerHTML;
+	return doctype ? `${doctype}\n${serialized}` : serialized;
 }
 
 export function getFileIconKind(

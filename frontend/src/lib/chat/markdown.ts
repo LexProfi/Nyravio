@@ -74,29 +74,49 @@ function renderInlineMath(text: string): string {
 	});
 }
 
+/**
+ * Applies inline formatting (bold, italic, strikethrough, citations, math)
+ * to an already HTML-escaped text segment. Must only be called on text
+ * between structural tokens (code spans, links) — never on assembled HTML
+ * that contains tag attributes or code content.
+ */
+function formatTextSegment(raw: string): string {
+	let s = escapeHtml(raw);
+	s = s.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
+	s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+	s = s.replace(/\*(.+?)\*/g, '<em>$1</em>');
+	s = s.replace(/~~(.+?)~~/g, '<del>$1</del>');
+	s = s.replace(/\[(\d{1,2})\](?!\()/g, '<sup class="citation-marker" data-citation="$1">$1</sup>');
+	s = renderInlineMath(s);
+	return s;
+}
+
 function renderInline(text: string): string {
-	// Tokenize code spans and links from RAW text to avoid double-escaping URLs.
-	// Code spans have highest priority; links inside code spans are skipped.
-	const tokens: Array<{ start: number; end: number; html: string }> = [];
+	// Phase 1: Tokenize code spans (highest priority).
+	// Sorted by start position due to left-to-right regex exec order.
+	// This array is immutable after construction — the binary search in
+	// phase 2 relies on the sort invariant holding.
+	const codeTokens: ReadonlyArray<{ start: number; end: number; html: string }> = (() => {
+		const result: Array<{ start: number; end: number; html: string }> = [];
+		const codeRe = /`([^`]+)`/g;
+		let m: RegExpExecArray | null;
+		while ((m = codeRe.exec(text)) !== null) {
+			result.push({
+				start: m.index,
+				end: m.index + m[0].length,
+				html: `<code>${escapeHtml(m[1])}</code>`
+			});
+		}
+		return result;
+	})();
 
-	const codeRe = /`([^`]+)`/g;
-	let m: RegExpExecArray | null;
-	while ((m = codeRe.exec(text)) !== null) {
-		tokens.push({
-			start: m.index,
-			end: m.index + m[0].length,
-			html: `<code>${escapeHtml(m[1])}</code>`
-		});
-	}
-
-	// Code spans are already sorted by start position (regex exec order).
-	// Use binary search for overlap detection instead of linear scan.
-	function overlapsExisting(start: number, end: number): boolean {
+	// Phase 2: Tokenize links, checking overlap against sorted code tokens only.
+	function overlapsCodeToken(start: number, end: number): boolean {
 		let lo = 0;
-		let hi = tokens.length - 1;
+		let hi = codeTokens.length - 1;
 		while (lo <= hi) {
 			const mid = (lo + hi) >>> 1;
-			const t = tokens[mid];
+			const t = codeTokens[mid];
 			if (t.end <= start) {
 				lo = mid + 1;
 			} else if (t.start >= end) {
@@ -108,55 +128,43 @@ function renderInline(text: string): string {
 		return false;
 	}
 
+	const linkTokens: Array<{ start: number; end: number; html: string }> = [];
 	const linkRe = /\[([^\]]+)\]\(([^)]+)\)/g;
+	let m: RegExpExecArray | null;
 	while ((m = linkRe.exec(text)) !== null) {
 		const start = m.index;
 		const end = m.index + m[0].length;
-		if (overlapsExisting(start, end)) continue;
+		if (overlapsCodeToken(start, end)) continue;
 		const url = m[2];
 		if (SAFE_URL_RE.test(url)) {
-			tokens.push({
+			linkTokens.push({
 				start,
 				end,
 				html: `<a href="${escapeAttr(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(m[1])}</a>`
 			});
 		} else {
-			tokens.push({ start, end, html: escapeHtml(m[1]) });
+			linkTokens.push({ start, end, html: escapeHtml(m[1]) });
 		}
 	}
 
-	tokens.sort((a, b) => a.start - b.start);
+	// Phase 3: Merge and sort all tokens by position.
+	const tokens = [...codeTokens, ...linkTokens].sort((a, b) => a.start - b.start);
 
-	// Reassemble: escape only the text segments between tokens
+	// Phase 4: Reassemble — apply inline formatting only to text segments
+	// between tokens. Token HTML (URLs, code content) is never modified by
+	// formatting regexes, preventing corruption of href values and code spans.
 	let result = '';
 	let pos = 0;
 	for (const token of tokens) {
 		if (token.start > pos) {
-			result += escapeHtml(text.slice(pos, token.start));
+			result += formatTextSegment(text.slice(pos, token.start));
 		}
 		result += token.html;
 		pos = token.end;
 	}
 	if (pos < text.length) {
-		result += escapeHtml(text.slice(pos));
+		result += formatTextSegment(text.slice(pos));
 	}
-
-	// Apply formatting on the full reassembled result
-	result = result.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
-
-	result = result.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-
-	result = result.replace(/\*(.+?)\*/g, '<em>$1</em>');
-
-	result = result.replace(/~~(.+?)~~/g, '<del>$1</del>');
-
-	result = result.replace(
-		/\[(\d{1,2})\](?!\()/g,
-		'<sup class="citation-marker" data-citation="$1">$1</sup>'
-	);
-
-	// Inline math — process after other formatting to avoid conflicts with code spans
-	result = renderInlineMath(result);
 
 	return result;
 }
