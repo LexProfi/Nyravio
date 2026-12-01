@@ -1,19 +1,32 @@
 # Dependabot — automated dependency update PRs
 # https://docs.github.com/en/code-security/dependabot/dependabot-version-updates
+#
+# Pre-release freeze: open-pull-requests-limit: 0 pauses scheduled version
+# updates. Dependabot security updates are a separate mechanism and continue
+# creating PRs regardless of this limit.
+#
+# After first stable release: restore limits (e.g., 5–10 per ecosystem).
+# The monthly interval and group structure are already configured for
+# post-release operation.
 
 version: 2
 updates:
   - package-ecosystem: gradle
     directory: /backend
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
     groups:
       spring:
         patterns: ["org.springframework*"]
+      spring-security:
+        applies-to: security-updates
+        patterns: ["org.springframework*"]
       testing:
         patterns: ["org.junit*", "org.assertj*", "org.mockito*", "org.testcontainers*"]
-    open-pull-requests-limit: 10
+      testing-security:
+        applies-to: security-updates
+        patterns: ["org.junit*", "org.assertj*", "org.mockito*", "org.testcontainers*"]
+    open-pull-requests-limit: 0
     labels: [dependencies, java]
     commit-message:
       prefix: "chore(deps)"
@@ -21,18 +34,29 @@ updates:
   - package-ecosystem: npm
     directory: /frontend
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
     groups:
       svelte:
         patterns: ["svelte*", "@sveltejs*"]
+      svelte-security:
+        applies-to: security-updates
+        patterns: ["svelte*", "@sveltejs*"]
       codemirror:
+        patterns: ["@codemirror*"]
+      codemirror-security:
+        applies-to: security-updates
         patterns: ["@codemirror*"]
       tiptap:
         patterns: ["@tiptap*"]
+      tiptap-security:
+        applies-to: security-updates
+        patterns: ["@tiptap*"]
       testing:
         patterns: ["vitest*", "@playwright*", "@testing-library*"]
-    open-pull-requests-limit: 10
+      testing-security:
+        applies-to: security-updates
+        patterns: ["vitest*", "@playwright*", "@testing-library*"]
+    open-pull-requests-limit: 0
     labels: [dependencies, javascript]
     commit-message:
       prefix: "chore(deps)"
@@ -40,9 +64,12 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
+      interval: monthly
+    groups:
+      actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
+    open-pull-requests-limit: 0
     labels: [dependencies, ci]
     commit-message:
       prefix: "chore(ci)"
@@ -51,6 +78,11 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    groups:
+      docker-security:
+        applies-to: security-updates
+        patterns: ["*"]
+    open-pull-requests-limit: 0
     labels: [dependencies, docker]
     commit-message:
       prefix: "chore(docker)"
