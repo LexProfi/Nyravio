@@ -49,8 +49,10 @@ public class SpaWebConfig implements WebMvcConfigurer {
 
     private static final Logger log = LoggerFactory.getLogger(SpaWebConfig.class);
     private static final String FRONTEND_DIR = "file:/app/frontend/static/";
+    // Matches inline scripts with or without attributes (e.g. <script>, <script type="module">).
+    // Excludes scripts with a src attribute — those are external and not hashed.
     private static final Pattern INLINE_SCRIPT = Pattern.compile(
-            "<script>(.*?)</script>", Pattern.DOTALL);
+            "<script(?:\\s+(?!src[=\\s])[^>]*)?>(.+?)</script>", Pattern.DOTALL);
 
     private final String cspDirectives;
 
@@ -70,9 +72,9 @@ public class SpaWebConfig implements WebMvcConfigurer {
                                 && !request.getServletPath().startsWith("/actuator/"))
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
                 // CSRF protection is not applicable — this filter chain only matches
-                // GET requests for static frontend assets (see securityMatcher at
-                // line 51 which rejects non-GET methods). All state-changing requests
-                // are routed to the main SecurityConfig chain and its CsrfValidationFilter.
+                // GET requests for static frontend assets (see securityMatcher above
+                // which requires GET method). State-changing requests are routed to
+                // the main SecurityConfig chain and its CsrfValidationFilter.
                 .csrf(csrf -> csrf.disable())
                 .headers(headers -> headers
                         .frameOptions(fo -> fo.deny())
@@ -144,6 +146,7 @@ public class SpaWebConfig implements WebMvcConfigurer {
                 + "font-src 'self'; "
                 + "connect-src 'self'; "
                 + "worker-src 'self'; "
+                + "frame-src 'self' blob:; "
                 + "object-src 'none'; "
                 + "frame-ancestors 'none'; "
                 + "base-uri 'self'; "
@@ -164,6 +167,20 @@ public class SpaWebConfig implements WebMvcConfigurer {
         }
         try {
             String html = Files.readString(indexHtml, StandardCharsets.UTF_8);
+            return computeScriptHashes(html);
+        } catch (IOException e) {
+            log.warn("Failed to compute inline script hashes for CSP: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    /**
+     * Extracts inline script content from an HTML string and computes
+     * SHA-256 hashes. Scripts with {@code src} attributes are excluded
+     * (external scripts are not hashed). Package-visible for testing.
+     */
+    static List<String> computeScriptHashes(String html) {
+        try {
             Matcher matcher = INLINE_SCRIPT.matcher(html);
             List<String> hashes = new ArrayList<>();
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -177,8 +194,8 @@ public class SpaWebConfig implements WebMvcConfigurer {
                 log.info("Computed {} inline script hash(es) for CSP", hashes.size());
             }
             return hashes;
-        } catch (IOException | NoSuchAlgorithmException e) {
-            log.warn("Failed to compute inline script hashes for CSP: {}", e.getMessage());
+        } catch (NoSuchAlgorithmException e) {
+            log.warn("SHA-256 not available: {}", e.getMessage());
             return List.of();
         }
     }

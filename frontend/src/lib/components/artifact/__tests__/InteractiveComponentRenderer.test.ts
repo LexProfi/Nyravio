@@ -70,28 +70,26 @@ describe('InteractiveComponentRenderer', () => {
 		expect(iframe?.getAttribute('referrerpolicy')).toBe('no-referrer');
 	});
 
-	it('iframe has srcdoc with wrapped content', () => {
+	it('iframe uses blob URL for sandbox isolation', () => {
 		const { container } = render(InteractiveComponentRenderer, {
 			content: TEST_HTML,
 			isStreaming: false
 		});
 		const iframe = container.querySelector('iframe');
-		const srcdoc = iframe?.getAttribute('srcdoc') ?? '';
-		expect(srcdoc).toContain('<!DOCTYPE html>');
-		expect(srcdoc).toContain('Click me');
-		expect(srcdoc).toContain('nyravio:rendered');
+		const src = iframe?.getAttribute('src') ?? '';
+		expect(src).toMatch(/^blob:/);
+		expect(iframe?.getAttribute('srcdoc')).toBeNull();
 	});
 
-	it('preserves full HTML documents without re-wrapping', () => {
+	it('renders blob URL for full HTML documents too', () => {
 		const { container } = render(InteractiveComponentRenderer, {
 			content: FULL_HTML,
 			isStreaming: false
 		});
 		const iframe = container.querySelector('iframe');
-		const srcdoc = iframe?.getAttribute('srcdoc') ?? '';
-		expect(srcdoc).toContain('<title>Test</title>');
-		expect(srcdoc).toContain('nyravio:rendered');
-		expect(srcdoc).not.toContain('<!DOCTYPE html>\n<html');
+		const src = iframe?.getAttribute('src') ?? '';
+		expect(src).toMatch(/^blob:/);
+		expect(iframe?.getAttribute('srcdoc')).toBeNull();
 	});
 
 	it('shows source during streaming', () => {

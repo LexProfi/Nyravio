@@ -39,6 +39,24 @@
 	let iframeCrashed = $state(false);
 	let crashMessage = $state<string | null>(null);
 
+	// Blob URL for sandbox isolation — blob documents have their own CSP context,
+	// unlike srcdoc which inherits the parent page's CSP (blocking inline scripts
+	// under a strict script-src). The meta CSP inside the blob serves as the
+	// sandbox's security policy (connect-src 'none'; form-action 'none').
+	let blobUrl = $state<string | null>(null);
+
+	$effect(() => {
+		const html = sandboxDoc;
+		if (!html) {
+			blobUrl = null;
+			return;
+		}
+		const blob = new Blob([html], { type: 'text/html' });
+		const url = URL.createObjectURL(blob);
+		blobUrl = url;
+		return () => URL.revokeObjectURL(url);
+	});
+
 	const hasContent = $derived(content.trim().length > 0);
 	const canPreview = $derived(hasContent && !isStreaming);
 	const isDark = $derived(themeStore.resolved === 'dark');
@@ -97,6 +115,13 @@
 		return wrapFragmentHtml(source, theme, bgColor, textColor);
 	}
 
+	// Pending copy text from sandbox — stored until the user performs an
+	// explicit action (click) to write it to the clipboard. Auto-writing
+	// to clipboard from sandboxed content is a security concern because
+	// the user may not expect arbitrary text from artifacts to overwrite
+	// their clipboard.
+	let pendingCopyText = $state<string | null>(null);
+
 	function handleMessage(e: MessageEvent) {
 		if (!sandboxFrame || e.source !== sandboxFrame.contentWindow) return;
 		if (!e.data || typeof e.data !== 'object') return;
@@ -105,10 +130,20 @@
 			iframeLoaded = true;
 			iframeCrashed = false;
 		} else if (e.data.type === 'nyravio:copy' && typeof e.data.text === 'string') {
-			// Limit copy size to prevent clipboard flooding from artifact content
-			const text = e.data.text.slice(0, 1_000_000);
-			navigator.clipboard.writeText(text).catch(() => {});
+			// Store for user-initiated clipboard write — limit size to prevent flooding.
+			pendingCopyText = e.data.text.slice(0, 1_000_000);
 		}
+	}
+
+	function confirmCopy() {
+		if (pendingCopyText) {
+			navigator.clipboard.writeText(pendingCopyText).catch(() => {});
+			pendingCopyText = null;
+		}
+	}
+
+	function dismissCopy() {
+		pendingCopyText = null;
 	}
 
 	$effect(() => {
@@ -309,6 +344,14 @@
 		</div>
 	</div>
 
+	{#if pendingCopyText}
+		<div class="copy-banner" role="alert">
+			<span class="copy-banner-text">Component wants to copy to clipboard</span>
+			<button type="button" class="copy-banner-btn confirm" onclick={confirmCopy}>Allow</button>
+			<button type="button" class="copy-banner-btn dismiss" onclick={dismissCopy}>Dismiss</button>
+		</div>
+	{/if}
+
 	{#if isEditing}
 		<div class="edit-split-view">
 			<div class="edit-panel">
@@ -334,15 +377,17 @@
 							<div class="shimmer-block" aria-label="Loading component..."></div>
 						</div>
 					{/if}
-					<iframe
-						bind:this={sandboxFrame}
-						class="sandbox-frame"
-						class:loaded={iframeLoaded}
-						srcdoc={sandboxDoc}
-						sandbox="allow-scripts"
-						title="Interactive component preview"
-						referrerpolicy="no-referrer"
-					></iframe>
+					{#if blobUrl}
+						<iframe
+							bind:this={sandboxFrame}
+							class="sandbox-frame"
+							class:loaded={iframeLoaded}
+							src={blobUrl}
+							sandbox="allow-scripts"
+							title="Interactive component preview"
+							referrerpolicy="no-referrer"
+						></iframe>
+					{/if}
 				</div>
 			</div>
 		</div>
@@ -391,15 +436,17 @@
 					<div class="shimmer-block" aria-label="Loading component..."></div>
 				</div>
 			{/if}
-			<iframe
-				bind:this={sandboxFrame}
-				class="sandbox-frame"
-				class:loaded={iframeLoaded}
-				srcdoc={sandboxDoc}
-				sandbox="allow-scripts"
-				title="Interactive component preview"
-				referrerpolicy="no-referrer"
-			></iframe>
+			{#if blobUrl}
+				<iframe
+					bind:this={sandboxFrame}
+					class="sandbox-frame"
+					class:loaded={iframeLoaded}
+					src={blobUrl}
+					sandbox="allow-scripts"
+					title="Interactive component preview"
+					referrerpolicy="no-referrer"
+				></iframe>
+			{/if}
 		</div>
 	{:else}
 		<div class="empty-container">
@@ -601,6 +648,45 @@
 
 	.empty-container p {
 		margin: 0;
+	}
+
+	.copy-banner {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-1) var(--space-3);
+		background: var(--color-feedback-info-bg);
+		color: var(--color-feedback-info-fg);
+		font-size: var(--font-size-xs);
+		border-bottom: 1px solid var(--color-border-subtle);
+		flex-shrink: 0;
+	}
+
+	.copy-banner-text {
+		flex: 1;
+	}
+
+	.copy-banner-btn {
+		padding: var(--space-1) var(--space-2);
+		border: none;
+		border-radius: var(--radius-sm);
+		font-size: var(--font-size-xs);
+		font-family: var(--font-sans);
+		cursor: pointer;
+	}
+
+	.copy-banner-btn.confirm {
+		background: var(--color-accent-base);
+		color: var(--color-accent-on-accent);
+	}
+
+	.copy-banner-btn.dismiss {
+		background: transparent;
+		color: var(--color-text-secondary);
+	}
+
+	.copy-banner-btn:hover {
+		opacity: 0.85;
 	}
 
 	.streaming-cursor {

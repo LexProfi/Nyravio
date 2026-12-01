@@ -165,4 +165,44 @@ class OriginValidationServiceTest {
         request.setScheme("https");
         assertThat(service.isValidOrigin(request)).isTrue();
     }
+
+    @Test
+    void rejectsSameHostExplicitPortDifferentScheme() {
+        // http://host:443 is NOT the same origin as https://host:443 —
+        // scheme must be compared directly, not just via default port inference.
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Host", "app.example.com:443");
+        request.addHeader("Origin", "http://app.example.com:443");
+        request.setScheme("https");
+        assertThat(service.isValidOrigin(request)).isFalse();
+    }
+
+    @Test
+    void handlesIPv6WithoutPort() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Host", "[::1]");
+        request.addHeader("Origin", "http://[::1]");
+        request.setScheme("http");
+        assertThat(service.isValidOrigin(request)).isTrue();
+    }
+
+    @Test
+    void matchesExplicitDefaultPort() {
+        // https://host:443 should match https://host (both effective port 443).
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Host", "app.example.com");
+        request.addHeader("Origin", "https://app.example.com:443");
+        request.setScheme("https");
+        assertThat(service.isValidOrigin(request)).isTrue();
+    }
+
+    @Test
+    void rejectsNullOriginHeader() {
+        // Some browsers send "Origin: null" for privacy/redirects — treat as mismatch.
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Host", "app.example.com");
+        request.addHeader("Origin", "null");
+        request.setScheme("https");
+        assertThat(service.isValidOrigin(request)).isFalse();
+    }
 }

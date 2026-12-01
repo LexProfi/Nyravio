@@ -288,10 +288,14 @@ export function resolveFileReferences(
 		return `data:${mimeType};base64,${btoa(unescape(encodeURIComponent(content)))}`;
 	}
 
-	// DOMParser.parseFromString creates an inert document — no scripts execute
-	// and no network requests are made for referenced resources (img src, script
-	// src, link href, etc.). Safe for processing untrusted artifact HTML before
-	// placing it in a sandboxed iframe.
+	// DOMParser.parseFromString('text/html') creates an inert document:
+	// - Scripts are NOT executed (per WHATWG parsing spec).
+	// - Inline event handlers (onclick, onerror) are NOT attached.
+	// - Resource loading (img src, link href, etc.) does NOT occur in
+	//   standards-compliant browsers. Note: some older WebKit versions
+	//   may preload resources; this is a browser bug, not spec behavior.
+	// - The resulting DOM is suitable for read/modify/serialize workflows
+	//   on untrusted content before placing it in a sandboxed iframe.
 	const parser = new DOMParser();
 	const doc = parser.parseFromString(html, 'text/html');
 

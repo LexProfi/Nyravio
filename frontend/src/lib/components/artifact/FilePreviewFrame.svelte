@@ -33,6 +33,22 @@
 	let iframeCrashed = $state(false);
 	let crashTimer: ReturnType<typeof setTimeout> | null = null;
 
+	// Blob URL for sandbox isolation — blob documents have their own CSP context,
+	// unlike srcdoc which inherits the parent page's CSP.
+	let blobUrl = $state<string | null>(null);
+
+	$effect(() => {
+		const html = sandboxDoc;
+		if (!html) {
+			blobUrl = null;
+			return;
+		}
+		const blob = new Blob([html], { type: 'text/html' });
+		const url = URL.createObjectURL(blob);
+		blobUrl = url;
+		return () => URL.revokeObjectURL(url);
+	});
+
 	const sandboxDoc = $derived.by(() => {
 		const theme = dark ? 'dark' : 'light';
 		const bgColor = dark ? '#1a1a2e' : '#ffffff';
@@ -136,15 +152,17 @@
 			<p class="crash-text">Preview failed to load. Try switching back to code view.</p>
 		</div>
 	{:else}
-		<iframe
-			bind:this={previewFrame}
-			class="preview-iframe"
-			srcdoc={sandboxDoc}
-			sandbox="allow-scripts"
-			referrerpolicy="no-referrer"
-			title="Web project preview"
-			style:visibility={iframeLoaded ? 'visible' : 'hidden'}
-		></iframe>
+		{#if blobUrl}
+			<iframe
+				bind:this={previewFrame}
+				class="preview-iframe"
+				src={blobUrl}
+				sandbox="allow-scripts"
+				referrerpolicy="no-referrer"
+				title="Web project preview"
+				style:visibility={iframeLoaded ? 'visible' : 'hidden'}
+			></iframe>
+		{/if}
 	{/if}
 </div>
 

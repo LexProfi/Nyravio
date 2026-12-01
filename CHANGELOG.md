@@ -83,3 +83,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 - Inlined scripts no longer carry meaningless `async`/`defer` attributes that falsely imply external-script loading semantics.
 - MCP proxy now explicitly excludes `Content-Type` header from inbound request forwarding.
 - Improved CodeQL suppression comments with precise justification of alternative CSRF mechanisms.
+- Origin validation now compares scheme, host, and effective port using `URI.create()` for robust parsing, rejecting cross-scheme attacks (e.g., `http` vs `https` on the same host).
+- Artifact sandbox iframes migrated from `srcdoc` to blob URLs — blob documents have their own CSP context independent of the parent page, preventing CSP inheritance conflicts.
+- SPA CSP now includes `frame-src 'self' blob:` to support blob-URL sandbox isolation.
+- SPA inline script hash regex hardened to correctly exclude external scripts with `src` attribute regardless of attribute ordering.
+- Logout intent persisted in localStorage (cross-tab visible) with retry on next initialize, preventing session restore after partial logout.
+- Cross-tab refresh serialized via Web Locks API (`navigator.locks`) to prevent concurrent token rotation.
+- Markdown inline formatting state machine now tracks bold/italic/strikethrough across structural token boundaries, correctly formatting `**bold [link](url) text**` while preserving URL and code span integrity.

@@ -64,37 +64,31 @@ public class OriginValidationService {
 
         try {
             URI originUri = URI.create(originOrReferer);
-            String originHost = originUri.getHost();
-            if (originHost == null) {
-                return false;
-            }
             String originScheme = originUri.getScheme();
-            int originPort = effectivePort(originScheme, originUri.getPort());
-
-            // Parse Host header — it may contain host:port.
-            String requestHost;
-            int requestPort;
-            String stripped = stripBrackets(hostHeader);
-            int colonPos = portSeparatorIndex(stripped);
-            if (colonPos >= 0) {
-                requestHost = stripped.substring(0, colonPos);
-                requestPort = parsePort(stripped.substring(colonPos + 1));
-            } else {
-                requestHost = stripped;
-                // Without a port in the Host header, infer from the request scheme.
-                requestPort = effectivePort(request.getScheme(), -1);
-            }
-
-            // Normalize IPv6 — URI.getHost() strips brackets, but Host header
-            // parsing above may leave them.
-            requestHost = stripBrackets(requestHost);
-            originHost = stripBrackets(originHost);
-
-            if (!originHost.equalsIgnoreCase(requestHost)) {
+            String originHost = originUri.getHost();
+            if (originScheme == null || originHost == null) {
                 return false;
             }
 
-            return originPort == requestPort;
+            // Construct a synthetic URI from the Host header to delegate bracket
+            // stripping, port parsing and IPv6 normalization to java.net.URI
+            // instead of manual string splitting.
+            String requestScheme = request.getScheme();
+            URI hostUri = URI.create(requestScheme + "://" + hostHeader);
+            String requestHost = hostUri.getHost();
+            if (requestHost == null) {
+                return false;
+            }
+
+            int originPort = effectivePort(originScheme, originUri.getPort());
+            int requestPort = effectivePort(requestScheme, hostUri.getPort());
+
+            // Compare full normalized origin: scheme + host + effective port.
+            // Scheme MUST be compared directly — without it, http://host:443 and
+            // https://host:443 would wrongly be treated as the same origin.
+            return originScheme.equalsIgnoreCase(requestScheme)
+                    && originHost.equalsIgnoreCase(requestHost)
+                    && originPort == requestPort;
         } catch (Exception e) {
             return false;
         }
@@ -109,33 +103,5 @@ public class OriginValidationService {
         if ("https".equalsIgnoreCase(scheme)) return 443;
         if ("http".equalsIgnoreCase(scheme)) return 80;
         return -1;
-    }
-
-    private static String stripBrackets(String host) {
-        if (host.startsWith("[") && host.endsWith("]")) {
-            return host.substring(1, host.length() - 1);
-        }
-        return host;
-    }
-
-    /**
-     * Find the colon that separates host from port in a Host header value.
-     * For IPv6 literals like {@code [::1]:8080}, the port separator is the
-     * colon AFTER the closing bracket.
-     */
-    private static int portSeparatorIndex(String hostHeader) {
-        // If the value contains a bracket (IPv6), only look after the last bracket.
-        int bracketEnd = hostHeader.lastIndexOf(']');
-        int searchFrom = bracketEnd >= 0 ? bracketEnd : 0;
-        int colon = hostHeader.indexOf(':', searchFrom);
-        return colon;
-    }
-
-    private static int parsePort(String portStr) {
-        try {
-            return Integer.parseInt(portStr.trim());
-        } catch (NumberFormatException e) {
-            return -1;
-        }
     }
 }

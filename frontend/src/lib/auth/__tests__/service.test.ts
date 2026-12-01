@@ -65,8 +65,8 @@ describe('authService', () => {
 		vi.unstubAllGlobals();
 		// Clear any logout intent flag left by tests that exercise failed logout
 		try {
-			if (typeof sessionStorage !== 'undefined') {
-				sessionStorage.removeItem('nyravio_logout_intent');
+			if (typeof localStorage !== 'undefined') {
+				localStorage.removeItem('nyravio_logout_intent');
 			}
 		} catch {
 			// ignore
@@ -522,15 +522,15 @@ describe('authService', () => {
 		expect(headers['Authorization']).toBeUndefined();
 	});
 
-	it('logout sets sessionStorage intent flag on server failure', async () => {
-		const sessionStore: Record<string, string> = {};
-		vi.stubGlobal('sessionStorage', {
-			getItem: vi.fn((key: string) => sessionStore[key] ?? null),
+	it('logout sets localStorage intent flag on server failure', async () => {
+		const store: Record<string, string> = {};
+		vi.stubGlobal('localStorage', {
+			getItem: vi.fn((key: string) => store[key] ?? null),
 			setItem: vi.fn((key: string, val: string) => {
-				sessionStore[key] = val;
+				store[key] = val;
 			}),
 			removeItem: vi.fn((key: string) => {
-				delete sessionStore[key];
+				delete store[key];
 			})
 		});
 
@@ -549,18 +549,18 @@ describe('authService', () => {
 		await authService.logout();
 
 		// Intent flag should remain because server call failed
-		expect(sessionStore['nyravio_logout_intent']).toBe('1');
+		expect(store['nyravio_logout_intent']).toBe('1');
 	});
 
-	it('logout clears sessionStorage intent flag on server success', async () => {
-		const sessionStore: Record<string, string> = {};
-		vi.stubGlobal('sessionStorage', {
-			getItem: vi.fn((key: string) => sessionStore[key] ?? null),
+	it('logout clears localStorage intent flag on server success', async () => {
+		const store: Record<string, string> = {};
+		vi.stubGlobal('localStorage', {
+			getItem: vi.fn((key: string) => store[key] ?? null),
 			setItem: vi.fn((key: string, val: string) => {
-				sessionStore[key] = val;
+				store[key] = val;
 			}),
 			removeItem: vi.fn((key: string) => {
-				delete sessionStore[key];
+				delete store[key];
 			})
 		});
 
@@ -583,26 +583,41 @@ describe('authService', () => {
 		await authService.logout();
 
 		// Intent flag should be cleared because server confirmed
-		expect(sessionStore['nyravio_logout_intent']).toBeUndefined();
+		expect(store['nyravio_logout_intent']).toBeUndefined();
 	});
 
-	it('initialize skips silent refresh when logout intent flag is set', async () => {
-		vi.stubGlobal('sessionStorage', {
-			getItem: vi.fn((key: string) => (key === 'nyravio_logout_intent' ? '1' : null)),
-			setItem: vi.fn(),
-			removeItem: vi.fn()
+	it('initialize retries server logout when intent flag is set', async () => {
+		const store: Record<string, string> = { nyravio_logout_intent: '1' };
+		vi.stubGlobal('localStorage', {
+			getItem: vi.fn((key: string) => store[key] ?? null),
+			setItem: vi.fn((key: string, val: string) => {
+				store[key] = val;
+			}),
+			removeItem: vi.fn((key: string) => {
+				delete store[key];
+			})
 		});
 
-		// No fetch mock for refresh — it should NOT be called
+		// Initialize should attempt server logout (retry), not silent refresh
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: true,
+			status: 204,
+			statusText: 'No Content',
+			json: () => Promise.resolve({})
+		} as Response);
+
 		const { authService } = await import('../service.svelte');
 		await authService.initialize();
 
-		// No fetch calls for refresh
-		expect(fetch).not.toHaveBeenCalled();
+		// Should have called server logout, not refresh
+		const logoutCall = vi
+			.mocked(fetch)
+			.mock.calls.find((c) => typeof c[0] === 'string' && c[0].includes('/api/auth/logout'));
+		expect(logoutCall).toBeDefined();
 		expect(authService.isAuthenticated).toBe(false);
 		expect(authService.isInitialized).toBe(true);
-		// Flag should be cleared
-		expect(sessionStorage.removeItem).toHaveBeenCalledWith('nyravio_logout_intent');
+		// Intent flag should be cleared after retry
+		expect(store['nyravio_logout_intent']).toBeUndefined();
 	});
 
 	it('concurrent silentRefresh calls are deduplicated', async () => {

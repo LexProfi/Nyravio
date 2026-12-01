@@ -521,12 +521,14 @@ describe('inline token safety (R3-09)', () => {
 		expect(html).not.toMatch(/href="[^"]*<strong>/);
 	});
 
-	it('bold markers do not match across link tokens', () => {
+	it('bold spans across link tokens (R4-10)', () => {
 		const { html } = renderMarkdown('**before [link](https://url.example) after**');
-		// Bold cannot span across link token boundaries — markers in
-		// separate text segments do not pair up
+		// Bold wraps around the link — <a> is nested inside <strong>
 		expect(html).toContain('href="https://url.example"');
-		// URL must not contain <strong> or other formatting tags
+		expect(html).toContain('<strong>');
+		expect(html).toMatch(/<strong>before /);
+		expect(html).toMatch(/ after<\/strong>/);
+		// URL must not contain formatting tags
 		expect(html).not.toMatch(/href="[^"]*<strong>/);
 	});
 
@@ -561,5 +563,26 @@ describe('inline token safety (R3-09)', () => {
 		const { html } = renderMarkdown('A & B **bold** C');
 		expect(html).toContain('A &amp; B');
 		expect(html).toContain('<strong>bold</strong>');
+	});
+
+	it('italic spans across link tokens (R4-10)', () => {
+		const { html } = renderMarkdown('*italic [link](https://x.example) text*');
+		expect(html).toContain('<em>italic ');
+		expect(html).toContain('href="https://x.example"');
+		expect(html).toMatch(/ text<\/em>/);
+	});
+
+	it('strikethrough spans across link tokens (R4-10)', () => {
+		const { html } = renderMarkdown('~~deleted [link](https://x.example) text~~');
+		expect(html).toContain('<del>deleted ');
+		expect(html).toContain('href="https://x.example"');
+		expect(html).toMatch(/ text<\/del>/);
+	});
+
+	it('bold-italic spans across link tokens (R4-10)', () => {
+		const { html } = renderMarkdown('***bold-italic [link](https://x.example) text***');
+		expect(html).toContain('<strong><em>bold-italic ');
+		expect(html).toContain('href="https://x.example"');
+		expect(html).toMatch(/ text<\/em><\/strong>/);
 	});
 });

@@ -75,17 +75,12 @@ function renderInlineMath(text: string): string {
 }
 
 /**
- * Applies inline formatting (bold, italic, strikethrough, citations, math)
- * to an already HTML-escaped text segment. Must only be called on text
- * between structural tokens (code spans, links) — never on assembled HTML
- * that contains tag attributes or code content.
+ * Escapes HTML and applies citations and inline math to a plain text
+ * chunk (text between formatting markers). Never receives raw markdown
+ * markers or structural token HTML.
  */
-function formatTextSegment(raw: string): string {
+function formatPlainText(raw: string): string {
 	let s = escapeHtml(raw);
-	s = s.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
-	s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-	s = s.replace(/\*(.+?)\*/g, '<em>$1</em>');
-	s = s.replace(/~~(.+?)~~/g, '<del>$1</del>');
 	s = s.replace(/\[(\d{1,2})\](?!\()/g, '<sup class="citation-marker" data-citation="$1">$1</sup>');
 	s = renderInlineMath(s);
 	return s;
@@ -150,21 +145,95 @@ function renderInline(text: string): string {
 	// Phase 3: Merge and sort all tokens by position.
 	const tokens = [...codeTokens, ...linkTokens].sort((a, b) => a.start - b.start);
 
-	// Phase 4: Reassemble — apply inline formatting only to text segments
-	// between tokens. Token HTML (URLs, code content) is never modified by
-	// formatting regexes, preventing corruption of href values and code spans.
+	// Phase 4: Reassemble with spanning format tracking.
+	// Format markers (***,**,*,~~) toggle state flags that carry across
+	// token boundaries, allowing bold/italic/strikethrough to wrap around
+	// structural tokens like links. Token HTML (URLs, code content) is
+	// never modified — only wrapped by surrounding format tags.
+	let bold = false;
+	let italic = false;
+	let del = false;
+
+	function processTextSegment(raw: string): string {
+		let out = '';
+		const markerRe = /(\*\*\*|\*\*|\*|~~)/g;
+		let lastIdx = 0;
+		let match: RegExpExecArray | null;
+
+		while ((match = markerRe.exec(raw)) !== null) {
+			if (match.index > lastIdx) {
+				out += formatPlainText(raw.slice(lastIdx, match.index));
+			}
+
+			const marker = match[1];
+			if (marker === '***') {
+				if (bold || italic) {
+					if (italic) {
+						out += '</em>';
+						italic = false;
+					}
+					if (bold) {
+						out += '</strong>';
+						bold = false;
+					}
+				} else {
+					out += '<strong><em>';
+					bold = true;
+					italic = true;
+				}
+			} else if (marker === '**') {
+				if (bold) {
+					out += '</strong>';
+					bold = false;
+				} else {
+					out += '<strong>';
+					bold = true;
+				}
+			} else if (marker === '*') {
+				if (italic) {
+					out += '</em>';
+					italic = false;
+				} else {
+					out += '<em>';
+					italic = true;
+				}
+			} else if (marker === '~~') {
+				if (del) {
+					out += '</del>';
+					del = false;
+				} else {
+					out += '<del>';
+					del = true;
+				}
+			}
+
+			lastIdx = match.index + marker.length;
+		}
+
+		if (lastIdx < raw.length) {
+			out += formatPlainText(raw.slice(lastIdx));
+		}
+
+		return out;
+	}
+
 	let result = '';
 	let pos = 0;
 	for (const token of tokens) {
 		if (token.start > pos) {
-			result += formatTextSegment(text.slice(pos, token.start));
+			result += processTextSegment(text.slice(pos, token.start));
 		}
 		result += token.html;
 		pos = token.end;
 	}
 	if (pos < text.length) {
-		result += formatTextSegment(text.slice(pos));
+		result += processTextSegment(text.slice(pos));
 	}
+
+	// Close any formatting left open at end of line
+	if (italic) result += '</em>';
+	if (bold) result += '</strong>';
+	if (del) result += '</del>';
 
 	return result;
 }

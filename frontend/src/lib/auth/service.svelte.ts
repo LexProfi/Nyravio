@@ -80,6 +80,9 @@ function scheduleProactiveRefresh(): void {
 }
 
 function setSession(response: LoginResponse): void {
+	// Clear any stale logout intent from a previous failed logout —
+	// a successful session establishment supersedes it.
+	setLogoutIntent(false);
 	if (user && user.id !== response.userId) {
 		// Different user — abort all in-flight requests pinned to old session.
 		advanceSession();
@@ -159,6 +162,17 @@ async function silentRefresh(): Promise<boolean> {
 }
 
 async function doSilentRefresh(): Promise<boolean> {
+	// Use Web Locks API for cross-tab mutual exclusion on refresh.
+	// Only one tab at a time performs the server call; other tabs queue
+	// behind the lock. BroadcastChannel handles state notifications.
+	if (typeof navigator !== 'undefined' && navigator.locks) {
+		return navigator.locks.request('nyravio-refresh', () => performRefresh());
+	}
+	// Fallback for environments without Web Locks API (SSR, older browsers).
+	return performRefresh();
+}
+
+async function performRefresh(): Promise<boolean> {
 	const guard = createSessionGuard();
 	// Refresh token is in an HttpOnly cookie — sent automatically by the browser.
 	try {
@@ -194,16 +208,44 @@ async function logout(): Promise<void> {
 	clearSession();
 	broadcastLogout();
 
-	// Mark logout intent in sessionStorage so that if the server call fails,
-	// initialize() on reload won't auto-restore via silentRefresh.
+	// Mark logout intent in localStorage — persists across tabs and page
+	// reloads until the server confirms revocation or a new login succeeds.
+	// This replaces sessionStorage (which was per-tab only).
+	setLogoutIntent(true);
+
+	const success = await attemptServerLogout(token, csrf);
+	if (success) {
+		setLogoutIntent(false);
+	}
+	// If failed, the intent flag stays so initialize() will retry.
+}
+
+function setLogoutIntent(value: boolean): void {
 	try {
-		if (typeof sessionStorage !== 'undefined') {
-			sessionStorage.setItem('nyravio_logout_intent', '1');
+		if (typeof localStorage !== 'undefined') {
+			if (value) {
+				localStorage.setItem('nyravio_logout_intent', '1');
+			} else {
+				localStorage.removeItem('nyravio_logout_intent');
+			}
 		}
 	} catch {
-		// sessionStorage may be unavailable in some contexts
+		// Storage unavailable in some contexts (private browsing, etc.)
 	}
+}
 
+function hasLogoutIntent(): boolean {
+	try {
+		if (typeof localStorage !== 'undefined') {
+			return localStorage.getItem('nyravio_logout_intent') === '1';
+		}
+	} catch {
+		// Storage unavailable
+	}
+	return false;
+}
+
+async function attemptServerLogout(token: string | null, csrf: string | null): Promise<boolean> {
 	try {
 		// Always call the server — even without a Bearer token the cookie-based
 		// logout path on the server will revoke the session via the refresh cookie.
@@ -211,17 +253,10 @@ async function logout(): Promise<void> {
 			...(token ? { Authorization: `Bearer ${token}` } : {}),
 			...(csrf ? { 'X-CSRF-Token': csrf } : {})
 		});
-		// Server confirmed — clear the intent flag.
-		try {
-			if (typeof sessionStorage !== 'undefined') {
-				sessionStorage.removeItem('nyravio_logout_intent');
-			}
-		} catch {
-			// ignore
-		}
+		return true;
 	} catch {
-		// best-effort — server may be unreachable; intent flag stays so
-		// reload won't auto-restore the session.
+		// Server unreachable — intent flag stays for retry on next initialize.
+		return false;
 	}
 }
 
@@ -238,9 +273,13 @@ async function initialize(): Promise<void> {
 		getSessionSignal
 	});
 
-	// Remove legacy localStorage tokens from before the HttpOnly cookie migration.
-	// Wrapped in try/catch because localStorage operations can throw in
-	// private browsing or storage-restricted contexts.
+	// Remove legacy localStorage tokens from the pre-cookie migration era.
+	// Before the HttpOnly cookie migration, refresh tokens (nyravio_rt) and
+	// trusted device tokens (nyravio_tdt) were stored in localStorage. These
+	// keys are no longer read by any code path — this cleanup prevents stale
+	// secrets from lingering in browser storage. The removal runs on every
+	// initialize() call; once all deployed clients have run at least one
+	// session post-migration, this block can be removed.
 	try {
 		if (typeof localStorage !== 'undefined') {
 			localStorage.removeItem('nyravio_rt');
@@ -260,20 +299,25 @@ async function initialize(): Promise<void> {
 		}
 	});
 
-	// Don't auto-restore session if the user explicitly logged out but the
-	// server call failed (sessionStorage flag survives page reload within
-	// the same tab). Clear the flag either way — it's a one-shot gate.
-	let logoutIntended = false;
-	try {
-		if (typeof sessionStorage !== 'undefined') {
-			logoutIntended = sessionStorage.getItem('nyravio_logout_intent') === '1';
-			sessionStorage.removeItem('nyravio_logout_intent');
-		}
-	} catch {
-		// sessionStorage unavailable — treat as no intent
+	// Cross-tab coordination via storage event — when another tab sets the
+	// logout intent flag, this tab clears its session immediately.
+	if (typeof window !== 'undefined') {
+		window.addEventListener('storage', (e) => {
+			if (e.key === 'nyravio_logout_intent' && e.newValue === '1') {
+				clearSession();
+				const returnUrl = window.location.pathname + window.location.search;
+				errorStore.setSessionExpired(returnUrl);
+			}
+		});
 	}
 
-	if (!logoutIntended) {
+	if (hasLogoutIntent()) {
+		// A previous logout failed to reach the server — retry the server-side
+		// revocation (the refresh cookie is still present), then clear the flag.
+		await attemptServerLogout(null, null);
+		setLogoutIntent(false);
+		// Don't attempt silent refresh — user intended to log out.
+	} else {
 		// Always attempt silent refresh — the HttpOnly refresh token cookie
 		// is invisible to JS, so we let the server decide if a session exists.
 		await silentRefresh();

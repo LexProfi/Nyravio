@@ -38,6 +38,17 @@ import org.springframework.web.filter.OncePerRequestFilter;
  *
  * <p>Unauthenticated endpoints and safe HTTP methods (GET, HEAD, OPTIONS)
  * are exempt.
+ *
+ * <p><b>Cookie-only endpoints</b> (e.g. {@code /api/auth/refresh},
+ * cookie-based logout) bypass this filter because {@code tokenClaims} is
+ * null for requests authenticated only by an HttpOnly cookie. Those
+ * endpoints apply their own CSRF defense-in-depth:
+ * <ul>
+ *   <li>SameSite=Lax cookies — browsers block cross-site POST submission;</li>
+ *   <li>Origin/Referer validation via {@code OriginValidationService};</li>
+ *   <li>Cookie-based logout additionally requires the
+ *       {@code X-Requested-With: Nyravio} custom header.</li>
+ * </ul>
  */
 public class CsrfValidationFilter extends OncePerRequestFilter {
 
