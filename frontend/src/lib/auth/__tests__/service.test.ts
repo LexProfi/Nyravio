@@ -17,7 +17,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 function makeJwt(payload: Record<string, unknown>): string {
 	const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
-	const body = btoa(JSON.stringify(payload));
+	const body = btoa(JSON.stringify({ sid: 'test-session-id', ...payload }));
 	return `${header}.${body}.signature`;
 }
 
@@ -650,6 +650,11 @@ describe('authService', () => {
 		const p1 = authService.refresh();
 		const p2 = authService.refresh();
 
+		// Allow the fallback mutex microtask to start the operation —
+		// withAuthLock uses a Promise-chain mutex when navigator.locks
+		// is unavailable (jsdom), so fetch is called asynchronously.
+		await vi.advanceTimersByTimeAsync(0);
+
 		// Resolve the single fetch
 		resolveRefresh!({
 			ok: true,
@@ -667,7 +672,7 @@ describe('authService', () => {
 		expect(callsAfterConcurrent - callsBeforeConcurrent).toBe(1);
 	});
 
-	it('logout stores CSRF token in intent flag', async () => {
+	it('logout stores sessionId in intent flag', async () => {
 		const store: Record<string, string> = {};
 		vi.stubGlobal('localStorage', {
 			getItem: vi.fn((key: string) => store[key] ?? null),
@@ -693,7 +698,7 @@ describe('authService', () => {
 				statusText: 'OK',
 				json: () => Promise.resolve(loginResp)
 			} as Response)
-			// logout server call fails — intent should persist with CSRF value
+			// logout server call fails — intent should persist with sessionId
 			.mockRejectedValueOnce(new Error('network error'));
 
 		const { authService } = await import('../service.svelte');
@@ -701,12 +706,12 @@ describe('authService', () => {
 		await authService.login('test@example.com', 'password123');
 		await authService.logout();
 
-		// Intent stores the session's CSRF token, not just '1'
-		expect(store['nyravio_logout_intent']).toBe('session-csrf-abc');
+		// Intent stores the session's sessionId (from JWT sid claim), not CSRF
+		expect(store['nyravio_logout_intent']).toBe('test-session-id');
 	});
 
 	it('new login clears stale logout intent from different session', async () => {
-		const store: Record<string, string> = { nyravio_logout_intent: 'old-csrf-token' };
+		const store: Record<string, string> = { nyravio_logout_intent: 'old-session-id' };
 		vi.stubGlobal('localStorage', {
 			getItem: vi.fn((key: string) => store[key] ?? null),
 			setItem: vi.fn((key: string, val: string) => {
@@ -717,6 +722,7 @@ describe('authService', () => {
 			})
 		});
 
+		// Login response has a JWT with sid='test-session-id' (from makeJwt default)
 		const loginResp = mockLoginResponse({ csrfToken: 'new-csrf-token' });
 		vi.mocked(fetch)
 			// 1st: initialize() → retry logout (intent set) → succeeds but we override
@@ -738,16 +744,16 @@ describe('authService', () => {
 		await authService.initialize();
 
 		// Re-set the intent to simulate stale intent from a different session
-		store['nyravio_logout_intent'] = 'old-csrf-token';
+		store['nyravio_logout_intent'] = 'old-session-id';
 
 		await authService.login('test@example.com', 'password123');
 
-		// New session (different CSRF) should clear the stale intent
+		// New session (different sessionId) should clear the stale intent
 		expect(store['nyravio_logout_intent']).toBeUndefined();
 	});
 
 	it('initialize does not clear intent on failed server logout retry', async () => {
-		const store: Record<string, string> = { nyravio_logout_intent: 'csrf-token-xyz' };
+		const store: Record<string, string> = { nyravio_logout_intent: 'session-id-xyz' };
 		vi.stubGlobal('localStorage', {
 			getItem: vi.fn((key: string) => store[key] ?? null),
 			setItem: vi.fn((key: string, val: string) => {
@@ -765,12 +771,12 @@ describe('authService', () => {
 		await authService.initialize();
 
 		// Intent should NOT be cleared — the confirmed bug fix
-		expect(store['nyravio_logout_intent']).toBe('csrf-token-xyz');
+		expect(store['nyravio_logout_intent']).toBe('session-id-xyz');
 		expect(authService.isAuthenticated).toBe(false);
 		expect(authService.isInitialized).toBe(true);
 	});
 
-	it('refresh does not clear logout intent (same session CSRF)', async () => {
+	it('refresh does not clear logout intent (same session)', async () => {
 		const store: Record<string, string> = {};
 		vi.stubGlobal('localStorage', {
 			getItem: vi.fn((key: string) => store[key] ?? null),
@@ -782,6 +788,7 @@ describe('authService', () => {
 			})
 		});
 
+		// Both login and refresh JWTs have the same sid='test-session-id' (from makeJwt default)
 		const loginResp = mockLoginResponse({ csrfToken: 'same-csrf' });
 		vi.mocked(fetch)
 			// 1st: initialize → silent refresh → 401
@@ -798,7 +805,7 @@ describe('authService', () => {
 				statusText: 'OK',
 				json: () => Promise.resolve(loginResp)
 			} as Response)
-			// 3rd: manual refresh — returns same csrfToken
+			// 3rd: manual refresh — returns same sessionId in JWT
 			.mockResolvedValueOnce({
 				ok: true,
 				status: 200,
@@ -810,12 +817,12 @@ describe('authService', () => {
 		await authService.initialize();
 		await authService.login('test@example.com', 'password123');
 
-		// Simulate a stale intent with the same CSRF
-		store['nyravio_logout_intent'] = 'same-csrf';
+		// Simulate a stale intent with the same sessionId
+		store['nyravio_logout_intent'] = 'test-session-id';
 
-		// Refresh should NOT clear it — same CSRF means same session
+		// Refresh should NOT clear it — same sessionId means same session
 		await authService.refresh();
 
-		expect(store['nyravio_logout_intent']).toBe('same-csrf');
+		expect(store['nyravio_logout_intent']).toBe('test-session-id');
 	});
 });

@@ -396,87 +396,101 @@ public class AuthController {
     @PostMapping("/logout")
     @Transactional
     public ResponseEntity<Void> logout(HttpServletRequest request, HttpServletResponse httpResponse) {
-        TokenClaims claims = (TokenClaims) request.getAttribute("tokenClaims");
-        if (claims == null) {
-            // Bearer token is expired or missing — fall back to cookie-based logout.
-            return cookieBasedLogout(request, httpResponse);
+        TokenClaims bearerClaims = (TokenClaims) request.getAttribute("tokenClaims");
+        TokenClaims refreshClaims = safeValidateRefreshCookie(request);
+
+        // Determine the authoritative session to revoke. When both Bearer
+        // and cookie are present but reference different sessions, the
+        // cookie is authoritative — the Bearer is stale from a previous
+        // session and must not revoke the current one.
+        TokenClaims effectiveClaims = resolveLogoutClaims(bearerClaims, refreshClaims);
+
+        if (effectiveClaims != null) {
+            // Revoke the stale Bearer JTI separately if it differs from
+            // the effective session's tokens (prevents stale access token
+            // from remaining valid after logout).
+            if (bearerClaims != null && !bearerClaims.jti().equals(effectiveClaims.jti())) {
+                revocationRepository.save(new TokenRevocation(
+                        bearerClaims.jti(), bearerClaims.subject(),
+                        bearerClaims.tenantId(), bearerClaims.expiresAt()));
+            }
+
+            // Revoke the effective token's JTI.
+            revocationRepository.save(new TokenRevocation(
+                    effectiveClaims.jti(), effectiveClaims.subject(),
+                    effectiveClaims.tenantId(), effectiveClaims.expiresAt()));
+
+            String sessionId = effectiveClaims.sessionId() != null
+                    ? effectiveClaims.sessionId()
+                    : sessionService.findCurrentSessionId(
+                            effectiveClaims.jti(), effectiveClaims.tenantId()).orElse(null);
+            if (sessionId != null) {
+                sessionService.revokeSession(sessionId, effectiveClaims.subject(),
+                        effectiveClaims.tenantId());
+            } else {
+                sessionService.invalidateRevocationCacheAfterCommit();
+            }
+
+            auditService.record(AuditEntry.builder(effectiveClaims.tenantId(),
+                            AuditAction.LOGGED_OUT, AuditResourceType.USER)
+                    .actorId(effectiveClaims.subject())
+                    .resourceId(effectiveClaims.subject())
+                    .sourceAddress(request.getRemoteAddr())
+                    .build());
+
+            log.info("Logout (userId={}, tenant={})",
+                    effectiveClaims.subject(), effectiveClaims.tenantId());
         }
-
-        revocationRepository.save(new TokenRevocation(
-                claims.jti(), claims.subject(), claims.tenantId(), claims.expiresAt()));
-
-        String sessionId = claims.sessionId() != null
-                ? claims.sessionId()
-                : sessionService.findCurrentSessionId(claims.jti(), claims.tenantId()).orElse(null);
-        if (sessionId != null) {
-            sessionService.revokeSession(sessionId, claims.subject(), claims.tenantId());
-        } else {
-            sessionService.invalidateRevocationCacheAfterCommit();
-        }
-
-        auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.LOGGED_OUT,
-                        AuditResourceType.USER)
-                .actorId(claims.subject())
-                .resourceId(claims.subject())
-                .sourceAddress(request.getRemoteAddr())
-                .build());
 
         authCookieService.clearSessionCookies(httpResponse);
-
-        log.info("Logout (userId={}, tenant={})", claims.subject(), claims.tenantId());
         return ResponseEntity.noContent().build();
     }
 
     /**
-     * Cookie-based logout when the Bearer token is expired or absent.
-     * Uses the refresh token cookie to identify and revoke the session.
-     * Origin validation and X-Requested-With are enforced upstream by
-     * CsrfValidationFilter for requests carrying the refresh cookie.
+     * Resolves which claims are authoritative for logout.
+     * <ul>
+     *   <li>Both present, same session → Bearer (has access JTI to revoke)</li>
+     *   <li>Both present, different sessions → cookie (Bearer is stale)</li>
+     *   <li>Only Bearer → Bearer</li>
+     *   <li>Only cookie → cookie</li>
+     *   <li>Neither → null (clear cookies only)</li>
+     * </ul>
      */
-    private ResponseEntity<Void> cookieBasedLogout(HttpServletRequest request,
-                                                    HttpServletResponse httpResponse) {
+    private static TokenClaims resolveLogoutClaims(TokenClaims bearerClaims,
+                                                    TokenClaims refreshClaims) {
+        if (bearerClaims != null && refreshClaims != null) {
+            String bearerSession = bearerClaims.sessionId();
+            String refreshSession = refreshClaims.sessionId();
+            if (bearerSession != null && refreshSession != null
+                    && !bearerSession.equals(refreshSession)) {
+                // Bearer references a different (stale) session — the cookie
+                // identifies the actual current session.
+                return refreshClaims;
+            }
+            return bearerClaims;
+        }
+        if (bearerClaims != null) return bearerClaims;
+        return refreshClaims;
+    }
+
+    /**
+     * Validates the refresh token cookie without throwing. Returns null
+     * when the cookie is absent, blank, expired, malformed, or not a
+     * refresh token.
+     */
+    private TokenClaims safeValidateRefreshCookie(HttpServletRequest request) {
         String refreshToken = authCookieService.getRefreshToken(request);
-        if (refreshToken == null || refreshToken.isBlank()) {
-            // No refresh cookie — nothing to revoke; clear cookies and return success.
-            authCookieService.clearSessionCookies(httpResponse);
-            return ResponseEntity.noContent().build();
+        if (refreshToken == null || refreshToken.isBlank()) return null;
+        try {
+            TokenClaims claims = tokenService.validate(refreshToken);
+            if (claims != null && claims.tokenType() == TokenType.REFRESH) {
+                return claims;
+            }
+            return null;
+        } catch (Exception e) {
+            log.debug("Refresh cookie validation failed during logout: {}", e.getMessage());
+            return null;
         }
-
-        TokenClaims refreshClaims = tokenService.validate(refreshToken);
-        if (refreshClaims == null || refreshClaims.tokenType() != TokenType.REFRESH) {
-            // Invalid or expired refresh token — clear cookies and return success.
-            authCookieService.clearSessionCookies(httpResponse);
-            return ResponseEntity.noContent().build();
-        }
-
-        // Revoke the refresh token.
-        revocationRepository.save(new TokenRevocation(
-                refreshClaims.jti(), refreshClaims.subject(),
-                refreshClaims.tenantId(), refreshClaims.expiresAt()));
-
-        // Find and revoke the session.
-        String sessionId = refreshClaims.sessionId() != null
-                ? refreshClaims.sessionId()
-                : sessionService.findCurrentSessionId(
-                        refreshClaims.jti(), refreshClaims.tenantId()).orElse(null);
-        if (sessionId != null) {
-            sessionService.revokeSession(sessionId, refreshClaims.subject(), refreshClaims.tenantId());
-        } else {
-            sessionService.invalidateRevocationCacheAfterCommit();
-        }
-
-        auditService.record(AuditEntry.builder(refreshClaims.tenantId(), AuditAction.LOGGED_OUT,
-                        AuditResourceType.USER)
-                .actorId(refreshClaims.subject())
-                .resourceId(refreshClaims.subject())
-                .sourceAddress(request.getRemoteAddr())
-                .build());
-
-        authCookieService.clearSessionCookies(httpResponse);
-
-        log.info("Cookie-based logout (userId={}, tenant={})",
-                refreshClaims.subject(), refreshClaims.tenantId());
-        return ResponseEntity.noContent().build();
     }
 
     private static <T> ResponseEntity<T> unauthorized() {

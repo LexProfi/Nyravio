@@ -13,11 +13,26 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-type AuthMessageType = 'logout' | 'session-update';
-
-interface AuthMessage {
-	type: AuthMessageType;
+export interface SessionCredentialsPayload {
+	accessToken: string;
+	csrfToken: string | null;
+	user: { id: string; displayName: string; role: string; avatarUrl: string | null };
+	expiresIn: number;
+	sessionId: string | null;
+	generation: number;
 }
+
+interface SessionCredentialsMessage extends SessionCredentialsPayload {
+	type: 'session-credentials';
+}
+
+interface LogoutMessage {
+	type: 'logout';
+	sessionId: string | null;
+	generation: number;
+}
+
+export type AuthMessage = SessionCredentialsMessage | LogoutMessage;
 
 type AuthMessageCallback = (msg: AuthMessage) => void;
 
@@ -36,12 +51,19 @@ function getChannel(): BroadcastChannel | null {
 	return channel;
 }
 
-export function broadcastLogout(): void {
-	getChannel()?.postMessage({ type: 'logout' } satisfies AuthMessage);
+export function broadcastLogout(sessionId: string | null, generation: number): void {
+	getChannel()?.postMessage({
+		type: 'logout',
+		sessionId,
+		generation
+	} satisfies LogoutMessage);
 }
 
-export function broadcastSessionUpdate(): void {
-	getChannel()?.postMessage({ type: 'session-update' } satisfies AuthMessage);
+export function broadcastSessionCredentials(data: SessionCredentialsPayload): void {
+	getChannel()?.postMessage({
+		type: 'session-credentials',
+		...data
+	} satisfies SessionCredentialsMessage);
 }
 
 export function onAuthMessage(callback: AuthMessageCallback): () => void {
@@ -49,7 +71,12 @@ export function onAuthMessage(callback: AuthMessageCallback): () => void {
 	if (!ch) return () => {};
 
 	const handler = (e: MessageEvent) => {
-		if (e.data && typeof e.data === 'object' && typeof e.data.type === 'string') {
+		if (
+			e.data &&
+			typeof e.data === 'object' &&
+			typeof e.data.type === 'string' &&
+			typeof e.data.generation === 'number'
+		) {
 			callback(e.data as AuthMessage);
 		}
 	};

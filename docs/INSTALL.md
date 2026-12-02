@@ -111,9 +111,13 @@ This activates Tomcat's `RemoteIpValve`, which rewrites `request.getScheme()`, `
 By default, Tomcat only trusts forwarded headers from private IP ranges (`10.*`, `172.16–31.*`, `192.168.*`, `127.*`, `::1`). If your proxy connects from a different address, configure `server.tomcat.remoteip.internal-proxies` with the appropriate CIDR pattern.
 
 Additional requirements:
-- The proxy must set `X-Forwarded-Proto: https` and forward the original `Host` header
+- The proxy must set `X-Forwarded-Proto: https` and forward the original `Host` header (or set `X-Forwarded-Host`)
 - TLS must be terminated at the proxy — clients connect via HTTPS
 - Do **not** enable `forward-headers-strategy: native` without a trusted proxy in front of the application — it would allow external clients to spoof their origin
+
+**Troubleshooting CSRF 403 errors:** If legitimate requests return `403 Forbidden` with "Origin validation failed", the reverse proxy is not forwarding the `Host` header correctly. The CSRF layer compares the browser's `Origin` header against the request's host — when the proxy rewrites the Host to an internal address (e.g., `localhost:8080`), the check fails. Verify that your proxy passes through the original `Host` header or sets `X-Forwarded-Host`.
+
+**Same-origin deployment:** Auth cookies use `SameSite=Lax`, which requires the frontend and API to be served from the same origin (scheme + host + port). Split-origin deployments (e.g., `app.example.com` frontend with `api.example.com` backend) will not receive cookies on cross-origin API requests. Use a reverse proxy to serve both under a single origin.
 
 **Local development without HTTPS:** For HTTP-only development environments, set the `NYRAVIO_IDENTITY_SECURE_COOKIES` environment variable to `false`:
 
@@ -131,7 +135,7 @@ Nyravio previously stored refresh tokens and trusted device tokens in browser `l
 The migration is automatic — no operator or user action is required:
 
 - **Server-side**: New login and refresh responses set `HttpOnly` cookies instead of returning tokens in the JSON body. Previously issued refresh tokens remain valid until their natural expiry; the server accepts both cookie-based and (for backwards compatibility during the transition) any in-flight token-based requests.
-- **Client-side**: On every page load, the frontend removes `nyravio_rt` and `nyravio_tdt` from `localStorage` if present. Users with active sessions will seamlessly transition on their next token refresh. Users with expired sessions will be prompted to log in again.
+- **Client-side**: On every page load, the frontend removes `nyravio_rt` and `nyravio_tdt` from `localStorage` if present. Users with active sessions transition automatically on their next token refresh. Users with expired sessions will be prompted to log in again — this is expected and no data is lost.
 - **CSRF protection**: Login, MFA verify, and setup responses now include a `csrfToken` field. The frontend sends this as the `X-CSRF-Token` header on authenticated state-changing requests. The `X-Requested-With: Nyravio` header remains a valid fallback for requests without a CSRF token (e.g., cookie-only logout with expired JWT).
 
 No data loss occurs during migration. After all deployed clients have initialized at least once, the legacy cleanup code can be removed in a future release.

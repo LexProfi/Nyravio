@@ -60,6 +60,12 @@ public class CsrfValidationFilter extends OncePerRequestFilter {
     private static final String CUSTOM_CSRF_HEADER = "X-Requested-With";
     private static final String CUSTOM_CSRF_VALUE = "Nyravio";
     private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
+    // SAML ACS receives cross-origin POST from the Identity Provider. The
+    // SAMLResponse is validated cryptographically (XML signature + assertion
+    // conditions), which is stronger than Origin header checks. The endpoint
+    // is unauthenticated and creates only a one-time exchange code, not a
+    // session directly — exempt from Origin validation.
+    private static final String SAML_ACS_PATH = "/api/auth/sso/saml/acs";
     // Cookie name from AuthCookieService — checked to determine whether
     // an unauthenticated request carries browser-managed credentials.
     private static final String REFRESH_COOKIE_NAME = "nyravio_rt";
@@ -78,6 +84,14 @@ public class CsrfValidationFilter extends OncePerRequestFilter {
                                     HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {
         if (SAFE_METHODS.contains(request.getMethod())) {
+            chain.doFilter(request, response);
+            return;
+        }
+
+        // SAML ACS: cross-origin POST from IdP — exempt from Origin validation.
+        String path = request.getServletPath();
+        if (path == null || path.isEmpty()) path = request.getRequestURI();
+        if (SAML_ACS_PATH.equals(path)) {
             chain.doFilter(request, response);
             return;
         }

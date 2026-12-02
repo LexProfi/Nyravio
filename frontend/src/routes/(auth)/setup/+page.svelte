@@ -110,7 +110,7 @@
 				true,
 				headers
 			);
-			authService.createSession(response);
+			await authService.createSession(response);
 			await goto('/', { replaceState: true });
 		} catch (err) {
 			if (err instanceof HttpError) {

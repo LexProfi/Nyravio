@@ -15,7 +15,14 @@
 
 import { api, configureAuth, fetchBlobUrl, getCsrfToken, setCsrfToken } from '../api/client';
 import { HttpError, type LoginResponse, type LoginResult, isMfaChallenge } from '../api/types';
-import { broadcastLogout, broadcastSessionUpdate, onAuthMessage } from './broadcast';
+import {
+	broadcastLogout,
+	broadcastSessionCredentials,
+	onAuthMessage,
+	type AuthMessage
+} from './broadcast';
+import { extractSessionId } from './jwt';
+import { createMutex } from './mutex';
 import { errorStore } from '#lib/errors/store.svelte.ts';
 import { clearAllStores } from '#lib/session/registry.ts';
 
@@ -42,6 +49,9 @@ let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let activeRefreshPromise: Promise<boolean> | null = null;
 let sessionGeneration = 0;
 let sessionController = new AbortController();
+let currentSessionId: string | null = null;
+
+const fallbackMutex = createMutex();
 
 function advanceSession(): void {
 	sessionGeneration++;
@@ -62,6 +72,19 @@ function getSessionSignal(): AbortSignal {
 	return sessionController.signal;
 }
 
+/**
+ * Unified auth coordinator. ALL auth-state-changing operations must
+ * go through this function to ensure cross-tab mutual exclusion via
+ * the Web Locks API. Falls back to a Promise-based mutex when Web
+ * Locks are unavailable (SSR, jsdom, older browsers).
+ */
+async function withAuthLock<T>(operation: () => Promise<T>): Promise<T> {
+	if (typeof navigator !== 'undefined' && navigator.locks) {
+		return navigator.locks.request('nyravio-auth', operation);
+	}
+	return fallbackMutex.request(operation);
+}
+
 function scheduleProactiveRefresh(): void {
 	if (refreshTimer) {
 		clearTimeout(refreshTimer);
@@ -80,15 +103,17 @@ function scheduleProactiveRefresh(): void {
 }
 
 function setSession(response: LoginResponse): void {
+	const newSessionId = extractSessionId(response.accessToken);
+
 	// A new session supersedes a stale logout intent only when the
 	// session identity has actually changed (login, MFA, setup — not
-	// refresh). The intent stores the CSRF token of the session being
-	// logged out; if the new session has a different CSRF, the old
-	// logout is irrelevant. During refresh, the CSRF token stays the
+	// refresh). The intent stores the sessionId of the session being
+	// logged out; if the new session has a different sessionId, the old
+	// logout is irrelevant. During refresh, the sessionId stays the
 	// same so the intent survives — preventing silent refresh from
 	// cancelling an in-progress logout.
-	const intentCsrf = getLogoutIntent();
-	if (intentCsrf && response.csrfToken && intentCsrf !== response.csrfToken) {
+	const intentSessionId = getLogoutIntent();
+	if (intentSessionId && newSessionId && intentSessionId !== newSessionId) {
 		clearLogoutIntent();
 	}
 	if (user && user.id !== response.userId) {
@@ -96,6 +121,7 @@ function setSession(response: LoginResponse): void {
 		advanceSession();
 	}
 	accessToken = response.accessToken;
+	currentSessionId = newSessionId;
 	// Refresh token and trusted device token are now HttpOnly cookies
 	// managed by the backend — no client-side storage needed.
 	tokenExpiresAt = Date.now() + response.expiresIn * 1000;
@@ -115,6 +141,7 @@ function setSession(response: LoginResponse): void {
 function clearSession(): void {
 	advanceSession();
 	accessToken = null;
+	currentSessionId = null;
 	user = null;
 	if (avatarBlobUrl) {
 		URL.revokeObjectURL(avatarBlobUrl);
@@ -130,13 +157,32 @@ function clearSession(): void {
 	clearAllStores();
 }
 
+function buildCredentialsPayload(response: LoginResponse) {
+	return {
+		accessToken: response.accessToken,
+		csrfToken: response.csrfToken ?? null,
+		user: {
+			id: response.userId,
+			displayName: response.displayName,
+			role: response.role,
+			avatarUrl: response.avatarUrl ?? null
+		},
+		expiresIn: response.expiresIn,
+		sessionId: currentSessionId,
+		generation: sessionGeneration
+	};
+}
+
 async function login(email: string, password: string): Promise<LoginResult> {
-	// Trusted device token is now an HttpOnly cookie sent automatically.
-	const result = await api.post<LoginResult>('/api/auth/login', { email, password }, true);
-	if (!isMfaChallenge(result)) {
-		setSession(result);
-	}
-	return result;
+	return withAuthLock(async () => {
+		// Trusted device token is now an HttpOnly cookie sent automatically.
+		const result = await api.post<LoginResult>('/api/auth/login', { email, password }, true);
+		if (!isMfaChallenge(result)) {
+			setSession(result);
+			broadcastSessionCredentials(buildCredentialsPayload(result));
+		}
+		return result;
+	});
 }
 
 async function verifyMfa(
@@ -145,20 +191,29 @@ async function verifyMfa(
 	recoveryCode?: string,
 	trustDevice?: boolean
 ): Promise<LoginResponse> {
-	const result = await api.post<LoginResponse>(
-		'/api/auth/mfa/verify',
-		{ mfaPendingToken, totpCode, recoveryCode, trustDevice },
-		true
-	);
-	setSession(result);
-	return result;
+	return withAuthLock(async () => {
+		const result = await api.post<LoginResponse>(
+			'/api/auth/mfa/verify',
+			{ mfaPendingToken, totpCode, recoveryCode, trustDevice },
+			true
+		);
+		setSession(result);
+		broadcastSessionCredentials(buildCredentialsPayload(result));
+		return result;
+	});
 }
 
 async function silentRefresh(): Promise<boolean> {
 	// Deduplicate concurrent refresh calls — proactive timer, reactive 401
 	// retry, and multi-tab coordination all share a single in-flight request.
 	if (activeRefreshPromise) return activeRefreshPromise;
-	const promise = doSilentRefresh();
+	const promise = withAuthLock(async () => {
+		// Post-lock validity: another tab may have logged out while we
+		// were queued. Proceeding with refresh would re-establish a
+		// session the user intended to end.
+		if (hasLogoutIntent()) return false;
+		return performRefresh();
+	});
 	activeRefreshPromise = promise;
 	try {
 		return await promise;
@@ -169,23 +224,6 @@ async function silentRefresh(): Promise<boolean> {
 	}
 }
 
-async function doSilentRefresh(): Promise<boolean> {
-	// Use Web Locks API for cross-tab mutual exclusion on auth operations.
-	// Only one tab at a time performs the server call; other tabs queue
-	// behind the lock. BroadcastChannel handles state notifications.
-	if (typeof navigator !== 'undefined' && navigator.locks) {
-		return navigator.locks.request('nyravio-auth', async () => {
-			// Post-lock validity: another tab may have logged out while we
-			// were queued. Proceeding with refresh would re-establish a
-			// session the user intended to end.
-			if (hasLogoutIntent()) return false;
-			return performRefresh();
-		});
-	}
-	// Fallback for environments without Web Locks API (SSR, older browsers).
-	return performRefresh();
-}
-
 async function performRefresh(): Promise<boolean> {
 	const guard = createSessionGuard();
 	// Refresh token is in an HttpOnly cookie — sent automatically by the browser.
@@ -193,7 +231,7 @@ async function performRefresh(): Promise<boolean> {
 		const response = await api.post<LoginResponse>('/api/auth/refresh', undefined, true);
 		if (!guard.isValid()) return false;
 		setSession(response);
-		broadcastSessionUpdate();
+		broadcastSessionCredentials(buildCredentialsPayload(response));
 		return true;
 	} catch (e) {
 		if (!guard.isValid()) return false;
@@ -208,37 +246,43 @@ async function performRefresh(): Promise<boolean> {
 }
 
 async function logout(): Promise<void> {
-	// Cancel proactive refresh first to prevent race: the timer could fire
-	// during the await below and restore the session we're trying to end.
-	if (refreshTimer) {
-		clearTimeout(refreshTimer);
-		refreshTimer = null;
-	}
-	// Capture auth credentials before clearing the session — the server
-	// call needs them, but we clear local state first so concurrent code
-	// paths see an unauthenticated state immediately.
-	const token = accessToken;
-	const csrf = getCsrfToken();
-	clearSession();
-	broadcastLogout();
+	await withAuthLock(async () => {
+		// Cancel proactive refresh first to prevent race: the timer could fire
+		// during the await below and restore the session we're trying to end.
+		if (refreshTimer) {
+			clearTimeout(refreshTimer);
+			refreshTimer = null;
+		}
+		// Capture auth credentials before clearing the session — the server
+		// call needs them, but we clear local state first so concurrent code
+		// paths see an unauthenticated state immediately.
+		const token = accessToken;
+		const csrf = getCsrfToken();
+		const sid = currentSessionId;
+		clearSession();
+		broadcastLogout(sid, sessionGeneration);
 
-	// Mark logout intent in localStorage with the session's CSRF token —
-	// ties the intent to the specific session being logged out. Persists
-	// across tabs and page reloads until the server confirms revocation
-	// or a genuinely new session (different CSRF) supersedes it.
-	setLogoutIntent(csrf);
+		// Mark logout intent in localStorage with the session's sessionId (a
+		// non-secret UUID) — ties the intent to the specific session being
+		// logged out. Persists across tabs and page reloads until the server
+		// confirms revocation or a genuinely new session (different sessionId)
+		// supersedes it.
+		setLogoutIntent(sid);
 
-	const success = await attemptServerLogout(token, csrf);
-	if (success) {
-		clearLogoutIntent();
-	}
-	// If failed, the intent stays so initialize() will retry.
+		const success = await attemptServerLogout(token, csrf);
+		if (success) {
+			clearLogoutIntent();
+		}
+		// If failed, the intent stays so initialize() will retry.
+	});
 }
 
-function setLogoutIntent(sessionCsrf: string | null): void {
+function setLogoutIntent(sessionId: string | null): void {
 	try {
 		if (typeof localStorage !== 'undefined') {
-			localStorage.setItem('nyravio_logout_intent', sessionCsrf || '1');
+			// Stores the sessionId (non-secret UUID), not the CSRF token.
+			// Persistent storage audit (AUD-R6-05): no secrets in localStorage.
+			localStorage.setItem('nyravio_logout_intent', sessionId || '1');
 		}
 	} catch {
 		// Storage unavailable in some contexts (private browsing, etc.)
@@ -285,6 +329,33 @@ async function attemptServerLogout(token: string | null, csrf: string | null): P
 	}
 }
 
+/**
+ * Apply credentials received from another tab via BroadcastChannel.
+ * This replaces the previous "session-update" approach that triggered
+ * a redundant refresh call (ping-pong bug). The broadcasting tab
+ * shares its credentials directly — the receiver applies them without
+ * making a server call.
+ */
+function applyBroadcastCredentials(msg: AuthMessage & { type: 'session-credentials' }): void {
+	accessToken = msg.accessToken;
+	tokenExpiresAt = Date.now() + msg.expiresIn * 1000;
+	user = msg.user;
+	currentSessionId = msg.sessionId;
+	sessionGeneration = msg.generation;
+	loadAvatarBlob(msg.user.avatarUrl);
+	if (msg.csrfToken) {
+		setCsrfToken(msg.csrfToken);
+	}
+	scheduleProactiveRefresh();
+}
+
+async function createSessionFromSetup(response: LoginResponse): Promise<void> {
+	await withAuthLock(async () => {
+		setSession(response);
+		broadcastSessionCredentials(buildCredentialsPayload(response));
+	});
+}
+
 async function initialize(): Promise<void> {
 	configureAuth({
 		getAccessToken: () => accessToken,
@@ -321,21 +392,20 @@ async function initialize(): Promise<void> {
 			const returnUrl =
 				typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
 			errorStore.setSessionExpired(returnUrl);
-		} else if (msg.type === 'session-update') {
-			// Another tab refreshed successfully — the HttpOnly refresh cookie
-			// rotated. Trigger our own refresh to get a fresh access token.
-			// The Web Lock ensures only one actual server call happens if
-			// multiple tabs react simultaneously.
-			if (accessToken) {
-				silentRefresh();
+		} else if (msg.type === 'session-credentials') {
+			// Another tab completed an auth operation — apply the credentials
+			// directly instead of triggering a redundant refresh call. The
+			// generation counter prevents applying stale messages.
+			if (msg.generation > sessionGeneration) {
+				applyBroadcastCredentials(msg);
 			}
 		}
 	});
 
 	// Cross-tab coordination via storage event — when another tab sets the
 	// logout intent flag, this tab clears its session immediately. The
-	// stored value is the session's CSRF token (or '1' as fallback), so
-	// any non-null newValue indicates a logout intent was set.
+	// stored value is the session's sessionId (non-secret UUID), so any
+	// non-null newValue indicates a logout intent was set.
 	if (typeof window !== 'undefined') {
 		window.addEventListener('storage', (e) => {
 			if (e.key === 'nyravio_logout_intent' && e.newValue) {
@@ -410,7 +480,7 @@ export const authService = {
 	logout,
 	refresh: silentRefresh,
 	initialize,
-	createSession: setSession,
+	createSession: createSessionFromSetup,
 	updateAvatarUrl,
 	createSessionGuard,
 	getSessionSignal
