@@ -42,12 +42,13 @@ describe('broadcast', () => {
 			csrfToken: null,
 			user: { id: 'u', displayName: 'U', role: 'user', avatarUrl: null },
 			expiresIn: 3600,
+			tokenExpiresAt: Date.now() + 3_600_000,
 			sessionId: 'session-abc',
-			version: 1
+			revision: 1
 		});
 	});
 
-	it('onAuthMessage filters messages without version', () => {
+	it('onAuthMessage filters messages without revision', () => {
 		// Create a second channel to simulate cross-tab delivery
 		const sender = new BroadcastChannel('nyravio-auth');
 		const received: AuthMessage[] = [];
@@ -55,13 +56,13 @@ describe('broadcast', () => {
 
 		return new Promise<void>((resolve) => {
 			// Valid message
-			sender.postMessage({ type: 'logout', sessionId: null, version: 1 });
-			// Invalid: missing version
+			sender.postMessage({ type: 'logout', sessionId: null, revision: 1 });
+			// Invalid: missing revision
 			sender.postMessage({ type: 'logout', sessionId: null });
 			// Invalid: not an object
 			sender.postMessage('string');
 			// Invalid: missing type
-			sender.postMessage({ version: 1 });
+			sender.postMessage({ revision: 1 });
 
 			setTimeout(() => {
 				// Only the first (valid) message should have been passed to callback
@@ -85,8 +86,9 @@ describe('broadcast', () => {
 			csrfToken: 'csrf-456',
 			user: { id: 'user-1', displayName: 'Test', role: 'user', avatarUrl: null },
 			expiresIn: 3600,
+			tokenExpiresAt: Date.now() + 3_600_000,
 			sessionId: 'session-abc',
-			version: 3
+			revision: 3
 		};
 
 		return new Promise<void>((resolve) => {
@@ -98,7 +100,7 @@ describe('broadcast', () => {
 				if (received[0].type === 'session-credentials') {
 					expect(received[0].accessToken).toBe('token-123');
 					expect(received[0].sessionId).toBe('session-abc');
-					expect(received[0].version).toBe(3);
+					expect(received[0].revision).toBe(3);
 				}
 				unsub();
 				sender.close();
@@ -116,7 +118,7 @@ describe('broadcast', () => {
 		unsub();
 
 		return new Promise<void>((resolve) => {
-			sender.postMessage({ type: 'logout', sessionId: null, version: 1 });
+			sender.postMessage({ type: 'logout', sessionId: null, revision: 1 });
 
 			setTimeout(() => {
 				// Should NOT have received the message

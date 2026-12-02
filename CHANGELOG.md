@@ -63,8 +63,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ### Security
 
-- Cross-tab broadcast protocol uses a dedicated `broadcastVersion` counter instead of the local cancellation `sessionGeneration` — ensures refresh-only state changes propagate correctly across tabs.
-- Cross-tab credential broadcast now detects user/session identity changes and performs full session isolation (abort in-flight requests, clear stores) before applying new credentials — prevents stale data leaks when switching accounts.
+- Cross-tab auth state uses a shared monotonic revision (`nyravio_auth_rev` in localStorage), updated under the Web Lock, instead of tab-local counters — prevents a tab with a high local counter from rejecting legitimate credentials from a newer session in another tab.
+- Cross-tab credential broadcast includes absolute `tokenExpiresAt` from the sender — prevents artificially extending token lifetime when broadcast delivery is delayed.
+- Session identity changes (user or session ID) via any source (login, broadcast, auth failure) consistently abort in-flight requests and clear session-scoped stores — prevents data from a previous session leaking into a new one.
+- Storage event logout handler checks session identity — a logout intent for a different session does not clear the current one.
+- Queued silent refresh checks post-lock freshness: if another tab already updated credentials while waiting for the auth lock, the redundant server call is skipped (eliminates refresh ping-pong).
+- Auth failure callback (401 after refresh retry) clears local state without advancing the shared revision — does not broadcast an authoritative logout to other tabs that may still have valid sessions.
+- Stale logout broadcasts (revision ≤ local) are rejected before checking session identity — prevents out-of-order message delivery from clearing a valid session.
 - Backend logout now always revokes the Bearer-identified session (user intent) rather than the cookie session when the two differ, and preserves cookies belonging to the other session.
 - Logout request body `sessionId` declares the target session for revocation; the server enforces that at least one credential (Bearer or refresh cookie) references that session before authorizing the operation. Session ID alone is not a credential — unauthenticated or mismatched requests return 403.
 - Logout retry on page load is now protected by the cross-tab auth lock, preventing duplicate revocation across tabs. Retries succeed when the refresh cookie is still present (browser sends it automatically); retries without any credential return 403 and the session expires naturally.

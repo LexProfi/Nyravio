@@ -50,10 +50,45 @@ let activeRefreshPromise: Promise<boolean> | null = null;
 let sessionGeneration = 0;
 let sessionController = new AbortController();
 let currentSessionId: string | null = null;
-// Monotonically increasing counter for cross-tab broadcast ordering.
-// Incremented on every setSession() and clearSession() — unlike
-// sessionGeneration (cancellation epoch), this advances on refresh too.
-let broadcastVersion = 0;
+// Local cache of the shared auth revision. The authoritative value lives
+// in localStorage (AUTH_REVISION_KEY), updated under the Web Lock for
+// cross-tab atomicity. The local cache avoids a synchronous localStorage
+// read on every broadcast message; it is updated on every local state
+// change (advanceSharedRevision) and on accepted broadcast messages.
+let authRevision = 0;
+const AUTH_REVISION_KEY = 'nyravio_auth_rev';
+
+function readSharedRevision(): number {
+	try {
+		if (typeof localStorage !== 'undefined') {
+			const val = parseInt(localStorage.getItem(AUTH_REVISION_KEY) ?? '0', 10);
+			return val > 0 ? val : 0;
+		}
+	} catch {
+		// Storage unavailable (private browsing, security restrictions)
+	}
+	return 0;
+}
+
+/**
+ * Increment the shared revision. Must only be called under
+ * {@link withAuthLock} to ensure cross-tab atomicity. Uses
+ * max(shared, local) as base to guarantee monotonicity even
+ * when localStorage is unavailable.
+ */
+function advanceSharedRevision(): number {
+	const shared = readSharedRevision();
+	const next = Math.max(shared, authRevision) + 1;
+	try {
+		if (typeof localStorage !== 'undefined') {
+			localStorage.setItem(AUTH_REVISION_KEY, String(next));
+		}
+	} catch {
+		// Storage unavailable — revision tracked in-memory only
+	}
+	authRevision = next;
+	return next;
+}
 
 const fallbackMutex = createMutex();
 
@@ -120,10 +155,18 @@ function setSession(response: LoginResponse): void {
 	if (intentSessionId && newSessionId && intentSessionId !== newSessionId) {
 		clearLogoutIntent();
 	}
-	if (user && user.id !== response.userId) {
-		// Different user — abort all in-flight requests pinned to old session.
+	// Session identity change — abort in-flight requests pinned to the
+	// old session and clear session-scoped stores to prevent data mixing.
+	// Refresh of the same session (same sessionId) skips this — no
+	// reason to discard the user's in-flight work and UI state.
+	const identityChanged =
+		(user && user.id !== response.userId) ||
+		(currentSessionId && newSessionId && currentSessionId !== newSessionId);
+	if (identityChanged) {
 		advanceSession();
+		clearAllStores();
 	}
+
 	accessToken = response.accessToken;
 	currentSessionId = newSessionId;
 	// Refresh token and trusted device token are now HttpOnly cookies
@@ -139,13 +182,18 @@ function setSession(response: LoginResponse): void {
 	if (response.csrfToken) {
 		setCsrfToken(response.csrfToken);
 	}
-	broadcastVersion++;
+	advanceSharedRevision();
 	scheduleProactiveRefresh();
 }
 
-function clearSession(): void {
+/**
+ * Clear all session state without advancing the shared revision.
+ * Used by broadcast handlers (sender already advanced), auth failure
+ * callbacks (local observation, not authoritative), and refresh error
+ * paths. For intentional local logout, use {@link clearSession}.
+ */
+function clearSessionState(): void {
 	advanceSession();
-	broadcastVersion++;
 	accessToken = null;
 	currentSessionId = null;
 	user = null;
@@ -154,13 +202,22 @@ function clearSession(): void {
 		avatarBlobUrl = null;
 	}
 	tokenExpiresAt = 0;
-	// Refresh token cookie is cleared by the backend on logout response.
 	setCsrfToken(null);
 	if (refreshTimer) {
 		clearTimeout(refreshTimer);
 		refreshTimer = null;
 	}
 	clearAllStores();
+}
+
+/**
+ * Clear session state AND advance the shared revision. Only used by
+ * local logout — the caller broadcasts the new revision to other tabs.
+ * Must be called under {@link withAuthLock}.
+ */
+function clearSession(): void {
+	clearSessionState();
+	advanceSharedRevision();
 }
 
 function buildCredentialsPayload(response: LoginResponse) {
@@ -174,8 +231,9 @@ function buildCredentialsPayload(response: LoginResponse) {
 			avatarUrl: response.avatarUrl ?? null
 		},
 		expiresIn: response.expiresIn,
+		tokenExpiresAt,
 		sessionId: currentSessionId,
-		version: broadcastVersion
+		revision: authRevision
 	};
 }
 
@@ -213,11 +271,19 @@ async function silentRefresh(): Promise<boolean> {
 	// Deduplicate concurrent refresh calls — proactive timer, reactive 401
 	// retry, and multi-tab coordination all share a single in-flight request.
 	if (activeRefreshPromise) return activeRefreshPromise;
+	const preQueueRevision = authRevision;
 	const promise = withAuthLock(async () => {
 		// Post-lock validity: another tab may have logged out while we
 		// were queued. Proceeding with refresh would re-establish a
 		// session the user intended to end.
 		if (hasLogoutIntent()) return false;
+		// Post-lock freshness: if another tab (or broadcast) updated
+		// credentials while we waited for the lock and the token is
+		// still valid, skip the redundant server call.
+		if (authRevision > preQueueRevision && accessToken) {
+			scheduleProactiveRefresh();
+			return true;
+		}
 		return performRefresh();
 	});
 	activeRefreshPromise = promise;
@@ -242,7 +308,10 @@ async function performRefresh(): Promise<boolean> {
 	} catch (e) {
 		if (!guard.isValid()) return false;
 		if (e instanceof HttpError && (e.status === 401 || e.status === 403)) {
-			clearSession();
+			// Clear local state without advancing shared revision —
+			// this is a local observation, not an authoritative logout.
+			// Other tabs discover the failure independently.
+			clearSessionState();
 			const returnUrl =
 				typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
 			errorStore.setSessionExpired(returnUrl);
@@ -266,7 +335,7 @@ async function logout(): Promise<void> {
 		const csrf = getCsrfToken();
 		const sid = currentSessionId;
 		clearSession();
-		broadcastLogout(sid, broadcastVersion);
+		broadcastLogout(sid, authRevision);
 
 		// Mark logout intent in localStorage with the session's sessionId (a
 		// non-secret UUID) — ties the intent to the specific session being
@@ -349,23 +418,31 @@ async function attemptServerLogout(
  * making a server call.
  */
 function applyBroadcastCredentials(msg: AuthMessage & { type: 'session-credentials' }): void {
+	// Stale message — shared revision must only advance.
+	if (msg.revision <= authRevision) return;
+
 	// Full isolation when user or session identity changes — abort
-	// in-flight requests and clear UI stores to prevent data mixing.
+	// in-flight requests and clear session-scoped stores to prevent
+	// data from a previous session leaking into the new one.
 	if (user && user.id !== msg.user.id) {
 		advanceSession();
 		clearAllStores();
 	} else if (currentSessionId && msg.sessionId && currentSessionId !== msg.sessionId) {
 		advanceSession();
+		clearAllStores();
 	}
+
 	accessToken = msg.accessToken;
 	currentSessionId = msg.sessionId;
-	tokenExpiresAt = Date.now() + msg.expiresIn * 1000;
+	// Use absolute expiry from sender — avoids artificially extending
+	// token lifetime when broadcast delivery is delayed.
+	tokenExpiresAt = msg.tokenExpiresAt;
 	user = msg.user;
-	broadcastVersion = msg.version;
+	authRevision = msg.revision;
 	loadAvatarBlob(msg.user.avatarUrl);
-	if (msg.csrfToken) {
-		setCsrfToken(msg.csrfToken);
-	}
+	// Always set CSRF — when session identity changed, the old token
+	// must not persist. A null csrfToken correctly clears the stale value.
+	setCsrfToken(msg.csrfToken);
 	scheduleProactiveRefresh();
 }
 
@@ -381,13 +458,19 @@ async function initialize(): Promise<void> {
 		getAccessToken: () => accessToken,
 		onRefreshNeeded: silentRefresh,
 		onAuthFailure: () => {
-			clearSession();
+			// Clear local state without advancing shared revision —
+			// this is a local observation, not an authoritative logout.
+			clearSessionState();
 			const returnUrl =
 				typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
 			errorStore.setSessionExpired(returnUrl);
 		},
 		getSessionSignal
 	});
+
+	// Seed local revision from shared storage so stale broadcasts from
+	// prior sessions are correctly filtered from the start.
+	authRevision = readSharedRevision();
 
 	// Remove legacy localStorage tokens from the pre-cookie migration era.
 	// Before the HttpOnly cookie migration, refresh tokens (nyravio_rt) and
@@ -408,37 +491,47 @@ async function initialize(): Promise<void> {
 	// Coordinate session state across browser tabs via BroadcastChannel.
 	onAuthMessage((msg) => {
 		if (msg.type === 'logout') {
-			// Only clear this tab's session if the logout targets our session
-			// or is a blanket logout (no sessionId). A logout from a different
-			// session (e.g. a stale tab) must not destroy the current one.
+			// Stale logout — revision must only advance.
+			if (msg.revision <= authRevision) return;
+			// Session-bound: only clear this tab's session if the logout
+			// targets our session or is a blanket logout (no sessionId).
 			if (msg.sessionId && currentSessionId && msg.sessionId !== currentSessionId) {
 				return;
 			}
-			clearSession();
-			broadcastVersion = msg.version;
+			clearSessionState();
+			authRevision = msg.revision;
 			const returnUrl =
 				typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
 			errorStore.setSessionExpired(returnUrl);
 		} else if (msg.type === 'session-credentials') {
 			// Another tab completed an auth operation — apply the credentials
 			// directly instead of triggering a redundant refresh call. The
-			// broadcast version counter prevents applying stale messages.
-			if (msg.version > broadcastVersion) {
-				applyBroadcastCredentials(msg);
-			}
+			// shared revision prevents applying stale messages.
+			applyBroadcastCredentials(msg);
 		}
 	});
 
-	// Cross-tab coordination via storage event — when another tab sets the
-	// logout intent flag, this tab clears its session immediately. The
-	// stored value is the session's sessionId (non-secret UUID), so any
-	// non-null newValue indicates a logout intent was set.
+	// Cross-tab coordination via storage events.
 	if (typeof window !== 'undefined') {
 		window.addEventListener('storage', (e) => {
 			if (e.key === 'nyravio_logout_intent' && e.newValue) {
-				clearSession();
+				// Session-bound: only clear if the intent targets this session
+				// or is a legacy blanket intent ('1'). A logout for a different
+				// session must not destroy the current one.
+				if (e.newValue !== '1' && currentSessionId && e.newValue !== currentSessionId) {
+					return;
+				}
+				clearSessionState();
 				const returnUrl = window.location.pathname + window.location.search;
 				errorStore.setSessionExpired(returnUrl);
+			} else if (e.key === AUTH_REVISION_KEY && e.newValue) {
+				// Another tab advanced the shared revision. Update local
+				// cache to maintain ordering. Credential sync happens via
+				// BroadcastChannel; this handler only tracks the revision.
+				const newRev = parseInt(e.newValue, 10) || 0;
+				if (newRev > authRevision) {
+					authRevision = newRev;
+				}
 			}
 		});
 	}

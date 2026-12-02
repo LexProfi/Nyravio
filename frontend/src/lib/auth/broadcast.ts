@@ -18,8 +18,14 @@ export interface SessionCredentialsPayload {
 	csrfToken: string | null;
 	user: { id: string; displayName: string; role: string; avatarUrl: string | null };
 	expiresIn: number;
+	/** Absolute token expiry (Date.now()-based) from the sender. Receivers
+	 *  use this directly instead of recomputing from expiresIn — avoids
+	 *  artificially extending token lifetime on delayed delivery. */
+	tokenExpiresAt: number;
 	sessionId: string | null;
-	version: number;
+	/** Shared auth revision — monotonically increasing, stored in
+	 *  localStorage, updated under the Web Lock. */
+	revision: number;
 }
 
 interface SessionCredentialsMessage extends SessionCredentialsPayload {
@@ -29,7 +35,7 @@ interface SessionCredentialsMessage extends SessionCredentialsPayload {
 interface LogoutMessage {
 	type: 'logout';
 	sessionId: string | null;
-	version: number;
+	revision: number;
 }
 
 export type AuthMessage = SessionCredentialsMessage | LogoutMessage;
@@ -51,11 +57,11 @@ function getChannel(): BroadcastChannel | null {
 	return channel;
 }
 
-export function broadcastLogout(sessionId: string | null, version: number): void {
+export function broadcastLogout(sessionId: string | null, revision: number): void {
 	getChannel()?.postMessage({
 		type: 'logout',
 		sessionId,
-		version
+		revision
 	} satisfies LogoutMessage);
 }
 
@@ -75,7 +81,7 @@ export function onAuthMessage(callback: AuthMessageCallback): () => void {
 			e.data &&
 			typeof e.data === 'object' &&
 			typeof e.data.type === 'string' &&
-			typeof e.data.version === 'number'
+			typeof e.data.revision === 'number'
 		) {
 			callback(e.data as AuthMessage);
 		}
