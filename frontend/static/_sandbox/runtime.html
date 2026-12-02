@@ -89,6 +89,17 @@
 					if (!path) return null;
 					if (/^(https?:|data:|blob:)/i.test(path)) return null;
 
+					// Root-relative paths (leading /) bypass entry-dir normalization —
+					// they reference project-root files directly (AUD-R10-07).
+					if (path.charAt(0) === '/') {
+						var absStripped = path.replace(/^\/+/, '');
+						var absVal = files[absStripped];
+						if (absVal !== undefined) return absVal;
+						absVal = files['/' + absStripped];
+						if (absVal !== undefined) return absVal;
+						return null;
+					}
+
 					// Try relative to entry directory first (with ../ normalization)
 					var normalized = normalizePath(entryDir || '', path);
 					if (normalized !== null) {
@@ -218,6 +229,16 @@
 						// One-time initialization — reject replay or stale handshake.
 						if (initialized) return;
 						if (typeof e.data.generation === 'undefined') return;
+						// Validate generation against this document's render key
+						// from the URL ?r= param (AUD-R10-06). A stale sandbox-init
+						// from a previous renderer instance must not initialize a
+						// fresh document. When rk is null (no ?r= param), skip the
+						// check — the generation is still validated on subsequent
+						// theme/rendered messages via activeGeneration.
+						if (rk !== null) {
+							var expectedGen = parseInt(rk, 10);
+							if (e.data.generation !== expectedGen) return;
+						}
 
 						initialized = true;
 						activeGeneration = e.data.generation;

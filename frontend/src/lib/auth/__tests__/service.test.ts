@@ -1555,7 +1555,7 @@ describe('cross-tab auth coordination', () => {
 
 	// ---- AUD-R9-02: Logout retry classification ----
 
-	it('logout retry clears intent on permanent rejection 403 (AUD-R9-02)', async () => {
+	it('logout retry retires intent on permanent rejection 403 (AUD-R9-02, AUD-R10-01)', async () => {
 		const store: Record<string, string> = { nyravio_logout_intent: 'dead-session' };
 		vi.stubGlobal('localStorage', {
 			getItem: vi.fn((key: string) => store[key] ?? null),
@@ -1578,9 +1578,10 @@ describe('cross-tab auth coordination', () => {
 		const { authService } = await import('../service.svelte');
 		await authService.initialize();
 
-		// Intent must be cleared — 403 means session was already revoked
-		// or we can never authorize this logout. Don't retry forever.
-		expect(store['nyravio_logout_intent']).toBeUndefined();
+		// Intent must be RETIRED (not cleared) — 403 means stop retrying
+		// but the user's logout intent still blocks silentRefresh on
+		// future page loads (AUD-R10-01).
+		expect(store['nyravio_logout_intent']).toBe('retired:dead-session');
 		expect(authService.isAuthenticated).toBe(false);
 	});
 
@@ -1731,12 +1732,14 @@ describe('cross-tab auth coordination', () => {
 		expect(store['nyravio_logout_intent']).toBeUndefined();
 	});
 
-	it('broadcast credentials for same session do not clear logout intent', async () => {
+	it('broadcast credentials for same session are blocked by logout intent (AUD-R10-05)', async () => {
 		const store = setupStore();
-		await initAndLogin();
+		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
 
-		// Intent targets the CURRENT session (logout in progress)
+		// Simulate failed logout: clear session state manually and set intent
+		// (In real flow, logout() does both — but we need to test the
+		// broadcast blocking independently of the full logout flow)
 		store['nyravio_logout_intent'] = 'test-session-id';
 
 		// Broadcast from another tab with the SAME session ID (e.g. refresh)
@@ -1748,8 +1751,8 @@ describe('cross-tab auth coordination', () => {
 				sub: 'user-1',
 				exp: Math.floor(Date.now() / 1000) + 7200
 			}),
-			csrfToken: null,
-			user: { id: 'user-1', displayName: 'Test User', role: 'user', avatarUrl: null },
+			csrfToken: 'new-csrf-should-not-apply',
+			user: { id: 'user-1', displayName: 'Updated User', role: 'user', avatarUrl: null },
 			expiresIn: 7200,
 			tokenExpiresAt: Date.now() + 7_200_000,
 			sessionId: 'test-session-id',
@@ -1758,9 +1761,11 @@ describe('cross-tab auth coordination', () => {
 		await vi.advanceTimersByTimeAsync(100);
 		sender.close();
 
-		// Intent must NOT be cleared — it targets the same session that
-		// is being refreshed. The logout is still pending.
+		// Intent must NOT be cleared — it targets the same session.
 		expect(store['nyravio_logout_intent']).toBe('test-session-id');
+		// Credentials must NOT be applied — the user intended to end
+		// this session. Display name should remain unchanged (AUD-R10-05).
+		expect(authService.user?.displayName).toBe('Test User');
 	});
 
 	it('queued refresh proceeds when only observed revision advanced without credentials (AUD-R9-03)', async () => {
@@ -1794,5 +1799,322 @@ describe('cross-tab auth coordination', () => {
 		const callsAfter = vi.mocked(fetch).mock.calls.length;
 		// A new fetch call must have been made — not skipped
 		expect(callsAfter).toBeGreaterThan(callsBefore);
+	});
+
+	// ---- AUD-R10-01: Retired logout intent ----
+
+	it('retired intent blocks silentRefresh on subsequent initialize (AUD-R10-01)', async () => {
+		const store: Record<string, string> = {
+			nyravio_logout_intent: 'retired:old-session'
+		};
+		vi.stubGlobal('localStorage', {
+			getItem: vi.fn((key: string) => store[key] ?? null),
+			setItem: vi.fn((key: string, val: string) => {
+				store[key] = val;
+			}),
+			removeItem: vi.fn((key: string) => {
+				delete store[key];
+			})
+		});
+
+		// If initialize called silentRefresh, this mock would be consumed.
+		// We DON'T want it called — the retired intent should block it.
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			statusText: 'OK',
+			json: () => Promise.resolve(mockLoginResponse())
+		} as Response);
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+
+		// Must NOT be authenticated — retired intent blocks silentRefresh
+		expect(authService.isAuthenticated).toBe(false);
+		// Intent remains retired (not cleared, not retried)
+		expect(store['nyravio_logout_intent']).toBe('retired:old-session');
+		// No fetch calls — neither logout retry nor silentRefresh
+		const logoutCalls = vi
+			.mocked(fetch)
+			.mock.calls.filter((c) => typeof c[0] === 'string' && c[0].includes('/api/auth/logout'));
+		expect(logoutCalls.length).toBe(0);
+	});
+
+	it('retired intent does not trigger server retry (AUD-R10-01)', async () => {
+		const store: Record<string, string> = {
+			nyravio_logout_intent: 'retired:dead-session'
+		};
+		vi.stubGlobal('localStorage', {
+			getItem: vi.fn((key: string) => store[key] ?? null),
+			setItem: vi.fn((key: string, val: string) => {
+				store[key] = val;
+			}),
+			removeItem: vi.fn((key: string) => {
+				delete store[key];
+			})
+		});
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+
+		// No server calls should have been made
+		expect(vi.mocked(fetch).mock.calls.length).toBe(0);
+		expect(authService.isAuthenticated).toBe(false);
+		expect(authService.isInitialized).toBe(true);
+	});
+
+	it('new login clears retired intent from different session (AUD-R10-01)', async () => {
+		const store: Record<string, string> = {
+			nyravio_logout_intent: 'retired:old-session'
+		};
+		vi.stubGlobal('localStorage', {
+			getItem: vi.fn((key: string) => store[key] ?? null),
+			setItem: vi.fn((key: string, val: string) => {
+				store[key] = val;
+			}),
+			removeItem: vi.fn((key: string) => {
+				delete store[key];
+			})
+		});
+
+		const loginResp = mockLoginResponse();
+		// No fetch for initialize (retired intent, no retry, no silentRefresh)
+		// Login fetch
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			statusText: 'OK',
+			json: () => Promise.resolve(loginResp)
+		} as Response);
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+		expect(authService.isAuthenticated).toBe(false);
+
+		await authService.login('test@example.com', 'password123');
+
+		// New session (test-session-id !== old-session) should clear retired intent
+		expect(store['nyravio_logout_intent']).toBeUndefined();
+		expect(authService.isAuthenticated).toBe(true);
+	});
+
+	// ---- AUD-R10-02: Observed revision staleness guard ----
+
+	it('broadcast with revision less than observedRevision is rejected (AUD-R10-02)', async () => {
+		const store = setupStore();
+		const authService = await initAndLogin();
+		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
+
+		// Simulate storage event bumping observed revision far ahead
+		const storageEvent = new StorageEvent('storage', {
+			key: 'nyravio_auth_rev',
+			newValue: String(currentRev + 10),
+			oldValue: String(currentRev)
+		});
+		window.dispatchEvent(storageEvent);
+		await vi.advanceTimersByTimeAsync(0);
+
+		// Broadcast with revision > appliedRevision but < observedRevision
+		const sender = new BroadcastChannel('nyravio-auth');
+		sender.postMessage({
+			type: 'session-credentials',
+			accessToken: makeJwt({
+				sid: 'mid-session',
+				sub: 'user-mid',
+				exp: Math.floor(Date.now() / 1000) + 3600
+			}),
+			csrfToken: null,
+			user: { id: 'user-mid', displayName: 'Mid', role: 'user', avatarUrl: null },
+			expiresIn: 3600,
+			tokenExpiresAt: Date.now() + 3_600_000,
+			sessionId: 'mid-session',
+			revision: currentRev + 3 // > applied (1) but < observed (11)
+		});
+		await vi.advanceTimersByTimeAsync(100);
+		sender.close();
+
+		// Must be rejected — revision is stale relative to observed
+		expect(authService.user?.id).toBe('user-1');
+	});
+
+	it('logout broadcast with revision less than observedRevision is rejected (AUD-R10-02)', async () => {
+		const store = setupStore();
+		const authService = await initAndLogin();
+		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
+
+		// Storage event bumps observed revision
+		const storageEvent = new StorageEvent('storage', {
+			key: 'nyravio_auth_rev',
+			newValue: String(currentRev + 10),
+			oldValue: String(currentRev)
+		});
+		window.dispatchEvent(storageEvent);
+		await vi.advanceTimersByTimeAsync(0);
+
+		// Stale logout broadcast
+		const sender = new BroadcastChannel('nyravio-auth');
+		sender.postMessage({
+			type: 'logout',
+			sessionId: 'test-session-id',
+			revision: currentRev + 3 // > applied but < observed
+		});
+		await vi.advanceTimersByTimeAsync(100);
+		sender.close();
+
+		// Must NOT clear session — stale relative to observed
+		expect(authService.isAuthenticated).toBe(true);
+	});
+
+	// ---- AUD-R10-03: Token expiry in queued refresh ----
+
+	it('queued refresh does not skip server call when token is expired (AUD-R10-03)', async () => {
+		const store = setupStore();
+		const authService = await initAndLogin();
+		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
+
+		// Simulate a broadcast that updates credentials with a short-lived token
+		const sender = new BroadcastChannel('nyravio-auth');
+		const shortExpiry = Date.now() + 1000; // expires in 1 second
+		sender.postMessage({
+			type: 'session-credentials',
+			accessToken: makeJwt({
+				sid: 'test-session-id',
+				sub: 'user-1',
+				exp: Math.floor(shortExpiry / 1000)
+			}),
+			csrfToken: null,
+			user: { id: 'user-1', displayName: 'Test User', role: 'user', avatarUrl: null },
+			expiresIn: 1,
+			tokenExpiresAt: shortExpiry,
+			sessionId: 'test-session-id',
+			revision: currentRev + 1
+		});
+		await vi.advanceTimersByTimeAsync(100);
+		sender.close();
+
+		// Advance time past token expiry
+		vi.advanceTimersByTime(2000);
+
+		// Now call refresh — it must make a server call even though
+		// appliedRevision > preQueueRevision, because the token is expired.
+		const callsBefore = vi.mocked(fetch).mock.calls.length;
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			statusText: 'OK',
+			json: () => Promise.resolve(mockLoginResponse())
+		} as Response);
+
+		await authService.refresh();
+
+		const callsAfter = vi.mocked(fetch).mock.calls.length;
+		expect(callsAfter).toBeGreaterThan(callsBefore);
+	});
+
+	// ---- AUD-R10-05: Block same-session credentials during logout ----
+
+	it('broadcast credentials blocked after logout clears session (AUD-R10-05)', async () => {
+		const store = setupStore();
+		const loginResp = mockLoginResponse();
+		vi.mocked(fetch)
+			// init: silent refresh → 401
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+			} as Response)
+			// login
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				json: () => Promise.resolve(loginResp)
+			} as Response)
+			// logout server call — transient failure (intent stays)
+			.mockRejectedValueOnce(new Error('network error'));
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+		await authService.login('test@example.com', 'password123');
+		expect(authService.isAuthenticated).toBe(true);
+
+		await authService.logout();
+		expect(authService.isAuthenticated).toBe(false);
+		const postLogoutRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
+
+		// Intent is set (server call failed)
+		expect(store['nyravio_logout_intent']).toBe('test-session-id');
+
+		// Another tab refreshes and broadcasts same-session credentials
+		const sender = new BroadcastChannel('nyravio-auth');
+		sender.postMessage({
+			type: 'session-credentials',
+			accessToken: makeJwt({
+				sid: 'test-session-id',
+				sub: 'user-1',
+				exp: Math.floor(Date.now() / 1000) + 7200
+			}),
+			csrfToken: 'refreshed-csrf',
+			user: { id: 'user-1', displayName: 'Test User', role: 'user', avatarUrl: null },
+			expiresIn: 7200,
+			tokenExpiresAt: Date.now() + 7_200_000,
+			sessionId: 'test-session-id',
+			revision: postLogoutRev + 1
+		});
+		await vi.advanceTimersByTimeAsync(100);
+		sender.close();
+
+		// Must stay unauthenticated — the user logged out of this session
+		// and a refresh from another tab must not silently restore it.
+		expect(authService.isAuthenticated).toBe(false);
+		// Intent must still be present
+		expect(store['nyravio_logout_intent']).toBe('test-session-id');
+	});
+
+	it('blanket logout intent blocks broadcast credentials from any session (AUD-R10-05)', async () => {
+		const store = setupStore();
+
+		// Initialize without session (refresh → 401), then logout while
+		// unauthenticated — creates blanket '1' intent
+		vi.mocked(fetch)
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+			} as Response)
+			// logout server call fails — intent stays
+			.mockRejectedValueOnce(new Error('network error'));
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+		await authService.logout();
+		expect(authService.isAuthenticated).toBe(false);
+		expect(store['nyravio_logout_intent']).toBe('1');
+		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
+
+		// Another tab logs in and broadcasts credentials
+		const sender = new BroadcastChannel('nyravio-auth');
+		sender.postMessage({
+			type: 'session-credentials',
+			accessToken: makeJwt({
+				sid: 'new-session',
+				sub: 'user-new',
+				exp: Math.floor(Date.now() / 1000) + 3600
+			}),
+			csrfToken: 'new-csrf',
+			user: { id: 'user-new', displayName: 'New User', role: 'user', avatarUrl: null },
+			expiresIn: 3600,
+			tokenExpiresAt: Date.now() + 3_600_000,
+			sessionId: 'new-session',
+			revision: currentRev + 1
+		});
+		await vi.advanceTimersByTimeAsync(100);
+		sender.close();
+
+		// Blanket intent must block — credentials must NOT be applied
+		expect(authService.isAuthenticated).toBe(false);
+		expect(store['nyravio_logout_intent']).toBe('1');
 	});
 });

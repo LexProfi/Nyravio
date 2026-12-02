@@ -50,7 +50,7 @@ let activeRefreshPromise: Promise<boolean> | null = null;
 let sessionGeneration = 0;
 let sessionController = new AbortController();
 let currentSessionId: string | null = null;
-// Two-level revision tracking (AUD-R9-03/04):
+// Two-level revision tracking (AUD-R9-03/04, AUD-R10-02):
 //
 // appliedRevision — the revision of the last auth state actually applied
 //   locally (setSession, clearSession, applyBroadcastCredentials). Used
@@ -59,10 +59,12 @@ let currentSessionId: string | null = null;
 //
 // observedRevision — the highest revision we have SEEN, from any source
 //   (localStorage storage events, applied operations). Always >=
-//   appliedRevision. NOT used for broadcast acceptance — a storage event
-//   may deliver the revision number before the BroadcastChannel delivers
-//   the corresponding credentials. If we rejected broadcasts based on
-//   observedRevision, the credentials/logout message would be lost.
+//   appliedRevision. Used as a secondary staleness guard: a broadcast
+//   with revision LESS THAN observedRevision is stale even if it exceeds
+//   appliedRevision (e.g., another tab advanced much further). A broadcast
+//   with revision EQUAL to observedRevision is accepted — the storage
+//   event may have delivered the revision number before the
+//   BroadcastChannel delivers the corresponding credentials.
 let appliedRevision = 0;
 let observedRevision = 0;
 const AUTH_REVISION_KEY = 'nyravio_auth_rev';
@@ -161,7 +163,7 @@ function setSession(response: LoginResponse): void {
 	// logout is irrelevant. During refresh, the sessionId stays the
 	// same so the intent survives — preventing silent refresh from
 	// cancelling an in-progress logout.
-	const intentSessionId = getLogoutIntent();
+	const intentSessionId = getLogoutIntentSessionId();
 	if (intentSessionId && newSessionId && intentSessionId !== newSessionId) {
 		clearLogoutIntent();
 	}
@@ -288,11 +290,13 @@ async function silentRefresh(): Promise<boolean> {
 		// session the user intended to end.
 		if (hasLogoutIntent()) return false;
 		// Post-lock freshness: if another tab (or broadcast) APPLIED
-		// credentials while we waited for the lock and the token is
-		// still valid, skip the redundant server call. Uses
-		// appliedRevision — a storage event that only bumped
+		// credentials while we waited for the lock, the token is still
+		// valid, AND it hasn't expired, skip the redundant server call.
+		// Uses appliedRevision — a storage event that only bumped
 		// observedRevision does not mean we have new credentials.
-		if (appliedRevision > preQueueRevision && accessToken) {
+		// Token expiry check (AUD-R10-03) prevents skipping when stale
+		// credentials remain from a broadcast that arrived long ago.
+		if (appliedRevision > preQueueRevision && accessToken && tokenExpiresAt > Date.now()) {
 			scheduleProactiveRefresh();
 			return true;
 		}
@@ -414,6 +418,45 @@ function hasLogoutIntent(): boolean {
 	return getLogoutIntent() !== null;
 }
 
+/**
+ * Returns true when the intent is active (needs server retry).
+ * A retired intent (prefix "retired:") still blocks silentRefresh
+ * but does not trigger server retry — the server already rejected
+ * the logout and retrying is pointless (AUD-R10-01).
+ */
+function isLogoutIntentActive(): boolean {
+	const raw = getLogoutIntent();
+	return raw !== null && !raw.startsWith('retired:');
+}
+
+/**
+ * Extract the session ID from the logout intent, stripping the
+ * "retired:" prefix if present. Returns null when no intent exists.
+ */
+function getLogoutIntentSessionId(): string | null {
+	const raw = getLogoutIntent();
+	if (!raw) return null;
+	return raw.startsWith('retired:') ? raw.slice(8) : raw;
+}
+
+/**
+ * Transition an active intent to retired state. The intent still
+ * blocks silentRefresh (user intended to log out) but will not
+ * trigger server retry on next initialize() (AUD-R10-01).
+ */
+function retireLogoutIntent(): void {
+	const current = getLogoutIntent();
+	if (current && !current.startsWith('retired:')) {
+		try {
+			if (typeof localStorage !== 'undefined') {
+				localStorage.setItem('nyravio_logout_intent', 'retired:' + current);
+			}
+		} catch {
+			// Storage unavailable
+		}
+	}
+}
+
 type LogoutResult = 'confirmed' | 'transient' | 'rejected';
 
 async function attemptServerLogout(
@@ -453,19 +496,29 @@ async function attemptServerLogout(
  * making a server call.
  */
 function applyBroadcastCredentials(msg: AuthMessage & { type: 'session-credentials' }): void {
-	// Stale message — revision must exceed the last APPLIED revision.
-	// Uses appliedRevision (not observedRevision) so that a storage event
-	// arriving before the BroadcastChannel message does not cause the
-	// credentials to be incorrectly rejected (AUD-R9-03).
-	if (msg.revision <= appliedRevision) return;
+	// Stale message — revision must exceed the last APPLIED revision
+	// AND must not be older than the highest OBSERVED revision (AUD-R10-02).
+	// Equal to observedRevision is accepted: the storage event may deliver
+	// the revision number before the BroadcastChannel delivers credentials.
+	if (msg.revision <= appliedRevision || msg.revision < observedRevision) return;
 
-	// A new session from another tab supersedes a stale logout intent,
-	// consistent with setSession(). Without this, a failed logout retry
-	// on page reload would prevent silentRefresh from restoring the
-	// valid session established by the other tab.
-	const intentSessionId = getLogoutIntent();
-	if (intentSessionId && msg.sessionId && intentSessionId !== msg.sessionId) {
-		clearLogoutIntent();
+	// Check logout intent before applying credentials (AUD-R10-05).
+	// A new session from a different tab supersedes a stale intent
+	// (consistent with setSession). But if the intent targets the SAME
+	// session (or is a blanket '1'), block credential application —
+	// the user intended to end this session and a refresh from another
+	// tab must not silently restore it.
+	const intentSessionId = getLogoutIntentSessionId();
+	if (intentSessionId) {
+		if (msg.sessionId && intentSessionId !== '1' && intentSessionId !== msg.sessionId) {
+			// Different session supersedes the stale intent — clear and proceed.
+			clearLogoutIntent();
+		} else {
+			// Same session, blanket intent ('1'), or no sessionId in message —
+			// block credential application. The user intended to end this
+			// session (or any session) and must not be silently re-authenticated.
+			return;
+		}
 	}
 
 	// Full isolation when user or session identity changes — abort
@@ -494,8 +547,13 @@ function applyBroadcastCredentials(msg: AuthMessage & { type: 'session-credentia
 	scheduleProactiveRefresh();
 }
 
-async function createSessionFromSetup(response: LoginResponse): Promise<void> {
+async function createSessionFromSetup(factory: () => Promise<LoginResponse>): Promise<void> {
+	// Wrap both the HTTP call and state transition inside the auth lock,
+	// consistent with login() and verifyMfa() (AUD-R10-04). This prevents
+	// a race where another tab's broadcast could arrive between the HTTP
+	// response and the lock acquisition.
 	await withAuthLock(async () => {
+		const response = await factory();
 		setSession(response);
 		broadcastSessionCredentials(buildCredentialsPayload(response));
 	});
@@ -541,10 +599,9 @@ async function initialize(): Promise<void> {
 	// Coordinate session state across browser tabs via BroadcastChannel.
 	onAuthMessage((msg) => {
 		if (msg.type === 'logout') {
-			// Stale logout — revision must exceed last APPLIED revision.
-			// Uses appliedRevision so a storage event that arrived first
-			// does not cause the logout to be rejected (AUD-R9-04).
-			if (msg.revision <= appliedRevision) return;
+			// Stale logout — revision must exceed last APPLIED revision
+			// and must not be older than observed revision (AUD-R10-02).
+			if (msg.revision <= appliedRevision || msg.revision < observedRevision) return;
 			// Session-bound: only clear this tab's session if the logout
 			// targets our session or is a blanket logout (no sessionId).
 			if (msg.sessionId && currentSessionId && msg.sessionId !== currentSessionId) {
@@ -570,8 +627,10 @@ async function initialize(): Promise<void> {
 			if (e.key === 'nyravio_logout_intent' && e.newValue) {
 				// Session-bound: only clear if the intent targets this session
 				// or is a legacy blanket intent ('1'). A logout for a different
-				// session must not destroy the current one.
-				if (e.newValue !== '1' && currentSessionId && e.newValue !== currentSessionId) {
+				// session must not destroy the current one. Strip the 'retired:'
+				// prefix to compare the actual session ID.
+				const intentSid = e.newValue.startsWith('retired:') ? e.newValue.slice(8) : e.newValue;
+				if (intentSid !== '1' && currentSessionId && intentSid !== currentSessionId) {
 					return;
 				}
 				clearSessionState();
@@ -593,23 +652,31 @@ async function initialize(): Promise<void> {
 	}
 
 	if (hasLogoutIntent()) {
-		// A previous logout failed to reach the server — retry the server-side
-		// revocation under the auth lock so concurrent tabs don't race.
-		await withAuthLock(async () => {
-			if (!hasLogoutIntent()) return; // Another tab already handled it
-			const intentSessionId = getLogoutIntent();
-			const result = await attemptServerLogout(null, null, intentSessionId);
-			if (result === 'confirmed' || result === 'rejected') {
-				// 'confirmed': server revoked the session.
-				// 'rejected' (401/403): no credentials can authorize this
-				// logout — session was already revoked or cookies expired.
-				// In either case the session is dead; clear the intent to
-				// prevent infinite retry (AUD-R9-02).
-				clearLogoutIntent();
-			}
-			// 'transient': network/server error, intent stays for next retry.
-		});
+		// Logout intent exists — either active (needs server retry) or
+		// retired (server rejected, no retry but still blocking).
+		if (isLogoutIntentActive()) {
+			// Active intent: retry server-side revocation under the auth lock.
+			await withAuthLock(async () => {
+				if (!isLogoutIntentActive()) return; // Another tab handled it
+				const intentSessionId = getLogoutIntentSessionId();
+				const result = await attemptServerLogout(null, null, intentSessionId);
+				if (result === 'confirmed') {
+					// Server revoked the session — fully clear the intent.
+					clearLogoutIntent();
+				} else if (result === 'rejected') {
+					// 401/403: no credentials can authorize this logout.
+					// Retire the intent — stop retrying but keep blocking
+					// silentRefresh. The user intended to log out; a stale
+					// cookie must not silently restore the session (AUD-R10-01).
+					retireLogoutIntent();
+				}
+				// 'transient': network/server error, intent stays active for
+				// next retry.
+			});
+		}
 		// Don't attempt silent refresh — user intended to log out.
+		// This applies to both active (pending retry) and retired (server
+		// rejected but user's intent stands) states.
 	} else {
 		// Always attempt silent refresh — the HttpOnly refresh token cookie
 		// is invisible to JS, so we let the server decide if a session exists.

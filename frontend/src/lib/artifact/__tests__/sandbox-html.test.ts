@@ -169,6 +169,21 @@ describe('runtime.html security contract', () => {
 		// canonical project-relative keys.
 		expect(runtimeSource).toContain('normalizePath(entryDir');
 	});
+
+	it('validates sandbox-init generation against URL render key (AUD-R10-06)', () => {
+		// The runtime must compare the sandbox-init generation against the
+		// ?r= render key parsed from the URL. A stale sandbox-init from a
+		// previous renderer instance must be rejected.
+		expect(runtimeSource).toContain('e.data.generation !== expectedGen');
+	});
+
+	it('resolveLocal handles root-relative paths without entryDir prepending (AUD-R10-07)', () => {
+		// Root-relative paths (starting with /) must bypass entry-dir
+		// normalization and resolve directly against the project root.
+		// Without this, /styles.css in an entry at pages/index.html would
+		// incorrectly resolve to pages/styles.css.
+		expect(runtimeSource).toContain("path.charAt(0) === '/'");
+	});
 });
 
 // --- Parent component handshake contract tests ---

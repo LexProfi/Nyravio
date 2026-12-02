@@ -163,6 +163,21 @@ class SessionEstablishmentCsrfTest {
                 .andExpect(status().isConflict());
     }
 
+    // ---- Login: cross-origin form-encoded → 403 (classic CSRF vector) ----
+
+    @Test
+    void login_crossOrigin_formEncoded_rejectedByCsrfFilter() throws Exception {
+        // Classic CSRF attack vector: a hidden form on evil.com submits
+        // application/x-www-form-urlencoded POST to the login endpoint.
+        // Origin validation (Layer 1) must block this regardless of
+        // Content-Type — the defense is origin-based, not content-type-based.
+        mockMvc.perform(post("/api/auth/login")
+                        .header("Origin", "https://evil.com")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .content("email=csrf@example.com&password=password123A"))
+                .andExpect(status().isForbidden());
+    }
+
     // ---- Setup: cross-origin → 403 ----
 
     @Test
