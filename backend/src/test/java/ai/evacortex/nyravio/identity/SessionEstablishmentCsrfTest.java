@@ -194,4 +194,22 @@ class SessionEstablishmentCsrfTest {
                                 """))
                 .andExpect(status().isForbidden());
     }
+
+    // ---- MFA verify: cross-origin → 403 (AUD-R11-05) ----
+
+    @Test
+    void mfaVerify_crossOrigin_rejectedByCsrfFilter() throws Exception {
+        // MFA verify is permitAll() and session-establishing — a valid
+        // mfaPendingToken completes authentication and sets cookies.
+        // Origin validation must block cross-origin attempts regardless
+        // of the body content. The 403 must come from CsrfValidationFilter
+        // (Layer 1), not from the controller's token validation.
+        mockMvc.perform(post("/api/auth/mfa/verify")
+                        .header("Origin", "https://evil.com")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"mfaPendingToken":"fake-token","totpCode":"123456"}
+                                """))
+                .andExpect(status().isForbidden());
+    }
 }

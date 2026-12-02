@@ -283,20 +283,41 @@ async function silentRefresh(): Promise<boolean> {
 	// Deduplicate concurrent refresh calls — proactive timer, reactive 401
 	// retry, and multi-tab coordination all share a single in-flight request.
 	if (activeRefreshPromise) return activeRefreshPromise;
+	// Capture session identity BEFORE queuing for the lock (AUD-R11-01).
+	// If the session changes while we wait (another tab logs in as a
+	// different user), this refresh intent is stale — we must not execute
+	// a refresh in the context of a different session.
 	const preQueueRevision = appliedRevision;
+	const preQueueGeneration = sessionGeneration;
+	const preQueueSessionId = currentSessionId;
 	const promise = withAuthLock(async () => {
 		// Post-lock validity: another tab may have logged out while we
 		// were queued. Proceeding with refresh would re-establish a
 		// session the user intended to end.
 		if (hasLogoutIntent()) return false;
-		// Post-lock freshness: if another tab (or broadcast) APPLIED
-		// credentials while we waited for the lock, the token is still
-		// valid, AND it hasn't expired, skip the redundant server call.
-		// Uses appliedRevision — a storage event that only bumped
-		// observedRevision does not mean we have new credentials.
-		// Token expiry check (AUD-R10-03) prevents skipping when stale
-		// credentials remain from a broadcast that arrived long ago.
-		if (appliedRevision > preQueueRevision && accessToken && tokenExpiresAt > Date.now()) {
+		// Post-lock identity: if sessionGeneration advanced while we
+		// were queued, the session identity changed. This refresh was
+		// requested for the old session — skip it (AUD-R11-02).
+		if (sessionGeneration !== preQueueGeneration) return false;
+		// Re-read authoritative shared revision from storage — the
+		// corresponding storage event may not have been delivered yet.
+		const authoritativeRevision = readSharedRevision();
+		if (authoritativeRevision > observedRevision) {
+			observedRevision = authoritativeRevision;
+		}
+		// Post-lock freshness: skip the HTTP call only when ALL of:
+		// 1. Local credentials were applied after our pre-queue snapshot
+		// 2. Applied revision is at or beyond the authoritative shared
+		//    revision (no undelivered credentials from another tab)
+		// 3. Access token exists and has not expired
+		// 4. Credentials belong to the same session that requested refresh
+		if (
+			appliedRevision > preQueueRevision &&
+			appliedRevision >= authoritativeRevision &&
+			accessToken &&
+			tokenExpiresAt > Date.now() &&
+			currentSessionId === preQueueSessionId
+		) {
 			scheduleProactiveRefresh();
 			return true;
 		}

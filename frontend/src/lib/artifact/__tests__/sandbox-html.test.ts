@@ -177,6 +177,16 @@ describe('runtime.html security contract', () => {
 		expect(runtimeSource).toContain('e.data.generation !== expectedGen');
 	});
 
+	it('requires valid integer render key — rejects null and NaN (AUD-R11-04)', () => {
+		// The render key must be mandatory. When rk is null (no ?r= param) or
+		// unparseable, expectedGen becomes NaN, and isNaN rejects it.
+		// This prevents initialization without a valid render key.
+		expect(runtimeSource).toContain('isNaN(expectedGen)');
+		// Must NOT contain the old conditional guard that skipped validation
+		// when rk was null.
+		expect(runtimeSource).not.toContain('if (rk !== null)');
+	});
+
 	it('resolveLocal handles root-relative paths without entryDir prepending (AUD-R10-07)', () => {
 		// Root-relative paths (starting with /) must bypass entry-dir
 		// normalization and resolve directly against the project root.

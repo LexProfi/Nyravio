@@ -229,16 +229,14 @@
 						// One-time initialization — reject replay or stale handshake.
 						if (initialized) return;
 						if (typeof e.data.generation === 'undefined') return;
-						// Validate generation against this document's render key
-						// from the URL ?r= param (AUD-R10-06). A stale sandbox-init
-						// from a previous renderer instance must not initialize a
-						// fresh document. When rk is null (no ?r= param), skip the
-						// check — the generation is still validated on subsequent
-						// theme/rendered messages via activeGeneration.
-						if (rk !== null) {
-							var expectedGen = parseInt(rk, 10);
-							if (e.data.generation !== expectedGen) return;
-						}
+						// Mandatory render key validation (AUD-R11-04). The parent
+						// always includes ?r=<renderKey> in the sandbox URL. If rk
+						// is missing or unparseable, reject all init messages — the
+						// sandbox is in an unexpected state. When present, the render
+						// key must match the generation in the init message to prevent
+						// stale sandbox-init from a previous renderer instance.
+						var expectedGen = rk !== null ? parseInt(rk, 10) : NaN;
+						if (isNaN(expectedGen) || e.data.generation !== expectedGen) return;
 
 						initialized = true;
 						activeGeneration = e.data.generation;

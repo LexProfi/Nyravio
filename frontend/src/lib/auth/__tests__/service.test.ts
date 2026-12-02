@@ -892,6 +892,42 @@ describe('cross-tab auth coordination', () => {
 		vi.unstubAllGlobals();
 	});
 
+	// ---- AUD-R11-03: Coordinator coverage — all auth ops use withAuthLock ----
+
+	it('all session-mutating operations are coordinated via withAuthLock (AUD-R11-03)', async () => {
+		// Structural contract test: read the auth service source and verify
+		// that every session-mutating function wraps its logic in withAuthLock.
+		// This catches regressions where new auth paths bypass the coordinator.
+		const fs = await import('node:fs');
+		const path = await import('node:path');
+		const src = fs.readFileSync(path.resolve(__dirname, '../service.svelte.ts'), 'utf-8');
+		// Each function that establishes, refreshes, or terminates a session
+		// must contain a withAuthLock call within its body.
+		const coordinatedPaths = [
+			{ name: 'login', pattern: /async function login\b[\s\S]*?withAuthLock/ },
+			{ name: 'verifyMfa', pattern: /function verifyMfa\b[\s\S]*?withAuthLock/ },
+			{ name: 'silentRefresh', pattern: /async function silentRefresh\b[\s\S]*?withAuthLock/ },
+			{ name: 'logout', pattern: /async function logout\b[\s\S]*?withAuthLock/ },
+			{
+				name: 'createSessionFromSetup',
+				pattern: /async function createSessionFromSetup\b[\s\S]*?withAuthLock/
+			}
+		];
+		for (const { name, pattern } of coordinatedPaths) {
+			expect(pattern.test(src), `${name} must use withAuthLock`).toBe(true);
+		}
+	});
+
+	it('fallback mutex is used when Web Locks API is unavailable (AUD-R11-03)', async () => {
+		setupStore();
+		// jsdom does not provide navigator.locks — the fallback mutex path
+		// is what all tests in this suite exercise. Verify this explicitly:
+		expect(typeof navigator === 'undefined' || !navigator.locks).toBe(true);
+		// If we can still login/logout successfully, the fallback works.
+		const authService = await initAndLogin();
+		expect(authService.isAuthenticated).toBe(true);
+	});
+
 	// ---- AUD-R8-02: Shared revision ordering ----
 
 	it('shared revision is stored in localStorage and increments on each auth op', async () => {
@@ -2009,6 +2045,197 @@ describe('cross-tab auth coordination', () => {
 
 		const callsAfter = vi.mocked(fetch).mock.calls.length;
 		expect(callsAfter).toBeGreaterThan(callsBefore);
+	});
+
+	// ---- AUD-R11-01: Refresh captures session identity pre-queue ----
+
+	it('queued refresh returns false when session identity changes while queued (AUD-R11-01)', async () => {
+		const store = setupStore();
+		const authService = await initAndLogin();
+		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
+
+		// Hold the lock with a slow login whose fetch won't resolve until we say so.
+		let resolveLockHolder!: (v: Response) => void;
+		vi.mocked(fetch).mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					resolveLockHolder = resolve;
+				})
+		);
+		const lockHolderP = authService.login('holder@example.com', 'pass');
+
+		// Queue refresh behind the lock holder — captures pre-queue
+		// sessionGeneration and sessionId for the original session.
+		const refreshP = authService.refresh();
+
+		// While the lock is held, deliver credentials for a DIFFERENT session
+		// via BroadcastChannel. The handler runs outside the lock and calls
+		// advanceSession() when user identity changes — incrementing
+		// sessionGeneration before refresh enters the lock.
+		const sender = new BroadcastChannel('nyravio-auth');
+		sender.postMessage({
+			type: 'session-credentials',
+			accessToken: makeJwt({
+				sid: 'different-session',
+				sub: 'user-2',
+				exp: Math.floor(Date.now() / 1000) + 3600
+			}),
+			csrfToken: null,
+			user: { id: 'user-2', displayName: 'Other User', role: 'user', avatarUrl: null },
+			expiresIn: 3600,
+			tokenExpiresAt: Date.now() + 3_600_000,
+			sessionId: 'different-session',
+			revision: currentRev + 1
+		});
+		await vi.advanceTimersByTimeAsync(100);
+		sender.close();
+
+		// Release the lock — slow login fails with 400 (not 401, which
+		// would trigger onAuthFailure → clearSessionState → advanceSession).
+		resolveLockHolder({
+			ok: false,
+			status: 400,
+			statusText: 'Bad Request',
+			json: () => Promise.resolve({ status: 400, message: 'Invalid email format' })
+		} as Response);
+		await lockHolderP.catch(() => {}); // suppress expected rejection
+
+		// Refresh enters the lock and must detect generation mismatch
+		// (changed by the broadcast handler, not by the login failure).
+		const result = await refreshP;
+		expect(result).toBe(false);
+	});
+
+	// ---- AUD-R11-02: Authoritative shared revision in post-lock freshness ----
+
+	it('queued refresh does not skip when authoritative revision exceeds applied (AUD-R11-02)', async () => {
+		const store = setupStore();
+		const authService = await initAndLogin();
+		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
+
+		// Hold the lock with a slow login
+		let resolveLockHolder!: (v: Response) => void;
+		vi.mocked(fetch).mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					resolveLockHolder = resolve;
+				})
+		);
+		const lockHolderP = authService.login('holder@example.com', 'pass');
+
+		// Queue refresh behind it
+		const refreshP = authService.refresh();
+
+		// While lock is held: broadcast same-session credentials to bump
+		// appliedRevision, and separately advance localStorage much further
+		// (simulating another tab's advanceSharedRevision whose storage
+		// event hasn't been delivered yet).
+		const sender = new BroadcastChannel('nyravio-auth');
+		sender.postMessage({
+			type: 'session-credentials',
+			accessToken: makeJwt({
+				sid: 'test-session-id',
+				sub: 'user-1',
+				exp: Math.floor(Date.now() / 1000) + 7200
+			}),
+			csrfToken: null,
+			user: { id: 'user-1', displayName: 'Test User', role: 'user', avatarUrl: null },
+			expiresIn: 7200,
+			tokenExpiresAt: Date.now() + 7_200_000,
+			sessionId: 'test-session-id',
+			revision: currentRev + 1
+		});
+		await vi.advanceTimersByTimeAsync(100);
+		sender.close();
+
+		// Externally advance localStorage beyond the broadcast revision
+		store['nyravio_auth_rev'] = String(currentRev + 5);
+
+		// Mock a refresh response for the expected server call
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			statusText: 'OK',
+			json: () => Promise.resolve(mockLoginResponse())
+		} as Response);
+
+		// Capture fetch count BEFORE releasing the lock — the refresh may
+		// run as a microtask immediately after the lock is freed.
+		const callsBefore = vi.mocked(fetch).mock.calls.length;
+
+		// Release the lock — 400 avoids onAuthFailure session state changes
+		resolveLockHolder({
+			ok: false,
+			status: 400,
+			statusText: 'Bad Request',
+			json: () => Promise.resolve({ status: 400, message: 'Invalid email format' })
+		} as Response);
+		await lockHolderP.catch(() => {});
+		await refreshP;
+
+		const callsAfter = vi.mocked(fetch).mock.calls.length;
+
+		// Must make a server call — authoritative revision exceeds applied
+		expect(callsAfter).toBeGreaterThan(callsBefore);
+	});
+
+	it('queued refresh skips server call when authoritative revision matches applied (AUD-R11-02)', async () => {
+		const store = setupStore();
+		const authService = await initAndLogin();
+		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
+
+		// Hold the lock with a slow login
+		let resolveLockHolder!: (v: Response) => void;
+		vi.mocked(fetch).mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					resolveLockHolder = resolve;
+				})
+		);
+		const lockHolderP = authService.login('holder@example.com', 'pass');
+
+		// Queue refresh behind it
+		const refreshP = authService.refresh();
+
+		// While lock is held: broadcast same-session credentials.
+		// Also update localStorage to match (simulating the sender's
+		// advanceSharedRevision that wrote before broadcasting).
+		store['nyravio_auth_rev'] = String(currentRev + 1);
+		const sender = new BroadcastChannel('nyravio-auth');
+		sender.postMessage({
+			type: 'session-credentials',
+			accessToken: makeJwt({
+				sid: 'test-session-id',
+				sub: 'user-1',
+				exp: Math.floor(Date.now() / 1000) + 7200
+			}),
+			csrfToken: null,
+			user: { id: 'user-1', displayName: 'Test User', role: 'user', avatarUrl: null },
+			expiresIn: 7200,
+			tokenExpiresAt: Date.now() + 7_200_000,
+			sessionId: 'test-session-id',
+			revision: currentRev + 1
+		});
+		await vi.advanceTimersByTimeAsync(100);
+		sender.close();
+
+		// Release the lock — 400 avoids onAuthFailure session state changes
+		resolveLockHolder({
+			ok: false,
+			status: 400,
+			statusText: 'Bad Request',
+			json: () => Promise.resolve({ status: 400, message: 'Invalid email format' })
+		} as Response);
+		await lockHolderP.catch(() => {});
+
+		const callsBefore = vi.mocked(fetch).mock.calls.length;
+		const result = await refreshP;
+		const callsAfter = vi.mocked(fetch).mock.calls.length;
+
+		// Must skip server call — credentials are fresh, authoritative
+		// revision matches applied, same session identity.
+		expect(callsAfter).toBe(callsBefore);
+		expect(result).toBe(true);
 	});
 
 	// ---- AUD-R10-05: Block same-session credentials during logout ----
