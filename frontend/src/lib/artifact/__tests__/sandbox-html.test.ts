@@ -14,6 +14,8 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { SANDBOX_RUNTIME_URL, wrapFragmentHtml } from '../sandbox-html.ts';
 
 describe('SANDBOX_RUNTIME_URL', () => {
@@ -67,5 +69,90 @@ describe('wrapFragmentHtml', () => {
 	it('includes box-sizing reset', () => {
 		const result = wrapFragmentHtml('<p>x</p>', 'light', '#fff', '#000');
 		expect(result).toContain('box-sizing:border-box');
+	});
+});
+
+// --- Runtime HTML security contract tests ---
+// These verify the structural invariants of the sandbox runtime document
+// by reading the actual file. They do not execute the JavaScript — that
+// requires a real browser — but they confirm the security-critical code
+// patterns are present and correctly structured.
+
+describe('runtime.html security contract', () => {
+	const runtimePath = resolve(__dirname, '../../../../static/_sandbox/runtime.html');
+	let runtimeSource: string;
+
+	try {
+		runtimeSource = readFileSync(runtimePath, 'utf-8');
+	} catch {
+		runtimeSource = '';
+	}
+
+	it('runtime.html file exists and is non-empty', () => {
+		expect(runtimeSource.length).toBeGreaterThan(0);
+	});
+
+	it('gates on embedded context — skips init when opened directly', () => {
+		expect(runtimeSource).toContain('window.parent === window');
+	});
+
+	it('validates message source against window.parent', () => {
+		expect(runtimeSource).toContain('e.source !== window.parent');
+	});
+
+	it('locks and validates parent origin', () => {
+		expect(runtimeSource).toContain('parentOrigin === null');
+		expect(runtimeSource).toContain('e.origin !== parentOrigin');
+	});
+
+	it('enforces one-time initialization', () => {
+		expect(runtimeSource).toContain('if (initialized) return');
+	});
+
+	it('tracks generation for renderer instance binding', () => {
+		expect(runtimeSource).toContain('activeGeneration');
+		expect(runtimeSource).toContain('e.data.generation');
+	});
+
+	it('rejects stale theme messages via generation check', () => {
+		expect(runtimeSource).toContain('e.data.generation !== activeGeneration');
+	});
+
+	it('separates parent messages from intra-sandbox clipboard forwarding', () => {
+		// Parent messages: e.source === window.parent
+		// Internal messages: e.source !== window.parent (from user code)
+		expect(runtimeSource).toContain('handleParentMessage');
+		expect(runtimeSource).toContain('handleInternalMessage');
+	});
+
+	it('includes generation in rendered signal to parent', () => {
+		expect(runtimeSource).toContain("type: 'nyravio:rendered', generation: activeGeneration");
+	});
+
+	it('includes generation in clipboard forward to parent', () => {
+		expect(runtimeSource).toContain(
+			"type: 'nyravio:copy', text: text, generation: activeGeneration"
+		);
+	});
+
+	it('limits clipboard text size to prevent flooding', () => {
+		expect(runtimeSource).toContain('.slice(0, 1000000)');
+	});
+
+	it('cleans up on pagehide', () => {
+		expect(runtimeSource).toContain('pagehide');
+	});
+
+	it('documents sandbox self-navigation limitations', () => {
+		expect(runtimeSource).toContain('Self-navigation');
+	});
+
+	it('documents network isolation limitations', () => {
+		expect(runtimeSource).toContain('Network isolation is NOT absolute');
+	});
+
+	it('does not inject CSP meta tags — relies on HTTP header', () => {
+		// The runtime must not contain meta CSP — the HTTP header is authoritative
+		expect(runtimeSource).not.toContain('http-equiv="Content-Security-Policy"');
 	});
 });

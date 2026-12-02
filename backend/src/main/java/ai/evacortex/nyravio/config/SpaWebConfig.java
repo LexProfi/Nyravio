@@ -20,6 +20,7 @@ import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -51,16 +52,26 @@ import java.util.concurrent.TimeUnit;
 public class SpaWebConfig implements WebMvcConfigurer {
 
     private static final Logger log = LoggerFactory.getLogger(SpaWebConfig.class);
-    private static final String FRONTEND_DIR = "file:/app/frontend/static/";
+    private static final String DEFAULT_FRONTEND_DIR = "/app/frontend/static";
 
-    // CSP for the sandbox runtime document. User-authored artifacts execute
-    // within this policy. 'unsafe-inline' and 'unsafe-eval' are required for
-    // interactive components (code playgrounds, React JSX, etc.).
-    // connect-src 'none' blocks all network exfiltration (fetch, XHR, WebSocket).
-    // The sandbox iframe attribute (allow-scripts only, no allow-same-origin)
-    // provides an additional isolation layer: opaque origin, no cookie/storage/DOM access.
+    // CSP for the sandbox runtime document (/_sandbox/runtime.html).
+    //
+    // Security layers:
+    // 1. CSP sandbox directive: even when navigated to directly (outside an
+    //    iframe), the browser treats this document as sandboxed — opaque origin,
+    //    no cookie/storage/DOM access to any real origin.
+    // 2. The parent's iframe sandbox="allow-scripts" attribute provides a second
+    //    enforcement layer (intersection of CSP sandbox + attribute sandbox).
+    // 3. connect-src 'none' blocks all network exfiltration (fetch, XHR, WS).
+    // 4. frame-ancestors 'self' restricts embedding to the same origin, preventing
+    //    third-party sites from framing the runtime endpoint.
+    //
+    // 'unsafe-inline' is required for user-authored inline scripts/styles.
+    // 'unsafe-eval' is required for runtime-compiled frameworks (React JSX via
+    // Babel, Vue templates, new Function()-based code playgrounds).
     static final String SANDBOX_CSP =
-            "default-src 'none'; "
+            "sandbox allow-scripts; "
+                    + "default-src 'none'; "
                     + "script-src 'unsafe-inline' 'unsafe-eval' blob: data:; "
                     + "style-src 'unsafe-inline' data:; "
                     + "img-src data: blob:; "
@@ -70,13 +81,29 @@ public class SpaWebConfig implements WebMvcConfigurer {
                     + "form-action 'none'; "
                     + "object-src 'none'; "
                     + "frame-src 'none'; "
+                    + "frame-ancestors 'self'; "
                     + "base-uri 'none'";
 
     private final String cspDirectives;
+    private final String frontendDir;
 
-    public SpaWebConfig() {
-        log.info("SPA mode enabled — serving frontend from {}", FRONTEND_DIR);
+    public SpaWebConfig(
+            @Value("${nyravio.spa.frontend-dir:" + DEFAULT_FRONTEND_DIR + "}") String frontendDir) {
+        this.frontendDir = frontendDir.endsWith("/") ? frontendDir : frontendDir + "/";
+        String resourceLocation = "file:" + this.frontendDir;
+        log.info("SPA mode enabled — serving frontend from {}", resourceLocation);
         this.cspDirectives = buildCsp();
+    }
+
+    // Exact path for the sandbox runtime — no wildcards. Other resources
+    // under /_sandbox/ fall through to the SPA chain (which has stricter CSP).
+    private static final String SANDBOX_RUNTIME_PATH = "/_sandbox/runtime.html";
+
+    private static String lookupPath(jakarta.servlet.http.HttpServletRequest request) {
+        // getServletPath() returns empty with the default "/" mapping in some
+        // servlet containers and MockMvc; getRequestURI() is always populated.
+        String path = request.getServletPath();
+        return (path != null && !path.isEmpty()) ? path : request.getRequestURI();
     }
 
     @Bean
@@ -85,7 +112,7 @@ public class SpaWebConfig implements WebMvcConfigurer {
         return http
                 .securityMatcher(request ->
                         "GET".equals(request.getMethod())
-                                && request.getServletPath().startsWith("/_sandbox/"))
+                                && SANDBOX_RUNTIME_PATH.equals(lookupPath(request)))
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .headers(headers -> headers
@@ -99,12 +126,14 @@ public class SpaWebConfig implements WebMvcConfigurer {
     @Order(0)
     SecurityFilterChain spaSecurityFilterChain(HttpSecurity http) throws Exception {
         return http
-                .securityMatcher(request ->
-                        "GET".equals(request.getMethod())
-                                && !request.getServletPath().startsWith("/api/")
-                                && !request.getServletPath().startsWith("/health/")
-                                && !request.getServletPath().startsWith("/actuator/")
-                                && !request.getServletPath().startsWith("/_sandbox/"))
+                .securityMatcher(request -> {
+                        String path = lookupPath(request);
+                        return "GET".equals(request.getMethod())
+                                && !path.startsWith("/api/")
+                                && !path.startsWith("/health/")
+                                && !path.startsWith("/actuator/")
+                                && !SANDBOX_RUNTIME_PATH.equals(path);
+                })
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
                 // Stateless — no HTTP session needed for static file serving.
                 // Spring's default CSRF is active but inert: this chain's
@@ -126,12 +155,13 @@ public class SpaWebConfig implements WebMvcConfigurer {
 
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
+        String resourceLocation = "file:" + frontendDir;
         registry.addResourceHandler("/_app/**")
-                .addResourceLocations(FRONTEND_DIR + "_app/")
+                .addResourceLocations(resourceLocation + "_app/")
                 .setCacheControl(CacheControl.maxAge(365, TimeUnit.DAYS));
 
         registry.addResourceHandler("/**")
-                .addResourceLocations(FRONTEND_DIR)
+                .addResourceLocations(resourceLocation)
                 .resourceChain(true)
                 .addResolver(new PathResourceResolver() {
                     @Override
@@ -168,7 +198,7 @@ public class SpaWebConfig implements WebMvcConfigurer {
      * the deployed frontend build.
      */
     private String buildCsp() {
-        List<String> scriptHashes = computeInlineScriptHashes();
+        List<String> scriptHashes = computeInlineScriptHashes(frontendDir);
         StringBuilder scriptSrc = new StringBuilder("'self' 'wasm-unsafe-eval'");
         for (String hash : scriptHashes) {
             scriptSrc.append(" 'sha256-").append(hash).append("'");
@@ -191,21 +221,32 @@ public class SpaWebConfig implements WebMvcConfigurer {
     /**
      * Reads the SvelteKit-generated index.html, extracts inline {@code <script>}
      * blocks, and computes their SHA-256 hashes for inclusion in the CSP header.
-     * Returns an empty list if the file is not found (e.g., during tests) or if
-     * hash computation fails.
+     *
+     * <p>This class is only active when {@code nyravio.spa.enabled=true}
+     * (see {@link ConditionalOnProperty} on the class). In that mode, the
+     * production index.html is mandatory — startup fails fast if it is
+     * missing or unreadable, rather than silently serving a broken CSP.
+     * Backend-only deployments ({@code spa.enabled=false}) never load this
+     * class. Tests that do not enable SPA mode are unaffected.</p>
      */
-    private static List<String> computeInlineScriptHashes() {
-        Path indexHtml = Path.of("/app/frontend/static/index.html");
+    private static List<String> computeInlineScriptHashes(String dir) {
+        Path indexHtml = Path.of(dir, "index.html");
         if (!Files.isReadable(indexHtml)) {
-            log.info("SPA index.html not found at {} — CSP will not include inline script hashes", indexHtml);
-            return List.of();
+            throw new IllegalStateException(
+                    "SPA mode is enabled but the production index.html was not found at "
+                            + indexHtml + ". Ensure the frontend is built and deployed, "
+                            + "or set nyravio.spa.enabled=false for backend-only deployment.");
         }
         try {
             String html = Files.readString(indexHtml, StandardCharsets.UTF_8);
-            return computeScriptHashes(html);
+            List<String> hashes = computeScriptHashes(html);
+            if (hashes.isEmpty()) {
+                log.info("No inline scripts found in index.html — CSP script-src will not include hashes");
+            }
+            return hashes;
         } catch (IOException e) {
-            log.warn("Failed to compute inline script hashes for CSP: {}", e.getMessage());
-            return List.of();
+            throw new IllegalStateException(
+                    "Failed to read index.html for CSP hash computation: " + e.getMessage(), e);
         }
     }
 

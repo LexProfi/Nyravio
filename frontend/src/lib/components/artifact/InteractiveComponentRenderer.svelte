@@ -123,7 +123,8 @@
 			{
 				type: 'nyravio:sandbox-init',
 				html: sandboxDoc,
-				theme: themeStore.resolved === 'dark' ? 'dark' : 'light'
+				theme: themeStore.resolved === 'dark' ? 'dark' : 'light',
+				generation: renderKey
 			},
 			'*'
 		);
@@ -143,9 +144,13 @@
 		if (e.data.type === 'nyravio:sandbox-ready') {
 			sendContentToSandbox();
 		} else if (e.data.type === 'nyravio:rendered') {
+			// Reject stale rendered signals from previous generations.
+			if (e.data.generation !== renderKey) return;
 			iframeLoaded = true;
 			iframeCrashed = false;
 		} else if (e.data.type === 'nyravio:copy' && typeof e.data.text === 'string') {
+			// Reject clipboard from stale sandbox instances.
+			if (e.data.generation !== renderKey) return;
 			// Store for user-initiated clipboard write — limit size to prevent flooding.
 			pendingCopyText = e.data.text.slice(0, 1_000_000);
 		}

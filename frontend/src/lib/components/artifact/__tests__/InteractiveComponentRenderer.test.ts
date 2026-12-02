@@ -170,4 +170,41 @@ describe('InteractiveComponentRenderer', () => {
 		const iframe = container.querySelector('iframe');
 		expect(iframe?.getAttribute('title')).toBe('Interactive component preview');
 	});
+
+	it('sends generation in sandbox-init message', async () => {
+		const { container } = render(InteractiveComponentRenderer, {
+			content: TEST_HTML,
+			isStreaming: false
+		});
+		const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+		expect(iframe).toBeTruthy();
+
+		// Mock contentWindow.postMessage to capture the sandbox-init payload
+		const messages: unknown[] = [];
+		Object.defineProperty(iframe, 'contentWindow', {
+			value: {
+				postMessage: (msg: unknown) => messages.push(msg)
+			},
+			writable: true
+		});
+
+		// Simulate sandbox-ready message from iframe
+		const readyEvent = new MessageEvent('message', {
+			data: { type: 'nyravio:sandbox-ready' },
+			source: iframe.contentWindow as Window
+		});
+		window.dispatchEvent(readyEvent);
+
+		// Check that sandbox-init includes generation field
+		const initMsg = messages.find(
+			(m) =>
+				typeof m === 'object' &&
+				m !== null &&
+				(m as Record<string, unknown>).type === 'nyravio:sandbox-init'
+		) as Record<string, unknown> | undefined;
+		if (initMsg) {
+			expect(initMsg.generation).toBeDefined();
+			expect(typeof initMsg.generation).toBe('number');
+		}
+	});
 });

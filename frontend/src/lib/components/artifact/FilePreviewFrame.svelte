@@ -81,12 +81,19 @@
 
 	function sendContentToSandbox() {
 		if (!previewFrame?.contentWindow || !sandboxHtml) return;
+		// Compute entry directory for sandbox-side path resolution
+		const entryPath = entryFile.path.replace(/^\/+/, '');
+		const lastSlash = entryPath.lastIndexOf('/');
+		const entryDir = lastSlash >= 0 ? entryPath.slice(0, lastSlash) : '';
+
 		previewFrame.contentWindow.postMessage(
 			{
 				type: 'nyravio:sandbox-init',
 				html: sandboxHtml,
 				theme: dark ? 'dark' : 'light',
-				files: filesMap
+				files: filesMap,
+				entryDir,
+				generation: renderKey
 			},
 			'*'
 		);
@@ -99,6 +106,7 @@
 			sandboxReady = true;
 			sendContentToSandbox();
 		} else if (e.data.type === 'nyravio:rendered') {
+			if (e.data.generation !== renderKey) return;
 			iframeLoaded = true;
 			iframeCrashed = false;
 		}
@@ -128,11 +136,12 @@
 	});
 
 	// Theme sync via postMessage — the sandbox runtime handles theme
-	// updates without requiring a full reload.
+	// updates without requiring a full reload. Generation is included
+	// so the runtime rejects stale theme messages from previous instances.
 	$effect(() => {
 		if (sandboxReady && previewFrame?.contentWindow) {
 			previewFrame.contentWindow.postMessage(
-				{ type: 'nyravio:theme', theme: dark ? 'dark' : 'light' },
+				{ type: 'nyravio:theme', theme: dark ? 'dark' : 'light', generation: renderKey },
 				'*'
 			);
 		}
