@@ -66,8 +66,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 - Cross-tab broadcast protocol uses a dedicated `broadcastVersion` counter instead of the local cancellation `sessionGeneration` — ensures refresh-only state changes propagate correctly across tabs.
 - Cross-tab credential broadcast now detects user/session identity changes and performs full session isolation (abort in-flight requests, clear stores) before applying new credentials — prevents stale data leaks when switching accounts.
 - Backend logout now always revokes the Bearer-identified session (user intent) rather than the cookie session when the two differ, and preserves cookies belonging to the other session.
-- Logout retry transmits the stored `sessionId` in the request body, enabling the server to revoke the correct session even when cookies have expired.
-- Logout retry on page load is now protected by the cross-tab auth lock, preventing duplicate revocation across tabs.
+- Logout request body `sessionId` declares the target session for revocation; the server enforces that at least one credential (Bearer or refresh cookie) references that session before authorizing the operation. Session ID alone is not a credential — unauthenticated or mismatched requests return 403.
+- Logout retry on page load is now protected by the cross-tab auth lock, preventing duplicate revocation across tabs. Retries succeed when the refresh cookie is still present (browser sends it automatically); retries without any credential return 403 and the session expires naturally.
 - Sandbox runtime re-registers `message` and `pagehide` event listeners after `document.open()`/`document.close()` — `document.open()` removes all previously registered listeners per the HTML Standard.
 - Sandbox handshake uses a one-time `initSent` guard in parent components, preventing duplicate initialization from replayed `sandbox-ready` messages.
 - Removed unused `resolveFileReferences()` from `file-tree-utils.ts` — HTML resource resolution is handled by the sandbox runtime.

@@ -133,15 +133,18 @@ class LogoutAuthorizationTest {
         Creds a = login();
         long revsBefore = revocationRepository.count();
 
-        mockMvc.perform(post("/api/auth/logout")
+        MvcResult result = mockMvc.perform(post("/api/auth/logout")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(logoutBody(a.sessionId())))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isForbidden())
+                .andReturn();
 
         // Session A must still exist — not revoked
         assertThat(sessionRepository.findById(a.sessionId())).isPresent();
         // No new token revocations
         assertThat(revocationRepository.count()).isEqualTo(revsBefore);
+        // No cookie clearing on denial
+        assertThat(result.getResponse().getCookie("nyravio_rt")).isNull();
     }
 
     // ---- Row 2: Bearer A + cookie A, target A → revoke A ----
@@ -233,17 +236,20 @@ class LogoutAuthorizationTest {
         Creds b = login();
         long revsBefore = revocationRepository.count();
 
-        mockMvc.perform(post("/api/auth/logout")
+        MvcResult result = mockMvc.perform(post("/api/auth/logout")
                         .cookie(b.refreshCookie())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(logoutBody(a.sessionId())))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isForbidden())
+                .andReturn();
 
         // Both sessions must still exist
         assertThat(sessionRepository.findById(a.sessionId())).isPresent();
         assertThat(sessionRepository.findById(b.sessionId())).isPresent();
         // No new revocations
         assertThat(revocationRepository.count()).isEqualTo(revsBefore);
+        // B's cookie must NOT be cleared
+        assertThat(result.getResponse().getCookie("nyravio_rt")).isNull();
     }
 
     // ---- Row 6: Bearer B + cookie B, target A → denied ----
@@ -254,18 +260,21 @@ class LogoutAuthorizationTest {
         Creds b = login();
         long revsBefore = revocationRepository.count();
 
-        mockMvc.perform(post("/api/auth/logout")
+        MvcResult result = mockMvc.perform(post("/api/auth/logout")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + b.accessToken())
                         .cookie(b.refreshCookie())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(logoutBody(a.sessionId())))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isForbidden())
+                .andReturn();
 
         // Both sessions untouched
         assertThat(sessionRepository.findById(a.sessionId())).isPresent();
         assertThat(sessionRepository.findById(b.sessionId())).isPresent();
         // No new revocations
         assertThat(revocationRepository.count()).isEqualTo(revsBefore);
+        // No cookie clearing on denial
+        assertThat(result.getResponse().getCookie("nyravio_rt")).isNull();
     }
 
     // ---- Row 7: Cross-user target, Bearer B + cookie B → denied ----
@@ -319,6 +328,40 @@ class LogoutAuthorizationTest {
         assertThat(sessionRepository.findById(a.sessionId())).isEmpty();
         revocationCache.invalidate();
         assertThat(revocationRepository.existsByJti(a.accessJti())).isTrue();
+    }
+
+    // ---- Idempotent retry: session already revoked, cookie still valid JWT ----
+
+    @Test
+    void retryAfterRevocation_cookiePresent_returns204_idempotent() throws Exception {
+        Creds a = login();
+
+        // First logout — revokes session A
+        mockMvc.perform(post("/api/auth/logout")
+                        .cookie(a.refreshCookie())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(logoutBody(a.sessionId())))
+                .andExpect(status().isNoContent());
+
+        assertThat(sessionRepository.findById(a.sessionId())).isEmpty();
+
+        // Retry — cookie JWT is still a valid signature (safeValidateRefreshCookie
+        // checks signature, not revocation). Session is already gone, so
+        // revokeSession() is a no-op. Must return 204, not 403.
+        revocationCache.invalidate();
+        MvcResult result = mockMvc.perform(post("/api/auth/logout")
+                        .cookie(a.refreshCookie())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(logoutBody(a.sessionId())))
+                .andExpect(status().isNoContent())
+                .andReturn();
+
+        // Session still gone
+        assertThat(sessionRepository.findById(a.sessionId())).isEmpty();
+        // Cookie cleared again (idempotent)
+        Cookie cleared = result.getResponse().getCookie("nyravio_rt");
+        assertThat(cleared).isNotNull();
+        assertThat(cleared.getMaxAge()).isEqualTo(0);
     }
 
     @Test
