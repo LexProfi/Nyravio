@@ -134,8 +134,8 @@ Nyravio previously stored refresh tokens and trusted device tokens in browser `l
 
 The migration is automatic — no operator or user action is required:
 
-- **Server-side**: New login and refresh responses set `HttpOnly` cookies instead of returning tokens in the JSON body. Previously issued refresh tokens remain valid until their natural expiry; the server accepts both cookie-based and (for backwards compatibility during the transition) any in-flight token-based requests.
-- **Client-side**: On every page load, the frontend removes `nyravio_rt` and `nyravio_tdt` from `localStorage` if present. Users with active sessions transition automatically on their next token refresh. Users with expired sessions will be prompted to log in again — this is expected and no data is lost.
+- **Server-side**: New login and refresh responses set `HttpOnly` cookies instead of returning tokens in the JSON body. Previously issued refresh tokens remain valid until their natural expiry. The refresh endpoint reads the token exclusively from the `HttpOnly` cookie — it does not accept tokens in request headers or JSON bodies.
+- **Client-side**: On every page load, the frontend removes `nyravio_rt` and `nyravio_tdt` from `localStorage` if present. Users with active sessions will re-authenticate automatically on their next token refresh, which reads from the new cookie. Users whose sessions have expired or who have not visited since the migration will be prompted to log in again — this is expected and no data is lost.
 - **CSRF protection**: Login, MFA verify, and setup responses now include a `csrfToken` field. The frontend sends this as the `X-CSRF-Token` header on authenticated state-changing requests. The `X-Requested-With: Nyravio` header remains a valid fallback for requests without a CSRF token (e.g., cookie-only logout with expired JWT).
 
 No data loss occurs during migration. After all deployed clients have initialized at least once, the legacy cleanup code can be removed in a future release.

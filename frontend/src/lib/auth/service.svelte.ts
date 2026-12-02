@@ -50,6 +50,10 @@ let activeRefreshPromise: Promise<boolean> | null = null;
 let sessionGeneration = 0;
 let sessionController = new AbortController();
 let currentSessionId: string | null = null;
+// Monotonically increasing counter for cross-tab broadcast ordering.
+// Incremented on every setSession() and clearSession() — unlike
+// sessionGeneration (cancellation epoch), this advances on refresh too.
+let broadcastVersion = 0;
 
 const fallbackMutex = createMutex();
 
@@ -135,11 +139,13 @@ function setSession(response: LoginResponse): void {
 	if (response.csrfToken) {
 		setCsrfToken(response.csrfToken);
 	}
+	broadcastVersion++;
 	scheduleProactiveRefresh();
 }
 
 function clearSession(): void {
 	advanceSession();
+	broadcastVersion++;
 	accessToken = null;
 	currentSessionId = null;
 	user = null;
@@ -169,7 +175,7 @@ function buildCredentialsPayload(response: LoginResponse) {
 		},
 		expiresIn: response.expiresIn,
 		sessionId: currentSessionId,
-		generation: sessionGeneration
+		version: broadcastVersion
 	};
 }
 
@@ -260,7 +266,7 @@ async function logout(): Promise<void> {
 		const csrf = getCsrfToken();
 		const sid = currentSessionId;
 		clearSession();
-		broadcastLogout(sid, sessionGeneration);
+		broadcastLogout(sid, broadcastVersion);
 
 		// Mark logout intent in localStorage with the session's sessionId (a
 		// non-secret UUID) — ties the intent to the specific session being
@@ -269,7 +275,7 @@ async function logout(): Promise<void> {
 		// supersedes it.
 		setLogoutIntent(sid);
 
-		const success = await attemptServerLogout(token, csrf);
+		const success = await attemptServerLogout(token, csrf, sid);
 		if (success) {
 			clearLogoutIntent();
 		}
@@ -314,11 +320,17 @@ function hasLogoutIntent(): boolean {
 	return getLogoutIntent() !== null;
 }
 
-async function attemptServerLogout(token: string | null, csrf: string | null): Promise<boolean> {
+async function attemptServerLogout(
+	token: string | null,
+	csrf: string | null,
+	sessionId?: string | null
+): Promise<boolean> {
 	try {
 		// Always call the server — even without a Bearer token the cookie-based
 		// logout path on the server will revoke the session via the refresh cookie.
-		await api.post('/api/auth/logout', undefined, true, {
+		// When retrying a failed logout (no token/csrf), pass the sessionId so the
+		// server can target the correct session for revocation.
+		await api.post('/api/auth/logout', sessionId ? { sessionId } : undefined, true, {
 			...(token ? { Authorization: `Bearer ${token}` } : {}),
 			...(csrf ? { 'X-CSRF-Token': csrf } : {})
 		});
@@ -337,11 +349,19 @@ async function attemptServerLogout(token: string | null, csrf: string | null): P
  * making a server call.
  */
 function applyBroadcastCredentials(msg: AuthMessage & { type: 'session-credentials' }): void {
+	// Full isolation when user or session identity changes — abort
+	// in-flight requests and clear UI stores to prevent data mixing.
+	if (user && user.id !== msg.user.id) {
+		advanceSession();
+		clearAllStores();
+	} else if (currentSessionId && msg.sessionId && currentSessionId !== msg.sessionId) {
+		advanceSession();
+	}
 	accessToken = msg.accessToken;
+	currentSessionId = msg.sessionId;
 	tokenExpiresAt = Date.now() + msg.expiresIn * 1000;
 	user = msg.user;
-	currentSessionId = msg.sessionId;
-	sessionGeneration = msg.generation;
+	broadcastVersion = msg.version;
 	loadAvatarBlob(msg.user.avatarUrl);
 	if (msg.csrfToken) {
 		setCsrfToken(msg.csrfToken);
@@ -388,15 +408,22 @@ async function initialize(): Promise<void> {
 	// Coordinate session state across browser tabs via BroadcastChannel.
 	onAuthMessage((msg) => {
 		if (msg.type === 'logout') {
+			// Only clear this tab's session if the logout targets our session
+			// or is a blanket logout (no sessionId). A logout from a different
+			// session (e.g. a stale tab) must not destroy the current one.
+			if (msg.sessionId && currentSessionId && msg.sessionId !== currentSessionId) {
+				return;
+			}
 			clearSession();
+			broadcastVersion = msg.version;
 			const returnUrl =
 				typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
 			errorStore.setSessionExpired(returnUrl);
 		} else if (msg.type === 'session-credentials') {
 			// Another tab completed an auth operation — apply the credentials
 			// directly instead of triggering a redundant refresh call. The
-			// generation counter prevents applying stale messages.
-			if (msg.generation > sessionGeneration) {
+			// broadcast version counter prevents applying stale messages.
+			if (msg.version > broadcastVersion) {
 				applyBroadcastCredentials(msg);
 			}
 		}
@@ -418,12 +445,15 @@ async function initialize(): Promise<void> {
 
 	if (hasLogoutIntent()) {
 		// A previous logout failed to reach the server — retry the server-side
-		// revocation (the refresh cookie is still present). The intent is only
-		// cleared on confirmed revocation so it persists across failed retries.
-		const success = await attemptServerLogout(null, null);
-		if (success) {
-			clearLogoutIntent();
-		}
+		// revocation under the auth lock so concurrent tabs don't race.
+		await withAuthLock(async () => {
+			if (!hasLogoutIntent()) return; // Another tab already handled it
+			const intentSessionId = getLogoutIntent();
+			const success = await attemptServerLogout(null, null, intentSessionId);
+			if (success) {
+				clearLogoutIntent();
+			}
+		});
 		// Don't attempt silent refresh — user intended to log out.
 	} else {
 		// Always attempt silent refresh — the HttpOnly refresh token cookie

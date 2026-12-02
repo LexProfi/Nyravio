@@ -237,6 +237,18 @@
 						document.write(html);
 						document.close();
 
+						// document.open() removes all event listeners previously
+						// registered on window — re-register them so that theme
+						// updates and clipboard forwarding continue to work after
+						// the document replacement.
+						window.addEventListener('message', handleParentMessage);
+						window.addEventListener('message', handleInternalMessage);
+						window.addEventListener('pagehide', function () {
+							initialized = false;
+							activeGeneration = null;
+							parentOrigin = null;
+						});
+
 						// Apply theme after write — synchronous, no visual flash.
 						applyTheme(theme);
 
@@ -272,7 +284,9 @@
 					}
 				}
 
-				// Both listeners are on window and survive document.open/write/close.
+				// Initial listener registration — receives sandbox-init before
+				// document.open(). After document replacement, listeners are
+				// re-registered inside the init handler above.
 				window.addEventListener('message', handleParentMessage);
 				window.addEventListener('message', handleInternalMessage);
 

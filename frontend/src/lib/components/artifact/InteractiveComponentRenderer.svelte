@@ -106,11 +106,13 @@
 	// the runtime signals readiness. renderKey changes on every content/theme
 	// update, triggering an iframe navigation (reload) to re-initialize.
 	let renderKey = $state(0);
+	let initSent = $state(false);
 
 	$effect(() => {
 		const html = sandboxDoc;
 		if (!html) return;
 		renderKey = untrack(() => renderKey) + 1;
+		initSent = false;
 		iframeLoaded = false;
 		pendingCopyText = null;
 	});
@@ -142,6 +144,8 @@
 		if (!e.data || typeof e.data !== 'object') return;
 
 		if (e.data.type === 'nyravio:sandbox-ready') {
+			if (initSent) return; // Already sent init for this renderKey
+			initSent = true;
 			sendContentToSandbox();
 		} else if (e.data.type === 'nyravio:rendered') {
 			// Reject stale rendered signals from previous generations.

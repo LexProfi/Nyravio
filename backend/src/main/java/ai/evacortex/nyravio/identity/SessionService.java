@@ -108,6 +108,28 @@ public class SessionService {
     }
 
     /**
+     * Revoke a session by its ID alone — looks up userId and tenantId from
+     * the session entity. Used for client-side logout retry where no Bearer
+     * or cookie credentials are available, only the stored sessionId.
+     * Returns true if the session was found and revoked.
+     */
+    @Transactional
+    public boolean revokeSessionById(String sessionId) {
+        return sessionRepository.findById(sessionId)
+                .map(session -> {
+                    sessionLock.acquireUserSessionLock(session.getUserId(), session.getTenantId());
+                    revokeSessionTokens(session);
+                    sessionRepository.delete(session);
+                    evictSessionExistenceCacheAfterCommit(sessionId);
+                    disconnectBySessionAfterCommit(session.getTenantId(), sessionId);
+                    log.info("Session revoked by ID (sessionId={}, userId={})",
+                            sessionId, session.getUserId());
+                    return true;
+                })
+                .orElse(false);
+    }
+
+    /**
      * Revoke ALL sessions except the specified one. Uses database-driven
      * bulk INSERT to guarantee completeness regardless of session count.
      */

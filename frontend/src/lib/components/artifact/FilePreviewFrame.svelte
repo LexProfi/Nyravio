@@ -33,6 +33,7 @@
 	let crashTimer: ReturnType<typeof setTimeout> | null = null;
 	let renderKey = $state(0);
 	let sandboxReady = $state(false);
+	let initSent = $state(false);
 
 	// Build the HTML for the sandbox. For fragments, wrap in a document.
 	// For full HTML, pass as-is — the sandbox runtime handles theme/render.
@@ -67,12 +68,16 @@
 		return map;
 	});
 
-	// When entry file content changes, reload the sandbox.
+	// When any file content changes, reload the sandbox — not just the
+	// entry file, since CSS/JS dependencies are resolved inside the sandbox.
 	$effect(() => {
 		void entryFile.path;
-		void entryFile.content;
+		for (const f of files) {
+			void f.content;
+		}
 		renderKey = untrack(() => renderKey) + 1;
 		sandboxReady = false;
+		initSent = false;
 		iframeLoaded = false;
 		iframeCrashed = false;
 	});
@@ -103,7 +108,9 @@
 		if (!previewFrame || e.source !== previewFrame.contentWindow) return;
 		if (!e.data || typeof e.data !== 'object') return;
 		if (e.data.type === 'nyravio:sandbox-ready') {
+			if (initSent) return; // Already sent init for this renderKey
 			sandboxReady = true;
+			initSent = true;
 			sendContentToSandbox();
 		} else if (e.data.type === 'nyravio:rendered') {
 			if (e.data.generation !== renderKey) return;

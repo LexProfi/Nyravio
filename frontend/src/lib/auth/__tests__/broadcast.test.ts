@@ -43,11 +43,11 @@ describe('broadcast', () => {
 			user: { id: 'u', displayName: 'U', role: 'user', avatarUrl: null },
 			expiresIn: 3600,
 			sessionId: 'session-abc',
-			generation: 1
+			version: 1
 		});
 	});
 
-	it('onAuthMessage filters messages without generation', () => {
+	it('onAuthMessage filters messages without version', () => {
 		// Create a second channel to simulate cross-tab delivery
 		const sender = new BroadcastChannel('nyravio-auth');
 		const received: AuthMessage[] = [];
@@ -55,13 +55,13 @@ describe('broadcast', () => {
 
 		return new Promise<void>((resolve) => {
 			// Valid message
-			sender.postMessage({ type: 'logout', sessionId: null, generation: 1 });
-			// Invalid: missing generation
+			sender.postMessage({ type: 'logout', sessionId: null, version: 1 });
+			// Invalid: missing version
 			sender.postMessage({ type: 'logout', sessionId: null });
 			// Invalid: not an object
 			sender.postMessage('string');
 			// Invalid: missing type
-			sender.postMessage({ generation: 1 });
+			sender.postMessage({ version: 1 });
 
 			setTimeout(() => {
 				// Only the first (valid) message should have been passed to callback
@@ -86,7 +86,7 @@ describe('broadcast', () => {
 			user: { id: 'user-1', displayName: 'Test', role: 'user', avatarUrl: null },
 			expiresIn: 3600,
 			sessionId: 'session-abc',
-			generation: 3
+			version: 3
 		};
 
 		return new Promise<void>((resolve) => {
@@ -98,7 +98,7 @@ describe('broadcast', () => {
 				if (received[0].type === 'session-credentials') {
 					expect(received[0].accessToken).toBe('token-123');
 					expect(received[0].sessionId).toBe('session-abc');
-					expect(received[0].generation).toBe(3);
+					expect(received[0].version).toBe(3);
 				}
 				unsub();
 				sender.close();
@@ -116,7 +116,7 @@ describe('broadcast', () => {
 		unsub();
 
 		return new Promise<void>((resolve) => {
-			sender.postMessage({ type: 'logout', sessionId: null, generation: 1 });
+			sender.postMessage({ type: 'logout', sessionId: null, version: 1 });
 
 			setTimeout(() => {
 				// Should NOT have received the message

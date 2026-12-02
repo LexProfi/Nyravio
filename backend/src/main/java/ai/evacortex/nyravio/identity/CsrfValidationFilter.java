@@ -68,6 +68,11 @@ public class CsrfValidationFilter extends OncePerRequestFilter {
     private static final String SAML_ACS_PATH = "/api/auth/sso/saml/acs";
     // Cookie name from AuthCookieService — checked to determine whether
     // an unauthenticated request carries browser-managed credentials.
+    // Note: nyravio_tdt (trusted device cookie) is intentionally NOT
+    // checked here — it is not a session credential. It only bypasses
+    // MFA during password-based login. A CSRF attack exploiting TDT
+    // would still require the victim's password, so it does not grant
+    // access to an existing session.
     private static final String REFRESH_COOKIE_NAME = "nyravio_rt";
 
     private final CsrfTokenService csrfTokenService;

@@ -50,7 +50,7 @@ dependencies {
     implementation("com.nimbusds:nimbus-jose-jwt:10.11")
     implementation("org.springframework.security:spring-security-saml2-service-provider")
 
-    implementation("org.jsoup:jsoup:1.18.3")
+    implementation("org.jsoup:jsoup:1.19.1")
     implementation("com.pgvector:pgvector:0.1.6")
     implementation("io.github.jbellis:jvector:4.0.2")
 

@@ -130,12 +130,22 @@ function renderInline(text: string): string {
 	}
 
 	// 1b: Inline math $...$ — protects content (e.g. $a*b$) from formatting.
+	// Backslash escaping uses parity check (same as formatting delimiters):
+	// odd preceding backslashes = escaped $, even = literal backslash(es) + math.
 	const mathTokens: StructToken[] = [];
 	{
-		const re = /(?<!\$|\\)\$(?!\$)([^\n$]+?)\$(?!\d)/g;
+		const re = /(?<!\$)\$(?!\$)([^\n$]+?)\$(?!\d)/g;
 		let m: RegExpExecArray | null;
 		while ((m = re.exec(text)) !== null) {
 			const start = m.index;
+			// Count preceding backslashes — odd count means $ is escaped
+			let bs = 0;
+			let bp = start - 1;
+			while (bp >= 0 && text[bp] === '\\') {
+				bs++;
+				bp--;
+			}
+			if (bs % 2 === 1) continue;
 			const end = start + m[0].length;
 			if (overlapsAny(start, end, codeTokens)) continue;
 			const latex = m[1];

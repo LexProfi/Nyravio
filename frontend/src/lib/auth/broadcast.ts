@@ -19,7 +19,7 @@ export interface SessionCredentialsPayload {
 	user: { id: string; displayName: string; role: string; avatarUrl: string | null };
 	expiresIn: number;
 	sessionId: string | null;
-	generation: number;
+	version: number;
 }
 
 interface SessionCredentialsMessage extends SessionCredentialsPayload {
@@ -29,7 +29,7 @@ interface SessionCredentialsMessage extends SessionCredentialsPayload {
 interface LogoutMessage {
 	type: 'logout';
 	sessionId: string | null;
-	generation: number;
+	version: number;
 }
 
 export type AuthMessage = SessionCredentialsMessage | LogoutMessage;
@@ -51,11 +51,11 @@ function getChannel(): BroadcastChannel | null {
 	return channel;
 }
 
-export function broadcastLogout(sessionId: string | null, generation: number): void {
+export function broadcastLogout(sessionId: string | null, version: number): void {
 	getChannel()?.postMessage({
 		type: 'logout',
 		sessionId,
-		generation
+		version
 	} satisfies LogoutMessage);
 }
 
@@ -75,7 +75,7 @@ export function onAuthMessage(callback: AuthMessageCallback): () => void {
 			e.data &&
 			typeof e.data === 'object' &&
 			typeof e.data.type === 'string' &&
-			typeof e.data.generation === 'number'
+			typeof e.data.version === 'number'
 		) {
 			callback(e.data as AuthMessage);
 		}

@@ -618,6 +618,19 @@ describe('escaped delimiters (AUD-R6-11)', () => {
 		expect(html).not.toContain('katex');
 	});
 
+	it('escaped math delimiters are literal', () => {
+		const { html } = renderMarkdown('\\$x^2\\$ is not math');
+		expect(html).not.toContain('katex');
+		expect(html).toContain('$x^2$');
+	});
+
+	it('double backslash before math delimiter = literal backslash + math', async () => {
+		await ensureKatexLoaded();
+		const { html } = renderMarkdown('\\\\$x^2$');
+		expect(html).toContain('\\');
+		expect(html).toContain('katex');
+	});
+
 	it('unescaped formatting after escaped delimiter works', () => {
 		const { html } = renderMarkdown('\\*literal* **bold**');
 		expect(html).toContain('<strong>bold</strong>');
