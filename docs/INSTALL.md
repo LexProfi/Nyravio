@@ -106,7 +106,7 @@ server:
 # Or: SERVER_FORWARD_HEADERS_STRATEGY=native
 ```
 
-This activates Tomcat's `RemoteIpValve`, which rewrites the servlet request's `getScheme()`, `getServerName()` and `getServerPort()` from the `X-Forwarded-Proto` and `X-Forwarded-Host` headers sent by the proxy. The application never reads forwarded headers directly — it relies on the rewritten servlet request attributes. This is **required** for CSRF Origin validation to work correctly when the proxy forwards requests internally over HTTP.
+This activates Tomcat's `RemoteIpValve`, which rewrites the servlet request's `getScheme()` and `getServerPort()` from `X-Forwarded-Proto` (https → scheme `https`, port `443`). The application never reads forwarded headers directly — it relies on the rewritten servlet request attributes and the forwarded `Host` header. This is **required** for CSRF Origin validation to work correctly when the proxy forwards requests internally over HTTP.
 
 By default, Tomcat only trusts forwarded headers from private IP ranges (`10.*`, `172.16–31.*`, `192.168.*`, `127.*`, `::1`). If your proxy connects from a different address, configure `server.tomcat.remoteip.internal-proxies` with the appropriate CIDR pattern.
 
@@ -115,7 +115,7 @@ Additional requirements:
 - TLS must be terminated at the proxy — clients connect via HTTPS
 - Do **not** enable `forward-headers-strategy: native` without a trusted proxy in front of the application — it would allow external clients to spoof their origin via forged `X-Forwarded-*` headers
 
-**Troubleshooting CSRF 403 errors:** If legitimate requests return `403 Forbidden` with "Origin validation failed", the reverse proxy is not correctly conveying the external hostname. The CSRF layer compares the browser's `Origin` header (e.g., `https://app.example.com`) against the servlet request's host — when the proxy rewrites the Host to an internal address (e.g., `localhost:8080`) without setting `X-Forwarded-Host`, and `forward-headers-strategy: native` is not enabled, the check fails. Fix: enable `forward-headers-strategy: native` and ensure the proxy sets `X-Forwarded-Proto` and either forwards the original `Host` header or sets `X-Forwarded-Host`.
+**Troubleshooting CSRF 403 errors:** If legitimate requests return `403 Forbidden` with "Origin validation failed", the reverse proxy is not correctly conveying the external hostname. The CSRF layer compares the browser's `Origin` header (e.g., `https://app.example.com`) against the servlet request's host and scheme — when the proxy replaces the Host header with an internal address (e.g., `localhost:8080`) and `forward-headers-strategy: native` is not enabled, the comparison fails. Fix: enable `forward-headers-strategy: native`, ensure the proxy sets `X-Forwarded-Proto: https`, and either forward the original `Host` header unchanged or configure `server.tomcat.remoteip.host-header=X-Forwarded-Host` with a matching `X-Forwarded-Host` header from the proxy.
 
 **Same-origin deployment:** Auth cookies use `SameSite=Lax`, which requires the frontend and API to be served from the same origin (scheme + host + port). Split-origin deployments (e.g., `app.example.com` frontend with `api.example.com` backend) will not receive cookies on cross-origin API requests. Use a reverse proxy to serve both under a single origin.
 

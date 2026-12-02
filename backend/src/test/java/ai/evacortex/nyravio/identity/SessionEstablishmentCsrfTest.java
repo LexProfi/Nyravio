@@ -86,9 +86,10 @@ class SessionEstablishmentCsrfTest {
     void login_sameOrigin_passesOriginValidation() throws Exception {
         // MockHttpServletRequest defaults: serverName=localhost, serverPort=80,
         // scheme=http. The Origin header must match.
+        // No X-Requested-With or CSRF token — unauthenticated requests are
+        // protected by Origin validation alone (Layer 1).
         mockMvc.perform(post("/api/auth/login")
                         .header("Origin", "http://localhost")
-                        .header("X-Requested-With", "Nyravio")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"email":"csrf@example.com","password":"password123A"}
@@ -101,10 +102,10 @@ class SessionEstablishmentCsrfTest {
     @Test
     void login_crossOrigin_rejectedByCsrfFilter() throws Exception {
         // Cross-origin POST — CsrfValidationFilter Layer 1 rejects before
-        // the request reaches AuthController.login().
+        // the request reaches AuthController.login(). No CSRF headers
+        // present — Origin validation is the sole defense.
         mockMvc.perform(post("/api/auth/login")
                         .header("Origin", "https://evil.com")
-                        .header("X-Requested-With", "Nyravio")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"email":"csrf@example.com","password":"password123A"}
@@ -119,9 +120,8 @@ class SessionEstablishmentCsrfTest {
         // When neither Origin nor Referer is present, OriginValidationService
         // returns true — SameSite=Lax cookies handle cross-site protection.
         // This is the legitimate same-site request path (some browsers omit
-        // Origin on same-site POST).
+        // Origin on same-site POST). No CSRF headers needed.
         mockMvc.perform(post("/api/auth/login")
-                        .header("X-Requested-With", "Nyravio")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"email":"csrf@example.com","password":"password123A"}
@@ -133,10 +133,10 @@ class SessionEstablishmentCsrfTest {
 
     @Test
     void login_crossOriginReferer_rejectedByCsrfFilter() throws Exception {
-        // No Origin header, but Referer from a different site — rejected.
+        // No Origin header, but Referer from a different site — rejected
+        // by Origin validation Layer 1. No CSRF headers present.
         mockMvc.perform(post("/api/auth/login")
                         .header("Referer", "https://evil.com/phishing")
-                        .header("X-Requested-With", "Nyravio")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"email":"csrf@example.com","password":"password123A"}
@@ -150,9 +150,9 @@ class SessionEstablishmentCsrfTest {
     void setup_crossOrigin_rejectedByCsrfFilter() throws Exception {
         // Setup is also unauthenticated and permitAll() — Origin validation
         // must still apply. Cross-origin setup attempt must be blocked.
+        // No CSRF headers — Origin-only protection.
         mockMvc.perform(post("/api/setup")
                         .header("Origin", "https://evil.com")
-                        .header("X-Requested-With", "Nyravio")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"email":"admin@example.com","password":"adminPass123",
