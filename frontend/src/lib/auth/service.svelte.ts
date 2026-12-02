@@ -50,12 +50,21 @@ let activeRefreshPromise: Promise<boolean> | null = null;
 let sessionGeneration = 0;
 let sessionController = new AbortController();
 let currentSessionId: string | null = null;
-// Local cache of the shared auth revision. The authoritative value lives
-// in localStorage (AUTH_REVISION_KEY), updated under the Web Lock for
-// cross-tab atomicity. The local cache avoids a synchronous localStorage
-// read on every broadcast message; it is updated on every local state
-// change (advanceSharedRevision) and on accepted broadcast messages.
-let authRevision = 0;
+// Two-level revision tracking (AUD-R9-03/04):
+//
+// appliedRevision — the revision of the last auth state actually applied
+//   locally (setSession, clearSession, applyBroadcastCredentials). Used
+//   for stale message rejection: a broadcast with revision <= appliedRevision
+//   carries credentials/logout we already processed.
+//
+// observedRevision — the highest revision we have SEEN, from any source
+//   (localStorage storage events, applied operations). Always >=
+//   appliedRevision. NOT used for broadcast acceptance — a storage event
+//   may deliver the revision number before the BroadcastChannel delivers
+//   the corresponding credentials. If we rejected broadcasts based on
+//   observedRevision, the credentials/logout message would be lost.
+let appliedRevision = 0;
+let observedRevision = 0;
 const AUTH_REVISION_KEY = 'nyravio_auth_rev';
 
 function readSharedRevision(): number {
@@ -78,7 +87,7 @@ function readSharedRevision(): number {
  */
 function advanceSharedRevision(): number {
 	const shared = readSharedRevision();
-	const next = Math.max(shared, authRevision) + 1;
+	const next = Math.max(shared, appliedRevision, observedRevision) + 1;
 	try {
 		if (typeof localStorage !== 'undefined') {
 			localStorage.setItem(AUTH_REVISION_KEY, String(next));
@@ -86,7 +95,8 @@ function advanceSharedRevision(): number {
 	} catch {
 		// Storage unavailable — revision tracked in-memory only
 	}
-	authRevision = next;
+	appliedRevision = next;
+	observedRevision = next;
 	return next;
 }
 
@@ -233,7 +243,7 @@ function buildCredentialsPayload(response: LoginResponse) {
 		expiresIn: response.expiresIn,
 		tokenExpiresAt,
 		sessionId: currentSessionId,
-		revision: authRevision
+		revision: appliedRevision
 	};
 }
 
@@ -271,16 +281,18 @@ async function silentRefresh(): Promise<boolean> {
 	// Deduplicate concurrent refresh calls — proactive timer, reactive 401
 	// retry, and multi-tab coordination all share a single in-flight request.
 	if (activeRefreshPromise) return activeRefreshPromise;
-	const preQueueRevision = authRevision;
+	const preQueueRevision = appliedRevision;
 	const promise = withAuthLock(async () => {
 		// Post-lock validity: another tab may have logged out while we
 		// were queued. Proceeding with refresh would re-establish a
 		// session the user intended to end.
 		if (hasLogoutIntent()) return false;
-		// Post-lock freshness: if another tab (or broadcast) updated
+		// Post-lock freshness: if another tab (or broadcast) APPLIED
 		// credentials while we waited for the lock and the token is
-		// still valid, skip the redundant server call.
-		if (authRevision > preQueueRevision && accessToken) {
+		// still valid, skip the redundant server call. Uses
+		// appliedRevision — a storage event that only bumped
+		// observedRevision does not mean we have new credentials.
+		if (appliedRevision > preQueueRevision && accessToken) {
 			scheduleProactiveRefresh();
 			return true;
 		}
@@ -321,7 +333,18 @@ async function performRefresh(): Promise<boolean> {
 }
 
 async function logout(): Promise<void> {
+	// Capture session identity BEFORE queuing for the lock (AUD-R9-05).
+	// If the session changes while we wait (another tab logs in as a
+	// different user, or broadcasts credentials for a new session), the
+	// original logout intent is moot — we must not clear the new session.
+	const preQueueGeneration = sessionGeneration;
 	await withAuthLock(async () => {
+		// Post-lock identity check: if sessionGeneration advanced while
+		// we were queued, the session identity changed. The user's logout
+		// intent was for the old session which is already gone. Skip to
+		// avoid destroying the new session.
+		if (sessionGeneration !== preQueueGeneration) return;
+
 		// Cancel proactive refresh first to prevent race: the timer could fire
 		// during the await below and restore the session we're trying to end.
 		if (refreshTimer) {
@@ -335,7 +358,7 @@ async function logout(): Promise<void> {
 		const csrf = getCsrfToken();
 		const sid = currentSessionId;
 		clearSession();
-		broadcastLogout(sid, authRevision);
+		broadcastLogout(sid, appliedRevision);
 
 		// Mark logout intent in localStorage with the session's sessionId (a
 		// non-secret UUID) — ties the intent to the specific session being
@@ -344,11 +367,13 @@ async function logout(): Promise<void> {
 		// supersedes it.
 		setLogoutIntent(sid);
 
-		const success = await attemptServerLogout(token, csrf, sid);
-		if (success) {
+		const result = await attemptServerLogout(token, csrf, sid);
+		if (result === 'confirmed') {
 			clearLogoutIntent();
 		}
-		// If failed, the intent stays so initialize() will retry.
+		// 'transient': intent stays so initialize() will retry.
+		// 'rejected': intent stays — initial logout with credentials that
+		// get rejected (CSRF issue) should be retried via initialize().
 	});
 }
 
@@ -389,11 +414,13 @@ function hasLogoutIntent(): boolean {
 	return getLogoutIntent() !== null;
 }
 
+type LogoutResult = 'confirmed' | 'transient' | 'rejected';
+
 async function attemptServerLogout(
 	token: string | null,
 	csrf: string | null,
 	sessionId?: string | null
-): Promise<boolean> {
+): Promise<LogoutResult> {
 	try {
 		// Always call the server — even without a Bearer token the cookie-based
 		// logout path on the server will revoke the session via the refresh cookie.
@@ -403,10 +430,18 @@ async function attemptServerLogout(
 			...(token ? { Authorization: `Bearer ${token}` } : {}),
 			...(csrf ? { 'X-CSRF-Token': csrf } : {})
 		});
-		return true;
-	} catch {
-		// Server unreachable — intent flag stays for retry on next initialize.
-		return false;
+		return 'confirmed';
+	} catch (e) {
+		// Classify the failure to decide retry strategy (AUD-R9-02):
+		// - 401/403: permanent rejection — no credentials can authorize this
+		//   logout. Session either already revoked or we have no way to prove
+		//   ownership. Clearing the intent prevents infinite retry.
+		// - Other HTTP errors (5xx) or network errors: transient failure,
+		//   intent stays for retry on next initialize.
+		if (e instanceof HttpError && (e.status === 401 || e.status === 403)) {
+			return 'rejected';
+		}
+		return 'transient';
 	}
 }
 
@@ -418,8 +453,11 @@ async function attemptServerLogout(
  * making a server call.
  */
 function applyBroadcastCredentials(msg: AuthMessage & { type: 'session-credentials' }): void {
-	// Stale message — shared revision must only advance.
-	if (msg.revision <= authRevision) return;
+	// Stale message — revision must exceed the last APPLIED revision.
+	// Uses appliedRevision (not observedRevision) so that a storage event
+	// arriving before the BroadcastChannel message does not cause the
+	// credentials to be incorrectly rejected (AUD-R9-03).
+	if (msg.revision <= appliedRevision) return;
 
 	// Full isolation when user or session identity changes — abort
 	// in-flight requests and clear session-scoped stores to prevent
@@ -438,7 +476,8 @@ function applyBroadcastCredentials(msg: AuthMessage & { type: 'session-credentia
 	// token lifetime when broadcast delivery is delayed.
 	tokenExpiresAt = msg.tokenExpiresAt;
 	user = msg.user;
-	authRevision = msg.revision;
+	appliedRevision = msg.revision;
+	observedRevision = Math.max(observedRevision, msg.revision);
 	loadAvatarBlob(msg.user.avatarUrl);
 	// Always set CSRF — when session identity changed, the old token
 	// must not persist. A null csrfToken correctly clears the stale value.
@@ -468,9 +507,11 @@ async function initialize(): Promise<void> {
 		getSessionSignal
 	});
 
-	// Seed local revision from shared storage so stale broadcasts from
+	// Seed local revisions from shared storage so stale broadcasts from
 	// prior sessions are correctly filtered from the start.
-	authRevision = readSharedRevision();
+	const seedRevision = readSharedRevision();
+	appliedRevision = seedRevision;
+	observedRevision = seedRevision;
 
 	// Remove legacy localStorage tokens from the pre-cookie migration era.
 	// Before the HttpOnly cookie migration, refresh tokens (nyravio_rt) and
@@ -491,15 +532,18 @@ async function initialize(): Promise<void> {
 	// Coordinate session state across browser tabs via BroadcastChannel.
 	onAuthMessage((msg) => {
 		if (msg.type === 'logout') {
-			// Stale logout — revision must only advance.
-			if (msg.revision <= authRevision) return;
+			// Stale logout — revision must exceed last APPLIED revision.
+			// Uses appliedRevision so a storage event that arrived first
+			// does not cause the logout to be rejected (AUD-R9-04).
+			if (msg.revision <= appliedRevision) return;
 			// Session-bound: only clear this tab's session if the logout
 			// targets our session or is a blanket logout (no sessionId).
 			if (msg.sessionId && currentSessionId && msg.sessionId !== currentSessionId) {
 				return;
 			}
 			clearSessionState();
-			authRevision = msg.revision;
+			appliedRevision = msg.revision;
+			observedRevision = Math.max(observedRevision, msg.revision);
 			const returnUrl =
 				typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
 			errorStore.setSessionExpired(returnUrl);
@@ -525,12 +569,15 @@ async function initialize(): Promise<void> {
 				const returnUrl = window.location.pathname + window.location.search;
 				errorStore.setSessionExpired(returnUrl);
 			} else if (e.key === AUTH_REVISION_KEY && e.newValue) {
-				// Another tab advanced the shared revision. Update local
-				// cache to maintain ordering. Credential sync happens via
-				// BroadcastChannel; this handler only tracks the revision.
+				// Another tab advanced the shared revision. Update ONLY
+				// observedRevision — we know something changed but have
+				// not received the credentials/logout via BroadcastChannel
+				// yet. Updating appliedRevision here would cause the
+				// corresponding BroadcastChannel message (carrying the
+				// same revision) to be rejected as stale (AUD-R9-03/04).
 				const newRev = parseInt(e.newValue, 10) || 0;
-				if (newRev > authRevision) {
-					authRevision = newRev;
+				if (newRev > observedRevision) {
+					observedRevision = newRev;
 				}
 			}
 		});
@@ -542,10 +589,16 @@ async function initialize(): Promise<void> {
 		await withAuthLock(async () => {
 			if (!hasLogoutIntent()) return; // Another tab already handled it
 			const intentSessionId = getLogoutIntent();
-			const success = await attemptServerLogout(null, null, intentSessionId);
-			if (success) {
+			const result = await attemptServerLogout(null, null, intentSessionId);
+			if (result === 'confirmed' || result === 'rejected') {
+				// 'confirmed': server revoked the session.
+				// 'rejected' (401/403): no credentials can authorize this
+				// logout — session was already revoked or cookies expired.
+				// In either case the session is dead; clear the intent to
+				// prevent infinite retry (AUD-R9-02).
 				clearLogoutIntent();
 			}
+			// 'transient': network/server error, intent stays for next retry.
 		});
 		// Don't attempt silent refresh — user intended to log out.
 	} else {

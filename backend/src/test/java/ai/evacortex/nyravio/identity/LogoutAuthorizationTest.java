@@ -206,6 +206,44 @@ class LogoutAuthorizationTest {
                 .isTrue();
     }
 
+    // ---- Row 3b: Bearer B + cookie A, target A → revoke A, preserve B ----
+    // The mirror of Row 3: cookie matches the target, Bearer belongs to a
+    // different session. Only session A must be revoked. Bearer B's JTI
+    // must NOT be revoked — it belongs to session B, which is not the
+    // logout target (AUD-R9-01).
+
+    @Test
+    void bearerB_cookieA_targetA_revokesA_preservesB() throws Exception {
+        Creds a = login();
+        Creds b = login();
+
+        MvcResult result = mockMvc.perform(post("/api/auth/logout")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + b.accessToken())
+                        .cookie(a.refreshCookie())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(logoutBody(a.sessionId())))
+                .andExpect(status().isNoContent())
+                .andReturn();
+
+        // Session A deleted, session B preserved
+        assertThat(sessionRepository.findById(a.sessionId())).isEmpty();
+        assertThat(sessionRepository.findById(b.sessionId())).isPresent();
+
+        // A's refresh JTI revoked (via effectiveClaims + revokeSession)
+        revocationCache.invalidate();
+        assertThat(revocationRepository.existsByJti(a.refreshJti())).isTrue();
+
+        // B's tokens must NOT be revoked — Bearer B belongs to session B,
+        // not the target session A.
+        assertThat(revocationRepository.existsByJti(b.accessJti())).isFalse();
+        assertThat(revocationRepository.existsByJti(b.refreshJti())).isFalse();
+
+        // Cookie for A cleared (cookie matches target session)
+        Cookie cleared = result.getResponse().getCookie("nyravio_rt");
+        assertThat(cleared).isNotNull();
+        assertThat(cleared.getMaxAge()).isEqualTo(0);
+    }
+
     // ---- Row 4: No bearer, cookie A, target A → revoke A ----
 
     @Test

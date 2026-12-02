@@ -1187,22 +1187,22 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.isAuthenticated).toBe(false);
 	});
 
-	it('storage event for auth revision updates local revision cache', async () => {
+	it('storage event for auth revision updates observed revision only', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
 
-		// Simulate another tab advancing revision
+		// Simulate another tab advancing revision via storage event
 		const storageEvent = new StorageEvent('storage', {
 			key: 'nyravio_auth_rev',
 			newValue: String(currentRev + 5),
 			oldValue: String(currentRev)
 		});
 		window.dispatchEvent(storageEvent);
-
 		await vi.advanceTimersByTimeAsync(0);
 
-		// A stale broadcast should now be rejected
+		// A broadcast with revision <= appliedRevision (from login) is
+		// truly stale and must be rejected.
 		const sender = new BroadcastChannel('nyravio-auth');
 		sender.postMessage({
 			type: 'session-credentials',
@@ -1216,11 +1216,11 @@ describe('cross-tab auth coordination', () => {
 			expiresIn: 3600,
 			tokenExpiresAt: Date.now() + 3_600_000,
 			sessionId: 'stale',
-			revision: currentRev + 2 // lower than the storage-event revision
+			revision: currentRev // equal to applied — stale
 		});
 
 		await vi.advanceTimersByTimeAsync(100);
-		expect(authService.user?.id).toBe('user-1'); // unchanged
+		expect(authService.user?.id).toBe('user-1'); // unchanged — stale rejected
 		sender.close();
 	});
 
@@ -1436,5 +1436,293 @@ describe('cross-tab auth coordination', () => {
 		for (let i = 1; i < revisions.length; i++) {
 			expect(revisions[i]).toBeGreaterThan(revisions[i - 1]);
 		}
+	});
+
+	// ---- AUD-R9-03/04: Storage Event / BroadcastChannel ordering ----
+
+	it('storage event then credentials with same revision: credentials accepted (AUD-R9-03)', async () => {
+		setupStore();
+
+		// Initialize without an existing session (refresh → 401)
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 401,
+			statusText: 'Unauthorized',
+			json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+		} as Response);
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+		expect(authService.isAuthenticated).toBe(false);
+
+		// Another tab logs in: writes revision 1 to localStorage, then broadcasts.
+		// In Tab B, the storage event arrives BEFORE the BroadcastChannel message.
+		const storageEvent = new StorageEvent('storage', {
+			key: 'nyravio_auth_rev',
+			newValue: '1',
+			oldValue: '0'
+		});
+		window.dispatchEvent(storageEvent);
+		await vi.advanceTimersByTimeAsync(0);
+
+		// Now the BroadcastChannel message arrives with the same revision
+		const sender = new BroadcastChannel('nyravio-auth');
+		sender.postMessage({
+			type: 'session-credentials',
+			accessToken: makeJwt({
+				sid: 'new-session',
+				sub: 'user-1',
+				exp: Math.floor(Date.now() / 1000) + 3600
+			}),
+			csrfToken: 'csrf-1',
+			user: { id: 'user-1', displayName: 'New User', role: 'user', avatarUrl: null },
+			expiresIn: 3600,
+			tokenExpiresAt: Date.now() + 3_600_000,
+			sessionId: 'new-session',
+			revision: 1
+		});
+		await vi.advanceTimersByTimeAsync(100);
+
+		// Credentials must be accepted despite storage event arriving first
+		expect(authService.isAuthenticated).toBe(true);
+		expect(authService.user?.id).toBe('user-1');
+		sender.close();
+	});
+
+	it('storage event then logout broadcast with same revision: logout accepted (AUD-R9-04)', async () => {
+		const store = setupStore();
+		const authService = await initAndLogin();
+		expect(authService.isAuthenticated).toBe(true);
+		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
+		const nextRev = currentRev + 1;
+
+		// Storage event arrives first
+		const storageEvent = new StorageEvent('storage', {
+			key: 'nyravio_auth_rev',
+			newValue: String(nextRev),
+			oldValue: String(currentRev)
+		});
+		window.dispatchEvent(storageEvent);
+		await vi.advanceTimersByTimeAsync(0);
+
+		// Then logout broadcast with the same revision
+		const sender = new BroadcastChannel('nyravio-auth');
+		sender.postMessage({
+			type: 'logout',
+			sessionId: 'test-session-id',
+			revision: nextRev
+		});
+		await vi.advanceTimersByTimeAsync(100);
+
+		// Logout must be accepted despite storage event arriving first
+		expect(authService.isAuthenticated).toBe(false);
+		sender.close();
+	});
+
+	it('repeated credentials message is idempotent (AUD-R9-03)', async () => {
+		const store = setupStore();
+		const authService = await initAndLogin();
+		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
+
+		const credMsg = {
+			type: 'session-credentials' as const,
+			accessToken: makeJwt({
+				sid: 'new-session',
+				sub: 'user-2',
+				exp: Math.floor(Date.now() / 1000) + 3600
+			}),
+			csrfToken: null,
+			user: { id: 'user-2', displayName: 'User 2', role: 'user', avatarUrl: null },
+			expiresIn: 3600,
+			tokenExpiresAt: Date.now() + 3_600_000,
+			sessionId: 'new-session',
+			revision: currentRev + 1
+		};
+
+		// Send the same message twice
+		const sender = new BroadcastChannel('nyravio-auth');
+		sender.postMessage(credMsg);
+		await vi.advanceTimersByTimeAsync(100);
+		expect(authService.user?.id).toBe('user-2');
+
+		// Second delivery — same revision — must not break anything
+		sender.postMessage(credMsg);
+		await vi.advanceTimersByTimeAsync(100);
+		expect(authService.user?.id).toBe('user-2');
+		expect(authService.isAuthenticated).toBe(true);
+		sender.close();
+	});
+
+	// ---- AUD-R9-02: Logout retry classification ----
+
+	it('logout retry clears intent on permanent rejection 403 (AUD-R9-02)', async () => {
+		const store: Record<string, string> = { nyravio_logout_intent: 'dead-session' };
+		vi.stubGlobal('localStorage', {
+			getItem: vi.fn((key: string) => store[key] ?? null),
+			setItem: vi.fn((key: string, val: string) => {
+				store[key] = val;
+			}),
+			removeItem: vi.fn((key: string) => {
+				delete store[key];
+			})
+		});
+
+		// Server returns 403 — no credentials to authorize this logout
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 403,
+			statusText: 'Forbidden',
+			json: () => Promise.resolve({ status: 403, message: 'Forbidden' })
+		} as Response);
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+
+		// Intent must be cleared — 403 means session was already revoked
+		// or we can never authorize this logout. Don't retry forever.
+		expect(store['nyravio_logout_intent']).toBeUndefined();
+		expect(authService.isAuthenticated).toBe(false);
+	});
+
+	it('logout retry keeps intent on transient failure (AUD-R9-02)', async () => {
+		const store: Record<string, string> = { nyravio_logout_intent: 'sess-abc' };
+		vi.stubGlobal('localStorage', {
+			getItem: vi.fn((key: string) => store[key] ?? null),
+			setItem: vi.fn((key: string, val: string) => {
+				store[key] = val;
+			}),
+			removeItem: vi.fn((key: string) => {
+				delete store[key];
+			})
+		});
+
+		// Network error — transient
+		vi.mocked(fetch).mockRejectedValueOnce(new Error('network error'));
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+
+		// Intent must persist — transient failure, retry on next initialize
+		expect(store['nyravio_logout_intent']).toBe('sess-abc');
+	});
+
+	// ---- AUD-R9-05: Coordinator — pre-queue identity ----
+
+	it('queued logout is skipped if session identity changed while waiting (AUD-R9-05)', async () => {
+		const store = setupStore();
+		const loginResp = mockLoginResponse();
+		let resolveRefresh: (v: Response) => void;
+
+		vi.mocked(fetch)
+			// init: silent refresh → 401
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+			} as Response)
+			// login
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				json: () => Promise.resolve(loginResp)
+			} as Response);
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+		await authService.login('test@example.com', 'password123');
+		expect(authService.user?.id).toBe('user-1');
+		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
+
+		// Hold the lock with a pending refresh
+		vi.mocked(fetch).mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					resolveRefresh = resolve;
+				})
+		);
+		const refreshPromise = authService.refresh();
+		await vi.advanceTimersByTimeAsync(0);
+
+		// Queue logout behind the refresh
+		// Mock the logout fetch (may or may not be called)
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: true,
+			status: 204,
+			statusText: 'No Content',
+			json: () => Promise.resolve({})
+		} as Response);
+		const logoutPromise = authService.logout();
+
+		// While both are queued, another tab changes the session
+		const sender = new BroadcastChannel('nyravio-auth');
+		sender.postMessage({
+			type: 'session-credentials',
+			accessToken: makeJwt({
+				sid: 'user2-session',
+				sub: 'user-2',
+				exp: Math.floor(Date.now() / 1000) + 3600
+			}),
+			csrfToken: 'csrf-new',
+			user: { id: 'user-2', displayName: 'User 2', role: 'admin', avatarUrl: null },
+			expiresIn: 3600,
+			tokenExpiresAt: Date.now() + 3_600_000,
+			sessionId: 'user2-session',
+			revision: currentRev + 1
+		});
+		await vi.advanceTimersByTimeAsync(100);
+		sender.close();
+
+		// Now user is user-2 (from broadcast)
+		expect(authService.user?.id).toBe('user-2');
+
+		// Release the refresh → logout gets the lock
+		resolveRefresh!({
+			ok: true,
+			status: 200,
+			statusText: 'OK',
+			json: () => Promise.resolve(mockLoginResponse())
+		} as Response);
+		await refreshPromise;
+		await vi.advanceTimersByTimeAsync(0);
+		await logoutPromise;
+
+		// User-2 session must NOT be cleared — the logout was for user-1
+		expect(authService.isAuthenticated).toBe(true);
+		expect(authService.user?.id).toBe('user-2');
+	});
+
+	it('queued refresh proceeds when only observed revision advanced without credentials (AUD-R9-03)', async () => {
+		const store = setupStore();
+		const authService = await initAndLogin();
+		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
+
+		// Simulate storage event that bumps revision (another tab acted)
+		// but NO BroadcastChannel credentials arrive
+		const storageEvent = new StorageEvent('storage', {
+			key: 'nyravio_auth_rev',
+			newValue: String(currentRev + 5),
+			oldValue: String(currentRev)
+		});
+		window.dispatchEvent(storageEvent);
+		await vi.advanceTimersByTimeAsync(0);
+
+		// Now call silentRefresh — it must NOT skip the HTTP call just
+		// because the observed revision is higher. We have no new
+		// credentials, so we need to actually contact the server.
+		const callsBefore = vi.mocked(fetch).mock.calls.length;
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			statusText: 'OK',
+			json: () => Promise.resolve(mockLoginResponse())
+		} as Response);
+
+		await authService.refresh();
+
+		const callsAfter = vi.mocked(fetch).mock.calls.length;
+		// A new fetch call must have been made — not skipped
+		expect(callsAfter).toBeGreaterThan(callsBefore);
 	});
 });

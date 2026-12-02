@@ -29,6 +29,7 @@ import jakarta.validation.Valid;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -433,9 +434,13 @@ public class AuthController {
                 && !effectiveClaims.sessionId().equals(refreshClaims.sessionId());
 
         if (effectiveClaims != null) {
-            // Revoke the Bearer JTI if it differs from the effective JTI
-            // (e.g. stale access token when effective is from cookie).
-            if (bearerClaims != null && !bearerClaims.jti().equals(effectiveClaims.jti())) {
+            // Revoke the Bearer JTI if it differs from the effective JTI AND
+            // belongs to the same session. When the Bearer references a
+            // different session (e.g. target A via cookie, Bearer belongs
+            // to session B), revoking the Bearer JTI would damage session B
+            // — which is not the logout target (AUD-R9-01).
+            if (bearerClaims != null && !bearerClaims.jti().equals(effectiveClaims.jti())
+                    && Objects.equals(bearerClaims.sessionId(), effectiveClaims.sessionId())) {
                 revocationRepository.save(new TokenRevocation(
                         bearerClaims.jti(), bearerClaims.subject(),
                         bearerClaims.tenantId(), bearerClaims.expiresAt()));
