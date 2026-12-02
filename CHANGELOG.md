@@ -117,8 +117,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 - SPA security chain no longer disables Spring CSRF (`csrf.disable()` removed) — the GET-only security matcher makes Spring's default CSRF inert without explicit suppression.
 - Cookie-only state-changing requests (refresh, logout with expired JWT) now require `X-Requested-With: Nyravio` header, enforced by the unified CSRF filter.
 - Reverse proxy TLS termination support: `server.forward-headers-strategy: native` documented for correct Origin validation behind proxies; Tomcat restricts trusted proxies to private IP ranges by default.
-- Session-bound logout intent: the CSRF token of the session being logged out is stored with the intent flag, preventing stale logout retries from affecting new sessions. `setSession()` only clears the intent when a genuinely new session (different CSRF) supersedes it.
 - Failed logout retries no longer clear the intent flag — the intent persists until the server confirms revocation or a new session is established.
 - Cross-tab auth coordination upgraded to unified Web Lock (`nyravio-auth`) with post-lock staleness guard — refresh aborted if logout intent was set while queued.
-- `session-update` BroadcastChannel messages now trigger refresh in peer tabs, keeping access tokens current after cookie rotation.
 - Legacy localStorage credential cleanup (`nyravio_rt`, `nyravio_tdt`) runs on every initialization. These keys are unused since the HttpOnly cookie migration and will be removed automatically.
