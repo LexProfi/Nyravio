@@ -74,6 +74,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 - Logout retry on initialize classifies server responses: 401/403 (permanent rejection) clears the intent to prevent infinite retry of an operation that can never be authorized; transient errors (network, 5xx) preserve the intent for future retry.
 - Logout captures pre-queue session identity: if the session changes while the logout is waiting for the auth lock (another tab logs in as a different user), the stale logout is skipped to avoid destroying the new session.
 - Backend logout no longer revokes the Bearer JTI when it belongs to a different session than the logout target — prevents collateral damage to an unrelated session when the cookie authorizes the logout.
+- Broadcast credentials from a new session clear a stale logout intent — prevents a failed logout retry from blocking session restoration on page reload when another tab established a valid session.
 - Sandbox handshake binds the ready message to the specific iframe document via the URL render key — prevents a stale ready from a previous document (racing with a renderKey change) from triggering content delivery to the wrong iframe.
 - Multi-file artifact preview tracks file path changes (rename, add, remove) in addition to content — prevents stale rendering after file rename without content change.
 - Math tokenizer resets `lastIndex` after skipping an escaped `\$` delimiter — prevents the regex from consuming a span that includes a subsequent valid `$...$` token (regression: `\$5 and $x$`).

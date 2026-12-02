@@ -459,6 +459,15 @@ function applyBroadcastCredentials(msg: AuthMessage & { type: 'session-credentia
 	// credentials to be incorrectly rejected (AUD-R9-03).
 	if (msg.revision <= appliedRevision) return;
 
+	// A new session from another tab supersedes a stale logout intent,
+	// consistent with setSession(). Without this, a failed logout retry
+	// on page reload would prevent silentRefresh from restoring the
+	// valid session established by the other tab.
+	const intentSessionId = getLogoutIntent();
+	if (intentSessionId && msg.sessionId && intentSessionId !== msg.sessionId) {
+		clearLogoutIntent();
+	}
+
 	// Full isolation when user or session identity changes — abort
 	// in-flight requests and clear session-scoped stores to prevent
 	// data from a previous session leaking into the new one.

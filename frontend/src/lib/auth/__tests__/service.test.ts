@@ -1693,6 +1693,76 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.user?.id).toBe('user-2');
 	});
 
+	it('broadcast credentials for new session clear stale logout intent (AUD-R9-03)', async () => {
+		const store = setupStore();
+		const authService = await initAndLogin();
+		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
+
+		// Simulate a failed logout that left an intent behind
+		store['nyravio_logout_intent'] = 'test-session-id';
+
+		// Another tab logs in as a different user and broadcasts credentials
+		const sender = new BroadcastChannel('nyravio-auth');
+		sender.postMessage({
+			type: 'session-credentials',
+			accessToken: makeJwt({
+				sid: 'user2-session',
+				sub: 'user-2',
+				exp: Math.floor(Date.now() / 1000) + 3600
+			}),
+			csrfToken: 'csrf-new',
+			user: { id: 'user-2', displayName: 'User 2', role: 'admin', avatarUrl: null },
+			expiresIn: 3600,
+			tokenExpiresAt: Date.now() + 3_600_000,
+			sessionId: 'user2-session',
+			revision: currentRev + 1
+		});
+		await vi.advanceTimersByTimeAsync(100);
+		sender.close();
+
+		// User-2 session is active
+		expect(authService.isAuthenticated).toBe(true);
+		expect(authService.user?.id).toBe('user-2');
+
+		// Stale logout intent for the old session must be cleared —
+		// the new session supersedes it. Without this, page reload would
+		// enter the logout-retry path instead of silentRefresh, leaving
+		// the user unauthenticated despite a valid cookie.
+		expect(store['nyravio_logout_intent']).toBeUndefined();
+	});
+
+	it('broadcast credentials for same session do not clear logout intent', async () => {
+		const store = setupStore();
+		await initAndLogin();
+		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
+
+		// Intent targets the CURRENT session (logout in progress)
+		store['nyravio_logout_intent'] = 'test-session-id';
+
+		// Broadcast from another tab with the SAME session ID (e.g. refresh)
+		const sender = new BroadcastChannel('nyravio-auth');
+		sender.postMessage({
+			type: 'session-credentials',
+			accessToken: makeJwt({
+				sid: 'test-session-id',
+				sub: 'user-1',
+				exp: Math.floor(Date.now() / 1000) + 7200
+			}),
+			csrfToken: null,
+			user: { id: 'user-1', displayName: 'Test User', role: 'user', avatarUrl: null },
+			expiresIn: 7200,
+			tokenExpiresAt: Date.now() + 7_200_000,
+			sessionId: 'test-session-id',
+			revision: currentRev + 1
+		});
+		await vi.advanceTimersByTimeAsync(100);
+		sender.close();
+
+		// Intent must NOT be cleared — it targets the same session that
+		// is being refreshed. The logout is still pending.
+		expect(store['nyravio_logout_intent']).toBe('test-session-id');
+	});
+
 	it('queued refresh proceeds when only observed revision advanced without credentials (AUD-R9-03)', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
