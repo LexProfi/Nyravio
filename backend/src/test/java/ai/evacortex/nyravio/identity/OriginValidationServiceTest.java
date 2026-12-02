@@ -146,9 +146,23 @@ class OriginValidationServiceTest {
     }
 
     @Test
-    void rejectsWhenHostHeaderMissing() {
+    void rejectsDefaultLocalhostAgainstCrossSchemeOrigin() {
+        // No Host header → getServerName() returns default "localhost",
+        // getServerPort() returns default 80, getScheme() returns "http".
+        // Origin https://app.example.com mismatches on scheme and host.
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.addHeader("Origin", "https://app.example.com");
+        assertThat(service.isValidOrigin(request)).isFalse();
+    }
+
+    @Test
+    void rejectsWhenServerNameIsBlank() {
+        // Defensive guard: serverName == null || serverName.isBlank().
+        // In practice getServerName() defaults to "localhost", but the
+        // guard protects against misconfigured containers/test setups.
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setServerName("");
+        request.addHeader("Origin", "http://localhost");
         assertThat(service.isValidOrigin(request)).isFalse();
     }
 

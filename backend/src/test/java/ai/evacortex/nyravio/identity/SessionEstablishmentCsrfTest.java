@@ -144,6 +144,25 @@ class SessionEstablishmentCsrfTest {
                 .andExpect(status().isForbidden());
     }
 
+    // ---- Setup: same-origin → passes CSRF, reaches controller ----
+
+    @Test
+    void setup_sameOrigin_passesOriginValidation() throws Exception {
+        // Same-origin setup attempt passes Origin validation and reaches the
+        // controller. Because @BeforeEach already created a user for this
+        // tenant, the controller returns 409 Conflict (users already exist).
+        // The key assertion: status is NOT 403 — proving the CSRF filter
+        // allowed the request through. No CSRF headers needed.
+        mockMvc.perform(post("/api/setup")
+                        .header("Origin", "http://localhost")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"admin@example.com","password":"adminPass123",
+                                 "displayName":"Admin","organizationName":"Test Org"}
+                                """))
+                .andExpect(status().isConflict());
+    }
+
     // ---- Setup: cross-origin → 403 ----
 
     @Test
