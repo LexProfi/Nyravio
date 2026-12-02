@@ -400,41 +400,48 @@ public class AuthController {
         TokenClaims bearerClaims = (TokenClaims) request.getAttribute("tokenClaims");
         TokenClaims refreshClaims = safeValidateRefreshCookie(request);
 
-        // Client-side logout retry: no Bearer token (expired) and no refresh
-        // cookie (already cleared), but the client stored the sessionId from
-        // its original logout intent. Revoke by sessionId directly.
-        if (bearerClaims == null && refreshClaims == null
-                && body != null && body.sessionId() != null && !body.sessionId().isBlank()) {
-            sessionService.revokeSessionById(body.sessionId());
-            authCookieService.clearSessionCookies(httpResponse);
-            log.info("Logout retry by sessionId (sessionId={})", body.sessionId());
-            return ResponseEntity.noContent().build();
+        String targetSessionId = (body != null && body.sessionId() != null
+                && !body.sessionId().isBlank()) ? body.sessionId() : null;
+
+        // Determine the effective claims for this logout operation.
+        // Session ID is a non-secret identifier, not a credential — knowing
+        // it alone does not authorize revocation.
+        TokenClaims effectiveClaims;
+        if (targetSessionId != null) {
+            // Explicit target: at least one credential must reference this
+            // specific session. Reject when credentials are absent or
+            // reference a different session — never revoke the wrong session
+            // and never revoke without authorization.
+            effectiveClaims = resolveAuthorizedClaimsForTarget(
+                    targetSessionId, bearerClaims, refreshClaims);
+            if (effectiveClaims == null) {
+                log.debug("Logout denied: no credential authorizes target session (target={})",
+                        targetSessionId);
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+            }
+        } else {
+            // No explicit target: Bearer takes priority (backward compat).
+            effectiveClaims = resolveLogoutClaims(bearerClaims, refreshClaims);
         }
 
-        // Determine the authoritative session to revoke. The Bearer token
-        // identifies the session the user intends to terminate. When both
-        // Bearer and cookie are present but reference different sessions,
-        // the Bearer is authoritative — the cookie belongs to a newer
-        // session that must not be affected.
-        TokenClaims effectiveClaims = resolveLogoutClaims(bearerClaims, refreshClaims);
-
-        // Track whether Bearer and cookie reference different sessions —
-        // when they diverge, the cookie belongs to a newer session and
-        // must not be cleared.
-        boolean sessionMismatch = bearerClaims != null && refreshClaims != null
-                && bearerClaims.sessionId() != null && refreshClaims.sessionId() != null
-                && !bearerClaims.sessionId().equals(refreshClaims.sessionId());
+        // Determine whether the cookie references a different session that
+        // must be preserved. When the effective session and the cookie
+        // session diverge, the cookie belongs to a newer (or different)
+        // session and its cookie must not be cleared.
+        boolean preserveCookie = refreshClaims != null && effectiveClaims != null
+                && refreshClaims.sessionId() != null && effectiveClaims.sessionId() != null
+                && !effectiveClaims.sessionId().equals(refreshClaims.sessionId());
 
         if (effectiveClaims != null) {
-            // Revoke the non-effective token's JTI separately when it differs
-            // (prevents stale access token from remaining valid after logout).
+            // Revoke the Bearer JTI if it differs from the effective JTI
+            // (e.g. stale access token when effective is from cookie).
             if (bearerClaims != null && !bearerClaims.jti().equals(effectiveClaims.jti())) {
                 revocationRepository.save(new TokenRevocation(
                         bearerClaims.jti(), bearerClaims.subject(),
                         bearerClaims.tenantId(), bearerClaims.expiresAt()));
             }
 
-            // Revoke the effective token's JTI.
+            // Revoke the effective credential's JTI.
             revocationRepository.save(new TokenRevocation(
                     effectiveClaims.jti(), effectiveClaims.subject(),
                     effectiveClaims.tenantId(), effectiveClaims.expiresAt()));
@@ -461,27 +468,38 @@ public class AuthController {
                     effectiveClaims.subject(), effectiveClaims.tenantId());
         }
 
-        // Only clear session cookies when the cookie's session matches the
-        // one being revoked. When they diverge, the cookie belongs to a
-        // newer session and must be preserved.
-        if (!sessionMismatch) {
+        // Clear session cookies only when they belong to the revoked session.
+        if (!preserveCookie) {
             authCookieService.clearSessionCookies(httpResponse);
         }
         return ResponseEntity.noContent().build();
     }
 
     /**
-     * Resolves which claims are authoritative for logout.
-     * <p>The Bearer token represents the session the user is actively
-     * logged into and intends to terminate. The refresh cookie may
-     * reference a newer session (e.g. after a login in another tab).
-     * <ul>
-     *   <li>Both present, same session → Bearer (has access JTI to revoke)</li>
-     *   <li>Both present, different sessions → Bearer (user's intent)</li>
-     *   <li>Only Bearer → Bearer</li>
-     *   <li>Only cookie → cookie</li>
-     *   <li>Neither → null (clear cookies only)</li>
-     * </ul>
+     * Resolves which claims authorize revocation of the specified target
+     * session. Returns the matching claims, or {@code null} if neither
+     * credential references the target.
+     * <p>Bearer is preferred when both credentials reference the target
+     * (it carries the access JTI for direct revocation).
+     */
+    private static TokenClaims resolveAuthorizedClaimsForTarget(String targetSessionId,
+                                                                 TokenClaims bearerClaims,
+                                                                 TokenClaims refreshClaims) {
+        if (bearerClaims != null && targetSessionId.equals(bearerClaims.sessionId())) {
+            return bearerClaims;
+        }
+        if (refreshClaims != null && targetSessionId.equals(refreshClaims.sessionId())) {
+            return refreshClaims;
+        }
+        return null;
+    }
+
+    /**
+     * Resolves which claims are authoritative for logout when no explicit
+     * target session is specified (backward-compatible path).
+     * <p>Bearer takes priority — it represents the session the user is
+     * actively logged into. The refresh cookie may reference a newer
+     * session (e.g. after a login in another tab).
      */
     private static TokenClaims resolveLogoutClaims(TokenClaims bearerClaims,
                                                     TokenClaims refreshClaims) {
