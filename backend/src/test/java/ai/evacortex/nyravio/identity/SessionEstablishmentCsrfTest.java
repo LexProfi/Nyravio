@@ -212,4 +212,62 @@ class SessionEstablishmentCsrfTest {
                                 """))
                 .andExpect(status().isForbidden());
     }
+
+    // ---- OIDC callback: cross-origin → 403 (AUD-R11-05) ----
+
+    @Test
+    void oidcCallback_crossOrigin_rejectedByCsrfFilter() throws Exception {
+        // OIDC callback is permitAll() and session-establishing — exchanges
+        // authorization code for tokens and sets refresh cookie. Origin
+        // validation must block cross-origin POST even though the OAuth2
+        // state parameter provides additional CSRF protection.
+        mockMvc.perform(post("/api/auth/sso/oidc/callback")
+                        .header("Origin", "https://evil.com")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"code":"fake-code","state":"fake-state"}
+                                """))
+                .andExpect(status().isForbidden());
+    }
+
+    // ---- SAML exchange: cross-origin → 403 (AUD-R11-05) ----
+
+    @Test
+    void samlExchange_crossOrigin_rejectedByCsrfFilter() throws Exception {
+        // SAML exchange is permitAll() and session-establishing — exchanges
+        // a one-time code for tokens and sets refresh cookie. Origin
+        // validation must block cross-origin POST.
+        mockMvc.perform(post("/api/auth/sso/saml/exchange")
+                        .header("Origin", "https://evil.com")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"exchangeId":"fake-exchange-id"}
+                                """))
+                .andExpect(status().isForbidden());
+    }
+
+    // ---- SAML ACS: cross-origin → allowed (exempt by design) (AUD-R11-05) ----
+
+    @Test
+    void samlAcs_crossOrigin_exemptFromOriginValidation() throws Exception {
+        // SAML ACS receives cross-origin POST from the Identity Provider —
+        // CsrfValidationFilter explicitly exempts this path. The SAMLResponse
+        // is validated cryptographically (XML signature + assertion conditions).
+        // The endpoint creates a one-time exchange code, not a session directly.
+        // Key assertion: status is NOT 403 (proving CSRF filter let it through).
+        // The actual error (400/500) depends on SAML configuration.
+        mockMvc.perform(post("/api/auth/sso/saml/acs")
+                        .header("Origin", "https://idp.example.com")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("SAMLResponse", "fake-saml-response")
+                        .param("RelayState", "fake-relay-state"))
+                .andExpect(result -> {
+                    int status = result.getResponse().getStatus();
+                    // Must NOT be 403 — proves CSRF filter exemption works
+                    if (status == 403) {
+                        throw new AssertionError(
+                                "SAML ACS should be exempt from CSRF Origin validation, got 403");
+                    }
+                });
+    }
 }

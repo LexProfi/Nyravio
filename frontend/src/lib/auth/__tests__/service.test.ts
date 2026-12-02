@@ -2047,9 +2047,9 @@ describe('cross-tab auth coordination', () => {
 		expect(callsAfter).toBeGreaterThan(callsBefore);
 	});
 
-	// ---- AUD-R11-01: Refresh captures session identity pre-queue ----
+	// ---- AUD-R11-02: Session-bound refresh — pre-queue identity capture ----
 
-	it('queued refresh returns false when session identity changes while queued (AUD-R11-01)', async () => {
+	it('queued refresh returns false when session identity changes while queued (AUD-R11-02)', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -2106,9 +2106,9 @@ describe('cross-tab auth coordination', () => {
 		expect(result).toBe(false);
 	});
 
-	// ---- AUD-R11-02: Authoritative shared revision in post-lock freshness ----
+	// ---- AUD-R11-01: Authoritative shared revision in post-lock freshness ----
 
-	it('queued refresh does not skip when authoritative revision exceeds applied (AUD-R11-02)', async () => {
+	it('queued refresh does not skip when authoritative revision exceeds applied (AUD-R11-01)', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -2179,7 +2179,7 @@ describe('cross-tab auth coordination', () => {
 		expect(callsAfter).toBeGreaterThan(callsBefore);
 	});
 
-	it('queued refresh skips server call when authoritative revision matches applied (AUD-R11-02)', async () => {
+	it('queued refresh skips server call when authoritative revision matches applied (AUD-R11-01)', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);

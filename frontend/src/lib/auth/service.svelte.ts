@@ -283,7 +283,7 @@ async function silentRefresh(): Promise<boolean> {
 	// Deduplicate concurrent refresh calls — proactive timer, reactive 401
 	// retry, and multi-tab coordination all share a single in-flight request.
 	if (activeRefreshPromise) return activeRefreshPromise;
-	// Capture session identity BEFORE queuing for the lock (AUD-R11-01).
+	// Capture session identity BEFORE queuing for the lock (AUD-R11-02).
 	// If the session changes while we wait (another tab logs in as a
 	// different user), this refresh intent is stale — we must not execute
 	// a refresh in the context of a different session.
@@ -295,12 +295,12 @@ async function silentRefresh(): Promise<boolean> {
 		// were queued. Proceeding with refresh would re-establish a
 		// session the user intended to end.
 		if (hasLogoutIntent()) return false;
-		// Post-lock identity: if sessionGeneration advanced while we
-		// were queued, the session identity changed. This refresh was
-		// requested for the old session — skip it (AUD-R11-02).
+		// Post-lock identity (AUD-R11-02): if sessionGeneration advanced
+		// while we were queued, the session identity changed. This refresh
+		// was requested for the old session — skip it.
 		if (sessionGeneration !== preQueueGeneration) return false;
-		// Re-read authoritative shared revision from storage — the
-		// corresponding storage event may not have been delivered yet.
+		// Re-read authoritative shared revision from storage (AUD-R11-01) —
+		// the corresponding storage event may not have been delivered yet.
 		const authoritativeRevision = readSharedRevision();
 		if (authoritativeRevision > observedRevision) {
 			observedRevision = authoritativeRevision;
