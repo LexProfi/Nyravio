@@ -188,9 +188,15 @@ describe('InteractiveComponentRenderer', () => {
 			writable: true
 		});
 
-		// Simulate sandbox-ready message from iframe
+		// Extract the renderKey from the iframe src URL query param
+		const iframeSrc = iframe.getAttribute('src') || '';
+		const urlRk = new URL(iframeSrc, 'http://localhost').searchParams.get('r');
+		const renderKeyFromUrl = urlRk ? parseInt(urlRk, 10) : null;
+
+		// Simulate sandbox-ready message from iframe — includes renderKey
+		// per the handshake protocol (AUD-R8-06).
 		const readyEvent = new MessageEvent('message', {
-			data: { type: 'nyravio:sandbox-ready' },
+			data: { type: 'nyravio:sandbox-ready', renderKey: renderKeyFromUrl },
 			source: iframe.contentWindow as Window
 		});
 		window.dispatchEvent(readyEvent);

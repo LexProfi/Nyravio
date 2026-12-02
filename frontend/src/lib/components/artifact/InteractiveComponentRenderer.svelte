@@ -145,6 +145,9 @@
 
 		if (e.data.type === 'nyravio:sandbox-ready') {
 			if (initSent) return; // Already sent init for this renderKey
+			// Reject stale ready from a previous iframe document that raced
+			// with a renderKey change.
+			if (e.data.renderKey != null && e.data.renderKey !== renderKey) return;
 			initSent = true;
 			sendContentToSandbox();
 		} else if (e.data.type === 'nyravio:rendered') {

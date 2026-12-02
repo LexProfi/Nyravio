@@ -145,7 +145,14 @@ function renderInline(text: string): string {
 				bs++;
 				bp--;
 			}
-			if (bs % 2 === 1) continue;
+			if (bs % 2 === 1) {
+				// Reset lastIndex so the regex re-scans from just after the
+				// escaped $. Without this, the engine resumes past the full
+				// (rejected) match span, potentially skipping a valid token
+				// that starts within that span (e.g. `\$5 and $x$`).
+				re.lastIndex = m.index + 1;
+				continue;
+			}
 			const end = start + m[0].length;
 			if (overlapsAny(start, end, codeTokens)) continue;
 			const latex = m[1];

@@ -309,6 +309,83 @@ class CsrfValidationFilterTest {
         verify(filterChain).doFilter(request, response);
     }
 
+    // --- SAML ACS exemption ---
+
+    @Test
+    void samlAcsPostPassesThroughWithoutOriginValidation() throws Exception {
+        request.setMethod("POST");
+        request.setServletPath("/api/auth/sso/saml/acs");
+        // No origin validation mock setup — should not be called
+
+        filter.doFilterInternal(request, response, filterChain);
+
+        verify(filterChain).doFilter(request, response);
+        verify(originValidationService, never()).isValidOrigin(any());
+    }
+
+    // --- Trusted device cookie (TDT) is NOT a session credential ---
+
+    @Test
+    void tdtOnlyPostPassesThroughAsUnauthenticated() throws Exception {
+        // TDT cookie without refresh cookie — no browser-managed session
+        // credential to exploit via CSRF. Treated as unauthenticated.
+        request.setMethod("POST");
+        when(originValidationService.isValidOrigin(request)).thenReturn(true);
+        request.setCookies(new Cookie("nyravio_tdt", "trusted-device-token"));
+
+        filter.doFilterInternal(request, response, filterChain);
+
+        verify(filterChain).doFilter(request, response);
+        assertThat(response.getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void tdtWithRefreshCookieRequiresXRequestedWith() throws Exception {
+        // Both TDT and refresh cookie — the refresh cookie triggers CSRF
+        // enforcement. TDT alone does not.
+        request.setMethod("POST");
+        when(originValidationService.isValidOrigin(request)).thenReturn(true);
+        request.setCookies(
+                new Cookie("nyravio_tdt", "trusted-device-token"),
+                new Cookie("nyravio_rt", "some-refresh-token")
+        );
+
+        filter.doFilterInternal(request, response, filterChain);
+
+        // Rejected — has refresh cookie but no X-Requested-With
+        assertThat(response.getStatus()).isEqualTo(403);
+        verify(filterChain, never()).doFilter(any(), any());
+    }
+
+    @Test
+    void tdtWithRefreshCookieAndXRequestedWithPasses() throws Exception {
+        request.setMethod("POST");
+        when(originValidationService.isValidOrigin(request)).thenReturn(true);
+        request.setCookies(
+                new Cookie("nyravio_tdt", "trusted-device-token"),
+                new Cookie("nyravio_rt", "some-refresh-token")
+        );
+        request.addHeader("X-Requested-With", "Nyravio");
+
+        filter.doFilterInternal(request, response, filterChain);
+
+        verify(filterChain).doFilter(request, response);
+    }
+
+    // --- Login without refresh cookie ---
+
+    @Test
+    void loginPostWithoutAnyCookiesPassesThrough() throws Exception {
+        // Fresh login — no JWT, no cookies at all. Must pass as unauthenticated.
+        request.setMethod("POST");
+        request.setServletPath("/api/auth/login");
+        when(originValidationService.isValidOrigin(request)).thenReturn(true);
+
+        filter.doFilterInternal(request, response, filterChain);
+
+        verify(filterChain).doFilter(request, response);
+    }
+
     private void setTokenClaims(String userId, String sessionId) {
         var claims = new TokenClaims(userId, "default", Role.USER,
                 TokenType.ACCESS, "jti-1", Instant.now().plusSeconds(3600), 0L, sessionId);

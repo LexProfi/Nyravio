@@ -299,7 +299,16 @@
 
 				// Signal readiness to parent — parent waits for this before sending
 				// sandbox-init. Only sent when embedded in an iframe (gate above).
-				window.parent.postMessage({ type: 'nyravio:sandbox-ready' }, '*');
+				// Include the URL's render key so the parent can reject stale
+				// ready messages from a previous iframe document that raced with
+				// a renderKey change. The sandbox does not know the generation
+				// yet — that is assigned in sandbox-init.
+				var urlParams = new URLSearchParams(location.search);
+				var rk = urlParams.get('r');
+				window.parent.postMessage(
+					{ type: 'nyravio:sandbox-ready', renderKey: rk ? parseInt(rk, 10) : null },
+					'*'
+				);
 			})();
 		</script>
 	</body>

@@ -631,6 +631,15 @@ describe('escaped delimiters (AUD-R6-11)', () => {
 		expect(html).toContain('katex');
 	});
 
+	it('escaped dollar does not consume subsequent valid math token (AUD-R8-10)', async () => {
+		await ensureKatexLoaded();
+		const { html } = renderMarkdown('\\$5 and $x$');
+		// \$5 — escaped, rendered as literal $5
+		expect(html).toContain('$5');
+		// $x$ — valid math, must be tokenized (not consumed by the skipped match)
+		expect(html).toContain('katex');
+	});
+
 	it('unescaped formatting after escaped delimiter works', () => {
 		const { html } = renderMarkdown('\\*literal* **bold**');
 		expect(html).toContain('<strong>bold</strong>');

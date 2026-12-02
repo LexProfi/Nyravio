@@ -106,16 +106,16 @@ server:
 # Or: SERVER_FORWARD_HEADERS_STRATEGY=native
 ```
 
-This activates Tomcat's `RemoteIpValve`, which rewrites `request.getScheme()`, `getServerName()` and `getServerPort()` from the `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Port` headers. It is **required** for CSRF Origin validation to work correctly when the proxy forwards requests internally over HTTP.
+This activates Tomcat's `RemoteIpValve`, which rewrites the servlet request's `getScheme()`, `getServerName()` and `getServerPort()` from the `X-Forwarded-Proto` and `X-Forwarded-Host` headers sent by the proxy. The application never reads forwarded headers directly — it relies on the rewritten servlet request attributes. This is **required** for CSRF Origin validation to work correctly when the proxy forwards requests internally over HTTP.
 
 By default, Tomcat only trusts forwarded headers from private IP ranges (`10.*`, `172.16–31.*`, `192.168.*`, `127.*`, `::1`). If your proxy connects from a different address, configure `server.tomcat.remoteip.internal-proxies` with the appropriate CIDR pattern.
 
 Additional requirements:
-- The proxy must set `X-Forwarded-Proto: https` and forward the original `Host` header (or set `X-Forwarded-Host`)
+- The proxy must set `X-Forwarded-Proto: https` and forward the original `Host` header (or set `X-Forwarded-Host` — the `RemoteIpValve` will use it to rewrite `getServerName()`)
 - TLS must be terminated at the proxy — clients connect via HTTPS
-- Do **not** enable `forward-headers-strategy: native` without a trusted proxy in front of the application — it would allow external clients to spoof their origin
+- Do **not** enable `forward-headers-strategy: native` without a trusted proxy in front of the application — it would allow external clients to spoof their origin via forged `X-Forwarded-*` headers
 
-**Troubleshooting CSRF 403 errors:** If legitimate requests return `403 Forbidden` with "Origin validation failed", the reverse proxy is not forwarding the `Host` header correctly. The CSRF layer compares the browser's `Origin` header against the request's host — when the proxy rewrites the Host to an internal address (e.g., `localhost:8080`), the check fails. Verify that your proxy passes through the original `Host` header or sets `X-Forwarded-Host`.
+**Troubleshooting CSRF 403 errors:** If legitimate requests return `403 Forbidden` with "Origin validation failed", the reverse proxy is not correctly conveying the external hostname. The CSRF layer compares the browser's `Origin` header (e.g., `https://app.example.com`) against the servlet request's host — when the proxy rewrites the Host to an internal address (e.g., `localhost:8080`) without setting `X-Forwarded-Host`, and `forward-headers-strategy: native` is not enabled, the check fails. Fix: enable `forward-headers-strategy: native` and ensure the proxy sets `X-Forwarded-Proto` and either forwards the original `Host` header or sets `X-Forwarded-Host`.
 
 **Same-origin deployment:** Auth cookies use `SameSite=Lax`, which requires the frontend and API to be served from the same origin (scheme + host + port). Split-origin deployments (e.g., `app.example.com` frontend with `api.example.com` backend) will not receive cookies on cross-origin API requests. Use a reverse proxy to serve both under a single origin.
 
@@ -132,10 +132,10 @@ This disables the `Secure` flag on auth cookies so browsers accept them over `ht
 
 Nyravio previously stored refresh tokens and trusted device tokens in browser `localStorage` (`nyravio_rt` and `nyravio_tdt` keys). These are now `HttpOnly` cookies managed by the backend.
 
-The migration is automatic — no operator or user action is required:
+No operator action is required. Users who have not logged in since the migration will need to log in once to establish the new cookie-based session:
 
-- **Server-side**: New login and refresh responses set `HttpOnly` cookies instead of returning tokens in the JSON body. Previously issued refresh tokens remain valid until their natural expiry. The refresh endpoint reads the token exclusively from the `HttpOnly` cookie — it does not accept tokens in request headers or JSON bodies.
-- **Client-side**: On every page load, the frontend removes `nyravio_rt` and `nyravio_tdt` from `localStorage` if present. Users with active sessions will re-authenticate automatically on their next token refresh, which reads from the new cookie. Users whose sessions have expired or who have not visited since the migration will be prompted to log in again — this is expected and no data is lost.
+- **Server-side**: New login and refresh responses set `HttpOnly` cookies instead of returning tokens in the JSON body. Previously issued refresh tokens remain valid until their natural expiry. The refresh endpoint reads the token exclusively from the `HttpOnly` cookie — it does not accept tokens in request headers or JSON bodies. Users whose existing refresh token is only in `localStorage` (pre-migration) will not be automatically migrated — the server cannot read `localStorage`. They will see a login prompt on their next visit.
+- **Client-side**: On every page load, the frontend removes `nyravio_rt` and `nyravio_tdt` from `localStorage` if present. Users who already have a valid `HttpOnly` refresh cookie (set by a post-migration login) will continue seamlessly. Users without the cookie will be prompted to log in — this is expected and no data is lost.
 - **CSRF protection**: Login, MFA verify, and setup responses now include a `csrfToken` field. The frontend sends this as the `X-CSRF-Token` header on authenticated state-changing requests. The `X-Requested-With: Nyravio` header remains a valid fallback for requests without a CSRF token (e.g., cookie-only logout with expired JWT).
 
 No data loss occurs during migration. After all deployed clients have initialized at least once, the legacy cleanup code can be removed in a future release.

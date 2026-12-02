@@ -51,6 +51,10 @@
 	});
 
 	// Build files map for the sandbox runtime to resolve references.
+	// Each file is indexed under its canonical project-relative key (no
+	// leading slash) and also under a relative-to-entry-directory key so
+	// the sandbox resolveLocal can find it via either form. The /-prefixed
+	// variant handles absolute paths in HTML src/href attributes.
 	const filesMap = $derived.by(() => {
 		const entryPath = entryFile.path.replace(/^\/+/, '');
 		const lastSlash = entryPath.lastIndexOf('/');
@@ -58,21 +62,27 @@
 
 		const map: Record<string, string> = {};
 		for (const f of files) {
-			let key = f.path.replace(/^\/+/, '');
-			if (entryDir && key.startsWith(entryDir + '/')) {
-				key = key.slice(entryDir.length + 1);
+			const clean = f.path.replace(/^\/+/, '');
+			// Canonical project-relative key
+			map[clean] = f.content;
+			map['/' + clean] = f.content;
+			// Relative-to-entry key (for src="styles.css" in entry HTML)
+			if (entryDir && clean.startsWith(entryDir + '/')) {
+				const rel = clean.slice(entryDir.length + 1);
+				map[rel] = f.content;
 			}
-			map[key] = f.content;
-			map['/' + key] = f.content;
 		}
 		return map;
 	});
 
-	// When any file content changes, reload the sandbox — not just the
-	// entry file, since CSS/JS dependencies are resolved inside the sandbox.
+	// When any file content or path changes, reload the sandbox — not just
+	// the entry file, since CSS/JS dependencies are resolved inside the
+	// sandbox. Tracking both path and content ensures rename, add, remove
+	// and content edits all trigger a fresh render cycle.
 	$effect(() => {
 		void entryFile.path;
 		for (const f of files) {
+			void f.path;
 			void f.content;
 		}
 		renderKey = untrack(() => renderKey) + 1;
@@ -109,6 +119,10 @@
 		if (!e.data || typeof e.data !== 'object') return;
 		if (e.data.type === 'nyravio:sandbox-ready') {
 			if (initSent) return; // Already sent init for this renderKey
+			// Reject stale ready from a previous iframe document that raced
+			// with a renderKey change. The sandbox includes the URL's ?r= param
+			// so we can distinguish which document sent the message.
+			if (e.data.renderKey != null && e.data.renderKey !== renderKey) return;
 			sandboxReady = true;
 			initSent = true;
 			sendContentToSandbox();
