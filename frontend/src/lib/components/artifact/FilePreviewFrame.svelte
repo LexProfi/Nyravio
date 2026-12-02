@@ -52,25 +52,16 @@
 
 	// Build files map for the sandbox runtime to resolve references.
 	// Each file is indexed under its canonical project-relative key (no
-	// leading slash) and also under a relative-to-entry-directory key so
-	// the sandbox resolveLocal can find it via either form. The /-prefixed
-	// variant handles absolute paths in HTML src/href attributes.
+	// leading slash) and with a /-prefixed variant for absolute paths in
+	// HTML src/href attributes. Entry-dir-relative resolution (e.g.,
+	// src="styles.css" in an entry at src/index.html) is handled by the
+	// sandbox runtime's resolveLocal() via normalizePath(entryDir, path).
 	const filesMap = $derived.by(() => {
-		const entryPath = entryFile.path.replace(/^\/+/, '');
-		const lastSlash = entryPath.lastIndexOf('/');
-		const entryDir = lastSlash >= 0 ? entryPath.slice(0, lastSlash) : '';
-
 		const map: Record<string, string> = {};
 		for (const f of files) {
 			const clean = f.path.replace(/^\/+/, '');
-			// Canonical project-relative key
 			map[clean] = f.content;
 			map['/' + clean] = f.content;
-			// Relative-to-entry key (for src="styles.css" in entry HTML)
-			if (entryDir && clean.startsWith(entryDir + '/')) {
-				const rel = clean.slice(entryDir.length + 1);
-				map[rel] = f.content;
-			}
 		}
 		return map;
 	});
@@ -119,10 +110,11 @@
 		if (!e.data || typeof e.data !== 'object') return;
 		if (e.data.type === 'nyravio:sandbox-ready') {
 			if (initSent) return; // Already sent init for this renderKey
-			// Reject stale ready from a previous iframe document that raced
-			// with a renderKey change. The sandbox includes the URL's ?r= param
-			// so we can distinguish which document sent the message.
-			if (e.data.renderKey != null && e.data.renderKey !== renderKey) return;
+			// Reject stale or incomplete ready messages — renderKey is mandatory.
+			// The sandbox includes the URL's ?r= param so the parent can
+			// distinguish which document sent the message. A missing/null
+			// renderKey fails strict equality and is rejected.
+			if (e.data.renderKey !== renderKey) return;
 			sandboxReady = true;
 			initSent = true;
 			sendContentToSandbox();

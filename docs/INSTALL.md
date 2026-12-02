@@ -111,7 +111,7 @@ This activates Tomcat's `RemoteIpValve`, which rewrites the servlet request's `g
 By default, Tomcat only trusts forwarded headers from private IP ranges (`10.*`, `172.16–31.*`, `192.168.*`, `127.*`, `::1`). If your proxy connects from a different address, configure `server.tomcat.remoteip.internal-proxies` with the appropriate CIDR pattern.
 
 Additional requirements:
-- The proxy must set `X-Forwarded-Proto: https` and forward the original `Host` header (or set `X-Forwarded-Host` — the `RemoteIpValve` will use it to rewrite `getServerName()`)
+- The proxy must set `X-Forwarded-Proto: https` and **forward the original `Host` header** unchanged (e.g., nginx `proxy_set_header Host $host`). If your proxy does not forward the original Host, you must also set `X-Forwarded-Host` **and** configure `server.tomcat.remoteip.host-header=X-Forwarded-Host` so the valve rewrites `getServerName()`
 - TLS must be terminated at the proxy — clients connect via HTTPS
 - Do **not** enable `forward-headers-strategy: native` without a trusted proxy in front of the application — it would allow external clients to spoof their origin via forged `X-Forwarded-*` headers
 

@@ -36,6 +36,7 @@ class OriginValidationServiceTest {
         request.addHeader("Host", "app.example.com");
         request.addHeader("Origin", "https://app.example.com");
         request.setScheme("https");
+        request.setServerPort(443);
         assertThat(service.isValidOrigin(request)).isTrue();
     }
 
@@ -73,6 +74,7 @@ class OriginValidationServiceTest {
         request.addHeader("Host", "app.example.com");
         request.addHeader("Origin", "https://app.example.com");
         request.setScheme("https");
+        request.setServerPort(443);
         assertThat(service.isValidOrigin(request)).isTrue();
     }
 
@@ -130,6 +132,7 @@ class OriginValidationServiceTest {
         request.addHeader("Host", "app.example.com");
         request.addHeader("Referer", "https://app.example.com/some/page");
         request.setScheme("https");
+        request.setServerPort(443);
         assertThat(service.isValidOrigin(request)).isTrue();
     }
 
@@ -163,6 +166,7 @@ class OriginValidationServiceTest {
         request.addHeader("Host", "APP.EXAMPLE.COM");
         request.addHeader("Origin", "https://app.example.com");
         request.setScheme("https");
+        request.setServerPort(443);
         assertThat(service.isValidOrigin(request)).isTrue();
     }
 
@@ -193,6 +197,7 @@ class OriginValidationServiceTest {
         request.addHeader("Host", "app.example.com");
         request.addHeader("Origin", "https://app.example.com:443");
         request.setScheme("https");
+        request.setServerPort(443);
         assertThat(service.isValidOrigin(request)).isTrue();
     }
 
@@ -203,6 +208,34 @@ class OriginValidationServiceTest {
         request.addHeader("Host", "app.example.com");
         request.addHeader("Origin", "null");
         request.setScheme("https");
+        assertThat(service.isValidOrigin(request)).isFalse();
+    }
+
+    // ---- Reverse proxy tests ----
+
+    @Test
+    void matchesWhenReverseProxyRewritesServletAttributes() {
+        // Simulate reverse proxy: Tomcat's RemoteIpValve has rewritten the
+        // servlet attributes from X-Forwarded-* headers. The raw Host header
+        // is not set — the valve provides serverName/serverPort/scheme.
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setServerName("app.example.com");
+        request.setServerPort(443);
+        request.setScheme("https");
+        request.addHeader("Origin", "https://app.example.com");
+        assertThat(service.isValidOrigin(request)).isTrue();
+    }
+
+    @Test
+    void rejectsWhenReverseProxyAttributesNotRewritten() {
+        // Proxy forwards internal host without valve rewriting. Only the
+        // scheme was rewritten (from X-Forwarded-Proto) but the host/port
+        // remain the internal values. Origin from the browser does not
+        // match the internal host — correctly rejected.
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Host", "localhost:8080");
+        request.setScheme("https");
+        request.addHeader("Origin", "https://app.example.com");
         assertThat(service.isValidOrigin(request)).isFalse();
     }
 }

@@ -1,0 +1,163 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.identity;
+
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+
+/**
+ * Integration tests proving that session-establishing endpoints (login,
+ * setup) are protected by Origin validation even though they are
+ * unauthenticated ({@code permitAll()}).
+ *
+ * <p>These endpoints have no JWT or refresh cookie — CsrfValidationFilter's
+ * Layer 2 (CSRF token / X-Requested-With) does not apply. Protection relies
+ * on Layer 1: Origin header validation. These tests exercise the real
+ * Spring Security filter chain (not mocked) to prove that cross-origin
+ * POSTs are rejected before reaching the controller.
+ *
+ * <p>The MockMvc setup intentionally does NOT include a default
+ * {@code X-Requested-With} header — these are unauthenticated requests
+ * and must be protected by Origin validation alone.
+ */
+@SpringBootTest
+@ActiveProfiles("test")
+class SessionEstablishmentCsrfTest {
+
+    @Autowired private WebApplicationContext context;
+    @Autowired private UserRepository userRepository;
+    @Autowired private PasswordService passwordService;
+    @Autowired private SessionRepository sessionRepository;
+    @Autowired private TokenRevocationRepository revocationRepository;
+    @Autowired private TokenRevocationCacheService revocationCache;
+    @Autowired private SessionExistenceCacheService sessionExistenceCache;
+
+    private MockMvc mockMvc;
+
+    @BeforeEach
+    void setUp() {
+        // No default X-Requested-With — these are unauthenticated requests
+        mockMvc = MockMvcBuilders.webAppContextSetup(context)
+                .apply(springSecurity())
+                .build();
+        revocationCache.invalidate();
+
+        User user = new User("test-tenant", "csrf@example.com", "CSRF Test",
+                passwordService.hash("password123A"), Role.USER);
+        userRepository.save(user);
+    }
+
+    @AfterEach
+    void tearDown() {
+        sessionRepository.deleteAll();
+        revocationRepository.deleteAll();
+        userRepository.deleteAll();
+        revocationCache.invalidate();
+        sessionExistenceCache.invalidateAll();
+    }
+
+    // ---- Login: same-origin → allowed ----
+
+    @Test
+    void login_sameOrigin_passesOriginValidation() throws Exception {
+        // MockHttpServletRequest defaults: serverName=localhost, serverPort=80,
+        // scheme=http. The Origin header must match.
+        mockMvc.perform(post("/api/auth/login")
+                        .header("Origin", "http://localhost")
+                        .header("X-Requested-With", "Nyravio")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"csrf@example.com","password":"password123A"}
+                                """))
+                .andExpect(status().isOk());
+    }
+
+    // ---- Login: cross-origin → 403 (before controller) ----
+
+    @Test
+    void login_crossOrigin_rejectedByCsrfFilter() throws Exception {
+        // Cross-origin POST — CsrfValidationFilter Layer 1 rejects before
+        // the request reaches AuthController.login().
+        mockMvc.perform(post("/api/auth/login")
+                        .header("Origin", "https://evil.com")
+                        .header("X-Requested-With", "Nyravio")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"csrf@example.com","password":"password123A"}
+                                """))
+                .andExpect(status().isForbidden());
+    }
+
+    // ---- Login: no Origin header → allowed (SameSite defense) ----
+
+    @Test
+    void login_noOriginHeader_passesThrough() throws Exception {
+        // When neither Origin nor Referer is present, OriginValidationService
+        // returns true — SameSite=Lax cookies handle cross-site protection.
+        // This is the legitimate same-site request path (some browsers omit
+        // Origin on same-site POST).
+        mockMvc.perform(post("/api/auth/login")
+                        .header("X-Requested-With", "Nyravio")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"csrf@example.com","password":"password123A"}
+                                """))
+                .andExpect(status().isOk());
+    }
+
+    // ---- Login: cross-origin Referer (no Origin) → 403 ----
+
+    @Test
+    void login_crossOriginReferer_rejectedByCsrfFilter() throws Exception {
+        // No Origin header, but Referer from a different site — rejected.
+        mockMvc.perform(post("/api/auth/login")
+                        .header("Referer", "https://evil.com/phishing")
+                        .header("X-Requested-With", "Nyravio")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"csrf@example.com","password":"password123A"}
+                                """))
+                .andExpect(status().isForbidden());
+    }
+
+    // ---- Setup: cross-origin → 403 ----
+
+    @Test
+    void setup_crossOrigin_rejectedByCsrfFilter() throws Exception {
+        // Setup is also unauthenticated and permitAll() — Origin validation
+        // must still apply. Cross-origin setup attempt must be blocked.
+        mockMvc.perform(post("/api/setup")
+                        .header("Origin", "https://evil.com")
+                        .header("X-Requested-With", "Nyravio")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"admin@example.com","password":"adminPass123",
+                                 "displayName":"Admin","organizationName":"Test Org"}
+                                """))
+                .andExpect(status().isForbidden());
+    }
+}

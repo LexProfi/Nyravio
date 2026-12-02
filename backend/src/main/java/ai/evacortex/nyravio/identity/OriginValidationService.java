@@ -19,14 +19,18 @@ import java.net.URI;
 import org.springframework.stereotype.Component;
 
 /**
- * Validates the Origin (or Referer) header against the request's Host
- * header for cookie-authenticated endpoints. This provides
+ * Validates the Origin (or Referer) header against the servlet request's
+ * host identity for cookie-authenticated endpoints. This provides
  * defense-in-depth CSRF protection on top of SameSite=Lax cookies.
  *
  * <p>Comparison uses the full normalized origin (scheme + host + effective
- * port). The {@code X-Forwarded-Host} header is intentionally NOT trusted
- * because it can be set by an attacker when there is no reverse proxy,
- * or spoofed through misconfigured proxies.
+ * port) derived from the servlet request attributes ({@code getScheme()},
+ * {@code getServerName()}, {@code getServerPort()}). When
+ * {@code server.forward-headers-strategy: native} is enabled, Tomcat's
+ * {@code RemoteIpValve} rewrites these attributes from the
+ * {@code X-Forwarded-*} headers sent by a trusted reverse proxy. The
+ * valve only trusts proxies from configured IP ranges, so untrusted
+ * clients cannot spoof these values.
  *
  * <p>When neither Origin nor Referer is present, the request is allowed
  * through — SameSite=Lax cookies are not sent on cross-site POST
@@ -57,8 +61,16 @@ public class OriginValidationService {
     }
 
     private static boolean matchesHost(String originOrReferer, HttpServletRequest request) {
-        String hostHeader = request.getHeader("Host");
-        if (hostHeader == null || hostHeader.isBlank()) {
+        // Use servlet request attributes instead of the raw Host header.
+        // These are rewritten by Tomcat's RemoteIpValve when
+        // forward-headers-strategy: native is enabled — ensuring correct
+        // comparison behind a TLS-terminating reverse proxy. Without a
+        // proxy, they reflect the Host header values (same behavior).
+        String requestScheme = request.getScheme();
+        String serverName = request.getServerName();
+        int serverPort = request.getServerPort();
+
+        if (serverName == null || serverName.isBlank()) {
             return false;
         }
 
@@ -70,24 +82,14 @@ public class OriginValidationService {
                 return false;
             }
 
-            // Construct a synthetic URI from the Host header to delegate bracket
-            // stripping, port parsing and IPv6 normalization to java.net.URI
-            // instead of manual string splitting.
-            String requestScheme = request.getScheme();
-            URI hostUri = URI.create(requestScheme + "://" + hostHeader);
-            String requestHost = hostUri.getHost();
-            if (requestHost == null) {
-                return false;
-            }
-
             int originPort = effectivePort(originScheme, originUri.getPort());
-            int requestPort = effectivePort(requestScheme, hostUri.getPort());
+            int requestPort = effectivePort(requestScheme, serverPort);
 
             // Compare full normalized origin: scheme + host + effective port.
             // Scheme MUST be compared directly — without it, http://host:443 and
             // https://host:443 would wrongly be treated as the same origin.
             return originScheme.equalsIgnoreCase(requestScheme)
-                    && originHost.equalsIgnoreCase(requestHost)
+                    && originHost.equalsIgnoreCase(serverName)
                     && originPort == requestPort;
         } catch (Exception e) {
             return false;

@@ -155,4 +155,67 @@ describe('runtime.html security contract', () => {
 		// The runtime must not contain meta CSP — the HTTP header is authoritative
 		expect(runtimeSource).not.toContain('http-equiv="Content-Security-Policy"');
 	});
+
+	it('includes renderKey from URL param in ready message', () => {
+		// The ready message must include the URL's ?r= render key so the parent
+		// can reject stale ready signals from previous iframe documents.
+		expect(runtimeSource).toContain('renderKey: rk ? parseInt(rk, 10) : null');
+	});
+
+	it('resolveLocal normalizes entry-dir-relative paths via normalizePath', () => {
+		// The runtime resolver must handle entry-dir-relative references
+		// (e.g., src="styles.css" in an entry at src/index.html) by
+		// normalizing against entryDir — the parent filesMap uses only
+		// canonical project-relative keys.
+		expect(runtimeSource).toContain('normalizePath(entryDir');
+	});
+});
+
+// --- Parent component handshake contract tests ---
+// These verify that both parent components enforce mandatory renderKey
+// matching in the sandbox-ready handler. The check must use strict
+// equality (===) without a null guard — a missing/null renderKey must
+// be rejected, not allowed through.
+
+describe('parent component renderKey contract', () => {
+	const filePreviewPath = resolve(__dirname, '../../components/artifact/FilePreviewFrame.svelte');
+	const interactivePath = resolve(
+		__dirname,
+		'../../components/artifact/InteractiveComponentRenderer.svelte'
+	);
+
+	let filePreviewSource: string;
+	let interactiveSource: string;
+
+	try {
+		filePreviewSource = readFileSync(filePreviewPath, 'utf-8');
+	} catch {
+		filePreviewSource = '';
+	}
+	try {
+		interactiveSource = readFileSync(interactivePath, 'utf-8');
+	} catch {
+		interactiveSource = '';
+	}
+
+	it('FilePreviewFrame uses strict renderKey equality without null guard', () => {
+		expect(filePreviewSource.length).toBeGreaterThan(0);
+		// Must contain strict check: e.data.renderKey !== renderKey
+		expect(filePreviewSource).toContain('e.data.renderKey !== renderKey');
+		// Must NOT contain the weak null guard pattern
+		expect(filePreviewSource).not.toContain('e.data.renderKey != null');
+	});
+
+	it('InteractiveComponentRenderer uses strict renderKey equality without null guard', () => {
+		expect(interactiveSource.length).toBeGreaterThan(0);
+		expect(interactiveSource).toContain('e.data.renderKey !== renderKey');
+		expect(interactiveSource).not.toContain('e.data.renderKey != null');
+	});
+
+	it('FilePreviewFrame does not add entry-relative aliases to filesMap', () => {
+		// The filesMap must use only canonical project-relative keys.
+		// Entry-dir-relative resolution is handled by the sandbox runtime's
+		// resolveLocal() — the parent must not duplicate this logic.
+		expect(filePreviewSource).not.toMatch(/clean\.slice\(entryDir\.length/);
+	});
 });
