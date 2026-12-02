@@ -65,12 +65,16 @@ function escapeAttr(value: string): string {
 }
 
 /**
- * Escapes HTML and applies citation markers to a plain text chunk.
+ * Escapes HTML, strips escape backslashes before formatting-significant
+ * characters, and applies citation markers to a plain text chunk.
  * Inline math is handled as a structural token at a higher level,
  * so it is NOT processed here.
  */
 function formatPlainText(raw: string): string {
-	let s = escapeHtml(raw);
+	// Strip escape backslashes: \* → *, \~ → ~, \\ → \, \$ → $
+	// Process from raw text BEFORE HTML escaping so entity refs aren't mangled.
+	const stripped = raw.replace(/\\([\\*~$])/g, '$1');
+	let s = escapeHtml(stripped);
 	s = s.replace(/\[(\d{1,2})\](?!\()/g, '<sup class="citation-marker" data-citation="$1">$1</sup>');
 	return s;
 }
@@ -183,6 +187,16 @@ function renderInline(text: string): string {
 		let m: RegExpExecArray | null;
 		while ((m = re.exec(segment)) !== null) {
 			const absPos = from + m.index;
+			// Skip escaped delimiters: an odd number of preceding backslashes
+			// means the delimiter itself is escaped (\* = literal *).
+			let bs = 0;
+			let bp = absPos - 1;
+			while (bp >= 0 && text[bp] === '\\') {
+				bs++;
+				bp--;
+			}
+			if (bs % 2 === 1) continue;
+
 			const len = m[1].length;
 			const afterPos = absPos + len;
 			const before = absPos > 0 ? text[absPos - 1] : ' ';
@@ -205,32 +219,42 @@ function renderInline(text: string): string {
 	}
 	if (scanFrom < text.length) scanGap(scanFrom, text.length);
 
-	// === Phase 5: Match delimiters using a stack ===
-	// For each potential closer, search the open-stack top-down for a
-	// matching opener (same char, same length). On match, remove the
-	// opener and everything above it — this prevents overlapping tags.
-	// Unmatched delimiters remain role='none' and render as literal text.
-	const openStack: number[] = [];
+	// === Phase 5: Match delimiters using per-key index map ===
+	// For each potential closer, look up matching openers via a Map keyed
+	// by "char + len" (e.g. "*1", "~2"). This avoids the O(n²) backward
+	// scan of the previous linear open-stack approach. On match, all
+	// openers pushed after the matched one are discarded from every
+	// per-key stack — this prevents overlapping tags. Total complexity is
+	// O(n·k) where k = number of distinct delimiter types (constant ≤ 4).
+	const openMap = new Map<string, number[]>();
 
 	for (let i = 0; i < delims.length; i++) {
 		const d = delims[i];
+		const key = d.char + d.len;
 		let matched = false;
 
 		if (d.canClose) {
-			for (let j = openStack.length - 1; j >= 0; j--) {
-				const opener = delims[openStack[j]];
-				if (opener.char === d.char && opener.len === d.len) {
-					opener.role = 'open';
-					d.role = 'close';
-					openStack.splice(j);
-					matched = true;
-					break;
+			const stack = openMap.get(key);
+			if (stack && stack.length > 0) {
+				const openerIdx = stack.pop()!;
+				delims[openerIdx].role = 'open';
+				d.role = 'close';
+				matched = true;
+				// Discard openers pushed after the matched one from ALL
+				// per-key stacks to prevent overlapping HTML tags.
+				for (const s of openMap.values()) {
+					while (s.length > 0 && s[s.length - 1] > openerIdx) s.pop();
 				}
 			}
 		}
 
 		if (!matched && d.canOpen) {
-			openStack.push(i);
+			let stack = openMap.get(key);
+			if (!stack) {
+				stack = [];
+				openMap.set(key, stack);
+			}
+			stack.push(i);
 		}
 	}
 

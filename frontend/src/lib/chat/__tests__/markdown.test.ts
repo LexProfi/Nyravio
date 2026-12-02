@@ -587,6 +587,131 @@ describe('inline token safety (R3-09)', () => {
 	});
 });
 
+describe('escaped delimiters (AUD-R6-11)', () => {
+	it('backslash-escaped asterisks are literal', () => {
+		const { html } = renderMarkdown('\\*not italic\\*');
+		expect(html).not.toContain('<em>');
+		expect(html).toContain('*not italic*');
+	});
+
+	it('backslash-escaped double asterisks are literal', () => {
+		const { html } = renderMarkdown('\\**not bold\\**');
+		expect(html).not.toContain('<strong>');
+		expect(html).toContain('**not bold**');
+	});
+
+	it('backslash-escaped strikethrough is literal', () => {
+		const { html } = renderMarkdown('\\~~not deleted\\~~');
+		expect(html).not.toContain('<del>');
+		expect(html).toContain('~~not deleted~~');
+	});
+
+	it('double backslash + asterisk = literal backslash + italic', () => {
+		const { html } = renderMarkdown('\\\\*italic*');
+		expect(html).toContain('\\');
+		expect(html).toContain('<em>italic</em>');
+	});
+
+	it('escaped dollar sign is literal', () => {
+		const { html } = renderMarkdown('Price is \\$100');
+		expect(html).toContain('$100');
+		expect(html).not.toContain('katex');
+	});
+
+	it('unescaped formatting after escaped delimiter works', () => {
+		const { html } = renderMarkdown('\\*literal* **bold**');
+		expect(html).toContain('<strong>bold</strong>');
+	});
+});
+
+describe('delimiter matching correctness (AUD-R6-11)', () => {
+	it('bold inside italic', () => {
+		const { html } = renderMarkdown('*italic **bold** end*');
+		expect(html).toContain('<em>');
+		expect(html).toContain('<strong>bold</strong>');
+	});
+
+	it('italic inside bold', () => {
+		const { html } = renderMarkdown('**bold *italic* end**');
+		expect(html).toContain('<strong>');
+		expect(html).toContain('<em>italic</em>');
+	});
+
+	it('no overlapping tags from mismatched lengths', () => {
+		// ***text** — 3 open, 2 close: should NOT produce overlapping tags
+		const { html } = renderMarkdown('***text**');
+		const strongOpens = (html.match(/<strong>/g) || []).length;
+		const strongCloses = (html.match(/<\/strong>/g) || []).length;
+		expect(strongOpens).toBe(strongCloses);
+		const emOpens = (html.match(/<em>/g) || []).length;
+		const emCloses = (html.match(/<\/em>/g) || []).length;
+		expect(emOpens).toBe(emCloses);
+	});
+
+	it('multiple independent formatting runs', () => {
+		const { html } = renderMarkdown('**a** *b* ~~c~~ **d**');
+		expect(html).toContain('<strong>a</strong>');
+		expect(html).toContain('<em>b</em>');
+		expect(html).toContain('<del>c</del>');
+		expect(html).toContain('<strong>d</strong>');
+	});
+});
+
+describe('delimiter matching performance (AUD-R6-11)', () => {
+	it('scales linearly with unmatched openers', () => {
+		// Generate inputs with increasing counts of unmatched * delimiters.
+		// If the algorithm is O(n²), time ratio T(large)/T(small) ≈ (large/small)².
+		// If O(n), ratio ≈ large/small.
+		const small = 1000;
+		const large = 5000;
+		const buildInput = (n: number) => Array.from({ length: n }, (_, i) => `*word${i}`).join(' ');
+
+		const inputSmall = buildInput(small);
+		const inputLarge = buildInput(large);
+
+		// Warmup
+		renderMarkdown(inputSmall);
+		renderMarkdown(inputLarge);
+
+		const t0 = performance.now();
+		renderMarkdown(inputSmall);
+		const tSmall = performance.now() - t0;
+
+		const t1 = performance.now();
+		renderMarkdown(inputLarge);
+		const tLarge = performance.now() - t1;
+
+		// Linear: ratio ≈ 5. Quadratic: ratio ≈ 25. Allow generous margin.
+		// Guard against near-zero timing by requiring tSmall > 0.
+		const ratio = tSmall > 0.01 ? tLarge / tSmall : tLarge;
+		expect(ratio).toBeLessThan(15);
+	});
+
+	it('scales linearly with matched pairs', () => {
+		const small = 500;
+		const large = 2500;
+		const buildInput = (n: number) => Array.from({ length: n }, (_, i) => `*word${i}*`).join(' ');
+
+		const inputSmall = buildInput(small);
+		const inputLarge = buildInput(large);
+
+		// Warmup
+		renderMarkdown(inputSmall);
+		renderMarkdown(inputLarge);
+
+		const t0 = performance.now();
+		renderMarkdown(inputSmall);
+		const tSmall = performance.now() - t0;
+
+		const t1 = performance.now();
+		renderMarkdown(inputLarge);
+		const tLarge = performance.now() - t1;
+
+		const ratio = tSmall > 0.01 ? tLarge / tSmall : tLarge;
+		expect(ratio).toBeLessThan(15);
+	});
+});
+
 describe('delimiter pairing and flanking (R4-10)', () => {
 	it('literal asterisk in arithmetic is not emphasis', () => {
 		const { html } = renderMarkdown('2 * 3');
