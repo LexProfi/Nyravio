@@ -39,8 +39,6 @@
  */
 import { expect, test } from '@playwright/test';
 
-const PRODUCTION_URL = process.env.PRODUCTION_URL ?? 'http://127.0.0.1:8080';
-const IS_HTTPS = PRODUCTION_URL.startsWith('https://');
 const TEST_EMAIL = process.env.TEST_EMAIL ?? 'ci-admin@nyravio.test';
 const TEST_PASSWORD = process.env.TEST_PASSWORD ?? 'CiTest!Pass42x';
 
@@ -99,10 +97,9 @@ test.describe('Production browser security verification', () => {
 		expect(rtCookie!.httpOnly).toBe(true);
 		expect(rtCookie!.path).toBe('/api/auth');
 		expect(rtCookie!.sameSite).toBe('Lax');
-		// AUD-R24-04: Verify Secure flag matches deployment protocol.
-		// Over HTTPS: Secure must be true (browser rejects unencrypted transit).
-		// Over HTTP (Docker CI): Secure must be false (browser wouldn't send it).
-		expect(rtCookie!.secure).toBe(IS_HTTPS);
+		// AUD-R25-01: Backend sets secure-cookies: true regardless of protocol
+		// (IdentityProperties default). Verify the flag is always set.
+		expect(rtCookie!.secure).toBe(true);
 	});
 
 	test('CSRF token is required for mutating API operations (AUD-R18-05)', async ({ page }) => {

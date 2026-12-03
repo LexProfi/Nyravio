@@ -498,11 +498,17 @@ async function silentRefresh(): Promise<boolean> {
 		// API client triggers onAuthFailure. Without this distinction,
 		// network errors or HTTP 500s where the old JWT hasn't expired
 		// would be silently swallowed as successful refreshes.
+		// AUD-R25-02: Also verify that applied credentials are authoritative —
+		// appliedRevision >= observedRevision ensures we haven't seen a newer
+		// revision (via storage event) that hasn't been applied yet. Without
+		// this, stale credentials from an older broadcast could be accepted
+		// while a newer revision is pending delivery via BroadcastChannel.
 		if (
 			outcome === 'stale' &&
 			accessToken &&
 			tokenExpiresAt > Date.now() &&
-			currentSessionId === ctx.sessionId
+			currentSessionId === ctx.sessionId &&
+			appliedRevision >= observedRevision
 		) {
 			scheduleProactiveRefresh();
 			return true;
