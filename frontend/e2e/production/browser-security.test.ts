@@ -14,7 +14,7 @@
  */
 
 /**
- * Production browser verification tests (AUD-R17-06, AUD-R18-04/05, AUD-R22-06).
+ * Production browser verification tests (AUD-R17-06, AUD-R18-04/05, AUD-R22-06, AUD-R24-04).
  *
  * These tests run against a real Docker deployment (Spring backend + PostgreSQL).
  * They verify security properties that curl-based smoke tests cannot:
@@ -39,6 +39,8 @@
  */
 import { expect, test } from '@playwright/test';
 
+const PRODUCTION_URL = process.env.PRODUCTION_URL ?? 'http://127.0.0.1:8080';
+const IS_HTTPS = PRODUCTION_URL.startsWith('https://');
 const TEST_EMAIL = process.env.TEST_EMAIL ?? 'ci-admin@nyravio.test';
 const TEST_PASSWORD = process.env.TEST_PASSWORD ?? 'CiTest!Pass42x';
 
@@ -97,6 +99,10 @@ test.describe('Production browser security verification', () => {
 		expect(rtCookie!.httpOnly).toBe(true);
 		expect(rtCookie!.path).toBe('/api/auth');
 		expect(rtCookie!.sameSite).toBe('Lax');
+		// AUD-R24-04: Verify Secure flag matches deployment protocol.
+		// Over HTTPS: Secure must be true (browser rejects unencrypted transit).
+		// Over HTTP (Docker CI): Secure must be false (browser wouldn't send it).
+		expect(rtCookie!.secure).toBe(IS_HTTPS);
 	});
 
 	test('CSRF token is required for mutating API operations (AUD-R18-05)', async ({ page }) => {

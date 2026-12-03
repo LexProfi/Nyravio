@@ -49,6 +49,18 @@ export interface SessionGuard {
  */
 export type LogoutResult = 'completed' | 'cancelled' | 'superseded';
 
+/**
+ * AUD-R24-01: Internal typed outcome from performRefresh().
+ * Distinguishes three cases so the caller can apply the safety net only
+ * when credentials were actually refreshed by broadcast ('stale'), not
+ * when a genuine HTTP failure occurred ('error').
+ * - 'success': HTTP call succeeded, credentials applied
+ * - 'stale':   context was stale (identity changed during operation) —
+ *              fresh credentials may already exist from broadcast
+ * - 'error':   genuine HTTP failure or identity conflict with recovery
+ */
+type RefreshOutcome = 'success' | 'stale' | 'error';
+
 let accessToken: string | null = $state(null);
 let user: AuthUser | null = $state(null);
 let avatarBlobUrl: string | null = $state(null);
@@ -479,14 +491,15 @@ async function silentRefresh(): Promise<boolean> {
 		}
 		// AUD-R21-01: Pass the original context through — performRefresh
 		// uses it for staleness checks and X-Expected-Session header.
-		const refreshResult = await performRefresh(ctx);
-		// AUD-R23-01: performRefresh may discard a stale HTTP response
-		// (e.g., late 401 after broadcast delivered fresh credentials).
-		// If the session is still valid for the same identity, the refresh
-		// is effectively satisfied — return true so the API client doesn't
-		// trigger onAuthFailure for a live session.
+		const outcome = await performRefresh(ctx);
+		// AUD-R24-01: Safety net only applies when the HTTP response was
+		// discarded as stale ('stale') — fresh credentials may exist from
+		// broadcast. Genuine HTTP failures ('error') must propagate so the
+		// API client triggers onAuthFailure. Without this distinction,
+		// network errors or HTTP 500s where the old JWT hasn't expired
+		// would be silently swallowed as successful refreshes.
 		if (
-			!refreshResult &&
+			outcome === 'stale' &&
 			accessToken &&
 			tokenExpiresAt > Date.now() &&
 			currentSessionId === ctx.sessionId
@@ -494,7 +507,7 @@ async function silentRefresh(): Promise<boolean> {
 			scheduleProactiveRefresh();
 			return true;
 		}
-		return refreshResult;
+		return outcome === 'success';
 	});
 	activeRefresh = { promise, sessionGen: ctx.sessionGen, recoveryGen: ctx.recoveryGen };
 	try {
@@ -511,7 +524,7 @@ async function silentRefresh(): Promise<boolean> {
  * holding the auth lock. The caller's RefreshOpContext is threaded through
  * to avoid re-capturing identity (AUD-R21-01).
  */
-async function performRefresh(ctx: RefreshOpContext): Promise<boolean> {
+async function performRefresh(ctx: RefreshOpContext): Promise<RefreshOutcome> {
 	// AUD-R23-01: Capture state just before the HTTP call. silentRefresh's
 	// post-lock checks have already validated recoveryGeneration changes
 	// from before this point (same-session broadcast → proceed to HTTP).
@@ -555,13 +568,13 @@ async function performRefresh(ctx: RefreshOpContext): Promise<boolean> {
 		);
 		// AUD-R20-01: Check identity after HTTP response — credentials may
 		// have arrived via broadcast while we were waiting for the server.
-		if (isStale()) return false;
+		if (isStale()) return 'stale';
 		setSession(response);
 		broadcastSessionCredentials(buildCredentialsPayload(response));
-		return true;
+		return 'success';
 	} catch (e) {
 		// AUD-R20-01: Check identity after HTTP error — same rationale.
-		if (isStale()) return false;
+		if (isStale()) return 'stale';
 		// AUD-R15-03: 409 Conflict means the browser's cookie belongs to a
 		// different session than our local credentials represent. The local
 		// auth state is stale — credentials must not be used for new requests.
@@ -579,7 +592,7 @@ async function performRefresh(ctx: RefreshOpContext): Promise<boolean> {
 		if (e instanceof HttpError && e.status === 409) {
 			clearSessionState();
 			scheduleRecoveryRefresh();
-			return false;
+			return 'error';
 		}
 		if (e instanceof HttpError && (e.status === 401 || e.status === 403)) {
 			// Clear local state without advancing shared revision —
@@ -590,7 +603,7 @@ async function performRefresh(ctx: RefreshOpContext): Promise<boolean> {
 				typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
 			errorStore.setSessionExpired(returnUrl);
 		}
-		return false;
+		return 'error';
 	}
 }
 
@@ -1067,7 +1080,19 @@ async function initialize(): Promise<void> {
 				const intentSessionId = getLogoutIntentSessionId();
 				// AUD-R21-04: Capture intent revision for ownership verification.
 				const intentRevision = getLogoutIntentRevision() ?? undefined;
+				// AUD-R24-03: For legacy intents without @revision suffix,
+				// intentRevision is undefined and clearLogoutIntent(undefined)
+				// would skip the ownership check — unconditionally clearing any
+				// intent, including one set by another tab during the async call.
+				// Capture the raw value as a snapshot; after the server call,
+				// verify the intent hasn't been replaced before clearing/retiring.
+				const rawSnapshot = intentRevision === undefined ? getLogoutIntent() : null;
 				const result = await attemptServerLogout(null, null, intentSessionId);
+				if (rawSnapshot !== null && getLogoutIntent() !== rawSnapshot) {
+					// Intent changed during the async call — another tab set a
+					// newer intent. Do not clear or retire it.
+					return;
+				}
 				if (result === 'confirmed') {
 					// Server revoked the session — fully clear the intent.
 					// Ownership check: only clear if revision matches (another

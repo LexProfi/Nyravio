@@ -4452,6 +4452,83 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.isAuthenticated).toBe(true);
 	});
 
+	it('network failure returns false even when old JWT has not expired (AUD-R24-01)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+		expect(authService.isAuthenticated).toBe(true);
+
+		// refresh() → silentRefresh → performRefresh → network error.
+		// Old JWT is still valid (not expired), but no new credentials
+		// arrived via broadcast. The safety net must NOT return true.
+		vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+		const result = await authService.refresh();
+
+		// AUD-R24-01: genuine network failure must propagate as false,
+		// not be swallowed by the safety net.
+		expect(result).toBe(false);
+	});
+
+	it('HTTP 500 returns false even when old JWT has not expired (AUD-R24-01)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+		expect(authService.isAuthenticated).toBe(true);
+
+		// refresh() → silentRefresh → performRefresh → 500 error.
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 500,
+			statusText: 'Internal Server Error',
+			json: () => Promise.resolve({ status: 500, message: 'Internal error' })
+		} as Response);
+
+		const result = await authService.refresh();
+
+		// AUD-R24-01: HTTP 500 is a genuine error, not a stale response.
+		expect(result).toBe(false);
+	});
+
+	it('legacy intent snapshot prevents clearing newer intent during async retry (AUD-R24-03)', async () => {
+		const store = setupStore();
+
+		// Set a legacy intent (no @revision suffix)
+		store['nyravio_logout_intent'] = 'legacy-session-id';
+
+		// attemptServerLogout is the only fetch during initialize when
+		// a logout intent exists (silentRefresh is skipped).
+		let resolveLogout!: (value: Response) => void;
+		vi.mocked(fetch).mockImplementationOnce(
+			() =>
+				new Promise<Response>((r) => {
+					resolveLogout = r;
+				})
+		);
+
+		const { authService } = await import('../service.svelte');
+		const initPromise = authService.initialize();
+
+		// Wait for the lock acquisition and HTTP call start
+		await vi.advanceTimersByTimeAsync(10);
+
+		// Another tab sets a NEWER intent while server call is in-flight
+		store['nyravio_logout_intent'] = 'new-session-id@42';
+
+		// Server responds: session confirmed revoked
+		resolveLogout({
+			ok: true,
+			status: 204,
+			statusText: 'No Content',
+			json: () => Promise.resolve({})
+		} as Response);
+
+		await vi.advanceTimersByTimeAsync(10);
+		await initPromise;
+
+		// AUD-R24-03: The newer intent must survive — the legacy operation
+		// must not unconditionally clear it.
+		expect(store['nyravio_logout_intent']).toBe('new-session-id@42');
+	});
+
 	it('late HTTP 401 does not destroy session when fresh credentials exist (AUD-R23-01)', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
