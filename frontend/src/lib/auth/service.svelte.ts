@@ -551,12 +551,12 @@ async function logout(): Promise<void> {
 		// the tab has no credentials to authorize a server logout. Sending
 		// an untargeted server call would use the cookie — revoking whatever
 		// session the cookie carries (possibly another tab's valid session).
-		// Instead: clear local state, set a tab-local sessionStorage marker
-		// to prevent auto-recovery, and skip server call + cross-tab broadcast.
+		// Instead: clear local state (without advancing shared revision —
+		// this is a tab-local decision, not a cross-tab event), set a
+		// tab-local sessionStorage marker to prevent auto-recovery, and
+		// skip server call + cross-tab broadcast.
 		if (!targetSessionId) {
-			clearSession();
-			cancelRecoveryTimer();
-			recoveryGeneration++;
+			clearSessionState();
 			try {
 				if (typeof sessionStorage !== 'undefined') {
 					sessionStorage.setItem('nyravio_recovery_cancelled', '1');

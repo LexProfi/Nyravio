@@ -208,7 +208,11 @@ async function executeWithRetry<T>(
 						continue;
 					}
 				}
-				if (!pinnedSessionSignal?.aborted) {
+				// Only fire onAuthFailure for non-auth requests (pinnedSessionSignal
+				// exists). Auth-flow requests (skipAuth=true → pinnedSessionSignal
+				// undefined) handle their own failures — calling onAuthFailure here
+				// would destroy a session that may have changed during the HTTP wait.
+				if (pinnedSessionSignal && !pinnedSessionSignal.aborted) {
 					onAuthFailure();
 				}
 				throw err;
@@ -278,7 +282,11 @@ async function executeWithRetryHeaders<T>(
 						continue;
 					}
 				}
-				if (!pinnedSessionSignal?.aborted) {
+				// Only fire onAuthFailure for non-auth requests (pinnedSessionSignal
+				// exists). Auth-flow requests (skipAuth=true → pinnedSessionSignal
+				// undefined) handle their own failures — calling onAuthFailure here
+				// would destroy a session that may have changed during the HTTP wait.
+				if (pinnedSessionSignal && !pinnedSessionSignal.aborted) {
 					onAuthFailure();
 				}
 				throw err;

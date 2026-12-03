@@ -3619,4 +3619,130 @@ describe('cross-tab auth coordination', () => {
 		expect(refreshCalls).toBe(0);
 		expect(authService.isAuthenticated).toBe(false);
 	});
+
+	it('stale recovery 401 after broadcast credentials does not clear Session B (AUD-R20-01)', async () => {
+		const store = setupStore();
+		const authService = await initAndLogin();
+		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
+
+		// 409 → clears state, schedules recovery at t+150ms
+		let resolveRecoveryHttp!: (value: Response) => void;
+		vi.mocked(fetch)
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 409,
+				statusText: 'Conflict',
+				json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+			} as Response)
+			// Recovery HTTP — held by barrier, will return 401
+			.mockImplementationOnce(
+				() =>
+					new Promise<Response>((r) => {
+						resolveRecoveryHttp = r;
+					})
+			);
+
+		await authService.refresh();
+		expect(authService.isAuthenticated).toBe(false);
+
+		// Fire recovery timer — enters silentRefresh, starts HTTP (held)
+		await vi.advanceTimersByTimeAsync(200);
+
+		// While HTTP is in-flight, broadcast arrives with fresh credentials
+		const sender = new BroadcastChannel('nyravio-auth');
+		sender.postMessage({
+			type: 'session-credentials',
+			accessToken: makeJwt({
+				sid: 'session-B',
+				exp: Math.floor(Date.now() / 1000) + 3600,
+				sub: 'user-B'
+			}),
+			csrfToken: 'csrf-B',
+			user: { id: 'user-B', displayName: 'User B', role: 'user', avatarUrl: null },
+			expiresIn: 3600,
+			tokenExpiresAt: Date.now() + 3_600_000,
+			sessionId: 'session-B',
+			revision: currentRev + 2
+		});
+		// Yield for broadcast delivery
+		await vi.advanceTimersByTimeAsync(10);
+		sender.close();
+
+		// Broadcast applied — user-B is active
+		expect(authService.isAuthenticated).toBe(true);
+		expect(authService.user?.id).toBe('user-B');
+
+		// Release the held HTTP — stale 401 error
+		resolveRecoveryHttp({
+			ok: false,
+			status: 401,
+			statusText: 'Unauthorized',
+			json: () => Promise.resolve({ status: 401, message: 'Expired' })
+		} as Response);
+		await vi.advanceTimersByTimeAsync(10);
+
+		// AUD-R20-01: Stale 401 must NOT clear Session B or set sessionExpired
+		expect(authService.isAuthenticated).toBe(true);
+		expect(authService.user?.id).toBe('user-B');
+	});
+
+	it('late recovery success after logout cancellation does not restore session (AUD-R20-03)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+
+		// 409 → clears state, schedules recovery at t+150ms
+		let resolveRecoveryHttp!: (value: Response) => void;
+		vi.mocked(fetch)
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 409,
+				statusText: 'Conflict',
+				json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+			} as Response)
+			// Recovery HTTP — held by barrier
+			.mockImplementationOnce(
+				() =>
+					new Promise<Response>((r) => {
+						resolveRecoveryHttp = r;
+					})
+			);
+
+		await authService.refresh();
+		expect(authService.isAuthenticated).toBe(false);
+
+		// Fire recovery timer — recovery enters silentRefresh, acquires lock,
+		// starts HTTP call (held by barrier)
+		await vi.advanceTimersByTimeAsync(200);
+
+		// User clicks logout during recovery → Path B cancellation.
+		// But recovery already holds the lock, so logout queues.
+		// Recovery's HTTP must resolve before logout can run.
+		const logoutPromise = authService.logout();
+
+		// Release the held recovery HTTP — success response
+		resolveRecoveryHttp({
+			ok: true,
+			status: 200,
+			statusText: 'OK',
+			json: () =>
+				Promise.resolve(
+					mockLoginResponse({
+						accessToken: makeJwt({
+							sid: 'recovery-session',
+							exp: Math.floor(Date.now() / 1000) + 3600,
+							sub: 'user-recovery'
+						}),
+						userId: 'user-recovery',
+						displayName: 'Recovery User'
+					})
+				)
+		} as Response);
+
+		await vi.advanceTimersByTimeAsync(10);
+		await logoutPromise;
+
+		// Recovery may have succeeded (it held the lock first), but logout
+		// must have cleared the session. The final state must be logged out.
+		expect(authService.isAuthenticated).toBe(false);
+	});
 });
