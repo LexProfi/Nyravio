@@ -124,27 +124,30 @@ final class McpPinnedHttpClient implements AutoCloseable {
     }
 
     /**
-     * Send with a pre-validated JSON body. Serializes the JsonNode internally,
-     * breaking the taint chain from user input for static analysis tools.
-     * Used by MCP JSON-RPC transport.
+     * Send with a pre-validated JSON body. Serializes the JsonNode using
+     * the caller's configured ObjectMapper, maintaining configuration
+     * consistency. Used by MCP JSON-RPC transport.
      */
     HttpResponse<InputStream> send(HttpRequest request, JsonNode jsonBody,
-                                   Duration timeout, ExecutionControl control)
+                                   ObjectMapper mapper, Duration timeout,
+                                   ExecutionControl control)
             throws IOException {
         String serialized;
         try {
-            serialized = new ObjectMapper().writeValueAsString(jsonBody);
+            serialized = mapper.writeValueAsString(jsonBody);
         } catch (JacksonException e) {
             throw new IOException("Failed to serialize MCP JSON-RPC body", e);
         }
-        return send(request, serialized, timeout, control);
+        return send(request, serialized, ContentType.APPLICATION_JSON, timeout, control);
     }
 
     /**
-     * Send with a raw string body. Used by MCP OAuth flows where the body
-     * is form-urlencoded, not JSON.
+     * Send with a raw string body and explicit Content-Type. The content
+     * type is determined by the trusted internal caller, not by arbitrary
+     * request headers. Used by MCP OAuth (form-urlencoded) and GET requests.
      */
     HttpResponse<InputStream> send(HttpRequest request, String body,
+                                   ContentType contentType,
                                    Duration timeout, ExecutionControl control)
             throws IOException {
         if (!expectedHost.equalsIgnoreCase(request.uri().getHost())) {
@@ -155,14 +158,17 @@ final class McpPinnedHttpClient implements AutoCloseable {
             post = new HttpGet(request.uri());
         } else if ("POST".equalsIgnoreCase(request.method())) {
             HttpPost httpPost = new HttpPost(request.uri());
-            // Always use application/json for MCP transport —
-            // never propagate an attacker-controlled Content-Type header.
-            // EntityTemplate with IOCallback writes the body through a
-            // stream callback. This outgoing HTTP client entity is not an
-            // XSS sink — it feeds an upstream MCP server, not a browser.
+            // Content-Type is determined by the caller's explicit parameter:
+            // JSON-RPC → APPLICATION_JSON, OAuth → APPLICATION_FORM_URLENCODED.
+            // EntityTemplate with IOCallback writes the body through a stream
+            // callback. This outgoing HTTP client entity is not an XSS sink —
+            // it feeds an upstream MCP server, not a browser.
+            if (contentType == null) {
+                throw new IOException("POST requests require an explicit Content-Type");
+            }
             byte[] payload = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
             httpPost.setEntity(new EntityTemplate(
-                    payload.length, ContentType.APPLICATION_JSON,
+                    payload.length, contentType,
                     out -> out.write(payload)));
             post = httpPost;
         } else {
@@ -170,9 +176,9 @@ final class McpPinnedHttpClient implements AutoCloseable {
         }
         request.headers().map().forEach((name, values) -> {
             // Content-Length and Host are managed by the HTTP client.
-            // Content-Type is explicitly set to application/json above —
+            // Content-Type is explicitly set via the contentType parameter —
             // propagating the inbound value would let a caller override
-            // the JSON-RPC transport encoding.
+            // the trusted transport encoding.
             if (!name.equalsIgnoreCase("Content-Length")
                     && !name.equalsIgnoreCase("Host")
                     && !name.equalsIgnoreCase("Content-Type")) {

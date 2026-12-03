@@ -166,7 +166,7 @@ class McpTransport {
                 try {
                     HttpRequest req = buildPost(body, timeout);
                     HttpResponse<InputStream> response = pinnedClient.send(
-                            req, body, timeout, control);
+                            req, body, objectMapper, timeout, control);
                     return handleResponse(response, requestId, method, timeout);
                 } catch (Exception failure) {
                     throw failure instanceof RuntimeException re ? re
@@ -332,7 +332,7 @@ class McpTransport {
             Duration timeout) throws IOException, InterruptedException {
         HttpRequest request = buildPost(body, timeout);
         if (pinnedClient != null) {
-            return pinnedClient.send(request, body, timeout, null);
+            return pinnedClient.send(request, body, objectMapper, timeout, null);
         }
         return httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
     }

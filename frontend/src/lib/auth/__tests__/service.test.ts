@@ -832,6 +832,11 @@ describe('authService', () => {
 // broadcast handling, and coordinator coverage.
 
 describe('cross-tab auth coordination', () => {
+	// Track BroadcastChannel instances to close them between tests,
+	// preventing listener leaks that cause cross-test interference.
+	const activeBroadcastChannels: BroadcastChannel[] = [];
+	const OriginalBroadcastChannel = globalThis.BroadcastChannel;
+
 	function setupStore(): Record<string, string> {
 		const store: Record<string, string> = {};
 		vi.stubGlobal('localStorage', {
@@ -874,6 +879,16 @@ describe('cross-tab auth coordination', () => {
 	beforeEach(() => {
 		vi.resetModules();
 		vi.useFakeTimers();
+		// Wrap BroadcastChannel to track instances for cleanup in afterEach.
+		vi.stubGlobal(
+			'BroadcastChannel',
+			class TrackedBroadcastChannel extends OriginalBroadcastChannel {
+				constructor(name: string) {
+					super(name);
+					activeBroadcastChannels.push(this);
+				}
+			}
+		);
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(() =>
@@ -888,6 +903,19 @@ describe('cross-tab auth coordination', () => {
 	});
 
 	afterEach(() => {
+		// Close all BroadcastChannel instances created during this test to
+		// prevent listener leaks across tests. Each initAndLogin() call
+		// registers a BroadcastChannel listener via initialize() → onAuthMessage.
+		// Without explicit close(), these listeners survive vi.resetModules()
+		// and can interfere with subsequent tests' BroadcastChannel assertions.
+		for (const bc of activeBroadcastChannels) {
+			try {
+				bc.close();
+			} catch {
+				// Already closed
+			}
+		}
+		activeBroadcastChannels.length = 0;
 		vi.useRealTimers();
 		vi.unstubAllGlobals();
 	});
@@ -2304,11 +2332,10 @@ describe('cross-tab auth coordination', () => {
 		expect(headers['X-Expected-Session']).toBeUndefined();
 	});
 
-	it('refresh returning 409 yields false without clearing session (AUD-R12-01)', async () => {
+	it('refresh returning 409 invalidates local session state (AUD-R15-03)', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 		expect(authService.isAuthenticated).toBe(true);
-		const userBefore = authService.user;
 
 		// Mock 409 Conflict — session identity mismatch on server
 		vi.mocked(fetch).mockResolvedValueOnce({
@@ -2320,27 +2347,25 @@ describe('cross-tab auth coordination', () => {
 
 		const result = await authService.refresh();
 
-		// Must return false but NOT clear session state — the browser's
-		// cookie is valid (for another session), broadcast will update us.
+		// 409 means local credentials belong to a session the browser's
+		// cookie no longer represents. Full session state must be cleared
+		// to enforce the invariant: active credentials are consistent
+		// with session identity.
 		expect(result).toBe(false);
-		expect(authService.isAuthenticated).toBe(true);
-		expect(authService.user).toEqual(userBefore);
+		expect(authService.isAuthenticated).toBe(false);
+		expect(authService.user).toBeNull();
 	});
 
-	it('reactive refresh 409 advances session so onAuthFailure is not called (AUD-R13-01)', async () => {
+	it('reactive refresh 409 clears session without triggering error screen (AUD-R15-03)', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 		expect(authService.isAuthenticated).toBe(true);
-		const userBefore = authService.user;
 
 		// Simulate the reactive refresh path: an API call gets 401 →
 		// client.ts calls attemptRefresh → silentRefresh → performRefresh →
-		// server returns 409. performRefresh must call advanceSession() so
-		// that the pinnedSessionSignal from the original API call is aborted,
-		// preventing onAuthFailure from clearing the session.
-
-		// Mock: first call → 401 (the API call), second → 409 (the refresh),
-		// third → the retried API call also fails (the access token is stale)
+		// server returns 409. clearSessionState() inside the 409 handler
+		// calls advanceSession(), aborting the pinnedSessionSignal so
+		// onAuthFailure does not trigger the error screen.
 		const { api: apiModule } = await import('../../api/client');
 
 		vi.mocked(fetch)
@@ -2359,29 +2384,26 @@ describe('cross-tab auth coordination', () => {
 				json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
 			} as Response);
 
-		// The API call should throw (401 is not recoverable after 409 refresh)
-		// but must NOT trigger onAuthFailure → clearSessionState.
 		try {
 			await apiModule.get('/api/threads');
 		} catch {
 			// Expected: HttpError 401
 		}
 
-		// Key assertion: session state NOT cleared. advanceSession() was
-		// called in the 409 handler, aborting the pinnedSessionSignal
-		// and skipping onAuthFailure. The user remains "authenticated"
-		// with stale credentials until BroadcastChannel delivers the new session.
-		expect(authService.isAuthenticated).toBe(true);
-		expect(authService.user).toEqual(userBefore);
+		// Session state cleared by 409 handler (not by onAuthFailure),
+		// so no error screen is shown. The user transitions to
+		// unauthenticated state, ready for recovery via BroadcastChannel
+		// or the next initialize()/silentRefresh().
+		expect(authService.isAuthenticated).toBe(false);
+		expect(authService.user).toBeNull();
 	});
 
-	it('after 409, next refresh omits X-Expected-Session and recovers (AUD-R14-03)', async () => {
+	it('after 409, recovery refresh establishes new session cleanly (AUD-R15-03)', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 		expect(authService.isAuthenticated).toBe(true);
 
-		// First refresh → 409: session mismatch. currentSessionId is cleared
-		// so the next refresh can proceed without the guard header.
+		// First refresh → 409: session mismatch. Session state is cleared.
 		vi.mocked(fetch).mockResolvedValueOnce({
 			ok: false,
 			status: 409,
@@ -2391,11 +2413,18 @@ describe('cross-tab auth coordination', () => {
 
 		const result1 = await authService.refresh();
 		expect(result1).toBe(false);
-		expect(authService.isAuthenticated).toBe(true);
+		expect(authService.isAuthenticated).toBe(false);
+		expect(authService.user).toBeNull();
 
-		// Second refresh → succeeds: browser cookie is valid for the other
-		// session, and no X-Expected-Session guard blocks the rotation.
-		const recoveryResponse = mockLoginResponse();
+		// Second refresh → succeeds: browser cookie is valid for the new
+		// session. No X-Expected-Session header because currentSessionId
+		// was cleared — this is the initialization/recovery lifecycle.
+		const exp = Math.floor(Date.now() / 1000) + 3600;
+		const recoveryResponse = mockLoginResponse({
+			accessToken: makeJwt({ sid: 'session-B', exp, sub: 'user-2' }),
+			userId: 'user-2',
+			displayName: 'User Two'
+		});
 		vi.mocked(fetch).mockResolvedValueOnce({
 			ok: true,
 			status: 200,
@@ -2406,9 +2435,11 @@ describe('cross-tab auth coordination', () => {
 		const callsBefore = vi.mocked(fetch).mock.calls.length;
 		const result2 = await authService.refresh();
 		expect(result2).toBe(true);
+		expect(authService.isAuthenticated).toBe(true);
+		expect(authService.user?.id).toBe('user-2');
 
-		// Verify the recovery refresh did NOT send X-Expected-Session —
-		// proving the 409 handler cleared the stale session identity.
+		// Verify recovery refresh omitted X-Expected-Session — correct
+		// for the initialization/recovery lifecycle after full invalidation.
 		const newCalls = vi.mocked(fetch).mock.calls.slice(callsBefore);
 		const refreshCall = newCalls.find(
 			(c) => typeof c[0] === 'string' && (c[0] as string).includes('/api/auth/refresh')
@@ -2416,6 +2447,65 @@ describe('cross-tab auth coordination', () => {
 		expect(refreshCall).toBeTruthy();
 		const headers = (refreshCall![1] as RequestInit).headers as Record<string, string>;
 		expect(headers['X-Expected-Session']).toBeUndefined();
+	});
+
+	it('after 409 recovery, same-user session change is detected on next transition (AUD-R15-03)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+		expect(authService.isAuthenticated).toBe(true);
+
+		// 409 → full session invalidation
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 409,
+			statusText: 'Conflict',
+			json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+		} as Response);
+		await authService.refresh();
+		expect(authService.isAuthenticated).toBe(false);
+
+		// Recovery with same user but different session ID.
+		// After clearSessionState(), user and currentSessionId are null,
+		// so setSession() applies cleanly without identity-change detection
+		// (which is correct — the previous session is fully invalidated).
+		const exp = Math.floor(Date.now() / 1000) + 3600;
+		const recoveryResponse = mockLoginResponse({
+			accessToken: makeJwt({ sid: 'session-B', exp, sub: 'user-1' }),
+			userId: 'user-1',
+			displayName: 'Test User'
+		});
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			statusText: 'OK',
+			json: () => Promise.resolve(recoveryResponse)
+		} as Response);
+
+		const result = await authService.refresh();
+		expect(result).toBe(true);
+		expect(authService.isAuthenticated).toBe(true);
+		expect(authService.user?.id).toBe('user-1');
+	});
+
+	it('normal refresh of the same session does not clear stores (AUD-R15-03)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+		expect(authService.isAuthenticated).toBe(true);
+		const userBefore = authService.user;
+
+		// Normal successful refresh — same session, same user.
+		const refreshResponse = mockLoginResponse();
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			statusText: 'OK',
+			json: () => Promise.resolve(refreshResponse)
+		} as Response);
+
+		const result = await authService.refresh();
+		expect(result).toBe(true);
+		expect(authService.isAuthenticated).toBe(true);
+		expect(authService.user).toEqual(userBefore);
 	});
 
 	// ---- AUD-R10-05: Block same-session credentials during logout ----

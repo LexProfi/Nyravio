@@ -354,18 +354,21 @@ async function performRefresh(): Promise<boolean> {
 		return true;
 	} catch (e) {
 		if (!guard.isValid()) return false;
-		// AUD-R13-01 / AUD-R14-03: 409 Conflict means the browser's
-		// cookie changed between tabs (session identity mismatch).
-		// Advance the session so the caller's pinnedSessionSignal is
-		// aborted, preventing onAuthFailure from clearing a new session
-		// that BroadcastChannel may deliver momentarily.
-		// Clear currentSessionId so the NEXT refresh attempt omits the
-		// X-Expected-Session guard and proceeds with whatever cookie the
-		// browser holds — breaking the 409 retry cycle when
-		// BroadcastChannel delivery is delayed or unavailable.
+		// AUD-R15-03: 409 Conflict means the browser's cookie belongs to a
+		// different session than our local credentials represent. The local
+		// auth state is stale — credentials must not be used for new requests.
+		// clearSessionState() enforces the invariant that active credentials
+		// are always consistent with their session identity:
+		//   1. advanceSession() aborts in-flight requests (prevents onAuthFailure
+		//      from showing error screen for the abandoned session)
+		//   2. All credentials and session-scoped stores are cleared
+		//   3. currentSessionId becomes null — the next refresh enters the
+		//      initialization/recovery lifecycle where X-Expected-Session is
+		//      correctly omitted
+		// Recovery: BroadcastChannel delivers the new session, or the next
+		// initialize()/silentRefresh() establishes it from the valid cookie.
 		if (e instanceof HttpError && e.status === 409) {
-			advanceSession();
-			currentSessionId = null;
+			clearSessionState();
 			return false;
 		}
 		if (e instanceof HttpError && (e.status === 401 || e.status === 403)) {

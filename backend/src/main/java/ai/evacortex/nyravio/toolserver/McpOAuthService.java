@@ -26,6 +26,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.annotation.Transactional;
+import org.apache.hc.core5.http.ContentType;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -461,7 +462,7 @@ public class McpOAuthService {
         HttpRequest request = HttpRequest.newBuilder(uri).GET()
                 .header("Accept","application/json")
                 .timeout(Duration.ofSeconds(10)).build();
-        return exchange(request,"");
+        return exchange(request, "", null);
     }
 
     private JsonNode tokenPost(String url, String form) {
@@ -471,14 +472,14 @@ public class McpOAuthService {
                 .header("Content-Type","application/x-www-form-urlencoded")
                 .header("Accept","application/json")
                 .timeout(Duration.ofSeconds(10)).build();
-        return exchange(request,form);
+        return exchange(request, form, ContentType.APPLICATION_FORM_URLENCODED);
     }
 
-    private JsonNode exchange(HttpRequest request, String body) {
+    private JsonNode exchange(HttpRequest request, String body, ContentType contentType) {
         try (McpPinnedHttpClient http = new McpPinnedHttpClient(
                 request.uri().toString(), network.allowPrivateNetworks(),
                 Duration.ofSeconds(5))) {
-            var response = http.send(request, body, Duration.ofSeconds(10), null);
+            var response = http.send(request, body, contentType, Duration.ofSeconds(10), null);
             try (var stream = response.body()) {
                 if (response.statusCode() != 200) {
                     throw new IllegalStateException("OAuth discovery or token endpoint rejected request");
