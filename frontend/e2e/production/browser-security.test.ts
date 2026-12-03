@@ -14,7 +14,7 @@
  */
 
 /**
- * Production browser verification tests (AUD-R17-06, AUD-R18-04/05).
+ * Production browser verification tests (AUD-R17-06, AUD-R18-04/05, AUD-R22-06).
  *
  * These tests run against a real Docker deployment (Spring backend + PostgreSQL).
  * They verify security properties that curl-based smoke tests cannot:
@@ -23,6 +23,10 @@
  * - CSRF enforcement: real API mutation with/without X-CSRF-Token header
  * - Logout: server response timing + redirect (diagnostic Promise.all pattern)
  * - Cross-tab session recovery via shared HttpOnly cookie
+ * - Cross-tab logout propagation via BroadcastChannel
+ * - Revoked credential replay rejection after logout
+ * - Sandbox runtime CSP isolation (sandbox allow-scripts, default-src/connect-src 'none')
+ * - Concurrent session refresh under real backend
  *
  * Prerequisites:
  *   - Docker deployment running at PRODUCTION_URL (default http://127.0.0.1:8080)
@@ -248,5 +252,139 @@ test.describe('Production browser security verification', () => {
 		await expect(tab2.getByText(/sign in|session expired|session ended/i).first()).toBeVisible({
 			timeout: 15_000
 		});
+	});
+
+	test('revoked credentials are rejected after logout (AUD-R22-06)', async ({ page }) => {
+		// Login and capture tokens from the response body.
+		await page.goto('/login');
+		await expect(page.getByText(/sign in/i).first()).toBeVisible({ timeout: 30_000 });
+		await page.getByLabel(/email/i).fill(TEST_EMAIL);
+		await page.locator('#password').fill(TEST_PASSWORD);
+
+		const loginResponsePromise = page.waitForResponse(
+			(r) => r.url().includes('/api/auth/login') && r.status() === 200
+		);
+		await page.getByRole('button', { name: /sign in/i }).click();
+		const loginResponse = await loginResponsePromise;
+		const loginBody = await loginResponse.json();
+		const accessToken = loginBody.accessToken as string;
+		const csrfToken = loginBody.csrfToken as string;
+
+		await expect(page.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
+		expect(accessToken).toBeTruthy();
+
+		// Verify the token works before logout.
+		const preLogoutStatus = await page.evaluate(
+			async ({ token, csrf }) => {
+				const res = await fetch('/api/threads', {
+					method: 'POST',
+					headers: {
+						'Content-Type': 'application/json',
+						Authorization: `Bearer ${token}`,
+						'X-CSRF-Token': csrf
+					},
+					body: JSON.stringify({ title: 'pre-logout-verify' })
+				});
+				return res.status;
+			},
+			{ token: accessToken, csrf: csrfToken }
+		);
+		expect(preLogoutStatus).toBeGreaterThanOrEqual(200);
+		expect(preLogoutStatus).toBeLessThan(300);
+
+		// Logout — server revokes the session and its tokens.
+		const signOutButton = page.locator('button[aria-label="Sign out"]');
+		await expect(signOutButton).toBeVisible({ timeout: 10_000 });
+		await Promise.all([
+			page.waitForResponse((r) => r.url().includes('/api/auth/logout'), { timeout: 30_000 }),
+			signOutButton.click()
+		]);
+		await expect(page).toHaveURL(/\/login/, { timeout: 15_000 });
+
+		// Replay the old access token — the server must reject it.
+		// Use a fresh page context to avoid any cached state.
+		const replayStatus = await page.evaluate(
+			async ({ token, csrf }) => {
+				const res = await fetch('/api/threads', {
+					method: 'POST',
+					headers: {
+						'Content-Type': 'application/json',
+						Authorization: `Bearer ${token}`,
+						'X-CSRF-Token': csrf
+					},
+					body: JSON.stringify({ title: 'replay-after-logout' })
+				});
+				return res.status;
+			},
+			{ token: accessToken, csrf: csrfToken }
+		);
+		expect(replayStatus).toBe(401);
+	});
+
+	test('sandbox runtime serves restrictive CSP headers (AUD-R22-06)', async ({ page }) => {
+		// Fetch the sandbox runtime document and inspect its HTTP headers.
+		// This verifies the backend's dedicated security filter chain for
+		// /_sandbox/runtime.html serves the correct isolation CSP.
+		const response = await page.goto('/_sandbox/runtime.html');
+		expect(response).not.toBeNull();
+		expect(response!.status()).toBe(200);
+
+		const cspHeader =
+			response!.headers()['content-security-policy'] ??
+			response!.headers()['Content-Security-Policy'] ??
+			'';
+		expect(cspHeader).toBeTruthy();
+
+		// sandbox allow-scripts — enforces opaque origin even when opened directly.
+		expect(cspHeader).toContain('sandbox allow-scripts');
+		// default-src 'none' — no network, no inline styles by default.
+		expect(cspHeader).toContain("default-src 'none'");
+		// connect-src 'none' — blocks fetch, XHR, WebSocket, EventSource.
+		expect(cspHeader).toContain("connect-src 'none'");
+
+		// Verify the page did not trigger any console errors (CSP should allow
+		// the inline script that handles the postMessage protocol).
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
+		// Navigate again with error listener attached.
+		await page.goto('/_sandbox/runtime.html');
+		// Wait briefly for any deferred errors.
+		await page.waitForTimeout(1_000);
+		expect(errors).toHaveLength(0);
+	});
+
+	test('concurrent tabs both recover session via shared cookie (AUD-R22-06)', async ({
+		context
+	}) => {
+		const tab1 = await context.newPage();
+
+		// Login in tab 1 — establishes the HttpOnly refresh cookie.
+		await tab1.goto('/login');
+		await expect(tab1.getByText(/sign in/i).first()).toBeVisible({ timeout: 30_000 });
+		await tab1.getByLabel(/email/i).fill(TEST_EMAIL);
+		await tab1.locator('#password').fill(TEST_PASSWORD);
+		await tab1.getByRole('button', { name: /sign in/i }).click();
+		await expect(tab1.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
+
+		// Open two fresh tabs simultaneously — both use the shared cookie
+		// to bootstrap an authenticated session. This exercises the
+		// concurrent refresh/BroadcastChannel coordination path against
+		// the real backend.
+		const tab2 = await context.newPage();
+		const tab3 = await context.newPage();
+
+		const errors: string[] = [];
+		tab2.on('pageerror', (err) => errors.push(`tab2: ${err.message}`));
+		tab3.on('pageerror', (err) => errors.push(`tab3: ${err.message}`));
+
+		// Navigate both tabs concurrently.
+		await Promise.all([tab2.goto('/'), tab3.goto('/')]);
+
+		// Both tabs should authenticate successfully.
+		await expect(tab2.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
+		await expect(tab3.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
+
+		expect(errors).toHaveLength(0);
 	});
 });
