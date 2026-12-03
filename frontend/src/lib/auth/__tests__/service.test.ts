@@ -2327,6 +2327,54 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.user).toEqual(userBefore);
 	});
 
+	it('reactive refresh 409 advances session so onAuthFailure is not called (AUD-R13-01)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+		expect(authService.isAuthenticated).toBe(true);
+		const userBefore = authService.user;
+
+		// Simulate the reactive refresh path: an API call gets 401 →
+		// client.ts calls attemptRefresh → silentRefresh → performRefresh →
+		// server returns 409. performRefresh must call advanceSession() so
+		// that the pinnedSessionSignal from the original API call is aborted,
+		// preventing onAuthFailure from clearing the session.
+
+		// Mock: first call → 401 (the API call), second → 409 (the refresh),
+		// third → the retried API call also fails (the access token is stale)
+		const { api: apiModule } = await import('../../api/client');
+
+		vi.mocked(fetch)
+			// API call → 401
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ status: 401, message: 'Token expired' })
+			} as Response)
+			// Refresh → 409
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 409,
+				statusText: 'Conflict',
+				json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+			} as Response);
+
+		// The API call should throw (401 is not recoverable after 409 refresh)
+		// but must NOT trigger onAuthFailure → clearSessionState.
+		try {
+			await apiModule.get('/api/threads');
+		} catch {
+			// Expected: HttpError 401
+		}
+
+		// Key assertion: session state NOT cleared. advanceSession() was
+		// called in the 409 handler, aborting the pinnedSessionSignal
+		// and skipping onAuthFailure. The user remains "authenticated"
+		// with stale credentials until BroadcastChannel delivers the new session.
+		expect(authService.isAuthenticated).toBe(true);
+		expect(authService.user).toEqual(userBefore);
+	});
+
 	// ---- AUD-R10-05: Block same-session credentials during logout ----
 
 	it('broadcast credentials blocked after logout clears session (AUD-R10-05)', async () => {

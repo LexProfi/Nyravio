@@ -159,7 +159,8 @@ describe('runtime.html security contract', () => {
 	it('includes renderKey from URL param in ready message', () => {
 		// The ready message must include the URL's ?r= render key so the parent
 		// can reject stale ready signals from previous iframe documents.
-		expect(runtimeSource).toContain('renderKey: rk ? parseInt(rk, 10) : null');
+		// AUD-R13-03: Uses the unified parseStrictRenderKey parser.
+		expect(runtimeSource).toContain('renderKey: parseStrictRenderKey(rk)');
 	});
 
 	it('resolveLocal normalizes entry-dir-relative paths via normalizePath', () => {
@@ -177,25 +178,28 @@ describe('runtime.html security contract', () => {
 		expect(runtimeSource).toContain('e.data.generation !== expectedGen');
 	});
 
-	it('requires valid integer render key — rejects null and NaN (AUD-R11-04)', () => {
-		// The render key must be mandatory. When rk is null (no ?r= param) or
-		// unparseable, expectedGen becomes NaN, and the validation rejects it.
-		// This prevents initialization without a valid render key.
-		// Must NOT contain the old conditional guard that skipped validation
-		// when rk was null.
+	it('requires valid integer render key — rejects null (AUD-R11-04)', () => {
+		// The render key must be mandatory. When rk is null or unparseable,
+		// parseStrictRenderKey returns null and the init is rejected.
+		// Must NOT contain the old conditional guard that skipped validation.
 		expect(runtimeSource).not.toContain('if (rk !== null)');
 	});
 
-	it('uses strict non-negative integer validation for render key (AUD-R12-03)', () => {
-		// Number.isInteger rejects NaN, floats, Infinity — unlike parseInt
-		// which silently truncates ("1junk" → 1, "1.5" → 1).
-		// The >= 0 guard rejects negative values.
-		expect(runtimeSource).toContain('Number.isInteger(expectedGen)');
-		expect(runtimeSource).toContain('expectedGen < 0');
-		// The validation path must use Number(), not parseInt, for strict parsing.
-		// Note: parseInt is still used elsewhere (ready message renderKey) — the
-		// assertion targets the validation variable specifically.
-		expect(runtimeSource).toContain('Number(rk)');
+	it('uses unified strict decimal-only render key parser (AUD-R13-03)', () => {
+		// parseStrictRenderKey uses /^\d+$/ regex — rejects hex, exponential,
+		// floats, negatives, trailing junk, whitespace and overflow. Both
+		// sandbox-ready and sandbox-init use the same parser.
+		expect(runtimeSource).toContain('function parseStrictRenderKey(val)');
+		expect(runtimeSource).toContain('/^\\d+$/.test(val)');
+		expect(runtimeSource).toContain('Number.MAX_SAFE_INTEGER');
+		// parseInt must not be used anywhere for render key parsing — the
+		// unified parser replaces all previous ad-hoc parsing.
+		expect(runtimeSource).not.toContain('parseInt');
+		// Both init and ready messages use the same parser.
+		expect(runtimeSource).toContain('parseStrictRenderKey(rk)');
+		// Count occurrences — must appear at least twice (init + ready).
+		const matches = runtimeSource.match(/parseStrictRenderKey\(rk\)/g);
+		expect(matches?.length).toBeGreaterThanOrEqual(2);
 	});
 
 	it('resolveLocal handles root-relative paths without entryDir prepending (AUD-R10-07)', () => {

@@ -256,9 +256,11 @@ class SessionEstablishmentCsrfTest {
         // CsrfValidationFilter explicitly exempts this path. The SAMLResponse
         // is validated cryptographically (XML signature + assertion conditions).
         // The endpoint creates a one-time exchange code, not a session directly.
-        // AUD-R12-04: Strengthened assertion — verify the request reaches the
-        // SAML processing layer by excluding 403 (CSRF block), 404 (endpoint
-        // missing), and 405 (method not allowed).
+        // AUD-R13-02: Verify the request reaches the SAML handler by asserting
+        // the specific error status for a fake SAMLResponse. The handler
+        // throws SsoAuthenticationException → 401 Unauthorized for invalid
+        // SAML assertions. This proves the CSRF exemption works AND the
+        // controller processes the request.
         mockMvc.perform(post("/api/auth/sso/saml/acs")
                         .header("Origin", "https://idp.example.com")
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED)
@@ -266,9 +268,12 @@ class SessionEstablishmentCsrfTest {
                         .param("RelayState", "fake-relay-state"))
                 .andExpect(result -> {
                     int status = result.getResponse().getStatus();
+                    // 401 = SAML handler reached, assertion validation failed (expected).
+                    // 400 = handler reached, state validation failed.
+                    // Both prove the CSRF filter did not block the request.
                     assertThat(status)
-                            .describedAs("SAML ACS must be exempt from CSRF and reach the controller")
-                            .isNotIn(403, 404, 405);
+                            .describedAs("SAML ACS must reach the handler (expect 400 or 401, not 403)")
+                            .isIn(400, 401);
                 });
     }
 
@@ -288,37 +293,49 @@ class SessionEstablishmentCsrfTest {
     @Test
     void oidcCallback_noOriginHeader_passesThrough() throws Exception {
         // No Origin or Referer → OriginValidationService returns true (SameSite
-        // defense). The request must NOT be blocked by the CSRF filter. The
-        // actual status depends on OIDC configuration (likely 400/500 with
-        // fake code/state), but it must not be 403.
+        // defense). The request must NOT be blocked by the CSRF filter.
+        // AUD-R13-02: Verify the handler is reached by asserting 400 (fake
+        // code/state → InvalidSsoStateException).
         mockMvc.perform(post("/api/auth/sso/oidc/callback")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"code":"fake-code","state":"fake-state"}
                                 """))
-                .andExpect(result -> {
-                    int status = result.getResponse().getStatus();
-                    assertThat(status)
-                            .describedAs("OIDC callback without Origin must not be CSRF-blocked")
-                            .isNotEqualTo(403);
-                });
+                .andExpect(status().isBadRequest());
     }
 
     // ---- SAML exchange: no Origin header → passes through (SameSite defense) (AUD-R12-04) ----
 
     @Test
     void samlExchange_noOriginHeader_passesThrough() throws Exception {
-        // Same as above: no Origin header, SameSite=Lax defense applies.
+        // No Origin header, SameSite=Lax defense. Handler reached →
+        // InvalidSsoStateException for fake exchangeId → 400.
         mockMvc.perform(post("/api/auth/sso/saml/exchange")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"exchangeId":"fake-exchange-id"}
                                 """))
+                .andExpect(status().isBadRequest());
+    }
+
+    // ---- CORS preflight: OPTIONS → 403 or no-CORS-headers (AUD-R13-02) ----
+
+    @Test
+    void login_crossOrigin_optionsPreflight_noCorsHeaders() throws Exception {
+        // A cross-origin XHR triggers a CORS preflight (OPTIONS). Without
+        // explicit CORS configuration, Spring returns no Access-Control-Allow-*
+        // headers, causing the browser to block the subsequent POST. This test
+        // verifies no CORS headers are present, proving CORS is not configured.
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .options("/api/auth/login")
+                        .header("Origin", "https://evil.com")
+                        .header("Access-Control-Request-Method", "POST"))
                 .andExpect(result -> {
-                    int status = result.getResponse().getStatus();
-                    assertThat(status)
-                            .describedAs("SAML exchange without Origin must not be CSRF-blocked")
-                            .isNotEqualTo(403);
+                    String allowOrigin = result.getResponse()
+                            .getHeader("Access-Control-Allow-Origin");
+                    assertThat(allowOrigin)
+                            .describedAs("CORS must not be enabled — no Allow-Origin header")
+                            .isNull();
                 });
     }
 }

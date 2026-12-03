@@ -354,6 +354,16 @@ async function performRefresh(): Promise<boolean> {
 		return true;
 	} catch (e) {
 		if (!guard.isValid()) return false;
+		// AUD-R13-01: 409 Conflict means the browser's cookie changed
+		// between tabs (session identity mismatch). The other session is
+		// valid — this is a session transition, not an auth failure.
+		// Advance the session so the caller's pinnedSessionSignal is
+		// aborted, preventing onAuthFailure from clearing a new session
+		// that BroadcastChannel may deliver momentarily.
+		if (e instanceof HttpError && e.status === 409) {
+			advanceSession();
+			return false;
+		}
 		if (e instanceof HttpError && (e.status === 401 || e.status === 403)) {
 			// Clear local state without advancing shared revision —
 			// this is a local observation, not an authoritative logout.
