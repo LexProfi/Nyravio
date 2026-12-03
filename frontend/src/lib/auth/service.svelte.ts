@@ -47,6 +47,8 @@ let tokenExpiresAt: number = $state(0);
 let initialized: boolean = $state(false);
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
+let recoveryAttempts = 0;
+const MAX_RECOVERY_ATTEMPTS = 2;
 let activeRefreshPromise: Promise<boolean> | null = null;
 let sessionGeneration = 0;
 let sessionController = new AbortController();
@@ -155,31 +157,81 @@ function scheduleProactiveRefresh(): void {
 }
 
 /**
- * AUD-R16-02: Deterministic recovery after HTTP 409. After clearSessionState(),
- * currentSessionId is null and no proactive refresh is scheduled. Without this,
- * recovery depends on chance (BroadcastChannel delivery or next HTTP request).
- *
- * This timer guarantees a recovery attempt: after a short delay (allowing
- * BroadcastChannel to deliver credentials if available), silentRefresh() runs.
- * With currentSessionId=null, performRefresh() omits X-Expected-Session —
- * the server accepts whichever session the cookie carries.
- *
- * If BroadcastChannel already delivered credentials before the timer fires,
- * silentRefresh() detects fresh credentials (post-lock freshness check) and
- * skips the HTTP call.
+ * Cancel any pending recovery timer without resetting the attempt counter.
+ * Called by credential establishment paths (setSession, applyBroadcastCredentials)
+ * and clearSessionState. AUD-R17-01: prevents stale recovery from rotating a
+ * valid session that was established after the 409.
  */
-function scheduleRecoveryRefresh(): void {
+function cancelRecoveryTimer(): void {
 	if (recoveryTimer) {
 		clearTimeout(recoveryTimer);
-	}
-	recoveryTimer = setTimeout(() => {
 		recoveryTimer = null;
-		silentRefresh();
+	}
+}
+
+/**
+ * AUD-R16-02 / AUD-R17-01 / AUD-R17-02: Deterministic recovery after HTTP 409.
+ *
+ * After clearSessionState(), currentSessionId is null and no proactive refresh
+ * is scheduled. This timer guarantees a recovery attempt: after a short delay
+ * (allowing BroadcastChannel to deliver credentials if available),
+ * silentRefresh() runs. With currentSessionId=null, performRefresh() omits
+ * X-Expected-Session — the server accepts whichever session the cookie carries.
+ *
+ * AUD-R17-01: Recovery is bound to the session generation at scheduling time.
+ * If credentials arrive via setSession() or applyBroadcastCredentials() before
+ * the timer fires, the timer is cancelled. If generation advances for another
+ * reason, the stale recovery is a no-op.
+ *
+ * AUD-R17-02: Recovery attempts are counted. After MAX_RECOVERY_ATTEMPTS
+ * consecutive 409 recoveries, errorStore.setSessionExpired() is called for a
+ * guaranteed terminal state. Network/5xx failures during recovery also trigger
+ * terminal state (checked after silentRefresh completes).
+ */
+function scheduleRecoveryRefresh(): void {
+	cancelRecoveryTimer();
+
+	recoveryAttempts++;
+	if (recoveryAttempts > MAX_RECOVERY_ATTEMPTS) {
+		// Terminal state: max recovery attempts exceeded.
+		const returnUrl =
+			typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
+		errorStore.setSessionExpired(returnUrl);
+		return;
+	}
+
+	// Bind to current generation — if another credential establishment path
+	// runs before the timer fires, the timer is cancelled (AUD-R17-01).
+	// If generation advances for another reason (logout, identity change),
+	// the stale recovery is a no-op.
+	const recoveryGen = sessionGeneration;
+	recoveryTimer = setTimeout(async () => {
+		recoveryTimer = null;
+		if (sessionGeneration !== recoveryGen) return;
+		const success = await silentRefresh();
+		// AUD-R17-02: If recovery failed and we're still in the same generation
+		// (not because of a new 409 which advances generation and schedules
+		// another recovery), we're in a dead-end — set terminal state.
+		// 409 inside performRefresh calls clearSessionState() which advances
+		// sessionGeneration, so this check correctly skips terminal state for
+		// the 409→retry path. 401/403 also advance generation and set their
+		// own terminal state.
+		if (!success && sessionGeneration === recoveryGen) {
+			const returnUrl =
+				typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
+			errorStore.setSessionExpired(returnUrl);
+		}
 	}, 150);
 }
 
 function setSession(response: LoginResponse): void {
 	const newSessionId = extractSessionId(response.accessToken);
+
+	// AUD-R17-01: Cancel any pending recovery timer — a successful session
+	// establishment supersedes the recovery intent. Reset the attempt counter
+	// so future 409 recoveries start fresh.
+	cancelRecoveryTimer();
+	recoveryAttempts = 0;
 
 	// A new session supersedes a stale logout intent only when the
 	// session identity has actually changed (login, MFA, setup — not
@@ -244,10 +296,10 @@ function clearSessionState(): void {
 		clearTimeout(refreshTimer);
 		refreshTimer = null;
 	}
-	if (recoveryTimer) {
-		clearTimeout(recoveryTimer);
-		recoveryTimer = null;
-	}
+	cancelRecoveryTimer();
+	// Do NOT reset recoveryAttempts here — clearSessionState is called
+	// by the 409 handler before scheduleRecoveryRefresh, and the counter
+	// must survive to enforce MAX_RECOVERY_ATTEMPTS (AUD-R17-02).
 	clearAllStores();
 }
 
@@ -610,6 +662,12 @@ function applyBroadcastCredentials(msg: AuthMessage & { type: 'session-credentia
 		advanceSession();
 		clearAllStores();
 	}
+
+	// AUD-R17-01: Cancel any pending recovery timer — credentials from another
+	// tab supersede the recovery intent. Reset the attempt counter so future
+	// 409 recoveries start fresh.
+	cancelRecoveryTimer();
+	recoveryAttempts = 0;
 
 	accessToken = msg.accessToken;
 	currentSessionId = msg.sessionId;

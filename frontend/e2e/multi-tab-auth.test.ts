@@ -99,26 +99,45 @@ test.describe('Multi-tab auth coordination', () => {
 		expect(errors).toHaveLength(0);
 	});
 
-	test('simultaneous logout from both tabs completes without errors (AUD-R16-03)', async ({
+	test('simultaneous logout proves Web Locks serialization via sync barrier (AUD-R17-04)', async ({
 		context
 	}) => {
-		// Genuine concurrent logout: both tabs dispatch the click event
-		// simultaneously via page.evaluate() (bypasses Playwright
-		// actionability checks). Web Locks API serializes the actual
-		// auth state mutations — one tab performs the full logout while
-		// the other's post-lock identity check detects the session is
-		// already invalidated and skips the redundant server call.
+		// AUD-R17-04: Deterministic synchronization barrier proving Web Locks
+		// serialization. The FIRST tab to reach the logout HTTP call is held —
+		// this keeps the Web Lock occupied. While the lock is held, the other
+		// tab must wait and NOT make its own logout HTTP call.
+		//
+		// Web Locks are non-deterministic — either tab may acquire the lock
+		// first. This test is order-independent: it holds whichever tab reaches
+		// the HTTP call first and verifies the other tab doesn't call during.
 		const tab1 = await context.newPage();
 		const tab2 = await context.newPage();
 
 		await mockAuthenticatedApi(tab1);
 		await mockAuthenticatedApi(tab2);
 
-		for (const tab of [tab1, tab2]) {
-			await tab.route('**/api/auth/logout', (route) =>
-				route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
-			);
-		}
+		// Track logout HTTP calls and hold the first one via a barrier.
+		let totalLogoutCalls = 0;
+		let resolveFirstLogout!: () => void;
+		const firstLogoutBarrier = new Promise<void>((r) => {
+			resolveFirstLogout = r;
+		});
+
+		// Both tabs use the same handler logic: the first call is held,
+		// subsequent calls respond immediately.
+		const logoutHandler = async (route: import('@playwright/test').Route) => {
+			totalLogoutCalls++;
+			if (totalLogoutCalls === 1) {
+				// First call — hold it. This keeps the Web Lock occupied
+				// because attemptServerLogout() awaits the fetch response,
+				// and the lock callback is still running.
+				await firstLogoutBarrier;
+			}
+			await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+		};
+
+		await tab1.route('**/api/auth/logout', logoutHandler);
+		await tab2.route('**/api/auth/logout', logoutHandler);
 
 		await tab1.goto('/');
 		await expect(tab1.getByText(/how can i help/i)).toBeVisible();
@@ -141,12 +160,31 @@ test.describe('Multi-tab auth coordination', () => {
 			)
 		]);
 
-		// Both tabs should navigate to /login: the tab acquiring the lock
-		// first does the full logout + broadcast; the second tab's logout
-		// exits early (post-lock identity check), then both execute
-		// window.location.href = '/login' in their handleLogout() chain.
+		// Wait for the first tab to reach the held HTTP request. At this point,
+		// one tab holds the Web Lock (blocked on the HTTP response). The other
+		// tab is waiting for the lock via navigator.locks.request().
+		await tab1.waitForTimeout(2_000);
+
+		// ═══ Serialization proof ═══
+		// Exactly one tab reached the HTTP call (the lock holder).
+		// If Web Locks serialization were absent, BOTH tabs would have entered
+		// logout() concurrently, and totalLogoutCalls would be 2.
+		expect(totalLogoutCalls).toBe(1);
+
+		// Release the barrier — first tab's logout completes, lock is released.
+		// First tab broadcasts logout via BroadcastChannel. Second tab acquires
+		// the lock, runs the post-lock identity check, detects the session
+		// generation changed (from the broadcast), and skips the redundant
+		// server call.
+		resolveFirstLogout();
+
+		// Both tabs should navigate to /login.
 		await expect(tab1).toHaveURL(/\/login/, { timeout: 15_000 });
 		await expect(tab2).toHaveURL(/\/login/, { timeout: 15_000 });
+
+		// Total: exactly 1 logout HTTP request across both tabs.
+		// The second tab skipped its server call due to post-lock identity check.
+		expect(totalLogoutCalls).toBe(1);
 
 		expect(errors).toHaveLength(0);
 	});

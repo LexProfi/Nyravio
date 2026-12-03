@@ -240,6 +240,17 @@ jobs:
         env:
           CI: "true"
         run: bash scripts/ci/smoke-test.sh
+      - name: Production browser verification
+        env:
+          CI: "true"
+          PRODUCTION_URL: "http://127.0.0.1:8080"
+          TEST_EMAIL: "ci-admin@nyravio.test"
+          TEST_PASSWORD: "CiTest!Pass42x"
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          npx playwright install --with-deps chromium
+          npx playwright test --config=playwright.production.config.ts
       - name: Remove test environment
         if: always()
         run: docker compose down --volumes --remove-orphans --timeout 30

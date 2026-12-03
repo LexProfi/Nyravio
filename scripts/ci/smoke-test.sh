@@ -276,7 +276,7 @@ else
 fi
 
 # ═══════════════════════════════════════════════════════════════
-# Phase 6: HTTP security headers (AUD-R16-05)
+# Phase 6: HTTP security headers (AUD-R16-05, AUD-R17-05)
 # ═══════════════════════════════════════════════════════════════
 echo ""
 echo "--- Phase 6: HTTP security headers ---"
@@ -284,11 +284,24 @@ echo "--- Phase 6: HTTP security headers ---"
 # Capture response headers from the SPA page
 SPA_HEADERS=$(curl -sS -D - -o /dev/null "$BASE_URL/")
 
-echo "Content-Security-Policy..."
-if echo "$SPA_HEADERS" | grep -qi "Content-Security-Policy:"; then
-    pass "CSP header present on SPA page"
-else
+# AUD-R17-05: Verify specific CSP directives, not just presence.
+echo "Content-Security-Policy directives..."
+CSP_LINE=$(echo "$SPA_HEADERS" | grep -i "Content-Security-Policy:" || true)
+if [ -z "$CSP_LINE" ]; then
     fail "CSP header missing on SPA page"
+else
+    pass "CSP header present on SPA page"
+    # Verify critical directives exist in the CSP value
+    if echo "$CSP_LINE" | grep -q "default-src"; then
+        pass "CSP contains default-src directive"
+    else
+        fail "CSP missing default-src directive"
+    fi
+    if echo "$CSP_LINE" | grep -q "script-src"; then
+        pass "CSP contains script-src directive"
+    else
+        fail "CSP missing script-src directive"
+    fi
 fi
 
 echo "X-Content-Type-Options..."
@@ -298,49 +311,80 @@ else
     fail "X-Content-Type-Options header missing or incorrect on SPA page"
 fi
 
-# Capture headers from login to verify cookie attributes.
-# Login sets refresh token and optional trusted device token as cookies.
+# AUD-R17-05: Capture headers from login and verify SPECIFIC cookie names
+# and attributes. Auth cookies: nyravio_rt (refresh token), nyravio_tdt
+# (trusted device token), both with Path=/api/auth.
 LOGIN_HEADERS=$(curl -sS -D - -o /dev/null \
     -H "Content-Type: application/json" \
     -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"$TEST_PASSWORD\"}" \
     "$BASE_URL/api/auth/login")
 
-echo "HttpOnly cookie flag..."
-if echo "$LOGIN_HEADERS" | grep -qi "Set-Cookie:.*HttpOnly"; then
-    pass "HttpOnly flag present on auth cookie"
+# Extract Set-Cookie lines for the auth cookies by name
+RT_COOKIE=$(echo "$LOGIN_HEADERS" | grep -i "Set-Cookie:.*nyravio_rt=" || true)
+
+echo "Refresh token cookie (nyravio_rt)..."
+if [ -z "$RT_COOKIE" ]; then
+    fail "nyravio_rt cookie not set by login response"
 else
-    fail "HttpOnly flag missing on auth cookie"
+    pass "nyravio_rt cookie present in login response"
+
+    # HttpOnly (AUD-R17-05: verify on specific named cookie)
+    if echo "$RT_COOKIE" | grep -qi "HttpOnly"; then
+        pass "nyravio_rt has HttpOnly flag"
+    else
+        fail "nyravio_rt missing HttpOnly flag"
+    fi
+
+    # SameSite=Lax
+    if echo "$RT_COOKIE" | grep -qi "SameSite=Lax"; then
+        pass "nyravio_rt has SameSite=Lax"
+    else
+        fail "nyravio_rt missing SameSite=Lax"
+    fi
+
+    # Path=/api/auth (AUD-R17-05: verify exact scoped path, not Path=/)
+    if echo "$RT_COOKIE" | grep -q "Path=/api/auth"; then
+        pass "nyravio_rt scoped to Path=/api/auth"
+    else
+        fail "nyravio_rt not scoped to Path=/api/auth"
+    fi
+
+    # Secure flag: check conditionally based on deployment scheme.
+    # Docker smoke runs on HTTP (127.0.0.1:8080) — Secure flag depends on
+    # the secureCookies config (defaults to true in production, may be false
+    # for local HTTP deployment). Check if present but don't fail on HTTP.
+    SCHEME=$(echo "$BASE_URL" | grep -oP '^https?' || echo "http")
+    if [ "$SCHEME" = "https" ]; then
+        if echo "$RT_COOKIE" | grep -qi "Secure"; then
+            pass "nyravio_rt has Secure flag (HTTPS deployment)"
+        else
+            fail "nyravio_rt missing Secure flag on HTTPS deployment"
+        fi
+    else
+        if echo "$RT_COOKIE" | grep -qi "Secure"; then
+            pass "nyravio_rt has Secure flag (even on HTTP)"
+        else
+            echo "  NOTE: nyravio_rt lacks Secure flag (expected for HTTP deployment)"
+            pass "nyravio_rt Secure flag check skipped (HTTP deployment)"
+        fi
+    fi
 fi
 
-echo "SameSite cookie attribute..."
-if echo "$LOGIN_HEADERS" | grep -qi "Set-Cookie:.*SameSite=Lax"; then
-    pass "SameSite=Lax on auth cookie"
-else
-    fail "SameSite=Lax missing on auth cookie"
-fi
-
-echo "Path-scoped cookie..."
-if echo "$LOGIN_HEADERS" | grep -qi "Set-Cookie:.*Path=/"; then
-    pass "Path-scoped auth cookie"
-else
-    fail "Path attribute missing on auth cookie"
-fi
-
-# Verify API responses include correct cache headers
+# Verify API responses include restrictive cache headers
 echo "API Cache-Control..."
 API_HEADERS=$(curl -sS -D - -o /dev/null \
     -H "Authorization: Bearer $TOKEN2" \
     "$BASE_URL/api/threads")
+# AUD-R17-05: Real gate — no-store or no-cache must be present on API responses.
 if echo "$API_HEADERS" | grep -qi "Cache-Control:.*no-store\|Cache-Control:.*no-cache"; then
     pass "Cache-Control restrictive on API response"
 else
-    # API cache control is not strictly required — warn but don't fail
-    echo "  NOTE: Cache-Control header not explicitly restrictive on API response"
-    pass "API response headers checked (no strict cache requirement)"
+    fail "Cache-Control not restrictive on API response (expected no-store or no-cache)"
 fi
 
 echo "Server header disclosure..."
-if echo "$SPA_HEADERS" | grep -qi "^Server:.*Tomcat\|^Server:.*Spring"; then
+# AUD-R17-05: Broader check — any Server header revealing technology is a disclosure.
+if echo "$SPA_HEADERS" | grep -qiE "^Server:.*Tomcat|^Server:.*Spring|^Server:.*Jetty|^Server:.*Undertow|^Server:.*Apache-Coyote"; then
     fail "Server header discloses implementation details"
 else
     pass "No server implementation disclosure"

@@ -23,6 +23,7 @@ export default defineConfig({
 		timeout: 120_000
 	},
 	testDir: 'e2e',
+	testIgnore: ['**/production/**'],
 	timeout: process.env.CI ? 60_000 : 30_000,
 	retries: process.env.CI ? 2 : 0,
 	projects: [

@@ -29,6 +29,9 @@ function mockLoginResponse(overrides: Record<string, unknown> = {}) {
 		userId: 'user-1',
 		displayName: 'Test User',
 		role: 'user',
+		// AUD-R17-03: Include csrfToken by default — production login always
+		// returns one. Tests that need to verify null-CSRF behavior can override.
+		csrfToken: 'test-csrf-token',
 		...overrides
 	};
 }
@@ -2724,5 +2727,357 @@ describe('cross-tab auth coordination', () => {
 		// Blanket intent must block — credentials must NOT be applied
 		expect(authService.isAuthenticated).toBe(false);
 		expect(store['nyravio_logout_intent']).toBe('1');
+	});
+
+	// ---- AUD-R17-01: Recovery timer cancelled by credential establishment ----
+
+	it('recovery timer is cancelled when BroadcastChannel delivers credentials (AUD-R17-01)', async () => {
+		const store = setupStore();
+		const authService = await initAndLogin();
+		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
+
+		// 409 — schedules recovery timer
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 409,
+			statusText: 'Conflict',
+			json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+		} as Response);
+
+		await authService.refresh();
+		expect(authService.isAuthenticated).toBe(false);
+
+		// Before recovery timer fires (150ms), BroadcastChannel delivers credentials.
+		// This must cancel the recovery timer (AUD-R17-01).
+		const sender = new BroadcastChannel('nyravio-auth');
+		const exp = Math.floor(Date.now() / 1000) + 3600;
+		sender.postMessage({
+			type: 'session-credentials',
+			accessToken: makeJwt({ sid: 'session-B', exp, sub: 'user-2' }),
+			csrfToken: 'csrf-B',
+			user: { id: 'user-2', displayName: 'User Two', role: 'user', avatarUrl: null },
+			expiresIn: 3600,
+			tokenExpiresAt: Date.now() + 3_600_000,
+			sessionId: 'session-B',
+			revision: currentRev + 2
+		});
+		await vi.advanceTimersByTimeAsync(50); // well before 150ms
+		sender.close();
+
+		expect(authService.isAuthenticated).toBe(true);
+		expect(authService.user?.id).toBe('user-2');
+
+		// Record fetch count — no additional calls should happen after credentials
+		const callsBefore = vi.mocked(fetch).mock.calls.length;
+
+		// Advance past recovery timer (150ms) — it must NOT fire
+		await vi.advanceTimersByTimeAsync(200);
+
+		// No additional fetch calls — recovery was cancelled
+		const callsAfter = vi.mocked(fetch).mock.calls.length;
+		expect(callsAfter).toBe(callsBefore);
+		// Session remains user-2 (not rotated by stale recovery)
+		expect(authService.user?.id).toBe('user-2');
+	});
+
+	it('recovery timer is cancelled when setSession runs via successful refresh (AUD-R17-01)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+
+		// 409 — schedules recovery timer
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 409,
+			statusText: 'Conflict',
+			json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+		} as Response);
+
+		await authService.refresh();
+		expect(authService.isAuthenticated).toBe(false);
+
+		// Manual refresh succeeds before recovery timer fires
+		const exp = Math.floor(Date.now() / 1000) + 3600;
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			statusText: 'OK',
+			json: () =>
+				Promise.resolve(
+					mockLoginResponse({
+						accessToken: makeJwt({ sid: 'session-B', exp, sub: 'user-2' }),
+						userId: 'user-2',
+						displayName: 'User Two'
+					})
+				)
+		} as Response);
+
+		await authService.refresh();
+		expect(authService.isAuthenticated).toBe(true);
+		expect(authService.user?.id).toBe('user-2');
+
+		const callsBefore = vi.mocked(fetch).mock.calls.length;
+
+		// Advance past recovery timer — it must NOT fire
+		await vi.advanceTimersByTimeAsync(300);
+
+		const callsAfter = vi.mocked(fetch).mock.calls.length;
+		expect(callsAfter).toBe(callsBefore);
+		expect(authService.user?.id).toBe('user-2');
+	});
+
+	// ---- AUD-R17-02: Recovery terminal state ----
+
+	it('recovery after network failure sets sessionExpired terminal state (AUD-R17-02)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+
+		// 409 → schedules recovery
+		vi.mocked(fetch)
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 409,
+				statusText: 'Conflict',
+				json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+			} as Response)
+			// Recovery refresh → network failure
+			.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+		await authService.refresh();
+		expect(authService.isAuthenticated).toBe(false);
+
+		// Recovery timer fires, silentRefresh → performRefresh → network error.
+		// performRefresh returns false without advancing generation (no clearSessionState
+		// on generic error), so the post-recovery terminal state check triggers.
+		await vi.advanceTimersByTimeAsync(200);
+
+		const { errorStore } = await import('../../errors/store.svelte');
+		expect(errorStore.sessionExpired).toBe(true);
+		expect(authService.isAuthenticated).toBe(false);
+	});
+
+	it('recovery after 5xx sets sessionExpired terminal state (AUD-R17-02)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+
+		vi.mocked(fetch)
+			// refresh → 409
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 409,
+				statusText: 'Conflict',
+				json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+			} as Response)
+			// recovery → 500
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 500,
+				statusText: 'Internal Server Error',
+				json: () => Promise.resolve({ status: 500, message: 'Internal error' })
+			} as Response);
+
+		await authService.refresh();
+		expect(authService.isAuthenticated).toBe(false);
+
+		await vi.advanceTimersByTimeAsync(200);
+
+		const { errorStore } = await import('../../errors/store.svelte');
+		expect(errorStore.sessionExpired).toBe(true);
+	});
+
+	it('repeated 409 exceeding MAX_RECOVERY_ATTEMPTS triggers terminal state (AUD-R17-02)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+
+		// First refresh → 409 (attempt 1)
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 409,
+			statusText: 'Conflict',
+			json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+		} as Response);
+		await authService.refresh();
+		expect(authService.isAuthenticated).toBe(false);
+
+		// Recovery attempt 1 → 409 again (attempt 2)
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 409,
+			statusText: 'Conflict',
+			json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+		} as Response);
+		await vi.advanceTimersByTimeAsync(200);
+
+		// Recovery attempt 2 → 409 again — this triggers attempt 3 which exceeds
+		// MAX_RECOVERY_ATTEMPTS (2), so terminal state is set without scheduling.
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 409,
+			statusText: 'Conflict',
+			json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+		} as Response);
+		await vi.advanceTimersByTimeAsync(200);
+
+		// Third scheduleRecoveryRefresh call: attempts > MAX → terminal state
+		await vi.advanceTimersByTimeAsync(200);
+
+		const { errorStore } = await import('../../errors/store.svelte');
+		expect(errorStore.sessionExpired).toBe(true);
+		expect(authService.isAuthenticated).toBe(false);
+	});
+
+	it('successful session establishment resets recovery attempt counter (AUD-R17-02)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+
+		// First 409 cycle
+		vi.mocked(fetch)
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 409,
+				statusText: 'Conflict',
+				json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+			} as Response)
+			// Recovery succeeds
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				json: () =>
+					Promise.resolve(
+						mockLoginResponse({
+							accessToken: makeJwt({
+								sid: 'session-B',
+								exp: Math.floor(Date.now() / 1000) + 3600,
+								sub: 'user-2'
+							}),
+							userId: 'user-2',
+							displayName: 'User Two'
+						})
+					)
+			} as Response);
+
+		await authService.refresh();
+		await vi.advanceTimersByTimeAsync(200);
+		expect(authService.isAuthenticated).toBe(true);
+
+		// Second 409 cycle — counter was reset, so we get fresh attempts
+		vi.mocked(fetch)
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 409,
+				statusText: 'Conflict',
+				json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+			} as Response)
+			// Recovery succeeds again
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				json: () =>
+					Promise.resolve(
+						mockLoginResponse({
+							accessToken: makeJwt({
+								sid: 'session-C',
+								exp: Math.floor(Date.now() / 1000) + 3600,
+								sub: 'user-3'
+							}),
+							userId: 'user-3',
+							displayName: 'User Three'
+						})
+					)
+			} as Response);
+
+		await authService.refresh();
+		await vi.advanceTimersByTimeAsync(200);
+		expect(authService.isAuthenticated).toBe(true);
+		expect(authService.user?.id).toBe('user-3');
+
+		// No terminal state — counter was reset between cycles
+		const { errorStore } = await import('../../errors/store.svelte');
+		expect(errorStore.sessionExpired).toBe(false);
+	});
+
+	it('409 recovery does not make HTTP calls when recovery timer is cancelled by broadcast (AUD-R17-03)', async () => {
+		const store = setupStore();
+		const authService = await initAndLogin();
+		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
+
+		// 409 — schedules recovery timer
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 409,
+			statusText: 'Conflict',
+			json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+		} as Response);
+
+		const { getCsrfToken } = await import('../../api/client');
+
+		await authService.refresh();
+		expect(authService.isAuthenticated).toBe(false);
+		// AUD-R17-03: Verify CSRF was non-null before 409 (from login)
+		// and is null after (cleared by clearSessionState)
+		expect(getCsrfToken()).toBeNull();
+
+		// BroadcastChannel delivers credentials at t=50ms
+		const sender = new BroadcastChannel('nyravio-auth');
+		sender.postMessage({
+			type: 'session-credentials',
+			accessToken: makeJwt({
+				sid: 'session-B',
+				sub: 'user-2',
+				exp: Math.floor(Date.now() / 1000) + 3600
+			}),
+			csrfToken: 'csrf-B',
+			user: { id: 'user-2', displayName: 'User Two', role: 'user', avatarUrl: null },
+			expiresIn: 3600,
+			tokenExpiresAt: Date.now() + 3_600_000,
+			sessionId: 'session-B',
+			revision: currentRev + 2
+		});
+		await vi.advanceTimersByTimeAsync(50);
+		sender.close();
+
+		expect(authService.isAuthenticated).toBe(true);
+
+		// Capture refresh call count — recovery must not add any
+		const refreshCallsBefore = vi
+			.mocked(fetch)
+			.mock.calls.filter(
+				(c) => typeof c[0] === 'string' && (c[0] as string).includes('/api/auth/refresh')
+			).length;
+
+		// Advance well past recovery timer
+		await vi.advanceTimersByTimeAsync(500);
+
+		const refreshCallsAfter = vi
+			.mocked(fetch)
+			.mock.calls.filter(
+				(c) => typeof c[0] === 'string' && (c[0] as string).includes('/api/auth/refresh')
+			).length;
+
+		// AUD-R17-03: Verify ABSENCE of HTTP refresh call after cancellation
+		expect(refreshCallsAfter).toBe(refreshCallsBefore);
+	});
+
+	it('refresh with non-null CSRF before 409 clears CSRF after 409 (AUD-R17-03)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+
+		const { getCsrfToken } = await import('../../api/client');
+		// AUD-R17-03: Verify CSRF is non-null before 409 (login sets it)
+		expect(getCsrfToken()).toBe('test-csrf-token');
+
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 409,
+			statusText: 'Conflict',
+			json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+		} as Response);
+
+		await authService.refresh();
+
+		// CSRF must be cleared — prevents stale CSRF on recovery
+		expect(getCsrfToken()).toBeNull();
+		expect(authService.isAuthenticated).toBe(false);
 	});
 });
