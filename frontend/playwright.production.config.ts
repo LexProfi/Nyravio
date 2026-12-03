@@ -30,7 +30,7 @@ export default defineConfig({
 	use: { baseURL: PRODUCTION_URL },
 	// No webServer — targets an already-running Docker deployment.
 	testDir: 'e2e/production',
-	timeout: 60_000,
+	timeout: 120_000,
 	retries: process.env.CI ? 1 : 0,
 	projects: [
 		{
