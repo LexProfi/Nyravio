@@ -27,7 +27,7 @@ import { defineConfig, devices } from '@playwright/test';
 const PRODUCTION_URL = process.env.PRODUCTION_URL ?? 'http://127.0.0.1:8080';
 
 export default defineConfig({
-	use: { baseURL: PRODUCTION_URL },
+	use: { baseURL: PRODUCTION_URL, trace: 'retain-on-failure' },
 	// No webServer — targets an already-running Docker deployment.
 	testDir: 'e2e/production',
 	timeout: 120_000,

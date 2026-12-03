@@ -276,10 +276,18 @@ else
 fi
 
 # ═══════════════════════════════════════════════════════════════
-# Phase 6: HTTP security headers (AUD-R16-05, AUD-R17-05)
+# Phase 6: HTTP security headers (AUD-R16-05, AUD-R17-05, AUD-R18-06)
 # ═══════════════════════════════════════════════════════════════
 echo ""
 echo "--- Phase 6: HTTP security headers ---"
+
+# AUD-R18-06: Verify SPA page returns HTTP 200.
+SPA_STATUS=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE_URL/")
+if [ "$SPA_STATUS" = "200" ]; then
+    pass "SPA page returns HTTP 200"
+else
+    fail "SPA page returned HTTP $SPA_STATUS (expected 200)"
+fi
 
 # Capture response headers from the SPA page
 SPA_HEADERS=$(curl -sS -D - -o /dev/null "$BASE_URL/")
@@ -292,15 +300,16 @@ if [ -z "$CSP_LINE" ]; then
 else
     pass "CSP header present on SPA page"
     # Verify critical directives exist in the CSP value
-    if echo "$CSP_LINE" | grep -q "default-src"; then
-        pass "CSP contains default-src directive"
+    # AUD-R18-06: Verify CSP directive VALUES, not just presence.
+    if echo "$CSP_LINE" | grep -q "default-src 'self'"; then
+        pass "CSP default-src restricts to 'self'"
     else
-        fail "CSP missing default-src directive"
+        fail "CSP default-src missing or not restricted to 'self'"
     fi
-    if echo "$CSP_LINE" | grep -q "script-src"; then
-        pass "CSP contains script-src directive"
+    if echo "$CSP_LINE" | grep -qE "script-src [^;]*'self'"; then
+        pass "CSP script-src includes 'self'"
     else
-        fail "CSP missing script-src directive"
+        fail "CSP script-src missing or does not include 'self'"
     fi
 fi
 
@@ -342,8 +351,8 @@ else
         fail "nyravio_rt missing SameSite=Lax"
     fi
 
-    # Path=/api/auth (AUD-R17-05: verify exact scoped path, not Path=/)
-    if echo "$RT_COOKIE" | grep -q "Path=/api/auth"; then
+    # Path=/api/auth (AUD-R18-06: exact boundary match — rejects Path=/api/auth-admin)
+    if echo "$RT_COOKIE" | grep -qE "Path=/api/auth([; ]|$)"; then
         pass "nyravio_rt scoped to Path=/api/auth"
     else
         fail "nyravio_rt not scoped to Path=/api/auth"
@@ -388,6 +397,30 @@ if echo "$SPA_HEADERS" | grep -qiE "^Server:.*Tomcat|^Server:.*Spring|^Server:.*
     fail "Server header discloses implementation details"
 else
     pass "No server implementation disclosure"
+fi
+
+# AUD-R18-06: Verify sandbox runtime CSP (restrictive iframe policy).
+echo "Sandbox runtime CSP..."
+SANDBOX_HEADERS=$(curl -sS -D - -o /dev/null "$BASE_URL/_sandbox/runtime.html")
+SANDBOX_CSP=$(echo "$SANDBOX_HEADERS" | grep -i "Content-Security-Policy:" || true)
+if [ -z "$SANDBOX_CSP" ]; then
+    fail "CSP header missing on sandbox runtime page"
+else
+    if echo "$SANDBOX_CSP" | grep -q "sandbox allow-scripts"; then
+        pass "Sandbox CSP includes 'sandbox allow-scripts'"
+    else
+        fail "Sandbox CSP missing 'sandbox allow-scripts'"
+    fi
+    if echo "$SANDBOX_CSP" | grep -q "default-src 'none'"; then
+        pass "Sandbox CSP default-src is 'none'"
+    else
+        fail "Sandbox CSP default-src not restricted to 'none'"
+    fi
+    if echo "$SANDBOX_CSP" | grep -q "connect-src 'none'"; then
+        pass "Sandbox CSP connect-src is 'none'"
+    else
+        fail "Sandbox CSP connect-src not restricted to 'none'"
+    fi
 fi
 
 # ═══════════════════════════════════════════════════════════════

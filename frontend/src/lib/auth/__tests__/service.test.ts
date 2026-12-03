@@ -2997,6 +2997,96 @@ describe('cross-tab auth coordination', () => {
 		expect(errorStore.sessionExpired).toBe(false);
 	});
 
+	// ---- AUD-R18-01: In-flight recovery invalidation ----
+
+	it('in-flight recovery is invalidated when broadcast credentials arrive after timer fires (AUD-R18-01)', async () => {
+		const store = setupStore();
+		const authService = await initAndLogin();
+		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
+
+		// 409 → clears state (user=null, sessionId=null), schedules recovery
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 409,
+			statusText: 'Conflict',
+			json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+		} as Response);
+
+		await authService.refresh();
+		expect(authService.isAuthenticated).toBe(false);
+
+		// Mock: if recovery refresh fires, it would set user-recovery.
+		// We'll verify this mock is NOT consumed (recovery is invalidated).
+		const exp = Math.floor(Date.now() / 1000) + 3600;
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			statusText: 'OK',
+			json: () =>
+				Promise.resolve(
+					mockLoginResponse({
+						accessToken: makeJwt({ sid: 'recovery-session', exp, sub: 'user-recovery' }),
+						userId: 'user-recovery',
+						displayName: 'Recovery User'
+					})
+				)
+		} as Response);
+
+		// Advance past 150ms so recovery timer fires. The timer callback
+		// starts executing, increments recoveryGeneration via ++, then calls
+		// silentRefresh() which goes through the fallback mutex (test env).
+		// Before the refresh HTTP call resolves, deliver broadcast credentials.
+		const sender = new BroadcastChannel('nyravio-auth');
+		sender.postMessage({
+			type: 'session-credentials',
+			accessToken: makeJwt({ sid: 'session-B', exp, sub: 'user-B' }),
+			csrfToken: 'csrf-B',
+			user: { id: 'user-B', displayName: 'User B', role: 'user', avatarUrl: null },
+			expiresIn: 3600,
+			tokenExpiresAt: Date.now() + 3_600_000,
+			sessionId: 'session-B',
+			revision: currentRev + 2
+		});
+
+		// Let both timer callback and broadcast process
+		await vi.advanceTimersByTimeAsync(200);
+		sender.close();
+
+		// User should be user-B (from broadcast), NOT user-recovery.
+		// The recovery should have been invalidated by recoveryGeneration
+		// mismatch even though sessionGeneration did not advance (null→new
+		// session does not trigger identityChanged).
+		expect(authService.isAuthenticated).toBe(true);
+		expect(authService.user?.id).toBe('user-B');
+	});
+
+	// ---- AUD-R18-02: Logout during 409 recovery window ----
+
+	it('logout during 409 recovery window with null credentials skips server call (AUD-R18-02)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+
+		// 409 → clearSessionState: token=null, sessionId=null
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 409,
+			statusText: 'Conflict',
+			json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+		} as Response);
+		await authService.refresh();
+		expect(authService.isAuthenticated).toBe(false);
+
+		const fetchCountBefore = vi.mocked(fetch).mock.calls.length;
+
+		// Logout while in recovery window (token=null, sessionId=null).
+		// Must NOT send a server request (would target wrong session via cookie).
+		await authService.logout();
+
+		const fetchCountAfter = vi.mocked(fetch).mock.calls.length;
+		expect(fetchCountAfter).toBe(fetchCountBefore);
+		expect(authService.isAuthenticated).toBe(false);
+	});
+
 	it('409 recovery does not make HTTP calls when recovery timer is cancelled by broadcast (AUD-R17-03)', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();

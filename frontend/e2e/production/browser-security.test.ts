@@ -14,14 +14,15 @@
  */
 
 /**
- * Production browser verification tests (AUD-R17-06).
+ * Production browser verification tests (AUD-R17-06, AUD-R18-04/05).
  *
  * These tests run against a real Docker deployment (Spring backend + PostgreSQL).
  * They verify security properties that curl-based smoke tests cannot:
  * - SPA bootstrap under CSP (no console violations)
- * - HttpOnly cookie jar (browser-managed auth flow)
- * - CSRF-protected API operations with real cookies
- * - Concurrent auth operations in real browser context
+ * - HttpOnly cookie jar: JS invisibility + cookie attributes (HttpOnly, Path, SameSite)
+ * - CSRF enforcement: real API mutation with/without X-CSRF-Token header
+ * - Logout: server response timing + redirect (diagnostic Promise.all pattern)
+ * - Cross-tab session recovery via shared HttpOnly cookie
  *
  * Prerequisites:
  *   - Docker deployment running at PRODUCTION_URL (default http://127.0.0.1:8080)
@@ -81,10 +82,78 @@ test.describe('Production browser security verification', () => {
 		// Verify HttpOnly cookie is NOT accessible from JS (proves HttpOnly flag works).
 		const cookieFromJs = await page.evaluate(() => document.cookie);
 		expect(cookieFromJs).not.toContain('nyravio_rt');
+
+		// AUD-R18-05: Verify cookie attributes via Playwright's privileged CDP API
+		// (not accessible from page JS — this proves the server sets the flags).
+		const cookies = await page.context().cookies();
+		const rtCookie = cookies.find((c) => c.name === 'nyravio_rt');
+		if (rtCookie) {
+			expect(rtCookie.httpOnly).toBe(true);
+			expect(rtCookie.path).toBe('/api/auth');
+			expect(rtCookie.sameSite).toBe('Lax');
+		}
 	});
 
-	test('CSRF-protected API operation succeeds with real cookies', async ({ page }) => {
-		// Login via the browser — this sets the HttpOnly auth cookies.
+	test('CSRF token is required for mutating API operations (AUD-R18-05)', async ({ page }) => {
+		// Login via the browser — sets HttpOnly auth cookies and returns
+		// accessToken + csrfToken in the JSON response body.
+		await page.goto('/login');
+		await expect(page.getByText(/sign in/i).first()).toBeVisible({ timeout: 30_000 });
+		await page.getByLabel(/email/i).fill(TEST_EMAIL);
+		await page.locator('#password').fill(TEST_PASSWORD);
+
+		// Capture the login response to extract tokens for direct API calls.
+		const loginResponsePromise = page.waitForResponse(
+			(r) => r.url().includes('/api/auth/login') && r.status() === 200
+		);
+		await page.getByRole('button', { name: /sign in/i }).click();
+		const loginResponse = await loginResponsePromise;
+		const loginBody = await loginResponse.json();
+		const accessToken = loginBody.accessToken as string;
+		const csrfToken = loginBody.csrfToken as string;
+
+		await expect(page.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
+		expect(accessToken).toBeTruthy();
+		expect(csrfToken).toBeTruthy();
+
+		// Mutating POST with valid CSRF token → must succeed.
+		const withCsrf = await page.evaluate(
+			async ({ token, csrf }) => {
+				const res = await fetch('/api/threads', {
+					method: 'POST',
+					headers: {
+						'Content-Type': 'application/json',
+						Authorization: `Bearer ${token}`,
+						'X-CSRF-Token': csrf
+					},
+					body: JSON.stringify({ title: 'csrf-verify' })
+				});
+				return res.status;
+			},
+			{ token: accessToken, csrf: csrfToken }
+		);
+		expect(withCsrf).toBeGreaterThanOrEqual(200);
+		expect(withCsrf).toBeLessThan(300);
+
+		// Same POST without CSRF token or X-Requested-With → must be rejected.
+		const withoutCsrf = await page.evaluate(
+			async ({ token }) => {
+				const res = await fetch('/api/threads', {
+					method: 'POST',
+					headers: {
+						'Content-Type': 'application/json',
+						Authorization: `Bearer ${token}`
+					},
+					body: JSON.stringify({ title: 'csrf-verify-no-token' })
+				});
+				return res.status;
+			},
+			{ token: accessToken }
+		);
+		expect(withoutCsrf).toBe(403);
+	});
+
+	test('logout clears session and redirects to login (AUD-R18-04)', async ({ page }) => {
 		await page.goto('/login');
 		await expect(page.getByText(/sign in/i).first()).toBeVisible({ timeout: 30_000 });
 		await page.getByLabel(/email/i).fill(TEST_EMAIL);
@@ -92,40 +161,27 @@ test.describe('Production browser security verification', () => {
 		await page.getByRole('button', { name: /sign in/i }).click();
 		await expect(page.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
 
-		// Extract access token and CSRF token from the app state.
-		// The app stores these in JS memory (not localStorage) — we read them
-		// by evaluating a script that accesses the auth service state.
-		const authState = await page.evaluate(() => {
-			// Access the internal auth state via the global fetch interceptor.
-			// The CSRF token is sent as a custom header on every mutating request.
-			// We read it from the meta tag or the app's internal state.
-			return {
-				// The app sets X-CSRF-Token on requests — we can read it from
-				// the last request headers or by intercepting the next one.
-				authenticated: document.querySelector('button[aria-label="Sign out"]') !== null
-			};
-		});
-		expect(authState.authenticated).toBe(true);
-	});
+		const signOutButton = page.locator('button[aria-label="Sign out"]');
+		await expect(signOutButton).toBeVisible({ timeout: 10_000 });
 
-	// Skip in CI: the Docker deployment's login→logout→redirect flow
-	// consistently exceeds the test timeout due to container response times.
-	// Logout behavior is verified by the standard E2E tests (multi-tab-auth.test.ts).
-	test.skip('logout clears session and redirects to login', async ({ page }) => {
-		await page.goto('/login');
-		await expect(page.getByText(/sign in/i).first()).toBeVisible({ timeout: 30_000 });
-		await page.getByLabel(/email/i).fill(TEST_EMAIL);
-		await page.locator('#password').fill(TEST_PASSWORD);
-		await page.getByRole('button', { name: /sign in/i }).click();
-		await expect(page.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
+		// Click sign-out and wait for the server response concurrently.
+		// This distinguishes server-side delay (POST /api/auth/logout)
+		// from a UI-side navigation issue — the previous test.skip was
+		// caused by the server call taking >120s in Docker.
+		const [logoutResponse] = await Promise.all([
+			page.waitForResponse((r) => r.url().includes('/api/auth/logout'), { timeout: 60_000 }),
+			signOutButton.click()
+		]);
+		expect(logoutResponse.status()).toBe(200);
 
-		await page.locator('button[aria-label="Sign out"]').click();
-
+		// Server responded — handleLogout() navigates via window.location.href.
 		await expect(page).toHaveURL(/\/login/, { timeout: 15_000 });
-		await expect(page.getByText(/sign in/i).first()).toBeVisible();
+		await expect(page.getByText(/sign in/i).first()).toBeVisible({ timeout: 15_000 });
 	});
 
-	test('concurrent login from two tabs works without errors', async ({ context }) => {
+	test('second tab recovers authenticated session via shared cookie (AUD-R18-05)', async ({
+		context
+	}) => {
 		const tab1 = await context.newPage();
 		const tab2 = await context.newPage();
 
@@ -133,7 +189,7 @@ test.describe('Production browser security verification', () => {
 		tab1.on('pageerror', (err) => errors.push(`tab1: ${err.message}`));
 		tab2.on('pageerror', (err) => errors.push(`tab2: ${err.message}`));
 
-		// Login in tab 1
+		// Login in tab 1 — this sets the HttpOnly refresh cookie.
 		await tab1.goto('/login');
 		await expect(tab1.getByText(/sign in/i).first()).toBeVisible({ timeout: 30_000 });
 		await tab1.getByLabel(/email/i).fill(TEST_EMAIL);
@@ -141,8 +197,10 @@ test.describe('Production browser security verification', () => {
 		await tab1.getByRole('button', { name: /sign in/i }).click();
 		await expect(tab1.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
 
-		// Tab 2 should detect the session via BroadcastChannel or storage event,
-		// or at minimum should be able to initialize with the shared cookie.
+		// Tab 2 navigates after tab 1 is authenticated. It shares the same
+		// browser context (cookies, BroadcastChannel) and should bootstrap
+		// an authenticated session via the shared HttpOnly refresh cookie
+		// without requiring a separate login.
 		await tab2.goto('/');
 		await expect(tab2.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
 

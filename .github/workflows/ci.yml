@@ -259,6 +259,13 @@ jobs:
           set -euo pipefail
           npx playwright install --with-deps chromium
           npx playwright test --config=playwright.production.config.ts
+      - name: Upload production test traces
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: production-playwright-traces
+          path: frontend/test-results/
+          retention-days: 7
       - name: Remove test environment
         if: always()
         run: docker compose down --volumes --remove-orphans --timeout 30

@@ -144,6 +144,12 @@ test.describe('Multi-tab auth coordination', () => {
 		await tab2.goto('/');
 		await expect(tab2.getByText(/how can i help/i)).toBeVisible();
 
+		// AUD-R18-03: Verify Web Locks API is available — this is a prerequisite
+		// for serialization. Without Web Locks, both tabs would use the in-page
+		// fallback mutex independently and both could reach the HTTP layer.
+		expect(await tab1.evaluate(() => 'locks' in navigator)).toBe(true);
+		expect(await tab2.evaluate(() => 'locks' in navigator)).toBe(true);
+
 		const errors: string[] = [];
 		tab1.on('pageerror', (err) => errors.push(`tab1: ${err.message}`));
 		tab2.on('pageerror', (err) => errors.push(`tab2: ${err.message}`));
@@ -160,15 +166,21 @@ test.describe('Multi-tab auth coordination', () => {
 			)
 		]);
 
-		// Wait for the first tab to reach the held HTTP request. At this point,
-		// one tab holds the Web Lock (blocked on the HTTP response). The other
-		// tab is waiting for the lock via navigator.locks.request().
-		await tab1.waitForTimeout(2_000);
+		// AUD-R18-03: Deterministic wait until exactly one tab reaches the
+		// logout HTTP endpoint. This replaces the previous arbitrary 2s delay
+		// with an observable event: the route handler increments totalLogoutCalls
+		// when the first request arrives. At that point, one tab holds the Web
+		// Lock (blocked on the held HTTP response) and the other is queued.
+		await expect.poll(() => totalLogoutCalls, { timeout: 15_000 }).toBe(1);
 
 		// ═══ Serialization proof ═══
 		// Exactly one tab reached the HTTP call (the lock holder).
-		// If Web Locks serialization were absent, BOTH tabs would have entered
-		// logout() concurrently, and totalLogoutCalls would be 2.
+		// Why BroadcastChannel alone cannot explain this: broadcastLogout()
+		// fires BEFORE attemptServerLogout() (service.svelte.ts logout()).
+		// If both tabs entered logout() without lock serialization, both
+		// would call broadcastLogout() AND attemptServerLogout() — producing
+		// totalLogoutCalls === 2. The fact that only 1 HTTP call occurred
+		// proves a lock is serializing the logout() calls.
 		expect(totalLogoutCalls).toBe(1);
 
 		// Release the barrier — first tab's logout completes, lock is released.
