@@ -179,12 +179,23 @@ describe('runtime.html security contract', () => {
 
 	it('requires valid integer render key — rejects null and NaN (AUD-R11-04)', () => {
 		// The render key must be mandatory. When rk is null (no ?r= param) or
-		// unparseable, expectedGen becomes NaN, and isNaN rejects it.
+		// unparseable, expectedGen becomes NaN, and the validation rejects it.
 		// This prevents initialization without a valid render key.
-		expect(runtimeSource).toContain('isNaN(expectedGen)');
 		// Must NOT contain the old conditional guard that skipped validation
 		// when rk was null.
 		expect(runtimeSource).not.toContain('if (rk !== null)');
+	});
+
+	it('uses strict non-negative integer validation for render key (AUD-R12-03)', () => {
+		// Number.isInteger rejects NaN, floats, Infinity — unlike parseInt
+		// which silently truncates ("1junk" → 1, "1.5" → 1).
+		// The >= 0 guard rejects negative values.
+		expect(runtimeSource).toContain('Number.isInteger(expectedGen)');
+		expect(runtimeSource).toContain('expectedGen < 0');
+		// The validation path must use Number(), not parseInt, for strict parsing.
+		// Note: parseInt is still used elsewhere (ready message renderKey) — the
+		// assertion targets the validation variable specifically.
+		expect(runtimeSource).toContain('Number(rk)');
 	});
 
 	it('resolveLocal handles root-relative paths without entryDir prepending (AUD-R10-07)', () => {

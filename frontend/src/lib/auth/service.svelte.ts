@@ -336,8 +336,18 @@ async function silentRefresh(): Promise<boolean> {
 async function performRefresh(): Promise<boolean> {
 	const guard = createSessionGuard();
 	// Refresh token is in an HttpOnly cookie — sent automatically by the browser.
+	// AUD-R12-01: Send expected session identity so the server can reject
+	// cross-session rotation when the browser cookie changed between tabs.
+	const expectedSessionHeaders = currentSessionId
+		? { 'X-Expected-Session': currentSessionId }
+		: undefined;
 	try {
-		const response = await api.post<LoginResponse>('/api/auth/refresh', undefined, true);
+		const response = await api.post<LoginResponse>(
+			'/api/auth/refresh',
+			undefined,
+			true,
+			expectedSessionHeaders
+		);
 		if (!guard.isValid()) return false;
 		setSession(response);
 		broadcastSessionCredentials(buildCredentialsPayload(response));

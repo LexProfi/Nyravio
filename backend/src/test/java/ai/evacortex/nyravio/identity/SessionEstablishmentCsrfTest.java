@@ -14,7 +14,9 @@
  */
 package ai.evacortex.nyravio.identity;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -254,8 +256,9 @@ class SessionEstablishmentCsrfTest {
         // CsrfValidationFilter explicitly exempts this path. The SAMLResponse
         // is validated cryptographically (XML signature + assertion conditions).
         // The endpoint creates a one-time exchange code, not a session directly.
-        // Key assertion: status is NOT 403 (proving CSRF filter let it through).
-        // The actual error (400/500) depends on SAML configuration.
+        // AUD-R12-04: Strengthened assertion — verify the request reaches the
+        // SAML processing layer by excluding 403 (CSRF block), 404 (endpoint
+        // missing), and 405 (method not allowed).
         mockMvc.perform(post("/api/auth/sso/saml/acs")
                         .header("Origin", "https://idp.example.com")
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED)
@@ -263,11 +266,59 @@ class SessionEstablishmentCsrfTest {
                         .param("RelayState", "fake-relay-state"))
                 .andExpect(result -> {
                     int status = result.getResponse().getStatus();
-                    // Must NOT be 403 — proves CSRF filter exemption works
-                    if (status == 403) {
-                        throw new AssertionError(
-                                "SAML ACS should be exempt from CSRF Origin validation, got 403");
-                    }
+                    assertThat(status)
+                            .describedAs("SAML ACS must be exempt from CSRF and reach the controller")
+                            .isNotIn(403, 404, 405);
+                });
+    }
+
+    // ---- Login: cross-origin multipart/form-data → 403 (AUD-R12-04) ----
+
+    @Test
+    void login_crossOrigin_multipartFormData_rejectedByCsrfFilter() throws Exception {
+        // Classic CSRF vector variant: multipart/form-data POST from evil.com.
+        // Origin validation (Layer 1) must block regardless of Content-Type.
+        mockMvc.perform(multipart("/api/auth/login")
+                        .header("Origin", "https://evil.com"))
+                .andExpect(status().isForbidden());
+    }
+
+    // ---- OIDC callback: no Origin header → passes through (SameSite defense) (AUD-R12-04) ----
+
+    @Test
+    void oidcCallback_noOriginHeader_passesThrough() throws Exception {
+        // No Origin or Referer → OriginValidationService returns true (SameSite
+        // defense). The request must NOT be blocked by the CSRF filter. The
+        // actual status depends on OIDC configuration (likely 400/500 with
+        // fake code/state), but it must not be 403.
+        mockMvc.perform(post("/api/auth/sso/oidc/callback")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"code":"fake-code","state":"fake-state"}
+                                """))
+                .andExpect(result -> {
+                    int status = result.getResponse().getStatus();
+                    assertThat(status)
+                            .describedAs("OIDC callback without Origin must not be CSRF-blocked")
+                            .isNotEqualTo(403);
+                });
+    }
+
+    // ---- SAML exchange: no Origin header → passes through (SameSite defense) (AUD-R12-04) ----
+
+    @Test
+    void samlExchange_noOriginHeader_passesThrough() throws Exception {
+        // Same as above: no Origin header, SameSite=Lax defense applies.
+        mockMvc.perform(post("/api/auth/sso/saml/exchange")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"exchangeId":"fake-exchange-id"}
+                                """))
+                .andExpect(result -> {
+                    int status = result.getResponse().getStatus();
+                    assertThat(status)
+                            .describedAs("SAML exchange without Origin must not be CSRF-blocked")
+                            .isNotEqualTo(403);
                 });
     }
 }

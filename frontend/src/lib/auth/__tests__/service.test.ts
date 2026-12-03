@@ -894,27 +894,33 @@ describe('cross-tab auth coordination', () => {
 
 	// ---- AUD-R11-03: Coordinator coverage — all auth ops use withAuthLock ----
 
-	it('all session-mutating operations are coordinated via withAuthLock (AUD-R11-03)', async () => {
+	it('all session-mutating operations are coordinated via withAuthLock (AUD-R11-03, AUD-R12-02)', async () => {
 		// Structural contract test: read the auth service source and verify
 		// that every session-mutating function wraps its logic in withAuthLock.
-		// This catches regressions where new auth paths bypass the coordinator.
+		// AUD-R12-02: Split source at function boundaries so the check is
+		// scoped to each function body — prevents false positives where
+		// withAuthLock in a later function satisfies the match.
 		const fs = await import('node:fs');
 		const path = await import('node:path');
 		const src = fs.readFileSync(path.resolve(__dirname, '../service.svelte.ts'), 'utf-8');
-		// Each function that establishes, refreshes, or terminates a session
-		// must contain a withAuthLock call within its body.
+
+		const funcBoundary = /\n(?=(?:async\s+)?function\s+\w+)/;
+		const sections = src.split(funcBoundary);
+
 		const coordinatedPaths = [
-			{ name: 'login', pattern: /async function login\b[\s\S]*?withAuthLock/ },
-			{ name: 'verifyMfa', pattern: /function verifyMfa\b[\s\S]*?withAuthLock/ },
-			{ name: 'silentRefresh', pattern: /async function silentRefresh\b[\s\S]*?withAuthLock/ },
-			{ name: 'logout', pattern: /async function logout\b[\s\S]*?withAuthLock/ },
-			{
-				name: 'createSessionFromSetup',
-				pattern: /async function createSessionFromSetup\b[\s\S]*?withAuthLock/
-			}
+			'login',
+			'verifyMfa',
+			'silentRefresh',
+			'logout',
+			'createSessionFromSetup'
 		];
-		for (const { name, pattern } of coordinatedPaths) {
-			expect(pattern.test(src), `${name} must use withAuthLock`).toBe(true);
+
+		for (const name of coordinatedPaths) {
+			const section = sections.find((s) =>
+				new RegExp(`^(?:async\\s+)?function\\s+${name}\\b`).test(s)
+			);
+			expect(section, `${name} not found in source`).toBeTruthy();
+			expect(section, `${name} must use withAuthLock`).toContain('withAuthLock');
 		}
 	});
 
@@ -2236,6 +2242,89 @@ describe('cross-tab auth coordination', () => {
 		// revision matches applied, same session identity.
 		expect(callsAfter).toBe(callsBefore);
 		expect(result).toBe(true);
+	});
+
+	// ---- AUD-R12-01: Session identity guard — X-Expected-Session header ----
+
+	it('refresh sends X-Expected-Session header when session is known (AUD-R12-01)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+		expect(authService.isAuthenticated).toBe(true);
+
+		// Mock a successful refresh response for the upcoming performRefresh call
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			statusText: 'OK',
+			json: () => Promise.resolve(mockLoginResponse())
+		} as Response);
+
+		// Record the call count before refresh, so we can identify the new call
+		const callsBefore = vi.mocked(fetch).mock.calls.length;
+
+		await authService.refresh();
+
+		// The refresh call is the first NEW fetch after the calls we had before
+		const calls = vi.mocked(fetch).mock.calls;
+		const newCalls = calls.slice(callsBefore);
+		expect(newCalls.length).toBeGreaterThan(0);
+
+		// The refresh call should contain X-Expected-Session in its headers
+		const refreshCall = newCalls.find(
+			(c) => typeof c[0] === 'string' && (c[0] as string).includes('/api/auth/refresh')
+		);
+		expect(refreshCall, 'refresh fetch call must exist').toBeTruthy();
+		const headers = (refreshCall![1] as RequestInit).headers as Record<string, string>;
+		expect(headers['X-Expected-Session']).toBe('test-session-id');
+	});
+
+	it('refresh does not send X-Expected-Session header on initialization (AUD-R12-01)', async () => {
+		setupStore();
+
+		// Initialize without prior login — currentSessionId is null.
+		// init calls silentRefresh → performRefresh. The first fetch is
+		// the refresh attempt during initialization (which will fail with 401).
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 401,
+			statusText: 'Unauthorized',
+			json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+		} as Response);
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+
+		// The init refresh call should NOT have X-Expected-Session
+		const calls = vi.mocked(fetch).mock.calls;
+		const refreshCall = calls.find(
+			(c) => typeof c[0] === 'string' && (c[0] as string).includes('/api/auth/refresh')
+		);
+		expect(refreshCall).toBeTruthy();
+		const headers = (refreshCall![1] as RequestInit).headers as Record<string, string>;
+		expect(headers['X-Expected-Session']).toBeUndefined();
+	});
+
+	it('refresh returning 409 yields false without clearing session (AUD-R12-01)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+		expect(authService.isAuthenticated).toBe(true);
+		const userBefore = authService.user;
+
+		// Mock 409 Conflict — session identity mismatch on server
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 409,
+			statusText: 'Conflict',
+			json: () => Promise.resolve({ status: 409, message: 'Session identity mismatch' })
+		} as Response);
+
+		const result = await authService.refresh();
+
+		// Must return false but NOT clear session state — the browser's
+		// cookie is valid (for another session), broadcast will update us.
+		expect(result).toBe(false);
+		expect(authService.isAuthenticated).toBe(true);
+		expect(authService.user).toEqual(userBefore);
 	});
 
 	// ---- AUD-R10-05: Block same-session credentials during logout ----

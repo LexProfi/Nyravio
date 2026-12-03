@@ -323,6 +323,17 @@ public class AuthController {
             return unauthorized();
         }
 
+        // AUD-R12-01: Session identity guard — prevent cross-session rotation
+        // when the browser's cookie changed between tabs. The header is optional;
+        // omitting it preserves backward compatibility (initialization, legacy clients).
+        String expectedSession = httpRequest.getHeader("X-Expected-Session");
+        if (expectedSession != null && !expectedSession.isBlank()
+                && !expectedSession.equals(claims.sessionId())) {
+            log.debug("Refresh rejected: session identity mismatch (expected={}, cookie={})",
+                    expectedSession, claims.sessionId());
+            return ResponseEntity.status(HttpStatus.CONFLICT).build();
+        }
+
         // Generate JTIs upfront so rotation can record them before token issuance.
         String newAccessJti = UUID.randomUUID().toString();
         String newRefreshJti = UUID.randomUUID().toString();

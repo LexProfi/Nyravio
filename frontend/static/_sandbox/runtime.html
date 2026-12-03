@@ -235,8 +235,16 @@
 						// sandbox is in an unexpected state. When present, the render
 						// key must match the generation in the init message to prevent
 						// stale sandbox-init from a previous renderer instance.
-						var expectedGen = rk !== null ? parseInt(rk, 10) : NaN;
-						if (isNaN(expectedGen) || e.data.generation !== expectedGen) return;
+						// AUD-R12-03: Strict non-negative integer validation.
+						// Number() rejects trailing junk ("1abc" → NaN), unlike parseInt.
+						// Number.isInteger() rejects floats. The >= 0 guard rejects negatives.
+						var expectedGen = rk !== null && rk !== '' ? Number(rk) : NaN;
+						if (
+							!Number.isInteger(expectedGen) ||
+							expectedGen < 0 ||
+							e.data.generation !== expectedGen
+						)
+							return;
 
 						initialized = true;
 						activeGeneration = e.data.generation;
