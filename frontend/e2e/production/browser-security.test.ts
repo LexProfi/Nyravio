@@ -83,15 +83,16 @@ test.describe('Production browser security verification', () => {
 		const cookieFromJs = await page.evaluate(() => document.cookie);
 		expect(cookieFromJs).not.toContain('nyravio_rt');
 
-		// AUD-R18-05: Verify cookie attributes via Playwright's privileged CDP API
-		// (not accessible from page JS — this proves the server sets the flags).
+		// AUD-R19-06: Mandatory cookie attribute verification via Playwright's
+		// privileged CDP API (not accessible from page JS). The cookie MUST
+		// exist after successful login — a conditional check would silently
+		// pass when the server fails to set the cookie.
 		const cookies = await page.context().cookies();
 		const rtCookie = cookies.find((c) => c.name === 'nyravio_rt');
-		if (rtCookie) {
-			expect(rtCookie.httpOnly).toBe(true);
-			expect(rtCookie.path).toBe('/api/auth');
-			expect(rtCookie.sameSite).toBe('Lax');
-		}
+		expect(rtCookie).toBeDefined();
+		expect(rtCookie!.httpOnly).toBe(true);
+		expect(rtCookie!.path).toBe('/api/auth');
+		expect(rtCookie!.sameSite).toBe('Lax');
 	});
 
 	test('CSRF token is required for mutating API operations (AUD-R18-05)', async ({ page }) => {
@@ -153,22 +154,7 @@ test.describe('Production browser security verification', () => {
 		expect(withoutCsrf).toBe(403);
 	});
 
-	test('logout clears session and redirects to login (AUD-R18-04)', async ({ page }) => {
-		// Diagnosed root cause: Docker CI backend consistently takes >120s to
-		// respond to POST /api/auth/logout. The delay is server-side — SSE
-		// connection teardown + session revocation under resource-constrained
-		// runner. handleLogout() awaits the server POST before navigating, so
-		// the page never reaches /login within any reasonable test timeout.
-		//
-		// test.fail() (NOT test.skip): the test runs the full diagnostic flow
-		// and is EXPECTED to fail in CI. If Docker performance improves,
-		// Playwright will flag "expected to fail but passed" → remove annotation.
-		test.fail(
-			process.env.CI === 'true',
-			'Docker CI: /api/auth/logout response >120s (SSE teardown + session revocation)'
-		);
-		test.setTimeout(180_000);
-
+	test('logout clears session and redirects to login (AUD-R19-01)', async ({ page }) => {
 		await page.goto('/login');
 		await expect(page.getByText(/sign in/i).first()).toBeVisible({ timeout: 30_000 });
 		await page.getByLabel(/email/i).fill(TEST_EMAIL);
@@ -179,19 +165,25 @@ test.describe('Production browser security verification', () => {
 		const signOutButton = page.locator('button[aria-label="Sign out"]');
 		await expect(signOutButton).toBeVisible({ timeout: 10_000 });
 
-		// Click sign-out and wait for the server response concurrently.
-		// This distinguishes server-side delay (POST /api/auth/logout)
-		// from a UI-side navigation issue. CI data shows the Docker backend
-		// takes >60s to complete the logout POST (SSE teardown, session
-		// revocation, DB writes under resource-constrained runner).
+		// AUD-R19-02: Backend returns 204 No Content (AuthController.java:491).
 		const [logoutResponse] = await Promise.all([
-			page.waitForResponse((r) => r.url().includes('/api/auth/logout'), { timeout: 120_000 }),
+			page.waitForResponse((r) => r.url().includes('/api/auth/logout'), { timeout: 30_000 }),
 			signOutButton.click()
 		]);
-		expect(logoutResponse.status()).toBe(200);
+		expect(logoutResponse.status()).toBe(204);
 
-		// Server responded — handleLogout() navigates via window.location.href.
 		await expect(page).toHaveURL(/\/login/, { timeout: 15_000 });
+		await expect(page.getByText(/sign in/i).first()).toBeVisible({ timeout: 15_000 });
+
+		// AUD-R19-06: Verify the refresh cookie was cleared by the server's
+		// Set-Cookie response (Max-Age=0 or Expires in the past).
+		const postLogoutCookies = await page.context().cookies();
+		const postLogoutRt = postLogoutCookies.find((c) => c.name === 'nyravio_rt');
+		expect(postLogoutRt).toBeUndefined();
+
+		// Verify session is fully revoked: reload must NOT silently
+		// re-authenticate — the user should remain on the login page.
+		await page.reload();
 		await expect(page.getByText(/sign in/i).first()).toBeVisible({ timeout: 15_000 });
 	});
 

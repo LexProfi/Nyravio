@@ -214,7 +214,7 @@ function scheduleRecoveryRefresh(): void {
 	recoveryTimer = setTimeout(async () => {
 		recoveryTimer = null;
 		if (recoveryGeneration !== myRecoveryGen) return;
-		const success = await silentRefresh();
+		const success = await silentRefresh(myRecoveryGen);
 		// AUD-R17-02: If recovery failed and we're still in the same recovery
 		// generation (not because of a new 409 which schedules another recovery,
 		// or new credentials arriving via broadcast/setSession), set terminal state.
@@ -275,6 +275,10 @@ function setSession(response: LoginResponse): void {
 		setCsrfToken(response.csrfToken);
 	}
 	advanceSharedRevision();
+	// A successful session establishment supersedes any stale
+	// sessionExpired state (e.g. from a failed initialization refresh
+	// in a fresh browser context where no cookies existed yet).
+	errorStore.dismissSessionExpired();
 	scheduleProactiveRefresh();
 }
 
@@ -364,7 +368,7 @@ async function verifyMfa(
 	});
 }
 
-async function silentRefresh(): Promise<boolean> {
+async function silentRefresh(requiredRecoveryGen?: number): Promise<boolean> {
 	// Deduplicate concurrent refresh calls — proactive timer, reactive 401
 	// retry, and multi-tab coordination all share a single in-flight request.
 	if (activeRefreshPromise) return activeRefreshPromise;
@@ -384,6 +388,15 @@ async function silentRefresh(): Promise<boolean> {
 		// while we were queued, the session identity changed. This refresh
 		// was requested for the old session — skip it.
 		if (sessionGeneration !== preQueueGeneration) return false;
+		// AUD-R19-03: Recovery-specific invalidation inside the lock.
+		// When called from scheduleRecoveryRefresh(), the caller passes
+		// its bound recoveryGeneration. If credentials arrived via
+		// broadcast or setSession() while we waited for the lock,
+		// recoveryGeneration was incremented — this recovery is stale
+		// and must not make a redundant server call.
+		if (requiredRecoveryGen !== undefined && recoveryGeneration !== requiredRecoveryGen) {
+			return false;
+		}
 		// Re-read authoritative shared revision from storage (AUD-R11-01) —
 		// the corresponding storage event may not have been delivered yet.
 		const authoritativeRevision = readSharedRevision();
@@ -497,21 +510,12 @@ async function logout(): Promise<void> {
 		const csrf = getCsrfToken();
 		const sid = currentSessionId;
 
-		// AUD-R18-02: If no credentials are available AND recovery is actively
-		// scheduled (409 cleared credentials, recovery timer pending), skip
-		// server revocation — the refresh cookie may now belong to a newer
-		// session being established by recovery. When no recovery is pending
-		// (never-authenticated or terminal failure), the cookie-based server
-		// call is a safe "best effort" cleanup. When recovery is in-flight
-		// (timer fired, silentRefresh() holds the lock), logout queues behind
-		// it and re-evaluates credentials after recovery completes.
-		if (!token && !sid && recoveryTimer !== null) {
-			clearSession();
-			broadcastLogout(null, appliedRevision);
-			clearLogoutIntent();
-			return;
-		}
-
+		// AUD-R19-04: Always attempt server-side revocation, even with
+		// null credentials (409 recovery window). The cookie-based logout
+		// path on the server revokes whichever session the cookie carries.
+		// Skipping the server call (former AUD-R18-02 guard) left a valid
+		// cookie that could silently re-authenticate and cleared the logout
+		// intent without server confirmation.
 		clearSession();
 		broadcastLogout(sid, appliedRevision);
 
@@ -704,6 +708,9 @@ function applyBroadcastCredentials(msg: AuthMessage & { type: 'session-credentia
 	// Always set CSRF — when session identity changed, the old token
 	// must not persist. A null csrfToken correctly clears the stale value.
 	setCsrfToken(msg.csrfToken);
+	// Same as setSession(): a valid broadcast from another tab supersedes
+	// any stale sessionExpired state in this tab.
+	errorStore.dismissSessionExpired();
 	scheduleProactiveRefresh();
 }
 

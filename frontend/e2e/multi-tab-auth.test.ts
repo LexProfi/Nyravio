@@ -183,6 +183,37 @@ test.describe('Multi-tab auth coordination', () => {
 		// proves a lock is serializing the logout() calls.
 		expect(totalLogoutCalls).toBe(1);
 
+		// AUD-R19-05: Direct proof via navigator.locks.query() — the
+		// 'nyravio-auth' lock is held by the tab whose fetch is blocked
+		// on the barrier. The other tab's logout() is pending for the lock.
+		// Poll the pending count because the second tab's lock request
+		// may still be in its microtask queue.
+		await expect
+			.poll(
+				async () => {
+					const state = await tab1.evaluate(async () => {
+						const s = await navigator.locks.query();
+						return {
+							held: s.held?.filter((l) => l.name === 'nyravio-auth').length ?? 0,
+							pending: s.pending?.filter((l) => l.name === 'nyravio-auth').length ?? 0
+						};
+					});
+					return state.pending;
+				},
+				{ timeout: 5_000 }
+			)
+			.toBeGreaterThanOrEqual(1);
+
+		const lockSnapshot = await tab1.evaluate(async () => {
+			const s = await navigator.locks.query();
+			return {
+				held: s.held?.filter((l) => l.name === 'nyravio-auth').length ?? 0,
+				pending: s.pending?.filter((l) => l.name === 'nyravio-auth').length ?? 0
+			};
+		});
+		expect(lockSnapshot.held).toBe(1);
+		expect(lockSnapshot.pending).toBeGreaterThanOrEqual(1);
+
 		// Release the barrier — first tab's logout completes, lock is released.
 		// First tab broadcasts logout via BroadcastChannel. Second tab acquires
 		// the lock, runs the post-lock identity check, detects the session

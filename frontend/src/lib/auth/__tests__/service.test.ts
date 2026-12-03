@@ -115,6 +115,95 @@ describe('authService', () => {
 		// Refresh token is now an HttpOnly cookie — no localStorage usage
 	});
 
+	it('login clears sessionExpired set during failed initialization (AUD-R19-01)', async () => {
+		// Reproduces the production logout test failure root cause:
+		// Fresh browser context → initialize() → silentRefresh() → 401 → setSessionExpired(true)
+		// → user logs in → setSession() must clear sessionExpired.
+		// Without the fix, the SessionExpiredModal blocks the entire UI.
+		const loginResp = mockLoginResponse();
+		vi.mocked(fetch)
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+			} as Response)
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				json: () => Promise.resolve(loginResp)
+			} as Response);
+
+		const { authService } = await import('../service.svelte');
+		const { errorStore } = await import('../../errors/store.svelte');
+
+		await authService.initialize();
+		// After failed initialization, sessionExpired must be true.
+		expect(authService.isAuthenticated).toBe(false);
+		expect(errorStore.sessionExpired).toBe(true);
+
+		await authService.login('test@example.com', 'password123');
+		// After successful login, sessionExpired must be cleared.
+		expect(authService.isAuthenticated).toBe(true);
+		expect(errorStore.sessionExpired).toBe(false);
+	});
+
+	it('broadcast credentials clear sessionExpired from another tab (AUD-R19-01)', async () => {
+		// Same root cause, broadcast path: tab is in sessionExpired state,
+		// another tab logs in and broadcasts credentials → sessionExpired must clear.
+		const store: Record<string, string> = {};
+		vi.stubGlobal('localStorage', {
+			getItem: vi.fn((key: string) => store[key] ?? null),
+			setItem: vi.fn((key: string, val: string) => {
+				store[key] = val;
+			}),
+			removeItem: vi.fn((key: string) => {
+				delete store[key];
+			})
+		});
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 401,
+			statusText: 'Unauthorized',
+			json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+		} as Response);
+
+		const { authService } = await import('../service.svelte');
+		const { errorStore } = await import('../../errors/store.svelte');
+
+		await authService.initialize();
+		expect(errorStore.sessionExpired).toBe(true);
+
+		// Another tab logs in and broadcasts session credentials.
+		const sender = new BroadcastChannel('nyravio-auth');
+		sender.postMessage({
+			type: 'session-credentials',
+			accessToken: makeJwt({
+				sid: 'new-session',
+				sub: 'user-new',
+				exp: Math.floor(Date.now() / 1000) + 3600
+			}),
+			csrfToken: 'new-csrf',
+			user: { id: 'user-new', displayName: 'New User', role: 'user', avatarUrl: null },
+			expiresIn: 3600,
+			tokenExpiresAt: Date.now() + 3_600_000,
+			sessionId: 'new-session',
+			revision: 1
+		});
+		// BroadcastChannel delivers messages as event-loop macrotasks, not
+		// microtasks. advanceTimersByTimeAsync only yields to the event loop
+		// when pending fake timers exist. After a failed initialize (401)
+		// there are no scheduled timers, so we schedule a dummy one to force
+		// the yield that lets the BroadcastChannel message be delivered.
+		setTimeout(() => {}, 0);
+		await vi.advanceTimersByTimeAsync(50);
+		sender.close();
+
+		expect(authService.isAuthenticated).toBe(true);
+		expect(errorStore.sessionExpired).toBe(false);
+	});
+
 	it('login returns MFA challenge without setting session', async () => {
 		const mfaResp = {
 			mfaRequired: true,
@@ -3060,10 +3149,77 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.user?.id).toBe('user-B');
 	});
 
-	// ---- AUD-R18-02: Logout during 409 recovery window ----
+	it('recovery silentRefresh passes recoveryGeneration to in-lock check (AUD-R19-03)', async () => {
+		const store = setupStore();
+		const authService = await initAndLogin();
+		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
 
-	it('logout during 409 recovery window with null credentials skips server call (AUD-R18-02)', async () => {
-		setupStore();
+		// 409 → clears state, schedules recovery at t+150ms
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 409,
+			statusText: 'Conflict',
+			json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+		} as Response);
+		await authService.refresh();
+		expect(authService.isAuthenticated).toBe(false);
+
+		// Broadcast credentials with higher revision. In the event loop,
+		// the BroadcastChannel macrotask may be delivered before or after
+		// the 150ms recovery timer — either way, applyBroadcastCredentials
+		// increments recoveryGeneration. With real Web Locks (production),
+		// the in-lock check (AUD-R19-03) catches the mismatch. In the
+		// fallback mutex (test env), the pre-lock check catches it.
+		const sender = new BroadcastChannel('nyravio-auth');
+		sender.postMessage({
+			type: 'session-credentials',
+			accessToken: makeJwt({
+				sid: 'session-B',
+				exp: Math.floor(Date.now() / 1000) + 3600,
+				sub: 'user-B'
+			}),
+			csrfToken: 'csrf-B',
+			user: { id: 'user-B', displayName: 'User B', role: 'user', avatarUrl: null },
+			expiresIn: 3600,
+			tokenExpiresAt: Date.now() + 3_600_000,
+			sessionId: 'session-B',
+			revision: currentRev + 2
+		});
+
+		// Mock recovery refresh — if the generation checks fail to
+		// invalidate recovery, this would overwrite user-B.
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			statusText: 'OK',
+			json: () =>
+				Promise.resolve(
+					mockLoginResponse({
+						accessToken: makeJwt({
+							sid: 'recovery-session',
+							exp: Math.floor(Date.now() / 1000) + 3600,
+							sub: 'user-recovery'
+						}),
+						userId: 'user-recovery',
+						displayName: 'Recovery User'
+					})
+				)
+		} as Response);
+
+		await vi.advanceTimersByTimeAsync(200);
+		sender.close();
+
+		// Invariant: broadcast credentials take priority. Recovery must
+		// not overwrite user-B, regardless of which generation check
+		// (pre-lock or in-lock) catches the stale recovery.
+		expect(authService.isAuthenticated).toBe(true);
+		expect(authService.user?.id).toBe('user-B');
+	});
+
+	// ---- AUD-R19-04: Logout during 409 recovery must attempt server revocation ----
+
+	it('logout during 409 recovery window sends cookie-based server call (AUD-R19-04)', async () => {
+		const store = setupStore();
 		const authService = await initAndLogin();
 
 		// 409 → clearSessionState: token=null, sessionId=null
@@ -3078,13 +3234,22 @@ describe('cross-tab auth coordination', () => {
 
 		const fetchCountBefore = vi.mocked(fetch).mock.calls.length;
 
-		// Logout while in recovery window (token=null, sessionId=null).
-		// Must NOT send a server request (would target wrong session via cookie).
+		// Logout sends cookie-based server call even with null credentials.
+		// Server uses the refresh cookie to identify and revoke the session.
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: true,
+			status: 204,
+			statusText: 'No Content',
+			json: () => Promise.resolve({})
+		} as Response);
 		await authService.logout();
 
 		const fetchCountAfter = vi.mocked(fetch).mock.calls.length;
-		expect(fetchCountAfter).toBe(fetchCountBefore);
+		expect(fetchCountAfter).toBe(fetchCountBefore + 1);
 		expect(authService.isAuthenticated).toBe(false);
+
+		// Logout intent cleared after server confirmation
+		expect(store['nyravio_logout_intent']).toBeUndefined();
 	});
 
 	it('409 recovery does not make HTTP calls when recovery timer is cancelled by broadcast (AUD-R17-03)', async () => {
