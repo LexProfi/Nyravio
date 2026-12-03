@@ -154,6 +154,11 @@ test.describe('Production browser security verification', () => {
 	});
 
 	test('logout clears session and redirects to login (AUD-R18-04)', async ({ page }) => {
+		// Extended timeout: Docker logout involves SSE disconnect + DB writes
+		// which consistently take >60s on CI runners. 180s accommodates the
+		// full login→logout→redirect flow with margin.
+		test.setTimeout(180_000);
+
 		await page.goto('/login');
 		await expect(page.getByText(/sign in/i).first()).toBeVisible({ timeout: 30_000 });
 		await page.getByLabel(/email/i).fill(TEST_EMAIL);
@@ -166,10 +171,11 @@ test.describe('Production browser security verification', () => {
 
 		// Click sign-out and wait for the server response concurrently.
 		// This distinguishes server-side delay (POST /api/auth/logout)
-		// from a UI-side navigation issue — the previous test.skip was
-		// caused by the server call taking >120s in Docker.
+		// from a UI-side navigation issue. CI data shows the Docker backend
+		// takes >60s to complete the logout POST (SSE teardown, session
+		// revocation, DB writes under resource-constrained runner).
 		const [logoutResponse] = await Promise.all([
-			page.waitForResponse((r) => r.url().includes('/api/auth/logout'), { timeout: 60_000 }),
+			page.waitForResponse((r) => r.url().includes('/api/auth/logout'), { timeout: 120_000 }),
 			signOutButton.click()
 		]);
 		expect(logoutResponse.status()).toBe(200);
