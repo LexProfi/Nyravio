@@ -184,6 +184,8 @@
 				password: deletePassword
 			});
 			toast.success('Account scheduled for deletion');
+			// AUD-R21-04: Account deletion always redirects regardless of LogoutResult —
+			// the account is gone, there is no session to preserve.
 			await authService.logout();
 			window.location.href = '/login';
 		} catch (err) {

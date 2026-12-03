@@ -24,10 +24,12 @@ import ai.evacortex.nyravio.tenant.TenantProperties;
 import ai.evacortex.nyravio.tenant.TenantRepository;
 import ai.evacortex.nyravio.tenant.TenantStatus;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -63,6 +65,7 @@ public class AuthController {
     private final AdminConfigRepository adminConfigRepository;
     private final AuthRateLimiter authRateLimiter;
     private final CsrfTokenService csrfTokenService;
+    private final AuthCookieService authCookieService;
 
     public AuthController(UserRepository userRepository, PasswordService passwordService,
                           TokenService tokenService, TokenRevocationRepository revocationRepository,
@@ -73,7 +76,8 @@ public class AuthController {
                           IdentityProperties identityProperties,
                           AdminConfigRepository adminConfigRepository,
                           AuthRateLimiter authRateLimiter,
-                          CsrfTokenService csrfTokenService) {
+                          CsrfTokenService csrfTokenService,
+                          AuthCookieService authCookieService) {
         this.userRepository = userRepository;
         this.passwordService = passwordService;
         this.tokenService = tokenService;
@@ -90,6 +94,7 @@ public class AuthController {
         this.adminConfigRepository = adminConfigRepository;
         this.authRateLimiter = authRateLimiter;
         this.csrfTokenService = csrfTokenService;
+        this.authCookieService = authCookieService;
     }
 
     private static final String SSO_ONLY_KEY = "identity.federation.sso-only";
@@ -99,7 +104,8 @@ public class AuthController {
     public ResponseEntity<?> login(
             @Valid @RequestBody LoginRequest request,
             @RequestHeader(value = "X-Tenant-Id", required = false) String tenantHeader,
-            HttpServletRequest httpRequest) {
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
 
         authRateLimiter.checkRate(httpRequest.getRemoteAddr());
 
@@ -159,7 +165,7 @@ public class AuthController {
         userRepository.save(user);
 
         if (user.isMfaEnabled()) {
-            String trustedToken = httpRequest.getHeader("X-Trusted-Device-Token");
+            String trustedToken = authCookieService.getTrustedDeviceToken(httpRequest);
             if (trustedToken != null && !trustedToken.isBlank()
                     && trustedDeviceService.verifyTrustedDevice(trustedToken, user.getId(), tenantId)) {
                 log.info("MFA bypassed via trusted device (userId={}, tenant={})", user.getId(), tenantId);
@@ -179,8 +185,10 @@ public class AuthController {
         sessionService.createSession(sessionId, user.getId(), tenantId, tokens.refreshJti(), tokens.accessJti(),
                 httpRequest.getHeader("User-Agent"), sourceAddress, tokens.refreshExpiresAt());
 
+        authCookieService.setRefreshTokenCookie(httpResponse, tokens.refreshToken());
+
         LoginResponse response = new LoginResponse(
-                tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
+                tokens.accessToken(), null, tokens.expiresIn(),
                 user.getId(), user.getDisplayName(), user.getRole().name(),
                 avatarUrl(user), null, csrfTokenService.generate(sessionId));
 
@@ -198,7 +206,8 @@ public class AuthController {
     @Transactional
     public ResponseEntity<?> verifyMfa(
             @Valid @RequestBody MfaLoginRequest request,
-            HttpServletRequest httpRequest) {
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
 
         String sourceAddress = httpRequest.getRemoteAddr();
         authRateLimiter.checkRate(sourceAddress);
@@ -258,10 +267,12 @@ public class AuthController {
         sessionService.createSession(sessionId, user.getId(), claims.tenantId(), tokens.refreshJti(), tokens.accessJti(),
                 userAgent, sourceAddress, tokens.refreshExpiresAt());
 
-        String trustedDeviceToken = null;
+        authCookieService.setRefreshTokenCookie(httpResponse, tokens.refreshToken());
+
         if (request.shouldTrustDevice()) {
-            trustedDeviceToken = trustedDeviceService.createTrustedDevice(
+            String trustedDeviceToken = trustedDeviceService.createTrustedDevice(
                     user.getId(), claims.tenantId(), null, userAgent, sourceAddress);
+            authCookieService.setTrustedDeviceCookie(httpResponse, trustedDeviceToken);
             auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.DEVICE_TRUSTED,
                             AuditResourceType.USER)
                     .actorId(user.getId())
@@ -271,9 +282,9 @@ public class AuthController {
         }
 
         LoginResponse response = new LoginResponse(
-                tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
+                tokens.accessToken(), null, tokens.expiresIn(),
                 user.getId(), user.getDisplayName(), user.getRole().name(),
-                avatarUrl(user), trustedDeviceToken, csrfTokenService.generate(sessionId));
+                avatarUrl(user), null, csrfTokenService.generate(sessionId));
 
         auditService.record(AuditEntry.builder(claims.tenantId(),
                         isRecovery ? AuditAction.RECOVERY_CODE_USED : AuditAction.MFA_VERIFY_SUCCESS,
@@ -295,8 +306,14 @@ public class AuthController {
 
     @PostMapping("/refresh")
     @Transactional
-    public ResponseEntity<LoginResponse> refresh(@Valid @RequestBody RefreshRequest request) {
-        TokenClaims claims = tokenService.validate(request.refreshToken());
+    public ResponseEntity<?> refresh(HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
+        // Origin validation and CSRF (X-Requested-With) are enforced by
+        // CsrfValidationFilter for cookie-authenticated requests.
+        String refreshToken = authCookieService.getRefreshToken(httpRequest);
+        if (refreshToken == null || refreshToken.isBlank()) {
+            return unauthorized();
+        }
+        TokenClaims claims = tokenService.validate(refreshToken);
         if (claims == null || claims.tokenType() != TokenType.REFRESH) {
             return unauthorized();
         }
@@ -304,6 +321,17 @@ public class AuthController {
         if (revocationRepository.existsByJti(claims.jti())) {
             log.debug("Refresh rejected: token revoked (jti={})", claims.jti());
             return unauthorized();
+        }
+
+        // AUD-R12-01: Session identity guard — prevent cross-session rotation
+        // when the browser's cookie changed between tabs. The header is optional;
+        // omitting it preserves backward compatibility (initialization, legacy clients).
+        String expectedSession = httpRequest.getHeader("X-Expected-Session");
+        if (expectedSession != null && !expectedSession.isBlank()
+                && !expectedSession.equals(claims.sessionId())) {
+            log.debug("Refresh rejected: session identity mismatch (expected={}, cookie={})",
+                    expectedSession, claims.sessionId());
+            return ResponseEntity.status(HttpStatus.CONFLICT).build();
         }
 
         // Generate JTIs upfront so rotation can record them before token issuance.
@@ -357,8 +385,10 @@ public class AuthController {
                 user.getRole(), user.getSecurityEpoch(), sessionIdOpt.get(),
                 newAccessJti, newRefreshJti);
 
+        authCookieService.setRefreshTokenCookie(httpResponse, tokens.refreshToken());
+
         LoginResponse response = new LoginResponse(
-                tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
+                tokens.accessToken(), null, tokens.expiresIn(),
                 user.getId(), user.getDisplayName(), user.getRole().name(),
                 avatarUrl(user), null, csrfTokenService.generate(sessionIdOpt.get()));
 
@@ -377,33 +407,140 @@ public class AuthController {
 
     @PostMapping("/logout")
     @Transactional
-    public ResponseEntity<Void> logout(HttpServletRequest request) {
-        TokenClaims claims = (TokenClaims) request.getAttribute("tokenClaims");
-        if (claims == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
+    public ResponseEntity<Void> logout(@RequestBody(required = false) LogoutRequest body,
+                                       HttpServletRequest request, HttpServletResponse httpResponse) {
+        TokenClaims bearerClaims = (TokenClaims) request.getAttribute("tokenClaims");
+        TokenClaims refreshClaims = safeValidateRefreshCookie(request);
 
-        revocationRepository.save(new TokenRevocation(
-                claims.jti(), claims.subject(), claims.tenantId(), claims.expiresAt()));
+        String targetSessionId = (body != null && body.sessionId() != null
+                && !body.sessionId().isBlank()) ? body.sessionId() : null;
 
-        String sessionId = claims.sessionId() != null
-                ? claims.sessionId()
-                : sessionService.findCurrentSessionId(claims.jti(), claims.tenantId()).orElse(null);
-        if (sessionId != null) {
-            sessionService.revokeSession(sessionId, claims.subject(), claims.tenantId());
+        // Determine the effective claims for this logout operation.
+        // Session ID is a non-secret identifier, not a credential — knowing
+        // it alone does not authorize revocation.
+        TokenClaims effectiveClaims;
+        if (targetSessionId != null) {
+            // Explicit target: at least one credential must reference this
+            // specific session. Reject when credentials are absent or
+            // reference a different session — never revoke the wrong session
+            // and never revoke without authorization.
+            effectiveClaims = resolveAuthorizedClaimsForTarget(
+                    targetSessionId, bearerClaims, refreshClaims);
+            if (effectiveClaims == null) {
+                log.debug("Logout denied: no credential authorizes target session (target={})",
+                        targetSessionId);
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+            }
         } else {
-            sessionService.invalidateRevocationCacheAfterCommit();
+            // No explicit target: Bearer takes priority (backward compat).
+            effectiveClaims = resolveLogoutClaims(bearerClaims, refreshClaims);
         }
 
-        auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.LOGGED_OUT,
-                        AuditResourceType.USER)
-                .actorId(claims.subject())
-                .resourceId(claims.subject())
-                .sourceAddress(request.getRemoteAddr())
-                .build());
+        // Determine whether the cookie references a different session that
+        // must be preserved. When the effective session and the cookie
+        // session diverge, the cookie belongs to a newer (or different)
+        // session and its cookie must not be cleared.
+        boolean preserveCookie = refreshClaims != null && effectiveClaims != null
+                && refreshClaims.sessionId() != null && effectiveClaims.sessionId() != null
+                && !effectiveClaims.sessionId().equals(refreshClaims.sessionId());
 
-        log.info("Logout (userId={}, tenant={})", claims.subject(), claims.tenantId());
+        if (effectiveClaims != null) {
+            // Revoke the Bearer JTI if it differs from the effective JTI AND
+            // belongs to the same session. When the Bearer references a
+            // different session (e.g. target A via cookie, Bearer belongs
+            // to session B), revoking the Bearer JTI would damage session B
+            // — which is not the logout target (AUD-R9-01).
+            if (bearerClaims != null && !bearerClaims.jti().equals(effectiveClaims.jti())
+                    && Objects.equals(bearerClaims.sessionId(), effectiveClaims.sessionId())) {
+                revocationRepository.save(new TokenRevocation(
+                        bearerClaims.jti(), bearerClaims.subject(),
+                        bearerClaims.tenantId(), bearerClaims.expiresAt()));
+            }
+
+            // Revoke the effective credential's JTI.
+            revocationRepository.save(new TokenRevocation(
+                    effectiveClaims.jti(), effectiveClaims.subject(),
+                    effectiveClaims.tenantId(), effectiveClaims.expiresAt()));
+
+            String sessionId = effectiveClaims.sessionId() != null
+                    ? effectiveClaims.sessionId()
+                    : sessionService.findCurrentSessionId(
+                            effectiveClaims.jti(), effectiveClaims.tenantId()).orElse(null);
+            if (sessionId != null) {
+                sessionService.revokeSession(sessionId, effectiveClaims.subject(),
+                        effectiveClaims.tenantId());
+            } else {
+                sessionService.invalidateRevocationCacheAfterCommit();
+            }
+
+            auditService.record(AuditEntry.builder(effectiveClaims.tenantId(),
+                            AuditAction.LOGGED_OUT, AuditResourceType.USER)
+                    .actorId(effectiveClaims.subject())
+                    .resourceId(effectiveClaims.subject())
+                    .sourceAddress(request.getRemoteAddr())
+                    .build());
+
+            log.info("Logout (userId={}, tenant={})",
+                    effectiveClaims.subject(), effectiveClaims.tenantId());
+        }
+
+        // Clear session cookies only when they belong to the revoked session.
+        if (!preserveCookie) {
+            authCookieService.clearSessionCookies(httpResponse);
+        }
         return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * Resolves which claims authorize revocation of the specified target
+     * session. Returns the matching claims, or {@code null} if neither
+     * credential references the target.
+     * <p>Bearer is preferred when both credentials reference the target
+     * (it carries the access JTI for direct revocation).
+     */
+    private static TokenClaims resolveAuthorizedClaimsForTarget(String targetSessionId,
+                                                                 TokenClaims bearerClaims,
+                                                                 TokenClaims refreshClaims) {
+        if (bearerClaims != null && targetSessionId.equals(bearerClaims.sessionId())) {
+            return bearerClaims;
+        }
+        if (refreshClaims != null && targetSessionId.equals(refreshClaims.sessionId())) {
+            return refreshClaims;
+        }
+        return null;
+    }
+
+    /**
+     * Resolves which claims are authoritative for logout when no explicit
+     * target session is specified (backward-compatible path).
+     * <p>Bearer takes priority — it represents the session the user is
+     * actively logged into. The refresh cookie may reference a newer
+     * session (e.g. after a login in another tab).
+     */
+    private static TokenClaims resolveLogoutClaims(TokenClaims bearerClaims,
+                                                    TokenClaims refreshClaims) {
+        if (bearerClaims != null) return bearerClaims;
+        return refreshClaims;
+    }
+
+    /**
+     * Validates the refresh token cookie without throwing. Returns null
+     * when the cookie is absent, blank, expired, malformed, or not a
+     * refresh token.
+     */
+    private TokenClaims safeValidateRefreshCookie(HttpServletRequest request) {
+        String refreshToken = authCookieService.getRefreshToken(request);
+        if (refreshToken == null || refreshToken.isBlank()) return null;
+        try {
+            TokenClaims claims = tokenService.validate(refreshToken);
+            if (claims != null && claims.tokenType() == TokenType.REFRESH) {
+                return claims;
+            }
+            return null;
+        } catch (Exception e) {
+            log.debug("Refresh cookie validation failed during logout: {}", e.getMessage());
+            return null;
+        }
     }
 
     private static <T> ResponseEntity<T> unauthorized() {

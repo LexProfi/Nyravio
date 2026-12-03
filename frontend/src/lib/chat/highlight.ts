@@ -15,15 +15,6 @@
 
 export const MIN_QUERY_LENGTH = 2;
 
-function escapeHtml(str: string): string {
-	return str
-		.replace(/&/g, '&amp;')
-		.replace(/</g, '&lt;')
-		.replace(/>/g, '&gt;')
-		.replace(/"/g, '&quot;')
-		.replace(/'/g, '&#39;');
-}
-
 export function escapeRegExp(str: string): string {
 	return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -37,56 +28,39 @@ export function countTextMatches(text: string, query: string): number {
 	return count;
 }
 
-export function stripHtmlTags(html: string): string {
-	return html.replace(/<[^>]*>/g, '');
-}
-
-const ENTITY_RE = /&(?:[a-zA-Z]+|#\d+|#x[\da-fA-F]+);/g;
-
-function findEntityRanges(text: string): Array<[number, number]> {
-	const ranges: Array<[number, number]> = [];
-	let m;
-	ENTITY_RE.lastIndex = 0;
-	while ((m = ENTITY_RE.exec(text)) !== null) {
-		ranges.push([m.index, m.index + m[0].length]);
-	}
-	return ranges;
-}
-
-function matchSplitsEntity(start: number, end: number, entities: Array<[number, number]>): boolean {
-	for (const [eStart, eEnd] of entities) {
-		if (start >= eEnd || end <= eStart) continue;
-		if (start <= eStart && end >= eEnd) continue;
-		return true;
-	}
-	return false;
-}
-
-function countFragmentMatches(text: string, escaped: string): number {
-	const re = new RegExp(escaped, 'gi');
-	const entities = findEntityRanges(text);
+/**
+ * Counts query matches in the visible text content of an HTML string.
+ * Uses DOMParser to structurally walk text nodes, ensuring matches are
+ * counted only in visible text — never inside tag attributes or markup.
+ * Consistent with {@link highlightHtmlText} which uses the same approach.
+ */
+export function countHtmlTextMatches(html: string, query: string): number {
+	if (!query || query.length < MIN_QUERY_LENGTH || !html) return 0;
+	const escaped = escapeRegExp(query);
+	const parser = new DOMParser();
+	const doc = parser.parseFromString(html, 'text/html');
+	const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
 	let count = 0;
-	let m;
-	while ((m = re.exec(text)) !== null) {
-		if (!matchSplitsEntity(m.index, m.index + m[0].length, entities)) {
+	let node: Node | null;
+	while ((node = walker.nextNode()) !== null) {
+		const text = node.textContent ?? '';
+		const re = new RegExp(escaped, 'gi');
+		while (re.exec(text) !== null) {
 			count++;
 		}
 	}
 	return count;
 }
 
-export function countHtmlTextMatches(html: string, query: string): number {
-	if (!query || query.length < MIN_QUERY_LENGTH || !html) return 0;
-	const escaped = escapeRegExp(query);
-	const parts = html.split(/(<[^>]*>)/);
-	let count = 0;
-	for (const part of parts) {
-		if (part.startsWith('<')) continue;
-		count += countFragmentMatches(part, escaped);
-	}
-	return count;
-}
-
+/**
+ * Wraps text-node matches in constant `<mark>` / `<mark class="active">` elements.
+ * Uses DOMParser + TreeWalker for structural text node processing — only actual
+ * text nodes are examined, never tag attributes or markup. The injected `<mark>`
+ * elements contain no user-controlled attribute values: the query string only
+ * determines *which* text runs are wrapped, not what markup is emitted.
+ * DOM serialization via `innerHTML` handles all entity encoding automatically.
+ * Safe to call on DOMPurify-sanitized HTML.
+ */
 export function highlightHtmlText(
 	html: string,
 	query: string,
@@ -98,42 +72,57 @@ export function highlightHtmlText(
 	}
 
 	const escaped = escapeRegExp(query);
-	const parts = html.split(/(<[^>]*>)/);
+	const parser = new DOMParser();
+	const doc = parser.parseFromString(html, 'text/html');
 	let matchCount = 0;
 	let currentGlobal = globalStartIndex;
 
-	const result = parts
-		.map((part) => {
-			if (part.startsWith('<')) return part;
+	// Collect text nodes first — modifying the DOM while walking invalidates the walker.
+	const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+	const textNodes: Text[] = [];
+	let node: Node | null;
+	while ((node = walker.nextNode()) !== null) {
+		textNodes.push(node as Text);
+	}
 
-			const entities = findEntityRanges(part);
-			const re = new RegExp(escaped, 'gi');
-			let output = '';
-			let lastIdx = 0;
-			let m;
+	for (const textNode of textNodes) {
+		const text = textNode.textContent ?? '';
+		if (!text) continue;
 
-			while ((m = re.exec(part)) !== null) {
-				if (matchSplitsEntity(m.index, m.index + m[0].length, entities)) {
-					continue;
-				}
-				output += part.slice(lastIdx, m.index);
-				const idx = currentGlobal;
-				currentGlobal++;
-				matchCount++;
-				const cls =
-					idx === activeGlobalIndex
-						? 'chat-search-match chat-search-match-active'
-						: 'chat-search-match';
-				output += `<mark class="${cls}" data-match-global="${idx}">${escapeHtml(m[0])}</mark>`;
-				lastIdx = m.index + m[0].length;
+		const re = new RegExp(escaped, 'gi');
+		const matches: Array<{ start: number; end: number }> = [];
+		let m: RegExpExecArray | null;
+		while ((m = re.exec(text)) !== null) {
+			matches.push({ start: m.index, end: m.index + m[0].length });
+		}
+		if (matches.length === 0) continue;
+
+		const fragment = doc.createDocumentFragment();
+		let lastIdx = 0;
+		for (const match of matches) {
+			if (match.start > lastIdx) {
+				fragment.appendChild(doc.createTextNode(text.slice(lastIdx, match.start)));
 			}
+			const mark = doc.createElement('mark');
+			const idx = currentGlobal;
+			currentGlobal++;
+			matchCount++;
+			mark.className =
+				idx === activeGlobalIndex
+					? 'chat-search-match chat-search-match-active'
+					: 'chat-search-match';
+			mark.setAttribute('data-match-global', String(idx));
+			mark.textContent = text.slice(match.start, match.end);
+			fragment.appendChild(mark);
+			lastIdx = match.end;
+		}
+		if (lastIdx < text.length) {
+			fragment.appendChild(doc.createTextNode(text.slice(lastIdx)));
+		}
+		textNode.replaceWith(fragment);
+	}
 
-			output += part.slice(lastIdx);
-			return output;
-		})
-		.join('');
-
-	return { html: result, matchCount };
+	return { html: doc.body.innerHTML, matchCount };
 }
 
 export interface CodeSegment {

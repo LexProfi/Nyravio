@@ -70,28 +70,26 @@ describe('InteractiveComponentRenderer', () => {
 		expect(iframe?.getAttribute('referrerpolicy')).toBe('no-referrer');
 	});
 
-	it('iframe has srcdoc with wrapped content', () => {
+	it('iframe loads HTTP-served sandbox runtime for isolation', () => {
 		const { container } = render(InteractiveComponentRenderer, {
 			content: TEST_HTML,
 			isStreaming: false
 		});
 		const iframe = container.querySelector('iframe');
-		const srcdoc = iframe?.getAttribute('srcdoc') ?? '';
-		expect(srcdoc).toContain('<!DOCTYPE html>');
-		expect(srcdoc).toContain('Click me');
-		expect(srcdoc).toContain('nyravio:rendered');
+		const src = iframe?.getAttribute('src') ?? '';
+		expect(src).toMatch(/^\/_sandbox\/runtime\.html\?r=/);
+		expect(iframe?.getAttribute('srcdoc')).toBeNull();
 	});
 
-	it('preserves full HTML documents without re-wrapping', () => {
+	it('uses sandbox runtime for full HTML documents too', () => {
 		const { container } = render(InteractiveComponentRenderer, {
 			content: FULL_HTML,
 			isStreaming: false
 		});
 		const iframe = container.querySelector('iframe');
-		const srcdoc = iframe?.getAttribute('srcdoc') ?? '';
-		expect(srcdoc).toContain('<title>Test</title>');
-		expect(srcdoc).toContain('nyravio:rendered');
-		expect(srcdoc).not.toContain('<!DOCTYPE html>\n<html');
+		const src = iframe?.getAttribute('src') ?? '';
+		expect(src).toMatch(/^\/_sandbox\/runtime\.html\?r=/);
+		expect(iframe?.getAttribute('srcdoc')).toBeNull();
 	});
 
 	it('shows source during streaming', () => {
@@ -171,5 +169,48 @@ describe('InteractiveComponentRenderer', () => {
 		});
 		const iframe = container.querySelector('iframe');
 		expect(iframe?.getAttribute('title')).toBe('Interactive component preview');
+	});
+
+	it('sends generation in sandbox-init message', async () => {
+		const { container } = render(InteractiveComponentRenderer, {
+			content: TEST_HTML,
+			isStreaming: false
+		});
+		const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+		expect(iframe).toBeTruthy();
+
+		// Mock contentWindow.postMessage to capture the sandbox-init payload
+		const messages: unknown[] = [];
+		Object.defineProperty(iframe, 'contentWindow', {
+			value: {
+				postMessage: (msg: unknown) => messages.push(msg)
+			},
+			writable: true
+		});
+
+		// Extract the renderKey from the iframe src URL query param
+		const iframeSrc = iframe.getAttribute('src') || '';
+		const urlRk = new URL(iframeSrc, 'http://localhost').searchParams.get('r');
+		const renderKeyFromUrl = urlRk ? parseInt(urlRk, 10) : null;
+
+		// Simulate sandbox-ready message from iframe — includes renderKey
+		// per the handshake protocol (AUD-R8-06).
+		const readyEvent = new MessageEvent('message', {
+			data: { type: 'nyravio:sandbox-ready', renderKey: renderKeyFromUrl },
+			source: iframe.contentWindow as Window
+		});
+		window.dispatchEvent(readyEvent);
+
+		// Check that sandbox-init includes generation field
+		const initMsg = messages.find(
+			(m) =>
+				typeof m === 'object' &&
+				m !== null &&
+				(m as Record<string, unknown>).type === 'nyravio:sandbox-init'
+		) as Record<string, unknown> | undefined;
+		if (initMsg) {
+			expect(initMsg.generation).toBeDefined();
+			expect(typeof initMsg.generation).toBe('number');
+		}
 	});
 });

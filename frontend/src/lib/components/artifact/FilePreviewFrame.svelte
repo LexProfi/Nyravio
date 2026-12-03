@@ -13,9 +13,9 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import type { ArtifactFile } from '#lib/artifact/types.ts';
-	import { resolveFileReferences } from '#lib/artifact/file-tree-utils.ts';
+	import { SANDBOX_RUNTIME_URL, wrapFragmentHtml } from '#lib/artifact/sandbox-html.ts';
 
 	let {
 		entryFile,
@@ -31,66 +31,95 @@
 	let previewFrame: HTMLIFrameElement | undefined = $state();
 	let iframeCrashed = $state(false);
 	let crashTimer: ReturnType<typeof setTimeout> | null = null;
+	let renderKey = $state(0);
+	let sandboxReady = $state(false);
+	let initSent = $state(false);
 
-	const sandboxDoc = $derived.by(() => {
+	// Build the HTML for the sandbox. For fragments, wrap in a document.
+	// For full HTML, pass as-is — the sandbox runtime handles theme/render.
+	// File references are resolved inside the sandbox (R4-11 resource isolation).
+	const sandboxHtml = $derived.by(() => {
 		const theme = dark ? 'dark' : 'light';
 		const bgColor = dark ? '#1a1a2e' : '#ffffff';
 		const textColor = dark ? '#e0e0e0' : '#1a1a2e';
+		const isFullHtml = /^\s*<!doctype\s|^\s*<html[\s>]/i.test(entryFile.content);
 
-		// Resolve the entry directory for relative path resolution
+		if (isFullHtml) {
+			return entryFile.content;
+		}
+		return wrapFragmentHtml(entryFile.content, theme, bgColor, textColor);
+	});
+
+	// Build files map for the sandbox runtime to resolve references.
+	// Each file is indexed under its canonical project-relative key (no
+	// leading slash) and with a /-prefixed variant for absolute paths in
+	// HTML src/href attributes. Entry-dir-relative resolution (e.g.,
+	// src="styles.css" in an entry at src/index.html) is handled by the
+	// sandbox runtime's resolveLocal() via normalizePath(entryDir, path).
+	const filesMap = $derived.by(() => {
+		const map: Record<string, string> = {};
+		for (const f of files) {
+			const clean = f.path.replace(/^\/+/, '');
+			map[clean] = f.content;
+			map['/' + clean] = f.content;
+		}
+		return map;
+	});
+
+	// When any file content or path changes, reload the sandbox — not just
+	// the entry file, since CSS/JS dependencies are resolved inside the
+	// sandbox. Tracking both path and content ensures rename, add, remove
+	// and content edits all trigger a fresh render cycle.
+	$effect(() => {
+		void entryFile.path;
+		for (const f of files) {
+			void f.path;
+			void f.content;
+		}
+		renderKey = untrack(() => renderKey) + 1;
+		sandboxReady = false;
+		initSent = false;
+		iframeLoaded = false;
+		iframeCrashed = false;
+	});
+
+	const sandboxUrl = $derived(`${SANDBOX_RUNTIME_URL}?r=${renderKey}`);
+
+	function sendContentToSandbox() {
+		if (!previewFrame?.contentWindow || !sandboxHtml) return;
+		// Compute entry directory for sandbox-side path resolution
 		const entryPath = entryFile.path.replace(/^\/+/, '');
 		const lastSlash = entryPath.lastIndexOf('/');
 		const entryDir = lastSlash >= 0 ? entryPath.slice(0, lastSlash) : '';
 
-		// Inline all file references
-		let html = resolveFileReferences(entryFile.content, files, entryDir);
-
-		const closeScript = '<' + '/script>';
-		const themeScript =
-			`<script>` +
-			`try{window.parent.postMessage({type:'nyravio:rendered'},'*')}catch(e){}` +
-			`window.addEventListener('message',function(e){` +
-			`if(e.data&&e.data.type==='nyravio:theme'){` +
-			`document.documentElement.setAttribute('data-theme',e.data.theme);` +
-			`document.documentElement.style.colorScheme=e.data.theme;` +
-			`var bg=e.data.theme==='dark'?'#1a1a2e':'#ffffff';` +
-			`var fg=e.data.theme==='dark'?'#e0e0e0':'#1a1a2e';` +
-			`document.body.style.background=bg;document.body.style.color=fg;}});` +
-			closeScript;
-
-		const isFullHtml = /^\s*<!doctype\s|^\s*<html[\s>]/i.test(html);
-
-		if (isFullHtml) {
-			// Inject theme script into existing <head>
-			const initScript =
-				`<script>` +
-				`document.documentElement.setAttribute('data-theme','${theme}');` +
-				`document.documentElement.style.colorScheme='${theme}';` +
-				closeScript;
-			html = html.replace(/<head([^>]*)>/i, `<head$1>${initScript}${themeScript}`);
-			return html;
-		}
-
-		// Wrap fragment content in full HTML
-		return (
-			`<!DOCTYPE html>` +
-			`<html data-theme="${theme}" style="color-scheme:${theme}">` +
-			`<head><meta charset="utf-8">` +
-			`<meta name="viewport" content="width=device-width,initial-scale=1">` +
-			`<style>*,*::before,*::after{box-sizing:border-box}` +
-			`html,body{margin:0;padding:0;min-height:100vh;` +
-			`font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;` +
-			`background:${bgColor};color:${textColor}}</style></head><body>` +
-			html +
-			themeScript +
-			`</body></html>`
+		previewFrame.contentWindow.postMessage(
+			{
+				type: 'nyravio:sandbox-init',
+				html: sandboxHtml,
+				theme: dark ? 'dark' : 'light',
+				files: filesMap,
+				entryDir,
+				generation: renderKey
+			},
+			'*'
 		);
-	});
+	}
 
 	function handleMessage(e: MessageEvent) {
 		if (!previewFrame || e.source !== previewFrame.contentWindow) return;
 		if (!e.data || typeof e.data !== 'object') return;
-		if (e.data.type === 'nyravio:rendered') {
+		if (e.data.type === 'nyravio:sandbox-ready') {
+			if (initSent) return; // Already sent init for this renderKey
+			// Reject stale or incomplete ready messages — renderKey is mandatory.
+			// The sandbox includes the URL's ?r= param so the parent can
+			// distinguish which document sent the message. A missing/null
+			// renderKey fails strict equality and is rejected.
+			if (e.data.renderKey !== renderKey) return;
+			sandboxReady = true;
+			initSent = true;
+			sendContentToSandbox();
+		} else if (e.data.type === 'nyravio:rendered') {
+			if (e.data.generation !== renderKey) return;
 			iframeLoaded = true;
 			iframeCrashed = false;
 		}
@@ -119,18 +148,13 @@
 		};
 	});
 
-	// Reset state when entry file changes
+	// Theme sync via postMessage — the sandbox runtime handles theme
+	// updates without requiring a full reload. Generation is included
+	// so the runtime rejects stale theme messages from previous instances.
 	$effect(() => {
-		void entryFile.path;
-		iframeLoaded = false;
-		iframeCrashed = false;
-	});
-
-	// Theme sync via postMessage
-	$effect(() => {
-		if (previewFrame?.contentWindow) {
+		if (sandboxReady && previewFrame?.contentWindow) {
 			previewFrame.contentWindow.postMessage(
-				{ type: 'nyravio:theme', theme: dark ? 'dark' : 'light' },
+				{ type: 'nyravio:theme', theme: dark ? 'dark' : 'light', generation: renderKey },
 				'*'
 			);
 		}
@@ -170,15 +194,17 @@
 			<p class="crash-text">Preview failed to load. Try switching back to code view.</p>
 		</div>
 	{:else}
-		<iframe
-			bind:this={previewFrame}
-			class="preview-iframe"
-			srcdoc={sandboxDoc}
-			sandbox="allow-scripts"
-			referrerpolicy="no-referrer"
-			title="Web project preview"
-			style:visibility={iframeLoaded ? 'visible' : 'hidden'}
-		></iframe>
+		{#if sandboxUrl}
+			<iframe
+				bind:this={previewFrame}
+				class="preview-iframe"
+				src={sandboxUrl}
+				sandbox="allow-scripts"
+				referrerpolicy="no-referrer"
+				title="Web project preview"
+				style:visibility={iframeLoaded ? 'visible' : 'hidden'}
+			></iframe>
+		{/if}
 	{/if}
 </div>
 

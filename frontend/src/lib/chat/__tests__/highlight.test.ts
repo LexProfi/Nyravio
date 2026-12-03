@@ -18,7 +18,6 @@ import {
 	escapeRegExp,
 	countTextMatches,
 	countHtmlTextMatches,
-	stripHtmlTags,
 	highlightHtmlText,
 	highlightCode,
 	MIN_QUERY_LENGTH
@@ -75,20 +74,6 @@ describe('countTextMatches', () => {
 
 	it('returns 0 when no matches', () => {
 		expect(countTextMatches('hello world', 'xyz')).toBe(0);
-	});
-});
-
-describe('stripHtmlTags', () => {
-	it('strips HTML tags', () => {
-		expect(stripHtmlTags('<p>hello <strong>world</strong></p>')).toBe('hello world');
-	});
-
-	it('returns plain text unchanged', () => {
-		expect(stripHtmlTags('hello world')).toBe('hello world');
-	});
-
-	it('handles self-closing tags', () => {
-		expect(stripHtmlTags('hello<br/>world')).toBe('helloworld');
 	});
 });
 
@@ -158,21 +143,27 @@ describe('highlightHtmlText', () => {
 	});
 
 	it('HTML-escapes match text to prevent XSS', () => {
+		// DOMParser decodes &lt; to <, so we search for the decoded text.
+		// DOM serialization re-encodes it safely in the output.
 		const input = '<p>&lt;img onerror=alert(1)&gt; test</p>';
-		const { html } = highlightHtmlText(input, '&lt;img', 0, -1);
-		expect(html).toContain('>&amp;lt;img</mark>');
-		expect(html).not.toContain('<img');
+		const { html } = highlightHtmlText(input, '<img', 0, -1);
+		expect(html).toContain('&lt;img</mark>');
+		expect(html).not.toContain('<img onerror');
 	});
 
-	it('skips matches that split HTML entities', () => {
+	it('does not match entity source text in decoded content', () => {
+		// DOMParser decodes &amp; to &. Searching for literal "am" finds
+		// no match because the decoded text is "hello & world".
 		const { html, matchCount } = highlightHtmlText('<p>hello &amp; world</p>', 'am', 0, -1);
 		expect(matchCount).toBe(0);
 		expect(html).toContain('&amp;');
 		expect(html).not.toContain('<mark');
 	});
 
-	it('allows matches that fully contain an entity', () => {
-		const { html, matchCount } = highlightHtmlText('<p>hello &amp; world</p>', '&amp;', 0, -1);
+	it('matches decoded entity characters', () => {
+		// With DOM-based processing, search operates on decoded visible text.
+		// &amp; decodes to &, so searching for "& w" finds it.
+		const { html, matchCount } = highlightHtmlText('<p>hello &amp; world</p>', '& w', 0, -1);
 		expect(matchCount).toBe(1);
 		expect(html).toContain('<mark');
 	});
@@ -204,12 +195,14 @@ describe('countHtmlTextMatches', () => {
 		expect(countHtmlTextMatches('<p>hel<strong>lo</strong></p>', 'hello')).toBe(0);
 	});
 
-	it('skips matches that split HTML entities', () => {
+	it('does not match entity source text in decoded content', () => {
+		// &amp; decodes to &, so "am" does not appear in visible text
 		expect(countHtmlTextMatches('<p>test &amp; foo</p>', 'am')).toBe(0);
 	});
 
-	it('counts matches that fully contain entities', () => {
-		expect(countHtmlTextMatches('<p>test &amp; foo</p>', '&amp;')).toBe(1);
+	it('matches decoded entity characters', () => {
+		// &amp; decodes to &, so searching for "& f" finds it
+		expect(countHtmlTextMatches('<p>test &amp; foo</p>', '& f')).toBe(1);
 	});
 
 	it('matches text across multiple tag segments', () => {
@@ -293,5 +286,49 @@ describe('highlightCode', () => {
 		expect(matchCount).toBe(1);
 		expect(segments).toHaveLength(1);
 		expect(segments[0].isMatch).toBe(true);
+	});
+});
+
+describe('XSS safety', () => {
+	/** Parse HTML fragment into a DOM document for structural assertions. */
+	function parseHtml(html: string): Document {
+		return new DOMParser().parseFromString(html, 'text/html');
+	}
+
+	it('malicious query string does not break out of mark attributes', () => {
+		// The malicious string must actually appear in the text AND be used as the query
+		// to verify that query content never enters attribute values.
+		const malicious = '" onmouseover="alert(1)';
+		const html = `<p>prefix ${malicious} suffix</p>`;
+		const { html: result, matchCount } = highlightHtmlText(html, malicious, 0, -1);
+		expect(matchCount).toBe(1);
+		const doc = parseHtml(result);
+		expect(doc.querySelector('mark')).not.toBeNull();
+		// No event handler attribute should appear on any mark element.
+		const marks = doc.querySelectorAll('mark');
+		for (const mark of marks) {
+			expect(mark.getAttribute('onmouseover')).toBeNull();
+		}
+	});
+
+	it('query string only selects text runs, never enters markup', () => {
+		const html = '<p>test &amp; value</p>';
+		const { html: result } = highlightHtmlText(html, 'test', 0, 0);
+		const doc = parseHtml(result);
+		const mark = doc.querySelector('mark');
+		expect(mark).not.toBeNull();
+		expect(mark!.textContent).toBe('test');
+		expect(result).not.toContain('class="test"');
+	});
+
+	it('script-like text in content is safely serialized', () => {
+		const html = '<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>';
+		const { html: result } = highlightHtmlText(html, 'alert', 0, -1);
+		const doc = parseHtml(result);
+		expect(doc.querySelector('mark')).not.toBeNull();
+		// DOM-based assertion: no script elements should exist in the parsed output.
+		expect(doc.querySelector('script')).toBeNull();
+		// The highlight text is preserved.
+		expect(doc.querySelector('mark')!.textContent).toContain('alert');
 	});
 });

@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.federation;
 
 import ai.evacortex.nyravio.error.TenantResolutionException;
+import ai.evacortex.nyravio.identity.AuthCookieService;
 import ai.evacortex.nyravio.identity.LoginResponse;
 import ai.evacortex.nyravio.tenant.TenantProperties;
 import ai.evacortex.nyravio.tenant.TenantRepository;
@@ -37,13 +38,16 @@ import org.springframework.web.bind.annotation.RestController;
 public class SamlController {
 
     private final SamlService samlService;
+    private final AuthCookieService authCookieService;
     private final TenantProperties tenantProperties;
     private final TenantRepository tenantRepository;
 
     public SamlController(SamlService samlService,
+                          AuthCookieService authCookieService,
                           TenantProperties tenantProperties,
                           TenantRepository tenantRepository) {
         this.samlService = samlService;
+        this.authCookieService = authCookieService;
         this.tenantProperties = tenantProperties;
         this.tenantRepository = tenantRepository;
     }
@@ -70,10 +74,12 @@ public class SamlController {
     @PostMapping("/exchange")
     public ResponseEntity<LoginResponse> exchange(
             @Valid @RequestBody SsoExchangeRequest request,
-            HttpServletRequest httpRequest) {
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
         LoginResponse loginResponse = samlService.exchange(
                 request.exchangeId(), httpRequest.getRemoteAddr());
-        return ResponseEntity.ok(loginResponse);
+        authCookieService.setRefreshTokenCookie(httpResponse, loginResponse.refreshToken());
+        return ResponseEntity.ok(loginResponse.withoutSecrets());
     }
 
     private String resolveTenant(String tenantParam) {

@@ -20,6 +20,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -92,7 +93,8 @@ class AccessTokenRevocationOnRefreshTest {
 
         JsonNode loginBody = objectMapper.readTree(loginResult.getResponse().getContentAsString());
         String accessTokenA1 = loginBody.get("accessToken").stringValue();
-        String refreshTokenR1 = loginBody.get("refreshToken").stringValue();
+        Cookie rtCookieR1 = loginResult.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookieR1).isNotNull();
 
         // Step 2: Verify A1 works before refresh
         mockMvc.perform(get("/api/threads")
@@ -101,8 +103,7 @@ class AccessTokenRevocationOnRefreshTest {
 
         // Step 3: Refresh — rotates to A2/R2, should revoke both R1 and A1
         MvcResult refreshResult = mockMvc.perform(post("/api/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"refreshToken\":\"" + refreshTokenR1 + "\"}"))
+                        .cookie(rtCookieR1))
                 .andExpect(status().isOk())
                 .andReturn();
 
@@ -135,23 +136,23 @@ class AccessTokenRevocationOnRefreshTest {
 
         JsonNode body = objectMapper.readTree(loginResult.getResponse().getContentAsString());
         String accessA1 = body.get("accessToken").stringValue();
-        String refreshR1 = body.get("refreshToken").stringValue();
+        Cookie rtCookieR1 = loginResult.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookieR1).isNotNull();
 
         // First refresh: R1 → R2, A1 should be revoked
         MvcResult refresh1 = mockMvc.perform(post("/api/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"refreshToken\":\"" + refreshR1 + "\"}"))
+                        .cookie(rtCookieR1))
                 .andExpect(status().isOk())
                 .andReturn();
 
         body = objectMapper.readTree(refresh1.getResponse().getContentAsString());
         String accessA2 = body.get("accessToken").stringValue();
-        String refreshR2 = body.get("refreshToken").stringValue();
+        Cookie rtCookieR2 = refresh1.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookieR2).isNotNull();
 
         // Second refresh: R2 → R3, A2 should be revoked
         MvcResult refresh2 = mockMvc.perform(post("/api/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"refreshToken\":\"" + refreshR2 + "\"}"))
+                        .cookie(rtCookieR2))
                 .andExpect(status().isOk())
                 .andReturn();
 
@@ -183,15 +184,14 @@ class AccessTokenRevocationOnRefreshTest {
                 .andExpect(status().isOk())
                 .andReturn();
 
-        JsonNode body = objectMapper.readTree(loginResult.getResponse().getContentAsString());
-        String refreshToken = body.get("refreshToken").stringValue();
+        Cookie rtCookie = loginResult.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
 
         long revocationsBefore = revocationRepository.count();
 
         // Refresh
         mockMvc.perform(post("/api/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"refreshToken\":\"" + refreshToken + "\"}"))
+                        .cookie(rtCookie))
                 .andExpect(status().isOk());
 
         long revocationsAfter = revocationRepository.count();

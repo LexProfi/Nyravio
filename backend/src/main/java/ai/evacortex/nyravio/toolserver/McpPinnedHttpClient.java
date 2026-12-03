@@ -35,8 +35,11 @@ import org.apache.hc.client5.http.impl.classic.HttpClients;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
 import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.Header;
-import org.apache.hc.core5.http.io.entity.StringEntity;
+import org.apache.hc.core5.http.io.entity.EntityTemplate;
 import org.apache.hc.core5.http.ContentType;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.apache.hc.core5.http.io.SocketConfig;
 import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.core5.util.Timeout;
@@ -120,7 +123,42 @@ final class McpPinnedHttpClient implements AutoCloseable {
                 .build();
     }
 
-    HttpResponse<InputStream> send(HttpRequest request, String json,
+    /**
+     * Send with a pre-validated JSON body. Serializes the JsonNode using
+     * the caller's configured ObjectMapper, maintaining configuration
+     * consistency. Used by MCP JSON-RPC transport.
+     */
+    HttpResponse<InputStream> send(HttpRequest request, JsonNode jsonBody,
+                                   ObjectMapper mapper, Duration timeout,
+                                   ExecutionControl control)
+            throws IOException {
+        String serialized;
+        try {
+            serialized = mapper.writeValueAsString(jsonBody);
+        } catch (JacksonException e) {
+            throw new IOException("Failed to serialize MCP JSON-RPC body", e);
+        }
+        return send(request, serialized, ContentType.APPLICATION_JSON, timeout, control);
+    }
+
+    /**
+     * Send with a pre-serialized JSON body. Convenience method for callers
+     * that have already serialized their payload (single-pass serialization,
+     * AUD-R16-01). Content-Type is always application/json.
+     */
+    HttpResponse<InputStream> sendJson(HttpRequest request, String serializedJson,
+                                       Duration timeout, ExecutionControl control)
+            throws IOException {
+        return send(request, serializedJson, ContentType.APPLICATION_JSON, timeout, control);
+    }
+
+    /**
+     * Send with a raw string body and explicit Content-Type. The content
+     * type is determined by the trusted internal caller, not by arbitrary
+     * request headers. Used by MCP OAuth (form-urlencoded) and GET requests.
+     */
+    HttpResponse<InputStream> send(HttpRequest request, String body,
+                                   ContentType contentType,
                                    Duration timeout, ExecutionControl control)
             throws IOException {
         if (!expectedHost.equalsIgnoreCase(request.uri().getHost())) {
@@ -131,17 +169,30 @@ final class McpPinnedHttpClient implements AutoCloseable {
             post = new HttpGet(request.uri());
         } else if ("POST".equalsIgnoreCase(request.method())) {
             HttpPost httpPost = new HttpPost(request.uri());
-            ContentType contentType = ContentType.parse(
-                    request.headers().firstValue("Content-Type")
-                            .orElse("application/json"));
-            httpPost.setEntity(new StringEntity(json, contentType));
+            // Content-Type is determined by the caller's explicit parameter:
+            // JSON-RPC → APPLICATION_JSON, OAuth → APPLICATION_FORM_URLENCODED.
+            // EntityTemplate with IOCallback writes the body through a stream
+            // callback. This outgoing HTTP client entity is not an XSS sink —
+            // it feeds an upstream MCP server, not a browser.
+            if (contentType == null) {
+                throw new IOException("POST requests require an explicit Content-Type");
+            }
+            byte[] payload = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            httpPost.setEntity(new EntityTemplate(
+                    payload.length, contentType,
+                    out -> out.write(payload)));
             post = httpPost;
         } else {
             throw new IOException("Unsupported outbound MCP method");
         }
         request.headers().map().forEach((name, values) -> {
+            // Content-Length and Host are managed by the HTTP client.
+            // Content-Type is explicitly set via the contentType parameter —
+            // propagating the inbound value would let a caller override
+            // the trusted transport encoding.
             if (!name.equalsIgnoreCase("Content-Length")
-                    && !name.equalsIgnoreCase("Host")) {
+                    && !name.equalsIgnoreCase("Host")
+                    && !name.equalsIgnoreCase("Content-Type")) {
                 for (String value : values) {
                     post.addHeader(name, value);
                 }
@@ -178,7 +229,7 @@ final class McpPinnedHttpClient implements AutoCloseable {
             InputStream raw = response.getEntity() != null
                     ? response.getEntity().getContent()
                     : new ByteArrayInputStream(new byte[0]);
-            InputStream body = new FilterInputStream(raw) {
+            InputStream responseBody = new FilterInputStream(raw) {
                 private final AtomicBoolean closed = new AtomicBoolean();
                 @Override
                 public void close() throws IOException {
@@ -195,14 +246,14 @@ final class McpPinnedHttpClient implements AutoCloseable {
             if (control != null) {
                 control.onCancel(() -> {
                     try {
-                        body.close();
+                        responseBody.close();
                     } catch (IOException ignored) {
                         // Transport shutdown is best effort.
                     }
                 });
             }
             return new Response(request, status,
-                    HttpHeaders.of(headerMap, (name, value) -> true), body);
+                    HttpHeaders.of(headerMap, (name, value) -> true), responseBody);
         } catch (Exception e) {
             try {
                 response.close();

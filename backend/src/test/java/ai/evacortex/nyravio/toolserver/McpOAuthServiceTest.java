@@ -76,6 +76,15 @@ class McpOAuthServiceTest {
                         + "\"token_endpoint\":\"" + origin + "/token\"}"));
         server.createContext("/token", exchange -> {
             onTokenExchange.get().run();
+            // RFC 6749 §4.1.3: token endpoint MUST accept
+            // application/x-www-form-urlencoded. Reject any other Content-Type
+            // to verify the transport sends the correct encoding.
+            String ct = exchange.getRequestHeaders().getFirst("Content-Type");
+            if (ct == null || !ct.contains("application/x-www-form-urlencoded")) {
+                respond(exchange, 415,
+                        "{\"error\":\"unsupported_media_type\"}");
+                return;
+            }
             tokenRequest.set(new String(exchange.getRequestBody().readAllBytes(),
                     StandardCharsets.UTF_8));
             respond(exchange, 200, "{\"access_token\":\"access-123\","

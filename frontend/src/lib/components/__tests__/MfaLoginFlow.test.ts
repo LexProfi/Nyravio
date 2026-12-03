@@ -77,7 +77,6 @@ const MFA_CHALLENGE: MfaChallengeResponse = {
 
 const LOGIN_SUCCESS: LoginResponse = {
 	accessToken: 'access-123',
-	refreshToken: 'refresh-123',
 	expiresIn: 3600,
 	userId: 'u1',
 	displayName: 'Test User',

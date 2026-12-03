@@ -15,11 +15,13 @@
 package ai.evacortex.nyravio.federation;
 
 import ai.evacortex.nyravio.error.TenantResolutionException;
+import ai.evacortex.nyravio.identity.AuthCookieService;
 import ai.evacortex.nyravio.identity.LoginResponse;
 import ai.evacortex.nyravio.tenant.TenantProperties;
 import ai.evacortex.nyravio.tenant.TenantRepository;
 import ai.evacortex.nyravio.tenant.TenantStatus;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,13 +37,16 @@ import org.springframework.web.bind.annotation.RestController;
 public class OidcController {
 
     private final OidcService oidcService;
+    private final AuthCookieService authCookieService;
     private final TenantProperties tenantProperties;
     private final TenantRepository tenantRepository;
 
     public OidcController(OidcService oidcService,
+                          AuthCookieService authCookieService,
                           TenantProperties tenantProperties,
                           TenantRepository tenantRepository) {
         this.oidcService = oidcService;
+        this.authCookieService = authCookieService;
         this.tenantProperties = tenantProperties;
         this.tenantRepository = tenantRepository;
     }
@@ -59,10 +64,12 @@ public class OidcController {
     @PostMapping("/callback")
     public ResponseEntity<LoginResponse> callback(
             @Valid @RequestBody OidcCallbackRequest request,
-            HttpServletRequest httpRequest) {
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
         LoginResponse response = oidcService.callback(
                 request.code(), request.state(), httpRequest.getRemoteAddr());
-        return ResponseEntity.ok(response);
+        authCookieService.setRefreshTokenCookie(httpResponse, response.refreshToken());
+        return ResponseEntity.ok(response.withoutSecrets());
     }
 
     private String resolveTenant(String tenantParam) {

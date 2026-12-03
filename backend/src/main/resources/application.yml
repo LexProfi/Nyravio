@@ -27,6 +27,12 @@ spring:
 server:
   port: 8080
   shutdown: graceful
+  # Enable when behind a trusted reverse proxy that terminates TLS and sets
+  # X-Forwarded-Proto / X-Forwarded-Host / X-Forwarded-Port / X-Forwarded-For.
+  # Required for Origin validation (CSRF) to work correctly when the proxy
+  # forwards as HTTP internally.  Tomcat's native strategy restricts trusted
+  # proxies to private IP ranges by default (10.*, 172.16-31.*, 192.168.*).
+  # forward-headers-strategy: native
 
 management:
   endpoints:
@@ -129,6 +135,7 @@ nyravio:
     max-lockout-minutes: 60
     pending-mfa-token-seconds: 300
     trusted-device-ttl-days: 30
+    secure-cookies: true
     password-history-size: 5
     password-reset-rate-limit-per-hour: 3
     max-sessions-per-user: -1

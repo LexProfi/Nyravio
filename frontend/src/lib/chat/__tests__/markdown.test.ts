@@ -491,4 +491,316 @@ describe('math rendering', () => {
 			expect(html).toContain('mc');
 		});
 	});
+
+	describe('strikethrough', () => {
+		it('renders ~~text~~ as <del>', () => {
+			const { html } = renderMarkdown('This is ~~deleted~~ text');
+			expect(html).toContain('<del>deleted</del>');
+		});
+
+		it('handles strikethrough with bold', () => {
+			const { html } = renderMarkdown('~~**bold deleted**~~');
+			expect(html).toContain('<del>');
+			expect(html).toContain('<strong>');
+		});
+	});
+});
+
+describe('inline token safety (R3-09)', () => {
+	it('formatting does not corrupt URLs in links', () => {
+		// Mandatory regression case from R3-09: multiple links in sequence.
+		// Note: backtick in a link label creates a code span that takes priority
+		// over the link regex, preventing link recognition — this is expected.
+		const { html } = renderMarkdown('[A](https://a.example) [B](https://b.example) **bold** text');
+		expect(html).toContain('href="https://a.example"');
+		expect(html).toContain('href="https://b.example"');
+		expect(html).toContain('>A</a>');
+		expect(html).toContain('>B</a>');
+		// Bold formatting must not corrupt link URLs
+		expect(html).toContain('<strong>bold</strong>');
+		expect(html).not.toMatch(/href="[^"]*<strong>/);
+	});
+
+	it('bold spans across link tokens (R4-10)', () => {
+		const { html } = renderMarkdown('**before [link](https://url.example) after**');
+		// Bold wraps around the link — <a> is nested inside <strong>
+		expect(html).toContain('href="https://url.example"');
+		expect(html).toContain('<strong>');
+		expect(html).toMatch(/<strong>before /);
+		expect(html).toMatch(/ after<\/strong>/);
+		// URL must not contain formatting tags
+		expect(html).not.toMatch(/href="[^"]*<strong>/);
+	});
+
+	it('formatting in code spans is not processed', () => {
+		const { html } = renderMarkdown('text `**not bold**` more');
+		expect(html).toContain('<code>**not bold**</code>');
+		expect(html).not.toMatch(/<code>.*<strong>/);
+	});
+
+	it('code span inside link label takes priority', () => {
+		// Code spans have higher priority than links — a backtick inside a
+		// link label creates a code span that prevents link recognition.
+		const { html } = renderMarkdown('[see `fn()`](https://doc.example)');
+		expect(html).toContain('<code>fn()</code>');
+	});
+
+	it('emphasis and links together preserve URL integrity', () => {
+		const { html } = renderMarkdown('*italic* then [link](https://x.example/path?a=1&b=2)');
+		expect(html).toContain('<em>italic</em>');
+		expect(html).toContain('href="https://x.example/path?a=1&amp;b=2"');
+	});
+
+	it('citation markers do not appear inside code spans', () => {
+		const { html } = renderMarkdown('See `array[1]` for details [2]');
+		// [1] inside code should NOT become a citation
+		expect(html).toContain('<code>array[1]</code>');
+		// [2] outside code SHOULD become a citation
+		expect(html).toContain('data-citation="2"');
+	});
+
+	it('entities in text segments are not corrupted', () => {
+		const { html } = renderMarkdown('A & B **bold** C');
+		expect(html).toContain('A &amp; B');
+		expect(html).toContain('<strong>bold</strong>');
+	});
+
+	it('italic spans across link tokens (R4-10)', () => {
+		const { html } = renderMarkdown('*italic [link](https://x.example) text*');
+		expect(html).toContain('<em>italic ');
+		expect(html).toContain('href="https://x.example"');
+		expect(html).toMatch(/ text<\/em>/);
+	});
+
+	it('strikethrough spans across link tokens (R4-10)', () => {
+		const { html } = renderMarkdown('~~deleted [link](https://x.example) text~~');
+		expect(html).toContain('<del>deleted ');
+		expect(html).toContain('href="https://x.example"');
+		expect(html).toMatch(/ text<\/del>/);
+	});
+
+	it('bold-italic spans across link tokens (R4-10)', () => {
+		const { html } = renderMarkdown('***bold-italic [link](https://x.example) text***');
+		expect(html).toContain('<strong><em>bold-italic ');
+		expect(html).toContain('href="https://x.example"');
+		expect(html).toMatch(/ text<\/em><\/strong>/);
+	});
+});
+
+describe('escaped delimiters (AUD-R6-11)', () => {
+	it('backslash-escaped asterisks are literal', () => {
+		const { html } = renderMarkdown('\\*not italic\\*');
+		expect(html).not.toContain('<em>');
+		expect(html).toContain('*not italic*');
+	});
+
+	it('backslash-escaped double asterisks are literal', () => {
+		const { html } = renderMarkdown('\\**not bold\\**');
+		expect(html).not.toContain('<strong>');
+		expect(html).toContain('**not bold**');
+	});
+
+	it('backslash-escaped strikethrough is literal', () => {
+		const { html } = renderMarkdown('\\~~not deleted\\~~');
+		expect(html).not.toContain('<del>');
+		expect(html).toContain('~~not deleted~~');
+	});
+
+	it('double backslash + asterisk = literal backslash + italic', () => {
+		const { html } = renderMarkdown('\\\\*italic*');
+		expect(html).toContain('\\');
+		expect(html).toContain('<em>italic</em>');
+	});
+
+	it('escaped dollar sign is literal', () => {
+		const { html } = renderMarkdown('Price is \\$100');
+		expect(html).toContain('$100');
+		expect(html).not.toContain('katex');
+	});
+
+	it('escaped math delimiters are literal', () => {
+		const { html } = renderMarkdown('\\$x^2\\$ is not math');
+		expect(html).not.toContain('katex');
+		expect(html).toContain('$x^2$');
+	});
+
+	it('double backslash before math delimiter = literal backslash + math', async () => {
+		await ensureKatexLoaded();
+		const { html } = renderMarkdown('\\\\$x^2$');
+		expect(html).toContain('\\');
+		expect(html).toContain('katex');
+	});
+
+	it('escaped dollar does not consume subsequent valid math token (AUD-R8-10)', async () => {
+		await ensureKatexLoaded();
+		const { html } = renderMarkdown('\\$5 and $x$');
+		// \$5 — escaped, rendered as literal $5
+		expect(html).toContain('$5');
+		// $x$ — valid math, must be tokenized (not consumed by the skipped match)
+		expect(html).toContain('katex');
+	});
+
+	it('unescaped formatting after escaped delimiter works', () => {
+		const { html } = renderMarkdown('\\*literal* **bold**');
+		expect(html).toContain('<strong>bold</strong>');
+	});
+});
+
+describe('delimiter matching correctness (AUD-R6-11)', () => {
+	it('bold inside italic', () => {
+		const { html } = renderMarkdown('*italic **bold** end*');
+		expect(html).toContain('<em>');
+		expect(html).toContain('<strong>bold</strong>');
+	});
+
+	it('italic inside bold', () => {
+		const { html } = renderMarkdown('**bold *italic* end**');
+		expect(html).toContain('<strong>');
+		expect(html).toContain('<em>italic</em>');
+	});
+
+	it('no overlapping tags from mismatched lengths', () => {
+		// ***text** — 3 open, 2 close: should NOT produce overlapping tags
+		const { html } = renderMarkdown('***text**');
+		const strongOpens = (html.match(/<strong>/g) || []).length;
+		const strongCloses = (html.match(/<\/strong>/g) || []).length;
+		expect(strongOpens).toBe(strongCloses);
+		const emOpens = (html.match(/<em>/g) || []).length;
+		const emCloses = (html.match(/<\/em>/g) || []).length;
+		expect(emOpens).toBe(emCloses);
+	});
+
+	it('multiple independent formatting runs', () => {
+		const { html } = renderMarkdown('**a** *b* ~~c~~ **d**');
+		expect(html).toContain('<strong>a</strong>');
+		expect(html).toContain('<em>b</em>');
+		expect(html).toContain('<del>c</del>');
+		expect(html).toContain('<strong>d</strong>');
+	});
+});
+
+describe('delimiter matching performance (AUD-R6-11)', () => {
+	it('scales linearly with unmatched openers', () => {
+		// Generate inputs with increasing counts of unmatched * delimiters.
+		// If the algorithm is O(n²), time ratio T(large)/T(small) ≈ (large/small)².
+		// If O(n), ratio ≈ large/small.
+		const small = 1000;
+		const large = 5000;
+		const buildInput = (n: number) => Array.from({ length: n }, (_, i) => `*word${i}`).join(' ');
+
+		const inputSmall = buildInput(small);
+		const inputLarge = buildInput(large);
+
+		// Warmup
+		renderMarkdown(inputSmall);
+		renderMarkdown(inputLarge);
+
+		const t0 = performance.now();
+		renderMarkdown(inputSmall);
+		const tSmall = performance.now() - t0;
+
+		const t1 = performance.now();
+		renderMarkdown(inputLarge);
+		const tLarge = performance.now() - t1;
+
+		// Linear: ratio ≈ 5. Quadratic: ratio ≈ 25. Allow generous margin.
+		// Guard against near-zero timing by requiring tSmall > 0.
+		const ratio = tSmall > 0.01 ? tLarge / tSmall : tLarge;
+		expect(ratio).toBeLessThan(15);
+	});
+
+	it('scales linearly with matched pairs', () => {
+		const small = 500;
+		const large = 2500;
+		const buildInput = (n: number) => Array.from({ length: n }, (_, i) => `*word${i}*`).join(' ');
+
+		const inputSmall = buildInput(small);
+		const inputLarge = buildInput(large);
+
+		// Warmup
+		renderMarkdown(inputSmall);
+		renderMarkdown(inputLarge);
+
+		const t0 = performance.now();
+		renderMarkdown(inputSmall);
+		const tSmall = performance.now() - t0;
+
+		const t1 = performance.now();
+		renderMarkdown(inputLarge);
+		const tLarge = performance.now() - t1;
+
+		const ratio = tSmall > 0.01 ? tLarge / tSmall : tLarge;
+		expect(ratio).toBeLessThan(15);
+	});
+});
+
+describe('delimiter pairing and flanking (R4-10)', () => {
+	it('literal asterisk in arithmetic is not emphasis', () => {
+		const { html } = renderMarkdown('2 * 3');
+		expect(html).not.toContain('<em>');
+		expect(html).toContain('2 * 3');
+	});
+
+	it('unclosed bold delimiter is literal text', () => {
+		const { html } = renderMarkdown('**unfinished');
+		expect(html).not.toContain('<strong>');
+		expect(html).toContain('**unfinished');
+	});
+
+	it('unclosed italic delimiter is literal text', () => {
+		const { html } = renderMarkdown('*unfinished');
+		expect(html).not.toContain('<em>');
+		expect(html).toContain('*unfinished');
+	});
+
+	it('unclosed strikethrough delimiter is literal text', () => {
+		const { html } = renderMarkdown('~~unfinished');
+		expect(html).not.toContain('<del>');
+		expect(html).toContain('~~unfinished');
+	});
+
+	it('math expression protected from formatting tokenizer', async () => {
+		await ensureKatexLoaded();
+		const { html } = renderMarkdown('$a*b$');
+		expect(html).not.toContain('<em>');
+		expect(html).toContain('katex');
+	});
+
+	it('math with multiple asterisks is not split', async () => {
+		await ensureKatexLoaded();
+		const { html } = renderMarkdown('$a**b**c$');
+		expect(html).not.toContain('<strong>');
+		expect(html).toContain('katex');
+	});
+
+	it('mixed closed and unclosed delimiters', () => {
+		const { html } = renderMarkdown('**bold** then **unclosed');
+		expect(html).toContain('<strong>bold</strong>');
+		expect(html).toContain('**unclosed');
+		// Ensure the unclosed ** doesn't create a stray <strong>
+		const strongOpens = (html.match(/<strong>/g) || []).length;
+		const strongCloses = (html.match(/<\/strong>/g) || []).length;
+		expect(strongOpens).toBe(strongCloses);
+	});
+
+	it('asterisk surrounded by spaces is literal', () => {
+		const { html } = renderMarkdown('a * b * c');
+		expect(html).not.toContain('<em>');
+		expect(html).toContain('a * b * c');
+	});
+
+	it('properly paired bold inside italic', () => {
+		const { html } = renderMarkdown('*italic **bold** text*');
+		expect(html).toContain('<em>');
+		expect(html).toContain('<strong>bold</strong>');
+	});
+
+	it('no overlapping tags from ambiguous delimiters', () => {
+		// All strong tags must be properly nested (DOMPurify would fix
+		// overlapping, but we should not produce them in the first place).
+		const { html } = renderMarkdown('**x** y **z**');
+		const strongOpens = (html.match(/<strong>/g) || []).length;
+		const strongCloses = (html.match(/<\/strong>/g) || []).length;
+		expect(strongOpens).toBe(strongCloses);
+	});
 });

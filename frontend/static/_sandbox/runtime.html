@@ -1,0 +1,346 @@
+<!doctype html>
+<html>
+	<head>
+		<meta charset="utf-8" />
+		<title>Sandbox</title>
+	</head>
+	<body>
+		<script>
+			// Nyravio sandbox runtime — receives artifact HTML via postMessage and
+			// renders it within this document's HTTP Content-Security-Policy.
+			//
+			// Security model:
+			// - This document is served with a CSP header that includes the sandbox
+			//   directive (sandbox allow-scripts). Even when opened directly — not
+			//   inside an iframe — the browser enforces an opaque origin with no
+			//   access to cookies, localStorage, sessionStorage, or any real origin.
+			// - The parent iframe element carries sandbox="allow-scripts" (without
+			//   allow-same-origin) as a defense-in-depth layer. The effective
+			//   sandbox flags are the intersection of the CSP sandbox directive
+			//   and the iframe attribute.
+			// - connect-src 'none' blocks fetch, XHR, WebSocket, and EventSource.
+			// - The CSP cannot be relaxed by user content — meta tags can only add
+			//   restrictions, never remove those set by the HTTP header.
+			//
+			// Message protocol:
+			// - sandbox-ready: sent to parent on load; parent replies with sandbox-init.
+			// - sandbox-init: one-time, carries html, theme, files, generation.
+			//   After init, the runtime replaces the document via document.open/write/close.
+			//   The generation ID binds this instance to its renderer.
+			// - rendered: sent to parent after document replacement completes.
+			// - theme: ongoing theme updates from parent; validated against generation.
+			// - copy: clipboard forwarding from user code (intra-sandbox) to parent.
+			//
+			// Lifecycle:
+			// - Each artifact gets a fresh iframe (parent changes src query param).
+			// - Initialization is one-time per document load — replay rejected.
+			// - Stale messages from previous renderer instances rejected via generation.
+			// - pagehide cleans up timers and pending state.
+			//
+			// Limitations:
+			// - Self-navigation: sandbox="allow-scripts" without allow-top-navigation
+			//   prevents top-frame navigation. The sandbox CAN navigate itself
+			//   (location.href), but CSP sandbox persists on the new document only
+			//   if served from the same endpoint with the same CSP header. User code
+			//   navigating to a different URL gets the target's own security policy.
+			// - Network isolation is NOT absolute: connect-src 'none' blocks
+			//   fetch/XHR/WebSocket/EventSource, but subresource loads (img, script,
+			//   link) are governed by their respective CSP directives (data: and
+			//   blob: only — no https: or 'self'). A determined attacker could
+			//   exfiltrate small amounts of data via img src timing, though the
+			//   opaque origin prevents cookie/credential attachment.
+			(function () {
+				'use strict';
+
+				// --- Embedded context gate ---
+				// Runtime is only useful inside an iframe. When opened directly,
+				// the CSP sandbox directive still enforces opaque origin, but we
+				// skip the message protocol to remain fully inert.
+				if (window.parent === window) return;
+
+				// --- Lifecycle state ---
+				var initialized = false;
+				var activeGeneration = null;
+				var parentOrigin = null;
+
+				// --- Multi-file resource resolver ---
+				// Authoritative resolver for multi-file artifacts. Runs inside the
+				// sandbox where connect-src 'none' prevents any network side-effects
+				// from DOMParser (resource isolation). The parent-side file-tree-utils
+				// resolver is used only for tree/entry-point logic, not HTML processing.
+
+				function normalizePath(base, ref) {
+					if (!ref) return null;
+					var parts = (base ? base + '/' + ref : ref).split('/');
+					var resolved = [];
+					for (var i = 0; i < parts.length; i++) {
+						var p = parts[i];
+						if (p === '.' || p === '') continue;
+						if (p === '..') {
+							resolved.pop();
+						} else {
+							resolved.push(p);
+						}
+					}
+					return resolved.join('/');
+				}
+
+				function resolveLocal(path, files, entryDir) {
+					if (!path) return null;
+					if (/^(https?:|data:|blob:)/i.test(path)) return null;
+
+					// Root-relative paths (leading /) bypass entry-dir normalization —
+					// they reference project-root files directly (AUD-R10-07).
+					if (path.charAt(0) === '/') {
+						var absStripped = path.replace(/^\/+/, '');
+						var absVal = files[absStripped];
+						if (absVal !== undefined) return absVal;
+						absVal = files['/' + absStripped];
+						if (absVal !== undefined) return absVal;
+						return null;
+					}
+
+					// Try relative to entry directory first (with ../ normalization)
+					var normalized = normalizePath(entryDir || '', path);
+					if (normalized !== null) {
+						var val = files[normalized];
+						if (val !== undefined) return val;
+						val = files['/' + normalized];
+						if (val !== undefined) return val;
+					}
+
+					// Fallback: strip leading ./ and try root-relative
+					var stripped = path.replace(/^\.\//, '');
+					var rootVal = files[stripped];
+					if (rootVal !== undefined) return rootVal;
+					rootVal = files['/' + stripped];
+					if (rootVal !== undefined) return rootVal;
+
+					return null;
+				}
+
+				function resolveFiles(html, files, entryDir) {
+					if (!files || typeof files !== 'object') return html;
+					var parser = new DOMParser();
+					var doc = parser.parseFromString(html, 'text/html');
+
+					// Inline stylesheets — preserve media and other meaningful attributes
+					var links = doc.querySelectorAll('link[rel="stylesheet"][href]');
+					for (var i = 0; i < links.length; i++) {
+						var href = links[i].getAttribute('href');
+						var css = resolveLocal(href, files, entryDir);
+						if (css === null) continue;
+						var style = doc.createElement('style');
+						// Preserve media attribute for conditional stylesheets
+						var media = links[i].getAttribute('media');
+						if (media) style.setAttribute('media', media);
+						style.textContent = css;
+						links[i].parentNode.replaceChild(style, links[i]);
+					}
+
+					// Inline scripts — preserve type (module, importmap, etc.) and
+					// other meaningful attributes. Strip async/defer which have no
+					// effect on inline scripts per the HTML spec.
+					var scripts = doc.querySelectorAll('script[src]');
+					for (var j = 0; j < scripts.length; j++) {
+						var src = scripts[j].getAttribute('src');
+						var js = resolveLocal(src, files, entryDir);
+						if (js === null) continue;
+						var inline = doc.createElement('script');
+						var attrs = scripts[j].attributes;
+						for (var a = 0; a < attrs.length; a++) {
+							var name = attrs[a].name;
+							if (name === 'src' || name === 'async' || name === 'defer') continue;
+							inline.setAttribute(name, attrs[a].value);
+						}
+						inline.textContent = js;
+						scripts[j].parentNode.replaceChild(inline, scripts[j]);
+					}
+
+					// Inline images as data URIs
+					var imgs = doc.querySelectorAll('img[src]');
+					for (var k = 0; k < imgs.length; k++) {
+						var imgSrc = imgs[k].getAttribute('src');
+						var imgData = resolveLocal(imgSrc, files, entryDir);
+						if (imgData === null) continue;
+						// Skip empty content — leave original src
+						if (!imgData) continue;
+						var mime = guessMime(imgSrc);
+						try {
+							imgs[k].setAttribute(
+								'src',
+								'data:' + mime + ';base64,' + btoa(unescape(encodeURIComponent(imgData)))
+							);
+						} catch (e) {
+							// Binary encoding failed — leave original src
+						}
+					}
+
+					// Serialize preserving doctype via DOM outerHTML
+					var dtMatch = html.match(/<!doctype[^>]*>/i);
+					return (dtMatch ? dtMatch[0] : '') + doc.documentElement.outerHTML;
+				}
+
+				function guessMime(path) {
+					var ext = (path.match(/\.(\w+)$/) || [])[1];
+					if (!ext) return 'application/octet-stream';
+					ext = ext.toLowerCase();
+					var map = {
+						png: 'image/png',
+						jpg: 'image/jpeg',
+						jpeg: 'image/jpeg',
+						gif: 'image/gif',
+						svg: 'image/svg+xml',
+						webp: 'image/webp',
+						ico: 'image/x-icon',
+						bmp: 'image/bmp',
+						avif: 'image/avif'
+					};
+					return map[ext] || 'application/octet-stream';
+				}
+
+				function applyTheme(theme) {
+					if (!document.documentElement) return;
+					document.documentElement.setAttribute('data-theme', theme);
+					document.documentElement.style.colorScheme = theme;
+					if (document.body) {
+						document.body.style.background = theme === 'dark' ? '#1e1e1e' : '#ffffff';
+						document.body.style.color = theme === 'dark' ? '#d4d4d4' : '#1e1e1e';
+					}
+				}
+
+				// AUD-R13-03: Unified strict render key parser. Accepts only
+				// non-negative safe integers in pure decimal notation. Rejects
+				// hex (0x10), exponential (1e3), floats, negatives, whitespace,
+				// trailing junk, empty strings and overflow.
+				function parseStrictRenderKey(val) {
+					if (val === null || val === '') return null;
+					if (!/^\d+$/.test(val)) return null;
+					var n = Number(val);
+					if (n > Number.MAX_SAFE_INTEGER) return null;
+					return n;
+				}
+
+				// --- Message handlers ---
+
+				// Messages from the parent renderer (e.source === window.parent).
+				function handleParentMessage(e) {
+					if (e.source !== window.parent) return;
+					if (!e.data || typeof e.data !== 'object') return;
+
+					// Lock parent origin on first message, reject mismatches.
+					if (parentOrigin === null) {
+						parentOrigin = e.origin;
+					} else if (e.origin !== parentOrigin) {
+						return;
+					}
+
+					var type = e.data.type;
+
+					if (type === 'nyravio:sandbox-init') {
+						// One-time initialization — reject replay or stale handshake.
+						if (initialized) return;
+						if (typeof e.data.generation === 'undefined') return;
+						// Mandatory render key validation (AUD-R11-04). The parent
+						// always includes ?r=<renderKey> in the sandbox URL. If rk
+						// is missing or unparseable, reject all init messages — the
+						// sandbox is in an unexpected state. When present, the render
+						// key must match the generation in the init message to prevent
+						// stale sandbox-init from a previous renderer instance.
+						var expectedGen = parseStrictRenderKey(rk);
+						if (expectedGen === null || e.data.generation !== expectedGen) return;
+
+						initialized = true;
+						activeGeneration = e.data.generation;
+
+						var html = e.data.html || '';
+						var theme = e.data.theme || 'light';
+						var files = e.data.files || null;
+						var entryDir = e.data.entryDir || '';
+
+						if (files) {
+							html = resolveFiles(html, files, entryDir);
+						}
+
+						// Replace the entire document. The HTTP CSP from the original
+						// navigation response persists through document.open/write/close.
+						document.open();
+						document.write(html);
+						document.close();
+
+						// document.open() removes all event listeners previously
+						// registered on window — re-register them so that theme
+						// updates and clipboard forwarding continue to work after
+						// the document replacement.
+						window.addEventListener('message', handleParentMessage);
+						window.addEventListener('message', handleInternalMessage);
+						window.addEventListener('pagehide', function () {
+							initialized = false;
+							activeGeneration = null;
+							parentOrigin = null;
+						});
+
+						// Apply theme after write — synchronous, no visual flash.
+						applyTheme(theme);
+
+						// Signal render completion to parent with generation for validation.
+						window.parent.postMessage(
+							{ type: 'nyravio:rendered', generation: activeGeneration },
+							'*'
+						);
+					} else if (type === 'nyravio:theme') {
+						if (!initialized) return;
+						// Reject stale theme updates from previous renderer instances.
+						if (e.data.generation !== activeGeneration) return;
+						applyTheme(e.data.theme);
+					}
+				}
+
+				// Messages from user code running inside the sandbox (intra-window).
+				// After document.open/write/close, user code may post clipboard
+				// requests. We forward them to the parent for user confirmation.
+				// e.source is window (same window) for intra-sandbox messages.
+				function handleInternalMessage(e) {
+					// Skip parent messages — handled by handleParentMessage
+					if (e.source === window.parent) return;
+					if (!e.data || typeof e.data !== 'object') return;
+
+					if (e.data.type === 'nyravio:copy' && typeof e.data.text === 'string') {
+						// Size-limit to prevent clipboard flooding.
+						var text = e.data.text.slice(0, 1000000);
+						window.parent.postMessage(
+							{ type: 'nyravio:copy', text: text, generation: activeGeneration },
+							'*'
+						);
+					}
+				}
+
+				// Initial listener registration — receives sandbox-init before
+				// document.open(). After document replacement, listeners are
+				// re-registered inside the init handler above.
+				window.addEventListener('message', handleParentMessage);
+				window.addEventListener('message', handleInternalMessage);
+
+				// Cleanup on lifecycle end — clear pending state.
+				window.addEventListener('pagehide', function () {
+					initialized = false;
+					activeGeneration = null;
+					parentOrigin = null;
+				});
+
+				// Signal readiness to parent — parent waits for this before sending
+				// sandbox-init. Only sent when embedded in an iframe (gate above).
+				// Include the URL's render key so the parent can reject stale
+				// ready messages from a previous iframe document that raced with
+				// a renderKey change. The sandbox does not know the generation
+				// yet — that is assigned in sandbox-init.
+				var urlParams = new URLSearchParams(location.search);
+				var rk = urlParams.get('r');
+				window.parent.postMessage(
+					{ type: 'nyravio:sandbox-ready', renderKey: parseStrictRenderKey(rk) },
+					'*'
+				);
+			})();
+		</script>
+	</body>
+</html>

@@ -164,9 +164,12 @@ class McpTransport {
                 String requestId = UUID.randomUUID().toString();
                 ObjectNode body = buildRequestBody(method, params, requestId);
                 try {
-                    HttpRequest req = buildPost(body, timeout);
-                    HttpResponse<InputStream> response = pinnedClient.send(
-                            req, objectMapper.writeValueAsString(body), timeout, control);
+                    // AUD-R16-01: Single-pass serialization — buildPost serializes
+                    // once, sendJson reuses the pre-serialized body.
+                    PreparedPost prepared = buildPost(body, timeout);
+                    HttpResponse<InputStream> response = pinnedClient.sendJson(
+                            prepared.request(), prepared.serializedBody(),
+                            timeout, control);
                     return handleResponse(response, requestId, method, timeout);
                 } catch (Exception failure) {
                     throw failure instanceof RuntimeException re ? re
@@ -176,12 +179,12 @@ class McpTransport {
         }
         try {
             String requestId = UUID.randomUUID().toString();
-            HttpRequest request = buildPost(
+            PreparedPost prepared = buildPost(
                     buildRequestBody(method, params, requestId), timeout);
             AtomicReference<InputStream> activeBody = new AtomicReference<>();
             CompletableFuture<HttpResponse<InputStream>> network =
                     control.startIfActive(() ->
-                            httpClient.sendAsync(request,
+                            httpClient.sendAsync(prepared.request(),
                                     HttpResponse.BodyHandlers.ofInputStream()));
             CompletableFuture<JsonNode> parsed = network.thenApplyAsync(response -> {
                 activeBody.set(response.body());
@@ -330,22 +333,30 @@ class McpTransport {
     private HttpResponse<InputStream> executePost(
             JsonNode body,
             Duration timeout) throws IOException, InterruptedException {
-        HttpRequest request = buildPost(body, timeout);
+        PreparedPost prepared = buildPost(body, timeout);
         if (pinnedClient != null) {
-            return pinnedClient.send(request, objectMapper.writeValueAsString(body),
-                    timeout, null);
+            // AUD-R16-01: Use pre-serialized body — single-pass serialization.
+            return pinnedClient.sendJson(
+                    prepared.request(), prepared.serializedBody(), timeout, null);
         }
-        return httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        return httpClient.send(prepared.request(), HttpResponse.BodyHandlers.ofInputStream());
     }
 
-    private HttpRequest buildPost(JsonNode body, Duration timeout)
+    // AUD-R16-01: Single-pass serialization record. The serialized body is
+    // shared between the HttpRequest body publisher (standard client path)
+    // and the pinned client's sendJson() (pinned path), eliminating the
+    // previous double serialization where buildPost and McpPinnedHttpClient
+    // each called objectMapper.writeValueAsString on the same JsonNode.
+    private record PreparedPost(HttpRequest request, String serializedBody) {}
+
+    private PreparedPost buildPost(JsonNode body, Duration timeout)
             throws IOException {
         // Revalidate resolution for every outgoing request, not only client creation.
         URI destination = McpEndpointPolicy.validate(endpoint, allowPrivateNetworks);
+        String serializedBody = objectMapper.writeValueAsString(body);
         HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(destination)
-                .POST(HttpRequest.BodyPublishers.ofString(
-                        objectMapper.writeValueAsString(body)))
+                .POST(HttpRequest.BodyPublishers.ofString(serializedBody))
                 .header(CONTENT_TYPE, APPLICATION_JSON)
                 .header(ACCEPT, APPLICATION_JSON
                         + ", " + TEXT_EVENT_STREAM)
@@ -385,7 +396,7 @@ class McpTransport {
             applySessionId(builder);
         }
 
-        return builder.build();
+        return new PreparedPost(builder.build(), serializedBody);
     }
 
     private void applyAuth(HttpRequest.Builder builder) {

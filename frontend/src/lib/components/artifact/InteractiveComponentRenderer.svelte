@@ -13,8 +13,9 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { themeStore } from '#lib/theme/store.svelte.ts';
+	import { SANDBOX_RUNTIME_URL, wrapFragmentHtml } from '#lib/artifact/sandbox-html.ts';
 
 	let {
 		content,
@@ -74,6 +75,21 @@
 		oncontentchange?.(newContent);
 	}
 
+	function buildSandboxHtml(source: string, dark: boolean): string {
+		const theme = dark ? 'dark' : 'light';
+		const bgColor = dark ? '#1a1a2e' : '#ffffff';
+		const textColor = dark ? '#e0e0e0' : '#1a1a2e';
+		const isFullHtml = /^\s*<!doctype\s|^\s*<html[\s>]/i.test(source);
+
+		if (isFullHtml) {
+			// Full HTML documents are passed as-is to the sandbox runtime.
+			// Theme and render signaling are handled by the runtime, not
+			// injected into user HTML. CSP comes from the HTTP header.
+			return source;
+		}
+		return wrapFragmentHtml(source, theme, bgColor, textColor);
+	}
+
 	const sandboxDoc = $derived.by(() => {
 		if (!canPreview || showSource) {
 			if (!isEditing) return '';
@@ -84,63 +100,78 @@
 		return buildSandboxHtml(isEditing ? debouncedContent : content, dark);
 	});
 
-	function buildSandboxHtml(source: string, dark: boolean): string {
-		const theme = dark ? 'dark' : 'light';
-		const bgColor = dark ? '#1a1a2e' : '#ffffff';
-		const textColor = dark ? '#e0e0e0' : '#1a1a2e';
+	// Sandbox iframe loads /_sandbox/runtime.html via HTTP — the response
+	// carries its own Content-Security-Policy header, which persists through
+	// document.open/write/close. Content is delivered via postMessage after
+	// the runtime signals readiness. renderKey changes on every content/theme
+	// update, triggering an iframe navigation (reload) to re-initialize.
+	let renderKey = $state(0);
+	let initSent = $state(false);
 
-		const isFullHtml = /^\s*<!doctype\s|^\s*<html[\s>]/i.test(source);
+	$effect(() => {
+		const html = sandboxDoc;
+		if (!html) return;
+		renderKey = untrack(() => renderKey) + 1;
+		initSent = false;
+		iframeLoaded = false;
+		pendingCopyText = null;
+	});
 
-		const closeScript = '<' + '/script>';
+	const sandboxUrl = $derived(sandboxDoc ? `${SANDBOX_RUNTIME_URL}?r=${renderKey}` : null);
 
-		if (isFullHtml) {
-			const themeScript =
-				`<script>` +
-				`document.documentElement.setAttribute('data-theme','${theme}');` +
-				`document.documentElement.style.colorScheme='${theme}';` +
-				`try{window.parent.postMessage({type:'nyravio:rendered'},'*')}catch(e){}` +
-				`window.addEventListener('message',function(e){` +
-				`if(e.data&&e.data.type==='nyravio:theme'){` +
-				`document.documentElement.setAttribute('data-theme',e.data.theme);` +
-				`document.documentElement.style.colorScheme=e.data.theme;}});` +
-				closeScript;
-			return source.replace(/<head([^>]*)>/i, `<head$1>${themeScript}`);
-		}
-
-		return (
-			`<!DOCTYPE html>` +
-			`<html data-theme="${theme}" style="color-scheme:${theme}">` +
-			`<head><meta charset="utf-8">` +
-			`<meta name="viewport" content="width=device-width,initial-scale=1">` +
-			`<style>*,*::before,*::after{box-sizing:border-box}` +
-			`html,body{margin:0;padding:0;min-height:100vh;` +
-			`font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;` +
-			`background:${bgColor};color:${textColor}}</style></head><body>` +
-			source +
-			`<script>` +
-			`try{window.parent.postMessage({type:'nyravio:rendered'},'*')}catch(e){}` +
-			`window.addEventListener('message',function(e){` +
-			`if(e.data&&e.data.type==='nyravio:theme'){` +
-			`document.documentElement.setAttribute('data-theme',e.data.theme);` +
-			`document.documentElement.style.colorScheme=e.data.theme;` +
-			`var bg=e.data.theme==='dark'?'#1a1a2e':'#ffffff';` +
-			`var fg=e.data.theme==='dark'?'#e0e0e0':'#1a1a2e';` +
-			`document.body.style.background=bg;document.body.style.color=fg;}});` +
-			closeScript +
-			`</body></html>`
+	function sendContentToSandbox() {
+		if (!sandboxFrame?.contentWindow || !sandboxDoc) return;
+		sandboxFrame.contentWindow.postMessage(
+			{
+				type: 'nyravio:sandbox-init',
+				html: sandboxDoc,
+				theme: themeStore.resolved === 'dark' ? 'dark' : 'light',
+				generation: renderKey
+			},
+			'*'
 		);
 	}
+
+	// Pending copy text from sandbox — stored until the user performs an
+	// explicit action (click) to write it to the clipboard. Auto-writing
+	// to clipboard from sandboxed content is a security concern because
+	// the user may not expect arbitrary text from artifacts to overwrite
+	// their clipboard.
+	let pendingCopyText = $state<string | null>(null);
 
 	function handleMessage(e: MessageEvent) {
 		if (!sandboxFrame || e.source !== sandboxFrame.contentWindow) return;
 		if (!e.data || typeof e.data !== 'object') return;
 
-		if (e.data.type === 'nyravio:rendered') {
+		if (e.data.type === 'nyravio:sandbox-ready') {
+			if (initSent) return; // Already sent init for this renderKey
+			// Reject stale or incomplete ready messages — renderKey is mandatory.
+			// A missing/null renderKey fails strict equality and is rejected.
+			if (e.data.renderKey !== renderKey) return;
+			initSent = true;
+			sendContentToSandbox();
+		} else if (e.data.type === 'nyravio:rendered') {
+			// Reject stale rendered signals from previous generations.
+			if (e.data.generation !== renderKey) return;
 			iframeLoaded = true;
 			iframeCrashed = false;
 		} else if (e.data.type === 'nyravio:copy' && typeof e.data.text === 'string') {
-			navigator.clipboard.writeText(e.data.text).catch(() => {});
+			// Reject clipboard from stale sandbox instances.
+			if (e.data.generation !== renderKey) return;
+			// Store for user-initiated clipboard write — limit size to prevent flooding.
+			pendingCopyText = e.data.text.slice(0, 1_000_000);
 		}
+	}
+
+	function confirmCopy() {
+		if (pendingCopyText) {
+			navigator.clipboard.writeText(pendingCopyText).catch(() => {});
+			pendingCopyText = null;
+		}
+	}
+
+	function dismissCopy() {
+		pendingCopyText = null;
 	}
 
 	$effect(() => {
@@ -341,6 +372,14 @@
 		</div>
 	</div>
 
+	{#if pendingCopyText}
+		<div class="copy-banner" role="alert">
+			<span class="copy-banner-text">Component wants to copy to clipboard</span>
+			<button type="button" class="copy-banner-btn confirm" onclick={confirmCopy}>Allow</button>
+			<button type="button" class="copy-banner-btn dismiss" onclick={dismissCopy}>Dismiss</button>
+		</div>
+	{/if}
+
 	{#if isEditing}
 		<div class="edit-split-view">
 			<div class="edit-panel">
@@ -366,15 +405,17 @@
 							<div class="shimmer-block" aria-label="Loading component..."></div>
 						</div>
 					{/if}
-					<iframe
-						bind:this={sandboxFrame}
-						class="sandbox-frame"
-						class:loaded={iframeLoaded}
-						srcdoc={sandboxDoc}
-						sandbox="allow-scripts"
-						title="Interactive component preview"
-						referrerpolicy="no-referrer"
-					></iframe>
+					{#if sandboxUrl}
+						<iframe
+							bind:this={sandboxFrame}
+							class="sandbox-frame"
+							class:loaded={iframeLoaded}
+							src={sandboxUrl}
+							sandbox="allow-scripts"
+							title="Interactive component preview"
+							referrerpolicy="no-referrer"
+						></iframe>
+					{/if}
 				</div>
 			</div>
 		</div>
@@ -423,15 +464,17 @@
 					<div class="shimmer-block" aria-label="Loading component..."></div>
 				</div>
 			{/if}
-			<iframe
-				bind:this={sandboxFrame}
-				class="sandbox-frame"
-				class:loaded={iframeLoaded}
-				srcdoc={sandboxDoc}
-				sandbox="allow-scripts"
-				title="Interactive component preview"
-				referrerpolicy="no-referrer"
-			></iframe>
+			{#if sandboxUrl}
+				<iframe
+					bind:this={sandboxFrame}
+					class="sandbox-frame"
+					class:loaded={iframeLoaded}
+					src={sandboxUrl}
+					sandbox="allow-scripts"
+					title="Interactive component preview"
+					referrerpolicy="no-referrer"
+				></iframe>
+			{/if}
 		</div>
 	{:else}
 		<div class="empty-container">
@@ -633,6 +676,45 @@
 
 	.empty-container p {
 		margin: 0;
+	}
+
+	.copy-banner {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-1) var(--space-3);
+		background: var(--color-feedback-info-bg);
+		color: var(--color-feedback-info-fg);
+		font-size: var(--font-size-xs);
+		border-bottom: 1px solid var(--color-border-subtle);
+		flex-shrink: 0;
+	}
+
+	.copy-banner-text {
+		flex: 1;
+	}
+
+	.copy-banner-btn {
+		padding: var(--space-1) var(--space-2);
+		border: none;
+		border-radius: var(--radius-sm);
+		font-size: var(--font-size-xs);
+		font-family: var(--font-sans);
+		cursor: pointer;
+	}
+
+	.copy-banner-btn.confirm {
+		background: var(--color-accent-base);
+		color: var(--color-accent-text);
+	}
+
+	.copy-banner-btn.dismiss {
+		background: transparent;
+		color: var(--color-text-secondary);
+	}
+
+	.copy-banner-btn:hover {
+		opacity: 0.85;
 	}
 
 	.streaming-cursor {

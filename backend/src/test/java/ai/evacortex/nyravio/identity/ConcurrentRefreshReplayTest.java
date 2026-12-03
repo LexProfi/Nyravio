@@ -19,6 +19,7 @@ import static org.springframework.security.test.web.servlet.setup.SecurityMockMv
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import jakarta.servlet.http.Cookie;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -35,8 +36,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
+
 
 /**
  * Regression test for P1: concurrent refresh token replay.
@@ -54,7 +54,6 @@ class ConcurrentRefreshReplayTest {
     @Autowired private WebApplicationContext context;
     @Autowired private UserRepository userRepository;
     @Autowired private PasswordService passwordService;
-    @Autowired private ObjectMapper objectMapper;
     @Autowired private SessionRepository sessionRepository;
     @Autowired private TokenRevocationRepository revocationRepository;
     @Autowired private TokenRevocationCacheService revocationCache;
@@ -96,8 +95,8 @@ class ConcurrentRefreshReplayTest {
                 .andExpect(status().isOk())
                 .andReturn();
 
-        JsonNode loginBody = objectMapper.readTree(loginResult.getResponse().getContentAsString());
-        String refreshToken = loginBody.get("refreshToken").stringValue();
+        Cookie rtCookie = loginResult.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
 
         int threadCount = 5;
         CyclicBarrier barrier = new CyclicBarrier(threadCount);
@@ -111,8 +110,7 @@ class ConcurrentRefreshReplayTest {
             futures[i] = executor.submit(() -> {
                 barrier.await();
                 MvcResult result = mockMvc.perform(post("/api/auth/refresh")
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"refreshToken\":\"" + refreshToken + "\"}"))
+                                .cookie(rtCookie))
                         .andReturn();
 
                 int status = result.getResponse().getStatus();

@@ -14,6 +14,7 @@
  */
 
 import type { KatexOptions } from 'katex';
+import DOMPurify from 'dompurify';
 
 const SAFE_URL_RE = /^(?:https?:\/\/|mailto:)/i;
 
@@ -63,49 +64,262 @@ function escapeAttr(value: string): string {
 	return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-function renderInlineMath(text: string): string {
-	// Match $...$ but not $$, not preceded by \, not $123 (currency), and content must have non-space chars
-	return text.replace(/(?<!\$|\\)\$(?!\$)([^\n$]+?)\$(?!\d)/g, (_match: string, latex: string) => {
-		if (!latex.trim()) return _match;
-		const rendered = renderKatexSync(latex, false);
-		if (rendered) return rendered;
-		return `<code class="math-fallback">${escapeHtml(latex)}</code>`;
-	});
+/**
+ * Escapes HTML, strips escape backslashes before formatting-significant
+ * characters, and applies citation markers to a plain text chunk.
+ * Inline math is handled as a structural token at a higher level,
+ * so it is NOT processed here.
+ */
+function formatPlainText(raw: string): string {
+	// Strip escape backslashes: \* → *, \~ → ~, \\ → \, \$ → $
+	// Process from raw text BEFORE HTML escaping so entity refs aren't mangled.
+	const stripped = raw.replace(/\\([\\*~$])/g, '$1');
+	let s = escapeHtml(stripped);
+	s = s.replace(/\[(\d{1,2})\](?!\()/g, '<sup class="citation-marker" data-citation="$1">$1</sup>');
+	return s;
+}
+
+/** Binary search for overlap against a sorted token array. */
+function overlapsAny(
+	start: number,
+	end: number,
+	sorted: ReadonlyArray<{ start: number; end: number }>
+): boolean {
+	let lo = 0;
+	let hi = sorted.length - 1;
+	while (lo <= hi) {
+		const mid = (lo + hi) >>> 1;
+		const t = sorted[mid];
+		if (t.end <= start) lo = mid + 1;
+		else if (t.start >= end) hi = mid - 1;
+		else return true;
+	}
+	return false;
+}
+
+interface StructToken {
+	start: number;
+	end: number;
+	html: string;
+}
+
+interface FmtDelim {
+	pos: number;
+	len: number;
+	char: string;
+	canOpen: boolean;
+	canClose: boolean;
+	role: 'none' | 'open' | 'close';
 }
 
 function renderInline(text: string): string {
-	let result = escapeHtml(text);
+	// === Phase 1: Structural tokens (content protected from formatting) ===
 
-	result = result.replace(/`([^`]+)`/g, '<code>$1</code>');
-
-	result = result.replace(
-		/\[([^\]]+)\]\(([^)]+)\)/g,
-		(_match: string, label: string, url: string) => {
-			const decoded = url
-				.replace(/&amp;/g, '&')
-				.replace(/&lt;/g, '<')
-				.replace(/&gt;/g, '>')
-				.replace(/&quot;/g, '"')
-				.replace(/&#39;/g, "'");
-			if (!SAFE_URL_RE.test(decoded)) return `${label}`;
-			const safeHref = escapeAttr(decoded);
-			return `<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+	// 1a: Code spans — highest priority, content is literal.
+	const codeTokens: StructToken[] = [];
+	{
+		const re = /`([^`]+)`/g;
+		let m: RegExpExecArray | null;
+		while ((m = re.exec(text)) !== null) {
+			codeTokens.push({
+				start: m.index,
+				end: m.index + m[0].length,
+				html: `<code>${escapeHtml(m[1])}</code>`
+			});
 		}
-	);
+	}
 
-	result = result.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
+	// 1b: Inline math $...$ — protects content (e.g. $a*b$) from formatting.
+	// Backslash escaping uses parity check (same as formatting delimiters):
+	// odd preceding backslashes = escaped $, even = literal backslash(es) + math.
+	const mathTokens: StructToken[] = [];
+	{
+		const re = /(?<!\$)\$(?!\$)([^\n$]+?)\$(?!\d)/g;
+		let m: RegExpExecArray | null;
+		while ((m = re.exec(text)) !== null) {
+			const start = m.index;
+			// Count preceding backslashes — odd count means $ is escaped
+			let bs = 0;
+			let bp = start - 1;
+			while (bp >= 0 && text[bp] === '\\') {
+				bs++;
+				bp--;
+			}
+			if (bs % 2 === 1) {
+				// Reset lastIndex so the regex re-scans from just after the
+				// escaped $. Without this, the engine resumes past the full
+				// (rejected) match span, potentially skipping a valid token
+				// that starts within that span (e.g. `\$5 and $x$`).
+				re.lastIndex = m.index + 1;
+				continue;
+			}
+			const end = start + m[0].length;
+			if (overlapsAny(start, end, codeTokens)) continue;
+			const latex = m[1];
+			if (!latex.trim()) continue;
+			const rendered = renderKatexSync(latex, false);
+			mathTokens.push({
+				start,
+				end,
+				html: rendered || `<code class="math-fallback">${escapeHtml(latex)}</code>`
+			});
+		}
+	}
 
-	result = result.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+	// Phase 2: Tokenize links, checking overlap against code AND math.
+	const protectedTokens = [...codeTokens, ...mathTokens].sort((a, b) => a.start - b.start);
+	const linkTokens: StructToken[] = [];
+	{
+		const re = /\[([^\]]+)\]\(([^)]+)\)/g;
+		let m: RegExpExecArray | null;
+		while ((m = re.exec(text)) !== null) {
+			const start = m.index;
+			const end = start + m[0].length;
+			if (overlapsAny(start, end, protectedTokens)) continue;
+			const url = m[2];
+			if (SAFE_URL_RE.test(url)) {
+				linkTokens.push({
+					start,
+					end,
+					html: `<a href="${escapeAttr(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(m[1])}</a>`
+				});
+			} else {
+				linkTokens.push({ start, end, html: escapeHtml(m[1]) });
+			}
+		}
+	}
 
-	result = result.replace(/\*(.+?)\*/g, '<em>$1</em>');
+	// Phase 3: Merge all structural tokens, sorted by position.
+	const struct = [...codeTokens, ...mathTokens, ...linkTokens].sort((a, b) => a.start - b.start);
 
-	result = result.replace(
-		/\[(\d{1,2})\](?!\()/g,
-		'<sup class="citation-marker" data-citation="$1">$1</sup>'
-	);
+	// === Phase 4: Scan for formatting delimiters in gaps between tokens ===
+	// Flanking rules: a run can open emphasis if followed by non-whitespace,
+	// can close if preceded by non-whitespace. This prevents `2 * 3` from
+	// being treated as emphasis (space on both sides).
+	const delims: FmtDelim[] = [];
 
-	// Inline math — process after other formatting to avoid conflicts with code spans
-	result = renderInlineMath(result);
+	function scanGap(from: number, to: number): void {
+		const segment = text.slice(from, to);
+		const re = /(\*{1,3}|~~)/g;
+		let m: RegExpExecArray | null;
+		while ((m = re.exec(segment)) !== null) {
+			const absPos = from + m.index;
+			// Skip escaped delimiters: an odd number of preceding backslashes
+			// means the delimiter itself is escaped (\* = literal *).
+			let bs = 0;
+			let bp = absPos - 1;
+			while (bp >= 0 && text[bp] === '\\') {
+				bs++;
+				bp--;
+			}
+			if (bs % 2 === 1) continue;
+
+			const len = m[1].length;
+			const afterPos = absPos + len;
+			const before = absPos > 0 ? text[absPos - 1] : ' ';
+			const after = afterPos < text.length ? text[afterPos] : ' ';
+			delims.push({
+				pos: absPos,
+				len,
+				char: m[1][0],
+				canOpen: /\S/.test(after),
+				canClose: /\S/.test(before),
+				role: 'none'
+			});
+		}
+	}
+
+	let scanFrom = 0;
+	for (const tok of struct) {
+		if (scanFrom < tok.start) scanGap(scanFrom, tok.start);
+		scanFrom = tok.end;
+	}
+	if (scanFrom < text.length) scanGap(scanFrom, text.length);
+
+	// === Phase 5: Match delimiters using per-key index map ===
+	// For each potential closer, look up matching openers via a Map keyed
+	// by "char + len" (e.g. "*1", "~2"). This avoids the O(n²) backward
+	// scan of the previous linear open-stack approach. On match, all
+	// openers pushed after the matched one are discarded from every
+	// per-key stack — this prevents overlapping tags. Total complexity is
+	// O(n·k) where k = number of distinct delimiter types (constant ≤ 4).
+	const openMap = new Map<string, number[]>();
+
+	for (let i = 0; i < delims.length; i++) {
+		const d = delims[i];
+		const key = d.char + d.len;
+		let matched = false;
+
+		if (d.canClose) {
+			const stack = openMap.get(key);
+			if (stack && stack.length > 0) {
+				const openerIdx = stack.pop()!;
+				delims[openerIdx].role = 'open';
+				d.role = 'close';
+				matched = true;
+				// Discard openers pushed after the matched one from ALL
+				// per-key stacks to prevent overlapping HTML tags.
+				for (const s of openMap.values()) {
+					while (s.length > 0 && s[s.length - 1] > openerIdx) s.pop();
+				}
+			}
+		}
+
+		if (!matched && d.canOpen) {
+			let stack = openMap.get(key);
+			if (!stack) {
+				stack = [];
+				openMap.set(key, stack);
+			}
+			stack.push(i);
+		}
+	}
+
+	// === Phase 6: Build output ===
+	// Interleave structural tokens, matched formatting tags, and plain text.
+	type Event =
+		| { kind: 'struct'; pos: number; end: number; html: string }
+		| { kind: 'delim'; pos: number; end: number; d: FmtDelim };
+
+	const events: Event[] = [];
+	for (const t of struct) events.push({ kind: 'struct', pos: t.start, end: t.end, html: t.html });
+	for (const d of delims) events.push({ kind: 'delim', pos: d.pos, end: d.pos + d.len, d });
+	events.sort((a, b) => a.pos - b.pos);
+
+	let result = '';
+	let pos = 0;
+
+	for (const ev of events) {
+		if (ev.pos > pos) {
+			result += formatPlainText(text.slice(pos, ev.pos));
+		}
+
+		if (ev.kind === 'struct') {
+			result += ev.html;
+		} else {
+			const { d } = ev;
+			if (d.role === 'open') {
+				if (d.char === '~') result += '<del>';
+				else if (d.len === 3) result += '<strong><em>';
+				else if (d.len === 2) result += '<strong>';
+				else result += '<em>';
+			} else if (d.role === 'close') {
+				if (d.char === '~') result += '</del>';
+				else if (d.len === 3) result += '</em></strong>';
+				else if (d.len === 2) result += '</strong>';
+				else result += '</em>';
+			} else {
+				// Unmatched delimiter — emit as literal text
+				result += formatPlainText(text.slice(d.pos, d.pos + d.len));
+			}
+		}
+
+		pos = ev.end;
+	}
+
+	if (pos < text.length) {
+		result += formatPlainText(text.slice(pos));
+	}
 
 	return result;
 }
@@ -273,7 +487,17 @@ export function renderMarkdown(source: string): ParseResult {
 		htmlParts.push(`<p>${renderInline(paraLines.join('\n'))}</p>`);
 	}
 
-	return { html: htmlParts.join('\n'), codeBlocks };
+	const rawHtml = htmlParts.join('\n');
+	// Defense-in-depth: sanitize the assembled HTML to strip any residual
+	// dangerous elements (e.g. <script>, event handlers) that might survive
+	// the escaping pipeline above. Post-sanitization highlighting
+	// (highlightHtmlText) is safe because it only injects constant <mark>
+	// tags around text nodes — no user content enters attributes.
+	const html = DOMPurify.sanitize(rawHtml, {
+		USE_PROFILES: { html: true, mathMl: true },
+		ADD_ATTR: ['target']
+	});
+	return { html, codeBlocks };
 }
 
 interface ListParseResult {

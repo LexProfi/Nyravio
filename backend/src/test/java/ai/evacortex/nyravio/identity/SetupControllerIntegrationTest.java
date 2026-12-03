@@ -22,6 +22,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import ai.evacortex.nyravio.admin.AdminConfigEntry;
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
+import jakarta.servlet.http.Cookie;
 import java.time.Instant;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,6 +32,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
@@ -66,16 +68,25 @@ class SetupControllerIntegrationTest {
 
     @Test
     void setupCreatesFirstAdmin() throws Exception {
-        mockMvc.perform(post("/api/setup")
+        MvcResult result = mockMvc.perform(post("/api/setup")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"email":"admin@example.com","displayName":"Admin","password":"securePass123"}
                                 """))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.accessToken").isNotEmpty())
-                .andExpect(jsonPath("$.refreshToken").isNotEmpty())
                 .andExpect(jsonPath("$.displayName").value("Admin"))
-                .andExpect(jsonPath("$.role").value("SYSTEM_ADMIN"));
+                .andExpect(jsonPath("$.role").value("SYSTEM_ADMIN"))
+                .andReturn();
+
+        // Refresh token is now in an HttpOnly cookie, not in the response body
+        String body = result.getResponse().getContentAsString();
+        assertThat(body).doesNotContain("refreshToken");
+
+        Cookie rtCookie = result.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
+        assertThat(rtCookie.getValue()).isNotEmpty();
+        assertThat(rtCookie.isHttpOnly()).isTrue();
 
         assertThat(userRepository.countByTenantId("test-tenant")).isEqualTo(1);
     }
@@ -182,5 +193,38 @@ class SetupControllerIntegrationTest {
                 .andExpect(status().isCreated());
 
         assertThat(userRepository.countByTenantId("test-tenant")).isEqualTo(1);
+    }
+
+    @Test
+    void setupCreatesSessionAndRefreshSucceeds() throws Exception {
+        MvcResult setupResult = mockMvc.perform(post("/api/setup")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"admin@example.com","displayName":"Admin","password":"securePass123"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty())
+                .andReturn();
+
+        Cookie rtCookie = setupResult.getResponse().getCookie("nyravio_rt");
+        assertThat(rtCookie).isNotNull();
+        assertThat(rtCookie.getValue()).isNotEmpty();
+
+        // Refresh should succeed because setup now creates a session record
+        mockMvc.perform(post("/api/auth/refresh")
+                        .cookie(rtCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty());
+    }
+
+    @Test
+    void setupResponseIncludesCsrfToken() throws Exception {
+        mockMvc.perform(post("/api/setup")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"admin@example.com","displayName":"Admin","password":"securePass123"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.csrfToken").isNotEmpty());
     }
 }

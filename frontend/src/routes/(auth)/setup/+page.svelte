@@ -100,17 +100,18 @@
 			if (setupToken.trim()) {
 				headers['X-Setup-Token'] = setupToken.trim();
 			}
-			const response = await api.post<LoginResponse>(
-				'/api/setup',
-				{
-					email: email.trim(),
-					displayName: displayName.trim(),
-					password
-				},
-				true,
-				headers
+			await authService.createSession(() =>
+				api.post<LoginResponse>(
+					'/api/setup',
+					{
+						email: email.trim(),
+						displayName: displayName.trim(),
+						password
+					},
+					true,
+					headers
+				)
 			);
-			authService.createSession(response);
 			await goto('/', { replaceState: true });
 		} catch (err) {
 			if (err instanceof HttpError) {

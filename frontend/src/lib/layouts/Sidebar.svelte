@@ -70,8 +70,19 @@
 		// logout() calls clearSession() which advances the session generation,
 		// aborts all session-scoped AbortControllers, and invokes clearAllStores()
 		// from the session registry — every registered store is torn down automatically.
+		//
+		// AUD-R24-02: Navigate to /login only when no active session exists.
+		// The auth state check is the single source of truth — it correctly
+		// handles all LogoutResult variants:
+		//   - 'completed' / 'cancelled': credentials cleared → !isAuthenticated → redirect
+		//   - 'superseded' + new session active: isAuthenticated → stay
+		//   - 'superseded' + new session gone: !isAuthenticated → redirect
+		// This prevents a stale logout operation from disrupting a new session
+		// established by another tab during the async logout flow.
 		await authService.logout();
-		window.location.href = '/login';
+		if (!authService.isAuthenticated) {
+			window.location.href = '/login';
+		}
 	}
 
 	function handleSettings() {

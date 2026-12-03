@@ -14,6 +14,24 @@
  */
 import type { Page } from '@playwright/test';
 
+/**
+ * Create a mock JWT with the given payload claims. The token is structurally
+ * valid (3 dot-separated base64url segments) but NOT cryptographically signed.
+ * Sufficient for E2E tests with mocked API endpoints.
+ */
+function makeMockJwt(payload: Record<string, unknown>): string {
+	const header = btoa(JSON.stringify({ alg: 'none', typ: 'JWT' }));
+	const body = btoa(JSON.stringify(payload));
+	return `${header}.${body}.mock-signature`;
+}
+
+/** Pre-built mock JWT with a session ID for authenticated E2E tests. */
+const E2E_ACCESS_TOKEN = makeMockJwt({
+	sub: 'e2e-user',
+	sid: 'e2e-session-id',
+	exp: Math.floor(Date.now() / 1000) + 86400
+});
+
 const EMPTY_PAGE = JSON.stringify({
 	content: [],
 	totalPages: 0,
@@ -21,10 +39,14 @@ const EMPTY_PAGE = JSON.stringify({
 	number: 0
 });
 
-/** Seed localStorage so the app restores a session and skips onboarding. */
+/**
+ * Seed localStorage with onboarding-completed flag for E2E tests.
+ * Refresh token is now an HttpOnly cookie managed by the backend —
+ * no localStorage seeding needed; the mock /api/auth/refresh response
+ * simulates a valid session.
+ */
 export async function seedRefreshToken(page: Page): Promise<void> {
 	await page.addInitScript(() => {
-		localStorage.setItem('nyravio_rt', 'e2e-refresh-token');
 		localStorage.setItem('nyravio_onboarding_completed_e2e-user', 'true');
 	});
 }
@@ -76,13 +98,13 @@ export async function mockAuthenticatedApi(page: Page): Promise<MockApiTracker> 
 			status: 200,
 			contentType: 'application/json',
 			body: JSON.stringify({
-				accessToken: 'e2e-access-token',
-				refreshToken: 'e2e-refresh-token',
+				accessToken: E2E_ACCESS_TOKEN,
 				expiresIn: 3600,
 				userId: 'e2e-user',
 				displayName: 'E2E User',
 				email: 'e2e@test.local',
-				role: 'ADMIN'
+				role: 'ADMIN',
+				csrfToken: 'e2e-csrf-token'
 			})
 		})
 	);

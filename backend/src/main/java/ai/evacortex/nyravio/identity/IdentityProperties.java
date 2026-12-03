@@ -37,7 +37,8 @@ public record IdentityProperties(
         int defaultMultiTenantMaxSessions,
         int authRateLimitWindowSeconds,
         int securityEpochCacheTtlSeconds,
-        int sessionExistenceCacheTtlSeconds
+        int sessionExistenceCacheTtlSeconds,
+        Boolean secureCookies
 ) {
     public IdentityProperties {
         if (accessTokenSeconds <= 0) accessTokenSeconds = 900;
@@ -71,5 +72,6 @@ public record IdentityProperties(
         if (authRateLimitWindowSeconds <= 0) authRateLimitWindowSeconds = 60;
         if (securityEpochCacheTtlSeconds <= 0) securityEpochCacheTtlSeconds = 5;
         if (sessionExistenceCacheTtlSeconds <= 0) sessionExistenceCacheTtlSeconds = 10;
+        if (secureCookies == null) secureCookies = Boolean.TRUE;
     }
 }

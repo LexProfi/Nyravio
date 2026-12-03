@@ -114,9 +114,11 @@ class LogoutIntegrationTest {
     }
 
     @Test
-    void logoutWithoutTokenReturns401() throws Exception {
+    void logoutWithoutAnyCredentialsStillClearsCookies() throws Exception {
+        // Cookie-based logout path handles the no-credentials case gracefully:
+        // clears cookies and returns 204 (nothing to revoke, but cookies are cleaned up).
         mockMvc.perform(post("/api/auth/logout"))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isNoContent());
     }
 
     @Test

@@ -23,7 +23,6 @@ import {
 	detectEntryPoint,
 	getFileExtension,
 	isImageFile,
-	resolveFileReferences,
 	getFileIconKind,
 	collectAllPaths
 } from '../file-tree-utils.ts';
@@ -294,82 +293,8 @@ describe('detectEntryPoint', () => {
 	});
 });
 
-describe('resolveFileReferences', () => {
-	const files: ArtifactFile[] = [
-		{ path: 'index.html', contentType: 'text/html', content: '' },
-		{ path: 'style.css', contentType: 'text/css', content: 'body { color: red; }' },
-		{ path: 'app.js', contentType: null, content: 'console.log("hi");' },
-		{ path: 'logo.png', contentType: 'image/png', content: 'PNG_DATA' }
-	];
-
-	it('inlines stylesheet link tags', () => {
-		const html = '<link rel="stylesheet" href="style.css">';
-		const result = resolveFileReferences(html, files, '');
-		expect(result).toContain('<style>');
-		expect(result).toContain('body { color: red; }');
-		expect(result).not.toContain('<link');
-	});
-
-	it('inlines stylesheet with href before rel', () => {
-		const html = '<link href="style.css" rel="stylesheet">';
-		const result = resolveFileReferences(html, files, '');
-		expect(result).toContain('<style>');
-		expect(result).toContain('body { color: red; }');
-	});
-
-	it('inlines script src tags', () => {
-		const html = '<script src="app.js"></script>';
-		const result = resolveFileReferences(html, files, '');
-		expect(result).toContain('<script>');
-		expect(result).toContain('console.log("hi");');
-		expect(result).not.toContain('src=');
-	});
-
-	it('converts local image src to data URI', () => {
-		const html = '<img src="logo.png">';
-		const result = resolveFileReferences(html, files, '');
-		expect(result).toContain('data:image/png;base64,');
-		expect(result).not.toContain('src="logo.png"');
-	});
-
-	it('preserves external URLs', () => {
-		const html = '<script src="https://cdn.example.com/lib.js"></script>';
-		const result = resolveFileReferences(html, files, '');
-		expect(result).toContain('https://cdn.example.com/lib.js');
-	});
-
-	it('preserves data URIs', () => {
-		const html = '<img src="data:image/png;base64,abc">';
-		const result = resolveFileReferences(html, files, '');
-		expect(result).toContain('data:image/png;base64,abc');
-	});
-
-	it('leaves unresolvable references unchanged', () => {
-		const html = '<script src="missing.js"></script>';
-		const result = resolveFileReferences(html, files, '');
-		expect(result).toContain('src="missing.js"');
-	});
-
-	it('resolves relative paths from subdirectory', () => {
-		const subFiles: ArtifactFile[] = [
-			{ path: 'public/index.html', contentType: 'text/html', content: '' },
-			{ path: 'public/css/style.css', contentType: 'text/css', content: 'h1 { color: blue; }' }
-		];
-		const html = '<link rel="stylesheet" href="css/style.css">';
-		const result = resolveFileReferences(html, subFiles, 'public');
-		expect(result).toContain('h1 { color: blue; }');
-	});
-
-	it('resolves parent directory references', () => {
-		const subFiles: ArtifactFile[] = [
-			{ path: 'pages/about.html', contentType: 'text/html', content: '' },
-			{ path: 'shared.css', contentType: 'text/css', content: '.shared {}' }
-		];
-		const html = '<link rel="stylesheet" href="../shared.css">';
-		const result = resolveFileReferences(html, subFiles, 'pages');
-		expect(result).toContain('.shared {}');
-	});
-});
+// resolveFileReferences tests removed — HTML resource resolution moved
+// to sandbox runtime (runtime.html) for connect-src 'none' isolation.
 
 describe('getFileIconKind', () => {
 	it('returns image for image files', () => {

@@ -22,13 +22,11 @@ export interface ApiError {
 
 export interface LoginResponse {
 	accessToken: string;
-	refreshToken: string;
 	expiresIn: number;
 	userId: string;
 	displayName: string;
 	role: string;
 	avatarUrl?: string | null;
-	trustedDeviceToken?: string;
 	csrfToken?: string;
 }
 

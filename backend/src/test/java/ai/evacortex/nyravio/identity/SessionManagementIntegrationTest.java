@@ -21,6 +21,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -256,9 +257,9 @@ class SessionManagementIntegrationTest {
 
     @Test
     void refreshUpdatesSessionTokens() throws Exception {
-        String[] tokens = loginFull();
-        String accessToken = tokens[0];
-        String refreshToken = tokens[1];
+        Object[] tokens = loginFull();
+        String accessToken = (String) tokens[0];
+        Cookie rtCookie = (Cookie) tokens[1];
 
         MvcResult beforeResult = mockMvc.perform(get("/api/user/sessions")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
@@ -269,8 +270,7 @@ class SessionManagementIntegrationTest {
         assertThat(beforeSessions.size()).isEqualTo(1);
 
         MvcResult refreshResult = mockMvc.perform(post("/api/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"refreshToken\":\"" + refreshToken + "\"}"))
+                        .cookie(rtCookie))
                 .andExpect(status().isOk())
                 .andReturn();
 
@@ -307,10 +307,10 @@ class SessionManagementIntegrationTest {
     }
 
     private String login() throws Exception {
-        return loginFull()[0];
+        return (String) loginFull()[0];
     }
 
-    private String[] loginFull() throws Exception {
+    private Object[] loginFull() throws Exception {
         MvcResult result = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -321,7 +321,7 @@ class SessionManagementIntegrationTest {
 
         JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
         String accessToken = body.get("accessToken").stringValue();
-        String refreshToken = body.get("refreshToken").stringValue();
-        return new String[]{accessToken, refreshToken};
+        Cookie rtCookie = result.getResponse().getCookie("nyravio_rt");
+        return new Object[]{accessToken, rtCookie};
     }
 }
