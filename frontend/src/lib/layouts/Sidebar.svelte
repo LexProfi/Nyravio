@@ -70,8 +70,14 @@
 		// logout() calls clearSession() which advances the session generation,
 		// aborts all session-scoped AbortControllers, and invokes clearAllStores()
 		// from the session registry — every registered store is torn down automatically.
-		await authService.logout();
-		window.location.href = '/login';
+		// AUD-R21-04: 'superseded' means the session identity changed while queued.
+		// Skip navigation only when a new session is active — navigating to /login
+		// would destroy the new session's UI state. When not authenticated (e.g.,
+		// another tab's logout broadcast already cleared this tab), still navigate.
+		const result = await authService.logout();
+		if (result !== 'superseded' || !authService.isAuthenticated) {
+			window.location.href = '/login';
+		}
 	}
 
 	function handleSettings() {

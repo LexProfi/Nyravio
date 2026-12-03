@@ -214,4 +214,39 @@ test.describe('Production browser security verification', () => {
 
 		expect(errors).toHaveLength(0);
 	});
+
+	test('cross-tab logout propagation: tab 2 detects tab 1 logout (AUD-R21-05)', async ({
+		context
+	}) => {
+		const tab1 = await context.newPage();
+		const tab2 = await context.newPage();
+
+		// Login in tab 1
+		await tab1.goto('/login');
+		await expect(tab1.getByText(/sign in/i).first()).toBeVisible({ timeout: 30_000 });
+		await tab1.getByLabel(/email/i).fill(TEST_EMAIL);
+		await tab1.locator('#password').fill(TEST_PASSWORD);
+		await tab1.getByRole('button', { name: /sign in/i }).click();
+		await expect(tab1.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
+
+		// Tab 2 authenticates via shared cookie
+		await tab2.goto('/');
+		await expect(tab2.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
+
+		// Tab 1 logs out — this clears the cookie, broadcasts logout intent,
+		// and advances the shared revision via localStorage.
+		const signOutButton = tab1.locator('button[aria-label="Sign out"]');
+		await expect(signOutButton).toBeVisible({ timeout: 10_000 });
+		await Promise.all([
+			tab1.waitForResponse((r) => r.url().includes('/api/auth/logout'), { timeout: 30_000 }),
+			signOutButton.click()
+		]);
+		await expect(tab1).toHaveURL(/\/login/, { timeout: 15_000 });
+
+		// Tab 2 should detect the logout via BroadcastChannel + storage event
+		// and show session expired state (redirected to login or error banner).
+		await expect(tab2.getByText(/sign in|session expired|session ended/i).first()).toBeVisible({
+			timeout: 15_000
+		});
+	});
 });

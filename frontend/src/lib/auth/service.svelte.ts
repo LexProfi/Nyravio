@@ -40,6 +40,15 @@ export interface SessionGuard {
 	readonly signal: AbortSignal;
 }
 
+/**
+ * AUD-R21-04: Typed outcome from logout() — callers check the result
+ * before deciding on navigation/cleanup.
+ * - 'completed': session ended (server call attempted, local state cleared)
+ * - 'cancelled': tab-local recovery cancellation (no server call, Path B)
+ * - 'superseded': session identity changed while queued — logout is moot
+ */
+export type LogoutResult = 'completed' | 'cancelled' | 'superseded';
+
 let accessToken: string | null = $state(null);
 let user: AuthUser | null = $state(null);
 let avatarBlobUrl: string | null = $state(null);
@@ -49,13 +58,29 @@ let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
 let recoveryAttempts = 0;
 let recoveryGeneration = 0;
+// AUD-R21-03: In-memory cancellation flag — primary state. sessionStorage
+// is secondary (reload persistence). Avoids storage access on the hot path.
+let recoveryCancelled = false;
 const MAX_RECOVERY_ATTEMPTS = 2;
-// AUD-R20-02: Identity-tagged dedup — callers only join an in-flight
-// refresh when it belongs to the same session+recovery generation.
+
+/**
+ * AUD-R21-01: Immutable identity snapshot for a single refresh operation.
+ * Created once before queueing and threaded through every stage —
+ * deduplication, post-lock guard, HTTP request, response handling.
+ */
+interface RefreshOpContext {
+	readonly sessionGen: number;
+	readonly recoveryGen: number;
+	readonly sessionId: string | null;
+	readonly preQueueRevision: number;
+}
+
+// AUD-R20-02 / AUD-R21-01: Identity-tagged dedup — callers only join an
+// in-flight refresh when it belongs to the same (sessionGen, recoveryGen).
 let activeRefresh: {
 	promise: Promise<boolean>;
 	sessionGen: number;
-	recoveryGen: number | undefined;
+	recoveryGen: number;
 } | null = null;
 let sessionGeneration = 0;
 let sessionController = new AbortController();
@@ -222,7 +247,7 @@ function scheduleRecoveryRefresh(): void {
 		if (recoveryGeneration !== myRecoveryGen) return;
 		// AUD-R20-03: Recovery cancelled in this tab — skip.
 		if (isRecoveryCancelled()) return;
-		const success = await silentRefresh(myRecoveryGen);
+		const success = await silentRefresh();
 		// AUD-R17-02: If recovery failed and we're still in the same recovery
 		// generation (not because of a new 409 which schedules another recovery,
 		// or new credentials arriving via broadcast/setSession), set terminal state.
@@ -380,26 +405,27 @@ async function verifyMfa(
 	});
 }
 
-async function silentRefresh(requiredRecoveryGen?: number): Promise<boolean> {
-	// AUD-R20-02: Identity-aware deduplication — only join an in-flight
-	// refresh when it belongs to the same session generation AND recovery
-	// generation. A proactive refresh (recoveryGen=undefined) must not
-	// join a recovery refresh (recoveryGen=N) and vice versa, because
-	// their staleness predicates differ.
+async function silentRefresh(): Promise<boolean> {
+	// AUD-R21-01: Capture a single immutable identity snapshot BEFORE
+	// any queuing. This same context is threaded through deduplication,
+	// post-lock guards, HTTP request and response handling.
+	const ctx: RefreshOpContext = {
+		sessionGen: sessionGeneration,
+		recoveryGen: recoveryGeneration,
+		sessionId: currentSessionId,
+		preQueueRevision: appliedRevision
+	};
+
+	// AUD-R20-02 / AUD-R21-01: Identity-aware deduplication — only join
+	// an in-flight refresh when it belongs to the same identity context.
 	if (
 		activeRefresh &&
-		activeRefresh.sessionGen === sessionGeneration &&
-		activeRefresh.recoveryGen === requiredRecoveryGen
+		activeRefresh.sessionGen === ctx.sessionGen &&
+		activeRefresh.recoveryGen === ctx.recoveryGen
 	) {
 		return activeRefresh.promise;
 	}
-	// Capture session identity BEFORE queuing for the lock (AUD-R11-02).
-	// If the session changes while we wait (another tab logs in as a
-	// different user), this refresh intent is stale — we must not execute
-	// a refresh in the context of a different session.
-	const preQueueRevision = appliedRevision;
-	const preQueueGeneration = sessionGeneration;
-	const preQueueSessionId = currentSessionId;
+
 	const promise = withAuthLock(async () => {
 		// Post-lock validity: another tab may have logged out while we
 		// were queued. Proceeding with refresh would re-establish a
@@ -408,19 +434,11 @@ async function silentRefresh(requiredRecoveryGen?: number): Promise<boolean> {
 		// AUD-R20-03: Recovery cancelled in this tab — user explicitly
 		// logged out during 409 recovery. Do not auto-recover.
 		if (isRecoveryCancelled()) return false;
-		// Post-lock identity (AUD-R11-02): if sessionGeneration advanced
-		// while we were queued, the session identity changed. This refresh
-		// was requested for the old session — skip it.
-		if (sessionGeneration !== preQueueGeneration) return false;
-		// AUD-R19-03: Recovery-specific invalidation inside the lock.
-		// When called from scheduleRecoveryRefresh(), the caller passes
-		// its bound recoveryGeneration. If credentials arrived via
-		// broadcast or setSession() while we waited for the lock,
-		// recoveryGeneration was incremented — this recovery is stale
-		// and must not make a redundant server call.
-		if (requiredRecoveryGen !== undefined && recoveryGeneration !== requiredRecoveryGen) {
-			return false;
-		}
+		// AUD-R21-01: Post-lock identity — if either generation counter
+		// advanced while we were queued, the session or recovery identity
+		// changed. This refresh belongs to the old context — skip it.
+		if (sessionGeneration !== ctx.sessionGen) return false;
+		if (recoveryGeneration !== ctx.recoveryGen) return false;
 		// Re-read authoritative shared revision from storage (AUD-R11-01) —
 		// the corresponding storage event may not have been delivered yet.
 		const authoritativeRevision = readSharedRevision();
@@ -434,20 +452,20 @@ async function silentRefresh(requiredRecoveryGen?: number): Promise<boolean> {
 		// 3. Access token exists and has not expired
 		// 4. Credentials belong to the same session that requested refresh
 		if (
-			appliedRevision > preQueueRevision &&
+			appliedRevision > ctx.preQueueRevision &&
 			appliedRevision >= authoritativeRevision &&
 			accessToken &&
 			tokenExpiresAt > Date.now() &&
-			currentSessionId === preQueueSessionId
+			currentSessionId === ctx.sessionId
 		) {
 			scheduleProactiveRefresh();
 			return true;
 		}
-		// AUD-R20-01: Pass recovery generation through to performRefresh()
-		// so the HTTP response handler can verify identity is still current.
-		return performRefresh(requiredRecoveryGen);
+		// AUD-R21-01: Pass the original context through — performRefresh
+		// uses it for staleness checks and X-Expected-Session header.
+		return performRefresh(ctx);
 	});
-	activeRefresh = { promise, sessionGen: preQueueGeneration, recoveryGen: requiredRecoveryGen };
+	activeRefresh = { promise, sessionGen: ctx.sessionGen, recoveryGen: ctx.recoveryGen };
 	try {
 		return await promise;
 	} finally {
@@ -457,22 +475,25 @@ async function silentRefresh(requiredRecoveryGen?: number): Promise<boolean> {
 	}
 }
 
-async function performRefresh(requiredRecoveryGen?: number): Promise<boolean> {
-	const guard = createSessionGuard();
-	// AUD-R20-01: Combined staleness predicate — checks BOTH session identity
-	// (via sessionGeneration) AND recovery identity (via recoveryGeneration).
-	// createSessionGuard() only tracks sessionGeneration. For null→new session
-	// transitions (recovery), sessionGeneration stays the same but
-	// recoveryGeneration advances — this predicate catches that case.
+/**
+ * Execute the HTTP refresh call. Called only from silentRefresh() while
+ * holding the auth lock. The caller's RefreshOpContext is threaded through
+ * to avoid re-capturing identity (AUD-R21-01).
+ */
+async function performRefresh(ctx: RefreshOpContext): Promise<boolean> {
+	// AUD-R21-01: Staleness predicate uses the original operation context.
+	// Both sessionGeneration AND recoveryGeneration are always checked —
+	// this covers null→new session transitions where sessionGeneration
+	// stays the same but recoveryGeneration advances.
 	const isStale = () =>
-		!guard.isValid() ||
-		(requiredRecoveryGen !== undefined && recoveryGeneration !== requiredRecoveryGen);
+		sessionGeneration !== ctx.sessionGen || recoveryGeneration !== ctx.recoveryGen;
 
 	// Refresh token is in an HttpOnly cookie — sent automatically by the browser.
 	// AUD-R12-01: Send expected session identity so the server can reject
 	// cross-session rotation when the browser cookie changed between tabs.
-	const expectedSessionHeaders = currentSessionId
-		? { 'X-Expected-Session': currentSessionId }
+	// Use the session ID from the original context, not current state.
+	const expectedSessionHeaders = ctx.sessionId
+		? { 'X-Expected-Session': ctx.sessionId }
 		: undefined;
 	try {
 		const response = await api.post<LoginResponse>(
@@ -522,7 +543,7 @@ async function performRefresh(requiredRecoveryGen?: number): Promise<boolean> {
 	}
 }
 
-async function logout(): Promise<void> {
+async function logout(): Promise<LogoutResult> {
 	// Capture session identity BEFORE queuing for the lock (AUD-R9-05).
 	// If the session changes while we wait (another tab logs in as a
 	// different user, or broadcasts credentials for a new session), the
@@ -532,12 +553,23 @@ async function logout(): Promise<void> {
 	// which logout path to take: targeted (sid !== null) or local
 	// cancellation (sid === null, i.e. during 409 recovery window).
 	const targetSessionId = currentSessionId;
-	await withAuthLock(async () => {
-		// Post-lock identity check: if sessionGeneration advanced while
-		// we were queued, the session identity changed. The user's logout
-		// intent was for the old session which is already gone. Skip to
-		// avoid destroying the new session.
-		if (sessionGeneration !== preQueueGeneration) return;
+
+	// AUD-R21-02: Pre-lock cancellation intent — synchronously invalidate
+	// any in-flight or pending recovery BEFORE queuing for the lock.
+	// A recovery refresh already waiting for the lock will see the
+	// recoveryGeneration mismatch and bail out when it acquires the lock.
+	cancelRecoveryTimer();
+	recoveryGeneration++;
+	if (!targetSessionId) {
+		// AUD-R21-03: Path B — set in-memory cancellation flag immediately
+		// so isRecoveryCancelled() returns true even before lock acquisition.
+		recoveryCancelled = true;
+	}
+
+	return withAuthLock(async () => {
+		// AUD-R21-04: Post-lock identity check — if sessionGeneration
+		// advanced while queued, the logout is for a gone session.
+		if (sessionGeneration !== preQueueGeneration) return 'superseded';
 
 		// Cancel proactive refresh first to prevent race: the timer could fire
 		// during the await below and restore the session we're trying to end.
@@ -552,19 +584,20 @@ async function logout(): Promise<void> {
 		// an untargeted server call would use the cookie — revoking whatever
 		// session the cookie carries (possibly another tab's valid session).
 		// Instead: clear local state (without advancing shared revision —
-		// this is a tab-local decision, not a cross-tab event), set a
-		// tab-local sessionStorage marker to prevent auto-recovery, and
-		// skip server call + cross-tab broadcast.
+		// this is a tab-local decision, not a cross-tab event), persist
+		// the tab-local cancellation marker, and skip server call + broadcast.
 		if (!targetSessionId) {
 			clearSessionState();
+			// Persist cancellation to sessionStorage for reload survival.
+			// In-memory flag was already set pre-lock (AUD-R21-03).
 			try {
 				if (typeof sessionStorage !== 'undefined') {
 					sessionStorage.setItem('nyravio_recovery_cancelled', '1');
 				}
 			} catch {
-				// sessionStorage unavailable
+				// sessionStorage unavailable — in-memory flag is primary
 			}
-			return;
+			return 'cancelled';
 		}
 
 		// AUD-R20-03 Path A: Targeted session logout.
@@ -577,38 +610,54 @@ async function logout(): Promise<void> {
 		clearSession();
 		broadcastLogout(targetSessionId, appliedRevision);
 
-		// Mark logout intent in localStorage with the session's sessionId (a
-		// non-secret UUID) — ties the intent to the specific session being
-		// logged out. Persists across tabs and page reloads until the server
-		// confirms revocation or a genuinely new session (different sessionId)
-		// supersedes it.
-		setLogoutIntent(targetSessionId);
+		// AUD-R21-04: Store intent with revision-based ownership — only the
+		// matching revision can clear/retire this intent, preventing cross-tab
+		// races where one tab's confirmed logout clears another tab's newer intent.
+		const intentRevision = appliedRevision;
+		setLogoutIntent(targetSessionId, intentRevision);
 
 		const result = await attemptServerLogout(token, csrf, targetSessionId);
 		if (result === 'confirmed') {
-			clearLogoutIntent();
+			clearLogoutIntent(intentRevision);
 		}
 		// 'transient': intent stays so initialize() will retry.
 		// 'rejected': intent stays — initial logout with credentials that
 		// get rejected (CSRF issue) should be retried via initialize().
+
+		return 'completed';
 	});
 }
 
-function setLogoutIntent(sessionId: string | null): void {
+/**
+ * AUD-R21-04: Store logout intent with revision-based ownership.
+ * Format: "sessionId@revision" or "1@revision" (blanket).
+ * Only the owner (matching revision) can clear/retire the intent.
+ */
+function setLogoutIntent(sessionId: string | null, revision: number): void {
 	try {
 		if (typeof localStorage !== 'undefined') {
-			// Stores the sessionId (non-secret UUID), not the CSRF token.
+			// Stores the sessionId (non-secret UUID) + revision, not the CSRF token.
 			// Persistent storage audit (AUD-R6-05): no secrets in localStorage.
-			localStorage.setItem('nyravio_logout_intent', sessionId || '1');
+			localStorage.setItem('nyravio_logout_intent', `${sessionId || '1'}@${revision}`);
 		}
 	} catch {
 		// Storage unavailable in some contexts (private browsing, etc.)
 	}
 }
 
-function clearLogoutIntent(): void {
+/**
+ * AUD-R21-04: Clear logout intent. When ownerRevision is provided,
+ * only clear if the stored intent was set by the same revision —
+ * prevents one tab's confirmed logout from clearing another tab's
+ * newer intent.
+ */
+function clearLogoutIntent(ownerRevision?: number): void {
 	try {
 		if (typeof localStorage !== 'undefined') {
+			if (ownerRevision !== undefined) {
+				const raw = localStorage.getItem('nyravio_logout_intent');
+				if (!raw || !raw.endsWith(`@${ownerRevision}`)) return;
+			}
 			localStorage.removeItem('nyravio_logout_intent');
 		}
 	} catch {
@@ -632,29 +681,36 @@ function hasLogoutIntent(): boolean {
 }
 
 /**
- * AUD-R20-03: Check if recovery was cancelled in this tab via logout
- * during the 409 recovery window. The marker is in sessionStorage
- * (tab-local, survives reload, not cross-tab). Cleared only by an
- * explicit login() or verifyMfa() — not by auto-recovery.
+ * AUD-R21-03: Check if recovery was cancelled in this tab via logout
+ * during the 409 recovery window. In-memory flag is primary (avoids
+ * storage access on the hot path); sessionStorage is secondary for
+ * reload persistence. Cleared only by explicit login(), verifyMfa()
+ * or createSessionFromSetup() — not by auto-recovery.
  */
 function isRecoveryCancelled(): boolean {
+	if (recoveryCancelled) return true;
+	// Hydrate in-memory flag from persisted state (first check after reload).
 	try {
 		if (typeof sessionStorage !== 'undefined') {
-			return sessionStorage.getItem('nyravio_recovery_cancelled') === '1';
+			if (sessionStorage.getItem('nyravio_recovery_cancelled') === '1') {
+				recoveryCancelled = true;
+				return true;
+			}
 		}
 	} catch {
-		// sessionStorage unavailable
+		// sessionStorage unavailable — in-memory flag is authoritative
 	}
 	return false;
 }
 
 function clearRecoveryCancelled(): void {
+	recoveryCancelled = false;
 	try {
 		if (typeof sessionStorage !== 'undefined') {
 			sessionStorage.removeItem('nyravio_recovery_cancelled');
 		}
 	} catch {
-		// sessionStorage unavailable
+		// sessionStorage unavailable — in-memory flag already cleared
 	}
 }
 
@@ -671,39 +727,59 @@ function isLogoutIntentActive(): boolean {
 
 /**
  * Extract the session ID from the logout intent, stripping the
- * "retired:" prefix if present. Returns null when no intent exists.
+ * "retired:" prefix and "@revision" suffix if present.
+ * Returns null when no intent exists.
  */
 function getLogoutIntentSessionId(): string | null {
 	const raw = getLogoutIntent();
 	if (!raw) return null;
-	return raw.startsWith('retired:') ? raw.slice(8) : raw;
+	let value = raw.startsWith('retired:') ? raw.slice(8) : raw;
+	const atIdx = value.lastIndexOf('@');
+	if (atIdx > 0) value = value.substring(0, atIdx);
+	return value;
+}
+
+/**
+ * AUD-R21-04: Extract the revision from the logout intent for
+ * ownership verification. Returns null when no intent or no revision.
+ */
+function getLogoutIntentRevision(): number | null {
+	const raw = getLogoutIntent();
+	if (!raw) return null;
+	const atIdx = raw.lastIndexOf('@');
+	if (atIdx < 0) return null;
+	const rev = parseInt(raw.substring(atIdx + 1), 10);
+	return isNaN(rev) ? null : rev;
 }
 
 /**
  * Transition an active intent to retired state. The intent still
  * blocks silentRefresh (user intended to log out) but will not
  * trigger server retry on next initialize() (AUD-R10-01).
+ * AUD-R21-04: When ownerRevision is provided, only retire if
+ * the stored intent was set by the same revision.
  */
-function retireLogoutIntent(): void {
-	const current = getLogoutIntent();
-	if (current && !current.startsWith('retired:')) {
-		try {
-			if (typeof localStorage !== 'undefined') {
+function retireLogoutIntent(ownerRevision?: number): void {
+	try {
+		if (typeof localStorage !== 'undefined') {
+			const current = localStorage.getItem('nyravio_logout_intent');
+			if (current && !current.startsWith('retired:')) {
+				if (ownerRevision !== undefined && !current.endsWith(`@${ownerRevision}`)) return;
 				localStorage.setItem('nyravio_logout_intent', 'retired:' + current);
 			}
-		} catch {
-			// Storage unavailable
 		}
+	} catch {
+		// Storage unavailable
 	}
 }
 
-type LogoutResult = 'confirmed' | 'transient' | 'rejected';
+type ServerLogoutResult = 'confirmed' | 'transient' | 'rejected';
 
 async function attemptServerLogout(
 	token: string | null,
 	csrf: string | null,
 	sessionId?: string | null
-): Promise<LogoutResult> {
+): Promise<ServerLogoutResult> {
 	try {
 		// Always call the server — even without a Bearer token the cookie-based
 		// logout path on the server will revoke the session via the refresh cookie.
@@ -811,6 +887,8 @@ async function createSessionFromSetup(factory: () => Promise<LoginResponse>): Pr
 	// response and the lock acquisition.
 	await withAuthLock(async () => {
 		const response = await factory();
+		// AUD-R21-03: Explicit session establishment clears recovery-cancelled marker.
+		clearRecoveryCancelled();
 		setSession(response);
 		broadcastSessionCredentials(buildCredentialsPayload(response));
 	});
@@ -885,8 +963,10 @@ async function initialize(): Promise<void> {
 				// Session-bound: only clear if the intent targets this session
 				// or is a legacy blanket intent ('1'). A logout for a different
 				// session must not destroy the current one. Strip the 'retired:'
-				// prefix to compare the actual session ID.
-				const intentSid = e.newValue.startsWith('retired:') ? e.newValue.slice(8) : e.newValue;
+				// prefix and '@revision' suffix to compare the actual session ID.
+				let intentSid = e.newValue.startsWith('retired:') ? e.newValue.slice(8) : e.newValue;
+				const atIdx = intentSid.lastIndexOf('@');
+				if (atIdx > 0) intentSid = intentSid.substring(0, atIdx);
 				if (intentSid !== '1' && currentSessionId && intentSid !== currentSessionId) {
 					return;
 				}
@@ -916,16 +996,20 @@ async function initialize(): Promise<void> {
 			await withAuthLock(async () => {
 				if (!isLogoutIntentActive()) return; // Another tab handled it
 				const intentSessionId = getLogoutIntentSessionId();
+				// AUD-R21-04: Capture intent revision for ownership verification.
+				const intentRevision = getLogoutIntentRevision() ?? undefined;
 				const result = await attemptServerLogout(null, null, intentSessionId);
 				if (result === 'confirmed') {
 					// Server revoked the session — fully clear the intent.
-					clearLogoutIntent();
+					// Ownership check: only clear if revision matches (another
+					// tab may have set a newer intent while we were calling the server).
+					clearLogoutIntent(intentRevision);
 				} else if (result === 'rejected') {
 					// 401/403: no credentials can authorize this logout.
 					// Retire the intent — stop retrying but keep blocking
 					// silentRefresh. The user intended to log out; a stale
 					// cookie must not silently restore the session (AUD-R10-01).
-					retireLogoutIntent();
+					retireLogoutIntent(intentRevision);
 				}
 				// 'transient': network/server error, intent stays active for
 				// next retry.
