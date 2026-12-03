@@ -705,7 +705,7 @@
 
 	.copy-banner-btn.confirm {
 		background: var(--color-accent-base);
-		color: var(--color-accent-on-accent);
+		color: var(--color-accent-text);
 	}
 
 	.copy-banner-btn.dismiss {

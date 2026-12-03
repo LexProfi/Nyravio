@@ -2375,6 +2375,49 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.user).toEqual(userBefore);
 	});
 
+	it('after 409, next refresh omits X-Expected-Session and recovers (AUD-R14-03)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+		expect(authService.isAuthenticated).toBe(true);
+
+		// First refresh → 409: session mismatch. currentSessionId is cleared
+		// so the next refresh can proceed without the guard header.
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 409,
+			statusText: 'Conflict',
+			json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+		} as Response);
+
+		const result1 = await authService.refresh();
+		expect(result1).toBe(false);
+		expect(authService.isAuthenticated).toBe(true);
+
+		// Second refresh → succeeds: browser cookie is valid for the other
+		// session, and no X-Expected-Session guard blocks the rotation.
+		const recoveryResponse = mockLoginResponse();
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			statusText: 'OK',
+			json: () => Promise.resolve(recoveryResponse)
+		} as Response);
+
+		const callsBefore = vi.mocked(fetch).mock.calls.length;
+		const result2 = await authService.refresh();
+		expect(result2).toBe(true);
+
+		// Verify the recovery refresh did NOT send X-Expected-Session —
+		// proving the 409 handler cleared the stale session identity.
+		const newCalls = vi.mocked(fetch).mock.calls.slice(callsBefore);
+		const refreshCall = newCalls.find(
+			(c) => typeof c[0] === 'string' && (c[0] as string).includes('/api/auth/refresh')
+		);
+		expect(refreshCall).toBeTruthy();
+		const headers = (refreshCall![1] as RequestInit).headers as Record<string, string>;
+		expect(headers['X-Expected-Session']).toBeUndefined();
+	});
+
 	// ---- AUD-R10-05: Block same-session credentials during logout ----
 
 	it('broadcast credentials blocked after logout clears session (AUD-R10-05)', async () => {

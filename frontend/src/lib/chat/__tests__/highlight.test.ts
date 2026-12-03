@@ -290,6 +290,11 @@ describe('highlightCode', () => {
 });
 
 describe('XSS safety', () => {
+	/** Parse HTML fragment into a DOM document for structural assertions. */
+	function parseHtml(html: string): Document {
+		return new DOMParser().parseFromString(html, 'text/html');
+	}
+
 	it('malicious query string does not break out of mark attributes', () => {
 		// The malicious string must actually appear in the text AND be used as the query
 		// to verify that query content never enters attribute values.
@@ -297,24 +302,33 @@ describe('XSS safety', () => {
 		const html = `<p>prefix ${malicious} suffix</p>`;
 		const { html: result, matchCount } = highlightHtmlText(html, malicious, 0, -1);
 		expect(matchCount).toBe(1);
-		expect(result).toContain('<mark');
-		// The match text is in a text node, safely serialized by innerHTML.
-		// No event handler attribute should appear on the mark element.
-		expect(result).not.toMatch(/<mark[^>]*onmouseover/);
+		const doc = parseHtml(result);
+		expect(doc.querySelector('mark')).not.toBeNull();
+		// No event handler attribute should appear on any mark element.
+		const marks = doc.querySelectorAll('mark');
+		for (const mark of marks) {
+			expect(mark.getAttribute('onmouseover')).toBeNull();
+		}
 	});
 
 	it('query string only selects text runs, never enters markup', () => {
 		const html = '<p>test &amp; value</p>';
 		const { html: result } = highlightHtmlText(html, 'test', 0, 0);
-		expect(result).toMatch(/<mark[^>]*>test<\/mark>/);
+		const doc = parseHtml(result);
+		const mark = doc.querySelector('mark');
+		expect(mark).not.toBeNull();
+		expect(mark!.textContent).toBe('test');
 		expect(result).not.toContain('class="test"');
 	});
 
 	it('script-like text in content is safely serialized', () => {
 		const html = '<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>';
 		const { html: result } = highlightHtmlText(html, 'alert', 0, -1);
-		expect(result).toContain('<mark');
-		// The serialized output must not contain actual script elements
-		expect(result).not.toMatch(/<script>/);
+		const doc = parseHtml(result);
+		expect(doc.querySelector('mark')).not.toBeNull();
+		// DOM-based assertion: no script elements should exist in the parsed output.
+		expect(doc.querySelector('script')).toBeNull();
+		// The highlight text is preserved.
+		expect(doc.querySelector('mark')!.textContent).toContain('alert');
 	});
 });
