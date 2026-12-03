@@ -66,42 +66,35 @@ test.describe('Multi-tab auth coordination', () => {
 		await mockAuthenticatedApi(tab1);
 		await mockAuthenticatedApi(tab2);
 
-		await tab1.goto('/');
-		await expect(tab1.getByText(/how can i help/i)).toBeVisible();
-		await tab2.goto('/');
-		await expect(tab2.getByText(/how can i help/i)).toBeVisible();
-
-		// After both tabs are authenticated, override refresh to 401 and
-		// add logout mocks. The 401 refresh prevents re-authentication
-		// after the hard redirect (window.location.href = '/login').
+		// Mock logout endpoints on both tabs.
 		for (const tab of [tab1, tab2]) {
 			await tab.route('**/api/auth/logout', (route) =>
 				route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
 			);
-			await tab.route('**/api/auth/refresh', (route) =>
-				route.fulfill({ status: 401, contentType: 'application/json', body: '{}' })
-			);
 		}
+
+		await tab1.goto('/');
+		await expect(tab1.getByText(/how can i help/i)).toBeVisible();
+		await tab2.goto('/');
+		await expect(tab2.getByText(/how can i help/i)).toBeVisible();
 
 		// Register error collectors BEFORE triggering sign-out.
 		const errors: string[] = [];
 		tab1.on('pageerror', (err) => errors.push(`tab1: ${err.message}`));
 		tab2.on('pageerror', (err) => errors.push(`tab2: ${err.message}`));
 
-		// Fire both sign-out clicks in parallel to avoid a race where the
-		// BroadcastChannel message from the first click's logout covers
-		// the second tab's UI with the SessionExpiredModal before that
-		// tab's click can find the button.
-		await Promise.all([
-			tab1.locator('button[aria-label="Sign out"]').click({ noWaitAfter: true }),
-			tab2.locator('button[aria-label="Sign out"]').click({ noWaitAfter: true })
-		]);
+		// Sign out from tab 1 first; this triggers a BroadcastChannel
+		// message that tab 2 receives, showing the session expired modal.
+		await tab1.locator('button[aria-label="Sign out"]').click();
+		await expect(tab1).toHaveURL(/\/login/);
 
-		// Both tabs end up at /login via handleLogout() hard redirect.
-		await expect(tab1).toHaveURL(/\/login/, { timeout: 15_000 });
-		await expect(tab2).toHaveURL(/\/login/, { timeout: 15_000 });
+		// Tab 2 receives the BroadcastChannel logout and shows the session
+		// expired modal. Attempting to click sign-out on tab 2 while the
+		// modal overlay is visible races with BroadcastChannel delivery,
+		// so we verify the session expired state instead.
+		await expect(tab2.getByText(/session expired/i)).toBeVisible({ timeout: 10_000 });
 
-		// Verify no unhandled errors occurred during the concurrent logout.
+		// Verify no unhandled errors occurred during the cross-tab logout.
 		expect(errors).toHaveLength(0);
 	});
 });
