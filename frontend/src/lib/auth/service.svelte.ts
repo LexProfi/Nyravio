@@ -479,7 +479,22 @@ async function silentRefresh(): Promise<boolean> {
 		}
 		// AUD-R21-01: Pass the original context through — performRefresh
 		// uses it for staleness checks and X-Expected-Session header.
-		return performRefresh(ctx);
+		const refreshResult = await performRefresh(ctx);
+		// AUD-R23-01: performRefresh may discard a stale HTTP response
+		// (e.g., late 401 after broadcast delivered fresh credentials).
+		// If the session is still valid for the same identity, the refresh
+		// is effectively satisfied — return true so the API client doesn't
+		// trigger onAuthFailure for a live session.
+		if (
+			!refreshResult &&
+			accessToken &&
+			tokenExpiresAt > Date.now() &&
+			currentSessionId === ctx.sessionId
+		) {
+			scheduleProactiveRefresh();
+			return true;
+		}
+		return refreshResult;
 	});
 	activeRefresh = { promise, sessionGen: ctx.sessionGen, recoveryGen: ctx.recoveryGen };
 	try {
@@ -497,21 +512,29 @@ async function silentRefresh(): Promise<boolean> {
  * to avoid re-capturing identity (AUD-R21-01).
  */
 async function performRefresh(ctx: RefreshOpContext): Promise<boolean> {
-	// AUD-R22-01: Staleness predicate uses the original operation context.
-	// sessionGeneration is always a hard gate. For recoveryGeneration,
-	// distinguish same-session broadcast (not stale) from identity change
-	// or cancellation (stale). A same-session broadcast increments
-	// recoveryGeneration but the session identity is unchanged — the HTTP
-	// response is still valid for this session. When ctx.sessionId is null
-	// (recovery/no-session state), any recoveryGen change is stale because
-	// there is no identity to prove continuity (covers logout pre-lock
-	// cancellation during 409 recovery).
+	// AUD-R23-01: Capture state just before the HTTP call. silentRefresh's
+	// post-lock checks have already validated recoveryGeneration changes
+	// from before this point (same-session broadcast → proceed to HTTP).
+	// isStale() detects only changes that happen DURING the HTTP round-trip,
+	// distinguishing a late HTTP error (stale request) from a genuine auth
+	// failure of the current session. Without this, a late 401 from a
+	// concurrent token rotation destroys fresh credentials delivered by
+	// broadcast while the HTTP request was in flight.
+	const preHttpRecoveryGen = recoveryGeneration;
+	const preHttpAppliedRev = appliedRevision;
+
 	const isStale = () => {
+		// Hard gate: session identity fundamentally changed.
 		if (sessionGeneration !== ctx.sessionGen) return true;
-		if (recoveryGeneration !== ctx.recoveryGen) {
-			// Null ctx.sessionId means recovery/no-session state — any
-			// recoveryGen change is stale (no identity to prove continuity).
-			return !ctx.sessionId || currentSessionId !== ctx.sessionId;
+		// Detect changes during the HTTP round-trip only.
+		if (recoveryGeneration !== preHttpRecoveryGen) {
+			// Null session: any change is stale (no identity continuity).
+			if (!ctx.sessionId) return true;
+			// Different session: identity transition.
+			if (currentSessionId !== ctx.sessionId) return true;
+			// Same session, but credentials updated during the HTTP call —
+			// the response (success or error) is from a superseded request.
+			if (appliedRevision > preHttpAppliedRev) return true;
 		}
 		return false;
 	};

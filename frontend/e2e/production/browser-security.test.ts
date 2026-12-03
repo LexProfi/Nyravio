@@ -321,7 +321,13 @@ test.describe('Production browser security verification', () => {
 		expect(replayStatus).toBe(401);
 	});
 
-	test('sandbox runtime serves restrictive CSP headers (AUD-R22-06)', async ({ page }) => {
+	test('sandbox runtime enforces CSP isolation and opaque origin (AUD-R23-05)', async ({
+		page
+	}) => {
+		// Collect errors before navigation.
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err.message));
+
 		// Fetch the sandbox runtime document and inspect its HTTP headers.
 		// This verifies the backend's dedicated security filter chain for
 		// /_sandbox/runtime.html serves the correct isolation CSP.
@@ -335,22 +341,34 @@ test.describe('Production browser security verification', () => {
 			'';
 		expect(cspHeader).toBeTruthy();
 
-		// sandbox allow-scripts — enforces opaque origin even when opened directly.
-		expect(cspHeader).toContain('sandbox allow-scripts');
+		// AUD-R23-05: Strict directive matching — reject allow-same-origin.
+		// 'sandbox allow-scripts' must appear without allow-same-origin, otherwise
+		// the sandbox has access to the parent's origin and all its cookies/storage.
+		expect(cspHeader).toMatch(/sandbox\s+allow-scripts/);
+		expect(cspHeader).not.toContain('allow-same-origin');
 		// default-src 'none' — no network, no inline styles by default.
 		expect(cspHeader).toContain("default-src 'none'");
 		// connect-src 'none' — blocks fetch, XHR, WebSocket, EventSource.
 		expect(cspHeader).toContain("connect-src 'none'");
 
-		// Verify the page did not trigger any console errors (CSP should allow
-		// the inline script that handles the postMessage protocol).
-		const errors: string[] = [];
-		page.on('pageerror', (err) => errors.push(err.message));
+		// Wait for the runtime script to execute fully.
+		await page.waitForFunction(() => document.readyState === 'complete');
 
-		// Navigate again with error listener attached.
-		await page.goto('/_sandbox/runtime.html');
-		// Wait briefly for any deferred errors.
-		await page.waitForTimeout(1_000);
+		// AUD-R23-05: Verify actual opaque-origin isolation — the sandbox
+		// directive creates an opaque origin that blocks storage access.
+		// localStorage.getItem() must throw SecurityError, proving the
+		// sandbox enforcement goes beyond just HTTP headers.
+		const storageBlocked = await page.evaluate(() => {
+			try {
+				localStorage.getItem('test');
+				return false; // No error — sandbox not effective
+			} catch {
+				return true; // SecurityError — sandbox working
+			}
+		});
+		expect(storageBlocked).toBe(true);
+
+		// Verify the inline runtime script executed without CSP violations.
 		expect(errors).toHaveLength(0);
 	});
 

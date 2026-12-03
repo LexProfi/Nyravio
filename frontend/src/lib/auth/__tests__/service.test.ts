@@ -2324,6 +2324,10 @@ describe('cross-tab auth coordination', () => {
 			json: () => Promise.resolve(mockLoginResponse())
 		} as Response);
 
+		// AUD-R23-02: Capture call count before releasing — proves HTTP
+		// call actually happens when authoritative revision exceeds applied.
+		const callsBeforeRelease = vi.mocked(fetch).mock.calls.length;
+
 		// Release the lock — 400 avoids onAuthFailure session state changes
 		resolveLockHolder({
 			ok: false,
@@ -2338,6 +2342,10 @@ describe('cross-tab auth coordination', () => {
 		// up to date with the authoritative revision.
 		expect(result).toBe(true);
 		expect(authService.isAuthenticated).toBe(true);
+		// AUD-R23-02: Verify at least one new fetch call was made after lock release.
+		// Without this assertion, the test would pass even if the freshness guard
+		// incorrectly returned true without making the required HTTP call.
+		expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(callsBeforeRelease);
 	});
 
 	it('queued refresh skips server call when authoritative revision matches applied (AUD-R11-01)', async () => {
@@ -4250,6 +4258,49 @@ describe('cross-tab auth coordination', () => {
 		expect(store['nyravio_logout_intent']).toBeUndefined();
 	});
 
+	it('concurrent logout intent ownership — old operation cannot clear newer intent (AUD-R23-04)', async () => {
+		const store = setupStore();
+		const authService = await initAndLogin();
+
+		// Start logout with HTTP barrier to hold attemptServerLogout.
+		let resolveLogout!: (value: Response) => void;
+		vi.mocked(fetch).mockImplementationOnce(
+			() =>
+				new Promise<Response>((r) => {
+					resolveLogout = r;
+				})
+		);
+		const logoutP = authService.logout();
+		await vi.advanceTimersByTimeAsync(0);
+
+		// Verify intent was stored with the session's revision.
+		const intent = store['nyravio_logout_intent'];
+		expect(intent).toBeDefined();
+		expect(intent).toMatch(/^test-session-id@\d+$/);
+		const originalRev = parseInt(intent.split('@')[1], 10);
+
+		// Simulate Tab B setting a NEWER intent (different session+revision).
+		// This models: Tab A logs out (rev N), Tab B logs out (rev N+10).
+		const newerRev = originalRev + 10;
+		store['nyravio_logout_intent'] = `other-session@${newerRev}`;
+
+		// Release Tab A's server call — confirmed (204).
+		// logout() will call clearLogoutIntent(originalRev).
+		resolveLogout({
+			ok: true,
+			status: 204,
+			statusText: 'No Content',
+			json: () => Promise.resolve({})
+		} as Response);
+
+		await logoutP;
+
+		// Tab A's clearLogoutIntent(originalRev) checks endsWith(@originalRev)
+		// against the stored value "other-session@newerRev" — no match →
+		// newer intent survives. This is the ownership guarantee.
+		expect(store['nyravio_logout_intent']).toBe(`other-session@${newerRev}`);
+	});
+
 	it('intent ownership allows same-revision clearing (AUD-R21-04)', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
@@ -4399,5 +4450,60 @@ describe('cross-tab auth coordination', () => {
 		expect(r1).toBe(true);
 		expect(r2).toBe(true);
 		expect(authService.isAuthenticated).toBe(true);
+	});
+
+	it('late HTTP 401 does not destroy session when fresh credentials exist (AUD-R23-01)', async () => {
+		const store = setupStore();
+		const authService = await initAndLogin();
+		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
+
+		// Start refresh with HTTP barrier — holds the server call
+		let resolveRefresh!: (value: Response) => void;
+		vi.mocked(fetch).mockImplementationOnce(
+			() =>
+				new Promise<Response>((r) => {
+					resolveRefresh = r;
+				})
+		);
+		const p1 = authService.refresh();
+		await vi.advanceTimersByTimeAsync(0);
+
+		// While HTTP is in-flight, broadcast fresh credentials for the SAME
+		// session. This simulates Tab B successfully refreshing and broadcasting.
+		// recoveryGeneration and appliedRevision are both updated.
+		const sender = new BroadcastChannel('nyravio-auth');
+		sender.postMessage({
+			type: 'session-credentials',
+			accessToken: makeJwt({
+				sid: 'test-session-id',
+				sub: 'user-1',
+				exp: Math.floor(Date.now() / 1000) + 7200
+			}),
+			csrfToken: 'broadcast-csrf',
+			user: { id: 'user-1', displayName: 'Test User', role: 'user', avatarUrl: null },
+			expiresIn: 7200,
+			tokenExpiresAt: Date.now() + 7_200_000,
+			sessionId: 'test-session-id',
+			revision: currentRev + 1
+		});
+		await vi.advanceTimersByTimeAsync(10);
+		sender.close();
+
+		// HTTP returns 401 — server already rotated tokens for Tab B's request.
+		// This is a late error from a stale request, NOT a genuine session failure.
+		resolveRefresh({
+			ok: false,
+			status: 401,
+			statusText: 'Unauthorized',
+			json: () => Promise.resolve({ status: 401, message: 'Token already rotated' })
+		} as Response);
+
+		const result = await p1;
+
+		// AUD-R23-01: The late 401 must be discarded — broadcast already
+		// delivered fresh credentials. Session must NOT be destroyed.
+		expect(authService.isAuthenticated).toBe(true);
+		// silentRefresh safety net returns true: fresh credentials exist
+		expect(result).toBe(true);
 	});
 });

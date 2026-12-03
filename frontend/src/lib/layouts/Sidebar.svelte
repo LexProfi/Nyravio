@@ -70,10 +70,20 @@
 		// logout() calls clearSession() which advances the session generation,
 		// aborts all session-scoped AbortControllers, and invokes clearAllStores()
 		// from the session registry — every registered store is torn down automatically.
-		// AUD-R21-04: 'superseded' means the session identity changed while queued.
-		// Skip navigation only when a new session is active — navigating to /login
-		// would destroy the new session's UI state. When not authenticated (e.g.,
-		// another tab's logout broadcast already cleared this tab), still navigate.
+		//
+		// AUD-R21-04 / AUD-R23-03: Navigate to /login UNLESS a new session was
+		// established during the logout operation and is still active.
+		//
+		// Decision matrix (result × isAuthenticated):
+		//   'completed'  + any     → redirect (user's logout succeeded)
+		//   'cancelled'  + any     → redirect (user intended to end recovery)
+		//   'superseded' + false   → redirect (new session already cleared)
+		//   'superseded' + true    → stay (don't disrupt the new session)
+		//
+		// Edge case: a broadcast could establish a new session between logout()
+		// returning 'completed' and this check. Redirecting is correct — the
+		// user explicitly chose to sign out in this tab. The new session (from
+		// another tab) survives in its own tab; this tab navigates to /login.
 		const result = await authService.logout();
 		if (result !== 'superseded' || !authService.isAuthenticated) {
 			window.location.href = '/login';
