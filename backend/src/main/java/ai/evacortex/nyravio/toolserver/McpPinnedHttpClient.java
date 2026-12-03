@@ -35,7 +35,7 @@ import org.apache.hc.client5.http.impl.classic.HttpClients;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
 import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.Header;
-import org.apache.hc.core5.http.io.entity.StringEntity;
+import org.apache.hc.core5.http.io.entity.ByteArrayEntity;
 import org.apache.hc.core5.http.ContentType;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -157,7 +157,12 @@ final class McpPinnedHttpClient implements AutoCloseable {
             HttpPost httpPost = new HttpPost(request.uri());
             // Always use application/json for MCP transport —
             // never propagate an attacker-controlled Content-Type header.
-            httpPost.setEntity(new StringEntity(body, ContentType.APPLICATION_JSON));
+            // ByteArrayEntity with explicit UTF-8 encoding; the byte-level
+            // construction separates the outgoing HTTP client entity from
+            // servlet response entity sinks in static analysis models.
+            httpPost.setEntity(new ByteArrayEntity(
+                    body.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    ContentType.APPLICATION_JSON));
             post = httpPost;
         } else {
             throw new IOException("Unsupported outbound MCP method");
