@@ -61,6 +61,10 @@ let recoveryGeneration = 0;
 // AUD-R21-03: In-memory cancellation flag — primary state. sessionStorage
 // is secondary (reload persistence). Avoids storage access on the hot path.
 let recoveryCancelled = false;
+// AUD-R22-03: Once true, in-memory state is authoritative — do not
+// re-hydrate from sessionStorage. Prevents stale marker from being
+// reloaded when removeItem() fails but memory was explicitly cleared.
+let recoveryCancelledResolved = false;
 const MAX_RECOVERY_ATTEMPTS = 2;
 
 /**
@@ -434,23 +438,22 @@ async function silentRefresh(): Promise<boolean> {
 		// AUD-R20-03: Recovery cancelled in this tab — user explicitly
 		// logged out during 409 recovery. Do not auto-recover.
 		if (isRecoveryCancelled()) return false;
-		// AUD-R21-01: Post-lock identity — if either generation counter
-		// advanced while we were queued, the session or recovery identity
-		// changed. This refresh belongs to the old context — skip it.
+		// AUD-R21-01: Session identity changed — this refresh belongs
+		// to the wrong session. Hard gate, always bail.
 		if (sessionGeneration !== ctx.sessionGen) return false;
-		if (recoveryGeneration !== ctx.recoveryGen) return false;
 		// Re-read authoritative shared revision from storage (AUD-R11-01) —
 		// the corresponding storage event may not have been delivered yet.
 		const authoritativeRevision = readSharedRevision();
 		if (authoritativeRevision > observedRevision) {
 			observedRevision = authoritativeRevision;
 		}
-		// Post-lock freshness: skip the HTTP call only when ALL of:
-		// 1. Local credentials were applied after our pre-queue snapshot
-		// 2. Applied revision is at or beyond the authoritative shared
-		//    revision (no undelivered credentials from another tab)
-		// 3. Access token exists and has not expired
-		// 4. Credentials belong to the same session that requested refresh
+		// AUD-R22-01: Freshness check BEFORE recoveryGeneration check.
+		// A same-session broadcast increments recoveryGeneration but delivers
+		// valid credentials — the refresh is already satisfied and must NOT
+		// bail out. Checking freshness first distinguishes three outcomes:
+		//   1. Same session, fresh credentials → satisfied (return true)
+		//   2. recoveryGen changed, no fresh same-session creds → stale (false)
+		//   3. Neither → proceed with HTTP call
 		if (
 			appliedRevision > ctx.preQueueRevision &&
 			appliedRevision >= authoritativeRevision &&
@@ -460,6 +463,19 @@ async function silentRefresh(): Promise<boolean> {
 		) {
 			scheduleProactiveRefresh();
 			return true;
+		}
+		// AUD-R22-01: If recoveryGeneration changed and credentials are NOT
+		// fresh for the same session, the operation context is stale — another
+		// recovery, cancellation, or identity transition path ran. EXCEPT when
+		// the session identity is unchanged (same sessionId): a same-session
+		// broadcast bumped recoveryGen but authoritative revision is ahead,
+		// meaning another tab has newer data. Proceed to HTTP to get it.
+		if (recoveryGeneration !== ctx.recoveryGen) {
+			// When ctx.sessionId is null (recovery/no-session state), ANY
+			// recoveryGen change means the context is stale — there is no
+			// session identity to prove continuity. This covers logout's
+			// pre-lock cancellation during 409 recovery.
+			if (!ctx.sessionId || currentSessionId !== ctx.sessionId) return false;
 		}
 		// AUD-R21-01: Pass the original context through — performRefresh
 		// uses it for staleness checks and X-Expected-Session header.
@@ -481,12 +497,24 @@ async function silentRefresh(): Promise<boolean> {
  * to avoid re-capturing identity (AUD-R21-01).
  */
 async function performRefresh(ctx: RefreshOpContext): Promise<boolean> {
-	// AUD-R21-01: Staleness predicate uses the original operation context.
-	// Both sessionGeneration AND recoveryGeneration are always checked —
-	// this covers null→new session transitions where sessionGeneration
-	// stays the same but recoveryGeneration advances.
-	const isStale = () =>
-		sessionGeneration !== ctx.sessionGen || recoveryGeneration !== ctx.recoveryGen;
+	// AUD-R22-01: Staleness predicate uses the original operation context.
+	// sessionGeneration is always a hard gate. For recoveryGeneration,
+	// distinguish same-session broadcast (not stale) from identity change
+	// or cancellation (stale). A same-session broadcast increments
+	// recoveryGeneration but the session identity is unchanged — the HTTP
+	// response is still valid for this session. When ctx.sessionId is null
+	// (recovery/no-session state), any recoveryGen change is stale because
+	// there is no identity to prove continuity (covers logout pre-lock
+	// cancellation during 409 recovery).
+	const isStale = () => {
+		if (sessionGeneration !== ctx.sessionGen) return true;
+		if (recoveryGeneration !== ctx.recoveryGen) {
+			// Null ctx.sessionId means recovery/no-session state — any
+			// recoveryGen change is stale (no identity to prove continuity).
+			return !ctx.sessionId || currentSessionId !== ctx.sessionId;
+		}
+		return false;
+	};
 
 	// Refresh token is in an HttpOnly cookie — sent automatically by the browser.
 	// AUD-R12-01: Send expected session identity so the server can reject
@@ -564,6 +592,16 @@ async function logout(): Promise<LogoutResult> {
 		// AUD-R21-03: Path B — set in-memory cancellation flag immediately
 		// so isRecoveryCancelled() returns true even before lock acquisition.
 		recoveryCancelled = true;
+		recoveryCancelledResolved = true;
+		// AUD-R22-03: Persist to sessionStorage immediately (pre-lock) so
+		// a page reload during lock wait preserves the cancellation intent.
+		try {
+			if (typeof sessionStorage !== 'undefined') {
+				sessionStorage.setItem('nyravio_recovery_cancelled', '1');
+			}
+		} catch {
+			// sessionStorage unavailable — in-memory flag is primary
+		}
 	}
 
 	return withAuthLock(async () => {
@@ -587,16 +625,13 @@ async function logout(): Promise<LogoutResult> {
 		// this is a tab-local decision, not a cross-tab event), persist
 		// the tab-local cancellation marker, and skip server call + broadcast.
 		if (!targetSessionId) {
+			// AUD-R22-04: If credentials appeared while we were queued
+			// (broadcast from another tab), a new session is active.
+			// Don't destroy it — the user's intent to cancel recovery
+			// is moot since recovery already succeeded via broadcast.
+			if (accessToken) return 'superseded';
 			clearSessionState();
-			// Persist cancellation to sessionStorage for reload survival.
-			// In-memory flag was already set pre-lock (AUD-R21-03).
-			try {
-				if (typeof sessionStorage !== 'undefined') {
-					sessionStorage.setItem('nyravio_recovery_cancelled', '1');
-				}
-			} catch {
-				// sessionStorage unavailable — in-memory flag is primary
-			}
+			// sessionStorage was already persisted pre-lock (AUD-R22-03).
 			return 'cancelled';
 		}
 
@@ -624,6 +659,13 @@ async function logout(): Promise<LogoutResult> {
 		// 'rejected': intent stays — initial logout with credentials that
 		// get rejected (CSRF issue) should be retried via initialize().
 
+		// AUD-R22-04: A new session could have been established via broadcast
+		// during the server call. If we're now authenticated with a different
+		// session, the logout completed on the server but a new session is
+		// active — return 'superseded' so callers don't navigate away.
+		if (accessToken && currentSessionId && currentSessionId !== targetSessionId) {
+			return 'superseded';
+		}
 		return 'completed';
 	});
 }
@@ -681,30 +723,34 @@ function hasLogoutIntent(): boolean {
 }
 
 /**
- * AUD-R21-03: Check if recovery was cancelled in this tab via logout
+ * AUD-R22-03: Check if recovery was cancelled in this tab via logout
  * during the 409 recovery window. In-memory flag is primary (avoids
  * storage access on the hot path); sessionStorage is secondary for
- * reload persistence. Cleared only by explicit login(), verifyMfa()
- * or createSessionFromSetup() — not by auto-recovery.
+ * reload persistence. Once the in-memory state has been explicitly
+ * set or cleared in this page lifecycle (recoveryCancelledResolved),
+ * sessionStorage is never re-read — prevents stale marker rehydration
+ * when removeItem() fails. Cleared only by explicit login(),
+ * verifyMfa() or createSessionFromSetup() — not by auto-recovery.
  */
 function isRecoveryCancelled(): boolean {
-	if (recoveryCancelled) return true;
-	// Hydrate in-memory flag from persisted state (first check after reload).
+	if (recoveryCancelledResolved) return recoveryCancelled;
+	// First check in this page lifecycle: hydrate from persisted state.
 	try {
 		if (typeof sessionStorage !== 'undefined') {
 			if (sessionStorage.getItem('nyravio_recovery_cancelled') === '1') {
 				recoveryCancelled = true;
-				return true;
 			}
 		}
 	} catch {
 		// sessionStorage unavailable — in-memory flag is authoritative
 	}
-	return false;
+	recoveryCancelledResolved = true;
+	return recoveryCancelled;
 }
 
 function clearRecoveryCancelled(): void {
 	recoveryCancelled = false;
+	recoveryCancelledResolved = true;
 	try {
 		if (typeof sessionStorage !== 'undefined') {
 			sessionStorage.removeItem('nyravio_recovery_cancelled');
