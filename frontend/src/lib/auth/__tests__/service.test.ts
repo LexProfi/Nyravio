@@ -74,6 +74,14 @@ describe('authService', () => {
 		} catch {
 			// ignore
 		}
+		// AUD-R20-03: Clear recovery-cancelled marker left by logout Path B tests
+		try {
+			if (typeof sessionStorage !== 'undefined') {
+				sessionStorage.removeItem('nyravio_recovery_cancelled');
+			}
+		} catch {
+			// ignore
+		}
 	});
 
 	it('starts unauthenticated', async () => {
@@ -582,22 +590,14 @@ describe('authService', () => {
 		expect(authService.isInitialized).toBe(true);
 	});
 
-	it('logout always calls server even without access token', async () => {
-		// initialize() fails silent refresh → no token stored
-		vi.mocked(fetch)
-			.mockResolvedValueOnce({
-				ok: false,
-				status: 401,
-				statusText: 'Unauthorized',
-				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
-			} as Response)
-			// logout should still call the server (cookie-based path)
-			.mockResolvedValueOnce({
-				ok: true,
-				status: 204,
-				statusText: 'No Content',
-				json: () => Promise.resolve({})
-			} as Response);
+	it('logout without session uses local cancellation Path B (AUD-R20-03)', async () => {
+		// initialize() fails silent refresh → no token, no sessionId
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 401,
+			statusText: 'Unauthorized',
+			json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+		} as Response);
 
 		const { authService } = await import('../service.svelte');
 		await authService.initialize();
@@ -605,16 +605,18 @@ describe('authService', () => {
 
 		await authService.logout();
 
+		// AUD-R20-03 Path B: No server call — there's no target session to revoke.
+		// An untargeted cookie-based call could revoke another tab's valid session.
 		const logoutCall = vi
 			.mocked(fetch)
 			.mock.calls.find((c) => typeof c[0] === 'string' && c[0].includes('/api/auth/logout'));
-		expect(logoutCall).toBeDefined();
-		// No Authorization header since there was no token
-		const headers = logoutCall![1]?.headers as Record<string, string>;
-		expect(headers['Authorization']).toBeUndefined();
+		expect(logoutCall).toBeUndefined();
+
+		// Recovery-cancelled marker set in sessionStorage (tab-local)
+		expect(sessionStorage.getItem('nyravio_recovery_cancelled')).toBe('1');
 	});
 
-	it('logout sets localStorage intent flag on server failure', async () => {
+	it('logout Path A sets localStorage intent flag on server failure', async () => {
 		const store: Record<string, string> = {};
 		vi.stubGlobal('localStorage', {
 			getItem: vi.fn((key: string) => store[key] ?? null),
@@ -626,25 +628,35 @@ describe('authService', () => {
 			})
 		});
 
+		const loginResp = mockLoginResponse();
 		vi.mocked(fetch)
+			// init: silent refresh → 401
 			.mockResolvedValueOnce({
 				ok: false,
 				status: 401,
 				statusText: 'Unauthorized',
 				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+			} as Response)
+			// login succeeds — establishes session identity
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				json: () => Promise.resolve(loginResp)
 			} as Response)
 			// logout server call fails
 			.mockRejectedValueOnce(new Error('network error'));
 
 		const { authService } = await import('../service.svelte');
 		await authService.initialize();
+		await authService.login('test@example.com', 'password123');
 		await authService.logout();
 
-		// Intent flag should remain because server call failed
-		expect(store['nyravio_logout_intent']).toBe('1');
+		// Intent flag should remain because server call failed — stores sessionId
+		expect(store['nyravio_logout_intent']).toBe('test-session-id');
 	});
 
-	it('logout clears localStorage intent flag on server success', async () => {
+	it('logout Path A clears localStorage intent flag on server success', async () => {
 		const store: Record<string, string> = {};
 		vi.stubGlobal('localStorage', {
 			getItem: vi.fn((key: string) => store[key] ?? null),
@@ -656,13 +668,23 @@ describe('authService', () => {
 			})
 		});
 
+		const loginResp = mockLoginResponse();
 		vi.mocked(fetch)
+			// init: silent refresh → 401
 			.mockResolvedValueOnce({
 				ok: false,
 				status: 401,
 				statusText: 'Unauthorized',
 				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
 			} as Response)
+			// login succeeds
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				json: () => Promise.resolve(loginResp)
+			} as Response)
+			// logout server call succeeds
 			.mockResolvedValueOnce({
 				ok: true,
 				status: 204,
@@ -672,6 +694,7 @@ describe('authService', () => {
 
 		const { authService } = await import('../service.svelte');
 		await authService.initialize();
+		await authService.login('test@example.com', 'password123');
 		await authService.logout();
 
 		// Intent flag should be cleared because server confirmed
@@ -1010,6 +1033,14 @@ describe('cross-tab auth coordination', () => {
 		activeBroadcastChannels.length = 0;
 		vi.useRealTimers();
 		vi.unstubAllGlobals();
+		// AUD-R20-03: Clear recovery-cancelled marker left by logout Path B tests
+		try {
+			if (typeof sessionStorage !== 'undefined') {
+				sessionStorage.removeItem('nyravio_recovery_cancelled');
+			}
+		} catch {
+			// ignore
+		}
 	});
 
 	// ---- AUD-R11-03: Coordinator coverage — all auth ops use withAuthLock ----
@@ -2772,29 +2803,27 @@ describe('cross-tab auth coordination', () => {
 		expect(store['nyravio_logout_intent']).toBe('test-session-id');
 	});
 
-	it('blanket logout intent blocks broadcast credentials from any session (AUD-R10-05)', async () => {
-		const store = setupStore();
+	it('recovery-cancelled marker blocks broadcast credentials in this tab (AUD-R20-03)', async () => {
+		setupStore();
 
 		// Initialize without session (refresh → 401), then logout while
-		// unauthenticated — creates blanket '1' intent
-		vi.mocked(fetch)
-			.mockResolvedValueOnce({
-				ok: false,
-				status: 401,
-				statusText: 'Unauthorized',
-				json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
-			} as Response)
-			// logout server call fails — intent stays
-			.mockRejectedValueOnce(new Error('network error'));
+		// unauthenticated — Path B sets sessionStorage marker
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 401,
+			statusText: 'Unauthorized',
+			json: () => Promise.resolve({ status: 401, message: 'No refresh token' })
+		} as Response);
 
 		const { authService } = await import('../service.svelte');
 		await authService.initialize();
 		await authService.logout();
 		expect(authService.isAuthenticated).toBe(false);
-		expect(store['nyravio_logout_intent']).toBe('1');
-		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
+		// Path B: sessionStorage marker, no localStorage intent
+		expect(sessionStorage.getItem('nyravio_recovery_cancelled')).toBe('1');
 
-		// Another tab logs in and broadcasts credentials
+		// Another tab logs in and broadcasts credentials — this tab must
+		// block them because the user explicitly cancelled recovery here.
 		const sender = new BroadcastChannel('nyravio-auth');
 		sender.postMessage({
 			type: 'session-credentials',
@@ -2808,14 +2837,13 @@ describe('cross-tab auth coordination', () => {
 			expiresIn: 3600,
 			tokenExpiresAt: Date.now() + 3_600_000,
 			sessionId: 'new-session',
-			revision: currentRev + 1
+			revision: 100
 		});
 		await vi.advanceTimersByTimeAsync(100);
 		sender.close();
 
-		// Blanket intent must block — credentials must NOT be applied
+		// Recovery-cancelled blocks broadcast credentials
 		expect(authService.isAuthenticated).toBe(false);
-		expect(store['nyravio_logout_intent']).toBe('1');
 	});
 
 	// ---- AUD-R17-01: Recovery timer cancelled by credential establishment ----
@@ -3216,10 +3244,10 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.user?.id).toBe('user-B');
 	});
 
-	// ---- AUD-R19-04: Logout during 409 recovery must attempt server revocation ----
+	// ---- AUD-R20-03: Logout during 409 recovery uses local cancellation ----
 
-	it('logout during 409 recovery window sends cookie-based server call (AUD-R19-04)', async () => {
-		const store = setupStore();
+	it('logout during 409 recovery window uses local cancellation Path B (AUD-R20-03)', async () => {
+		setupStore();
 		const authService = await initAndLogin();
 
 		// 409 → clearSessionState: token=null, sessionId=null
@@ -3234,22 +3262,18 @@ describe('cross-tab auth coordination', () => {
 
 		const fetchCountBefore = vi.mocked(fetch).mock.calls.length;
 
-		// Logout sends cookie-based server call even with null credentials.
-		// Server uses the refresh cookie to identify and revoke the session.
-		vi.mocked(fetch).mockResolvedValueOnce({
-			ok: true,
-			status: 204,
-			statusText: 'No Content',
-			json: () => Promise.resolve({})
-		} as Response);
+		// AUD-R20-03 Path B: No server call — sessionId is null during
+		// recovery. An untargeted server call would use the cookie and
+		// revoke whatever session it carries (possibly another tab's).
 		await authService.logout();
 
 		const fetchCountAfter = vi.mocked(fetch).mock.calls.length;
-		expect(fetchCountAfter).toBe(fetchCountBefore + 1);
+		// No server call made
+		expect(fetchCountAfter).toBe(fetchCountBefore);
 		expect(authService.isAuthenticated).toBe(false);
 
-		// Logout intent cleared after server confirmation
-		expect(store['nyravio_logout_intent']).toBeUndefined();
+		// Recovery-cancelled marker set in sessionStorage (tab-local)
+		expect(sessionStorage.getItem('nyravio_recovery_cancelled')).toBe('1');
 	});
 
 	it('409 recovery does not make HTTP calls when recovery timer is cancelled by broadcast (AUD-R17-03)', async () => {
@@ -3333,6 +3357,266 @@ describe('cross-tab auth coordination', () => {
 
 		// CSRF must be cleared — prevents stale CSRF on recovery
 		expect(getCsrfToken()).toBeNull();
+		expect(authService.isAuthenticated).toBe(false);
+	});
+
+	// ---- AUD-R20: Identity-aware refresh dedup, staleness, logout paths ----
+
+	it('concurrent proactive refreshes share dedup promise (AUD-R20-02)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+
+		// Count how many refresh HTTP calls are made
+		let refreshCallCount = 0;
+		vi.mocked(fetch).mockImplementation((url) => {
+			if (typeof url === 'string' && url.includes('/api/auth/refresh')) {
+				refreshCallCount++;
+			}
+			return Promise.resolve({
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				json: () => Promise.resolve(mockLoginResponse())
+			} as Response);
+		});
+
+		// Two concurrent proactive refresh() calls — same identity (recoveryGen=undefined)
+		const [r1, r2] = await Promise.all([authService.refresh(), authService.refresh()]);
+
+		// Identity-aware dedup: both calls share the same promise, only one HTTP call
+		expect(r1).toBe(true);
+		expect(r2).toBe(true);
+		expect(refreshCallCount).toBe(1);
+		expect(authService.isAuthenticated).toBe(true);
+	});
+
+	it('performRefresh discards response when broadcast arrives during HTTP wait (AUD-R20-01)', async () => {
+		const store = setupStore();
+		const authService = await initAndLogin();
+		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
+
+		// 409 → clears state, schedules recovery at t+150ms
+		let resolveRecoveryHttp!: (value: Response) => void;
+		vi.mocked(fetch)
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 409,
+				statusText: 'Conflict',
+				json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+			} as Response)
+			// Recovery HTTP — held by barrier
+			.mockImplementationOnce(
+				() =>
+					new Promise<Response>((r) => {
+						resolveRecoveryHttp = r;
+					})
+			);
+
+		await authService.refresh();
+		expect(authService.isAuthenticated).toBe(false);
+
+		// Fire recovery timer — enters silentRefresh, starts HTTP (held)
+		await vi.advanceTimersByTimeAsync(200);
+
+		// While HTTP is in-flight, broadcast arrives with fresh credentials
+		const sender = new BroadcastChannel('nyravio-auth');
+		sender.postMessage({
+			type: 'session-credentials',
+			accessToken: makeJwt({
+				sid: 'session-B',
+				exp: Math.floor(Date.now() / 1000) + 3600,
+				sub: 'user-B'
+			}),
+			csrfToken: 'csrf-B',
+			user: { id: 'user-B', displayName: 'User B', role: 'user', avatarUrl: null },
+			expiresIn: 3600,
+			tokenExpiresAt: Date.now() + 3_600_000,
+			sessionId: 'session-B',
+			revision: currentRev + 2
+		});
+		// Yield for broadcast delivery
+		await vi.advanceTimersByTimeAsync(10);
+		sender.close();
+
+		// Broadcast applied — user-B is active
+		expect(authService.isAuthenticated).toBe(true);
+		expect(authService.user?.id).toBe('user-B');
+
+		// Now release the held HTTP response — stale recovery data
+		resolveRecoveryHttp({
+			ok: true,
+			status: 200,
+			statusText: 'OK',
+			json: () =>
+				Promise.resolve(
+					mockLoginResponse({
+						accessToken: makeJwt({
+							sid: 'recovery-session',
+							exp: Math.floor(Date.now() / 1000) + 3600,
+							sub: 'user-recovery'
+						}),
+						userId: 'user-recovery',
+						displayName: 'Recovery User'
+					})
+				)
+		} as Response);
+		await vi.advanceTimersByTimeAsync(10);
+
+		// AUD-R20-01: Stale HTTP response must be discarded — user-B stays
+		expect(authService.user?.id).toBe('user-B');
+	});
+
+	it('recovery-cancelled marker blocks scheduled recovery refresh (AUD-R20-03)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+
+		// 409 → clears state, schedules recovery at t+150ms
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 409,
+			statusText: 'Conflict',
+			json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+		} as Response);
+		await authService.refresh();
+		expect(authService.isAuthenticated).toBe(false);
+
+		// Logout during recovery window → Path B → sessionStorage marker
+		await authService.logout();
+		expect(sessionStorage.getItem('nyravio_recovery_cancelled')).toBe('1');
+
+		// Mock a recovery refresh response that SHOULD NOT be called
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			statusText: 'OK',
+			json: () =>
+				Promise.resolve(
+					mockLoginResponse({
+						accessToken: makeJwt({
+							sid: 'recovery-session',
+							exp: Math.floor(Date.now() / 1000) + 3600,
+							sub: 'user-recovery'
+						}),
+						userId: 'user-recovery',
+						displayName: 'Recovery User'
+					})
+				)
+		} as Response);
+
+		// Advance past recovery timer — should be blocked
+		const fetchCountBefore = vi.mocked(fetch).mock.calls.length;
+		await vi.advanceTimersByTimeAsync(500);
+		const fetchCountAfter = vi.mocked(fetch).mock.calls.length;
+
+		// No refresh HTTP call should have been made
+		expect(fetchCountAfter).toBe(fetchCountBefore);
+		expect(authService.isAuthenticated).toBe(false);
+	});
+
+	it('explicit login clears recovery-cancelled marker (AUD-R20-03)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+
+		// 409 → clears state
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 409,
+			statusText: 'Conflict',
+			json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+		} as Response);
+		await authService.refresh();
+
+		// Logout during recovery → Path B → marker set
+		await authService.logout();
+		expect(sessionStorage.getItem('nyravio_recovery_cancelled')).toBe('1');
+
+		// User explicitly logs in — marker must be cleared
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			statusText: 'OK',
+			json: () =>
+				Promise.resolve(
+					mockLoginResponse({
+						accessToken: makeJwt({
+							sid: 'new-session',
+							exp: Math.floor(Date.now() / 1000) + 3600,
+							sub: 'user-new'
+						}),
+						userId: 'user-new',
+						displayName: 'New User'
+					})
+				)
+		} as Response);
+		await authService.login('test@example.com', 'password123');
+
+		expect(sessionStorage.getItem('nyravio_recovery_cancelled')).toBeNull();
+		expect(authService.isAuthenticated).toBe(true);
+		expect(authService.user?.id).toBe('user-new');
+	});
+
+	it('targeted logout Path A sends sessionId in server call body (AUD-R20-03)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+		expect(authService.isAuthenticated).toBe(true);
+
+		// Logout from an authenticated session — Path A
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: true,
+			status: 204,
+			statusText: 'No Content',
+			json: () => Promise.resolve({})
+		} as Response);
+		await authService.logout();
+
+		// Find the logout fetch call and verify sessionId was sent
+		const logoutCall = vi
+			.mocked(fetch)
+			.mock.calls.find(
+				(c) => typeof c[0] === 'string' && (c[0] as string).includes('/api/auth/logout')
+			);
+		expect(logoutCall).toBeDefined();
+		const body = JSON.parse(logoutCall![1]?.body as string);
+		expect(body.sessionId).toBe('test-session-id');
+
+		// No recovery-cancelled marker — this is Path A
+		expect(sessionStorage.getItem('nyravio_recovery_cancelled')).toBeNull();
+	});
+
+	it('recovery-cancelled blocks initialize silentRefresh (AUD-R20-03)', async () => {
+		setupStore();
+
+		// Set recovery-cancelled marker BEFORE initialize
+		sessionStorage.setItem('nyravio_recovery_cancelled', '1');
+
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			statusText: 'OK',
+			json: () =>
+				Promise.resolve(
+					mockLoginResponse({
+						accessToken: makeJwt({
+							sid: 'some-session',
+							exp: Math.floor(Date.now() / 1000) + 3600,
+							sub: 'user-auto'
+						}),
+						userId: 'user-auto',
+						displayName: 'Auto User'
+					})
+				)
+		} as Response);
+
+		const { authService } = await import('../service.svelte');
+		await authService.initialize();
+
+		// initialize() should skip silentRefresh due to recovery-cancelled
+		const refreshCalls = vi
+			.mocked(fetch)
+			.mock.calls.filter(
+				(c) => typeof c[0] === 'string' && (c[0] as string).includes('/api/auth/refresh')
+			).length;
+		expect(refreshCalls).toBe(0);
 		expect(authService.isAuthenticated).toBe(false);
 	});
 });

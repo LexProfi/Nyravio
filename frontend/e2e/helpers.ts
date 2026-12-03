@@ -14,6 +14,24 @@
  */
 import type { Page } from '@playwright/test';
 
+/**
+ * Create a mock JWT with the given payload claims. The token is structurally
+ * valid (3 dot-separated base64url segments) but NOT cryptographically signed.
+ * Sufficient for E2E tests with mocked API endpoints.
+ */
+function makeMockJwt(payload: Record<string, unknown>): string {
+	const header = btoa(JSON.stringify({ alg: 'none', typ: 'JWT' }));
+	const body = btoa(JSON.stringify(payload));
+	return `${header}.${body}.mock-signature`;
+}
+
+/** Pre-built mock JWT with a session ID for authenticated E2E tests. */
+const E2E_ACCESS_TOKEN = makeMockJwt({
+	sub: 'e2e-user',
+	sid: 'e2e-session-id',
+	exp: Math.floor(Date.now() / 1000) + 86400
+});
+
 const EMPTY_PAGE = JSON.stringify({
 	content: [],
 	totalPages: 0,
@@ -80,7 +98,7 @@ export async function mockAuthenticatedApi(page: Page): Promise<MockApiTracker> 
 			status: 200,
 			contentType: 'application/json',
 			body: JSON.stringify({
-				accessToken: 'e2e-access-token',
+				accessToken: E2E_ACCESS_TOKEN,
 				expiresIn: 3600,
 				userId: 'e2e-user',
 				displayName: 'E2E User',
