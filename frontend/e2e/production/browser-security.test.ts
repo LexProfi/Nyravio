@@ -68,7 +68,7 @@ test.describe('Production browser security verification', () => {
 
 		// Fill login form
 		await page.getByLabel(/email/i).fill(TEST_EMAIL);
-		await page.getByLabel(/password/i).fill(TEST_PASSWORD);
+		await page.locator('#password').fill(TEST_PASSWORD);
 		await page.getByRole('button', { name: /sign in/i }).click();
 
 		// After successful login, the app redirects to the main page.
@@ -88,7 +88,7 @@ test.describe('Production browser security verification', () => {
 		await page.goto('/login');
 		await expect(page.getByText(/sign in/i).first()).toBeVisible({ timeout: 30_000 });
 		await page.getByLabel(/email/i).fill(TEST_EMAIL);
-		await page.getByLabel(/password/i).fill(TEST_PASSWORD);
+		await page.locator('#password').fill(TEST_PASSWORD);
 		await page.getByRole('button', { name: /sign in/i }).click();
 		await expect(page.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
 
@@ -113,7 +113,7 @@ test.describe('Production browser security verification', () => {
 		await page.goto('/login');
 		await expect(page.getByText(/sign in/i).first()).toBeVisible({ timeout: 30_000 });
 		await page.getByLabel(/email/i).fill(TEST_EMAIL);
-		await page.getByLabel(/password/i).fill(TEST_PASSWORD);
+		await page.locator('#password').fill(TEST_PASSWORD);
 		await page.getByRole('button', { name: /sign in/i }).click();
 		await expect(page.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
 
@@ -137,7 +137,7 @@ test.describe('Production browser security verification', () => {
 		await tab1.goto('/login');
 		await expect(tab1.getByText(/sign in/i).first()).toBeVisible({ timeout: 30_000 });
 		await tab1.getByLabel(/email/i).fill(TEST_EMAIL);
-		await tab1.getByLabel(/password/i).fill(TEST_PASSWORD);
+		await tab1.locator('#password').fill(TEST_PASSWORD);
 		await tab1.getByRole('button', { name: /sign in/i }).click();
 		await expect(tab1.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
 
