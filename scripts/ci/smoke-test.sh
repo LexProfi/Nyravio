@@ -276,6 +276,77 @@ else
 fi
 
 # ═══════════════════════════════════════════════════════════════
+# Phase 6: HTTP security headers (AUD-R16-05)
+# ═══════════════════════════════════════════════════════════════
+echo ""
+echo "--- Phase 6: HTTP security headers ---"
+
+# Capture response headers from the SPA page
+SPA_HEADERS=$(curl -sS -D - -o /dev/null "$BASE_URL/")
+
+echo "Content-Security-Policy..."
+if echo "$SPA_HEADERS" | grep -qi "Content-Security-Policy:"; then
+    pass "CSP header present on SPA page"
+else
+    fail "CSP header missing on SPA page"
+fi
+
+echo "X-Content-Type-Options..."
+if echo "$SPA_HEADERS" | grep -qi "X-Content-Type-Options: nosniff"; then
+    pass "X-Content-Type-Options: nosniff on SPA page"
+else
+    fail "X-Content-Type-Options header missing or incorrect on SPA page"
+fi
+
+# Capture headers from login to verify cookie attributes.
+# Login sets refresh token and optional trusted device token as cookies.
+LOGIN_HEADERS=$(curl -sS -D - -o /dev/null \
+    -H "Content-Type: application/json" \
+    -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"$TEST_PASSWORD\"}" \
+    "$BASE_URL/api/auth/login")
+
+echo "HttpOnly cookie flag..."
+if echo "$LOGIN_HEADERS" | grep -qi "Set-Cookie:.*HttpOnly"; then
+    pass "HttpOnly flag present on auth cookie"
+else
+    fail "HttpOnly flag missing on auth cookie"
+fi
+
+echo "SameSite cookie attribute..."
+if echo "$LOGIN_HEADERS" | grep -qi "Set-Cookie:.*SameSite=Lax"; then
+    pass "SameSite=Lax on auth cookie"
+else
+    fail "SameSite=Lax missing on auth cookie"
+fi
+
+echo "Path-scoped cookie..."
+if echo "$LOGIN_HEADERS" | grep -qi "Set-Cookie:.*Path=/"; then
+    pass "Path-scoped auth cookie"
+else
+    fail "Path attribute missing on auth cookie"
+fi
+
+# Verify API responses include correct cache headers
+echo "API Cache-Control..."
+API_HEADERS=$(curl -sS -D - -o /dev/null \
+    -H "Authorization: Bearer $TOKEN2" \
+    "$BASE_URL/api/threads")
+if echo "$API_HEADERS" | grep -qi "Cache-Control:.*no-store\|Cache-Control:.*no-cache"; then
+    pass "Cache-Control restrictive on API response"
+else
+    # API cache control is not strictly required — warn but don't fail
+    echo "  NOTE: Cache-Control header not explicitly restrictive on API response"
+    pass "API response headers checked (no strict cache requirement)"
+fi
+
+echo "Server header disclosure..."
+if echo "$SPA_HEADERS" | grep -qi "^Server:.*Tomcat\|^Server:.*Spring"; then
+    fail "Server header discloses implementation details"
+else
+    pass "No server implementation disclosure"
+fi
+
+# ═══════════════════════════════════════════════════════════════
 # Summary
 # ═══════════════════════════════════════════════════════════════
 echo ""

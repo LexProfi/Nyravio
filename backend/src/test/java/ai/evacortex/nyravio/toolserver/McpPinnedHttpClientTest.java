@@ -198,6 +198,29 @@ class McpPinnedHttpClientTest {
     }
 
     @Test
+    void sendJsonUsesApplicationJsonContentType() throws Exception {
+        startServer();
+        String endpoint = url("127.0.0.1");
+        try (var client = new McpPinnedHttpClient(endpoint, true,
+                Duration.ofSeconds(2))) {
+            // AUD-R16-01: sendJson() convenience method should always use
+            // application/json and faithfully transmit the pre-serialized body.
+            String json = "{\"jsonrpc\":\"2.0\",\"method\":\"tools/list\"}";
+            var post = HttpRequest.newBuilder(URI.create(endpoint))
+                    .POST(HttpRequest.BodyPublishers.noBody()).build();
+            var response = client.sendJson(post, json,
+                    Duration.ofSeconds(2), null);
+            try (var body = response.body()) {
+                assertThat(response.statusCode()).isEqualTo(200);
+            }
+            assertThat(lastReceivedContentType.get())
+                    .isNotNull()
+                    .contains("application/json");
+            assertThat(lastReceivedBody.get()).isEqualTo(json);
+        }
+    }
+
+    @Test
     void unicodeInJsonBodyIsPreservedCorrectly() throws Exception {
         startServer();
         String endpoint = url("127.0.0.1");

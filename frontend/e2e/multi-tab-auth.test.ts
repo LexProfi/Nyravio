@@ -59,7 +59,9 @@ test.describe('Multi-tab auth coordination', () => {
 		await expect(tab2.getByText(/session expired/i)).toBeVisible({ timeout: 10_000 });
 	});
 
-	test('concurrent sign-out from both tabs does not cause errors', async ({ context }) => {
+	test('sequential cross-tab logout propagation does not cause errors', async ({ context }) => {
+		// AUD-R16-03: Renamed from "concurrent sign-out" — this test is
+		// actually sequential (tab 1 logs out, tab 2 observes via broadcast).
 		const tab1 = await context.newPage();
 		const tab2 = await context.newPage();
 
@@ -89,12 +91,63 @@ test.describe('Multi-tab auth coordination', () => {
 		await expect(tab1).toHaveURL(/\/login/);
 
 		// Tab 2 receives the BroadcastChannel logout and shows the session
-		// expired modal. Attempting to click sign-out on tab 2 while the
-		// modal overlay is visible races with BroadcastChannel delivery,
-		// so we verify the session expired state instead.
+		// expired modal. The tab stays on its current URL — redirect
+		// requires user interaction via the modal's "Sign in" button.
 		await expect(tab2.getByText(/session expired/i)).toBeVisible({ timeout: 10_000 });
 
 		// Verify no unhandled errors occurred during the cross-tab logout.
+		expect(errors).toHaveLength(0);
+	});
+
+	test('simultaneous logout from both tabs completes without errors (AUD-R16-03)', async ({
+		context
+	}) => {
+		// Genuine concurrent logout: both tabs dispatch the click event
+		// simultaneously via page.evaluate() (bypasses Playwright
+		// actionability checks). Web Locks API serializes the actual
+		// auth state mutations — one tab performs the full logout while
+		// the other's post-lock identity check detects the session is
+		// already invalidated and skips the redundant server call.
+		const tab1 = await context.newPage();
+		const tab2 = await context.newPage();
+
+		await mockAuthenticatedApi(tab1);
+		await mockAuthenticatedApi(tab2);
+
+		for (const tab of [tab1, tab2]) {
+			await tab.route('**/api/auth/logout', (route) =>
+				route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
+			);
+		}
+
+		await tab1.goto('/');
+		await expect(tab1.getByText(/how can i help/i)).toBeVisible();
+		await tab2.goto('/');
+		await expect(tab2.getByText(/how can i help/i)).toBeVisible();
+
+		const errors: string[] = [];
+		tab1.on('pageerror', (err) => errors.push(`tab1: ${err.message}`));
+		tab2.on('pageerror', (err) => errors.push(`tab2: ${err.message}`));
+
+		// Dispatch click events to both tabs concurrently. Each evaluate()
+		// runs synchronously in its browser page — both clicks are queued
+		// before either async handleLogout() chain completes.
+		await Promise.all([
+			tab1.evaluate(() =>
+				(document.querySelector('button[aria-label="Sign out"]') as HTMLElement)?.click()
+			),
+			tab2.evaluate(() =>
+				(document.querySelector('button[aria-label="Sign out"]') as HTMLElement)?.click()
+			)
+		]);
+
+		// Both tabs should navigate to /login: the tab acquiring the lock
+		// first does the full logout + broadcast; the second tab's logout
+		// exits early (post-lock identity check), then both execute
+		// window.location.href = '/login' in their handleLogout() chain.
+		await expect(tab1).toHaveURL(/\/login/, { timeout: 15_000 });
+		await expect(tab2).toHaveURL(/\/login/, { timeout: 15_000 });
+
 		expect(errors).toHaveLength(0);
 	});
 });

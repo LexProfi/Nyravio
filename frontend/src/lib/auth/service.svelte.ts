@@ -46,6 +46,7 @@ let avatarBlobUrl: string | null = $state(null);
 let tokenExpiresAt: number = $state(0);
 let initialized: boolean = $state(false);
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
 let activeRefreshPromise: Promise<boolean> | null = null;
 let sessionGeneration = 0;
 let sessionController = new AbortController();
@@ -153,6 +154,30 @@ function scheduleProactiveRefresh(): void {
 	}, refreshAt);
 }
 
+/**
+ * AUD-R16-02: Deterministic recovery after HTTP 409. After clearSessionState(),
+ * currentSessionId is null and no proactive refresh is scheduled. Without this,
+ * recovery depends on chance (BroadcastChannel delivery or next HTTP request).
+ *
+ * This timer guarantees a recovery attempt: after a short delay (allowing
+ * BroadcastChannel to deliver credentials if available), silentRefresh() runs.
+ * With currentSessionId=null, performRefresh() omits X-Expected-Session —
+ * the server accepts whichever session the cookie carries.
+ *
+ * If BroadcastChannel already delivered credentials before the timer fires,
+ * silentRefresh() detects fresh credentials (post-lock freshness check) and
+ * skips the HTTP call.
+ */
+function scheduleRecoveryRefresh(): void {
+	if (recoveryTimer) {
+		clearTimeout(recoveryTimer);
+	}
+	recoveryTimer = setTimeout(() => {
+		recoveryTimer = null;
+		silentRefresh();
+	}, 150);
+}
+
 function setSession(response: LoginResponse): void {
 	const newSessionId = extractSessionId(response.accessToken);
 
@@ -218,6 +243,10 @@ function clearSessionState(): void {
 	if (refreshTimer) {
 		clearTimeout(refreshTimer);
 		refreshTimer = null;
+	}
+	if (recoveryTimer) {
+		clearTimeout(recoveryTimer);
+		recoveryTimer = null;
 	}
 	clearAllStores();
 }
@@ -365,10 +394,12 @@ async function performRefresh(): Promise<boolean> {
 		//   3. currentSessionId becomes null — the next refresh enters the
 		//      initialization/recovery lifecycle where X-Expected-Session is
 		//      correctly omitted
-		// Recovery: BroadcastChannel delivers the new session, or the next
-		// initialize()/silentRefresh() establishes it from the valid cookie.
+		// Recovery: BroadcastChannel delivers the new session (fast path),
+		// or scheduleRecoveryRefresh() fires after 150ms and refreshes
+		// without X-Expected-Session (AUD-R16-02 deterministic path).
 		if (e instanceof HttpError && e.status === 409) {
 			clearSessionState();
+			scheduleRecoveryRefresh();
 			return false;
 		}
 		if (e instanceof HttpError && (e.status === 401 || e.status === 403)) {

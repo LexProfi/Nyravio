@@ -129,3 +129,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 - Failed logout retries no longer clear the intent flag — the intent persists until the server confirms revocation or a new session is established.
 - Cross-tab auth coordination upgraded to unified Web Lock (`nyravio-auth`) with post-lock staleness guard — refresh aborted if logout intent was set while queued.
 - Legacy localStorage credential cleanup (`nyravio_rt`, `nyravio_tdt`) runs on every initialization. These keys are unused since the HttpOnly cookie migration and will be removed automatically.
+- MCP OAuth token exchange now sends `application/x-www-form-urlencoded` Content-Type instead of `application/json` — fixes OAuth 2.0 RFC compliance for token and refresh endpoints.
+- MCP HTTP transport `send()` overloads accept an explicit `ContentType` parameter and reuse the caller's `ObjectMapper` — eliminates per-request `ObjectMapper` instantiation and prevents Content-Type mismatches.
+- HTTP 409 (session identity mismatch) during token refresh now calls `clearSessionState()` instead of partial state reset — preserves the invariant that active credentials are always consistent with session identity, enabling clean recovery via BroadcastChannel or next refresh cycle.
+- MCP JSON-RPC transport eliminates double serialization: `buildPost()` serializes once and the pinned client reuses the pre-serialized body via `sendJson()` instead of re-serializing the same JsonNode.
+- Deterministic 409 recovery: after session identity mismatch clears local state, a 150ms recovery timer triggers `silentRefresh()` without `X-Expected-Session` — guarantees automatic recovery from the cookie's valid session even without BroadcastChannel delivery.
+- Docker smoke test verifies production HTTP security headers (CSP, HttpOnly, SameSite=Lax, X-Content-Type-Options, server disclosure) against the real Spring backend + PostgreSQL deployment.

@@ -142,6 +142,17 @@ final class McpPinnedHttpClient implements AutoCloseable {
     }
 
     /**
+     * Send with a pre-serialized JSON body. Convenience method for callers
+     * that have already serialized their payload (single-pass serialization,
+     * AUD-R16-01). Content-Type is always application/json.
+     */
+    HttpResponse<InputStream> sendJson(HttpRequest request, String serializedJson,
+                                       Duration timeout, ExecutionControl control)
+            throws IOException {
+        return send(request, serializedJson, ContentType.APPLICATION_JSON, timeout, control);
+    }
+
+    /**
      * Send with a raw string body and explicit Content-Type. The content
      * type is determined by the trusted internal caller, not by arbitrary
      * request headers. Used by MCP OAuth (form-urlencoded) and GET requests.

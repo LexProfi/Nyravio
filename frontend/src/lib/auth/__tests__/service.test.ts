@@ -2332,10 +2332,12 @@ describe('cross-tab auth coordination', () => {
 		expect(headers['X-Expected-Session']).toBeUndefined();
 	});
 
-	it('refresh returning 409 invalidates local session state (AUD-R15-03)', async () => {
+	it('refresh returning 409 invalidates local session state (AUD-R15-03, AUD-R16-04)', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 		expect(authService.isAuthenticated).toBe(true);
+
+		const { getCsrfToken } = await import('../../api/client');
 
 		// Mock 409 Conflict — session identity mismatch on server
 		vi.mocked(fetch).mockResolvedValueOnce({
@@ -2347,16 +2349,22 @@ describe('cross-tab auth coordination', () => {
 
 		const result = await authService.refresh();
 
-		// 409 means local credentials belong to a session the browser's
-		// cookie no longer represents. Full session state must be cleared
-		// to enforce the invariant: active credentials are consistent
-		// with session identity.
+		// AUD-R16-04: Verify ALL state invariants after 409, not just
+		// isAuthenticated and user. clearSessionState() must clear:
+		// - accessToken → null (isAuthenticated → false)
+		// - user → null
+		// - CSRF token → null (prevents stale CSRF on recovery)
+		// - sessionExpired NOT set (409 is recoverable, not terminal)
 		expect(result).toBe(false);
 		expect(authService.isAuthenticated).toBe(false);
 		expect(authService.user).toBeNull();
+		expect(getCsrfToken()).toBeNull();
+
+		const { errorStore } = await import('../../errors/store.svelte');
+		expect(errorStore.sessionExpired).toBe(false);
 	});
 
-	it('reactive refresh 409 clears session without triggering error screen (AUD-R15-03)', async () => {
+	it('reactive refresh 409 clears session without triggering error screen (AUD-R15-03, AUD-R16-04)', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 		expect(authService.isAuthenticated).toBe(true);
@@ -2366,7 +2374,7 @@ describe('cross-tab auth coordination', () => {
 		// server returns 409. clearSessionState() inside the 409 handler
 		// calls advanceSession(), aborting the pinnedSessionSignal so
 		// onAuthFailure does not trigger the error screen.
-		const { api: apiModule } = await import('../../api/client');
+		const { api: apiModule, getCsrfToken } = await import('../../api/client');
 
 		vi.mocked(fetch)
 			// API call → 401
@@ -2390,12 +2398,16 @@ describe('cross-tab auth coordination', () => {
 			// Expected: HttpError 401
 		}
 
-		// Session state cleared by 409 handler (not by onAuthFailure),
-		// so no error screen is shown. The user transitions to
-		// unauthenticated state, ready for recovery via BroadcastChannel
-		// or the next initialize()/silentRefresh().
+		// AUD-R16-04: Verify 409 handler clears session WITHOUT triggering
+		// the error screen. clearSessionState() (not onAuthFailure) handles
+		// the 409 — advanceSession() aborts the signal so onAuthFailure
+		// is a no-op for the abandoned session.
 		expect(authService.isAuthenticated).toBe(false);
 		expect(authService.user).toBeNull();
+		expect(getCsrfToken()).toBeNull();
+
+		const { errorStore } = await import('../../errors/store.svelte');
+		expect(errorStore.sessionExpired).toBe(false);
 	});
 
 	it('after 409, recovery refresh establishes new session cleanly (AUD-R15-03)', async () => {
@@ -2487,6 +2499,77 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.user?.id).toBe('user-1');
 	});
 
+	it('409 schedules deterministic recovery refresh after 150ms (AUD-R16-02)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+		expect(authService.isAuthenticated).toBe(true);
+
+		// 409 — session identity mismatch
+		const exp = Math.floor(Date.now() / 1000) + 3600;
+		const recoveryResponse = mockLoginResponse({
+			accessToken: makeJwt({ sid: 'session-B', exp, sub: 'user-2' }),
+			userId: 'user-2',
+			displayName: 'User Two'
+		});
+		vi.mocked(fetch)
+			// First: refresh → 409
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 409,
+				statusText: 'Conflict',
+				json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+			} as Response)
+			// Second: recovery refresh → 200 (new session from cookie)
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				json: () => Promise.resolve(recoveryResponse)
+			} as Response);
+
+		const result = await authService.refresh();
+		expect(result).toBe(false);
+		expect(authService.isAuthenticated).toBe(false);
+
+		// Recovery timer fires at 150ms — deterministic, no BroadcastChannel needed.
+		await vi.advanceTimersByTimeAsync(200);
+
+		expect(authService.isAuthenticated).toBe(true);
+		expect(authService.user?.id).toBe('user-2');
+	});
+
+	it('409 recovery timer is cancelled if clearSessionState runs again (AUD-R16-02)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+
+		vi.mocked(fetch)
+			// refresh → 409
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 409,
+				statusText: 'Conflict',
+				json: () => Promise.resolve({ status: 409, message: 'Session mismatch' })
+			} as Response)
+			// logout server call
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				json: () => Promise.resolve({})
+			} as Response);
+
+		await authService.refresh();
+		expect(authService.isAuthenticated).toBe(false);
+
+		// Logout before recovery timer fires — should cancel the timer.
+		await authService.logout();
+
+		// Even after advancing past 150ms, no recovery refresh should fire
+		// because logout called clearSessionState() which clears recoveryTimer.
+		await vi.advanceTimersByTimeAsync(300);
+		expect(authService.isAuthenticated).toBe(false);
+	});
+
 	it('normal refresh of the same session does not clear stores (AUD-R15-03)', async () => {
 		setupStore();
 		const authService = await initAndLogin();
@@ -2506,6 +2589,34 @@ describe('cross-tab auth coordination', () => {
 		expect(result).toBe(true);
 		expect(authService.isAuthenticated).toBe(true);
 		expect(authService.user).toEqual(userBefore);
+	});
+
+	it('refresh returning 401 sets sessionExpired — contrast with 409 (AUD-R16-04)', async () => {
+		setupStore();
+		const authService = await initAndLogin();
+		expect(authService.isAuthenticated).toBe(true);
+
+		// 401 — server rejected the refresh token entirely (session revoked).
+		// Unlike 409 (recoverable mismatch), 401 is terminal and must show
+		// the session expired screen.
+		vi.mocked(fetch).mockResolvedValueOnce({
+			ok: false,
+			status: 401,
+			statusText: 'Unauthorized',
+			json: () => Promise.resolve({ status: 401, message: 'Session revoked' })
+		} as Response);
+
+		const result = await authService.refresh();
+		expect(result).toBe(false);
+		expect(authService.isAuthenticated).toBe(false);
+		expect(authService.user).toBeNull();
+
+		const { getCsrfToken } = await import('../../api/client');
+		expect(getCsrfToken()).toBeNull();
+
+		const { errorStore } = await import('../../errors/store.svelte');
+		// Key difference from 409: 401 IS terminal — sessionExpired must be set.
+		expect(errorStore.sessionExpired).toBe(true);
 	});
 
 	// ---- AUD-R10-05: Block same-session credentials during logout ----
